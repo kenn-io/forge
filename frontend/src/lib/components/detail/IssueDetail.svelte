@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import ErrorShown from "../shared/ErrorShown.svelte";
   import { reportWorkspaceOpenError } from "../../app/telemetry.js";
@@ -880,6 +881,11 @@
     hostChoice?: WorkspaceHostChoice;
   };
 
+  // Loads the issue again once its repository is in Forge.
+  function reloadAfterAdd(): void {
+    issues.loadIssueDetail(owner, name, number, { sync: autoSync, provider, platformHost, repositoryKey, repoPath });
+  }
+
   // Re-checks the identity at call time (not just at the caller's check)
   // before refetching because the selection can move on before this
   // synchronous launcher projects the response.
@@ -1418,7 +1424,23 @@
 {#if issues.isIssueDetailLoading() && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center"><p class="state-msg">Loading...</p></div>
 {:else if issues.getIssueDetailError() !== null && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
-  <div class="state-center"><p class="state-msg state-msg--error">Error: {issues.getIssueDetailError()}</p></div>
+  <div class="state-center">
+    {#if issues.isIssueDetailNotTracked()}
+      {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+        <div class="state-msg state-msg--error">
+          <AddRepositoryAction
+            ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
+            message={`Error: ${issues.getIssueDetailError()}`}
+            label={`Add ${repoPath}`}
+            onResolved={reloadAfterAdd}
+            centered
+          />
+        </div>
+      {/key}
+    {:else}
+      <p class="state-msg state-msg--error">Error: {issues.getIssueDetailError()}</p>
+    {/if}
+  </div>
 {:else}
   {@const detail = issues.getIssueDetail()}
   {@const detailLoadError = issues.getIssueDetailError() !== null}
@@ -1431,8 +1453,19 @@
       <div class="issue-detail-content">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
-          {issues.getIssueDetailError()}
+          {#if detailMismatch && issues.isIssueDetailNotTracked()}
+            {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+              <AddRepositoryAction
+                ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
+                message={`Couldn't load this issue: ${issues.getIssueDetailError()}`}
+                label={`Add ${repoPath}`}
+                onResolved={reloadAfterAdd}
+              />
+            {/key}
+          {:else}
+            {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
+            {issues.getIssueDetailError()}
+          {/if}
         </div>
       {/if}
       {#if issues.isIssueStaleRefreshing() && !manualRefreshPending}

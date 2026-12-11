@@ -1,0 +1,135 @@
+<script lang="ts">
+  import { Effect, Result } from "effect";
+  import { onDestroy } from "svelte";
+  import { Button } from "@kenn-io/kit-ui";
+  import { resolvedPlatformHost } from "../../api/provider-routes.js";
+  import { getAppRuntime } from "../../app/runtime-context.js";
+  import { getStores } from "../../context.js";
+  import type { RoutableItemRef } from "../../stores/router.svelte.js";
+  import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
+  import type { ResolvableItemReference } from "../../utils/item-reference.js";
+  import { resolveItemReferenceEffect } from "../../utils/itemRefHandler.js";
+
+  interface Props {
+    ref: ResolvableItemReference;
+    message: string;
+    label: string;
+    onResolved: (item: RoutableItemRef) => void;
+    /** False when the caller draws the button, such as in a dialog footer, and calls run. */
+    showButton?: boolean;
+    centered?: boolean;
+  }
+
+  let { ref, message, label, onResolved, showButton = true, centered = false }: Props = $props();
+
+  const runtime = getAppRuntime();
+  const { settings, sync } = getStores();
+
+  let phase = $state<"adding" | "resolving" | null>(null);
+  // Set once the repository is in Forge, so Retry only opens the item.
+  let added = $state(false);
+  let error = $state<string | null>(null);
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+  });
+
+  export function getPhase(): "adding" | "resolving" | null {
+    return phase;
+  }
+
+  export function failed(): boolean {
+    return error !== null;
+  }
+
+  export function run(): void {
+    if (phase) return;
+    const target = ref;
+    error = null;
+    phase = added ? "resolving" : "adding";
+    runtime.runCommand(
+      Effect.gen(function* () {
+        if (!added) {
+          const workflow = yield* SettingsWorkflow;
+          const saved = yield* Effect.result(workflow.bulkAddRepos([
+            {
+              provider: target.provider,
+              host: resolvedPlatformHost(target.provider, target.platformHost),
+              owner: target.owner,
+              name: target.name,
+              repo_path: target.repoPath,
+            },
+          ]));
+          if (destroyed) return;
+          if (Result.isFailure(saved)) {
+            phase = null;
+            error = settingsErrorMessage(saved.failure);
+            return;
+          }
+          settings.setConfiguredRepos(saved.success.repos);
+          sync.refreshSyncStatus();
+          added = true;
+          phase = "resolving";
+        }
+        const resolution = yield* resolveItemReferenceEffect(target);
+        if (destroyed) return;
+        phase = null;
+        if (resolution.kind === "item") onResolved(resolution.item);
+        else if (resolution.kind === "unresolved" && resolution.reason === "not-tracked") error = "Sync in progress.";
+        else error = resolution.kind === "unresolved" ? resolution.message : `Couldn't open ${target.repoPath}#${target.number}.`;
+      }),
+      {
+        operation: "add repository from item",
+        safeContext: { provider: target.provider, platformHost: target.platformHost ?? "", number: target.number.toString() },
+        onFailure: () => {
+          if (destroyed) return;
+          phase = null;
+          error = `Couldn't open ${target.repoPath}#${target.number}.`;
+        },
+      },
+    );
+  }
+</script>
+
+<div class="add-repository-action" class:centered>
+  <p class="add-repository-message">{message}</p>
+  {#if error}
+    <p class="add-repository-error" role="alert">{error}</p>
+  {/if}
+  {#if showButton}
+    <Button
+      size="sm"
+      tone="info"
+      surface="solid"
+      busy={phase !== null}
+      busyLabel={phase === "adding" ? "Adding…" : "Opening…"}
+      onclick={run}
+    >
+      {error ? "Retry" : label}
+    </Button>
+  {/if}
+</div>
+
+<style>
+  .add-repository-action {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .centered {
+    align-items: center;
+    text-align: center;
+  }
+
+  .add-repository-message {
+    margin: 0;
+  }
+
+  .add-repository-error {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: var(--font-size-sm);
+  }
+</style>

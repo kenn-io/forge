@@ -49,6 +49,7 @@
   import { buildItemRoute, getRoute, navigate, replaceUrl, type RoutableItemRef } from "../stores/router.svelte.js";
   import { isSessionPaneKey } from "../stores/session-pane-key.js";
   import { initItemRefHandler } from "../utils/itemRefHandler.js";
+  import { offerAddRepository } from "../components/detail/AddRepositoryDialog.svelte";
   import type { InlineWorkspaceController, WorkspaceItemIdentity } from "../workspace-inline.js";
 
   interface Props {
@@ -286,8 +287,12 @@
 
   function attachItemReferences(node: HTMLElement): () => void {
     return untrack(() =>
-      initItemRefHandler(runtime, openReference, node, () =>
-        settings.getConfiguredRepos().map((repo) => ({ provider: repo.provider, platformHost: repo.platform_host })),
+      initItemRefHandler(
+        runtime,
+        openReference,
+        node,
+        () => settings.getConfiguredRepos().map((repo) => ({ provider: repo.provider, platformHost: repo.platform_host })),
+        (ref) => offerAddRepository(ref, openReference),
       ),
     );
   }

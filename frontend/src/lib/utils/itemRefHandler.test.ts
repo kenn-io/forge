@@ -48,6 +48,7 @@ async function clickItemRef(
   attributes: Record<string, string>,
   contexts: Array<{ provider: string; platformHost?: string }> = [],
   event: { type: string; init: MouseEventInit } = { type: "click", init: { button: 0 } },
+  onNotTracked?: (ref: unknown) => void,
 ): Promise<{ captured: boolean; href: string; target: string }> {
   const { initItemRefHandler } = await import("./itemRefHandler.js");
   const runtime = makeAppRuntime(
@@ -60,7 +61,7 @@ async function clickItemRef(
       },
     }),
   );
-  const cleanup = initItemRefHandler(runtime, undefined, document, () => contexts);
+  const cleanup = initItemRefHandler(runtime, undefined, document, () => contexts, onNotTracked);
   const anchor = document.createElement("a");
   anchor.className = "item-ref";
   anchor.href = attributes.href ?? "/issues/github/acme/widgets/12";
@@ -162,7 +163,6 @@ describe("itemRefHandler", () => {
   });
 
   it.each([
-    ["https://github.com/other/repo/pull/12", {}],
     ["https://github.com/acme/widgets/pull/12", { ctrlKey: true }],
     ["https://github.com/acme/widgets/issues/12", { metaKey: true }],
     ["https://example.com/acme/widgets/pull/12", {}],
@@ -269,27 +269,6 @@ describe("itemRefHandler", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/issues/bitbucket/acme/widgets/5");
   });
 
-  it("preserves native navigation for an untracked reference with an external fallback", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    const click = await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-      "data-external-url": "https://github.com/other/repo/issues/77",
-    });
-
-    expect(click).toEqual({ captured: false, href: "https://github.com/other/repo/issues/77", target: "_blank" });
-    expect(mocks.post).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(mocks.showFlash).not.toHaveBeenCalled();
-  });
-
   const untrackedReference = {
     "data-provider": "github",
     "data-platform-host": "github.com",
@@ -299,6 +278,44 @@ describe("itemRefHandler", () => {
     "data-number": "77",
     "data-external-url": "https://github.com/other/repo/issues/77",
   };
+
+  it("offers to add an untracked reference on a plain click, asking Forge rather than the repository list", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const onNotTracked = vi.fn();
+    mocks.post.mockResolvedValue({ repo_tracked: false });
+
+    const click = await clickItemRef(untrackedReference, [], undefined, onNotTracked);
+    await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
+
+    expect(click).toEqual({ captured: true, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
+    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    // Forge's resolver records the open; the page records none of its own.
+    expect(mocks.recordOpen).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(mocks.showFlash).not.toHaveBeenCalled();
+  });
+
+  it("opens a hidden tracked repository missing from the repository list", async () => {
+    const onNotTracked = vi.fn();
+    mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "issue" });
+
+    await clickItemRef(untrackedReference, [], undefined, onNotTracked);
+
+    await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/issues/github/other/repo/77"));
+    expect(onNotTracked).not.toHaveBeenCalled();
+  });
+
+  it("offers to add an untracked reference when the repository list never loaded", async () => {
+    const onNotTracked = vi.fn();
+    mocks.repos.mockRejectedValue(new Error("offline"));
+    mocks.post.mockResolvedValue({ repo_tracked: false });
+
+    const click = await clickItemRef(untrackedReference, [], undefined, onNotTracked);
+
+    await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
+    expect(click.captured).toBe(true);
+  });
 
   it.each([
     ["ctrl-click", "click", { button: 0, ctrlKey: true }, true],
@@ -320,26 +337,30 @@ describe("itemRefHandler", () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
-  it("records a worklist click once when both handlers receive it", async () => {
+  it("offers the worklist's add once when both handlers receive its click", async () => {
     const { initItemRefHandler } = await import("./itemRefHandler.js");
     const runtime = makeAppRuntime(
       makeGeneratedClient({
-        RepositoriesService: { listRepos: mocks.repos, recordUntrackedRepoOpen: mocks.recordOpen },
+        RepositoriesService: { listRepos: mocks.repos, resolveRepoItem: mocks.post },
       }),
     );
+    mocks.post.mockResolvedValue({ repo_tracked: false });
+    const appOffer = vi.fn();
+    const worklistOffer = vi.fn();
     const container = document.createElement("div");
     const anchor = document.createElement("a");
     anchor.className = "item-ref";
     for (const [name, value] of Object.entries(untrackedReference)) anchor.setAttribute(name, value);
     container.appendChild(anchor);
     document.body.appendChild(container);
-    const cleanupDocument = initItemRefHandler(runtime, undefined, document);
-    const cleanupContainer = initItemRefHandler(runtime, undefined, container);
+    const cleanupDocument = initItemRefHandler(runtime, undefined, document, undefined, appOffer);
+    const cleanupContainer = initItemRefHandler(runtime, undefined, container, undefined, worklistOffer);
     await vi.waitFor(() => expect(mocks.repos).toHaveBeenCalled());
     const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     anchor.dispatchEvent(event);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(mocks.recordOpen).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(worklistOffer).toHaveBeenCalledTimes(1));
+    expect(appOffer).not.toHaveBeenCalled();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
     cleanupContainer();
     cleanupDocument();
     await Effect.runPromise(runtime.disposeEffect);

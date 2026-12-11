@@ -154,10 +154,13 @@ export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
 
 // Resolves an item reference through the repo resolve endpoint and either
 // navigates to the internal item route or reports that tracking has changed.
+// onNotTracked, when given, offers to add an untracked repository in place of
+// the message.
 export function resolveItemReference(
   runtime: AppRuntime,
   ref: ResolvableItemReference,
   onNavigate: (ref: RoutableItemRef) => void = (item) => navigate(buildItemRoute(item)),
+  onNotTracked?: (ref: ResolvableItemReference) => void,
 ): AppExecution<void, unknown> {
   const urlChangesAtClick = getURLChangeCount();
   // The user has moved on once the URL changed, even back to the same value.
@@ -171,6 +174,7 @@ export function resolveItemReference(
           // The click was cancelled before the lookup, so the provider page
           // opens in this tab; browsers block a tab opened after an await.
           else if (resolution.kind === "providerPage") navigateToURL(resolution.url);
+          else if (resolution.reason === "not-tracked" && onNotTracked) onNotTracked(ref);
           else showFlash(resolution.message, { tone: "danger" });
         }),
       ),
@@ -228,8 +232,9 @@ export function initItemRefHandler(
   onNavigate?: (ref: RoutableItemRef) => void,
   target: HTMLElement | Document = document,
   getProviderContexts: () => ReadonlyArray<ProviderContext> = () => [],
+  onNotTracked?: (ref: ResolvableItemReference) => void,
   resolveReference: (ref: ResolvableItemReference) => AppExecution<void, unknown> | undefined = (ref) =>
-    resolveItemReference(runtime, ref, onNavigate),
+    resolveItemReference(runtime, ref, onNavigate, onNotTracked),
 ): () => void {
   let execution: AppExecution<void, unknown> | null = null;
   let getRepositories: () => readonly RepoCatalog[] = () => [];
@@ -253,9 +258,19 @@ export function initItemRefHandler(
     const ref = resolveAnchorItemReference(anchor, getProviderContexts());
     if (!ref) return;
 
-    // Every way of opening an untracked item, including new-tab clicks and the
-    // context menu's open and copy entries, uses the provider URL; Forge has no
-    // page for it.
+    // A plain click asks Forge, which knows every tracked repository, hidden
+    // ones included, and records an open of an untracked one.
+    const plainClick = e.type === "click" && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+    if (plainClick && (!anchor.target || anchor.target.toLowerCase() === "_self")) {
+      e.preventDefault();
+      execution?.interrupt();
+      execution = resolveReference(ref) ?? null;
+      return;
+    }
+
+    // Every other way of opening an untracked item, including new-tab clicks
+    // and the context menu's open and copy entries, uses the provider URL;
+    // Forge has no page for it.
     const browserURL = isTrackedItemReference(ref, getRepositories()) ? null : safeExternalURL(ref.externalUrl);
     if (browserURL) anchor.href = browserURL;
     if (browserURL && !recordedOpenEvents.has(e) && (e.type === "click" || (e.type === "auxclick" && e.button === 1))) {
@@ -269,22 +284,6 @@ export function initItemRefHandler(
         number: ref.number,
       });
     }
-
-    const plainClick = e.type === "click" && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
-    if (!plainClick || (anchor.target && anchor.target.toLowerCase() !== "_self")) return;
-
-    if (browserURL) {
-      // Keep the real click and target; no popup after an asynchronous lookup.
-      if (anchor.classList.contains("item-ref") && !anchor.target) {
-        anchor.target = "_blank";
-        anchor.relList.add("noopener", "noreferrer");
-      }
-      return;
-    }
-
-    e.preventDefault();
-    execution?.interrupt();
-    execution = resolveReference(ref) ?? null;
   }
 
   if (onNavigate) {

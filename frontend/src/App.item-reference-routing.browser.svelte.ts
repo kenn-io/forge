@@ -1,6 +1,5 @@
-// Timeline references resolve tracked repositories inside Forge. Untracked
-// references retain native browser navigation to the provider. The browser-tier
-// test observes that uncancelled click; the ACP e2e checks the actual new tab.
+// Timeline references resolve tracked repositories inside Forge. An untracked
+// reference offers to add its repository, then opens the item.
 //
 // Seed parity (internal/testutil/fixtures.go): acme/widgets#1 carries
 // cross_referenced events to the tracked acme/tools#1 and the untracked
@@ -11,6 +10,7 @@ import { page } from "vite-plus/test/browser";
 
 import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
 import { jsonResponse, type MockRouteOverride } from "./test/mockApiFetch.js";
+import { navigate } from "./lib/stores/router.svelte.js";
 
 const WAIT = 10_000;
 
@@ -187,30 +187,75 @@ describe("item references through the timeline", () => {
     expect(mounted.api.requests.some((r) => r.url.pathname === "/api/v1/repo/github/acme/tools/resolve/1")).toBe(true);
   });
 
-  it("opens the provider URL for an untracked cross-repository reference", async () => {
-    mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", { overrides: overrides() });
+  // Answers the add and the resolve for other/repo, and the pull request read
+  // once added; until then the read says the repository isn't tracked.
+  function addOverrides(pullRead: () => Response | Promise<Response> = () => otherPull()) {
+    let added = false;
+    return [
+      (req: { method: string; url: URL }) => {
+        if (req.method === "POST" && req.url.pathname === "/api/v1/repos/bulk") {
+          added = true;
+          return jsonResponse(
+            {
+              repos: [
+                {
+                  provider: "github",
+                  platform_host: "github.com",
+                  owner: "other",
+                  name: "repo",
+                  repo_path: "other/repo",
+                },
+              ],
+            },
+            201,
+          );
+        }
+        if (req.method === "POST" && req.url.pathname === "/api/v1/repo/github/other/repo/resolve/77")
+          return jsonResponse({ number: 77, item_type: "pr", repo_tracked: added });
+        if (!/^\/api\/v1\/pulls\/github\/other\/repo\/77(\/sync\/async)?$/.test(req.url.pathname)) return null;
+        if (added) return pullRead();
+        return jsonResponse({ status: 404, code: "repoNotFound", title: "Not Found", detail: "repo not found" }, 404);
+      },
+      ...overrides(),
+    ];
+  }
+
+  function otherPull(): Response {
+    return jsonResponse(pullDetail("other", "repo", 77, "External follow-up PR", []));
+  }
+
+  it("adds an untracked cross-repository reference's repository and opens it", async () => {
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", { overrides: addOverrides() });
     await vi.waitFor(() => expect(detailTitle()).toContain("Add widget caching layer"), WAIT);
 
-    const link = document.querySelector<HTMLAnchorElement>('a.item-ref[data-owner="other"]')!;
-    let captured = true;
-    document.addEventListener(
-      "click",
-      (event) => {
-        captured = event.defaultPrevented;
-        // Keep the test runner iframe in place after observing Forge's handler.
-        event.preventDefault();
-      },
-      { once: true },
-    );
     await page.getByRole("link", { name: "External follow-up PR", exact: false }).click();
+    await page.getByRole("button", { name: "Add and open" }).click();
 
-    expect(captured).toBe(false);
-    expect(link.href).toBe("https://github.com/other/repo/pull/77");
-    expect(link.target).toBe("_blank");
-    expect(mounted.api.requests.some((r) => r.url.pathname === "/api/v1/repo/github/other/repo/resolve/77")).toBe(
-      false,
-    );
-    expect(window.location.pathname).toBe("/pulls/github/acme/widgets/1");
+    await vi.waitFor(() => expect(window.location.pathname).toBe("/pulls/github/other/repo/77"), WAIT);
+    await vi.waitFor(() => expect(detailTitle()).toContain("External follow-up PR"), WAIT);
+    const bulk = mounted.api.requests.find((r) => r.url.pathname === "/api/v1/repos/bulk");
+    expect(JSON.parse(bulk?.bodyText ?? "{}")).toEqual({
+      repos: [{ provider: "github", host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }],
+    });
+  });
+
+  it("adds an untracked pull request's repository from its page and shows loading until it opens", async () => {
+    const release = Promise.withResolvers<void>();
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", {
+      overrides: addOverrides(async () => {
+        await release.promise;
+        return otherPull();
+      }),
+    });
+    await vi.waitFor(() => expect(detailTitle()).toContain("Add widget caching layer"), WAIT);
+
+    navigate("/pulls/github/other/repo/77");
+    await page.getByRole("button", { name: "Add other/repo" }).click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Loading…"), WAIT);
+    expect(detailTitle()).not.toContain("Add widget caching layer");
+    release.resolve();
+    await vi.waitFor(() => expect(detailTitle()).toContain("External follow-up PR"), WAIT);
   });
 
   it.each([

@@ -195,6 +195,9 @@
         <span class="muted">No Kata daemons configured.</span>
       {/if}
     </label>
+    {#if !rosterLoading && daemonOptions.length === 0}
+      <div><Button size="sm" onclick={() => void loadRoster()}>Check again</Button></div>
+    {/if}
 
     <div class="field">
       <span>Issue</span>

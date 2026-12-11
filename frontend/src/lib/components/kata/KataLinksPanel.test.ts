@@ -237,6 +237,29 @@ describe("KataLinksPanel", () => {
     expect(screen.getByRole("button", { name: "Unlink KT-1" })).toBeTruthy();
   });
 
+  it("rechecks links from a daemon diagnostic", async () => {
+    const { client, methods } = listAndDetailClient([link()], detail(), {
+      state: "unavailable",
+      diagnostics: [{ daemon_id: "daemon-a", reason: "Kata daemon is not reachable" }],
+    });
+    methods.listLinks.mockResolvedValueOnce(
+      response([link()], {
+        state: "unavailable",
+        diagnostics: [{ daemon_id: "daemon-a", reason: "Kata daemon is not reachable" }],
+      }),
+    );
+    methods.listLinks.mockResolvedValueOnce(response([link()]));
+    renderPanel(client);
+
+    const diagnostic = await screen.findByText(/Kata daemon is not reachable/);
+    await fireEvent.click(
+      within(diagnostic.closest(".diagnostics") as HTMLElement).getByRole("button", { name: "Check again" }),
+    );
+
+    await waitFor(() => expect(screen.queryByText(/Kata daemon is not reachable/)).toBeNull());
+    expect(methods.listLinks).toHaveBeenCalledTimes(2);
+  });
+
   it("explains why workspace creation is unavailable for the selected task", async () => {
     const unavailableWorkspace: NonNullable<Link["workspace"]> = {
       available: false,

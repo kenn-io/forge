@@ -97,6 +97,32 @@ describe("KataLinkDialog", () => {
     expect(screen.queryByText(/local daemon not running/)).toBeNull();
   });
 
+  it("rechecks the daemon list after its first load fails", async () => {
+    const get = vi
+      .fn<KataService["listKataDaemons"]>()
+      .mockRejectedValueOnce(new Error("Forge unreachable"))
+      .mockResolvedValueOnce({
+        daemons: [
+          {
+            id: "local",
+            url: "http://local",
+            health: "connected",
+            auth: "none",
+            default: true,
+            api_schema_version: "0.13.0",
+          },
+        ],
+      });
+    renderDialog(clientWith(get));
+
+    expect(await screen.findByText("Forge unreachable")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    expect(await screen.findByRole("combobox", { name: /Kata daemon: local/ })).toBeTruthy();
+    expect(screen.queryByText("Forge unreachable")).toBeNull();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
   it("debounces reference search and submits the selected canonical identity", async () => {
     const get = vi.fn<(operation: string) => void>();
     const listDaemons = vi.fn(() => {

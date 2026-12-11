@@ -334,6 +334,7 @@
       {#each store.diagnostics() as diagnostic (`${diagnostic.daemon_id}:${diagnostic.reason}`)}
         <span>{diagnostic.daemon_id}: {diagnostic.reason}</span>
       {/each}
+      <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Check again</Button>
     </div>
   {/if}
 
@@ -508,6 +509,7 @@
 
   .diagnostics {
     display: grid;
+    justify-items: start;
     gap: var(--space-1);
     background: var(--surface-warning-subtle);
     color: var(--text-secondary);

@@ -1484,4 +1484,64 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
       assert.deepStrictEqual(observedBodies, [{ hidden: true }]);
     }),
   );
+
+  it.effect("keeps a rejected MCP diff-cache size as a failure", () =>
+    Effect.gen(function* () {
+      const configured = makeSettings();
+      const fetch: typeof globalThis.fetch = (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return Promise.resolve(
+          request.method === "PUT"
+            ? Response.json(
+                { code: "badRequest", detail: "mcp diff cache size overflows bytes", type: "about:blank" },
+                { status: 400 },
+              )
+            : Response.json(configured),
+        );
+      };
+      vi.stubGlobal("fetch", fetch);
+
+      const workflow = yield* SettingsWorkflow;
+      const failure = yield* workflow.persist(() => ({ mcp: { diff_cache_mb: 8796093022208 } })).pipe(Effect.flip);
+
+      assert.strictEqual(failure._tag, "ApiProblemError");
+    }),
+  );
+
+  it.effect("treats a rejected bulk add of a differently cased saved repository as added", () =>
+    Effect.gen(function* () {
+      const configured = makeSettings([
+        {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "Acme",
+          name: "Widget",
+          repo_path: "Acme/Widget",
+          is_glob: false,
+          issue_pr_references: false,
+          matched_repo_count: 0,
+          hidden_from_ui: false,
+        },
+      ]);
+      const fetch: typeof globalThis.fetch = (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return Promise.resolve(
+          request.method === "POST"
+            ? Response.json(
+                { code: "badRequest", detail: "all selected repositories are already configured", type: "about:blank" },
+                { status: 400 },
+              )
+            : Response.json(configured),
+        );
+      };
+      vi.stubGlobal("fetch", fetch);
+
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.bulkAddRepos([
+        { provider: "github", host: "github.com", owner: "acme", name: "widget", repo_path: "acme/widget" },
+      ]);
+
+      assert.strictEqual(result.repos[0]?.name, "Widget");
+    }),
+  );
 });

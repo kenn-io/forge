@@ -243,7 +243,7 @@ function containsRepoInput(settings: SettingsSnapshot, input: RepoInput): boolea
     (repo) =>
       canonicalProvider(repo.provider) === canonicalProvider(input.provider) &&
       resolvedPlatformHost(repo.provider, repo.platform_host) === resolvedPlatformHost(input.provider, requestedHost) &&
-      repo.repo_path === requestedPath,
+      repo.repo_path.toLowerCase() === requestedPath.toLowerCase(),
   );
 }
 
@@ -307,6 +307,8 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
       Object.entries(request.notifications).every(
         ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
       )) &&
+    (request.mcp === undefined ||
+      Object.entries(request.mcp).every(([key, value]) => settings.mcp[key as keyof typeof settings.mcp] === value)) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&

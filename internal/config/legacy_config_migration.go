@@ -89,7 +89,7 @@ func migrateLegacyConfig(configPath string) error {
 	case err != nil:
 		return fmt.Errorf("inspect Kenn Forge config %s: %w", configPath, err)
 	case bytes.Equal(destination, transformed):
-	case bytes.Equal(destination, []byte(defaultConfigContents())):
+	case isDefaultConfigContents(destination):
 		if err := atomicfile.Replace(tmpPath, configPath); err != nil {
 			return fmt.Errorf("replace generated config %s: %w", configPath, err)
 		}
@@ -98,6 +98,31 @@ func migrateLegacyConfig(configPath string) error {
 	}
 
 	return writeLegacyConfigMigrationMarker(markerPath)
+}
+
+// LoadNextStart is LoadPending, except that it also previews the legacy config
+// the next daemon start would put in place of an untouched default config.
+func LoadNextStart(path string) (*Config, error) {
+	if os.Getenv("KENN_FORGE_HOME") != "" || filepath.Clean(path) != filepath.Clean(DefaultConfigPath()) {
+		return LoadPending(path)
+	}
+	if current, err := os.ReadFile(path); err != nil || !isDefaultConfigContents(current) {
+		return LoadPending(path)
+	}
+	oldHome := legacyDefaultHome()
+	source, marker, err := readLegacyConfigSource(oldHome, DefaultDataDir())
+	if err != nil {
+		return nil, err
+	}
+	// A v1 marker means the migration keeps the file on disk.
+	if source == nil || marker == "v1\n" {
+		return LoadPending(path)
+	}
+	return loadLegacyPreview(path, source, oldHome)
+}
+
+func isDefaultConfigContents(body []byte) bool {
+	return bytes.Equal(body, []byte(defaultConfigContents()))
 }
 
 // LoadPending loads path, or for a missing default config the one the first
@@ -110,7 +135,6 @@ func LoadPending(path string) (*Config, error) {
 	if !errors.Is(err, os.ErrNotExist) || filepath.Clean(path) != filepath.Clean(DefaultConfigPath()) {
 		return cfg, err
 	}
-	body := []byte(defaultConfigContents())
 	if os.Getenv("KENN_FORGE_HOME") == "" {
 		oldHome := legacyDefaultHome()
 		source, marker, err := readLegacyConfigSource(oldHome, DefaultDataDir())
@@ -121,10 +145,22 @@ func LoadPending(path string) (*Config, error) {
 			return nil, fmt.Errorf("complete legacy config migration to %s: %w", path, os.ErrNotExist)
 		}
 		if source != nil {
-			body, _ = transformLegacyConfig(source, oldHome, DefaultDataDir())
+			return loadLegacyPreview(path, source, oldHome)
 		}
 	}
-	cfg, err = decodeConfig(path, body, Overrides{})
+	return decodePending(path, []byte(defaultConfigContents()))
+}
+
+func loadLegacyPreview(path string, source []byte, oldHome string) (*Config, error) {
+	body, err := transformLegacyConfig(source, oldHome, DefaultDataDir())
+	if err != nil {
+		return nil, err
+	}
+	return decodePending(path, body)
+}
+
+func decodePending(path string, body []byte) (*Config, error) {
+	cfg, err := decodeConfig(path, body, Overrides{})
 	if err != nil {
 		return cfg, err
 	}

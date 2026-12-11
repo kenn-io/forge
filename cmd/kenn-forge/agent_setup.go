@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	shellquote "github.com/kballard/go-shellquote"
@@ -16,13 +17,41 @@ import (
 	"go.kenn.io/kit/agentsetup"
 )
 
-func newAgentCommand(load mcpQuickstartLoader) *cobra.Command {
+func newAgentCommand(load mcpQuickstartLoader, runner daemonCommandRunner) *cobra.Command {
 	group := &cobra.Command{Use: "agent", Short: "Connect agents to Forge", Args: cobra.NoArgs}
 	var setup *cobra.Command
 	configPath := config.DefaultConfigPath()
+	discover := func() (mcpQuickstartInfo, error) {
+		info, err := load(setup.Context(), configPath, 5*time.Second)
+		if err != nil || info.pid != 0 {
+			return info, err
+		}
+		// A running daemon uses the file on disk, so only a stopped one gets
+		// the preview of the settings its next start will use.
+		next, err := config.LoadNextStart(configPath)
+		if err != nil {
+			return mcpQuickstartInfo{}, err
+		}
+		info = stoppedMCPQuickstart(next.MCPEnabled(), configPath)
+		check, _ := setup.Flags().GetBool("check")
+		printOnly, _ := setup.Flags().GetBool("print")
+		if !info.Enabled || check || printOnly {
+			return info, nil
+		}
+		if err := runner.Start(setup.Context(), configPath, setup.ErrOrStderr()); err != nil {
+			return mcpQuickstartInfo{}, err
+		}
+		return load(setup.Context(), configPath, 5*time.Second)
+	}
+	// Several agents share one look at the daemon and at most one start.
+	var discoverOnce func() (mcpQuickstartInfo, error)
 	options := agentsetup.Options{
 		SetupCommand: "kenn-forge agent setup",
 		Items: func(agent string) ([]agentsetup.Item, error) {
+			// Items runs only after agent names are accepted. Discovery comes
+			// before the hook target because starting the daemon can import old
+			// settings and change where hooks report.
+			info, discoveryErr := discoverOnce()
 			target, err := resolveAgentHookTarget(configPath, "")
 			var hooks agentsetup.Item
 			if err != nil {
@@ -32,7 +61,6 @@ func newAgentCommand(load mcpQuickstartLoader) *cobra.Command {
 			} else {
 				hooks = agentsetup.Hooks(agent, target.options(agenthook.Agent(agent)))
 			}
-			info, discoveryErr := load(setup.Context(), configPath, 5*time.Second)
 			selected, _ := setup.Flags().GetStringSlice("agent")
 			command := setupCommand(configPath)
 			if len(selected) > 0 {
@@ -61,6 +89,7 @@ func newAgentCommand(load mcpQuickstartLoader) *cobra.Command {
 		if flagErr != nil {
 			return flagErr
 		}
+		discoverOnce = sync.OnceValues(discover)
 		configured.SetOut(cmd.OutOrStdout())
 		configured.SetContext(cmd.Context())
 		err := configured.RunE(configured, args)

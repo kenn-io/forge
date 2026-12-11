@@ -513,12 +513,7 @@ func (s *Handlers) StartConfigWatcher() {
 func (s *Handlers) HandleConfigFileChanged() {
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
-	s.HandleConfigFileChangedLocked()
-}
-
-// HandleConfigFileChangedLocked applies a saved config while the caller holds ConfigReloadMu.
-func (s *Handlers) HandleConfigFileChangedLocked() ConfigChangedEvent {
-	return s.handleConfigFileChangedLocked(false)
+	s.handleConfigFileChangedLocked(false)
 }
 
 // HandleAccountSavedLocked applies a config written by an account save while
@@ -602,17 +597,18 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 			Error: SanitizeConfigError(err, (*s.CfgPath)),
 		}
 	}
-	if skipTokenProbes {
+	if !skipTokenProbes {
 		// Account saves skip the probes; see HandleAccountSavedLocked.
-	} else if err := s.ValidateReloadProviderTokenSources(ctx, newCfg); err != nil {
-		slog.Warn(
-			"config reload failed provider token validation; keeping last-known-good",
-			"path", (*s.CfgPath),
-			"err", err,
-		)
-		return ConfigChangedEvent{
-			Valid: false,
-			Error: SanitizeConfigError(err, (*s.CfgPath)),
+		if err := s.ValidateReloadProviderTokenSources(ctx, newCfg); err != nil {
+			slog.Warn(
+				"config reload failed provider token validation; keeping last-known-good",
+				"path", (*s.CfgPath),
+				"err", err,
+			)
+			return ConfigChangedEvent{
+				Valid: false,
+				Error: SanitizeConfigError(err, (*s.CfgPath)),
+			}
 		}
 	}
 

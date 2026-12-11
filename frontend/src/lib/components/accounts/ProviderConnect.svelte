@@ -105,6 +105,7 @@
         <label>Host <TextInput block bind:value={host} disabled={busy || provider === "github"} placeholder={hostHint} /></label>
       {/if}
       <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
+      {#if provider === "github"}<p class="hint">Use a classic token with the <code>repo</code> and <code>read:org</code> scopes. <a href="https://github.com/settings/tokens/new?scopes=repo,read:org" target="_blank" rel="noopener noreferrer">Create one on GitHub</a></p>{/if}
       <Button disabled={busy || !host || !token} onclick={connect} label={submitLabel}>{#if busy}<Spinner size={13} />{/if}</Button>
       {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
     </div>
@@ -114,12 +115,16 @@
 
 <style>
   .connect { display: grid; justify-items: start; gap: var(--space-3); }
-  .fields, .code, .actions { display: flex; gap: var(--space-3); }
-  .fields { align-items: end; }
+  .code, .actions { display: flex; gap: var(--space-3); }
+  .fields { display: grid; grid-template-columns: repeat(4, auto); gap: var(--space-3); align-items: end; }
+  .fields > .hint { grid-column: 2; grid-row: 2; }
+  .fields:has(> .hint) { margin-bottom: var(--space-4); }
   .code { align-items: center; }
-  label, .field { display: grid; gap: var(--space-1); flex: 1; }
+  label, .field { display: grid; gap: var(--space-1); }
   .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }
   code { font-size: var(--font-size-lg); }
   .error { color: var(--accent-red); margin: 0; }
-  @media (max-width: 640px) { .fields { align-items: stretch; flex-direction: column; } }
+  .hint { contain: inline-size; justify-self: stretch; margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
+  .hint code { font-size: inherit; }
+  @media (max-width: 640px) { .fields { grid-template-columns: minmax(0, 1fr); align-items: stretch; } .fields > .hint { grid-column: auto; grid-row: auto; } }
 </style>

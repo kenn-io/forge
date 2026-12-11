@@ -289,7 +289,7 @@ func TestConnectOrganizationToken(t *testing.T) {
 	require.Equal(t, "org-a-token-2", read(first))
 
 	fail.Store(true)
-	require.Equal(t, http.StatusInternalServerError, connect("org-a", "org-a-token-2").Code)
+	require.Equal(t, http.StatusInternalServerError, connect("org-a", "org-a-token-3").Code)
 	require.Equal(t, "org-a-token-2", read(first), "a failed save keeps the token Forge reads")
 	fail.Store(false)
 

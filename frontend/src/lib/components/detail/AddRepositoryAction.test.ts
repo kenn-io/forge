@@ -20,13 +20,17 @@ const ref = {
 };
 
 const addedRepos = [{ provider: "github", owner: "other", name: "repo" }];
+const bulkAdded = {
+  repos: addedRepos,
+  added: [{ provider: "github", platform_host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }],
+};
 
 function setup(
   services: { bulkAddRepos?: () => Promise<unknown>; resolveRepoItem?: () => Promise<unknown> },
   props: Record<string, unknown> = {},
 ) {
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
-  const bulkAddRepos = vi.fn(services.bulkAddRepos ?? (async () => ({ repos: addedRepos })));
+  const bulkAddRepos = vi.fn(services.bulkAddRepos ?? (async () => bulkAdded));
   const resolveRepoItem = vi.fn(
     services.resolveRepoItem ?? (async () => ({ number: 77, item_type: "pr", repo_tracked: true })),
   );
@@ -82,14 +86,13 @@ it("shows why an add failed, and Retry adds again before opening", async () => {
 
   await screen.findByRole("alert");
   expect(resolveRepoItem).not.toHaveBeenCalled();
-  bulkAddRepos.mockResolvedValue({ repos: addedRepos });
+  bulkAddRepos.mockResolvedValue(bulkAdded);
   await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it("opens the item once sync has the added repository", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+it("shows the lookup error after an add and Retry opens the item without adding again", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     { resolveRepoItem: async () => ({ number: 77, repo_tracked: false }) },
@@ -98,9 +101,11 @@ it("opens the item once sync has the added repository", async () => {
 
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
-  await waitFor(() => expect(resolveRepoItem).toHaveBeenCalledTimes(1));
+  await screen.findByRole("alert");
+  expect(resolveRepoItem).toHaveBeenCalledTimes(1);
+  expect(onResolved).not.toHaveBeenCalled();
   resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-  await vi.advanceTimersByTimeAsync(1000);
+  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
@@ -119,7 +124,7 @@ it("refreshes configured repositories, sync status, and the catalog when the dia
   await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
   await waitFor(() => expect(bulkAddRepos).toHaveBeenCalledTimes(1));
   await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  finishAdd({ repos: addedRepos });
+  finishAdd(bulkAdded);
 
   await waitFor(() => expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos));
   expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();

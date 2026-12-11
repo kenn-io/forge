@@ -1202,6 +1202,29 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
       ]);
 
       assert.strictEqual(result.repos[0]?.provider, "gitlab");
+      assert.deepStrictEqual(result.added, []);
+    }),
+  );
+
+  it.effect("returns the repositories a bulk add created next to the settings", () =>
+    Effect.gen(function* () {
+      const added = [
+        {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: "new-name",
+          repo_path: "acme/new-name",
+        },
+      ];
+      vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ ...makeSettings(), added }, { status: 201 })));
+
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.bulkAddRepos([
+        { provider: "github", owner: "acme", name: "old-name", repo_path: "acme/old-name" },
+      ]);
+
+      assert.deepStrictEqual(result.added, added);
     }),
   );
 

@@ -2522,12 +2522,15 @@ name = "widget"
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
 	assert.GreaterOrEqual(getCalls.Load(), callsAfterSetup+2)
 
-	var resp spokeapi.SettingsResponse
+	var resp repoapi.BulkAddReposBody
 	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
 	require.Len(resp.Repos, 3)
 	assert.Equal("acme", resp.Repos[1].Owner)
 	assert.Equal("api", resp.Repos[1].Name)
 	assert.Equal("worker", resp.Repos[2].Name)
+	require.Len(resp.Added, 2)
+	assert.Equal("api", resp.Added[0].Name)
+	assert.Equal("worker", resp.Added[1].Name)
 	assert.True(syncer.IsTrackedRepo("acme", "api"))
 	assert.True(syncer.IsTrackedRepo("acme", "worker"))
 
@@ -2536,6 +2539,50 @@ name = "widget"
 	require.Len(cfg2.Repos, 3)
 	assert.Equal("api", cfg2.Repos[1].Name)
 	assert.Equal("worker", cfg2.Repos[2].Name)
+}
+
+func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	mock := &serverfake.MockGH{
+		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+			if repo == "old-name" {
+				repo = "new-name"
+			}
+			return &gh.Repository{
+				Name:     new(repo),
+				Owner:    &gh.User{Login: new(owner)},
+				Archived: new(false),
+			}, nil
+		},
+	}
+	srv, _, _, _ := servertest.SetupTestServerWithConfigContent(t, `
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN"
+host = "127.0.0.1"
+port = 8091
+
+[[repos]]
+owner = "acme"
+name = "widget"
+`, mock)
+
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+		"repos": []map[string]string{
+			{"provider": "github", "host": "github.com", "owner": "other", "name": "old-name", "repo_path": "other/old-name"},
+		},
+	})
+
+	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+	var resp repoapi.BulkAddReposBody
+	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
+	require.Len(resp.Added, 1)
+	assert.Equal("github", resp.Added[0].Provider)
+	assert.Equal("other", resp.Added[0].Owner)
+	assert.Equal("new-name", resp.Added[0].Name)
+	assert.Equal("other/new-name", resp.Added[0].RepoPath)
+	assert.Len(resp.Repos, 2)
 }
 
 func TestHandleBulkAddReposPersistsGitLabProviderIdentity(t *testing.T) {

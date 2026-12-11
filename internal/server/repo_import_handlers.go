@@ -11,13 +11,12 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/repoapi"
 	"go.kenn.io/forge/internal/server/settingsapi"
-	"go.kenn.io/forge/internal/server/spokeapi"
 )
 
 func (s *Server) applyBulkExactRepos(
 	ctx context.Context,
 	resolved []repoapi.ResolvedBulkRepo,
-) (spokeapi.SettingsResponse, error) {
+) (repoapi.BulkAddReposBody, error) {
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
@@ -35,7 +34,7 @@ func (s *Server) applyBulkExactRepos(
 	if len(addConfigs) == 0 {
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
+		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
 			httpapi.CodeBadRequest,
 			"all selected repositories are already configured",
 			nil,
@@ -48,7 +47,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
+		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
 			httpapi.CodeBadRequest, err.Error(), nil,
 		)}
 	}
@@ -56,7 +55,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
+		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
 			"save config: " + err.Error(),
 		)}
 	}
@@ -64,7 +63,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
+		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
 	}
 	s.settingsapi.MergeTrackedRepos(addRefs)
 	s.streamapi.ApplyWorkspaceConfigLocked()
@@ -73,11 +72,11 @@ func (s *Server) applyBulkExactRepos(
 
 	body, err := s.buildLocalSettingsResponse(ctx)
 	if err != nil {
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{
+		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	return body, nil
+	return repoapi.BulkAddReposBody{SettingsResponse: body, Added: repoapi.AddedRepos(addRefs)}, nil
 }
 
 func (s *Server) bulkAddRepos(

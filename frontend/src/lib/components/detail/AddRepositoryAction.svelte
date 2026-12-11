@@ -3,7 +3,7 @@
   import { onDestroy } from "svelte";
   import { Button } from "@kenn-io/kit-ui";
   import { resolvedPlatformHost } from "../../api/provider-routes.js";
-  import type { ConfigRepo } from "../../api/types.js";
+  import type { AddedRepo } from "../../api/generated/models/index.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -39,14 +39,11 @@
     destroyed = true;
   });
 
-  function addedReference(target: ResolvableItemReference, before: ConfigRepo[], after: ConfigRepo[]): ResolvableItemReference {
-    const key = (repo: { owner: string; name: string }) => `${repo.owner}/${repo.name}`.toLowerCase();
-    const known = new Set(before.map(key));
-    const repo =
-      after.find((candidate) => key(candidate) === key(target)) ??
-      after.find((candidate) => candidate.provider === target.provider && !known.has(key(candidate)));
+  // One repository was requested, so the server reports one. Anything else keeps the link's reference.
+  function addedReference(target: ResolvableItemReference, added: readonly AddedRepo[]): ResolvableItemReference {
+    const repo = added.length === 1 ? added[0] : undefined;
     if (!repo) return target;
-    return { ...target, owner: repo.owner, name: repo.name, repoPath: repo.repo_path || `${repo.owner}/${repo.name}` };
+    return { ...target, owner: repo.owner, name: repo.name, repoPath: repo.repo_path };
   }
 
   export function getPhase(): "adding" | "resolving" | null {
@@ -66,7 +63,6 @@
       Effect.gen(function* () {
         if (!added) {
           const workflow = yield* SettingsWorkflow;
-          const before = settings.getConfiguredRepos?.() ?? [];
           const saved = yield* Effect.result(workflow.bulkAddRepos([
             {
               provider: target.provider,
@@ -87,7 +83,7 @@
           sync.refreshSyncStatus();
           // Links to the repository go to Forge again once the catalog has it.
           yield* (yield* RepositoryReads).refresh.pipe(Effect.ignore);
-          added = addedReference(target, before, saved.success.repos);
+          added = addedReference(target, saved.success.added);
           if (destroyed) return;
           phase = "resolving";
         }

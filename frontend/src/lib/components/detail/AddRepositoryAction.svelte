@@ -28,7 +28,7 @@
   const { settings, sync } = getStores();
 
   let phase = $state<"adding" | "resolving" | null>(null);
-  // Set once the repository is in Forge, so Retry only opens the item. It carries the owner
+  // Set once the server reports the added repository, so Retry only opens the item. It carries the owner
   // and name the provider reports now, which differ from the link's when the repository was renamed.
   let added = $state<ResolvableItemReference | null>(null);
   let error = $state<string | null>(null);
@@ -39,10 +39,10 @@
     destroyed = true;
   });
 
-  // One repository was requested, so the server reports one. Anything else keeps the link's reference.
-  function addedReference(target: ResolvableItemReference, added: readonly AddedRepo[]): ResolvableItemReference {
+  // One repository was requested, so the server reports one. Anything else leaves Retry to add again.
+  function addedReference(target: ResolvableItemReference, added: readonly AddedRepo[]): ResolvableItemReference | null {
     const repo = added.length === 1 ? added[0] : undefined;
-    if (!repo) return target;
+    if (!repo) return null;
     return { ...target, owner: repo.owner, name: repo.name, repoPath: repo.repo_path };
   }
 
@@ -87,7 +87,7 @@
           if (destroyed) return;
           phase = "resolving";
         }
-        const resolution = yield* resolveItemReferenceEffect(added);
+        const resolution = yield* resolveItemReferenceEffect(added ?? target);
         if (destroyed) return;
         phase = null;
         if (resolution.kind === "item") onResolved(resolution.item);

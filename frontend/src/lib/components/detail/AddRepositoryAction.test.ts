@@ -160,6 +160,29 @@ it("shows the lookup error after an add and Retry opens the item without adding 
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
+it("Retry adds again when a recovered add reported no repository, then opens the current name", async () => {
+  const onResolved = vi.fn();
+  const { bulkAddRepos, resolveRepoItem } = setup(
+    {
+      bulkAddRepos: async () => ({ repos: addedRepos, added: [] }),
+      resolveRepoItem: async (params) =>
+        params.name === renamed.name
+          ? { number: 77, item_type: "pr", repo_tracked: true }
+          : { number: 77, repo_tracked: false },
+    },
+    { onResolved, ref: oldLink },
+  );
+
+  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
+
+  await screen.findByRole("alert");
+  bulkAddRepos.mockResolvedValue({ repos: addedRepos, added: [renamed] });
+  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+  expect(bulkAddRepos).toHaveBeenCalledTimes(2);
+  expect(resolveRepoItem.mock.lastCall?.[0]).toEqual(expect.objectContaining({ name: renamed.name }));
+});
+
 it("refreshes configured repositories, sync status, and the catalog when the dialog closes during a successful add", async () => {
   let finishAdd!: (value: unknown) => void;
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };

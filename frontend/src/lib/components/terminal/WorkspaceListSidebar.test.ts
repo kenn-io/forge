@@ -1613,6 +1613,68 @@ describe("WorkspaceListSidebar", () => {
     expect(container.querySelectorAll(".ws-row")).toHaveLength(6);
   });
 
+  it("filters workspaces by whether an issue or a pull request started them", async () => {
+    const base = workspaceFixture({
+      id: "ws-pr",
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widgets",
+      number: 1,
+      title: "From pull request",
+    });
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          base,
+          { ...base, id: "ws-issue", item_number: 2, item_type: "issue", mr_title: "From issue" },
+          {
+            ...base,
+            id: "ws-kata",
+            item_number: 0,
+            item_type: "kata_task",
+            mr_title: null,
+            item_key: "kata:ZGVza3RvcA:cHJvamVjdC1rYXRh:aXNzdWUta2F0YS0x",
+            kata: {
+              daemon_id: "desktop",
+              project_uid: "project-kata",
+              issue_uid: "issue-kata-1",
+              short_id: "task-1",
+              title: "From Kata task",
+            },
+          },
+          {
+            ...base,
+            id: "ws-adhoc",
+            item_number: 0,
+            item_type: "adhoc",
+            associated_pr_number: 5,
+            mr_title: "Ad hoc change",
+          },
+        ],
+      },
+    });
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "ws-pr" } });
+    await screen.findByText("From pull request");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const originRow = () => screen.getByRole("button", { name: /^Created from issue/ });
+    await fireEvent.click(originRow());
+    expect(rowTitles(container)).toEqual(["From issue", "From Kata task"]);
+    expect(container.querySelector(".sidebar-header-count")?.textContent).toBe("2/4");
+    expect(container.querySelector(".kit-filter-dropdown__badge")?.textContent).toBe("1");
+
+    await fireEvent.click(originRow());
+    expect(rowTitles(container)).toEqual(["From pull request"]);
+
+    await fireEvent.click(originRow());
+    expect(container.querySelectorAll(".ws-row")).toHaveLength(4);
+
+    await fireEvent.click(originRow());
+    await fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(container.querySelectorAll(".ws-row")).toHaveLength(4);
+  });
+
   it("sorts flat by creation time and drops group headers", async () => {
     mockGet.mockResolvedValue({
       data: { workspaces: sortFixtures() },

@@ -1,12 +1,17 @@
 import type { ComponentProps } from "svelte";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
-import { navigate } from "../../stores/router.svelte.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
-import AccountsSettings from "./AccountsSettings.svelte";
-import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
+import type AccountsSettingsType from "./AccountsSettings.svelte";
+
+let AccountsSettings: typeof AccountsSettingsType;
+import type { renderWithAppRuntime as RenderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
+
+let renderWithAppRuntime: typeof RenderWithAppRuntime;
+let cleanup: typeof import("@testing-library/svelte").cleanup;
+let navigate: typeof import("../../stores/router.svelte.js").navigate;
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn(),
@@ -42,22 +47,17 @@ function renderAccounts(componentProps: ComponentProps<typeof AccountsSettings> 
   renderWithAppRuntime(AccountsSettings, componentProps);
 }
 
-// The restart line is module state that outlives a component, so a test that
-// leaves it showing would satisfy a later test's assertion on it.
-async function clearRestartLine(): Promise<void> {
-  vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
-  const view = renderWithAppRuntime(AccountsSettings, {});
-  const restart = within(view.container).queryByRole("button", { name: "Restart now" });
-  if (restart) {
-    await fireEvent.click(restart);
-    await waitFor(() => expect(within(view.container).queryByText("Restart Forge to use this token.")).toBeNull());
-  }
-  view.unmount();
-}
-
 describe("AccountsSettings", () => {
-  afterEach(async () => {
-    await clearRestartLine();
+  beforeEach(async () => {
+    vi.resetModules();
+    AccountsSettings = (await import("./AccountsSettings.svelte")).default;
+    renderWithAppRuntime = (await import("../../../test/renderWithAppRuntime.js")).renderWithAppRuntime;
+    cleanup = (await import("@testing-library/svelte")).cleanup;
+    navigate = (await import("../../stores/router.svelte.js")).navigate;
+  });
+
+  afterEach(() => {
+    cleanup();
     window.history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
     vi.mocked(navigateToURL).mockReset();
@@ -214,23 +214,15 @@ describe("AccountsSettings", () => {
     expect(screen.getByText("Ready")).toBeTruthy();
   });
 
-  it("adds an organization token and keeps the restart line across visits", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
-    });
-    vi.mocked(connectAccount).mockResolvedValue({
-      kind: "github",
-      host: "github.com",
-      login: "other-user",
-      ready: true,
-      restartRequired: true,
-    });
-    const first = renderWithAppRuntime(AccountsSettings, {});
+  async function openOrganizationForm(): Promise<void> {
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
+    renderAccounts();
     await fireEvent.click(await screen.findByRole("button", { name: "Add organization token" }));
-    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
-    expect(
-      screen.getByText("Add a token for one organization. Saving replaces any token it already has."),
-    ).toBeTruthy();
+  }
+
+  it("requires a nonblank organization and token", async () => {
+    await openOrganizationForm();
+    expect(screen.getByText("Add a token for one organization. Saving replaces any token it already has.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     expect(screen.getByRole("group", { name: "Host" }).textContent).toContain("github.com");
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
@@ -240,19 +232,35 @@ describe("AccountsSettings", () => {
     expect(save.disabled).toBe(true);
     await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: " org-a " } });
     expect(save.disabled).toBe(false);
-    await fireEvent.click(save);
-    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+  });
+
+  it("saves an organization token", async () => {
+    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "other-user", ready: true, restartRequired: false });
+    await openOrganizationForm();
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
+    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: " org-a " } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    await waitFor(() => expect(screen.queryByLabelText("Organization")).toBeNull());
     expect(connectAccount).toHaveBeenCalledWith(
       { kind: "github", host: "github.com", owner: "org-a", token: "org-token" },
       { signal: expect.any(AbortSignal) as AbortSignal },
     );
-    expect(screen.queryByLabelText("Organization")).toBeNull();
+  });
 
+  it("keeps the restart line across visits until restarting", async () => {
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
+    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "other-user", ready: true, restartRequired: true });
+    const first = renderWithAppRuntime(AccountsSettings, {});
+    await fireEvent.click(await screen.findByRole("button", { name: "Add organization token" }));
+    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
+    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: "org-a" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
     first.unmount();
     const onRestarted = vi.fn();
     renderWithAppRuntime(AccountsSettings, { onRestarted });
     expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
-
     vi.mocked(listAccounts).mockClear();
     await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
     await waitFor(() => expect(onRestarted).toHaveBeenCalledWith(restartedSettings));

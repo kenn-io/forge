@@ -483,12 +483,19 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			if tc.wantError {
-				_, err = recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "org-a", "example-token")
-				require.NoError(t, err, "an organization token may belong to another user")
-			}
 		})
 	}
+}
+
+func TestValidateGitHubOrganizationTokenAllowsDifferentAccount(t *testing.T) {
+	key := tokenauth.Key{Platform: "github", Host: "github.com"}
+	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{
+		key: {identityBound: true, writeIdentity: github.IdentityKey{Host: "github.com", Principal: "user:8"}},
+	}}
+	var token string
+	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: &atomic.Int32{}, token: &token}, git: routes}
+	_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "org-a", "example-token")
+	require.NoError(t, err)
 }
 
 func TestLateProviderCredentialRoute(t *testing.T) {

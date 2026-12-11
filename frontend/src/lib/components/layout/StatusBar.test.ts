@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../../api/types.js";
 import { type LabelFilters } from "../../utils/label-filter.js";
+import { accountsPath } from "../accounts/organizationToken.js";
 
 const activityState = vi.hoisted(() => ({
   page: "activity",
@@ -301,7 +302,7 @@ describe("StatusBar Activity counts", () => {
 
     expect(screen.getByRole("button", { name: "2 repos failing" })).toBeTruthy();
     screen.getByRole("button", { name: "add token for org-a" }).click();
-    expect(navigate).toHaveBeenCalledWith("/settings?section=settings-accounts&organization=org-a");
+    expect(navigate).toHaveBeenCalledWith(accountsPath("org-a"));
   });
 
   it("lists every organization a token could fix in one menu", async () => {
@@ -322,6 +323,6 @@ describe("StatusBar Activity counts", () => {
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.textContent?.trim())).toEqual(["add token for org-a", "add token for org-b"]);
     items[1]!.click();
-    expect(navigate).toHaveBeenCalledWith("/settings?section=settings-accounts&organization=org-b");
+    expect(navigate).toHaveBeenCalledWith(accountsPath("org-b"));
   });
 });

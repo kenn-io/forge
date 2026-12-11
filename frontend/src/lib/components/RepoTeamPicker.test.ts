@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { RepoPresetCatalogEntry } from "../stores/repo-presets.js";
 import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workflow.js";
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
+import { accountsPath } from "./accounts/organizationToken.js";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
 
 beforeAll(installOffsetParentStub);
@@ -197,7 +198,7 @@ describe("RepoTeamPicker", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Add a token for acme" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith("/settings?section=settings-accounts&organization=acme");
+    expect(navigate).toHaveBeenCalledWith(accountsPath("acme"));
   });
 
   it("keeps GitHub Enterprise organizations on config.toml", async () => {

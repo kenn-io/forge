@@ -156,42 +156,51 @@ func TestConcurrentSyncProgressEndsInTheDetailPhase(t *testing.T) {
 	}
 }
 
-func TestRepoSyncFailureFollowsARenameResolvedDuringThePass(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	configured := RepoRef{Owner: "acme", Name: "old", PlatformHost: "github.com"}
-	var renamed atomic.Bool
-	client := &mockClient{
-		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-			if !renamed.Load() {
-				return nil, errors.New("connection reset by peer")
+func TestRepoSyncFailureFollowsRepositoryChangesDuringThePass(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner, repo, nextOwner, nextRepo, wantTokenOwner string
+		initialLookupFails                                     bool
+	}{
+		{name: "rename", owner: "acme", repo: "old", nextOwner: "acme", nextRepo: "new", initialLookupFails: true},
+		{name: "transfer", owner: "org-a", repo: "widget", nextOwner: "org-b", nextRepo: "widget", wantTokenOwner: "org-b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var moved atomic.Bool
+			id := int64(4242)
+			client := &mockClient{
+				getRepositoryFn: func(_ context.Context, _, _ string) (*gh.Repository, error) {
+					owner, name := tc.owner, tc.repo
+					if moved.Load() {
+						owner, name = tc.nextOwner, tc.nextRepo
+					} else if tc.initialLookupFails {
+						return nil, errors.New("connection reset by peer")
+					}
+					return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}}, nil
+				},
+				listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+					return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "pull request listing unavailable"}
+				},
 			}
-			id := testRepoID(owner, "new")
-			current := "new"
-			return &gh.Repository{ID: &id, Name: &current, Owner: &gh.User{Login: &owner}}, nil
-		},
-		listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
-			return nil, errors.New("pull request listing unavailable")
-		},
+			syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil,
+				[]RepoRef{{Owner: tc.owner, Name: tc.repo, PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			syncer.RunOnce(t.Context())
+			require.Len(t, syncer.Status().RepoErrors, 1)
+			since := syncer.Status().RepoErrors[0].Since
+			if tc.wantTokenOwner != "" {
+				assert.Equal(t, tc.owner, syncer.Status().RepoErrors[0].TokenOwner)
+			}
+			moved.Store(true)
+			syncer.RunOnce(t.Context())
+			problems := syncer.Status().RepoErrors
+			require.Len(t, problems, 1)
+			assert.Equal(t, tc.nextOwner+"/"+tc.nextRepo, problems[0].Repository)
+			assert.Contains(t, problems[0].Error, "pull request listing unavailable")
+			assert.Equal(t, since, problems[0].Since, "the failure keeps the time it started")
+			if tc.wantTokenOwner != "" {
+				assert.Equal(t, tc.wantTokenOwner, problems[0].TokenOwner)
+			}
+		})
 	}
-	syncer := NewSyncer(
-		map[string]Client{"github.com": client}, openTestDB(t), nil,
-		[]RepoRef{configured}, time.Minute, nil, nil,
-	)
-
-	syncer.RunOnce(t.Context())
-	require.Len(syncer.Status().RepoErrors, 1)
-	since := syncer.Status().RepoErrors[0].Since
-
-	// The provider now reports the configured route under a new name, and
-	// the pass still fails after adopting it.
-	renamed.Store(true)
-	syncer.RunOnce(t.Context())
-	problems := syncer.Status().RepoErrors
-	require.Len(problems, 1)
-	assert.Equal("acme/new", problems[0].Repository)
-	assert.Contains(problems[0].Error, "pull request listing unavailable")
-	assert.Equal(since, problems[0].Since, "the failure keeps the time it started")
 }
 
 func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *testing.T) {
@@ -250,35 +259,4 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 			assert.Equal(t, tc.want, problems[0].TokenOwner)
 		})
 	}
-}
-
-func TestRepoSyncProblemFollowsATransferToANewOrganization(t *testing.T) {
-	var moved atomic.Bool
-	id := int64(4242)
-	client := &mockClient{
-		getRepositoryFn: func(_ context.Context, _, name string) (*gh.Repository, error) {
-			owner := "org-a"
-			if moved.Load() {
-				owner = "org-b"
-			}
-			return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}}, nil
-		},
-		listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
-			return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "Resource not accessible by integration"}
-		},
-	}
-	syncer := NewSyncer(
-		map[string]Client{"github.com": client}, openTestDB(t), nil,
-		[]RepoRef{{Owner: "org-a", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil,
-	)
-	syncer.RunOnce(t.Context())
-	require.Len(t, syncer.Status().RepoErrors, 1)
-	assert.Equal(t, "org-a", syncer.Status().RepoErrors[0].TokenOwner)
-
-	moved.Store(true)
-	syncer.RunOnce(t.Context())
-	problems := syncer.Status().RepoErrors
-	require.Len(t, problems, 1)
-	assert.Equal(t, "org-b/widget", problems[0].Repository)
-	assert.Equal(t, "org-b", problems[0].TokenOwner)
 }

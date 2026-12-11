@@ -90,5 +90,5 @@
   .error { color: var(--accent-red); margin: 0; }
   .hint { contain: inline-size; justify-self: stretch; margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .hint code { font-size: inherit; }
-  @media (max-width: 640px) { .fields, .fields.organization { grid-template-columns: minmax(0, 1fr); align-items: stretch; } .fields > .hint, .fields.organization > .hint { grid-column: auto; grid-row: auto; } }
+  @media (max-width: 640px) { .fields, .fields.organization { grid-template-columns: minmax(0, 1fr); align-items: stretch; justify-self: stretch; } .fields > .hint, .fields.organization > .hint { grid-column: auto; grid-row: auto; } }
 </style>

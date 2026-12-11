@@ -108,4 +108,25 @@ describe("ProviderReadinessStep layout", () => {
     for (const button of buttons) expect(button.bottom).toBeLessThanOrEqual(token!.bottom + 1);
     expect(Math.abs(hint.left - token!.left)).toBeLessThan(1);
   });
+
+  it("fills the phone width with the organization token form", async () => {
+    await page.viewport(390, 800);
+    await render(ProviderConnect, {
+      props: {
+        provider: "github",
+        initialHost: "github.com",
+        fixedHost: true,
+        organization: "org-a",
+        submitLabel: "Save token",
+        onConnected: () => {},
+        onCancel: () => {},
+      },
+    });
+    const connect = document.querySelector<HTMLElement>(".connect")!.getBoundingClientRect();
+    const fields = document.querySelector<HTMLElement>(".fields")!.getBoundingClientRect();
+    expect(Math.abs(fields.width - connect.width)).toBeLessThan(1);
+    for (const control of document.querySelectorAll<HTMLElement>(".fields label, .fields button")) {
+      expect(Math.abs(control.getBoundingClientRect().width - fields.width)).toBeLessThan(1);
+    }
+  });
 });

@@ -3,7 +3,7 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import { Effect } from "effect";
   import { onMount } from "svelte";
-  import { SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory } from "@kenn-io/kit-ui";
+  import { Button, SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import { PULL_TABLE_PARTS, type PullTablePart } from "../../stores/pulls.svelte.js";
   import type { Settings } from "../../api/types.js";
@@ -105,7 +105,15 @@
     return visible.map((p) => ({ id: p.id, label: p.label, group: p.group, summary: p.description }));
   });
 
+  let interruptSettingsLoad: (() => void) | undefined;
+
   onMount(() => {
+    loadSettings();
+    return () => interruptSettingsLoad?.();
+  });
+
+  function loadSettings(): void {
+    interruptSettingsLoad?.();
     const terminalHydration = beginTerminalSettingsHydration(settingsStore);
     const workspaceHydration = beginWorkspaceSettingsHydration(settingsStore);
     const roborevHydration = beginRoborevSettingsHydration(settingsStore);
@@ -191,8 +199,8 @@
         onFailure: () => {},
       },
     );
-    return execution.interrupt;
-  });
+    interruptSettingsLoad = execution.interrupt;
+  }
 
   function toggleAirplaneMode(enabled: boolean): void {
     if (!settings || savingAirplaneMode) return;
@@ -251,7 +259,10 @@
   {#if loading}
     <p class="state-msg">Loading settings...</p>
   {:else if error}
-    <p class="state-msg state-error">Error: {error}</p>
+    <div class="state-msg">
+      <p class="state-error">Error: {error}</p>
+      <Button size="sm" onclick={loadSettings}>Retry</Button>
+    </div>
   {:else if settings}
     {@const loaded = settings}
     <SettingsLayout {categories} bind:active title="Settings">
@@ -524,6 +535,10 @@
     padding: 24px;
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  .state-msg > .state-error {
+    margin: 0 0 8px;
   }
 
   .state-error {

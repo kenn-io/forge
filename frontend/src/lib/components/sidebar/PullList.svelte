@@ -26,7 +26,7 @@
   import ListCountChip from "./ListCountChip.svelte";
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import ItemActionsMenu from "./ItemActionsMenu.svelte";
-  import type { MenuAnchorPoint } from "@kenn-io/kit-ui";
+  import { Button, type MenuAnchorPoint } from "@kenn-io/kit-ui";
   import type { ListItemTarget } from "../../stores/item-actions.js";
   import { createRangeSelection, isSelectAllShortcut } from "../../utils/range-selection.svelte.js";
   import type { PullRequest } from "../../api/types.js";
@@ -530,7 +530,7 @@
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>
   {/if}
   {#if listError !== null && pulls.getPulls().length > 0}
-    <ListLoadErrorBanner error={listError} />
+    <ListLoadErrorBanner error={listError} retrying={pulls.isLoading()} onretry={() => pulls.loadPulls()} />
   {:else if listError === null && includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
@@ -552,7 +552,7 @@
     {:else if pulls.isLoading() && pulls.getPulls().length === 0}
       <p class="state-message">Loading…</p>
     {:else if pulls.getError() !== null && pulls.getPulls().length === 0}
-      <p class="state-message state-message--error">Error: {pulls.getError()}</p>
+      <p class="state-message state-message--error">Error: {pulls.getError()}<br /><span class="state-retry"><Button size="sm" onclick={() => pulls.loadPulls()}>Retry</Button></span></p>
     {:else if visiblePulls.length === 0 && sync.getSyncState()?.running && pulls.getPulls().length === 0}
       <div class="state-message sync-message">
         <StatusDot status="working" label="Syncing pull requests from GitHub" size={6} animated />
@@ -739,6 +739,11 @@
     font-size: var(--font-size-md);
     color: var(--text-muted);
     text-align: center;
+  }
+
+  .state-retry {
+    display: inline-block;
+    margin-top: 8px;
   }
 
   .state-message--error {

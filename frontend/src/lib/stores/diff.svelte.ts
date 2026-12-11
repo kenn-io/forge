@@ -706,6 +706,17 @@ export function createDiffStore(opts: DiffStoreOptions) {
     loadCommitDiff(currentRouteRef(), currentCommitSHA);
   }
 
+  // Loads the shown diff again, file list included, after a failed load.
+  function retryDiff(): void {
+    if (currentOwner && currentName && currentNumber) {
+      loadDiff(currentOwner, currentName, currentNumber, currentRouteRef());
+    } else if (currentOwner && currentName && currentCommitSHA) {
+      reloadCommitDiffOnly();
+    } else if (currentWorkspaceID) {
+      reloadWorkspaceDiffOnly();
+    }
+  }
+
   function toggleFileCollapsed(owner: string, name: string, number: number, filePath: string): void {
     const key = collapseKeyFor(owner, name, number);
     const current = collapsedFiles[key] ?? [];
@@ -1737,6 +1748,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     toggleFileCollapsed,
     setAllVisibleFilesCollapsed,
     loadDiff,
+    retryDiff,
     loadCommitDiff,
     loadFilePreview,
     loadFileContextPreviews,

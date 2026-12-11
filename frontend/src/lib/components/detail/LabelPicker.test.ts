@@ -24,6 +24,25 @@ afterEach(() => {
 });
 
 describe("LabelPicker", () => {
+  it("offers Retry beside a label list load error only when the parent can reload it", async () => {
+    const onretry = vi.fn();
+    const props = {
+      catalogLabels: [],
+      selectedLabels: [],
+      error: "Could not reach Kenn Forge",
+      ontoggle: vi.fn(),
+      onclose: vi.fn(),
+    };
+    const view = render(LabelPicker, { props: { ...props, onretry } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onretry).toHaveBeenCalledTimes(1);
+
+    await view.rerender({ ...props, onretry: undefined });
+    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("filters catalog labels and marks assigned labels checked", async () => {
     render(LabelPicker, {
       props: {

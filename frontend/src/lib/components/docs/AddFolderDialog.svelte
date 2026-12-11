@@ -71,6 +71,8 @@
   let showHidden = $state(false);
   let loadingBrowse = $state(false);
   let browseError = $state<string | null>(null);
+  // The folder the last listing asked for, which Retry asks for again.
+  let browseTarget = "";
   let browseExecution: AppExecution<void, never> | null = null;
 
   let error = $state<string | null>(null);
@@ -107,6 +109,7 @@
   });
 
   function loadBrowse(target: string): void {
+    browseTarget = target;
     loadingBrowse = true;
     browseError = null;
     const requestedAPI = api;
@@ -339,7 +342,10 @@
 
       <ul class="picker-list" aria-label="Subfolders" {@attach overlayScrollbars({ axis: "y" })}>
         {#if browseError}
-          <li class="picker-msg error">{browseError}</li>
+          <li class="picker-msg error">
+            {browseError}
+            <Button size="sm" disabled={loadingBrowse} onclick={() => loadBrowse(browseTarget)}>Retry</Button>
+          </li>
         {:else if loadingBrowse && entries.length === 0}
           <li class="picker-msg muted">Loading…</li>
         {:else if visibleEntries.length === 0}

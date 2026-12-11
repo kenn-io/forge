@@ -1,5 +1,5 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import {
   discardWorkspaceLaunch,
@@ -991,9 +991,14 @@ describe("NewWorkspaceDialog", () => {
       }),
     );
     await renderDialog();
-    expect((await screen.findByRole("alert")).textContent).toBe(
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
       "Your default machine, https://gone.example.test, is not in this fleet. Choose another machine.",
     );
+    const snapshotReads = () => mockGet.mock.calls.filter(([path]) => path === "/snapshot").length;
+    const before = snapshotReads();
+    await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
   });
 
   it("uses the preferred devbox and keeps its target separate from fleet peers", async () => {

@@ -416,7 +416,10 @@
     {#if diagnosticsLoading}
       <p class="empty-mappings">Loading effective mappings...</p>
     {:else if diagnosticsError}
-      <p class="settings-error" role="alert">{diagnosticsError}</p>
+      <p class="settings-error" role="alert">
+        {diagnosticsError}
+        <Button size="sm" onclick={loadRoster}>Retry</Button>
+      </p>
     {:else if !diagnostics || diagnostics.projects.length === 0}
       <p class="empty-mappings">This Kata daemon reports no projects.</p>
     {:else}

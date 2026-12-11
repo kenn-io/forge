@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
@@ -149,6 +149,17 @@ describe("DiffView", () => {
     vi.useRealTimers();
     cleanup();
     if (runtime !== undefined) await Effect.runPromise(runtime.disposeEffect);
+  });
+
+  it("loads the diff again from Retry after a failed load", async () => {
+    const retryDiff = vi.fn();
+    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => "Could not reach Kenn Forge", retryDiff });
+
+    renderDiffView(diff);
+    expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
   it("uses the workspace file list for keyboard navigation", async () => {

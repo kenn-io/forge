@@ -419,6 +419,12 @@
       ? "Your selected machine is unavailable. Choose another machine or reconnect it in Settings → Workspaces."
       : "";
   });
+  // Machine status can change, so a reason that comes from it offers a recheck.
+  const workspaceTargetRecheckable = $derived(
+    !!selected
+      && !(selected.projectId && selectedWorkspaceHostKey)
+      && !(selectedWorkspaceHostKey.startsWith("devbox:") && devboxRepositoryUnavailableReason(selected)),
+  );
   // The Run on option already says the default is loading or its status failed.
   const workspaceTargetPending = $derived(
     !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("https://") && !workspaceHostsLoaded,
@@ -822,7 +828,12 @@
           />
           <small class="field-hint">Files, agents and tests run on the selected machine. Change the default in Settings → Workspaces.</small>
           {#if workspaceTargetReason && !workspaceTargetPending}
-            <p class="form-error" role="alert">{workspaceTargetReason}</p>
+            <p class="form-error" role="alert">
+              {workspaceTargetReason}
+              {#if workspaceTargetRecheckable}
+                <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
+              {/if}
+            </p>
           {/if}
         </label>
       {/if}

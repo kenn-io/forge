@@ -12,7 +12,7 @@
   import { getStores, getNavigate, getSidebar } from "../../context.js";
   import IssueItem from "./IssueItem.svelte";
   import ItemActionsMenu from "./ItemActionsMenu.svelte";
-  import type { MenuAnchorPoint } from "@kenn-io/kit-ui";
+  import { Button, type MenuAnchorPoint } from "@kenn-io/kit-ui";
   import type { ListItemTarget } from "../../stores/item-actions.js";
   import { createRangeSelection, isSelectAllShortcut } from "../../utils/range-selection.svelte.js";
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
@@ -366,7 +366,7 @@
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>
   {/if}
   {#if listError !== null && issues.getIssues().length > 0}
-    <ListLoadErrorBanner error={listError} />
+    <ListLoadErrorBanner error={listError} retrying={issues.isIssuesLoading()} onretry={() => issues.loadIssues()} />
   {:else if listError === null && includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
@@ -377,7 +377,7 @@
     {:else if issues.isIssuesLoading() && issues.getIssues().length === 0}
       <p class="state-message">Loading…</p>
     {:else if issues.getIssuesError() !== null && issues.getIssues().length === 0}
-      <p class="state-message state-message--error">Error: {issues.getIssuesError()}</p>
+      <p class="state-message state-message--error">Error: {issues.getIssuesError()}<br /><span class="state-retry"><Button size="sm" onclick={() => issues.loadIssues()}>Retry</Button></span></p>
     {:else if issues.getIssues().length === 0 && sync.getSyncState()?.running}
       <div class="state-message sync-message">
         <StatusDot status="working" label="Syncing issues from GitHub" size={6} animated />
@@ -540,6 +540,11 @@
     font-size: var(--font-size-md);
     color: var(--text-muted);
     text-align: center;
+  }
+
+  .state-retry {
+    display: inline-block;
+    margin-top: 8px;
   }
 
   .state-message--error {

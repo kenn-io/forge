@@ -98,6 +98,7 @@ func (s *Server) bulkAddRepos(
 	}
 
 	candidates := make([]config.Repo, 0, len(input.Body.Repos))
+	configured := make([]config.Repo, 0, len(input.Body.Repos))
 	s.cfgMu.Lock()
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
 	s.cfgMu.Unlock()
@@ -108,23 +109,26 @@ func (s *Server) bulkAddRepos(
 		}
 		key := repoapi.ConfiguredRepoImportKey(repo)
 		if _, ok := existing[key]; ok {
+			configured = append(configured, repo)
 			continue
 		}
 		candidates = append(candidates, repo)
 	}
-	if len(candidates) == 0 {
-		return nil, httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)
+	onlyConfigured := len(candidates) == 0
+	if onlyConfigured {
+		candidates = configured
 	}
 
 	resolved, err := repoapi.ValidateBulkExactRepos(ctx, s.syncer, candidates)
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)
 	}
-	resp, err := s.applyBulkExactRepos(ctx, resolved)
+	var resp repoapi.BulkAddReposResult
+	if onlyConfigured {
+		resp, err = s.bulkAddedBody(ctx, repoapi.ResolvedBulkRefs(resolved))
+	} else {
+		resp, err = s.applyBulkExactRepos(ctx, resolved)
+	}
 	if err != nil {
 		if bae, ok := errors.AsType[*repoapi.BulkApplyError](err); ok {
 			return nil, bae.Problem

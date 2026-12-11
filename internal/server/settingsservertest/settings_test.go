@@ -2549,6 +2549,7 @@ func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testin
 	}{
 		{name: "new", configured: "widget", wantRepos: 2},
 		{name: "already configured", configured: "new-name", wantRepos: 1},
+		{name: "configured under old name", configured: "old-name", wantRepos: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serverfake.RunParallelServerTest(t)

@@ -71554,7 +71554,7 @@ type BulkAddReposResult struct {
 	Acp      ACP      `json:"acp"`
 	Activity Activity `json:"activity"`
 
-	// Added Newly added repositories, or resolved repositories if none were added. Exact configured matches are filtered before resolution. Names reflect the provider's current names.
+	// Added Newly added repositories, or resolved repositories if none were added. Exact configured matches are skipped when the request also contains new entries. Names reflect the provider's current names.
 	Added         []AddedRepo                   `json:"added"`
 	Agents        []Agent                       `json:"agents"`
 	AirplaneMode  bool                          `json:"airplane_mode"`

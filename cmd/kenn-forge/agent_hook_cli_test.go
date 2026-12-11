@@ -568,13 +568,18 @@ func TestSetupHookBeforeLegacyMigration(t *testing.T) {
 }
 
 func TestPendingConfigMatchesFirstStart(t *testing.T) {
+	const legacyTokenConfig = "[[repos]]\nowner = 'acme'\nname = 'widgets'\ntoken_file = 'tokens/repo.token'\n"
 	for _, tc := range []struct {
 		name, marker, legacy string
 		directory            bool
+		untouchedDefault     bool
+		repos                int
 	}{
 		{name: "incomplete migration without source", marker: "v1\n"},
 		{name: "legacy source is a directory", directory: true},
-		{name: "relative token file", legacy: "[[repos]]\nowner = 'acme'\nname = 'widgets'\ntoken_file = 'tokens/repo.token'\n"},
+		{name: "relative token file", legacy: legacyTokenConfig, repos: 1},
+		{name: "legacy source replaces untouched default", legacy: legacyTokenConfig, untouchedDefault: true, repos: 1},
+		{name: "incomplete migration keeps untouched default", marker: "v1\n", legacy: legacyTokenConfig, untouchedDefault: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -595,16 +600,26 @@ func TestPendingConfigMatchesFirstStart(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(legacy, "tokens", "repo.token"), []byte("example"), 0o600))
 			}
 			path := config.DefaultConfigPath()
-			pending, previewErr := config.LoadPending(path)
-			assert.NoFileExists(t, path)
+			load := config.LoadPending
+			if tc.untouchedDefault {
+				require.NoError(t, config.EnsureDefault(path))
+				load = config.LoadNextStart
+			}
+			pending, previewErr := load(path)
+			if !tc.untouchedDefault {
+				assert.NoFileExists(t, path)
+			}
 			actual, startErr := config.LoadOrCreate(path)
 			if startErr != nil {
 				require.Error(t, previewErr)
 				return
 			}
 			require.NoError(t, previewErr)
-			require.Len(t, pending.Repos, 1)
-			assert.Equal(t, actual.Repos[0].TokenFile, pending.Repos[0].TokenFile)
+			require.Len(t, actual.Repos, tc.repos)
+			require.Len(t, pending.Repos, tc.repos)
+			for i := range actual.Repos {
+				assert.Equal(t, actual.Repos[i].TokenFile, pending.Repos[i].TokenFile)
+			}
 		})
 	}
 }

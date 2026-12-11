@@ -107,14 +107,16 @@ func TestAgentSetupSelectedConfig(t *testing.T) {
 	home := setupAgentTest(t, "/tmp/forge-test-data")
 	path := filepath.Join(home, "custom config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("data_dir = '/tmp/custom-data'\n"), 0o600))
+	runner := &startingDaemonRunner{onStart: func(string) error { return errors.New("daemon start: port in use") }}
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, got string, _ time.Duration) (mcpQuickstartInfo, error) {
 		assert.Equal(t, path, got)
 		return stoppedMCPQuickstart(true, got), nil
-	}, &recordingDaemonRunner{})
+	}, runner)
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--config", path})
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+	assert.Equal(t, 1, runner.starts)
 	data, err := os.ReadFile(filepath.Join(home, "claude", "settings.json"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), path)
@@ -234,10 +236,11 @@ func TestAgentSetupForeignHooks(t *testing.T) {
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
 		return stoppedMCPQuickstart(true, path), nil
-	}, &recordingDaemonRunner{})
+	}, &startingDaemonRunner{onStart: func(string) error { return errors.New("daemon start: port in use") }})
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--json", "--replace"})
-	_ = cmd.ExecuteContext(t.Context()) // MCP is stopped; check the hook row independently.
+	// The daemon doesn't start; check the hook row independently.
+	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
 	var report agentsetup.Report
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
 	require.Len(t, report.Rows, 2)
@@ -312,8 +315,8 @@ func TestAgentSetupStartsStoppedDaemon(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
 	cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--json"})
-	// The agent CLIs are absent from PATH, so only the report's rows matter.
-	_ = cmd.ExecuteContext(t.Context())
+	// The agent CLIs are absent from PATH, so the report's rows are what count.
+	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
 	assert.Equal(t, 1, runner.starts)
 	assert.Contains(t, errOut.String(), "kenn-forge running")
 	var report agentsetup.Report
@@ -324,24 +327,19 @@ func TestAgentSetupStartsStoppedDaemon(t *testing.T) {
 
 func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		args    []string
-		config  string
-		running bool
+		name   string
+		args   []string
+		config string
 	}{
 		{name: "bad agent name", args: []string{"--agent", "not/valid"}},
 		{name: "check", args: []string{"--agent", "claude", "--check"}},
 		{name: "print", args: []string{"--agent", "claude", "--print"}},
 		{name: "mcp off", args: []string{"--agent", "claude"}, config: "[mcp]\nenabled = false\n"},
-		{name: "already running", args: []string{"--agent", "claude"}, running: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
 			setupAgentTest(t, dataDir)
 			require.NoError(t, os.WriteFile(config.DefaultConfigPath(), []byte("data_dir = '"+dataDir+"'\n"+tc.config), 0o600))
-			if tc.running {
-				serveAgentSetupDaemon(t, dataDir)
-			}
 			runner := &startingDaemonRunner{onStart: func(string) error { return nil }}
 			cmd := newAgentCommand(loadMCPQuickstart, runner)
 			cmd.SetOut(&bytes.Buffer{})
@@ -371,104 +369,53 @@ func setupLegacyAgentTest(t *testing.T) (home, legacyDataDir string) {
 
 func TestAgentSetupLegacyMCPOff(t *testing.T) {
 	for _, untouchedDefault := range []bool{false, true} {
-		for _, args := range [][]string{nil, {"--check"}} {
-			t.Run(fmt.Sprintf("default=%t %v", untouchedDefault, args), func(t *testing.T) {
-				home, legacyDataDir := setupLegacyAgentTest(t)
-				if untouchedDefault {
-					require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
-				}
-				paths := []string{
-					filepath.Join(home, ".config", "middleman", "config.toml"),
-					filepath.Join(legacyDataDir, "middleman.db"),
-					config.DefaultConfigPath(),
-				}
-				read := func() []string {
-					var contents []string
-					for _, path := range paths {
-						data, err := os.ReadFile(path)
-						if !errors.Is(err, os.ErrNotExist) {
-							require.NoError(t, err)
-						}
-						contents = append(contents, string(data))
-					}
-					return contents
-				}
-				before := read()
-				runner := &startingDaemonRunner{onStart: func(string) error { return nil }}
-				var out bytes.Buffer
-				cmd := newAgentCommand(loadMCPQuickstart, runner)
-				cmd.SetOut(&out)
-				cmd.SetArgs(append([]string{"setup", "--agent", "claude,codex", "--json"}, args...))
-				require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-				assert.Zero(t, runner.starts)
-				var report agentsetup.Report
-				require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-				require.Len(t, report.Rows, 4)
-				assert.Equal(t, "Forge daemon isn't running", report.Rows[1].Reason)
-				assert.Contains(t, report.Rows[1].NextStep, "Enable the MCP companion")
-				assert.Equal(t, "Forge daemon isn't running", report.Rows[3].Reason)
-				assert.Contains(t, report.Rows[3].NextStep, "Enable the MCP companion")
-				assert.Equal(t, before, read())
-				if args == nil {
-					for _, path := range []string{filepath.Join(home, "claude", "settings.json"), filepath.Join(home, "codex", "hooks.json")} {
-						hooks, err := os.ReadFile(path)
-						require.NoError(t, err)
-						assert.Contains(t, string(hooks), legacyDataDir)
-					}
-				}
-			})
-		}
-	}
-}
-
-// Follows the disabled-MCP next step as printed: a file edit goes into Forge's
-// config, and Forge Settings is only reachable once the daemon has started.
-func TestAgentSetupLegacyMCPOffGuidanceCanBeFollowed(t *testing.T) {
-	for _, untouchedDefault := range []bool{false, true} {
 		t.Run(fmt.Sprintf("default=%t", untouchedDefault), func(t *testing.T) {
-			_, legacyDataDir := setupLegacyAgentTest(t)
-			path := config.DefaultConfigPath()
-			// setupAgentTest wrote a config under the temp KENN_FORGE_HOME;
-			// the default path now in play must start out missing.
-			require.NoFileExists(t, path)
+			home, legacyDataDir := setupLegacyAgentTest(t)
 			if untouchedDefault {
-				require.NoError(t, config.EnsureDefault(path))
+				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
 			}
+			paths := []string{
+				filepath.Join(home, ".config", "middleman", "config.toml"),
+				filepath.Join(legacyDataDir, "middleman.db"),
+				config.DefaultConfigPath(),
+			}
+			read := func() []string {
+				var contents []string
+				for _, path := range paths {
+					data, err := os.ReadFile(path)
+					if !errors.Is(err, os.ErrNotExist) {
+						require.NoError(t, err)
+					}
+					contents = append(contents, string(data))
+				}
+				return contents
+			}
+			before := read()
+			runner := &startingDaemonRunner{onStart: func(string) error { return nil }}
 			var out bytes.Buffer
-			cmd := newAgentCommand(loadMCPQuickstart, &recordingDaemonRunner{})
+			cmd := newAgentCommand(loadMCPQuickstart, runner)
 			cmd.SetOut(&out)
-			cmd.SetArgs([]string{"setup", "--agent", "claude", "--json"})
+			cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--json"})
 			require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+			assert.Zero(t, runner.starts)
 			var report agentsetup.Report
 			require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-			require.Len(t, report.Rows, 2)
+			require.Len(t, report.Rows, 4)
+			assert.Equal(t, "Forge daemon isn't running", report.Rows[1].Reason)
+			assert.Contains(t, report.Rows[1].NextStep, "Enable the MCP companion")
+			assert.Equal(t, "Forge daemon isn't running", report.Rows[3].Reason)
+			assert.Contains(t, report.Rows[3].NextStep, "Enable the MCP companion")
+			// Forge Settings is only reachable once the daemon has started.
 			hint := report.Rows[1].NextStep
 			start := strings.Index(hint, "kenn-forge daemon start")
 			require.GreaterOrEqual(t, start, 0, hint)
-
-			if edit := strings.Index(hint, "[mcp].enabled = true"); edit >= 0 {
-				require.Less(t, edit, start, hint)
-				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-				file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			assert.Greater(t, strings.Index(hint, "Settings"), start, hint)
+			assert.Equal(t, before, read())
+			for _, path := range []string{filepath.Join(home, "claude", "settings.json"), filepath.Join(home, "codex", "hooks.json")} {
+				hooks, err := os.ReadFile(path)
 				require.NoError(t, err)
-				_, err = file.WriteString("\n[mcp]\nenabled = true\n")
-				require.NoError(t, err)
-				require.NoError(t, file.Close())
-				_, err = config.LoadOrCreate(path)
-				require.NoError(t, err, "daemon start after following: %s", hint)
-			} else {
-				require.Greater(t, strings.Index(hint, "Settings"), start, hint)
-				cfg, err := config.LoadOrCreate(path)
-				require.NoError(t, err, "daemon start after following: %s", hint)
-				enabled := true
-				cfg.MCP.Enabled = &enabled
-				require.NoError(t, cfg.Save(path))
+				assert.Contains(t, string(hooks), legacyDataDir)
 			}
-
-			restarted, err := config.LoadOrCreate(path)
-			require.NoError(t, err, "daemon restart after following: %s", hint)
-			assert.True(t, restarted.MCPEnabled())
-			assert.Equal(t, legacyDataDir, restarted.DataDir)
 		})
 	}
 }

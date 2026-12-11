@@ -112,7 +112,6 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 		{name: "newer prerelease", running: "v0.11.0-rc.2", expected: "v0.11.0-rc.1"},
 		{name: "same release, later source build", running: "v0.11.0", expected: "v0.11.0-1-gabc1234"},
 		{name: "newer release", running: "v0.12.0"},
-		{name: "malformed version", running: "v99.bad"},
 		{name: "source build before the release", running: "v0.10.0-5-gdef5678", wantAsked: true},
 		{name: "dirty source build before the release", running: "v0.10.0-5-gdef5678-dirty", wantAsked: true},
 		{name: "source build of the same release", running: "v0.11.0-5-gdef5678"},

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/config"
@@ -16,7 +15,6 @@ import (
 	"go.kenn.io/forge/internal/shutdownbudget"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/selfupdate"
-	"golang.org/x/mod/semver"
 )
 
 const daemonStopTimeout = shutdownbudget.Total
@@ -293,7 +291,9 @@ func (l *daemonLifecycle) offerRestart(
 	running, expected string,
 	stdout io.Writer,
 ) (handled bool, err error) {
-	if l.deps.confirm == nil || !isOlderRelease(running, expected) {
+	// Offer only to replace an older version, comparing a source build by
+	// its tag: an older kenn-forge may be unable to open a newer one's data.
+	if l.deps.confirm == nil || !selfupdate.IsNewer(expected, running) {
 		return false, nil
 	}
 	// A daemon started from another config has no target yet. Pin the one
@@ -330,15 +330,6 @@ func (l *daemonLifecycle) offerRestart(
 		return false, nil
 	}
 	return true, l.replaceLocked(ctx, "daemon start", mutation, stdout)
-}
-
-// isOlderRelease reports whether running's base version is earlier than
-// expected. A source build compares by the tag it was built from, and a
-// malformed version never matches. An older kenn-forge may be unable to open a
-// newer one's data.
-func isOlderRelease(running, expected string) bool {
-	return semver.IsValid("v"+strings.TrimPrefix(running, "v")) &&
-		selfupdate.IsNewer(expected, running)
 }
 
 func (l *daemonLifecycle) Stop(

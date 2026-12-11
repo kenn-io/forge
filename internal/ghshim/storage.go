@@ -11,8 +11,17 @@ import (
 // provider, or applies a second freshness policy on top of normal Forge sync.
 // An unavailable snapshot tells the shim to delegate the original call to gh.
 func Read(ctx context.Context, database *db.DB, repo db.Repo, q Query) ([]byte, error) {
-	var pulls []db.MergeRequest
-	if q.Command == "view" {
+	switch q.Command {
+	case "issue_view":
+		issue, err := database.GetVisibleIssueByRepoIDAndNumber(ctx, repo.ID, q.Number)
+		if err != nil {
+			return nil, err
+		}
+		if issue == nil {
+			return nil, errors.New("issue is not stored")
+		}
+		return EncodeIssue(q, *issue)
+	case "view":
 		pr, err := database.GetVisibleMergeRequestByRepoIDAndNumber(ctx, repo.ID, q.Number)
 		if err != nil {
 			return nil, err
@@ -20,8 +29,8 @@ func Read(ctx context.Context, database *db.DB, repo db.Repo, q Query) ([]byte, 
 		if pr == nil {
 			return nil, errors.New("pull request is not stored")
 		}
-		pulls = []db.MergeRequest{*pr}
-	} else {
+		return Encode(q, repo, []db.MergeRequest{*pr})
+	case "list":
 		if repo.LastSyncCompletedAt == nil || repo.LastSyncError != "" {
 			return nil, errors.New("repository inventory is unavailable")
 		}
@@ -46,7 +55,8 @@ func Read(ctx context.Context, database *db.DB, repo db.Repo, q Query) ([]byte, 
 		if err != nil {
 			return nil, err
 		}
-		pulls = stored
+		return Encode(q, repo, stored)
+	default:
+		return nil, errors.New("unsupported command")
 	}
-	return Encode(q, pulls)
 }

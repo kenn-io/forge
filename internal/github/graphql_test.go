@@ -32,8 +32,11 @@ func TestAdaptPR(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	merged := now.Add(-time.Hour)
 
+	changedFiles := 4
 	gql := platformgithub.GraphQLPR{
+		ID:             "PR_kwDO123",
 		DatabaseId:     12345,
+		FullDatabaseId: platformgithub.GraphQLInt64(9007199254740993),
 		Number:         42,
 		Title:          "Fix bug",
 		State:          "OPEN",
@@ -43,6 +46,10 @@ func TestAdaptPR(t *testing.T) {
 		URL:            "https://github.com/o/r/pull/42",
 		Additions:      10,
 		Deletions:      3,
+		ChangedFiles:   &changedFiles,
+		MergeCommit: &struct {
+			OID string `graphql:"oid"`
+		}{OID: "merge789"},
 		Mergeable:      "MERGEABLE",
 		ReviewDecision: "APPROVED",
 		HeadRefName:    "fix-branch",
@@ -56,10 +63,14 @@ func TestAdaptPR(t *testing.T) {
 	gql.MergedAt = &merged
 	gql.MergedBy = &struct{ Login string }{Login: "merge-admin"}
 	gql.HeadRepository = &struct{ URL string }{URL: "https://github.com/o/r"}
+	gql.Labels.Nodes = []platformgithub.GraphQLLabel{
+		{ID: "LA_kwDO1", Name: "bug", Color: "d73a4a", Description: "Broken"},
+	}
 
 	pr := platformgithub.AdaptPR(&gql)
 
-	assert.Equal(int64(12345), pr.GetID())
+	assert.Equal(int64(9007199254740993), pr.GetID())
+	assert.Equal("PR_kwDO123", pr.GetNodeID())
 	assert.Equal(42, pr.GetNumber())
 	assert.Equal("Fix bug", pr.GetTitle())
 	assert.Equal("open", pr.GetState())
@@ -69,6 +80,11 @@ func TestAdaptPR(t *testing.T) {
 	assert.Equal("https://github.com/o/r/pull/42", pr.GetHTMLURL())
 	assert.Equal(10, pr.GetAdditions())
 	assert.Equal(3, pr.GetDeletions())
+	require.NotNil(t, pr.ChangedFiles)
+	assert.Equal(4, pr.GetChangedFiles())
+	assert.Equal("merge789", pr.GetMergeCommitSHA())
+	require.Len(t, pr.Labels, 1)
+	assert.Equal("LA_kwDO1", pr.Labels[0].GetNodeID())
 	assert.Equal("alice", pr.GetUser().GetLogin())
 	assert.Equal("fix-branch", pr.GetHead().GetRef())
 	assert.Equal("main", pr.GetBase().GetRef())
@@ -1167,6 +1183,7 @@ func TestAdaptIssue(t *testing.T) {
 	closed := now.Add(-time.Hour)
 
 	gql := platformgithub.GraphQLIssue{
+		ID:         "I_kwDO123",
 		DatabaseId: 99999,
 		Number:     10,
 		Title:      "Bug report",
@@ -1178,7 +1195,7 @@ func TestAdaptIssue(t *testing.T) {
 	}
 	gql.Author.Login = "alice"
 	gql.Labels.Nodes = []platformgithub.GraphQLLabel{
-		{Name: "bug", Color: "d73a4a", Description: "Something broken", IsDefault: false},
+		{ID: "LA_kwDO2", Name: "bug", Color: "d73a4a", Description: "Something broken", IsDefault: false},
 	}
 	gql.Comments.Nodes = []platformgithub.GraphQLComment{
 		{DatabaseId: 501, Body: "I see this too", CreatedAt: now, UpdatedAt: now},
@@ -1188,6 +1205,7 @@ func TestAdaptIssue(t *testing.T) {
 	issue := adaptIssue(&gql)
 
 	assert.Equal(int64(99999), issue.GetID())
+	assert.Equal("I_kwDO123", issue.GetNodeID())
 	assert.Equal(10, issue.GetNumber())
 	assert.Equal("Bug report", issue.GetTitle())
 	assert.Equal("open", issue.GetState())
@@ -1195,6 +1213,7 @@ func TestAdaptIssue(t *testing.T) {
 	assert.Equal("https://github.com/o/r/issues/10", issue.GetHTMLURL())
 	assert.Equal("alice", issue.GetUser().GetLogin())
 	require.Len(t, issue.Labels, 1)
+	assert.Equal("LA_kwDO2", issue.Labels[0].GetNodeID())
 	assert.Equal("bug", issue.Labels[0].GetName())
 	assert.Equal("d73a4a", issue.Labels[0].GetColor())
 	assert.Nil(issue.ClosedAt)

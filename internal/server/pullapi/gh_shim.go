@@ -67,7 +67,17 @@ func (s *Handler) ghShim(ctx context.Context, input *ghShimInput) (*ghShimOutput
 		// The hub resolves owner/name itself; serve only the repository this
 		// spoke verified as tracked.
 		if readErr == nil && detail.MergeRequest != nil && detail.Repo.Identity() == repo.Identity() {
-			output, err = ghshim.Encode(q, []db.MergeRequest{*detail.MergeRequest})
+			pr := *detail.MergeRequest
+			if pr.PlatformHeadSHA == "" {
+				pr.PlatformHeadSHA = detail.PlatformHeadSHA
+			}
+			if pr.PlatformBaseSHA == "" {
+				pr.PlatformBaseSHA = detail.PlatformBaseSHA
+			}
+			if detail.HeadRepoKind == HeadRepoKindUnknown {
+				pr.HeadRepoIdentityStale = true
+			}
+			output, err = ghshim.Encode(q, repo.Repo, []db.MergeRequest{pr})
 		}
 	}
 	if err != nil {

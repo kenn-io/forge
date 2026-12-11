@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/pflag"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 )
 
 // Query contains only combinations whose semantics match gh. Unknown flags and
@@ -29,17 +31,55 @@ type Query struct {
 	Fields  []string `json:"fields"`
 }
 
-const Fields = "number,title,state,url,body,isDraft,headRefName,headRefOid,baseRefName,createdAt,updatedAt,closedAt,mergedAt"
+const (
+	// Fields lists every gh pr --json field Forge can encode with exact gh schema parity.
+	Fields = "additions,baseRefName,baseRefOid,body,changedFiles,closed,closedAt,createdAt,deletions,fullDatabaseId,headRefName,headRefOid,id,isCrossRepository,isDraft,labels,mergeCommit,mergedAt,number,state,title,updatedAt,url"
+	// IssueFields lists every gh issue --json field Forge can encode with exact gh schema parity.
+	IssueFields = "body,closed,closedAt,createdAt,id,labels,number,state,title,updatedAt,url"
+)
+
+var (
+	allowedPRFields    = strings.Split(Fields, ",")
+	allowedIssueFields = strings.Split(IssueFields, ",")
+)
+
+// ghCommit mirrors cli/cli's api.Commit JSON layout.
+type ghCommit struct {
+	OID string `json:"oid"`
+}
+
+// ghLabel mirrors cli/cli's api.IssueLabel JSON layout and field declaration order.
+type ghLabel struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Color       string `json:"color"`
+}
 
 func Parse(args []string) (Query, string, bool) {
 	q := Query{State: "open", Limit: 30}
-	if len(args) < 2 || args[0] != "pr" || !slices.Contains([]string{"list", "ls", "view"}, args[1]) {
+	if len(args) < 2 {
 		return q, "", false
 	}
-	q.Command = args[1]
-	if q.Command == "ls" {
-		q.Command = "list"
+	switch args[0] {
+	case "pr":
+		switch args[1] {
+		case "list", "ls":
+			q.Command = "list"
+		case "view":
+			q.Command = "view"
+		default:
+			return q, "", false
+		}
+	case "issue":
+		if args[1] != "view" {
+			return q, "", false
+		}
+		q.Command = "issue_view"
+	default:
+		return q, "", false
 	}
+
 	flags := pflag.NewFlagSet("gh", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var repo string
@@ -54,15 +94,15 @@ func Parse(args []string) (Query, string, bool) {
 	if flags.Parse(args[2:]) != nil {
 		return q, repo, false
 	}
-	if q.Command == "view" {
+	if q.Command == "view" || q.Command == "issue_view" {
 		if flags.NArg() != 1 {
 			return q, repo, false
 		}
-		var err error
-		q.Number, err = strconv.Atoi(flags.Arg(0))
-		if err != nil || q.Number <= 0 {
+		number, ok := parsePositiveNumber(flags.Arg(0))
+		if !ok {
 			return q, repo, false
 		}
+		q.Number = number
 	} else if flags.NArg() != 0 {
 		return q, repo, false
 	}
@@ -70,10 +110,22 @@ func Parse(args []string) (Query, string, bool) {
 }
 
 func (q Query) Valid() bool {
-	if q.Command != "list" && q.Command != "view" {
-		return false
-	}
-	if (q.Command == "view" && q.Number <= 0) || (q.Command == "list" && q.Number != 0) {
+	var allowed []string
+	switch q.Command {
+	case "list":
+		if q.Number != 0 {
+			return false
+		}
+		allowed = allowedPRFields
+	case "view", "issue_view":
+		if q.Number <= 0 || q.Head != "" || q.Base != "" {
+			return false
+		}
+		allowed = allowedPRFields
+		if q.Command == "issue_view" {
+			allowed = allowedIssueFields
+		}
+	default:
 		return false
 	}
 	if q.Limit < 1 || q.Limit > 1000 || !slices.Contains([]string{"open", "closed", "merged", "all"}, q.State) {
@@ -82,7 +134,6 @@ func (q Query) Valid() bool {
 	if len(q.Fields) == 0 {
 		return false
 	}
-	allowed := strings.Split(Fields, ",")
 	for _, field := range q.Fields {
 		if !slices.Contains(allowed, field) {
 			return false
@@ -92,28 +143,18 @@ func (q Query) Valid() bool {
 }
 
 // Encode mirrors cli/cli's api.PullRequest.ExportData and jsonExporter.Write:
-// sorted keys, literal HTML characters, null optional dates, and one newline.
-// Explicit options retain gh's byte format with the repository's v2 encoder.
-func Encode(q Query, pulls []db.MergeRequest) ([]byte, error) {
-	for _, pr := range pulls {
-		for _, field := range q.Fields {
-			if (field == "headRefOid" && pr.PlatformHeadSHA == "") || (field == "createdAt" && pr.CreatedAt.IsZero()) || (field == "updatedAt" && pr.UpdatedAt.IsZero()) || (field == "url" && pr.URL == "") || (field == "title" && strings.TrimSpace(pr.Title) == "") || (field == "mergedAt" && pr.State == db.MergeRequestStateMerged && pr.MergedAt == nil) || (field == "closedAt" && pullState(pr) != db.MergeRequestStateOpen && pr.ClosedAt == nil) {
-				return nil, errors.New("requested field is not stored")
-			}
-		}
-	}
-
+// sorted top-level keys, declaration-ordered nested structs, literal HTML
+// characters, null optional values, UTC RFC3339 timestamps, and one newline.
+func Encode(q Query, repo db.Repo, pulls []db.MergeRequest) ([]byte, error) {
 	rows := make([]map[string]any, 0, len(pulls))
 	for _, pr := range pulls {
-		state := strings.ToUpper(string(pullState(pr)))
-		values := map[string]any{
-			"number": pr.Number, "title": pr.Title, "body": pr.Body, "state": state, "url": pr.URL,
-			"isDraft": pr.IsDraft, "headRefName": pr.HeadBranch, "headRefOid": pr.PlatformHeadSHA, "baseRefName": pr.BaseBranch,
-			"createdAt": pr.CreatedAt, "updatedAt": pr.UpdatedAt, "closedAt": pr.ClosedAt, "mergedAt": pr.MergedAt,
-		}
 		row := make(map[string]any, len(q.Fields))
-		for _, f := range q.Fields {
-			row[f] = values[f]
+		for _, field := range q.Fields {
+			val, ok := pullFieldValue(repo, pr, field)
+			if !ok {
+				return nil, errors.New("requested field is not stored")
+			}
+			row[field] = val
 		}
 		rows = append(rows, row)
 	}
@@ -124,18 +165,292 @@ func Encode(q Query, pulls []db.MergeRequest) ([]byte, error) {
 		}
 		value = rows[0]
 	}
-	data, err := json.Marshal(value, json.Deterministic(true), jsontext.EscapeForJS(true))
+	return marshalGHJSON(value)
+}
+
+// EncodeIssue mirrors cli/cli's api.Issue.ExportData and jsonExporter.Write.
+func EncodeIssue(q Query, issue db.Issue) ([]byte, error) {
+	row := make(map[string]any, len(q.Fields))
+	for _, field := range q.Fields {
+		val, ok := issueFieldValue(issue, field)
+		if !ok {
+			return nil, errors.New("requested field is not stored")
+		}
+		row[field] = val
+	}
+	return marshalGHJSON(row)
+}
+
+func marshalGHJSON(value any) ([]byte, error) {
+	data, err := json.Marshal(
+		value,
+		json.Deterministic(true),
+		jsontext.EscapeForJS(true),
+		jsontext.AllowInvalidUTF8(true),
+	)
 	if err != nil {
 		return nil, err
 	}
 	return append(data, '\n'), nil
 }
 
+func pullFieldValue(repo db.Repo, pr db.MergeRequest, field string) (any, bool) {
+	state, stateOK := pullState(pr)
+	switch field {
+	case "number":
+		if pr.Number <= 0 {
+			return nil, false
+		}
+		return pr.Number, true
+	case "title":
+		if strings.TrimSpace(pr.Title) == "" {
+			return nil, false
+		}
+		return pr.Title, true
+	case "body":
+		return pr.Body, true
+	case "state":
+		if !stateOK {
+			return nil, false
+		}
+		return strings.ToUpper(string(state)), true
+	case "closed":
+		if !stateOK {
+			return nil, false
+		}
+		return state != db.MergeRequestStateOpen, true
+	case "url":
+		if pr.URL == "" {
+			return nil, false
+		}
+		return pr.URL, true
+	case "id":
+		if pr.PlatformExternalID == "" {
+			return nil, false
+		}
+		return pr.PlatformExternalID, true
+	case "fullDatabaseId":
+		if pr.PlatformID <= 0 {
+			return nil, false
+		}
+		return strconv.FormatInt(pr.PlatformID, 10), true
+	case "isDraft":
+		return pr.IsDraft, true
+	case "isCrossRepository":
+		if pr.HeadRepoIdentityStale || repo.Owner == "" || repo.Name == "" {
+			return nil, false
+		}
+		switch platform.ClassifyHeadRepo(repo.Platform, repo.PlatformHost, repo.Owner, repo.Name, pr.HeadRepoCloneURL) {
+		case platform.HeadRepoKindSameRepo:
+			return false, true
+		case platform.HeadRepoKindFork:
+			return true, true
+		default:
+			return nil, false
+		}
+	case "headRefName":
+		if pr.HeadBranch == "" {
+			return nil, false
+		}
+		return pr.HeadBranch, true
+	case "headRefOid":
+		if pr.PlatformHeadSHA == "" {
+			return nil, false
+		}
+		return pr.PlatformHeadSHA, true
+	case "baseRefName":
+		if pr.BaseBranch == "" {
+			return nil, false
+		}
+		return pr.BaseBranch, true
+	case "baseRefOid":
+		if pr.PlatformBaseSHA == "" {
+			return nil, false
+		}
+		return pr.PlatformBaseSHA, true
+	case "additions":
+		if !diffStatsKnown(pr) {
+			return nil, false
+		}
+		return pr.Additions, true
+	case "deletions":
+		if !diffStatsKnown(pr) {
+			return nil, false
+		}
+		return pr.Deletions, true
+	case "changedFiles":
+		if pr.FilesChanged == nil || *pr.FilesChanged < 0 {
+			return nil, false
+		}
+		return *pr.FilesChanged, true
+	case "mergeCommit":
+		if !stateOK {
+			return nil, false
+		}
+		if state != db.MergeRequestStateMerged {
+			return (*ghCommit)(nil), true
+		}
+		if pr.MergeCommitSHA == "" {
+			return nil, false
+		}
+		return &ghCommit{OID: pr.MergeCommitSHA}, true
+	case "labels":
+		return encodeLabels(pr.Labels)
+	case "createdAt":
+		if pr.CreatedAt.IsZero() {
+			return nil, false
+		}
+		return pr.CreatedAt.UTC(), true
+	case "updatedAt":
+		if pr.UpdatedAt.IsZero() {
+			return nil, false
+		}
+		return pr.UpdatedAt.UTC(), true
+	case "closedAt":
+		if !stateOK {
+			return nil, false
+		}
+		if state == db.MergeRequestStateOpen {
+			if pr.ClosedAt != nil {
+				return nil, false
+			}
+			return (*time.Time)(nil), true
+		}
+		if pr.ClosedAt == nil || pr.ClosedAt.IsZero() {
+			return nil, false
+		}
+		return new(pr.ClosedAt.UTC()), true
+	case "mergedAt":
+		if !stateOK {
+			return nil, false
+		}
+		if state == db.MergeRequestStateMerged {
+			if pr.MergedAt == nil || pr.MergedAt.IsZero() {
+				return nil, false
+			}
+			return new(pr.MergedAt.UTC()), true
+		}
+		return (*time.Time)(nil), true
+	default:
+		return nil, false
+	}
+}
+
+func issueFieldValue(issue db.Issue, field string) (any, bool) {
+	state, stateOK := issueState(issue)
+	switch field {
+	case "number":
+		if issue.Number <= 0 {
+			return nil, false
+		}
+		return issue.Number, true
+	case "title":
+		if strings.TrimSpace(issue.Title) == "" {
+			return nil, false
+		}
+		return issue.Title, true
+	case "body":
+		return issue.Body, true
+	case "state":
+		if !stateOK {
+			return nil, false
+		}
+		return state, true
+	case "closed":
+		if !stateOK {
+			return nil, false
+		}
+		return state != "OPEN", true
+	case "url":
+		if issue.URL == "" {
+			return nil, false
+		}
+		return issue.URL, true
+	case "id":
+		if issue.PlatformExternalID == "" {
+			return nil, false
+		}
+		return issue.PlatformExternalID, true
+	case "labels":
+		return encodeLabels(issue.Labels)
+	case "createdAt":
+		if issue.CreatedAt.IsZero() {
+			return nil, false
+		}
+		return issue.CreatedAt.UTC(), true
+	case "updatedAt":
+		if issue.UpdatedAt.IsZero() {
+			return nil, false
+		}
+		return issue.UpdatedAt.UTC(), true
+	case "closedAt":
+		if !stateOK {
+			return nil, false
+		}
+		if state == "OPEN" {
+			if issue.ClosedAt != nil {
+				return nil, false
+			}
+			return (*time.Time)(nil), true
+		}
+		if issue.ClosedAt == nil || issue.ClosedAt.IsZero() {
+			return nil, false
+		}
+		return new(issue.ClosedAt.UTC()), true
+	default:
+		return nil, false
+	}
+}
+
+func encodeLabels(labels []db.Label) ([]ghLabel, bool) {
+	out := make([]ghLabel, 0, len(labels))
+	for _, label := range labels {
+		if label.PlatformExternalID == "" || label.Name == "" {
+			return nil, false
+		}
+		out = append(out, ghLabel{
+			ID:          label.PlatformExternalID,
+			Name:        label.Name,
+			Description: label.Description,
+			Color:       label.Color,
+		})
+	}
+	return out, true
+}
+
+func diffStatsKnown(pr db.MergeRequest) bool {
+	if pr.Additions < 0 || pr.Deletions < 0 {
+		return false
+	}
+	return pr.Additions > 0 || pr.Deletions > 0 || (pr.FilesChanged != nil && *pr.FilesChanged == 0)
+}
+
+func parsePositiveNumber(raw string) (int, bool) {
+	n, err := strconv.Atoi(raw)
+	return n, err == nil && n > 0 && strconv.Itoa(n) == raw
+}
+
 // pullState treats a stored merge time as merged, as the rest of Forge does:
 // rows normalized without the provider's merged flag keep a closed state.
-func pullState(pr db.MergeRequest) db.MergeRequestState {
-	if pr.MergedAt != nil {
-		return db.MergeRequestStateMerged
+func pullState(pr db.MergeRequest) (db.MergeRequestState, bool) {
+	if pr.MergedAt != nil && !pr.MergedAt.IsZero() {
+		return db.MergeRequestStateMerged, true
 	}
-	return pr.State
+	switch pr.State {
+	case db.MergeRequestStateOpen, db.MergeRequestStateClosed, db.MergeRequestStateMerged:
+		return pr.State, true
+	default:
+		return "", false
+	}
+}
+
+func issueState(issue db.Issue) (string, bool) {
+	switch strings.ToLower(issue.State) {
+	case "open":
+		return "OPEN", true
+	case "closed":
+		return "CLOSED", true
+	default:
+		return "", false
+	}
 }

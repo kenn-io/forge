@@ -26,8 +26,21 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	hub, hubDB, _ := setupTestServer(t)
-	serverfake.SeedPR(t, hubDB, "acme", "widget", 8)
+	serverfake.SeedPR(t, hubDB, "acme", "widget", 8, func(pr *db.MergeRequest) {
+		pr.PlatformBaseSHA = "base8"
+		pr.HeadRepoCloneURL = "https://github.com/forker/widget.git"
+	})
+	hubRepo, err := hubDB.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	require.NotNil(hubRepo)
+	hubPR, err := hubDB.GetVisibleMergeRequestByRepoIDAndNumber(t.Context(), hubRepo.ID, 8)
+	require.NoError(err)
+	require.NotNil(hubPR)
+	require.NoError(hubDB.ReplaceMergeRequestLabels(t.Context(), hubRepo.ID, hubPR.ID, []db.Label{
+		{PlatformExternalID: "LA_8", Name: "bug", Color: "d73a4a", UpdatedAt: time.Now().UTC()},
+	}))
 	var hubReads atomic.Int64
+	var rewriteHubDetail atomic.Bool
 	hubHTTP := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/federation/events" || r.URL.Path == "/api/v1/federation/tunnel" ||
 			r.URL.Path == "/api/v1/sync/status" {
@@ -38,7 +51,27 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 		assert.Equal(http.MethodGet, r.Method)
 		assert.Contains(r.URL.Path, "/pulls/github/acme/widget/")
 		r.Header.Del("Authorization")
-		hub.ServeHTTP(w, r)
+		if !rewriteHubDetail.Load() {
+			hub.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		r.Header.Del("Accept-Encoding")
+		hub.ServeHTTP(rec, r)
+		var payload map[string]any
+		if !assert.NoError(json.Unmarshal(rec.Body.Bytes(), &payload)) {
+			return
+		}
+		// Exercise both spoke fallback guards: clear nested platform_base_sha so
+		// only top-level platform_base_sha supplies baseRefOid, and report
+		// head_repo_kind=unknown while keeping the non-empty fork clone URL.
+		if mrMap, ok := payload["merge_request"].(map[string]any); ok {
+			delete(mrMap, "platform_base_sha")
+		}
+		payload["head_repo_kind"] = string(pullapi.HeadRepoKindUnknown)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rec.Code)
+		_ = json.NewEncoder(w).Encode(payload)
 	}))
 	t.Cleanup(hubHTTP.Close)
 	spoke, localDB := newFederatedProviderNodeForTest(t, proxyTestNodeID, hubHTTP.URL, hubHTTP.Client())
@@ -70,6 +103,22 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 		assert.JSONEq(tc.output, result.Output)
 		assert.Equal(tc.hubReads, hubReads.Load())
 	}
+	// Spoke fallback copies top-level platform_base_sha when nested merge_request
+	// omits it, honors head_repo_kind=unknown even with a fork clone URL, and fails
+	// closed for labels whose node IDs are omitted from hub JSON.
+	rewriteHubDetail.Store(true)
+	baseResp := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 8, State: "open", Limit: 30, Fields: []string{"baseRefOid"}})
+	require.Equal(http.StatusOK, baseResp.Code, baseResp.Body.String())
+	assert.Contains(baseResp.Body.String(), `"handled":true`)
+	assert.Contains(baseResp.Body.String(), `base8`)
+
+	for _, fields := range [][]string{{"isCrossRepository"}, {"labels"}} {
+		failClosed := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 8, State: "open", Limit: 30, Fields: fields})
+		require.Equal(http.StatusOK, failClosed.Code, failClosed.Body.String())
+		assert.Contains(failClosed.Body.String(), `"reason":"data_unavailable"`)
+	}
+	rewriteHubDetail.Store(false)
+
 	// Reuse the hub's route for a different repository: the spoke must not
 	// serve that repository's pull request as its tracked one.
 	replacement := db.GitHubRepoIdentity("github.com", "acme", "widget")
@@ -83,11 +132,11 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	require.NoError(err)
 	response := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 9, State: "open", Limit: 30, Fields: []string{"number"}})
 	assert.Contains(response.Body.String(), `"reason":"data_unavailable"`)
-	assert.Equal(int64(2), hubReads.Load())
+	assert.Equal(int64(5), hubReads.Load())
 	spoke.pullAPI.ApplyConfig(pullapi.ConfigSnapshot{Repositories: []config.Repo{{Owner: "acme", Name: "other"}}})
 	response = testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 7, State: "open", Limit: 30, Fields: []string{"number"}})
 	assert.Contains(response.Body.String(), `"reason":"untracked"`)
-	assert.Equal(int64(2), hubReads.Load())
+	assert.Equal(int64(5), hubReads.Load())
 }
 
 func TestGHShimHubRequiresConfiguredProviderIdentity(t *testing.T) {

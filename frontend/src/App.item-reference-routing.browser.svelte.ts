@@ -206,6 +206,15 @@ describe("item references through the timeline", () => {
                   repo_path: "other/repo",
                 },
               ],
+              added: [
+                {
+                  provider: "github",
+                  platform_host: "github.com",
+                  owner: "other",
+                  name: "repo",
+                  repo_path: "other/repo",
+                },
+              ],
             },
             201,
           );

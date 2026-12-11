@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Effect, Result, Schedule } from "effect";
+  import { Effect, Result } from "effect";
   import { onDestroy } from "svelte";
   import { Button } from "@kenn-io/kit-ui";
   import { resolvedPlatformHost } from "../../api/provider-routes.js";
+  import type { ConfigRepo } from "../../api/types.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -27,8 +28,9 @@
   const { settings, sync } = getStores();
 
   let phase = $state<"adding" | "resolving" | null>(null);
-  // Set once the repository is in Forge, so Retry only opens the item.
-  let added = $state(false);
+  // Set once the repository is in Forge, so Retry only opens the item. It carries the owner
+  // and name the provider reports now, which differ from the link's when the repository was renamed.
+  let added = $state<ResolvableItemReference | null>(null);
   let error = $state<string | null>(null);
   // Error text from other layers can end without a period.
   const errorSentence = $derived(error && !/[.!?]$/.test(error) ? `${error}.` : error);
@@ -36,6 +38,16 @@
   onDestroy(() => {
     destroyed = true;
   });
+
+  function addedReference(target: ResolvableItemReference, before: ConfigRepo[], after: ConfigRepo[]): ResolvableItemReference {
+    const key = (repo: { owner: string; name: string }) => `${repo.owner}/${repo.name}`.toLowerCase();
+    const known = new Set(before.map(key));
+    const repo =
+      after.find((candidate) => key(candidate) === key(target)) ??
+      after.find((candidate) => candidate.provider === target.provider && !known.has(key(candidate)));
+    if (!repo) return target;
+    return { ...target, owner: repo.owner, name: repo.name, repoPath: repo.repo_path || `${repo.owner}/${repo.name}` };
+  }
 
   export function getPhase(): "adding" | "resolving" | null {
     return phase;
@@ -54,6 +66,7 @@
       Effect.gen(function* () {
         if (!added) {
           const workflow = yield* SettingsWorkflow;
+          const before = settings.getConfiguredRepos?.() ?? [];
           const saved = yield* Effect.result(workflow.bulkAddRepos([
             {
               provider: target.provider,
@@ -74,22 +87,14 @@
           sync.refreshSyncStatus();
           // Links to the repository go to Forge again once the catalog has it.
           yield* (yield* RepositoryReads).refresh.pipe(Effect.ignore);
-          added = true;
+          added = addedReference(target, before, saved.success.repos);
           if (destroyed) return;
           phase = "resolving";
         }
-        // The item opens once sync has the repository's row.
-        const resolution = yield* resolveItemReferenceEffect(target).pipe(
-          Effect.repeat({
-            schedule: Schedule.spaced("1 second"),
-            times: 30,
-            while: (result) => !destroyed && result.kind === "unresolved" && result.reason === "not-tracked",
-          }),
-        );
+        const resolution = yield* resolveItemReferenceEffect(added);
         if (destroyed) return;
         phase = null;
         if (resolution.kind === "item") onResolved(resolution.item);
-        else if (resolution.kind === "unresolved" && resolution.reason === "not-tracked") error = "Sync in progress.";
         else error = resolution.kind === "unresolved" ? resolution.message : `Couldn't open ${target.repoPath}#${target.number}.`;
       }),
       {

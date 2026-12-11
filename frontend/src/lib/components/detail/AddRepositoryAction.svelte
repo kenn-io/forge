@@ -61,10 +61,11 @@
               repo_path: target.repoPath,
             },
           ]));
-          if (destroyed) return;
           if (Result.isFailure(saved)) {
-            phase = null;
-            error = settingsErrorMessage(saved.failure);
+            if (!destroyed) {
+              phase = null;
+              error = settingsErrorMessage(saved.failure);
+            }
             return;
           }
           settings.setConfiguredRepos(saved.success.repos);
@@ -72,6 +73,7 @@
           // Links to the repository go to Forge again once the catalog has it.
           yield* (yield* RepositoryReads).refresh.pipe(Effect.ignore);
           added = true;
+          if (destroyed) return;
           phase = "resolving";
         }
         // The item opens once sync has the repository's row.

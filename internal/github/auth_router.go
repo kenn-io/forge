@@ -271,6 +271,11 @@ func (r *HostRouter) repoCredentialAliasTarget(owner, name string) (RouteKey, bo
 	return target.configured, ok
 }
 
+func (r *HostRouter) routedThroughAlias(owner, name string) bool {
+	_, ok := r.repoCredentialAliasTarget(owner, name)
+	return ok
+}
+
 func (r *HostRouter) ReadIdentityForRepo(owner, name string) (IdentityKey, error) {
 	route, err := r.RouteForRepo(owner, name)
 	if err != nil {

@@ -129,11 +129,14 @@ const bulkAdded = {
   added: [{ provider: "github", platform_host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }],
 };
 
-it("labels the dialog's dismiss button Close once the repository was added but opening failed", async () => {
+it.each([
+  { label: "the response names the repository", added: bulkAdded.added },
+  { label: "recovery returns no repository details", added: [] },
+])("labels the dismiss button Close when opening fails and $label", async ({ added }) => {
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
   const client = makeGeneratedClient({
     RepositoriesService: {
-      bulkAddRepos: (async () => bulkAdded) as never,
+      bulkAddRepos: (async () => ({ ...bulkAdded, added })) as never,
       listRepos: (async () => []) as never,
       resolveRepoItem: (async () => ({ number: 77, repo_tracked: false })) as never,
     },

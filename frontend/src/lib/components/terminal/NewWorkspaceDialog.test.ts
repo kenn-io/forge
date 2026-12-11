@@ -1307,10 +1307,13 @@ describe("NewWorkspaceDialog", () => {
     );
   });
 
-  it("rechecks a saved node ID default after fleet status fails, then creates on it", async () => {
+  it.each([
+    ["with no cached machine list", false],
+    ["with a cached machine list on reopen", true],
+  ])("offers Check again after fleet status fails %s, then creates on the saved node ID", async (_name, cached) => {
     const nodeID = "0123456789abcdef0123456789abcdef";
     preferredTarget = nodeID;
-    let fleetUp = false;
+    let fleetUp = cached;
     mockGet.mockImplementation((path: string) => {
       if (path === "/repos") {
         return Promise.resolve({ data: [repoFixture("acme", "widget", 1001), repoFixture("acme", "gadget", 1002)] });
@@ -1338,11 +1341,16 @@ describe("NewWorkspaceDialog", () => {
         },
       });
     });
-    await renderDialog();
-    await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
-    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
-    const status = screen.getByRole("status");
+    const view = await renderDialog();
+    if (cached) {
+      await screen.findByRole("combobox", { name: "Workspace machine: Build spoke" });
+      view.unmount();
+      fleetUp = false;
+      await renderDialog();
+    }
+    const status = await screen.findByRole("status");
     expect(status.textContent).toContain("Couldn't read its status");
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
 
     fleetUp = true;
     await fireEvent.click(within(status).getByRole("button", { name: "Check again" }));
@@ -1352,53 +1360,6 @@ describe("NewWorkspaceDialog", () => {
 
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     expect(itemAt(mockPost.mock.calls, 0)[0]).toBe("/fleet/hosts/{host_key}/repo/{provider}/{owner}/{name}/workspaces");
-    expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({ params: { path: { host_key: nodeID } } });
-  });
-
-  it("offers Check again when a cached machine's status refresh fails on reopen, then recovers", async () => {
-    const nodeID = "0123456789abcdef0123456789abcdef";
-    preferredTarget = nodeID;
-    let fleetUp = true;
-    mockGet.mockImplementation((path: string) => {
-      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
-      if (path !== "/snapshot") throw new Error(`unexpected GET ${path}`);
-      if (!fleetUp) return Promise.reject(new Error("snapshot unavailable"));
-      return Promise.resolve({
-        data: {
-          hosts: [
-            {
-              configKey: "hub-node",
-              federationRole: "hub",
-              kind: "self",
-              name: "Studio hub",
-              operationAvailability: { workspaceWrite: { available: true } },
-            },
-            {
-              configKey: nodeID,
-              federationRole: "spoke",
-              kind: "remote",
-              name: "Build spoke",
-              operationAvailability: { workspaceWrite: { available: true } },
-            },
-          ],
-        },
-      });
-    });
-    const view = await renderDialog();
-    await screen.findByRole("combobox", { name: "Workspace machine: Build spoke" });
-    view.unmount();
-
-    fleetUp = false;
-    await renderDialog();
-    const status = await screen.findByRole("status");
-    expect(status.textContent).toContain("Couldn't read its status");
-    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
-
-    fleetUp = true;
-    await fireEvent.click(within(status).getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(screen.queryByText(/Couldn't read its status/)).toBeNull());
-    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
-    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({ params: { path: { host_key: nodeID } } });
   });
 
@@ -1514,6 +1475,8 @@ describe("NewWorkspaceDialog", () => {
     // in flight, so the created workspace must not yank the user away.
     await rerender({ open: false });
     resolvePost({ data: { id: "ws-new" } });
+    // The abandoned create still remembers the repo just before it skips navigation.
+    await waitFor(() => expect(localStorage.getItem("kenn-forge:workspace:new_repo")).not.toBeNull());
 
     expect(mockNavigate).not.toHaveBeenCalled();
   });
@@ -1570,6 +1533,7 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
 
     resolvers[0]?.({ data: { id: "ws-stale" } });
+    await waitFor(() => expect(localStorage.getItem("kenn-forge:workspace:new_repo")).not.toBeNull());
 
     // The second create still owns the dialog, so the form stays locked (the
     // submit button still reads "Creating…") and no third request can fire.

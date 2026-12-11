@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe("LabelPicker", () => {
-  it("offers Retry beside a label list load error only when the parent can reload it", async () => {
+  it("shows a load error instead of an empty list, with Retry only when the parent can reload it", async () => {
     const onretry = vi.fn();
     const props = {
       catalogLabels: [],
@@ -40,22 +40,8 @@ describe("LabelPicker", () => {
 
     await view.rerender({ ...props, onretry: undefined });
     expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  });
-
-  it("does not call a list that failed to load empty", () => {
-    render(LabelPicker, {
-      props: {
-        catalogLabels: [],
-        selectedLabels: [],
-        error: "Could not reach Kenn Forge",
-        ontoggle: vi.fn(),
-        onclose: vi.fn(),
-      },
-    });
-
-    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
     expect(screen.queryByText("No labels found")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("keeps focus inside the picker when Retry clears the error", async () => {

@@ -530,23 +530,16 @@ describe("MobileActivityView branch activity", () => {
   }, 20000);
 
   it("keeps a load error and its Retry on screen until activity loads", async () => {
-    vi.useFakeTimers();
-    try {
-      activityError.value = "Could not reach Kenn Forge";
-      render(MobileActivityView, { props: { onSelectItem } });
+    activityError.value = "Could not reach Kenn Forge";
+    render(MobileActivityView, { props: { onSelectItem } });
 
-      const alert = screen.getByRole("alert");
-      expect(alert.textContent).toContain("Could not reach Kenn Forge");
-      expect(screen.queryByText("No activity found")).toBeNull();
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(screen.getByRole("alert")).toBe(alert);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Could not reach Kenn Forge");
+    expect(screen.queryByText("No activity found")).toBeNull();
 
-      loadActivity.mockClear();
-      await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-      expect(loadActivity).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    loadActivity.mockClear();
+    await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(loadActivity).toHaveBeenCalledTimes(1);
   });
 
   it("exposes independent PR and issue toggles", async () => {

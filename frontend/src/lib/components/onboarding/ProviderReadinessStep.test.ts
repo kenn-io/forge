@@ -118,6 +118,7 @@ describe("ProviderReadinessStep", () => {
     await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
     expect(within(row).getByRole("alert").textContent).toBe(retryError);
     expect(within(row).getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(within(row).queryByText("Ready")).toBeNull();
   });
 
   it("restarts from the restart bar, then reads the accounts and checks again", async () => {

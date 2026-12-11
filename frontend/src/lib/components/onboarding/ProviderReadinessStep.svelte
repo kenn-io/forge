@@ -84,7 +84,7 @@
           <ProviderIcon provider={provider.id} size={20} />
           <div class="provider-copy">
             <div class="provider-text">
-              <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
+              <div class="provider-title"><strong>{provider.label}</strong>{#if ready && !(provider.id === "github" && retryError)}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
               {#if provider.id === "github"}<span>Adds pull requests and reviews for these repositories</span>{/if}
               {#if !ready && cliStatus(provider.id)}<span>{cliStatus(provider.id)}</span>{/if}
             </div>

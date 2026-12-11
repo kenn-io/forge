@@ -6,4 +6,6 @@ import type { ResolveRepoItemItemType } from "./resolveRepoItemItemType.ts";
 export type ResolveRepoItemParams = {
   /** Optional item type hint for providers whose issues and merge requests have separate number spaces. */
   item_type?: ResolveRepoItemItemType;
+  /** Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it. */
+  skip_open_record?: boolean;
 };

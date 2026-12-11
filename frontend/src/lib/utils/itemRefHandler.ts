@@ -90,7 +90,9 @@ export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
     const { provider, platformHost, owner, name, repoPath, number, itemType } = ref;
     const result = yield* executeGeneratedApiRequest("resolve item reference", (client, signal) => {
       const routeRef = { provider, platformHost, owner, name, repoPath };
-      const query = itemType === undefined ? undefined : { item_type: itemType };
+      // A lookup isn't an open; callers record one when the person leaves for
+      // the provider.
+      const query = { skip_open_record: true, ...(itemType === undefined ? {} : { item_type: itemType }) };
       return providerUsesHostRoute(routeRef)
         ? client.RepositoriesService.resolveRepoItemOnHost({ ...providerHostRouteParams(routeRef), number }, query, {
             signal,
@@ -198,6 +200,7 @@ export function resolveItemReference(
 }
 
 const recordedOpenEvents = new WeakSet<Event>();
+const forgeHrefs = new WeakMap<HTMLAnchorElement, string>();
 const navigateHandlers = new WeakMap<EventTarget, Array<(ref: RoutableItemRef) => void>>();
 
 // Invokes the nearest initItemRefHandler navigation callback enclosing anchor
@@ -216,6 +219,17 @@ export function openItemReferenceFromAnchor(anchor: HTMLAnchorElement | null, it
     node = node.parentNode;
   }
   return false;
+}
+
+export function recordUntrackedItemOpen(runtime: AppRuntime, ref: ResolvableItemReference): void {
+  recordUntrackedRepoOpen(runtime, {
+    provider: ref.provider,
+    host: ref.platformHost ?? "",
+    owner: ref.owner,
+    name: ref.name,
+    ...(ref.itemType ? { item_type: ref.itemType } : {}),
+    number: ref.number,
+  });
 }
 
 export function recordUntrackedRepoOpen(runtime: AppRuntime, body: UntrackedOpenInputBody): void {
@@ -259,7 +273,7 @@ export function initItemRefHandler(
     if (!ref) return;
 
     // A plain click asks Forge, which knows every tracked repository, hidden
-    // ones included, and records an open of an untracked one.
+    // ones included.
     const plainClick = e.type === "click" && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
     if (plainClick && (!anchor.target || anchor.target.toLowerCase() === "_self")) {
       e.preventDefault();
@@ -271,18 +285,20 @@ export function initItemRefHandler(
     // Every other way of opening an untracked item, including new-tab clicks
     // and the context menu's open and copy entries, uses the provider URL;
     // Forge has no page for it.
+    // The browser reads the address after this handler, so it stays rewritten
+    // until the next open finds the repository tracked.
     const browserURL = isTrackedItemReference(ref, getRepositories()) ? null : safeExternalURL(ref.externalUrl);
-    if (browserURL) anchor.href = browserURL;
+    const forgeHref = forgeHrefs.get(anchor);
+    if (browserURL) {
+      if (forgeHref === undefined) forgeHrefs.set(anchor, anchor.href);
+      anchor.href = browserURL;
+    } else if (forgeHref !== undefined) {
+      anchor.href = forgeHref;
+      forgeHrefs.delete(anchor);
+    }
     if (browserURL && !recordedOpenEvents.has(e) && (e.type === "click" || (e.type === "auxclick" && e.button === 1))) {
       recordedOpenEvents.add(e);
-      recordUntrackedRepoOpen(runtime, {
-        provider: ref.provider,
-        host: ref.platformHost ?? "",
-        owner: ref.owner,
-        name: ref.name,
-        ...(ref.itemType ? { item_type: ref.itemType } : {}),
-        number: ref.number,
-      });
+      recordUntrackedItemOpen(runtime, ref);
     }
   }
 

@@ -3,6 +3,7 @@
   import { onDestroy } from "svelte";
   import { Button } from "@kenn-io/kit-ui";
   import { resolvedPlatformHost } from "../../api/provider-routes.js";
+  import { RepositoryReads } from "../../api/repository-reads.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
   import type { RoutableItemRef } from "../../stores/router.svelte.js";
@@ -68,6 +69,8 @@
           }
           settings.setConfiguredRepos(saved.success.repos);
           sync.refreshSyncStatus();
+          // Links to the repository go to Forge again once the catalog has it.
+          yield* (yield* RepositoryReads).refresh.pipe(Effect.ignore);
           added = true;
           phase = "resolving";
         }

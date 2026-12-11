@@ -24406,6 +24406,13 @@ paths:
               - pr
               - issue
             type: string
+        - description: Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it.
+          explode: false
+          in: query
+          name: skip_open_record
+          schema:
+            description: Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it.
+            type: boolean
       responses:
         "200":
           content:
@@ -30012,6 +30019,13 @@ paths:
               - pr
               - issue
             type: string
+        - description: Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it.
+          explode: false
+          in: query
+          name: skip_open_record
+          schema:
+            description: Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it.
+            type: boolean
       responses:
         "200":
           content:

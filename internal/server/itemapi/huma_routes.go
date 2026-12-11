@@ -45,12 +45,13 @@ type SyncIssueInput struct {
 }
 
 type ResolveItemInput struct {
-	Provider     string `path:"provider"`
-	PlatformHost string
-	Owner        string `path:"owner"`
-	Name         string `path:"name"`
-	Number       int    `path:"number"`
-	ItemType     string `query:"item_type" enum:"pr,issue" doc:"Optional item type hint for providers whose issues and merge requests have separate number spaces."`
+	Provider       string `path:"provider"`
+	PlatformHost   string
+	Owner          string `path:"owner"`
+	Name           string `path:"name"`
+	Number         int    `path:"number"`
+	ItemType       string `query:"item_type" enum:"pr,issue" doc:"Optional item type hint for providers whose issues and merge requests have separate number spaces."`
+	SkipOpenRecord bool   `query:"skip_open_record" doc:"Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it."`
 }
 
 type GetRepoInput struct {
@@ -643,7 +644,9 @@ func (s *Handlers) ResolveItem(
 		ctx, input.Provider, input.PlatformHost, input.Owner, input.Name,
 	)
 	if errors.Is(err, httpapi.ErrRepoNotFound) {
-		_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
+		if !input.SkipOpenRecord {
+			_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
+		}
 		return &ResolveItemOutput{
 			Body: resolveItemResponse{
 				Number:      number,
@@ -663,7 +666,9 @@ func (s *Handlers) ResolveItem(
 		itemTypeHint = ""
 	}
 	if !s.IsConfiguredRepoTracked(repo.Repo) {
-		_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
+		if !input.SkipOpenRecord {
+			_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
+		}
 		return &ResolveItemOutput{
 			Body: resolveItemResponse{
 				Number:      number,

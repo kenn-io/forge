@@ -203,7 +203,7 @@ describe("itemRefHandler", () => {
 
     expect(mocks.post).toHaveBeenCalledWith(
       { provider: "github", owner: "acme", name: "widgets", number: 12 },
-      { item_type: "pr" },
+      { skip_open_record: true, item_type: "pr" },
       { signal: expect.any(AbortSignal) },
     );
     expect(mocks.navigate).toHaveBeenCalledWith("/pulls/github/acme/widgets/12");
@@ -251,7 +251,7 @@ describe("itemRefHandler", () => {
         name: "project",
         number: 10,
       }),
-      { item_type: "issue" },
+      { skip_open_record: true, item_type: "issue" },
       expect.objectContaining({ signal: expect.anything() }),
     );
   });
@@ -263,7 +263,7 @@ describe("itemRefHandler", () => {
 
     expect(mocks.post).toHaveBeenCalledWith(
       expect.objectContaining({ provider: "bitbucket", owner: "acme", name: "widgets", number: 5 }),
-      { item_type: "issue" },
+      { skip_open_record: true, item_type: "issue" },
       expect.objectContaining({ signal: expect.anything() }),
     );
     expect(mocks.navigate).toHaveBeenCalledWith("/issues/bitbucket/acme/widgets/5");
@@ -289,8 +289,8 @@ describe("itemRefHandler", () => {
 
     expect(click).toEqual({ captured: true, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
     expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-    expect(mocks.post).toHaveBeenCalledTimes(1);
-    // Forge's resolver records the open; the page records none of its own.
+    // Nothing counts as an open until the person leaves for the provider.
+    expect(mocks.post).toHaveBeenCalledWith(expect.anything(), { skip_open_record: true }, expect.anything());
     expect(mocks.recordOpen).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
     expect(mocks.showFlash).not.toHaveBeenCalled();
@@ -363,6 +363,44 @@ describe("itemRefHandler", () => {
     expect(mocks.post).toHaveBeenCalledTimes(1);
     cleanupContainer();
     cleanupDocument();
+    await Effect.runPromise(runtime.disposeEffect);
+  });
+
+  it("restores the Forge route once the repository of a rewritten link is tracked", async () => {
+    const { initItemRefHandler } = await import("./itemRefHandler.js");
+    const { RepositoryReads } = await import("../api/repository-reads.js");
+    const runtime = makeAppRuntime(
+      makeGeneratedClient({
+        RepositoriesService: { listRepos: mocks.repos, recordUntrackedRepoOpen: mocks.recordOpen },
+      }),
+    );
+    const anchor = document.createElement("a");
+    anchor.className = "item-ref";
+    anchor.href = "/issues/github/other/repo/77";
+    for (const [name, value] of Object.entries(untrackedReference)) anchor.setAttribute(name, value);
+    document.body.appendChild(anchor);
+    const cleanup = initItemRefHandler(runtime, undefined, document);
+    await vi.waitFor(() => expect(mocks.repos).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const ctrlClick = () => {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
+      anchor.dispatchEvent(event);
+      event.preventDefault();
+      return anchor.href;
+    };
+
+    expect(ctrlClick()).toBe("https://github.com/other/repo/issues/77");
+    const [listed] = await mocks.repos.mock.results[0]!.value;
+    mocks.repos.mockResolvedValue([{ ...listed, Owner: "other", Name: "repo" }]);
+    await runtime.runCommand(
+      Effect.gen(function* () {
+        yield* (yield* RepositoryReads).refresh;
+      }),
+      { operation: "refresh repositories", safeContext: {}, onFailure: () => {} },
+    ).exit;
+    expect(ctrlClick()).toBe("http://localhost:3000/issues/github/other/repo/77");
+
+    cleanup();
     await Effect.runPromise(runtime.disposeEffect);
   });
 

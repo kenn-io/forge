@@ -18,11 +18,14 @@
 
 <script lang="ts">
   import { providerDisplayLabel } from "../../api/provider-labels.js";
+  import { getAppRuntime } from "../../app/runtime-context.js";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
+  import { recordUntrackedItemOpen } from "../../utils/itemRefHandler.js";
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import DialogButton from "../shared/DialogButton.svelte";
   import Modal from "../shared/Modal.svelte";
 
+  const runtime = getAppRuntime();
   let action = $state<ReturnType<typeof AddRepositoryAction> | undefined>();
   const phase = $derived(action?.getPhase() ?? null);
   const providerURL = $derived(offer?.ref.itemType ? buildCanonicalProviderItemURL(offer.ref) : undefined);
@@ -38,7 +41,10 @@
   }
 
   function openOnProvider(): void {
-    if (providerURL) window.open(providerURL, "_blank", "noopener,noreferrer");
+    if (providerURL && offer) {
+      window.open(providerURL, "_blank", "noopener,noreferrer");
+      recordUntrackedItemOpen(runtime, offer.ref);
+    }
     close();
   }
 </script>

@@ -62,12 +62,13 @@ type repoNumberHostInput struct {
 }
 
 type resolveItemHostInput struct {
-	Provider     string `path:"provider"`
-	PlatformHost string `path:"platform_host"`
-	Owner        string `path:"owner"`
-	Name         string `path:"name"`
-	Number       int    `path:"number"`
-	ItemType     string `query:"item_type" enum:"pr,issue" doc:"Optional item type hint for providers whose issues and merge requests have separate number spaces."`
+	Provider       string `path:"provider"`
+	PlatformHost   string `path:"platform_host"`
+	Owner          string `path:"owner"`
+	Name           string `path:"name"`
+	Number         int    `path:"number"`
+	ItemType       string `query:"item_type" enum:"pr,issue" doc:"Optional item type hint for providers whose issues and merge requests have separate number spaces."`
+	SkipOpenRecord bool   `query:"skip_open_record" doc:"Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it."`
 }
 
 type getRepoHostInput struct {
@@ -119,12 +120,13 @@ type createAdHocWorkspaceHostInput struct {
 
 func (s *Handlers) resolveItemOnHost(ctx context.Context, input *resolveItemHostInput) (*itemapi.ResolveItemOutput, error) {
 	next := itemapi.ResolveItemInput{
-		Provider:     input.Provider,
-		PlatformHost: input.PlatformHost,
-		Owner:        input.Owner,
-		Name:         input.Name,
-		Number:       input.Number,
-		ItemType:     input.ItemType,
+		Provider:       input.Provider,
+		PlatformHost:   input.PlatformHost,
+		Owner:          input.Owner,
+		Name:           input.Name,
+		Number:         input.Number,
+		ItemType:       input.ItemType,
+		SkipOpenRecord: input.SkipOpenRecord,
 	}
 	return s.ResolveItem(ctx, &next)
 }

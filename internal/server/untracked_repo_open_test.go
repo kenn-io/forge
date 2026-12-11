@@ -84,6 +84,21 @@ func TestResolveCachedUntrackedRepoRecordsOpen(t *testing.T) {
 	require.Equal(t, 1, rows[0].Count)
 }
 
+func TestResolveSkipsOpenRecordWhenAsked(t *testing.T) {
+	srv, database, _ := setupTestServer(t)
+	for _, path := range []string{
+		"/api/v1/repo/github/other/repo/resolve/9?skip_open_record=true",
+		"/api/v1/host/github.com/repo/github/other/repo/resolve/9?skip_open_record=true",
+	} {
+		rr := testutil.DoJSON(t, srv, http.MethodPost, path, nil)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		require.Contains(t, rr.Body.String(), `"repo_tracked":false`)
+	}
+	rows, err := database.ListUntrackedRepoOpens(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, rows)
+}
+
 func TestDetailReadsDoNotRecordUntrackedRepos(t *testing.T) {
 	srv, database, _ := setupTestServer(t)
 	for _, path := range []string{

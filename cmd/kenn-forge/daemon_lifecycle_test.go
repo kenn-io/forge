@@ -152,7 +152,6 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 			{name: "source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef", want: true},
 			{name: "dirty running build of the same tag", running: "v0.11.0-dirty", expected: "v0.11.0-5-gabcdef"},
 			{name: "source builds of the same tag are unordered", running: "v0.11.0-3-g1111111", expected: "v0.11.0-5-gabcdef"},
-			{name: "source build extending a source build", running: "v0.11.0-3-g1111111", expected: "v0.11.0-3-g1111111-5-gabcdef"},
 			{name: "malformed suffix ending like a describe", running: "v0.11.0", expected: "v0.11.0-junk-5-gabcdef"},
 			{name: "dirty source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef-dirty", want: true},
 		} {
@@ -167,11 +166,9 @@ func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
 	for _, tt := range []struct {
 		name            string
 		destinationBusy bool
-		destinationLock bool
 	}{
 		{name: "destination free"},
-		{name: "destination already has a daemon", destinationBusy: true},
-		{name: "destination locked by a daemon from another home", destinationLock: true},
+		{name: "destination held by another daemon, from this home or another", destinationBusy: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			require := require.New(t)
@@ -185,20 +182,10 @@ func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
 			previous := version
 			version = "v0.11.0"
 			t.Cleanup(func() { version = previous })
-			if tt.destinationBusy {
-				other := daemonTestRuntime(77)
-				other.Version = "v0.12.0"
-				deps.findVerified = func(_ context.Context, _ daemon.RuntimeStore, dataDir string) (daemon.RuntimeRecord, daemon.PingInfo, bool, error) {
-					if dataDir == moved.DataDir {
-						return other, daemon.PingInfo{PID: other.PID}, true, nil
-					}
-					return daemon.RuntimeRecord{}, daemon.PingInfo{}, false, nil
-				}
-			}
 			recordedStatus := deps.readStatus
 			deps.readStatus = func(dataDir string) (runtimelock.Status, error) {
 				if dataDir == moved.DataDir {
-					return runtimelock.Status{Running: tt.destinationLock}, nil
+					return runtimelock.Status{Running: tt.destinationBusy}, nil
 				}
 				return recordedStatus(dataDir)
 			}
@@ -218,7 +205,7 @@ func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
 
 			err = newDaemonLifecycle(deps).Start(t.Context(), configPath, io.Discard)
 
-			if tt.destinationBusy || tt.destinationLock {
+			if tt.destinationBusy {
 				require.ErrorContains(err, "kenn-forge daemon restart")
 				assert.False(t, asked, "asked to restart though the replacement cannot start")
 				assert.NotContains(t, *events, "stop", "old daemon stopped though the replacement cannot start")

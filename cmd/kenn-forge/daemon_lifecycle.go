@@ -326,27 +326,17 @@ func (l *daemonLifecycle) offerRestart(
 }
 
 // restartIsUpgrade reports whether expected is provably newer than running:
-// a newer tag, or a git-describe build of the clean release that is running.
-// A dirty running build can hold unknown changes, so only a newer tag can
-// replace it.
+// a newer tag, or a git-describe build of the running release. A dirty
+// running build can hold unknown changes, so only a newer tag can replace it.
 func restartIsUpgrade(running, expected string) bool {
-	if selfupdate.IsNewer(expected, strings.TrimSuffix(running, "-dirty")) {
-		return true
-	}
-	return !strings.HasSuffix(running, "-dirty") &&
-		!selfupdate.IsDevBuildVersion(running) &&
-		isDescribeOf(running, expected)
+	rest, descends := strings.CutPrefix(expected, running)
+	return selfupdate.IsNewer(expected, strings.TrimSuffix(running, "-dirty")) ||
+		descends && describeSuffix.MatchString(rest)
 }
 
 // describeSuffix is what git describe appends to a tag: commits since the
 // tag, the abbreviated commit, and -dirty for uncommitted changes.
 var describeSuffix = regexp.MustCompile(`^-\d+-g[0-9a-f]+(-dirty)?$`)
-
-// isDescribeOf reports whether v is a git-describe build of the tag release.
-func isDescribeOf(release, v string) bool {
-	rest, ok := strings.CutPrefix(v, release)
-	return ok && describeSuffix.MatchString(rest)
-}
 
 // pinRestartTarget names the daemon a yes would stop. A daemon started from
 // another config has no target yet, so pin the one asked about; a yes then
@@ -377,38 +367,19 @@ func (l *daemonLifecycle) pinRestartTarget(
 // restartDestinationFree reports whether a replacement could start at the
 // config's data directory. When the daemon runs elsewhere, one already
 // running there would fail the replacement after the old one was stopped.
+// Every daemon holds its data directory's lock, including one started from
+// another KENN_FORGE_HOME that the runtime registry can't see.
 func (l *daemonLifecycle) restartDestinationFree(
-	ctx context.Context,
 	mutation *preparedDaemonMutation,
 ) (bool, error) {
 	if mutation.target.DataDir == mutation.config.DataDir {
 		return true, nil
 	}
-	occupied, err := l.destinationOccupied(ctx, mutation)
-	return !occupied && err == nil, err
-}
-
-// destinationOccupied reports whether a daemon runs at the config's data
-// directory, found by the registry or, when started from another home, only
-// by the data-dir lock.
-func (l *daemonLifecycle) destinationOccupied(
-	ctx context.Context,
-	mutation *preparedDaemonMutation,
-) (bool, error) {
-	_, _, found, err := l.deps.findVerified(
-		ctx, mutation.store, mutation.config.DataDir,
-	)
-	if err != nil {
-		return false, fmt.Errorf("daemon start: discover daemon: %w", err)
-	}
-	if found {
-		return true, nil
-	}
 	status, err := l.deps.readStatus(mutation.config.DataDir)
 	if err != nil {
-		return false, fmt.Errorf("daemon start: read lock: %w", err)
+		return false, fmt.Errorf("daemon start: read runtime status: %w", err)
 	}
-	return status.Running, nil
+	return !status.Running, nil
 }
 
 // askRestart puts the question to the user with the lifecycle locks released.
@@ -417,7 +388,7 @@ func (l *daemonLifecycle) askRestart(
 	mutation *preparedDaemonMutation,
 	running, expected string,
 ) (bool, error) {
-	free, err := l.restartDestinationFree(ctx, mutation)
+	free, err := l.restartDestinationFree(mutation)
 	if !free || err != nil {
 		return false, err
 	}
@@ -482,7 +453,7 @@ func (l *daemonLifecycle) restartStillHolds(
 	if !sameConfigRuntime(asked.target, fresh.target) {
 		return false, nil
 	}
-	return l.restartDestinationFree(ctx, fresh)
+	return l.restartDestinationFree(fresh)
 }
 
 func (l *daemonLifecycle) Stop(

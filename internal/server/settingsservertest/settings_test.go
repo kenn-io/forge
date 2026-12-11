@@ -2602,6 +2602,44 @@ name = "`+tc.configured+`"
 	}
 }
 
+func TestHandleBulkAddReposTracksConfiguredRepositoryAfterLookupRecovers(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	var available atomic.Bool
+	lookup := func(owner, repo string) (*gh.Repository, error) {
+		if !available.Load() {
+			return nil, errors.New("provider unavailable")
+		}
+		return &gh.Repository{ID: new(int64(4242)), Name: new(repo), Owner: &gh.User{Login: new(owner)}, Archived: new(false)}, nil
+	}
+	mock := &serverfake.MockGH{
+		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+			return lookup(owner, repo)
+		},
+		GetRepositoryByIDFn: func(_ context.Context, owner string, _ int64) (*gh.Repository, error) {
+			return lookup(owner, "api")
+		},
+	}
+	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN"
+host = "127.0.0.1"
+port = 8091
+
+[[repos]]
+owner = "acme"
+name = "api"
+platform_repo_id = 4242
+`, mock)
+	require.False(syncer.IsTrackedRepo("acme", "api"))
+	available.Store(true)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+		"repos": []map[string]string{{"provider": "github", "owner": "acme", "name": "api"}},
+	})
+	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+	require.True(syncer.IsTrackedRepo("acme", "api"))
+}
+
 func TestHandleBulkAddReposPersistsGitLabProviderIdentity(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

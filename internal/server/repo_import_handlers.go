@@ -16,6 +16,7 @@ import (
 func (s *Server) applyBulkExactRepos(
 	ctx context.Context,
 	resolved []repoapi.ResolvedBulkRepo,
+	onlyConfigured bool,
 ) (repoapi.BulkAddReposResult, error) {
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
@@ -23,6 +24,9 @@ func (s *Server) applyBulkExactRepos(
 	addConfigs := make([]config.Repo, 0, len(resolved))
 	addRefs := make([]ghclient.RepoRef, 0, len(resolved))
 	for _, repo := range resolved {
+		if onlyConfigured {
+			continue
+		}
 		key := repoapi.ConfiguredRepoImportKey(repo.Config)
 		if _, ok := existing[key]; ok {
 			continue
@@ -32,11 +36,17 @@ func (s *Server) applyBulkExactRepos(
 		addRefs = append(addRefs, repo.Ref)
 	}
 	if len(addConfigs) == 0 {
+		refs := repoapi.ResolvedBulkRefs(resolved)
+		err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), refs)
+		if err == nil {
+			s.settingsapi.MergeTrackedRepos(refs)
+		}
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		// A renamed link resolved to a repository that is already configured:
-		// report it as the result so the caller opens it.
-		return s.bulkAddedBody(ctx, repoapi.ResolvedBulkRefs(resolved))
+		if err != nil {
+			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
+		}
+		return s.bulkAddedBody(ctx, refs)
 	}
 
 	prev := slices.Clone(s.cfg.Repos)
@@ -123,12 +133,7 @@ func (s *Server) bulkAddRepos(
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)
 	}
-	var resp repoapi.BulkAddReposResult
-	if onlyConfigured {
-		resp, err = s.bulkAddedBody(ctx, repoapi.ResolvedBulkRefs(resolved))
-	} else {
-		resp, err = s.applyBulkExactRepos(ctx, resolved)
-	}
+	resp, err := s.applyBulkExactRepos(ctx, resolved, onlyConfigured)
 	if err != nil {
 		if bae, ok := errors.AsType[*repoapi.BulkApplyError](err); ok {
 			return nil, bae.Problem

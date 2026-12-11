@@ -270,3 +270,24 @@ func TestRepoSyncProblemFollowsATransferToANewOrganization(t *testing.T) {
 	assert.Equal(t, "org-b/widget", problems[0].Repository)
 	assert.Equal(t, "org-b", problems[0].TokenOwner)
 }
+
+func TestRepoSyncProblemOffersNoOwnerTokenForARepositoryRoutedThroughATransferAlias(t *testing.T) {
+	// A repository transferred from org-a to org-b still takes its
+	// credential from org-a's route, so an org-b token would never be picked.
+	repo := RepoRef{Owner: "org-b", Name: "widget", PlatformHost: "github.com"}
+	router, err := NewHostRouter("github.com", &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}})
+	require.NoError(t, err)
+	router.RegisterRepoCredentialAlias("org-b", "widget",
+		RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, platform.RepositoryIDKey(4242))
+
+	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+	syncer.updateHosts(func(state *providerHostState) {
+		state.routers = map[string]*HostRouter{"github.com": router}
+	})
+	syncer.recordRepoSync(repo, fmt.Errorf("get repository: %w",
+		&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Not Found"}))
+
+	problems := syncer.Status().RepoErrors
+	require.Len(t, problems, 1)
+	assert.Empty(t, problems[0].TokenOwner)
+}

@@ -107,7 +107,9 @@ func tokenFixable(err error) bool {
 
 // organizationTokenCanServe reports whether an organization token would be
 // the credential that reads repo. A repository's own token and a GitHub App
-// both come before an organization token, so adding one changes nothing.
+// both come before an organization token, so adding one changes nothing. A
+// repository reached through a transfer alias takes its credential from the
+// previous owner's route, so a token for the new owner is never picked.
 func (s *Syncer) organizationTokenCanServe(repo RepoRef) bool {
 	router := s.hosts().routers[repoHost(repo)]
 	if router == nil {
@@ -117,7 +119,7 @@ func (s *Syncer) organizationTokenCanServe(repo RepoRef) bool {
 	if err != nil {
 		return true
 	}
-	return route.Key.Name == "" && !strings.HasPrefix(route.ReadIdentity.Principal, "installation:")
+	return !router.routedThroughAlias(repo.Owner, repo.Name) && route.Key.Name == "" && !strings.HasPrefix(route.ReadIdentity.Principal, "installation:")
 }
 
 // moveRepoSyncProblem keeps a failure recorded under the previous route or

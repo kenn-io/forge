@@ -100,6 +100,7 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 	}{
 		{name: "declined", running: "v0.10.0", wantAsked: true},
 		{name: "read failure", running: "v0.10.0", confirmErr: readErr, wantAsked: true},
+		{name: "source build before the release", running: "v0.10.0-5-gdef5678", wantAsked: true},
 		{name: "source build of the running release", running: "v0.11.0-5-gdef5678"},
 		{name: "no confirm hook", running: "v0.10.0", noConfirm: true},
 		{name: "unparseable running version", running: "dev"},

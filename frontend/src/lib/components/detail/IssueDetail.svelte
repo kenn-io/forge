@@ -20,6 +20,7 @@
   } from "../../context.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
+  import { buildItemRoute, type RoutableItemRef } from "../../stores/router.svelte.js";
   import {
     runReturnedWorkspaceQuickAction,
     runWorkspaceQuickAction,
@@ -881,8 +882,14 @@
     hostChoice?: WorkspaceHostChoice;
   };
 
-  // Loads the issue again once its repository is in Forge.
-  function reloadAfterAdd(): void {
+  // Opens the issue once its repository is in Forge. A renamed repository
+  // resolves to its current route; an unchanged route has no effect to
+  // rerun, so the detail loads again directly.
+  function openAfterAdd(item: RoutableItemRef): void {
+    if (item.repoPath !== repoPath) {
+      navigate(buildItemRoute(item));
+      return;
+    }
     issues.loadIssueDetail(owner, name, number, { sync: autoSync, provider, platformHost, repositoryKey, repoPath });
   }
 
@@ -1433,7 +1440,7 @@
             ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
             message={issues.getIssueDetailError() ?? ""}
             label={`Add ${repoPath}`}
-            onResolved={reloadAfterAdd}
+            onResolved={openAfterAdd}
             centered
           />
         </div>
@@ -1460,7 +1467,7 @@
                 ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
                 message={`Couldn't load this issue: ${issues.getIssueDetailError()}`}
                 label={`Add ${repoPath}`}
-                onResolved={reloadAfterAdd}
+                onResolved={openAfterAdd}
               />
             {/key}
           {:else}

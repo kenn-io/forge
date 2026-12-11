@@ -5,7 +5,7 @@
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
-  import { getCommentNavigation } from "../../stores/router.svelte.js";
+  import { buildItemRoute, getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, tick, untrack } from "svelte";
@@ -694,8 +694,14 @@
     return execution.interrupt;
   });
 
-  // Loads the pull request again once its repository is in Forge.
-  function reloadAfterAdd(): void {
+  // Opens the pull request once its repository is in Forge. A renamed
+  // repository resolves to its current route; an unchanged route has no
+  // effect to rerun, so the detail loads again directly.
+  function openAfterAdd(item: RoutableItemRef): void {
+    if (item.repoPath !== repoPath) {
+      navigate(buildItemRoute(item));
+      return;
+    }
     detailStore.loadDetail(owner, name, number, {
       sync: autoSync,
       workflowApprovalSync,
@@ -2623,7 +2629,7 @@
             ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
             message={detailStore.getDetailError() ?? ""}
             label={`Add ${repoPath}`}
-            onResolved={reloadAfterAdd}
+            onResolved={openAfterAdd}
             centered
           />
         </div>
@@ -2671,7 +2677,7 @@
                 ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
                 message={`Couldn't load this pull request: ${detailStore.getDetailError()}`}
                 label={`Add ${repoPath}`}
-                onResolved={reloadAfterAdd}
+                onResolved={openAfterAdd}
               />
             {/key}
           {:else}

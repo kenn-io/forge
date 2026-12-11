@@ -1567,7 +1567,7 @@ describe("WorkspaceTerminalView", () => {
         await view.rerender({ workspaceId: "ws-2", hideWorkspaceList: true });
         await waitFor(() => expect(loaded).toContain("ws-2"));
       }
-      const onNavigate = mocks.offerAddRepository.mock.calls[0][1];
+      const onNavigate = mocks.offerAddRepository.mock.calls[0]![1];
       onNavigate({
         itemType: "issue",
         provider: "github",

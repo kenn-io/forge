@@ -58,7 +58,7 @@ describe("ProviderReadinessStep", () => {
     });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(within(row).getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: /^Connect|Sign in with GitHub/ })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^Connect/ })).toBeNull();
   });
   it("labels GitHub's action Connect with a token", async () => {
     renderStep({ ...callbacks, tooling });

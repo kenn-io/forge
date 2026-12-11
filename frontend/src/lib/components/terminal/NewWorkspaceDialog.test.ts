@@ -1274,6 +1274,54 @@ describe("NewWorkspaceDialog", () => {
     );
   });
 
+  it("rechecks a saved node ID default after fleet status fails, then creates on it", async () => {
+    const nodeID = "0123456789abcdef0123456789abcdef";
+    preferredTarget = nodeID;
+    let fleetUp = false;
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") {
+        return Promise.resolve({ data: [repoFixture("acme", "widget", 1001), repoFixture("acme", "gadget", 1002)] });
+      }
+      if (path !== "/snapshot") throw new Error(`unexpected GET ${path}`);
+      if (!fleetUp) return Promise.reject(new Error("snapshot unavailable"));
+      return Promise.resolve({
+        data: {
+          hosts: [
+            {
+              configKey: "hub-node",
+              federationRole: "hub",
+              kind: "self",
+              name: "Studio hub",
+              operationAvailability: { workspaceWrite: { available: true } },
+            },
+            {
+              configKey: nodeID,
+              federationRole: "spoke",
+              kind: "remote",
+              name: "Build spoke",
+              operationAvailability: { workspaceWrite: { available: true } },
+            },
+          ],
+        },
+      });
+    });
+    await renderDialog();
+    await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Couldn't read its status");
+
+    fleetUp = true;
+    await fireEvent.click(within(status).getByRole("button", { name: "Check again" }));
+    await screen.findByRole("combobox", { name: "Workspace machine: Build spoke" });
+    expect(screen.queryByText(/Couldn't read its status/)).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    expect(itemAt(mockPost.mock.calls, 0)[0]).toBe("/fleet/hosts/{host_key}/repo/{provider}/{owner}/{name}/workspaces");
+    expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({ params: { path: { host_key: nodeID } } });
+  });
+
   it.each([
     ["github", "github.com", false, "Devbox is in maintenance"],
     ["github", "github.example.com", true, "Devboxes currently support only github.com"],

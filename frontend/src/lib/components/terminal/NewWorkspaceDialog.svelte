@@ -836,8 +836,8 @@
                 <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
               {/if}
             </p>
-          {:else if workspaceHostsError && !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("devbox:")}
-            <!-- A devbox accepts work without fleet status, so this recheck does not block Create. -->
+          {:else if workspaceHostsError && !selectedWorkspaceHost && !selectedWorkspaceHostKey.startsWith("https://")}
+            <!-- A devbox or saved node ID accepts work without fleet status, so this recheck does not block Create. -->
             <p class="field-hint" role="status">
               Couldn't read its status. You can still create the workspace.
               <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>

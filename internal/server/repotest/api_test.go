@@ -1325,6 +1325,34 @@ func newGitealikeResolveServer(
 	return database, repoID, servertest.SetupTestClient(t, srv)
 }
 
+// resolveBitbucketProvider reports absent items as platform.ErrNotFound, like
+// the real Bitbucket clients.
+type resolveBitbucketProvider struct {
+	*serverfake.ApiTestGitLabProvider
+}
+
+func (p *resolveBitbucketProvider) GetMergeRequest(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) (platform.MergeRequest, error) {
+	if !slices.ContainsFunc(p.MergeRequests, func(mr platform.MergeRequest) bool { return mr.Number == number }) {
+		return platform.MergeRequest{}, platform.ErrNotFound
+	}
+	return p.ApiTestGitLabProvider.GetMergeRequest(ctx, ref, number)
+}
+
+func (p *resolveBitbucketProvider) GetIssue(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) (platform.Issue, error) {
+	if !slices.ContainsFunc(p.Issues, func(issue platform.Issue) bool { return issue.Number == number }) {
+		return platform.Issue{}, platform.ErrNotFound
+	}
+	return p.ApiTestGitLabProvider.GetIssue(ctx, ref, number)
+}
+
 // TestResolveItem_SyncsUnsyncedItemsAcrossProviders verifies on-demand item
 // resolution for Forgejo, Gitea, and Bitbucket Cloud when the repository is
 // tracked and the item has not been synced into SQLite yet.
@@ -1596,9 +1624,20 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 				CreatedAt:      now,
 				UpdatedAt:      now,
 				LastActivityAt: now,
+			}, {
+				Repo:           ref,
+				PlatformID:     602,
+				Number:         6,
+				Title:          "Bitbucket Issue 6",
+				Author:         "bob",
+				State:          "open",
+				URL:            "https://bitbucket.org/acme/widgets/issues/6",
+				CreatedAt:      now,
+				UpdatedAt:      now,
+				LastActivityAt: now,
 			}},
 		}
-		registry, err := platform.NewRegistry(provider)
+		registry, err := platform.NewRegistry(&resolveBitbucketProvider{provider})
 		require.NoError(err)
 		database := dbtest.Open(t)
 		_, err = reposeed.Seed(ctx, database, db.RepoIdentity{
@@ -1630,18 +1669,36 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 		t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
 		client := servertest.SetupTestClient(t, srv)
 
-		// Without item_type, separate PR/issue namespaces are not conflated.
-		untypedResp, err := client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
+		// Without item_type, the pull request wins a shared number, an
+		// issue-only number falls back to the issue, and neither is a 404.
+		for _, tc := range []struct {
+			number int64
+			want   string
+		}{{5, "pr"}, {6, "issue"}} {
+			resp, err := client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
+				PathParams: &generated.ResolveRepoItemPath{
+					Provider: "bitbucket",
+					Owner:    "acme",
+					Name:     "widgets",
+					Number:   tc.number,
+				},
+			})
+			require.NoError(err)
+			require.Equal(http.StatusOK, resp.StatusCode)
+			require.NotNil(resp.JSON200)
+			require.Equal(tc.want, resp.JSON200.ItemType)
+		}
+		missingResp, err := client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
 			PathParams: &generated.ResolveRepoItemPath{
 				Provider: "bitbucket",
 				Owner:    "acme",
 				Name:     "widgets",
-				Number:   5,
+				Number:   999,
 			},
 		})
 		require.Error(err)
-		require.NotNil(untypedResp)
-		require.Equal(http.StatusNotFound, untypedResp.StatusCode)
+		require.NotNil(missingResp)
+		require.Equal(http.StatusNotFound, missingResp.StatusCode)
 
 		// Typed hints sync PR #5 and Issue #5 independently on demand.
 		for _, itemType := range []generated.ResolveRepoItemQueryItemType{

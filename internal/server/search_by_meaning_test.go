@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -40,14 +41,23 @@ type fakeSearchByMeaning struct {
 	builtin atomic.Bool
 	// onInstall runs after progress and before release.
 	onInstall func()
+	// canceled holds a canceled install until it is closed.
+	canceled chan struct{}
+	// cancelSeen is closed when the install sees its context canceled; it then
+	// waits on canceled.
+	cancelSeen chan struct{}
+	// returned is set once a canceled install has returned.
+	returned atomic.Bool
 }
 
 func newFakeSearchByMeaning() *fakeSearchByMeaning {
 	return &fakeSearchByMeaning{
-		inspect:  embedlocal.Status{DownloadBytes: searchByMeaningTestSize},
-		ask:      searchByMeaningTestSize,
-		release:  make(chan struct{}),
-		endpoint: "http://127.0.0.1:43210/v1",
+		inspect:    embedlocal.Status{DownloadBytes: searchByMeaningTestSize},
+		ask:        searchByMeaningTestSize,
+		release:    make(chan struct{}),
+		canceled:   make(chan struct{}),
+		cancelSeen: make(chan struct{}),
+		endpoint:   "http://127.0.0.1:43210/v1",
 	}
 }
 
@@ -72,6 +82,9 @@ func (f *fakeSearchByMeaning) options(selection SearchByMeaningSelection) *Searc
 			select {
 			case <-f.release:
 			case <-ctx.Done():
+				close(f.cancelSeen)
+				<-f.canceled
+				f.returned.Store(true)
 				return "", ctx.Err()
 			}
 			if f.err != nil {
@@ -176,6 +189,7 @@ func TestSearchByMeaningStatus(t *testing.T) {
 			want: SearchByMeaningStatus{State: "off", DownloadBytes: searchByMeaningTestSize, OllamaAvailable: true},
 		},
 		{name: "index open", selection: selectedLocal, index: true, want: SearchByMeaningStatus{State: "on"}},
+		{name: "shared server running", selection: selectedShared, index: true, want: SearchByMeaningStatus{State: "on"}},
 		{name: "spoke", spoke: true, want: SearchByMeaningStatus{State: "hub"}},
 		{
 			name: "recorded local choice couldn't start", selection: SearchByMeaningSelection{Selected: true, Local: true, Builtin: true},
@@ -369,4 +383,39 @@ func TestSearchByMeaningTurnOnAfterShutdown(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
 	assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
 	assert.Zero(t, fake.installs.Load())
+}
+
+func TestSearchByMeaningShutdownWaitsForInstall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Channels made inside the bubble count as durably blocking.
+		fake := newFakeSearchByMeaning()
+		srv, _ := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
+		input := &TurnOnSearchByMeaningInput{}
+		input.Body.ShownBytes = searchByMeaningTestSize
+		_, err := srv.turnOnSearchByMeaning(t.Context(), input)
+		require.NoError(t, err)
+
+		// Shutdown cancels the install, which then holds on fake.canceled.
+		// synctest.Wait returns once every other goroutine is blocked, so
+		// Shutdown has returned by then only if it stopped waiting for the install.
+		done := make(chan error, 1)
+		go func() { done <- srv.Shutdown(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			close(fake.canceled)
+			require.FailNow(t, "Shutdown returned while the install was still running", "err: %v", err)
+		default:
+		}
+		<-fake.cancelSeen
+
+		close(fake.canceled)
+		synctest.Wait()
+		require.NoError(t, <-done)
+		assert.True(t, fake.returned.Load(), "Shutdown returned before the install did")
+
+		rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/settings/search-by-meaning", map[string]int64{"shown_bytes": 0})
+		assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+		assert.Equal(t, int32(1), fake.installs.Load())
+	})
 }

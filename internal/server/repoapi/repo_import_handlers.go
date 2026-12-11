@@ -112,6 +112,7 @@ type bulkAddRepoRequest struct {
 }
 
 type ResolvedBulkRepo struct {
+	Input  config.Repo
 	Config config.Repo
 	Ref    ghclient.RepoRef
 }
@@ -532,6 +533,7 @@ func ValidateBulkExactRepos(
 		}
 		seenResolved[resolvedKey] = struct{}{}
 		resolved = append(resolved, ResolvedBulkRepo{
+			Input:  candidate,
 			Config: configFromResolvedRepo(candidate, ref),
 			Ref:    ref,
 		})

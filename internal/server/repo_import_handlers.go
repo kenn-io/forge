@@ -16,7 +16,6 @@ import (
 func (s *Server) applyBulkExactRepos(
 	ctx context.Context,
 	resolved []repoapi.ResolvedBulkRepo,
-	onlyConfigured bool,
 ) (repoapi.BulkAddReposResult, error) {
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
@@ -24,7 +23,7 @@ func (s *Server) applyBulkExactRepos(
 	addConfigs := make([]config.Repo, 0, len(resolved))
 	addRefs := make([]ghclient.RepoRef, 0, len(resolved))
 	for _, repo := range resolved {
-		if onlyConfigured {
+		if _, ok := existing[repoapi.ConfiguredRepoImportKey(repo.Input)]; ok {
 			continue
 		}
 		key := repoapi.ConfiguredRepoImportKey(repo.Config)
@@ -133,7 +132,7 @@ func (s *Server) bulkAddRepos(
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)
 	}
-	resp, err := s.applyBulkExactRepos(ctx, resolved, onlyConfigured)
+	resp, err := s.applyBulkExactRepos(ctx, resolved)
 	if err != nil {
 		if bae, ok := errors.AsType[*repoapi.BulkApplyError](err); ok {
 			return nil, bae.Problem

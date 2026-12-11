@@ -735,7 +735,10 @@ describe("item reference hover popover", () => {
     dispatchPointer(popoverEl()!, "pointerenter");
     try {
       await userEvent.click(retry);
-      await vi.waitFor(() => expect(popoverEl()?.querySelector("button")?.getAttribute("aria-busy")).toBe("true"), WAIT);
+      await vi.waitFor(
+        () => expect(popoverEl()?.querySelector("button")?.getAttribute("aria-busy")).toBe("true"),
+        WAIT,
+      );
       releaseRetry();
       await vi.waitFor(() => expect(popoverEl()?.textContent).toContain("Configure retry backoff pool"), WAIT);
       expect(previewReads).toBe(2);

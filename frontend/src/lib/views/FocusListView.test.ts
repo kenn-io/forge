@@ -489,25 +489,28 @@ describe("FocusListView search", () => {
     expect(loadIssues).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["mrs", "issues"] as const)("Retry on a failed %s list reloads it with and without rows", async (listType) => {
-    const load = listType === "mrs" ? loadPulls : loadIssues;
-    if (listType === "mrs") listStatus.pullError = "GitHub unavailable";
-    else listStatus.issueError = "GitHub unavailable";
-    const view = render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
-    load.mockClear();
+  it.each(["mrs", "issues"] as const)(
+    "Retry on a failed %s list reloads it with and without rows",
+    async (listType) => {
+      const load = listType === "mrs" ? loadPulls : loadIssues;
+      if (listType === "mrs") listStatus.pullError = "GitHub unavailable";
+      else listStatus.issueError = "GitHub unavailable";
+      const view = render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
+      load.mockClear();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(load).toHaveBeenCalledExactlyOnceWith({ repo: "acme/one" });
+      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(load).toHaveBeenCalledExactlyOnceWith({ repo: "acme/one" });
 
-    view.unmount();
-    if (listType === "mrs") listStatus.hasPulls = true;
-    else listStatus.hasIssues = true;
-    render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
-    load.mockClear();
+      view.unmount();
+      if (listType === "mrs") listStatus.hasPulls = true;
+      else listStatus.hasIssues = true;
+      render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
+      load.mockClear();
 
-    await fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
-    expect(load).toHaveBeenCalledExactlyOnceWith({ repo: "acme/one" });
-  });
+      await fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
+      expect(load).toHaveBeenCalledExactlyOnceWith({ repo: "acme/one" });
+    },
+  );
 
   it.each(["mrs", "issues"] as const)(
     "shows pinned load error alert on %s when rows are already loaded",

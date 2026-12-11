@@ -28,7 +28,7 @@ export interface BulkAddReposBody {
   readonly $schema?: string;
   acp: Acp;
   activity: Activity;
-  /** Repositories this request added, under the owner and name the provider reports now. Excludes repositories that were already configured. */
+  /** Repositories this request added or found already configured, under the owner and name the provider reports now. */
   added: AddedRepo[];
   agents: Agent[];
   airplane_mode: boolean;

@@ -64,11 +64,12 @@ type bulkAddReposRequest struct {
 type BulkAddReposOutput = httpapi.CreatedOutput[BulkAddReposBody]
 
 // BulkAddReposBody is the settings snapshot plus the repositories this request
-// added. A repository renamed since the caller's link was made is stored under
-// its current name, so only Added ties a request to the entry it created.
+// added or found already configured. A repository renamed since the caller's
+// link was made is stored under its current name, so only Added ties a request
+// to the entry it resolved to.
 type BulkAddReposBody struct {
 	spokeapi.SettingsResponse
-	Added []AddedRepo `json:"added" nullable:"false" doc:"Repositories this request added, under the owner and name the provider reports now. Excludes repositories that were already configured."`
+	Added []AddedRepo `json:"added" nullable:"false" doc:"Repositories this request added or found already configured, under the owner and name the provider reports now."`
 }
 
 // AddedRepo is one repository a bulk add created.
@@ -78,6 +79,14 @@ type AddedRepo struct {
 	Owner        string `json:"owner"`
 	Name         string `json:"name"`
 	RepoPath     string `json:"repo_path"`
+}
+
+func ResolvedBulkRefs(resolved []ResolvedBulkRepo) []ghclient.RepoRef {
+	refs := make([]ghclient.RepoRef, 0, len(resolved))
+	for _, repo := range resolved {
+		refs = append(refs, repo.Ref)
+	}
+	return refs
 }
 
 func AddedRepos(refs []ghclient.RepoRef) []AddedRepo {

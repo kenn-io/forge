@@ -34,11 +34,9 @@ func (s *Server) applyBulkExactRepos(
 	if len(addConfigs) == 0 {
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)}
+		// A renamed link resolved to a repository that is already configured:
+		// report it as the result so the caller opens it.
+		return s.bulkAddedBody(ctx, repoapi.ResolvedBulkRefs(resolved))
 	}
 
 	prev := slices.Clone(s.cfg.Repos)
@@ -69,14 +67,22 @@ func (s *Server) applyBulkExactRepos(
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
+	return s.bulkAddedBody(ctx, addRefs)
+}
 
+// bulkAddedBody answers a bulk add with the settings snapshot and the
+// repositories the request resolved to.
+func (s *Server) bulkAddedBody(
+	ctx context.Context,
+	refs []ghclient.RepoRef,
+) (repoapi.BulkAddReposBody, error) {
 	body, err := s.buildLocalSettingsResponse(ctx)
 	if err != nil {
 		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	return repoapi.BulkAddReposBody{SettingsResponse: body, Added: repoapi.AddedRepos(addRefs)}, nil
+	return repoapi.BulkAddReposBody{SettingsResponse: body, Added: repoapi.AddedRepos(refs)}, nil
 }
 
 func (s *Server) bulkAddRepos(

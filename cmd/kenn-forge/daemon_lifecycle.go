@@ -332,13 +332,12 @@ func (l *daemonLifecycle) offerRestart(
 	return true, l.replaceLocked(ctx, "daemon start", mutation, stdout)
 }
 
-// isOlderRelease reports whether running is clearly an earlier release than
-// expected. A source build's or malformed version doesn't show its age, and an
-// older kenn-forge may be unable to open a newer one's data.
+// isOlderRelease reports whether running's base version is earlier than
+// expected. A source build compares by the tag it was built from, and a
+// malformed version never matches. An older kenn-forge may be unable to open a
+// newer one's data.
 func isOlderRelease(running, expected string) bool {
 	return semver.IsValid("v"+strings.TrimPrefix(running, "v")) &&
-		!selfupdate.IsDevBuildVersion(running) &&
-		!strings.HasSuffix(running, "-dirty") &&
 		selfupdate.IsNewer(expected, running)
 }
 

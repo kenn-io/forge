@@ -59,7 +59,7 @@ func (s *Server) applyBulkExactRepos(
 			"save config: " + err.Error(),
 		)}
 	}
-	if err := s.settingsapi.PersistResolvedRepos(ctx, addRefs); err != nil {
+	if err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), addRefs); err != nil {
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()

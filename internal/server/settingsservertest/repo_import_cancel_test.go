@@ -33,8 +33,14 @@ func TestBulkAddReposCancelledBeforePersistenceStaysConsistent(t *testing.T) {
 				// The client goes away once validation has answered.
 				cancel()
 			}
+			// Distinct IDs: a shared one makes a config reload treat the two
+			// configured repositories as one.
+			id := int64(4242)
+			if repo == "widget" {
+				id = 4243
+			}
 			return &gh.Repository{
-				ID:       new(int64(4242)),
+				ID:       new(id),
 				Name:     new(repo),
 				Owner:    &gh.User{Login: new(owner)},
 				Archived: new(false),

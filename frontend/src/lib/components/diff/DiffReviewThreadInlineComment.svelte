@@ -118,7 +118,8 @@
 
   function closestLayoutContainer(element: HTMLElement): HTMLElement | null {
     return (
-      element.closest(".markdown-rich-diff__pane") ??
+      element.closest(".kit-markdown-diff__pane") ??
+      element.closest(".kit-markdown-diff__surface") ??
       element.closest(".diff-rich-preview") ??
       element.closest(".preview-shell") ??
       element.closest(".file-content") ??

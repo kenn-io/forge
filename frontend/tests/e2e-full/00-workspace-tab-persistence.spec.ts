@@ -82,7 +82,7 @@ async function createPullWorkspace(api: APIRequestContext, pullNumber: number): 
 
 async function clickPierreExpander(file: Locator, separatorIndex: number): Promise<void> {
   const expander = file
-    .locator(".pierre-diff [data-separator][data-expand-index]")
+    .locator(".kit-pierre-diff__container [data-separator][data-expand-index]")
     .filter({ visible: true })
     .nth(separatorIndex)
     .locator("[data-expand-button]")
@@ -102,7 +102,7 @@ async function clickPierreExpander(file: Locator, separatorIndex: number): Promi
 }
 
 async function expandedContextStats(file: Locator): Promise<{ blank: number; texts: string[] }> {
-  return await file.locator(".pierre-diff").evaluate((host) => {
+  return await file.locator(".kit-pierre-diff__container").evaluate((host) => {
     const rows = Array.from(
       host.shadowRoot?.querySelectorAll("[data-content] [data-line-type='context-expanded']") ?? [],
     ).map((element) => element.textContent?.trim() ?? "");
@@ -114,7 +114,7 @@ async function expandedContextStats(file: Locator): Promise<{ blank: number; tex
 }
 
 async function pierreDiffText(file: Locator): Promise<string> {
-  return await file.locator(".pierre-diff").evaluate((host) => host.shadowRoot?.textContent ?? "");
+  return await file.locator(".kit-pierre-diff__container").evaluate((host) => host.shadowRoot?.textContent ?? "");
 }
 
 async function openTerminalWorkflowTab(page: Page): Promise<void> {
@@ -400,7 +400,7 @@ test.describe("workspace tab persistence", () => {
       const betaDiffFile = page.locator('.right-sidebar .diff-file[data-file-path="beta_test.go"]');
       await expect(alphaDiffFile).toBeVisible();
       await expect(betaDiffFile).toHaveCount(1);
-      const rightDiffHost = page.locator(".right-sidebar .pierre-diff").first();
+      const rightDiffHost = page.locator(".right-sidebar .kit-pierre-diff__container").first();
       await expect
         .poll(async () => {
           return await rightDiffHost.evaluate((host) => {
@@ -697,7 +697,7 @@ test.describe("workspace tab persistence", () => {
       await expect(file).toBeVisible();
       await expect
         .poll(async () => {
-          return await file.locator(".pierre-diff").evaluate((host) => {
+          return await file.locator(".kit-pierre-diff__container").evaluate((host) => {
             return host.shadowRoot?.querySelectorAll("[data-separator][data-expand-index]").length ?? 0;
           });
         })
@@ -757,7 +757,7 @@ test.describe("workspace tab persistence", () => {
       ]);
       await expect
         .poll(async () => {
-          return await file.locator(".pierre-diff").evaluate((host) => {
+          return await file.locator(".kit-pierre-diff__container").evaluate((host) => {
             return host.shadowRoot?.querySelectorAll("[data-separator][data-expand-index]").length ?? 0;
           });
         })

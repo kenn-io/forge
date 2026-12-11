@@ -375,7 +375,7 @@ describe("PierreFileDiff", () => {
       expect(pierre.renderCount()).toBe(1);
     });
 
-    expect(document.querySelector(".empty-textual-diff")).toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__empty")).toBeNull();
   });
 
   it("falls back to sparse rendering when syntax full-context loading fails", async () => {
@@ -395,7 +395,7 @@ describe("PierreFileDiff", () => {
     });
 
     await waitFor(() => {
-      expect(document.querySelector(".context-error")?.textContent).toContain("preview failed");
+      expect(document.querySelector(".kit-pierre-diff__context-error")?.textContent).toContain("preview failed");
       expect(pierre.renderCount()).toBe(1);
     });
   });
@@ -442,13 +442,13 @@ describe("PierreFileDiff", () => {
     await waitFor(() => expect(loadFileContext).toHaveBeenCalledOnce());
 
     expect(pierre.renderCount()).toBe(0);
-    expect(document.querySelector(".pierre-diff-loading")).not.toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__loading")).not.toBeNull();
 
     complete();
 
     await waitFor(() => {
       expect(pierre.renderCount()).toBe(1);
-      expect(document.querySelector(".pierre-diff-loading")).toBeNull();
+      expect(document.querySelector(".kit-pierre-diff__loading")).toBeNull();
     });
   });
 
@@ -483,7 +483,9 @@ describe("PierreFileDiff", () => {
     fail();
 
     await waitFor(() => {
-      expect(document.querySelector(".context-error")?.textContent).toContain("visible preview failed");
+      expect(document.querySelector(".kit-pierre-diff__context-error")?.textContent).toContain(
+        "visible preview failed",
+      );
     });
   });
 
@@ -510,7 +512,7 @@ describe("PierreFileDiff", () => {
     });
 
     await waitFor(() => expect(loadFileContext).toHaveBeenCalledOnce());
-    expect(document.querySelector(".context-error")).toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__context-error")).toBeNull();
     await view.rerender({
       file: makeSyntaxStateGapFile(),
       active: true,
@@ -520,7 +522,7 @@ describe("PierreFileDiff", () => {
     });
 
     await waitFor(() => expect(loadFileContext).toHaveBeenCalledTimes(2));
-    expect(document.querySelector(".context-error")).toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__context-error")).toBeNull();
   });
 
   it("loads manual context expansion without waiting for proactive prefetch", async () => {
@@ -541,7 +543,7 @@ describe("PierreFileDiff", () => {
 
     const expandButton = await waitFor(() => {
       const button = document
-        .querySelector(".pierre-diff")
+        .querySelector(".kit-pierre-diff__container")
         ?.shadowRoot?.querySelector<HTMLElement>("[data-expand-button]");
       expect(button).toBeTruthy();
       return button!;
@@ -594,7 +596,7 @@ describe("PierreFileDiff", () => {
     });
 
     await waitFor(() => {
-      expect(document.querySelector(".empty-textual-diff")).not.toBeNull();
+      expect(document.querySelector(".kit-pierre-diff__empty")).not.toBeNull();
     });
 
     expect(pierre.renderCount()).toBe(0);
@@ -629,7 +631,7 @@ describe("PierreFileDiff", () => {
 
       const expandButton = await waitFor(() => {
         const button = document
-          .querySelector(".pierre-diff")
+          .querySelector(".kit-pierre-diff__container")
           ?.shadowRoot?.querySelector<HTMLElement>("[data-expand-button]");
         expect(button).toBeTruthy();
         return button!;
@@ -674,7 +676,7 @@ describe("PierreFileDiff", () => {
   });
 
   it("logs virtualized render geometry when diff debugging is enabled", async () => {
-    window.localStorage.setItem("kenn-forge:debug:diff", "1");
+    window.localStorage.setItem("kit-ui:debug:diff", "1");
     const debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
 
     try {
@@ -684,7 +686,7 @@ describe("PierreFileDiff", () => {
 
       const call = await waitFor(() => {
         const found = debugSpy.mock.calls.find(
-          ([tag, message]) => tag === "[kenn-forge:diff]" && message === "virtualized post-render",
+          ([tag, message]) => tag === "[kit-ui:diff]" && message === "virtualized post-render",
         );
         expect(found).toBeTruthy();
         return found!;
@@ -694,7 +696,7 @@ describe("PierreFileDiff", () => {
       expect(call[2]).toHaveProperty("renderRange");
     } finally {
       debugSpy.mockRestore();
-      window.localStorage.removeItem("kenn-forge:debug:diff");
+      window.localStorage.removeItem("kit-ui:debug:diff");
     }
   });
 
@@ -746,14 +748,14 @@ describe("PierreFileDiff", () => {
     });
 
     const shell = await waitFor(() => {
-      const el = document.querySelector(".pierre-diff-shell");
+      const el = document.querySelector(".kit-pierre-diff__shell");
       expect(el?.getAttribute("aria-busy")).toBe("false");
       return el!;
     });
 
     // Simulate a scroll-driven Pierre re-render whose rendered window has no
     // highlighted spans yet while the shared worker pool is still busy.
-    const container = document.querySelector<HTMLElement>(".pierre-diff")!;
+    const container = document.querySelector<HTMLElement>(".kit-pierre-diff__container")!;
     for (const span of container.shadowRoot?.querySelectorAll("[data-line] span[style]") ?? []) {
       span.removeAttribute("style");
     }
@@ -761,7 +763,7 @@ describe("PierreFileDiff", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(shell.getAttribute("aria-busy")).toBe("false");
-    expect(document.querySelector(".pierre-diff-loading")).toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__loading")).toBeNull();
   });
 
   it("shows plain-text diffs without waiting for the shared highlight pool to drain", async () => {
@@ -773,10 +775,10 @@ describe("PierreFileDiff", () => {
 
     await waitFor(() => {
       expect(pierre.renderCount()).toBe(1);
-      expect(document.querySelector(".pierre-diff-shell")?.getAttribute("aria-busy")).toBe("false");
+      expect(document.querySelector(".kit-pierre-diff__shell")?.getAttribute("aria-busy")).toBe("false");
     });
 
-    expect(document.querySelector(".pierre-diff-loading")).toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__loading")).toBeNull();
   });
 
   it("shows massive diffs beyond the tokenize cap without waiting for the highlight pool", async () => {
@@ -794,10 +796,10 @@ describe("PierreFileDiff", () => {
 
     await waitFor(() => {
       expect(pierre.renderCount()).toBe(1);
-      expect(document.querySelector(".pierre-diff-shell")?.getAttribute("aria-busy")).toBe("false");
+      expect(document.querySelector(".kit-pierre-diff__shell")?.getAttribute("aria-busy")).toBe("false");
     });
 
-    expect(document.querySelector(".pierre-diff-loading")).toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__loading")).toBeNull();
   });
 
   it("rerenders when annotation metadata changes without moving lines", async () => {

@@ -602,7 +602,7 @@ async function mockInlineReviewAPI(
 
 async function firstDiffGutterRight(page: Page): Promise<number> {
   return page
-    .locator(".diff-area .pierre-diff")
+    .locator(".diff-area .kit-pierre-diff__container")
     .first()
     .evaluate((host) => {
       const gutter = host.shadowRoot?.querySelector("[data-gutter]");
@@ -627,7 +627,7 @@ async function selectReviewLine(page: Page, line: number, side: "new" | "old" = 
     .poll(async () => {
       await control.press(extend ? "Shift+Enter" : "Enter");
       return control.evaluate((target) =>
-        target.closest("[data-column-number]")?.hasAttribute("data-active-review-range-line"),
+        target.closest("[data-column-number]")?.hasAttribute("data-kit-diff-active-range-line"),
       );
     })
     .toBe(true);
@@ -853,13 +853,13 @@ test("keeps split-mode inline composers on trailing right-side hunk lines", asyn
     await expect(control).toBeVisible();
     await expect(
       page
-        .locator(".pierre-diff")
+        .locator(".kit-pierre-diff__container")
         .first()
         .evaluate((host, lineNumber) => {
           const root = host.shadowRoot;
-          const control = Array.from(
-            root?.querySelectorAll<HTMLElement>("[data-kenn-forge-review-line-number]") ?? [],
-          ).find((candidate) => candidate.getAttribute("aria-label") === `Select new line ${lineNumber} for review`);
+          const control = Array.from(root?.querySelectorAll<HTMLElement>("[data-kit-diff-line-number]") ?? []).find(
+            (candidate) => candidate.getAttribute("aria-label") === `Select new line ${lineNumber} for review`,
+          );
           return control ? pierreCodeSide(root, control) : null;
 
           function pierreCodeSide(
@@ -885,7 +885,7 @@ test("keeps split-mode inline composers on trailing right-side hunk lines", asyn
 
     await openReviewComposer(page, line);
     await expect(page.getByPlaceholder("Leave a comment")).toBeVisible();
-    const diff = page.locator(".pierre-diff").first();
+    const diff = page.locator(".kit-pierre-diff__container").first();
     const composerSide = () =>
       diff.evaluate((host, lineNumber) => {
         const root = host.shadowRoot;
@@ -933,7 +933,7 @@ test("keeps final added-file line visible when opening an inline composer", asyn
     await expect(page.getByPlaceholder("Leave a comment")).toBeVisible();
     await expect(page.getByText(lineText)).toBeVisible();
 
-    const diff = page.locator(".pierre-diff").first();
+    const diff = page.locator(".kit-pierre-diff__container").first();
     const readLayout = () =>
       diff.evaluate(
         (host, { lineNumber, lineText, followingText }) => {

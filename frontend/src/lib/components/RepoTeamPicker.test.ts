@@ -157,6 +157,20 @@ describe("RepoTeamPicker", () => {
     expect((screen.getByRole("button", { name: "Use selection" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("retries a failed team list", async () => {
+    listTeams
+      .mockRejectedValueOnce(new Error("GitHub is unreachable"))
+      .mockResolvedValueOnce([{ slug: "platform", name: "Platform" }]);
+    renderPicker();
+
+    expect((await screen.findByRole("alert")).textContent).toContain("GitHub is unreachable");
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(listTeams).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("says so when the organization returns no visible teams", async () => {
     listTeams.mockResolvedValue([]);
     renderPicker();

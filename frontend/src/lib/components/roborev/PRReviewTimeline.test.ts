@@ -210,6 +210,18 @@ describe("PRReviewTimeline", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
+  it("checks the local daemon again from Retry", async () => {
+    const calls = stubServer({ daemonAvailable: false });
+    renderTimeline("ws-1");
+    await waitFor(() => expect(screen.getByText("Roborev daemon not reachable")).toBeTruthy());
+    const daemonReads = () => calls.filter((url) => url.pathname.includes("roborev")).length;
+    const before = daemonReads();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(daemonReads()).toBeGreaterThan(before));
+  });
+
   it("reads nothing from the daemon without a workspace", async () => {
     const calls = stubServer({ daemonAvailable: true });
     renderTimeline(null);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Label } from "../../api/types.js";
 import LabelPicker from "./LabelPicker.svelte";
@@ -24,6 +24,46 @@ afterEach(() => {
 });
 
 describe("LabelPicker", () => {
+  it("shows a load error instead of an empty list, with Retry only when the parent can reload it", async () => {
+    const onretry = vi.fn();
+    const props = {
+      catalogLabels: [],
+      selectedLabels: [],
+      error: "Could not reach Kenn Forge",
+      ontoggle: vi.fn(),
+      onclose: vi.fn(),
+    };
+    const view = render(LabelPicker, { props: { ...props, onretry } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onretry).toHaveBeenCalledTimes(1);
+
+    await view.rerender({ ...props, onretry: undefined });
+    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
+    expect(screen.queryByText("No labels found")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("keeps focus inside the picker when Retry clears the error", async () => {
+    const props = {
+      catalogLabels: [],
+      selectedLabels: [],
+      error: "Could not reach Kenn Forge",
+      ontoggle: vi.fn(),
+      onclose: vi.fn(),
+    };
+    const view = render(LabelPicker, {
+      props: { ...props, onretry: () => void view.rerender({ ...props, error: null }) },
+    });
+
+    const retry = screen.getByRole("button", { name: "Retry" });
+    retry.focus();
+    await fireEvent.click(retry);
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Edit labels" }).contains(document.activeElement)).toBe(true);
+  });
+
   it("filters catalog labels and marks assigned labels checked", async () => {
     render(LabelPicker, {
       props: {

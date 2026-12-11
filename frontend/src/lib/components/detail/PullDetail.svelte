@@ -694,14 +694,7 @@
     return execution.interrupt;
   });
 
-  // Opens the pull request once its repository is in Forge. A renamed
-  // repository resolves to its current route; an unchanged route has no
-  // effect to rerun, so the detail loads again directly.
-  function openAfterAdd(item: RoutableItemRef): void {
-    if (item.repoPath !== repoPath || item.itemType !== "pr") {
-      navigate(buildItemRoute(item));
-      return;
-    }
+  function retryDetailLoad(): void {
     detailStore.loadDetail(owner, name, number, {
       sync: autoSync,
       workflowApprovalSync,
@@ -710,6 +703,17 @@
       repositoryKey,
       repoPath,
     });
+  }
+
+  // Opens the pull request once its repository is in Forge. A renamed
+  // repository resolves to its current route; an unchanged route has no
+  // effect to rerun, so the detail loads again directly.
+  function openAfterAdd(item: RoutableItemRef): void {
+    if (item.repoPath !== repoPath || item.itemType !== "pr") {
+      navigate(buildItemRoute(item));
+      return;
+    }
+    retryDetailLoad();
   }
 
   let lastDetailLoadIdentity: WorkspaceItemIdentity | null = null;
@@ -1070,6 +1074,7 @@
   let repoSettings = $state<RepoSettings | null>(null);
   let repoSettingsValidated = $state(false);
   let repoSettingsFailed = $state(false);
+  let repoSettingsAttempt = $state(0);
   let showMergeModal = $state(false);
   let confirmDequeue = $state(false);
   let mergeModalSettings = $state<RepoSettings | null>(null);
@@ -1308,6 +1313,7 @@
   $effect(() => {
     // Feed refreshes replace route objects without changing the repository.
     void mergeSettingsIdentity;
+    void repoSettingsAttempt;
     const selectedRef = untrack(() => ({ ...routeRef }));
     repoSettings = null;
     repoSettingsValidated = false;
@@ -1597,6 +1603,7 @@
   let labelCatalog = $state<Label[]>([]);
   let labelCatalogSyncing = $state(false);
   let labelPickerError = $state<string | null>(null);
+  let labelCatalogFailed = $state(false);
   let pendingLabel = $state<string | null>(null);
   let labelPickerAnchor = $state<HTMLDivElement>();
   let labelPickerPopover = $state<HTMLDivElement>();
@@ -1927,6 +1934,7 @@
     }
     labelPickerOpen = true;
     labelPickerError = null;
+    labelCatalogFailed = false;
     labelCatalogSyncing = true;
     const generation = ++labelCatalogGeneration;
     labelCatalogExecution?.interrupt();
@@ -1984,6 +1992,7 @@
       safeContext: { owner: selectedRef.owner, name: selectedRef.name },
       onFailure: (failure) => {
         if (!isCurrent()) return;
+        labelCatalogFailed = true;
         labelPickerError = failure._tag === "ApiProblemError"
           ? failure.problem.detail ?? failure.problem.title ?? "failed to load labels"
           : "Could not reach Kenn Forge";
@@ -2012,6 +2021,7 @@
     const requestGeneration = mutationRouteGeneration;
     pendingLabel = labelName;
     labelPickerError = null;
+    labelCatalogFailed = false;
     const nextLabels = nextCatalogLabels(labels, labelCatalog, labelName);
     detailStore.setPullLabels(owner, name, number, nextLabels, {
       onFailure: (message) => {
@@ -2031,6 +2041,7 @@
     const requestGeneration = mutationRouteGeneration;
     pendingLabel = CLEAR_LABELS_PENDING;
     labelPickerError = null;
+    labelCatalogFailed = false;
     detailStore.setPullLabels(owner, name, number, [], {
       onFailure: (message) => {
         if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
@@ -2636,6 +2647,7 @@
       {/key}
     {:else}
       <p class="state-msg state-msg--error">Error: {detailStore.getDetailError()}</p>
+      <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
     {/if}
   </div>
 {:else}
@@ -2683,6 +2695,7 @@
           {:else}
             {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
             {detailStore.getDetailError()}
+            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
           {/if}
         </div>
       {/if}
@@ -3026,6 +3039,7 @@
               ontoggle={toggleLabel}
               onclear={clearLabels}
               onclose={closeLabelPicker}
+              onretry={labelCatalogFailed ? () => openLabelPicker() : undefined}
             />
           {/snippet}
           {#if phoneModals}
@@ -3822,6 +3836,9 @@
                 {#if mergeDisabledByProvider && canonicalProvider(detail.repo?.provider ?? provider) === "github" && pr.URL}
                   <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
                 {/if}
+                {#if repoSettingsFailed && !stalePR}
+                  <Button size="sm" onclick={() => repoSettingsAttempt++}>Retry</Button>
+                {/if}
               </p>
             {:else if canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict && autoMergeEnabled}
               {@const providerKind = canonicalProvider(detail.repo?.provider ?? provider)}
@@ -3848,6 +3865,11 @@
                   {/if}
                 </p>
               {/if}
+            {:else if repoSettingsFailed && pr.State === "open"}
+              <p class="merge-blocked-notice" role="status">
+                Couldn't load merge settings.
+                <Button size="sm" onclick={() => repoSettingsAttempt++}>Retry</Button>
+              </p>
             {/if}
             {#if branchBehindBlocksMerge}
               <div class="merge-block-notice" role="status">
@@ -4193,6 +4215,8 @@
 <style>
   .state-center {
     display: flex;
+    flex-direction: column;
+    gap: 8px;
     align-items: center;
     justify-content: center;
     height: 100%;

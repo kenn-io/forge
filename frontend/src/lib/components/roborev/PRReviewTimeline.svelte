@@ -94,7 +94,9 @@
     {:else if workspacePending}
       <EmptyState title="Workspace is not ready" role="status" />
     {:else if unavailable === "daemon-unreachable"}
-      <EmptyState title="Roborev daemon not reachable" description={timeline.getDaemonEndpoint()} role="status" />
+      <EmptyState title="Roborev daemon not reachable" description={timeline.getDaemonEndpoint()} role="status">
+        <Button size="sm" onclick={() => timeline.reload()}>Retry</Button>
+      </EmptyState>
     {:else if unavailable === "untracked"}
       <EmptyState title="No Roborev reviews" description="Roborev does not track this workspace's repository." role="status" />
     {:else}
@@ -132,7 +134,10 @@
     {:else if workspacePending}
       <div class="roborev-timeline__note" role="status">Workspace is not ready</div>
     {:else if unavailable === "daemon-unreachable"}
-      <div class="roborev-timeline__note" role="status">Roborev daemon not reachable</div>
+      <div class="roborev-timeline__note" role="status">
+        Roborev daemon not reachable
+        <Button size="sm" onclick={() => timeline.reload()}>Retry</Button>
+      </div>
     {/if}
   {/if}
 </div>

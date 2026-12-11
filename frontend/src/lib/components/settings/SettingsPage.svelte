@@ -3,7 +3,7 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import { Effect } from "effect";
   import { onMount } from "svelte";
-  import { SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory } from "@kenn-io/kit-ui";
+  import { Button, SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import { PULL_TABLE_PARTS, type PullTablePart } from "../../stores/pulls.svelte.js";
   import type { Settings } from "../../api/types.js";
@@ -105,13 +105,22 @@
     return visible.map((p) => ({ id: p.id, label: p.label, group: p.group, summary: p.description }));
   });
 
+  let interruptSettingsLoad: (() => void) | undefined;
+
   onMount(() => {
+    loadSettings();
+    return () => interruptSettingsLoad?.();
+  });
+
+  function loadSettings(): void {
+    interruptSettingsLoad?.();
     const terminalHydration = beginTerminalSettingsHydration(settingsStore);
     const workspaceHydration = beginWorkspaceSettingsHydration(settingsStore);
     const roborevHydration = beginRoborevSettingsHydration(settingsStore);
     const acpHydration = beginACPSettingsHydration(settingsStore);
-    loading = true;
+    loading = settings === null;
     error = null;
+    providerError = null;
     const execution = runtime.runCommand(
       Effect.gen(function* () {
         const settingsWorkflow = yield* SettingsWorkflow;
@@ -191,8 +200,8 @@
         onFailure: () => {},
       },
     );
-    return execution.interrupt;
-  });
+    interruptSettingsLoad = execution.interrupt;
+  }
 
   function toggleAirplaneMode(enabled: boolean): void {
     if (!settings || savingAirplaneMode) return;
@@ -251,7 +260,10 @@
   {#if loading}
     <p class="state-msg">Loading settings...</p>
   {:else if error}
-    <p class="state-msg state-error">Error: {error}</p>
+    <div class="state-msg">
+      <p class="state-error">Error: {error}</p>
+      <Button size="sm" onclick={loadSettings}>Retry</Button>
+    </div>
   {:else if settings}
     {@const loaded = settings}
     <SettingsLayout {categories} bind:active title="Settings">
@@ -286,7 +298,10 @@
           <div class="settings-panel" hidden={!panelVisible || meta.id !== activeId}>
             <SettingsSection title={meta.title} description={meta.description}>
               {#if providerOwner === "hub" && !providerReady && providerPanels.has(meta.id)}
-                <p class="state-msg">{providerError ?? "Loading settings from the hub..."}</p>
+                <p class="state-msg">
+                  {providerError ?? "Loading settings from the hub..."}
+                  {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
+                </p>
               {:else if meta.id === "settings-accounts"}
             <AccountsSettings {hub} />
               {:else if meta.id === "settings-sync"}
@@ -307,7 +322,10 @@
             <p class="sync-description">An update already running will finish. On a spoke, this pauses local background refresh; the hub keeps its own sync setting.</p>
             {#if airplaneModeError}<p class="state-error" role="alert">{airplaneModeError}</p>{/if}
             {#if providerOwner === "hub" && !providerReady}
-              <p class="state-msg">{providerError ?? "Loading sync settings from the hub..."}</p>
+              <p class="state-msg">
+                {providerError ?? "Loading sync settings from the hub..."}
+                {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
+              </p>
             {:else}
               <SyncBudgetSettings
                 sync={loaded.sync}
@@ -524,6 +542,10 @@
     padding: 24px;
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  .state-msg > .state-error {
+    margin: 0 0 8px;
   }
 
   .state-error {

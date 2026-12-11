@@ -198,13 +198,12 @@
           onFailure: (failure) =>
             Effect.sync(() => {
               daemons = [];
-              selectedDaemonID = "";
               applyRosterFailure(failure);
             }),
           onSuccess: (roster) =>
             Effect.sync(() => {
               daemons = [...roster];
-              const effectiveID = roster.find((daemon) => daemon.default)?.id || roster[0]?.id || "";
+              const effectiveID = (roster.find((daemon) => daemon.id === selectedDaemonID) ?? roster.find((daemon) => daemon.default) ?? roster[0])?.id ?? "";
               startDiagnostics(effectiveID, true);
             }),
         }),
@@ -416,7 +415,10 @@
     {#if diagnosticsLoading}
       <p class="empty-mappings">Loading effective mappings...</p>
     {:else if diagnosticsError}
-      <p class="settings-error" role="alert">{diagnosticsError}</p>
+      <p class="settings-error" role="alert">
+        {diagnosticsError}
+        <Button size="sm" onclick={loadRoster}>Retry</Button>
+      </p>
     {:else if !diagnostics || diagnostics.projects.length === 0}
       <p class="empty-mappings">This Kata daemon reports no projects.</p>
     {:else}

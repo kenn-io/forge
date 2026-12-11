@@ -338,6 +338,16 @@
     issues.deleteIssueComment(owner, name, number, event.PlatformID, callbacks);
   }
 
+  function retryDetailLoad(): void {
+    issues.loadIssueDetail(owner, name, number, {
+      sync: autoSync,
+      provider,
+      platformHost,
+      repositoryKey,
+      repoPath,
+    });
+  }
+
   let lastDetailLoadIdentity: WorkspaceItemIdentity | null = null;
   let lastDetailLoadRepositoryKey: RepositoryKey | undefined;
   let lastDetailLoadAutoSync: IssueDetailSyncMode | undefined;
@@ -443,6 +453,7 @@
   let labelCatalog = $state<Label[]>([]);
   let labelCatalogSyncing = $state(false);
   let labelPickerError = $state<string | null>(null);
+  let labelCatalogFailed = $state(false);
   let pendingLabel = $state<string | null>(null);
   let labelPickerAnchor = $state<HTMLDivElement>();
   let labelPickerPopover = $state<HTMLDivElement>();
@@ -501,6 +512,7 @@
     labelPickerAutofocusFilter = event !== undefined && !(window.matchMedia?.("(pointer: coarse)").matches ?? false);
     labelPickerOpen = true;
     labelPickerError = null;
+    labelCatalogFailed = false;
     labelCatalogSyncing = true;
     const generation = ++labelCatalogGeneration;
     labelCatalogExecution?.interrupt();
@@ -558,6 +570,7 @@
       safeContext: { owner: selectedRef.owner, name: selectedRef.name },
       onFailure: (failure) => {
         if (!isCurrent()) return;
+        labelCatalogFailed = true;
         labelPickerError = failure._tag === "ApiProblemError"
           ? failure.problem.detail ?? failure.problem.title ?? "failed to load labels"
           : "Could not reach Kenn Forge";
@@ -585,6 +598,7 @@
     const currentLabels = issues.getIssueDetail()?.issue.labels ?? [];
     pendingLabel = labelName;
     labelPickerError = null;
+    labelCatalogFailed = false;
     const nextLabels = nextCatalogLabels(currentLabels, labelCatalog, labelName);
     issues.setIssueLabels(owner, name, number, nextLabels, {
       onFailure: (message) => {
@@ -603,6 +617,7 @@
     if (currentLabels.length === 0) return;
     pendingLabel = CLEAR_LABELS_PENDING;
     labelPickerError = null;
+    labelCatalogFailed = false;
     issues.setIssueLabels(owner, name, number, [], {
       onFailure: (message) => {
         labelPickerError = message;
@@ -890,7 +905,7 @@
       navigate(buildItemRoute(item));
       return;
     }
-    issues.loadIssueDetail(owner, name, number, { sync: autoSync, provider, platformHost, repositoryKey, repoPath });
+    retryDetailLoad();
   }
 
   // Re-checks the identity at call time (not just at the caller's check)
@@ -1447,6 +1462,7 @@
       {/key}
     {:else}
       <p class="state-msg state-msg--error">Error: {issues.getIssueDetailError()}</p>
+      <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
     {/if}
   </div>
 {:else}
@@ -1473,6 +1489,7 @@
           {:else}
             {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
             {issues.getIssueDetailError()}
+            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
           {/if}
         </div>
       {/if}
@@ -1573,6 +1590,7 @@
                     ontoggle={toggleLabel}
                     onclear={clearLabels}
                     onclose={closeLabelPicker}
+                    onretry={labelCatalogFailed ? () => openLabelPicker() : undefined}
                   />
                 {/snippet}
                 {#if phoneShell}
@@ -2044,6 +2062,8 @@
 <style>
   .state-center {
     display: flex;
+    flex-direction: column;
+    gap: 8px;
     align-items: center;
     justify-content: center;
     height: 100%;

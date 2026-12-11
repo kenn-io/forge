@@ -222,6 +222,31 @@ describe("createDiffStore loadDiff", () => {
     expect(calls.filter((url) => url.includes("/files"))).toHaveLength(2);
   });
 
+  it("retries a failed pull request diff with its file list", async () => {
+    const calls: string[] = [];
+    let failing = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calls.push(url);
+      if (failing) return Response.json({ title: "Internal Server Error", status: 500 }, { status: 500 });
+      if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
+      if (url.includes("/diff")) return Response.json(makeDiffResult(["src/app.ts"]));
+      return Response.json({}, { status: 404 });
+    });
+    const store = createDiffStore({ client: testClient() });
+
+    await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
+    expect(store.getDiffError()).not.toBeNull();
+    failing = false;
+    calls.length = 0;
+    store.retryDiff();
+    await vi.waitFor(() => expect(store.getDiff()?.files.map((file) => file.path)).toEqual(["src/app.ts"]));
+
+    expect(store.getDiffError()).toBeNull();
+    expect(calls.some((url) => url.includes("/files"))).toBe(true);
+    expect(calls.some((url) => url.includes("/diff"))).toBe(true);
+  });
+
   it("shares individual and bulk collapse state within each repository commit", async () => {
     const diff = makeDiffResult(["src/app.go", "src/app_test.go"]);
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(diff));

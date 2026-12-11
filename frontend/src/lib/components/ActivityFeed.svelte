@@ -268,6 +268,9 @@
   const visibleItemActivity = $derived(
     activity.getItemActivity().filter((subject) => activitySubjectVisible(activity, subject)),
   );
+  const threadedEmpty = $derived(
+    displayItems.length === 0 && visibleItemActivity.length === 0 && visibleWorkspaceActivity.length === 0,
+  );
 
   const flatRows = $derived.by(() => collapseActivityRuns(displayItems, {
     rollUpCommits: activity.getRollUpCommits(),
@@ -513,7 +516,10 @@
   </div>
 
   {#if activity.getActivityError()}
-    <div class="error-banner">{activity.getActivityError()}</div>
+    <div class="error-banner error-banner--action" role="alert">
+      <span>{activity.getActivityError()}</span>
+      <button type="button" onclick={() => activity.loadActivity()}>Retry</button>
+    </div>
   {:else if includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
@@ -533,7 +539,7 @@
     </div>
     </ScrollBox>
   {:else if activity.getViewMode() === "threaded"}
-    {#if displayItems.length === 0 && visibleItemActivity.length === 0 && visibleWorkspaceActivity.length === 0 && activity.isActivityLoading()}
+    {#if threadedEmpty && activity.isActivityLoading()}
       <ScrollBox label="Activity feed">
       <div class="table-container">
         <div class="loading-placeholder">
@@ -542,7 +548,7 @@
         </div>
       </div>
       </ScrollBox>
-    {:else}
+    {:else if !(threadedEmpty && activity.getActivityError())}
       <ActivityThreaded
         bind:viewport={threadedViewport}
         bind:mountedCount
@@ -797,7 +803,7 @@
         </div>
       {/if}
 
-      {#if flatRows.length === 0 && !activity.isActivityLoading()}
+      {#if flatRows.length === 0 && !activity.isActivityLoading() && !activity.getActivityError()}
         <EmptyState title={activity.canLoadMoreActivity() ? "No matches in loaded activity" : "No activity found"}>
           {#if activity.canLoadMoreActivity()}
             <ListEndItem rows={activity.getMoreActivity()} more={activity.canLoadMoreActivity()} idle={!activity.isActivityLoading()} label="events" onmore={activity.loadMoreActivity} />

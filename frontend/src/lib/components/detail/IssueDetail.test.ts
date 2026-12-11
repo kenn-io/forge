@@ -177,6 +177,8 @@ function renderIssueDetail(
     detailSyncing?: boolean;
     deferRefresh?: boolean;
     refreshFailure?: string;
+    detailError?: string;
+    detailMissing?: boolean;
     inlineWorkspace?: InlineWorkspaceController | null;
     onOpenWorkspace?: (workspaceId: string, hostKey?: string) => void;
     runtimeClient?: GeneratedClient;
@@ -196,12 +198,12 @@ function renderIssueDetail(
     endIssueVisit: vi.fn(),
     startIssueDetailPolling: vi.fn(),
     stopIssueDetailPolling: vi.fn(),
-    getIssueDetail: () => (options.notTracked ? null : detail),
+    getIssueDetail: () => (options.notTracked || options.detailMissing ? null : detail),
     isIssueDetailNotTracked: () => options.notTracked ?? false,
     getIssueDetailEnvelopeTick: () => envelopeTick,
     isIssueDetailFromCache: () => options.detailFromCache ?? false,
     isIssueDetailLoading: () => options.detailLoading ?? false,
-    getIssueDetailError: () => (options.notTracked ? "acme/widget isn't in Forge yet." : null),
+    getIssueDetailError: () => (options.notTracked ? "acme/widget isn't in Forge yet." : (options.detailError ?? null)),
     isIssueStaleRefreshing: () => options.staleRefreshing ?? false,
     isIssueDetailSyncing: () => options.detailSyncing ?? false,
     getIssueDetailLoaded: () => true,
@@ -443,6 +445,26 @@ describe("IssueDetail activity view", () => {
     expect((staleButton as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(staleButton);
     expect(navigating.issuesStore.syncIssueDetailNow).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["with nothing loaded", true],
+    ["over previously loaded content", false],
+  ])("Retry reloads a failed issue detail %s", async (_state, detailMissing) => {
+    const { issuesStore } = renderIssueDetail(issueDetail(), undefined, {
+      detailError: "GitHub unavailable",
+      detailMissing,
+    });
+    issuesStore.loadIssueDetail.mockClear();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(issuesStore.loadIssueDetail).toHaveBeenCalledExactlyOnceWith(
+      "acme",
+      "widget",
+      7,
+      expect.objectContaining({ provider: "github", platformHost: "github.com", repoPath: "acme/widget" }),
+    );
   });
 
   it("does not reload issue detail when repositoryKey hydrates for the same repository, but reloads on replacement", async () => {

@@ -4,6 +4,7 @@
   import { onDestroy, tick, untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import {
+    Button,
     FilterDropdown,
     overlayScrollbars,
     ScrollBox,
@@ -554,7 +555,7 @@
     </p>
   {/if}
   {#if activeListError !== null && activeLoadedItems.length > 0}
-    <ListLoadErrorBanner error={activeListError} />
+    <ListLoadErrorBanner error={activeListError} onretry={loadList} />
   {:else if activeListError === null && includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
@@ -567,7 +568,7 @@
         <p class="state-message">Loading...</p>
       {:else if prError !== null && prLoaded.length === 0}
         <p class="state-message state-message--error">
-          Error: {prError}
+          Error: {prError}<br /><span class="state-retry"><Button size="sm" onclick={loadList}>Retry</Button></span>
         </p>
       {:else if prLoaded.length === 0 && sync.getSyncState()?.running}
         <div class="state-message sync-message">
@@ -600,7 +601,7 @@
         <p class="state-message">Loading...</p>
       {:else if issueError !== null && issueLoaded.length === 0}
         <p class="state-message state-message--error">
-          Error: {issueError}
+          Error: {issueError}<br /><span class="state-retry"><Button size="sm" onclick={loadList}>Retry</Button></span>
         </p>
       {:else if issueLoaded.length === 0 && sync.getSyncState()?.running}
         <div class="state-message sync-message">
@@ -705,6 +706,11 @@
     font-size: var(--font-size-md);
     color: var(--text-muted);
     text-align: center;
+  }
+
+  .state-retry {
+    display: inline-block;
+    margin-top: 8px;
   }
 
   .state-message--error {

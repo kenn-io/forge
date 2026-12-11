@@ -1169,6 +1169,79 @@ describe("PullDetail activity refresh", () => {
     },
   );
 
+  it("retries merge settings that failed with none cached", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.merge_mutation = true;
+    const settings = { AllowSquashMerge: true, AllowMergeCommit: false, AllowRebaseMerge: false, ViewerCanMerge: true };
+    let failing = true;
+    const apiClient = {
+      GET: vi.fn(async () =>
+        failing
+          ? { error: { title: "Internal Server Error", status: 500 }, response: new Response(null, { status: 500 }) }
+          : { data: settings },
+      ),
+      POST: vi.fn(async () => ({ data: {} })),
+    };
+    renderPullDetail(detail, settings, apiClient);
+
+    const notice = await screen.findByText(/Couldn't load merge settings/);
+    failing = false;
+    await fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("button", { name: "Squash and merge" })).toBeTruthy();
+    expect(screen.queryByText(/Couldn't load merge settings/)).toBeNull();
+  });
+
+  it("retries merge settings that failed to revalidate for a queued pull request", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.merge_mutation = true;
+    detail.repo.capabilities.merge_queue_mutation = true;
+    detail.merge_queue_target = { branch: "main", merge_method: "squash" };
+    detail.merge_queue = {
+      branch: "main",
+      position: 2,
+      state: "awaiting_checks",
+      enqueued_at: "2026-05-01T12:00:00Z",
+      observed_at: "2026-05-01T12:04:00Z",
+    };
+    const settings = {
+      Platform: "github",
+      PlatformHost: "github.com",
+      PlatformRepoID: 1001,
+      Owner: "acme",
+      Name: "widget",
+      AllowSquashMerge: true,
+      AllowMergeCommit: false,
+      AllowRebaseMerge: false,
+      ViewerCanMerge: true,
+    };
+    let failing = false;
+    const apiClient = {
+      GET: vi.fn(async () =>
+        failing
+          ? { error: { title: "Internal Server Error", status: 500 }, response: new Response(null, { status: 500 }) }
+          : { data: settings },
+      ),
+      POST: vi.fn(async () => ({ data: {} })),
+    };
+    const options = { detailProps: { repositoryKey: { kind: "id" as const, id: 1001 } } };
+    const first = renderPullDetail(detail, settings, apiClient, options);
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "In merge queue" }).disabled).toBe(false),
+    );
+    first.unmount();
+
+    failing = true;
+    renderPullDetail(detail, settings, apiClient, options);
+    const notice = await screen.findByText(/Couldn't load merge settings/);
+    failing = false;
+    await fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "In merge queue" }).disabled).toBe(false),
+    );
+  });
+
   it("does not reload pull detail when repositoryKey hydrates for the same repository, but reloads on replacement", async () => {
     const detail = pullDetail();
     const loadedKey = repositoryKeyFromWire(detail.repo);

@@ -68,6 +68,22 @@ describe("AddFolderDialog", () => {
     await waitFor(() => expect(firstSignal?.aborted).toBe(true));
   });
 
+  test("Retry lists the folder whose listing failed", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    const browse = vi.spyOn(api, "browseDirectories").mockRejectedValueOnce(new Error("folder listing unavailable"));
+    renderDialog({ api, initialPath: "/Users/mock" });
+    await waitFor(() => screen.getByText("folder listing unavailable"));
+    expect(screen.queryByText("Loading…")).toBeNull();
+    browse.mockImplementation(originalBrowse);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => screen.getByText("Documents"));
+    expect(browse).toHaveBeenLastCalledWith("/Users/mock", expect.any(AbortSignal));
+    expect(screen.queryByText("folder listing unavailable")).toBeNull();
+  });
+
   test("'Use this folder' copies the current browser path into the input", async () => {
     renderDialog();
     await waitFor(() => screen.getByText("Documents"));

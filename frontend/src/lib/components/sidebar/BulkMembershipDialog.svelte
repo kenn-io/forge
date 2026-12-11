@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import MinusIcon from "@lucide/svelte/icons/minus";
   import DialogButton from "../shared/DialogButton.svelte";
@@ -36,6 +36,8 @@
     frameId: string;
     /** Called as the filter changes, for options that come from a server search. */
     onfilter?: ((query: string) => void) | undefined;
+    /** Shown beside the error when the options failed to load. */
+    onretry?: (() => void) | undefined;
     onCancel: () => void;
     onApply: (change: { add: string[]; remove: string[] }) => void;
   }
@@ -54,11 +56,13 @@
     allowAdd = true,
     frameId,
     onfilter,
+    onretry,
     onCancel,
     onApply,
   }: Props = $props();
 
   let query = $state("");
+  let filterInput = $state<HTMLInputElement>();
   // Options the user changed, with the state they chose.
   let chosen = $state.raw<ReadonlyMap<string, "all" | "none">>(new Map());
 
@@ -111,6 +115,7 @@
   <div class="membership">
     <SearchInput
       value={query}
+      bind:inputEl={filterInput}
       oninput={setQuery}
       onclear={() => setQuery("")}
       block
@@ -119,43 +124,49 @@
       ariaLabel={filterLabel}
     />
     {#if error}
-      <p class="membership__error" role="alert">{error}</p>
+      <div class="membership__error" role="alert">
+        {error}
+        <!-- Retry unmounts once the reload starts, so keep focus in the dialog. -->
+        {#if onretry}<Button size="sm" onclick={() => { onretry(); filterInput?.focus(); }}>Retry</Button>{/if}
+      </div>
     {/if}
-    <div class="membership__list" role="group" aria-label={title} {@attach overlayScrollbars({ axis: "y" })}>
-      {#each filtered as option (option.key)}
-        {@const state = shownState(option.key)}
-        <button
-          type="button"
-          class={["membership__row", { "membership__row--changed": chosen.has(option.key) }]}
-          role="checkbox"
-          aria-checked={state === "all" ? "true" : state === "some" ? "mixed" : "false"}
-          disabled={busy || (!allowAdd && currentState(option.key) === "none")}
-          onclick={() => cycle(option.key)}
-        >
-          <span class="membership__box" aria-hidden="true">
-            {#if state === "all"}
-              <CheckIcon size="12" strokeWidth="2.6" />
-            {:else if state === "some"}
-              <MinusIcon size="12" strokeWidth="2.6" />
+    {#if filtered.length > 0 || loading || !error}
+      <div class="membership__list" role="group" aria-label={title} {@attach overlayScrollbars({ axis: "y" })}>
+        {#each filtered as option (option.key)}
+          {@const state = shownState(option.key)}
+          <button
+            type="button"
+            class={["membership__row", { "membership__row--changed": chosen.has(option.key) }]}
+            role="checkbox"
+            aria-checked={state === "all" ? "true" : state === "some" ? "mixed" : "false"}
+            disabled={busy || (!allowAdd && currentState(option.key) === "none")}
+            onclick={() => cycle(option.key)}
+          >
+            <span class="membership__box" aria-hidden="true">
+              {#if state === "all"}
+                <CheckIcon size="12" strokeWidth="2.6" />
+              {:else if state === "some"}
+                <MinusIcon size="12" strokeWidth="2.6" />
+              {/if}
+            </span>
+            {#if option.color !== undefined}
+              <span class="membership__swatch" style={swatch(option.color)} aria-hidden="true"></span>
             {/if}
-          </span>
-          {#if option.color !== undefined}
-            <span class="membership__swatch" style={swatch(option.color)} aria-hidden="true"></span>
-          {/if}
-          <span class="membership__text">
-            <span class="membership__name">{option.label}</span>
-            {#if option.description}
-              <span class="membership__description">{option.description}</span>
+            <span class="membership__text">
+              <span class="membership__name">{option.label}</span>
+              {#if option.description}
+                <span class="membership__description">{option.description}</span>
+              {/if}
+            </span>
+            {#if state === "some"}
+              <span class="membership__count">{counts.get(option.key) ?? 0} of {total}</span>
             {/if}
-          </span>
-          {#if state === "some"}
-            <span class="membership__count">{counts.get(option.key) ?? 0} of {total}</span>
-          {/if}
-        </button>
-      {:else}
-        <p class="membership__empty">{loading ? "Loading…" : emptyText}</p>
-      {/each}
-    </div>
+          </button>
+        {:else}
+          <p class="membership__empty">{loading ? "Loading…" : emptyText}</p>
+        {/each}
+      </div>
+    {/if}
   </div>
 
   {#snippet footer()}
@@ -251,6 +262,10 @@
   }
 
   .membership__error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
     color: var(--accent-red);
   }
 </style>

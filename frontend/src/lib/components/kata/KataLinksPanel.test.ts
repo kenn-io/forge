@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { tick } from "svelte";
 
@@ -237,6 +237,24 @@ describe("KataLinksPanel", () => {
     expect(screen.getByRole("button", { name: "Unlink KT-1" })).toBeTruthy();
   });
 
+  it("rechecks links from a daemon diagnostic", async () => {
+    const { client, methods } = listAndDetailClient([link()], detail());
+    methods.listLinks.mockResolvedValueOnce(
+      response([link()], {
+        state: "unavailable",
+        diagnostics: [{ daemon_id: "daemon-a", reason: "Kata daemon is not reachable" }],
+      }),
+    );
+    methods.listLinks.mockResolvedValueOnce(response([link()]));
+    renderPanel(client);
+
+    await screen.findByText(/Kata daemon is not reachable/);
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    await waitFor(() => expect(screen.queryByText(/Kata daemon is not reachable/)).toBeNull());
+    expect(methods.listLinks).toHaveBeenCalledTimes(2);
+  });
+
   it("explains why workspace creation is unavailable for the selected task", async () => {
     const unavailableWorkspace: NonNullable<Link["workspace"]> = {
       available: false,
@@ -313,6 +331,30 @@ describe("KataLinksPanel", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Refresh Kata issue" }));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+  });
+
+  it("does not call links that failed to load empty", async () => {
+    const { client, methods } = listAndDetailClient([]);
+    methods.listLinks.mockRejectedValueOnce(new Error("Kata daemon unreachable"));
+    renderPanel(client);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Kata daemon unreachable");
+    expect(screen.queryByText("No Kata issues linked yet.")).toBeNull();
+    expect(screen.queryByLabelText("Linked Kata issue list")).toBeNull();
+  });
+
+  it("offers retry beside a failed selected Kata issue load", async () => {
+    const { client, methods } = listAndDetailClient([link()]);
+    methods.getDetail.mockRejectedValueOnce(new Error("Kata daemon unreachable"));
+    renderPanel(client);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Kata daemon unreachable");
+    await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByLabelText("Kata issue detail")).toBeTruthy();
+    expect(screen.queryByText("Kata daemon unreachable")).toBeNull();
+    expect(methods.getDetail).toHaveBeenCalledTimes(2);
   });
 
   it("opens the selected issue with the pinned daemon launch target", async () => {

@@ -2,7 +2,7 @@
   import { Button, Modal, overlayScrollbars, SearchInput, SelectDropdown } from "@kenn-io/kit-ui";
   import { untrack } from "svelte";
 
-  import type { KataDaemonResponse, KataIssueReference } from "../../api/generated/models/index.js";
+  import type { KataIssueReference } from "../../api/generated/models/index.js";
   import * as runtimeClient from "../../api/generated/index.js";
   import type { GeneratedClient } from "../../api/generated-api.js";
   import {
@@ -10,9 +10,9 @@
     type KataEffectiveLinksResponse,
     type KataLinksSubject,
   } from "../../stores/kata-links.svelte.js";
+  import { createKataDaemonsStore } from "../../stores/kata-daemons.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
 
-  type KataDaemon = KataDaemonResponse;
   type KataReference = KataIssueReference;
 
   interface Props {
@@ -24,12 +24,13 @@
 
   let { subject, onlinked, onclose, apiClient = runtimeClient }: Props = $props();
 
-  let daemons = $state.raw<KataDaemon[]>([]);
+  const kataDaemons = createKataDaemonsStore({
+    fetchDaemons: async (signal) => (await apiClient.KataService.listKataDaemons(signal ? { signal } : {})).daemons ?? [],
+  });
   let selectedDaemonID = $state("");
   let query = $state("");
   let references = $state.raw<KataReference[]>([]);
   let selectedReference = $state.raw<KataReference | null>(null);
-  let rosterLoading = $state(true);
   let searching = $state(false);
   let submitting = $state(false);
   let error = $state<string | null>(null);
@@ -38,10 +39,10 @@
   let searchGeneration = 0;
 
   const selectedDaemon = $derived(
-    daemons.find((daemon) => daemon.id === selectedDaemonID) ?? null,
+    kataDaemons.daemons().find((daemon) => daemon.id === selectedDaemonID) ?? null,
   );
   const daemonOptions = $derived(
-    daemons.map((daemon) => {
+    kataDaemons.daemons().map((daemon) => {
       const reason = daemon.health === "connected" ? "" : daemon.hint || `Health: ${daemon.health}`;
       return {
         value: daemon.id,
@@ -130,25 +131,20 @@
     }
   }
 
+  const rosterController = new AbortController();
+
+  // A failed check keeps the chosen daemon for the next one.
+  async function loadRoster(): Promise<void> {
+    await kataDaemons.load(rosterController.signal);
+    if (rosterController.signal.aborted || kataDaemons.error()) return;
+    if (!kataDaemons.daemons().some((daemon) => daemon.id === selectedDaemonID)) {
+      selectedDaemonID = kataDaemons.defaultDaemonID();
+    }
+  }
+
   $effect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      rosterLoading = true;
-      error = null;
-      try {
-        const result = await apiClient.KataService.listKataDaemons({ signal: controller.signal });
-        if (controller.signal.aborted) return;
-        daemons = result.daemons ?? [];
-        selectedDaemonID = daemons.find((daemon) => daemon.default)?.id ?? daemons[0]?.id ?? "";
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          error = cause instanceof Error ? cause.message : "Unable to load Kata daemons.";
-        }
-      } finally {
-        if (!controller.signal.aborted) rosterLoading = false;
-      }
-    })();
-    return () => controller.abort();
+    untrack(() => void loadRoster());
+    return () => rosterController.abort();
   });
 
   $effect(() => untrack(() => pushModalFrame("kata-link-dialog", [])));
@@ -173,7 +169,7 @@
   <div class="kata-link-dialog">
     <label class="field">
       <span>Kata daemon</span>
-      {#if rosterLoading}
+      {#if kataDaemons.loading() || !kataDaemons.loaded()}
         <span class="muted">Loading daemons…</span>
       {:else if daemonOptions.length > 0}
         <SelectDropdown
@@ -182,10 +178,18 @@
           onchange={chooseDaemon}
           title="Kata daemon"
         />
-      {:else}
+      {:else if !kataDaemons.error()}
         <span class="muted">No Kata daemons configured.</span>
       {/if}
     </label>
+    {#if kataDaemons.loaded() && kataDaemons.error()}
+      <p class="error" role="alert">
+        {kataDaemons.error()}
+        <Button size="sm" onclick={() => void loadRoster()}>Check again</Button>
+      </p>
+    {:else if kataDaemons.loaded() && daemonOptions.length === 0}
+      <div><Button size="sm" onclick={() => void loadRoster()}>Check again</Button></div>
+    {/if}
 
     <div class="field">
       <span>Issue</span>
@@ -200,7 +204,10 @@
     </div>
 
     {#if selectedDaemonProblem}
-      <p class="error" role="alert">{selectedDaemonProblem}</p>
+      <p class="error" role="alert">
+        {selectedDaemonProblem}
+        <Button size="sm" onclick={() => void loadRoster()}>Check again</Button>
+      </p>
     {/if}
 
     {#if error}
@@ -292,7 +299,14 @@
   }
 
   .error {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
+    padding: 6px 8px;
+    background: color-mix(in srgb, var(--accent-red) 10%, transparent);
     color: var(--accent-red);
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-xs);
   }
 </style>

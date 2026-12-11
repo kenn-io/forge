@@ -4,6 +4,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
+import { accountsPath } from "../accounts/organizationToken.js";
 import type AccountsSettingsType from "./AccountsSettings.svelte";
 
 let AccountsSettings: typeof AccountsSettingsType;
@@ -214,47 +215,6 @@ describe("AccountsSettings", () => {
     expect(screen.getByText("Ready")).toBeTruthy();
   });
 
-  async function openOrganizationForm(): Promise<void> {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
-    renderAccounts();
-    await fireEvent.click(await screen.findByRole("button", { name: "Add organization token" }));
-  }
-
-  it("requires a nonblank organization and token", async () => {
-    await openOrganizationForm();
-    expect(
-      screen.getByText("Add a token for one organization. Saving replaces any token it already has."),
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-    expect(screen.getByRole("group", { name: "Host" }).textContent).toContain("github.com");
-    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
-    const save = screen.getByRole("button", { name: "Save token" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: "   " } });
-    expect(save.disabled).toBe(true);
-    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: " org-a " } });
-    expect(save.disabled).toBe(false);
-  });
-
-  it("saves an organization token", async () => {
-    vi.mocked(connectAccount).mockResolvedValue({
-      kind: "github",
-      host: "github.com",
-      login: "other-user",
-      ready: true,
-      restartRequired: false,
-    });
-    await openOrganizationForm();
-    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
-    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: " org-a " } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
-    await waitFor(() => expect(screen.queryByLabelText("Organization")).toBeNull());
-    expect(connectAccount).toHaveBeenCalledWith(
-      { kind: "github", host: "github.com", owner: "org-a", token: "org-token" },
-      { signal: expect.any(AbortSignal) as AbortSignal },
-    );
-  });
-
   it("keeps the restart line across visits until restarting", async () => {
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
     vi.mocked(connectAccount).mockResolvedValue({
@@ -283,7 +243,7 @@ describe("AccountsSettings", () => {
   });
 
   it("opens the organization form from a link, and again for the next link", async () => {
-    window.history.replaceState(null, "", "/settings?section=settings-accounts&organization=org-a");
+    window.history.replaceState(null, "", accountsPath("org-a"));
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
     });

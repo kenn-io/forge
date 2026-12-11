@@ -114,11 +114,7 @@
   {#if showButton}
     <!-- Matches the dialog's busy style: the label changes and no spinner covers it. run ignores clicks while busy. -->
     <Button size="sm" tone="info" surface="solid" onclick={run}>
-      <!-- The hidden widest label keeps the button's width, so the layout doesn't shift. -->
-      <span class="stable-label">
-        <span aria-hidden="true">{label}</span>
-        <span>{#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if error}Retry{:else}{label}{/if}</span>
-      </span>
+      {#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if error}Retry{:else}{label}{/if}
     </Button>
   {/if}
 </div>
@@ -154,17 +150,5 @@
   /* On the full page the failure matches the message's size. */
   .centered .add-repository-error {
     font-size: inherit;
-  }
-
-  .stable-label {
-    display: inline-grid;
-  }
-
-  .stable-label > * {
-    grid-area: 1 / 1;
-  }
-
-  .stable-label > [aria-hidden="true"] {
-    visibility: hidden;
   }
 </style>

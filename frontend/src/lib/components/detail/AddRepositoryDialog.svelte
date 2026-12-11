@@ -68,11 +68,7 @@
       {/if}
       <!-- Left enabled while busy so "Adding…" keeps full contrast; run ignores clicks until it finishes. -->
       <DialogButton tone="primary" onclick={() => action?.run()}>
-        <!-- The hidden widest label keeps the button's width, so the footer doesn't shift. -->
-        <span class="stable-label">
-          <span aria-hidden="true">Add and open</span>
-          <span>{#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if action?.failed()}Retry{:else}Add and open{/if}</span>
-        </span>
+        {#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if action?.failed()}Retry{:else}Add and open{/if}
       </DialogButton>
     </div>
   {/snippet}
@@ -92,17 +88,5 @@
     .add-repository-footer > :global(*) {
       flex: 1 1 auto;
     }
-  }
-
-  .stable-label {
-    display: inline-grid;
-  }
-
-  .stable-label > * {
-    grid-area: 1 / 1;
-  }
-
-  .stable-label > [aria-hidden="true"] {
-    visibility: hidden;
   }
 </style>

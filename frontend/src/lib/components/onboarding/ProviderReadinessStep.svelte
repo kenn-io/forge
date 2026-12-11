@@ -55,9 +55,10 @@
   function refreshAccounts(): void {
     const version = ++accountsVersion;
     void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
-      // Sign-in support is fixed server config, so the first answer stands even
-      // when a newer request made this one stale.
-      githubSignIn ??= enabled;
+      // Sign-in support is fixed server config, so any successful answer is
+      // current even when a newer request made this one stale. A failed lookup
+      // only falls back to tokens until one succeeds.
+      githubSignIn = enabled;
       if (version !== accountsVersion) return;
       for (const account of accounts) {
         const key = `${account.kind}/${account.host}`;

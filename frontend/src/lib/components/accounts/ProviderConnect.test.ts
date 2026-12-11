@@ -49,6 +49,7 @@ describe("ProviderConnect", () => {
   it("says which scopes a GitHub token needs and links to GitHub's token page", () => {
     render(ProviderConnect, { props: { provider: "github", onConnected: vi.fn() } });
     const hint = screen.getByText(/Use a classic token/);
+    expect(screen.getByLabelText("Token").closest("label")?.nextElementSibling).toBe(hint);
     expect(hint.textContent).toContain("repo");
     expect(hint.textContent).toContain("read:org");
     expect(screen.getByRole("link", { name: "Create one on GitHub" }).getAttribute("href")).toBe(
@@ -82,6 +83,16 @@ describe("ProviderConnect", () => {
       { signal: expect.any(AbortSignal) as AbortSignal },
     );
     expect(connectAccount).not.toHaveBeenCalled();
+  });
+
+  it("keeps a GitHub token form open when browser sign-in support arrives after it", async () => {
+    const { rerender } = render(ProviderConnect, {
+      props: { provider: "github", githubSignIn: false, onConnected: vi.fn() },
+    });
+    expect(screen.getByLabelText("Token")).toBeTruthy();
+    await rerender({ provider: "github", githubSignIn: true, onConnected: vi.fn() });
+    expect(screen.getByLabelText("Token")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
   });
 
   it.each([

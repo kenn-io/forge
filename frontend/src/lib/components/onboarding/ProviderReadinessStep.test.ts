@@ -137,22 +137,35 @@ describe("ProviderReadinessStep", () => {
     const action = await within(githubRow()).findByRole<HTMLButtonElement>("button", { name: "Connect with a token" });
     expect(action.disabled).toBe(false);
   });
-  it("keeps the first sign-in answer when Check again runs while it is pending", async () => {
+  it("offers browser sign-in after a failed lookup succeeds on retry and the token form closes", async () => {
+    vi.mocked(listAccounts).mockRejectedValueOnce(new Error("offline"));
+    renderStep({ ...callbacks, tooling });
+    const row = githubRow();
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [], githubSignIn: true });
+    await fireEvent.click(within(row).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(2));
+    await tick();
+    expect(within(row).getByLabelText("Token")).toBeTruthy();
+    await fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(await within(row).findByRole("button", { name: "Sign in with GitHub" }));
+    expect(within(row).getByRole("button", { name: "Use a token instead" })).toBeTruthy();
+    expect(within(row).queryByLabelText("Token")).toBeNull();
+  });
+  it("keeps browser sign-in when a stale lookup fails after one succeeded", async () => {
     const first = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
     const second = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
     vi.mocked(listAccounts).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     renderStep({ ...callbacks, tooling });
     const forgejo = await openForgejo();
     await fireEvent.click(within(forgejo).getByRole("button", { name: "Check again" }));
-    first.resolve({ accounts: [], githubSignIn: false });
-    const row = githubRow();
-    const action = await within(row).findByRole<HTMLButtonElement>("button", { name: "Connect with a token" });
-    expect(action.disabled).toBe(false);
     second.resolve({ accounts: [], githubSignIn: true });
+    const row = githubRow();
+    await within(row).findByRole("button", { name: "Sign in with GitHub" });
+    first.reject(new Error("offline"));
     await tick();
     await tick();
-    expect(within(row).getByRole("button", { name: "Connect with a token" })).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    expect(within(row).getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
   });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({

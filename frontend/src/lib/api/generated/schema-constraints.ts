@@ -74,6 +74,9 @@ export const schemaConstraints = {
   TriggerSyncResponse: {
     generation: { minimum: 0 },
   },
+  TurnOnSearchByMeaningInputBody: {
+    shown_bytes: { minimum: 0 },
+  },
   VisiblePullRef: {
     number: { minimum: 1 },
   },

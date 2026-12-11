@@ -816,7 +816,8 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 !snapshot.mcp.restart_required &&
                 !snapshot.fleet.restart_required &&
                 !snapshot.sync.restart_required &&
-                !snapshot.notifications.restart_required,
+                !snapshot.notifications.restart_required &&
+                !snapshot.search_by_meaning_restart_required,
             ),
             Stream.runHead,
           ),

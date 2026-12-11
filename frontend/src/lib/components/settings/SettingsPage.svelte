@@ -23,6 +23,7 @@
   import QuickActionSettings from "./QuickActionSettings.svelte";
   import FleetSettings from "./FleetSettings.svelte";
   import MCPSettings from "./MCPSettings.svelte";
+  import SearchByMeaningSettings from "./SearchByMeaningSettings.svelte";
   import MobileAppSettings from "./MobileAppSettings.svelte";
   import KataProjectMappingsSettings from "./KataProjectMappingsSettings.svelte";
   import PullRequestSettings from "./PullRequestSettings.svelte";
@@ -476,6 +477,12 @@
             />
           {:else if meta.id === "settings-mobile"}
             <MobileAppSettings mobile={loaded.mobile} />
+          {:else if meta.id === "settings-search-by-meaning"}
+            <SearchByMeaningSettings
+              onRestarted={applyRestarted}
+              bind:restarting
+              restartRequired={loaded.search_by_meaning_restart_required ?? false}
+            />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
               mcp={loaded.mcp}

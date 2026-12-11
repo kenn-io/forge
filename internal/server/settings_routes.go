@@ -81,6 +81,7 @@ func overlapsOwnedListener(candidate string, owned []string) bool {
 }
 
 func (s *Server) registerSettingsAPI(api huma.API) {
+	s.registerSearchByMeaningAPI(api)
 	huma.Register(api, huma.Operation{
 		OperationID: "restart-server", Method: http.MethodPost, Path: "/settings/restart",
 		DefaultStatus: http.StatusAccepted, Summary: "Restart Forge", Tags: []string{"Settings"},

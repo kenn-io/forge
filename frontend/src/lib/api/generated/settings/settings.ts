@@ -16,11 +16,13 @@ import type {
   RepoUIVisibilityRequest,
   RepoWorktreeBaseRequest,
   RexStatus,
+  SearchByMeaningStatus,
   SetActiveWorktreeInputBody,
   SettingsResponse,
   StarredRequest,
   TestACPAgentInputBody,
   TestACPAgentResult,
+  TurnOnSearchByMeaningInputBody,
   UnsetStarredParams,
   UpdateFleetSettingsInputBody,
   UpdateRepoPresetInputBody,
@@ -573,6 +575,55 @@ export const restartServer = async (options?: Parameters<typeof orvalFetch>[1]):
   return orvalFetch<void>(getRestartServerUrl(), {
     ...options,
     method: "POST",
+  });
+};
+
+export const getGetSearchByMeaningUrl = () => {
+  return `/settings/search-by-meaning`;
+};
+
+/**
+ * @summary Get search by meaning status on this Forge
+ */
+export const getSearchByMeaning = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<SearchByMeaningStatus> => {
+  return orvalFetch<SearchByMeaningStatus>(getGetSearchByMeaningUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getTurnOnSearchByMeaningUrl = () => {
+  return `/settings/search-by-meaning`;
+};
+
+/**
+ * @summary Turn on search by meaning on this Forge
+ */
+export const turnOnSearchByMeaning = async (
+  turnOnSearchByMeaningInputBody: NonReadonly<TurnOnSearchByMeaningInputBody>,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<SearchByMeaningStatus> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<SearchByMeaningStatus>(getTurnOnSearchByMeaningUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(turnOnSearchByMeaningInputBody),
   });
 };
 

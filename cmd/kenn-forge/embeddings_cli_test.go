@@ -211,7 +211,7 @@ func TestLocalEmbeddingsCachedResolution(t *testing.T) {
 			return embedlocal.Installation{DataDir: "/cache", Executable: "/cache/kennembed"}, nil
 		},
 	}
-	endpoint, err := deps.resolve(t.Context(), true, nil)
+	endpoint, err := deps.resolve(t.Context(), true, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
 	assert.Equal(t, 2, calls)

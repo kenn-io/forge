@@ -53,6 +53,17 @@ func Rank[T any](
 	return out, nil
 }
 
+// ModelMissing reports whether the last request found the local model
+// missing. A nil index reports false.
+func (x *Indexer) ModelMissing() bool {
+	return x != nil && x.encoder.missing.Load()
+}
+
+// ClearModelMissing records that the local model was put back in place.
+func (x *Indexer) ClearModelMissing() {
+	x.encoder.missing.Store(false)
+}
+
 type itemScore struct {
 	itemKey string
 	value   float32

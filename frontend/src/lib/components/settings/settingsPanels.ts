@@ -126,6 +126,14 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     keywords: "fleet federation hub spokes https enrollment membership",
   },
   {
+    id: "settings-search-by-meaning",
+    label: "Search by meaning",
+    title: "Search by meaning",
+    group: "Advanced",
+    description: "Find pull requests and issues by describing them",
+    keywords: "search by meaning semantic embeddings local model ollama download palette describe",
+  },
+  {
     id: "settings-mcp",
     label: "MCP companion",
     title: "MCP companion",

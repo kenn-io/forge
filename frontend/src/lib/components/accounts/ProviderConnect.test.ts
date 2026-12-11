@@ -34,7 +34,7 @@ describe("ProviderConnect", () => {
     expect(token.value).toBe("");
   });
 
-  it("shows GitHub token scopes only for GitHub", () => {
+  it("says which scopes a GitHub token needs and links to GitHub's token page", () => {
     const forgejo = render(ProviderConnect, { props: { provider: "forgejo", onConnected: vi.fn() } });
     expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
     forgejo.unmount();

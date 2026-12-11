@@ -81,15 +81,30 @@ describe("ProviderReadinessStep", () => {
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(await within(row).findByRole("button", { name: label })).toBeTruthy();
   });
-  it.each([
-    { githubSignIn: false, field: "Token" },
-    { githubSignIn: true, field: "" },
-  ])("holds GitHub's action until it knows sign-in is $githubSignIn", async ({ githubSignIn, field }) => {
+  it.each([true, false])("opens GitHub's token form while the lookup is pending and keeps typed input when sign-in is %s", async (githubSignIn) => {
     const list = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
     vi.mocked(listAccounts).mockReturnValueOnce(list.promise);
     renderStep({ ...callbacks, tooling });
     const row = githubRow();
-    expect(within(row).getByRole<HTMLButtonElement>("button", { name: "Connect" }).disabled).toBe(true);
+    const connect = within(row).getByRole<HTMLButtonElement>("button", { name: "Connect" });
+    expect(connect.disabled).toBe(false);
+    await fireEvent.click(connect);
+    const token = within(row).getByLabelText<HTMLInputElement>("Token");
+    await fireEvent.input(token, { target: { value: "ghp_typed" } });
+    list.resolve({ accounts: [], githubSignIn });
+    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(1));
+    await tick();
+    expect(within(row).getByLabelText<HTMLInputElement>("Token").value).toBe("ghp_typed");
+    expect(within(row).queryByRole("button", { name: "Use a token instead" })).toBeNull();
+  });
+  it.each([
+    { githubSignIn: false, field: "Token" },
+    { githubSignIn: true, field: "" },
+  ])("opens GitHub's form for sign-in $githubSignIn once the lookup answers", async ({ githubSignIn, field }) => {
+    const list = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
+    vi.mocked(listAccounts).mockReturnValueOnce(list.promise);
+    renderStep({ ...callbacks, tooling });
+    const row = githubRow();
     list.resolve({ accounts: [], githubSignIn });
     const action = await within(row).findByRole<HTMLButtonElement>("button", {
       name: githubSignIn ? "Sign in with GitHub" : "Connect with a token",

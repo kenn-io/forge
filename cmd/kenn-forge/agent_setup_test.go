@@ -105,6 +105,24 @@ func TestAgentSetupMalformedConfig(t *testing.T) {
 	assert.NotContains(t, report.Rows[1].NextStep, "mcp quickstart")
 }
 
+func TestAgentSetupSelectedConfig(t *testing.T) {
+	home := setupAgentTest(t, "/tmp/forge-test-data")
+	path := filepath.Join(home, "custom config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("data_dir = '/tmp/custom-data'\n"), 0o600))
+	var out bytes.Buffer
+	cmd := newAgentCommand(func(_ context.Context, got string, _ time.Duration) (mcpQuickstartInfo, error) {
+		assert.Equal(t, path, got)
+		return stoppedMCPQuickstart(true, got), nil
+	}, &recordingDaemonRunner{})
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"setup", "--agent", "claude", "--config", path})
+	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+	data, err := os.ReadFile(filepath.Join(home, "claude", "settings.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), path)
+	assert.Contains(t, out.String(), "then run `kenn-forge agent setup --config '"+path+"' --agent claude`")
+}
+
 func TestAgentSetupMCPTokenSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

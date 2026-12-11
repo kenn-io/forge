@@ -291,3 +291,28 @@ func TestLocalEndpointRediscoveredForRequests(t *testing.T) {
 	assert.Equal(t, []string{"cache"}, first.Inputs())
 	assert.Equal(t, []string{"cache document"}, second.Inputs())
 }
+
+func TestModelMissingTracksEachIndex(t *testing.T) {
+	var lookupErr error = ErrModelUnavailable
+	encoder, err := NewEncoder(embedfake.New(t, "cache").Embedder("test-model"), func(context.Context) (string, bool, error) {
+		return "http://127.0.0.1:1234/v1", false, lookupErr
+	})
+	require.NoError(t, err)
+	index := &Indexer{encoder: encoder}
+	other := &Indexer{encoder: &Encoder{}}
+
+	_, _, err = encoder.resolveEndpoint(t.Context())
+	require.ErrorIs(t, err, ErrModelUnavailable)
+	assert.True(t, index.ModelMissing())
+	assert.False(t, other.ModelMissing())
+
+	lookupErr = context.Canceled
+	_, _, err = encoder.resolveEndpoint(t.Context())
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, index.ModelMissing())
+
+	lookupErr = nil
+	_, _, err = encoder.resolveEndpoint(t.Context())
+	require.NoError(t, err)
+	assert.False(t, index.ModelMissing())
+}

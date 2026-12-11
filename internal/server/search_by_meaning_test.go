@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -19,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
+	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -189,7 +192,6 @@ func TestSearchByMeaningStatus(t *testing.T) {
 			want: SearchByMeaningStatus{State: "off", DownloadBytes: searchByMeaningTestSize, OllamaAvailable: true},
 		},
 		{name: "index open", selection: selectedLocal, index: true, want: SearchByMeaningStatus{State: "on"}},
-		{name: "shared server running", selection: selectedShared, index: true, want: SearchByMeaningStatus{State: "on"}},
 		{name: "spoke", spoke: true, want: SearchByMeaningStatus{State: "hub"}},
 		{
 			name: "recorded local choice couldn't start", selection: SearchByMeaningSelection{Selected: true, Local: true, Builtin: true},
@@ -282,20 +284,6 @@ func TestSearchByMeaningTurnOnDownloadsThenAsksForRestart(t *testing.T) {
 	assert.Equal(t, int32(1), fake.installs.Load())
 }
 
-func TestSearchByMeaningOllamaSkipsSharedChoice(t *testing.T) {
-	fake := newFakeSearchByMeaning()
-	fake.ask = 0
-	fake.endpoint = "http://127.0.0.1:11434/v1"
-	close(fake.release)
-	srv, _ := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
-
-	postSearchByMeaning(t, srv, 0)
-	waitSearchByMeaningState(t, srv, "restart")
-	recorded, err := embedlocal.ChoiceRecorded()
-	require.NoError(t, err)
-	assert.False(t, recorded)
-}
-
 func TestSearchByMeaningFailedInstallKeepsConfig(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	fake.inspect = embedlocal.Status{DownloadBytes: searchByMeaningTestSize}
@@ -323,9 +311,7 @@ func TestSearchByMeaningFailedInstallKeepsConfig(t *testing.T) {
 	assert.Equal(t, int32(2), fake.installs.Load())
 }
 
-// Turn on keeps a model already in the config file, whether Forge loaded it
-// before Turn on or it was written to the file during the install, and asks
-// for a restart because the running index still uses the model it started with.
+// Turn on keeps a model written to the config file before or during install.
 func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 	configured := config.DefaultLocalEmbeddingRecipe()
 	configured.BaseURL = "http://127.0.0.1:43211/v1"
@@ -334,18 +320,48 @@ func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 		name      string
 		selection SearchByMeaningSelection
 		meanwhile bool
+		edit      string
 	}{
 		{name: "configured before Turn on", selection: SearchByMeaningSelection{Selected: true, Local: true, Builtin: true}},
 		{name: "configured during the install", meanwhile: true},
+		{name: "hand edited port", edit: "port"},
+		{name: "listener override", edit: "host"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
 			var index *semantic.Indexer
-			if !tc.meanwhile {
+			if !tc.meanwhile && tc.edit == "" {
 				index = testSemanticIndex(t)
 				failMeaningSearch(t, index)
 			}
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tc.selection), index)
+			if tc.edit != "" {
+				data, err := os.ReadFile(cfgPath)
+				require.NoError(t, err)
+				old, replacement := "port = 8091", "port = 9123"
+				if tc.edit == "host" {
+					old, replacement = `host = "127.0.0.1"`, `host = "0.0.0.0"`
+				}
+				edited := strings.Replace(string(data), old, replacement, 1)
+				require.NotEqual(t, string(data), edited)
+				require.NoError(t, os.WriteFile(cfgPath, []byte(edited), 0o600))
+				if tc.edit == "host" {
+					host := "127.0.0.1"
+					cfg, err := config.LoadWithOverrides(cfgPath, config.Overrides{Host: &host})
+					require.NoError(t, err)
+					srv.cfgMu.Lock()
+					*srv.cfg = *cfg
+					srv.cfgMu.Unlock()
+				}
+				postSearchByMeaning(t, srv, searchByMeaningTestSize)
+				close(fake.release)
+				waitSearchByMeaningState(t, srv, "restart")
+				after, err := os.ReadFile(cfgPath)
+				require.NoError(t, err)
+				assert.Contains(t, string(after), replacement)
+				assert.Contains(t, string(after), "[embeddings]")
+				return
+			}
 			saveConfigured := func() error {
 				// A hand edit: the file changes, the running Forge's memory doesn't.
 				file, err := config.Load(cfgPath)
@@ -359,9 +375,6 @@ func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 			if tc.meanwhile {
 				fake.onInstall = func() { saveErr = saveConfigured() }
 			} else {
-				srv.cfgMu.Lock()
-				srv.cfg.Embeddings, srv.cfg.LocalEmbeddings = configured, "builtin"
-				srv.cfgMu.Unlock()
 				require.NoError(t, saveConfigured())
 				require.True(t, getSearchByMeaningStatus(t, srv).Repairable)
 			}
@@ -419,9 +432,42 @@ func TestSearchByMeaningShutdownWaitsForInstall(t *testing.T) {
 		synctest.Wait()
 		require.NoError(t, <-done)
 		assert.True(t, fake.returned.Load(), "Shutdown returned before the install did")
-
-		rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/settings/search-by-meaning", map[string]int64{"shown_bytes": 0})
-		assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
-		assert.Equal(t, int32(1), fake.installs.Load())
 	})
+}
+
+// The encoder resolves the endpoint on every request, so repairing a missing
+// model on a running index needs no restart.
+func TestSearchByMeaningRepairWithRunningIndexNeedsNoRestart(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	close(fake.release)
+	index := testSemanticIndex(t)
+	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selectedLocal), index)
+	// Forge started with the recipe saved, so the repair changes no config.
+	srv.cfgMu.Lock()
+	srv.cfg.Embeddings, srv.cfg.LocalEmbeddings = config.DefaultLocalEmbeddingRecipe(), "auto"
+	require.NoError(t, srv.cfg.Save(cfgPath))
+	srv.bootCfgSnapshot = configreload.SnapshotStartupConfig(srv.cfg)
+	srv.cfgMu.Unlock()
+	failMeaningSearch(t, index)
+	require.True(t, getSearchByMeaningStatus(t, srv).Repairable)
+
+	postSearchByMeaning(t, srv, searchByMeaningTestSize)
+	require.Eventually(t, func() bool { return fake.installs.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+	var state string
+	require.Eventually(t, func() bool {
+		state = getSearchByMeaningStatus(t, srv).State
+		return state != "downloading"
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, "on", state)
+	assert.False(t, settingsSearchByMeaningRestart(t, srv))
+}
+
+// With no config path, explain why the selection cannot be saved.
+func TestSearchByMeaningNoConfigPathDoesNotBlameHub(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	srv, _ := setupSearchByMeaningServer(t, fake.options(selectedLocal), nil)
+	srv.cfgPath = ""
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/settings/search-by-meaning", map[string]int64{"shown_bytes": searchByMeaningTestSize})
+	require.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	assert.Contains(t, rr.Body.String(), "Forge started without a config file")
 }

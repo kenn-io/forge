@@ -7,8 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
-import { SEARCH_MODE_KEY } from "./lib/stores/keyboard/palette-semantic.js";
+import { mountBrowserApp, type MountedBrowserApp } from "./test/browserAppHarness.js";
 import { mockSettings } from "./test/mockApiFetch.js";
 
 const WAIT = 10_000;
@@ -25,31 +24,11 @@ describe("settings sidebar search", () => {
   afterEach(async () => {
     mounted?.unmount();
     mounted = null;
-    localStorage.clear();
-    await resetKeyboardModuleState();
   });
 
-  it("opens search by meaning settings from the palette's Set up", async () => {
+  it("opens search by meaning settings from its section link", async () => {
     await page.viewport(1280, 900);
-    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
-    const off = () =>
-      Response.json(
-        {
-          status: 503,
-          code: "serviceUnavailable",
-          title: "Service Unavailable",
-          detail: "Search by meaning is off. Turn it on in Settings.",
-          details: { reason: "semanticSearchOff" },
-        },
-        { status: 503, headers: { "content-type": "application/problem+json" } },
-      );
-    mounted = await mountBrowserApp("/pulls", {
-      overrides: [(req) => (req.url.searchParams.get("semantic") === "true" ? off() : null)],
-    });
-    await page.getByRole("button", { name: "Open command palette" }).click();
-    await page.getByRole("textbox", { name: "Search command palette" }).fill("flaky ci");
-    await page.getByRole("button", { name: "Set up" }).click();
-
+    mounted = await mountBrowserApp("/settings?section=settings-search-by-meaning");
     await expect.element(page.getByRole("heading", { name: "Search by meaning", exact: true })).toBeVisible();
   });
 

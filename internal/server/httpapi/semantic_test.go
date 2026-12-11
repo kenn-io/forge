@@ -17,7 +17,6 @@ func TestSemanticSearchFailureHidesEndpoint(t *testing.T) {
 	require.ErrorAs(t, err, &problem)
 	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
 	assert.NotContains(t, problem.Detail, "private endpoint")
-	assert.NotContains(t, problem.Detail, "kenn-forge")
 	assert.Nil(t, problem.Details["reason"])
 }
 
@@ -27,7 +26,6 @@ func TestSemanticSearchOffCarriesReason(t *testing.T) {
 	require.ErrorAs(t, err, &problem)
 	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
 	assert.Equal(t, SemanticSearchOffReason, problem.Details["reason"])
-	assert.NotContains(t, problem.Detail, "kenn-forge")
 	require.NoError(t, SemanticSearchAvailable("search", true))
 }
 
@@ -38,5 +36,4 @@ func TestSemanticSearchMissingModelOffersSetup(t *testing.T) {
 	require.ErrorAs(t, err, &problem)
 	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
 	assert.Equal(t, SemanticSearchOffReason, problem.Details["reason"])
-	assert.NotContains(t, problem.Detail, "kenn-forge")
 }

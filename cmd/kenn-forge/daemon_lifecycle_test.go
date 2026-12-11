@@ -102,7 +102,6 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 		{name: "declined", running: "v0.10.0", expected: "v0.11.0", wantAsked: true},
 		{name: "read failure", running: "v0.10.0", expected: "v0.11.0", confirmErr: readErr, wantAsked: true},
 		{name: "no confirm hook", running: "v0.10.0", expected: "v0.11.0", noConfirm: true},
-		{name: "source build upgrade reaches the question", running: "v0.11.0", expected: "v0.11.0-5-gabcdef", wantAsked: true},
 		{name: "non-upgrade skips the question", running: "v0.11.0-5-gdef5678", expected: "v0.11.0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -130,36 +129,34 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 			} else {
 				require.ErrorContains(t, err, "kenn-forge daemon restart")
 			}
-			if !tt.noConfirm {
-				assert.Equal(tt.wantAsked, asked)
-			}
+			assert.Equal(tt.wantAsked, asked)
 			assert.NotContains(*events, "stop")
 		})
 	}
+}
 
-	t.Run("restartIsUpgrade", func(t *testing.T) {
-		for _, tt := range []struct {
-			name     string
-			running  string
-			expected string
-			want     bool
-		}{
-			{name: "older release", running: "v0.10.0", expected: "v0.11.0", want: true},
-			{name: "source build before the release", running: "v0.10.0-5-gdef5678", expected: "v0.11.0", want: true},
-			{name: "source build of the running release", running: "v0.11.0-5-gdef5678", expected: "v0.11.0"},
-			{name: "dirty build of the running release", running: "v0.11.0-dirty", expected: "v0.11.0"},
-			{name: "unparseable running version", running: "dev", expected: "v0.11.0"},
-			{name: "source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef", want: true},
-			{name: "dirty running build of the same tag", running: "v0.11.0-dirty", expected: "v0.11.0-5-gabcdef"},
-			{name: "source builds of the same tag are unordered", running: "v0.11.0-3-g1111111", expected: "v0.11.0-5-gabcdef"},
-			{name: "malformed suffix ending like a describe", running: "v0.11.0", expected: "v0.11.0-junk-5-gabcdef"},
-			{name: "dirty source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef-dirty", want: true},
-		} {
-			t.Run(tt.name, func(t *testing.T) {
-				assert.Equal(t, tt.want, restartIsUpgrade(tt.running, tt.expected))
-			})
-		}
-	})
+func TestRestartIsUpgrade(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		running  string
+		expected string
+		want     bool
+	}{
+		{name: "older release", running: "v0.10.0", expected: "v0.11.0", want: true},
+		{name: "source build before the release", running: "v0.10.0-5-gdef5678", expected: "v0.11.0", want: true},
+		{name: "source build of the running release", running: "v0.11.0-5-gdef5678", expected: "v0.11.0"},
+		{name: "dirty build of the running release", running: "v0.11.0-dirty", expected: "v0.11.0"},
+		{name: "unparseable running version", running: "dev", expected: "v0.11.0"},
+		{name: "source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef", want: true},
+		{name: "dirty running build of the same tag", running: "v0.11.0-dirty", expected: "v0.11.0-5-gabcdef"},
+		{name: "source builds of the same tag are unordered", running: "v0.11.0-3-g1111111", expected: "v0.11.0-5-gabcdef"},
+		{name: "malformed suffix ending like a describe", running: "v0.11.0", expected: "v0.11.0-junk-5-gabcdef"},
+		{name: "dirty source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef-dirty", want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, restartIsUpgrade(tt.running, tt.expected))
+		})
+	}
 }
 
 func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {

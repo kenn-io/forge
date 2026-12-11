@@ -292,7 +292,7 @@ describe("itemRefHandler", () => {
   it.each([
     [
       "an untracked new-tab item link",
-      { class: "", href: "https://github.com/other/repo/pull/77", target: "_blank" },
+      { ...untrackedReference, target: "_blank" },
       { repo_tracked: false, number: 77 },
       false,
     ],
@@ -307,6 +307,23 @@ describe("itemRefHandler", () => {
 
     expect(click.captured).toBe(true);
     expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
+  });
+
+  it("leaves a new-tab provider link to a hidden tracked repository to the browser", async () => {
+    const onNotTracked = vi.fn();
+    mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "pr" });
+
+    const click = await clickItemRef(
+      { class: "", href: "https://github.com/other/repo/pull/77", target: "_blank" },
+      [],
+      undefined,
+      onNotTracked,
+    );
+
+    expect(click.captured).toBe(false);
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(onNotTracked).not.toHaveBeenCalled();
   });
 
   it("offers to add an untracked reference on a plain click", async () => {

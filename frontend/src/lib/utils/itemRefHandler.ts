@@ -264,10 +264,14 @@ export function initItemRefHandler(
     const plainClick = e.type === "click" && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
     // A new-tab link to a tracked item keeps opening in a new tab. One to an
     // untracked item, as Docs without a repository render them, offers to add
-    // the repository instead.
+    // the repository instead. Plain provider links ("Open on GitHub") keep
+    // opening the provider, since the list omits hidden tracked repositories.
     const target = anchor.target.toLowerCase();
     const offersAdd =
-      target === "_blank" && onNotTracked !== undefined && !isTrackedItemReference(ref, getRepositories());
+      target === "_blank" &&
+      anchor.classList.contains("item-ref") &&
+      onNotTracked !== undefined &&
+      !isTrackedItemReference(ref, getRepositories());
     if (plainClick && (!target || target === "_self" || offersAdd)) {
       e.preventDefault();
       execution?.interrupt();

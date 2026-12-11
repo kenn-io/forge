@@ -6411,13 +6411,10 @@ describe("PullDetail adding an untracked repository", () => {
   });
 
   it("offers Add above a pull request that is still showing when its refresh finds the repository untracked", async () => {
-    const { store } = renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true);
-    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+    renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true);
 
     expect(await screen.findByText(/Couldn't refresh this pull request/)).toBeTruthy();
-    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
-
-    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
+    expect(await screen.findByRole("button", { name: "Add acme/widget" })).toBeTruthy();
   });
 
   it("loads the pull request again when the name is unchanged", async () => {

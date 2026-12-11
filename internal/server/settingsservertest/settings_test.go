@@ -2542,22 +2542,36 @@ name = "widget"
 }
 
 func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
-	require := require.New(t)
-	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			if repo == "old-name" {
-				repo = "new-name"
+	for _, tc := range []struct {
+		name       string
+		configured string
+		wantRepos  int
+	}{
+		{name: "new", configured: "widget", wantRepos: 2},
+		{name: "already configured", configured: "new-name", wantRepos: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			assert := assert.New(t)
+			require := require.New(t)
+			mock := &serverfake.MockGH{
+				GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+					if repo == "old-name" {
+						repo = "new-name"
+					}
+					id := int64(4242)
+					if repo == "widget" {
+						id = 4243
+					}
+					return &gh.Repository{
+						ID:       new(id),
+						Name:     new(repo),
+						Owner:    &gh.User{Login: new(owner)},
+						Archived: new(false),
+					}, nil
+				},
 			}
-			return &gh.Repository{
-				Name:     new(repo),
-				Owner:    &gh.User{Login: new(owner)},
-				Archived: new(false),
-			}, nil
-		},
-	}
-	srv, _, _, _ := servertest.SetupTestServerWithConfigContent(t, `
+			srv, _, _, _ := servertest.SetupTestServerWithConfigContent(t, `
 sync_interval = "5m"
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"
 host = "127.0.0.1"
@@ -2565,24 +2579,26 @@ port = 8091
 
 [[repos]]
 owner = "acme"
-name = "widget"
+name = "`+tc.configured+`"
 `, mock)
 
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
-		"repos": []map[string]string{
-			{"provider": "github", "host": "github.com", "owner": "other", "name": "old-name", "repo_path": "other/old-name"},
-		},
-	})
+			rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+				"repos": []map[string]string{
+					{"provider": "github", "host": "github.com", "owner": "acme", "name": "old-name", "repo_path": "acme/old-name"},
+				},
+			})
 
-	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	var resp repoapi.BulkAddReposResult
-	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
-	require.Len(resp.Added, 1)
-	assert.Equal("github", resp.Added[0].Provider)
-	assert.Equal("other", resp.Added[0].Owner)
-	assert.Equal("new-name", resp.Added[0].Name)
-	assert.Equal("other/new-name", resp.Added[0].RepoPath)
-	assert.Len(resp.Repos, 2)
+			require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+			var resp repoapi.BulkAddReposResult
+			require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
+			require.Len(resp.Added, 1)
+			assert.Equal("github", resp.Added[0].Provider)
+			assert.Equal("acme", resp.Added[0].Owner)
+			assert.Equal("new-name", resp.Added[0].Name)
+			assert.Equal("acme/new-name", resp.Added[0].RepoPath)
+			assert.Len(resp.Repos, tc.wantRepos)
+		})
+	}
 }
 
 func TestHandleBulkAddReposPersistsGitLabProviderIdentity(t *testing.T) {

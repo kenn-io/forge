@@ -1566,7 +1566,6 @@ describe("WorkspaceTerminalView", () => {
       if (laterAction === "workspace switch") {
         await view.rerender({ workspaceId: "ws-2", hideWorkspaceList: true });
         await waitFor(() => expect(loaded).toContain("ws-2"));
-        await new Promise((resolve) => setTimeout(resolve, 50));
       }
       const onNavigate = mocks.offerAddRepository.mock.calls[0][1];
       onNavigate({
@@ -1579,7 +1578,7 @@ describe("WorkspaceTerminalView", () => {
         number: 7,
       });
       if (laterAction === "workspace switch") {
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await tick();
         expect(saves).toEqual([]);
         expect(screen.queryByText("Issue acme/other#7")).toBeNull();
       } else {

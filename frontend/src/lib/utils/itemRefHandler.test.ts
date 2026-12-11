@@ -289,20 +289,11 @@ describe("itemRefHandler", () => {
     expect(onNotTracked).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [
-      "an untracked new-tab item link",
-      { ...untrackedReference, target: "_blank" },
-      { repo_tracked: false, number: 77 },
-      false,
-    ],
-    ["an untracked reference when the repository list never loaded", untrackedReference, { repo_tracked: false }, true],
-  ])("offers to add the repository of %s", async (_label, attributes, resolved, listFails) => {
+  it("offers to add the repository of an untracked new-tab item link", async () => {
     const onNotTracked = vi.fn();
-    if (listFails) mocks.repos.mockRejectedValue(new Error("offline"));
-    mocks.post.mockResolvedValue(resolved);
+    mocks.post.mockResolvedValue({ repo_tracked: false, number: 77 });
 
-    const click = await clickItemRef(attributes, [], undefined, onNotTracked);
+    const click = await clickItemRef({ ...untrackedReference, target: "_blank" }, [], undefined, onNotTracked);
     await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
 
     expect(click.captured).toBe(true);

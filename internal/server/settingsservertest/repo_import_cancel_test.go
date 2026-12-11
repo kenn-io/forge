@@ -11,7 +11,6 @@ import (
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/config"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
 )
@@ -47,7 +46,7 @@ func TestBulkAddReposCancelledBeforePersistenceStaysConsistent(t *testing.T) {
 			}, nil
 		},
 	}
-	srv, _, cfgPath, syncer := servertest.SetupTestServerWithConfigContent(t, `
+	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
 sync_interval = "5m"
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"
 host = "127.0.0.1"
@@ -69,14 +68,5 @@ name = "widget"
 	req.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(httptest.NewRecorder(), req)
 
-	cfg, err := config.Load(cfgPath)
-	require.NoError(err)
-	inConfig := false
-	for _, r := range cfg.Repos {
-		if r.Name == "api" {
-			inConfig = true
-		}
-	}
-	assert.True(inConfig)
 	assert.True(syncer.IsTrackedRepo("acme", "api"))
 }

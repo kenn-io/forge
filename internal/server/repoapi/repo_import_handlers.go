@@ -92,16 +92,12 @@ func ResolvedBulkRefs(resolved []ResolvedBulkRepo) []ghclient.RepoRef {
 func AddedRepos(refs []ghclient.RepoRef) []AddedRepo {
 	added := make([]AddedRepo, 0, len(refs))
 	for _, ref := range refs {
-		repoPath := ref.RepoPath
-		if repoPath == "" {
-			repoPath = ref.Owner + "/" + ref.Name
-		}
 		added = append(added, AddedRepo{
 			Provider:     spokeapi.RepoProvider(ref),
 			PlatformHost: ref.PlatformHost,
 			Owner:        ref.Owner,
 			Name:         ref.Name,
-			RepoPath:     repoPath,
+			RepoPath:     spokeapi.TrackedRepoPath(ref),
 		})
 	}
 	return added

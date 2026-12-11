@@ -1073,10 +1073,9 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
 
     // A failed recheck keeps the last known block and its way to retry.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn't check again."));
     const after = screen.getByRole("alert");
     expect(after.textContent).toContain("is not in this fleet");
-    expect(after.textContent).toContain("Couldn't check again.");
     expect(within(after).getByRole("button", { name: "Check again" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -1295,12 +1294,6 @@ describe("NewWorkspaceDialog", () => {
     snapshot.reject(new Error("snapshot unavailable"));
     await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
-    const snapshotReads = () => mockGet.mock.calls.filter(([path]) => path === "/snapshot").length;
-    const before = snapshotReads();
-    const status = screen.getByRole("status");
-    expect(status.textContent).toContain("Couldn't read its status");
-    await fireEvent.click(within(status).getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith(

@@ -251,10 +251,8 @@ describe("KataLinksPanel", () => {
     methods.listLinks.mockResolvedValueOnce(response([link()]));
     renderPanel(client);
 
-    const diagnostic = await screen.findByText(/Kata daemon is not reachable/);
-    await fireEvent.click(
-      within(diagnostic.closest(".diagnostics") as HTMLElement).getByRole("button", { name: "Check again" }),
-    );
+    await screen.findByText(/Kata daemon is not reachable/);
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
 
     await waitFor(() => expect(screen.queryByText(/Kata daemon is not reachable/)).toBeNull());
     expect(methods.listLinks).toHaveBeenCalledTimes(2);

@@ -138,6 +138,8 @@ describe("StatusBar Activity counts", () => {
     activityState.overdue = 0;
     activityState.progress = undefined;
     activityState.repoErrors = [];
+    activityState.lastError = undefined;
+    activityState.triggerSync.mockClear();
     runtime.runCommand.mockClear();
   });
 
@@ -260,7 +262,6 @@ describe("StatusBar Activity counts", () => {
     expect(indicator.getAttribute("title")).toBe("provider timed out");
     indicator.click();
     expect(activityState.triggerSync).toHaveBeenCalledTimes(1);
-    activityState.lastError = undefined;
   });
 
   it("names repositories whose sync keeps failing while a pass runs", async () => {

@@ -694,6 +694,10 @@ describe("item reference hover popover", () => {
 
   it("keeps the card open through a slow Retry after a failed preview", async () => {
     let previewReads = 0;
+    let releaseRetry!: () => void;
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
     mounted = await mountBrowserApp("/pulls/github/acme/widgets/205", {
       overrides: [
         (req) => {
@@ -706,11 +710,11 @@ describe("item reference hover popover", () => {
               { status: 500, headers: { "content-type": "application/problem+json" } },
             );
           }
-          // The retried read settles after the card's loading delay.
+          // The retried read stays open until the test releases it.
           return new Response(
             new ReadableStream({
               async start(controller) {
-                await new Promise((resolve) => setTimeout(resolve, 600));
+                await retryGate;
                 controller.enqueue(new TextEncoder().encode(JSON.stringify([targetPull])));
                 controller.close();
               },
@@ -729,10 +733,15 @@ describe("item reference hover popover", () => {
 
     const retry = popoverEl()!.querySelector<HTMLButtonElement>("button")!;
     dispatchPointer(popoverEl()!, "pointerenter");
-    await userEvent.click(retry);
-
-    await vi.waitFor(() => expect(popoverEl()?.textContent).toContain("Configure retry backoff pool"), WAIT);
-    expect(previewReads).toBe(2);
+    try {
+      await userEvent.click(retry);
+      await vi.waitFor(() => expect(popoverEl()?.querySelector("button")?.getAttribute("aria-busy")).toBe("true"), WAIT);
+      releaseRetry();
+      await vi.waitFor(() => expect(popoverEl()?.textContent).toContain("Configure retry backoff pool"), WAIT);
+      expect(previewReads).toBe(2);
+    } finally {
+      releaseRetry();
+    }
   });
 
   it("keeps the loading spinner and a long repository reference on one line while wrapping status messages", async () => {

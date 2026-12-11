@@ -2,6 +2,7 @@ package e2etest
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -159,4 +160,39 @@ func writeKataE2ERuntimeRecord(t *testing.T, address string) {
 	require.NoError(t, err)
 	path := filepath.Join(runtimeDir, "daemon."+strconv.Itoa(rec.PID)+".json")
 	require.NoError(t, os.WriteFile(path, body, 0o600))
+}
+
+func TestKataLocalFallbackSearchesWithoutCatalogE2E(t *testing.T) { //nolint:paralleltest // t.Setenv writes KATA_HOME, KATA_AUTH_TOKEN, KATA_DB
+	assert := assert.New(t)
+	require := require.New(t)
+
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = w.Write([]byte(`{"api_schema_version":"0.10.4"}`))
+		case "/api/v1/ui/references":
+			_, _ = w.Write([]byte(`{"issues":[{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","project_uid":"project-a","project_name":"Project A","short_id":"A-1","qualified_id":"project-a:A-1","title":"Renew passport","status":"open"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer daemon.Close()
+
+	// No config.toml: a fresh Kata install writes no catalog entry.
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_DB", "")
+	writeKataE2ERuntimeRecord(t, daemon.URL)
+	srv, _ := setupTestServer(t)
+	forge := httptest.NewServer(srv)
+	defer forge.Close()
+
+	search, err := forge.Client().Get(forge.URL + "/api/v1/kata/daemons/local/references?q=passport")
+	require.NoError(err)
+	defer search.Body.Close()
+	body, err := io.ReadAll(search.Body)
+	require.NoError(err)
+	require.Equal(http.StatusOK, search.StatusCode, string(body))
+	assert.Contains(string(body), "Renew passport")
 }

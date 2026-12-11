@@ -53,7 +53,6 @@ const activityCapped = vi.hoisted(() => ({ value: false }));
 const itemActivityCapped = vi.hoisted(() => ({ value: false }));
 const activityLoading = vi.hoisted(() => ({ value: false }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
-const showFlash = vi.hoisted(() => vi.fn());
 const involvesMe = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const unassigned = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const enabledEvents = vi.hoisted(() => ({
@@ -136,8 +135,6 @@ function stubIntersectionObserver(): Map<Element, IntersectionObserverCallback> 
   vi.stubGlobal("IntersectionObserver", IntersectionObserverStub);
   return observed;
 }
-
-vi.mock("../stores/flash.svelte.js", () => ({ showFlash }));
 
 vi.mock("../context.js", () => ({
   getStores: () => ({
@@ -324,7 +321,6 @@ describe("MobileActivityView branch activity", () => {
     setFullEventProjectionRequired.mockClear();
     setActivityPageLimit.mockClear();
     loadThreadPreview.mockClear();
-    showFlash.mockClear();
   });
 
   afterEach(() => {
@@ -533,15 +529,23 @@ describe("MobileActivityView branch activity", () => {
     expect(loadOlderItems).toHaveBeenCalledOnce();
   }, 20000);
 
-  it("reports connection errors through the shared Kit UI warning banner", async () => {
-    activityError.value = "Could not reach Kenn Forge";
+  it("keeps a load error and its Retry on screen until activity loads", async () => {
+    vi.useFakeTimers();
+    try {
+      activityError.value = "Could not reach Kenn Forge";
+      render(MobileActivityView, { props: { onSelectItem } });
 
-    const { container } = render(MobileActivityView, { props: { onSelectItem } });
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("Could not reach Kenn Forge");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(screen.getByRole("alert")).toBe(alert);
 
-    await waitFor(() => {
-      expect(showFlash).toHaveBeenCalledWith("Could not reach Kenn Forge", { tone: "warning", durationMs: 8_000 });
-    });
-    expect(container.querySelector(".mobile-activity-error")).toBeNull();
+      loadActivity.mockClear();
+      await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(loadActivity).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("exposes independent PR and issue toggles", async () => {

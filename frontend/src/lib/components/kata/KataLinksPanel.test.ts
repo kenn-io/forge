@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { tick } from "svelte";
 
@@ -313,6 +313,20 @@ describe("KataLinksPanel", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Refresh Kata issue" }));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+  });
+
+  it("offers retry beside a failed selected Kata issue load", async () => {
+    const { client, methods } = listAndDetailClient([link()]);
+    methods.getDetail.mockRejectedValueOnce(new Error("Kata daemon unreachable"));
+    renderPanel(client);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Kata daemon unreachable");
+    await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByLabelText("Kata issue detail")).toBeTruthy();
+    expect(screen.queryByText("Kata daemon unreachable")).toBeNull();
+    expect(methods.getDetail).toHaveBeenCalledTimes(2);
   });
 
   it("opens the selected issue with the pinned daemon launch target", async () => {

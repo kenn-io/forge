@@ -430,7 +430,17 @@
     border: 0;
     background: transparent;
     font: inherit;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
     cursor: pointer;
+  }
+  .status-button:hover:enabled,
+  .status-button:focus-visible {
+    text-decoration-style: solid;
+  }
+  .status-button:disabled {
+    text-decoration: none;
+    cursor: default;
   }
   .budget-wrapper {
     position: relative;

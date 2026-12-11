@@ -22,6 +22,7 @@
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { getStores } from "../context.js";
   import {
+    Button,
     Card,
     Chip,
     ScrollBox,
@@ -30,7 +31,6 @@
     type TypeaheadOption,
     type TimelineTone,
   } from "@kenn-io/kit-ui";
-  import { showFlash } from "../stores/flash.svelte.js";
   import {
     rememberMobileListPosition,
     scrollViewportOf,
@@ -94,7 +94,6 @@
   // Scroll offset parked when a card opened a detail, applied once cards are
   // on screen so Back lands on the same cards.
   let pendingScrollTop = $state<number | null>(null);
-  let flashedActivityError: string | null = null;
   let previousScope: string | undefined;
   $effect(() => {
     const scope = activity.getActivityScopeKey();
@@ -122,17 +121,6 @@
       activity.loadActivity();
       activity.loadActivityAuthors(true);
     });
-  });
-
-  $effect(() => {
-    const error = activity.getActivityError();
-    if (!error) {
-      flashedActivityError = null;
-      return;
-    }
-    if (error === flashedActivityError) return;
-    flashedActivityError = error;
-    showFlash(error, { tone: "warning", durationMs: 8_000 });
   });
 
   onDestroy(() => {
@@ -703,7 +691,12 @@
       </div>
     </div>
 
-    {#if !activity.getActivityError() && includedSearchTeams.length > 0}
+    {#if activity.getActivityError()}
+      <div class="mobile-activity-error" role="alert">
+        <span>{activity.getActivityError()}</span>
+        <Button onclick={() => activity.loadActivity()}>Retry</Button>
+      </div>
+    {:else if includedSearchTeams.length > 0}
       <SearchTeamStatus teams={includedSearchTeams} banner />
     {/if}
 
@@ -1131,6 +1124,18 @@
     background: var(--bg-surface);
     font-size: var(--font-size-sm);
     text-align: center;
+  }
+
+  .mobile-activity-error {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-2);
+    padding: var(--mobile-space-md);
+    border: thin solid var(--border-default);
+    border-radius: var(--radius-lg);
+    color: var(--accent-red);
+    background: var(--bg-surface);
+    font-size: var(--font-size-sm);
   }
 
   .mobile-activity-loading-sentinel {

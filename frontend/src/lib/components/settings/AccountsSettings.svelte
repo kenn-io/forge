@@ -38,7 +38,7 @@
     {/each}
   </div>
   {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
-  {#if error}<p role="alert">{error} <Button size="sm" onclick={() => void refresh()}>Retry</Button></p>{/if}
+  {#if error}<div class="load-error" role="alert"><p>{error}</p><Button onclick={() => void refresh()}>Retry</Button></div>{/if}
   {#if hub}
     <HubAccountsLink {hub} />
   {:else if updating}
@@ -68,6 +68,8 @@
   .account .ready { color: var(--accent-green); }
   .host, .status { min-width: 0; overflow-wrap: anywhere; }
   .account-action { grid-column: 4; justify-self: end; }
+  .load-error { display: grid; justify-items: start; gap: var(--space-2); }
+  .load-error p { margin: 0; }
   .account-form { display: grid; gap: var(--space-4); margin-top: var(--space-3); }
   .provider-field { display: grid; gap: var(--space-1); width: 187px; max-width: 100%; --kit-control-height: 28px; --kit-control-font-size: var(--font-size-sm); }
   @media (max-width: 640px) {

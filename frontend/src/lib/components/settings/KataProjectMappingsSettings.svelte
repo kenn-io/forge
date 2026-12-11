@@ -416,10 +416,10 @@
     {#if diagnosticsLoading}
       <p class="empty-mappings">Loading effective mappings...</p>
     {:else if diagnosticsError}
-      <p class="settings-error" role="alert">
-        {diagnosticsError}
-        <Button size="sm" onclick={loadRoster}>Retry</Button>
-      </p>
+      <div class="load-error" role="alert">
+        <p class="settings-error">{diagnosticsError}</p>
+        <Button onclick={loadRoster}>Retry</Button>
+      </div>
     {:else if !diagnostics || diagnostics.projects.length === 0}
       <p class="empty-mappings">This Kata daemon reports no projects.</p>
     {:else}
@@ -623,6 +623,16 @@
   }
 
   .mapping-section-header p,
+  .load-error {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-2);
+  }
+
+  .load-error p {
+    margin: 0;
+  }
+
   .empty-mappings {
     margin: 2px 0 0;
     color: var(--text-muted);

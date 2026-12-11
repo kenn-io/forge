@@ -836,6 +836,12 @@
                 <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
               {/if}
             </p>
+          {:else if workspaceHostsError && !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("devbox:")}
+            <!-- A devbox accepts work without fleet status, so this recheck does not block Create. -->
+            <p class="field-hint" role="status">
+              {workspaceHostsError}
+              <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
+            </p>
           {/if}
         </label>
       {/if}

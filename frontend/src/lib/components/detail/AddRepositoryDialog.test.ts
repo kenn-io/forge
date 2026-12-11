@@ -11,7 +11,11 @@ afterEach(() => {
 function renderOffer(
   externalUrl: string | undefined,
   itemType: "issue" | "none" = "issue",
-  extra: { client?: ReturnType<typeof makeGeneratedClient>; onNavigate?: (item: unknown) => void } = {},
+  extra: {
+    client?: ReturnType<typeof makeGeneratedClient>;
+    onNavigate?: (item: unknown) => void;
+    provider?: string;
+  } = {},
 ) {
   render(Harness, {
     props: {
@@ -19,8 +23,8 @@ function renderOffer(
       ...(extra.onNavigate ? { onNavigate: extra.onNavigate } : {}),
       stores: { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } },
       offer: {
-        provider: "github",
-        platformHost: "github.com",
+        provider: extra.provider ?? "github",
+        platformHost: extra.provider === "bitbucket" ? "bitbucket.org" : "github.com",
         owner: "acme",
         name: "widget",
         repoPath: "acme/widget",
@@ -44,7 +48,7 @@ it.each([
     expected: "https://github.com/acme/widget/issues/7",
     itemType: "issue",
   },
-  { url: undefined, expected: undefined, itemType: "none" },
+  { url: undefined, expected: "https://github.com/acme/widget/issues/7", itemType: "none" },
 ] as const)("offers the appropriate provider page for $url", async ({ url, expected, itemType }) => {
   const open = vi.fn();
   vi.stubGlobal("open", open);
@@ -57,6 +61,13 @@ it.each([
     await screen.findByRole("button", { name: "Add and open" });
     expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
   }
+});
+
+it("offers no provider page for an untyped Bitbucket reference", async () => {
+  renderOffer(undefined, "none", { provider: "bitbucket" });
+
+  await screen.findByRole("button", { name: "Add and open" });
+  expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
 });
 
 function addingClient(release: Promise<void>) {

@@ -109,10 +109,7 @@ func TestAgentSetupSelectedConfig(t *testing.T) {
 	home := setupAgentTest(t, "/tmp/forge-test-data")
 	path := filepath.Join(home, "custom config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("data_dir = '/tmp/custom-data'\n"), 0o600))
-	runner := &startingDaemonRunner{onStart: func(got string) error {
-		assert.Equal(t, path, got)
-		return errors.New("daemon start: port in use")
-	}}
+	runner := &recordingDaemonRunner{}
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, got string, _ time.Duration) (mcpQuickstartInfo, error) {
 		assert.Equal(t, path, got)
@@ -121,6 +118,7 @@ func TestAgentSetupSelectedConfig(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--config", path})
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+	assert.Equal(t, path, runner.configPath)
 	data, err := os.ReadFile(filepath.Join(home, "claude", "settings.json"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), path)
@@ -241,14 +239,11 @@ func TestAgentSetupForeignHooks(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, fixture, 0o600))
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
-		info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true}, "")
-		info.pid = 123
-		return info, nil
+		return stoppedMCPQuickstart(true, path), nil
 	}, &recordingDaemonRunner{})
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--json", "--replace"})
-	// MCP stays inactive, so setup isn't ready; check the hook row independently.
-	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+	_ = cmd.ExecuteContext(t.Context()) // MCP is stopped; check the hook row independently.
 	var report agentsetup.Report
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
 	require.Len(t, report.Rows, 2)

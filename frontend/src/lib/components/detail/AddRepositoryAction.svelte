@@ -141,6 +141,11 @@
     margin: 0;
   }
 
+  /* Drops the line spacing above the text, which the button at the bottom lacks, so the banner looks evenly padded. */
+  .banner .add-repository-message {
+    text-box: trim-start cap alphabetic;
+  }
+
   .add-repository-error {
     margin: 0;
     color: var(--accent-red);

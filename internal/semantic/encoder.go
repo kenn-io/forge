@@ -130,10 +130,12 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 }
 
 // resolveEndpoint resolves the endpoint and records whether the local model
-// is missing.
+// is missing; a canceled or failed lookup leaves the record as it was.
 func (e *Encoder) resolveEndpoint(ctx context.Context) (string, bool, error) {
 	endpoint, builtin, err := e.resolve(ctx)
-	e.missing.Store(errors.Is(err, ErrModelUnavailable))
+	if missing := errors.Is(err, ErrModelUnavailable); missing || err == nil {
+		e.missing.Store(missing)
+	}
 	return endpoint, builtin, err
 }
 

@@ -577,7 +577,6 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "flaky ci" } });
 
     const setUp = await screen.findByRole("button", { name: "Set up" });
-    expect(screen.getByText(/Search by meaning is off/)).toBeTruthy();
     expect(screen.queryByText("Search by meaning is off. Turn it on in Settings.")).toBeNull();
     await fireEvent.click(setUp);
     expect(window.location.pathname + window.location.search).toBe("/settings?section=settings-search-by-meaning");

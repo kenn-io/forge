@@ -157,11 +157,13 @@ describe("SearchByMeaningSettings", () => {
   });
 
   it("says when status won't load, without a popup", async () => {
+    vi.useFakeTimers();
     vi.stubGlobal("fetch", async () => {
       throw new TypeError("connection lost");
     });
     renderSettings();
-    expect(await screen.findByText("Couldn't load search by meaning.", {}, { timeout: 5000 })).toBeTruthy();
+    await tick(10_000);
+    expect(screen.getByText("Couldn't load search by meaning.")).toBeTruthy();
     expect(flash.getFlashes()).toHaveLength(0);
   });
 
@@ -174,8 +176,10 @@ describe("SearchByMeaningSettings", () => {
       }
       return Response.json(status({ state: "on" }));
     });
+    vi.useFakeTimers();
     renderSettings();
-    expect(await screen.findByText("On", {}, { timeout: 3000 })).toBeTruthy();
+    await tick(10_000);
+    expect(screen.getByText("On")).toBeTruthy();
     expect(screen.queryByText("Couldn't load search by meaning.")).toBeNull();
   });
 
@@ -185,13 +189,13 @@ describe("SearchByMeaningSettings", () => {
       if (request.method === "POST") {
         return Response.json(
           {
-            code: "badRequest",
+            code: "serviceUnavailable",
             type: "about:blank",
-            title: "Bad Request",
-            status: 400,
+            title: "Service Unavailable",
+            status: 503,
             detail: "Forge is shutting down.",
           },
-          { status: 400, headers: { "Content-Type": "application/problem+json" } },
+          { status: 503, headers: { "Content-Type": "application/problem+json" } },
         );
       }
       return Response.json(status({ download_bytes: 295_000_000 }));
@@ -234,29 +238,39 @@ describe("SearchByMeaningSettings", () => {
     expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
   });
 
-  it("reloads when the settings' restart flag changes", async () => {
+  it.each([
+    ["the settings' restart flag changes", [{ restartRequired: true }, { restartRequired: false }]],
+    ["a restart from another section", [{ restarting: false }, { restarting: true }, { restarting: false }]],
+  ])("reloads when %s", async (_trigger, props) => {
     const reads = [status({ state: "restart" }), status({ state: "on" })];
     vi.stubGlobal("fetch", async () => Response.json(reads.length > 1 ? reads.shift()! : reads[0]!));
     const onRestarted = vi.fn();
-    const view = renderWithAppRuntime(SearchByMeaningSettings, { onRestarted, restartRequired: true });
+    const [first, ...rest] = props;
+    const view = renderWithAppRuntime(SearchByMeaningSettings, { onRestarted, ...first });
 
     expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
-    await view.rerender({
-      component: SearchByMeaningSettings,
-      componentProps: { onRestarted, restartRequired: false },
-    });
+    for (const next of rest) {
+      await view.rerender({ component: SearchByMeaningSettings, componentProps: { onRestarted, ...next } });
+    }
     expect(await screen.findByText("On")).toBeTruthy();
   });
 
-  it("reloads after a restart from another section", async () => {
-    const reads = [status({ state: "restart" }), status({ state: "on" })];
-    vi.stubGlobal("fetch", async () => Response.json(reads.length > 1 ? reads.shift()! : reads[0]!));
-    const onRestarted = vi.fn();
-    const view = renderWithAppRuntime(SearchByMeaningSettings, { onRestarted, restarting: false });
+  it("reads one status at a time while a read stalls, and stops when Settings closes", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    vi.stubGlobal("fetch", async () => {
+      reads += 1;
+      if (reads === 1) {
+        return Response.json(status({ state: "downloading", downloaded: 120_000_000, total: 295_000_000 }));
+      }
+      return new Promise<Response>(() => {});
+    });
+    const view = renderWithAppRuntime(SearchByMeaningSettings, { onRestarted: vi.fn() });
 
-    expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
-    await view.rerender({ component: SearchByMeaningSettings, componentProps: { onRestarted, restarting: true } });
-    await view.rerender({ component: SearchByMeaningSettings, componentProps: { onRestarted, restarting: false } });
-    expect(await screen.findByText("On")).toBeTruthy();
+    await tick(5000);
+    expect(reads).toBe(2);
+    view.unmount();
+    await tick(5000);
+    expect(reads).toBe(2);
   });
 });

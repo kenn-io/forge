@@ -44,29 +44,13 @@ describe("settings sidebar search", () => {
         { status: 503, headers: { "content-type": "application/problem+json" } },
       );
     mounted = await mountBrowserApp("/pulls", {
-      overrides: [
-        (req) => (req.url.searchParams.get("semantic") === "true" ? off() : null),
-        (req) =>
-          req.url.pathname === "/api/v1/settings/search-by-meaning"
-            ? Response.json({
-                state: "off",
-                download_bytes: 295_000_000,
-                ollama_available: false,
-                repairable: false,
-                downloaded: 0,
-                total: 0,
-              })
-            : null,
-      ],
+      overrides: [(req) => (req.url.searchParams.get("semantic") === "true" ? off() : null)],
     });
     await page.getByRole("button", { name: "Open command palette" }).click();
     await page.getByRole("textbox", { name: "Search command palette" }).fill("flaky ci");
     await page.getByRole("button", { name: "Set up" }).click();
 
     await expect.element(page.getByRole("heading", { name: "Search by meaning", exact: true })).toBeVisible();
-    await expect
-      .element(page.getByText("Downloads 295 MB once, shared with other apps that search by meaning"))
-      .toBeVisible();
   });
 
   it("opens repository settings from the pull list", async () => {

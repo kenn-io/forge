@@ -2,11 +2,11 @@
   import { SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import type { SearchByMeaningStatus } from "../../api/generated/models/index.js";
-  import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
   import { executeGeneratedApiRequest, type GeneratedApi } from "../../api/generated-api.js";
   import { retryIdempotentRead } from "../../api/retry-policy.js";
   import type { Settings } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { settingsErrorMessage } from "../../stores/settings-workflow.js";
   import RestartSetting from "./RestartSetting.svelte";
@@ -51,49 +51,48 @@
     ...(status?.state === "failed" ? { turnOn: "Try again" } : {}),
   });
 
-  function run(
-    operation: string,
-    request: Effect.Effect<SearchByMeaningStatus, ApiProblemError | TransientTransportError, GeneratedApi>,
-    onFailure: (failure: ApiProblemError | TransientTransportError) => void,
-  ): void {
-    runtime.runCommand(
-      request.pipe(
-        Effect.tap((next) =>
-          Effect.sync(() => {
-            status = next;
-            loadFailed = false;
-          }),
-        ),
+  function withStatus<E, R>(request: Effect.Effect<SearchByMeaningStatus, E, R>): Effect.Effect<void, E, R> {
+    return request.pipe(
+      Effect.tap((next) =>
+        Effect.sync(() => {
+          status = next;
+          loadFailed = false;
+        }),
       ),
-      {
-        operation,
-        safeContext: {},
-        onFailure,
-      },
+      Effect.asVoid,
     );
   }
 
-  function load(): void {
-    run(
-      "read search by meaning status",
-      retryIdempotentRead(
-        executeGeneratedApiRequest("GET /settings/search-by-meaning", (client, signal) =>
-          client.SettingsService.getSearchByMeaning({ signal }),
-        ),
+  const readStatus = withStatus(
+    retryIdempotentRead(
+      executeGeneratedApiRequest("GET /settings/search-by-meaning", (client, signal) =>
+        client.SettingsService.getSearchByMeaning({ signal }),
       ),
-      // Polling keeps the last status; only a first read that never lands says so.
-      () => (loadFailed = true),
-    );
+    ),
+  );
+
+  function load(): void {
+    runtime.runCommand(readStatus, {
+      operation: "read search by meaning status",
+      safeContext: {},
+      // The page shows this only while no status has loaded.
+      onFailure: () => (loadFailed = true),
+    });
   }
 
   function turnOn(): void {
     const shown = shownBytes;
-    run(
-      "turn on search by meaning",
-      executeGeneratedApiRequest("POST /settings/search-by-meaning", (client, signal) =>
-        client.SettingsService.turnOnSearchByMeaning({ shown_bytes: shown }, { signal }),
+    runtime.runCommand(
+      withStatus(
+        executeGeneratedApiRequest("POST /settings/search-by-meaning", (client, signal) =>
+          client.SettingsService.turnOnSearchByMeaning({ shown_bytes: shown }, { signal }),
+        ),
       ),
-      (failure) => showFlash(settingsErrorMessage(failure), { tone: "danger" }),
+      {
+        operation: "turn on search by meaning",
+        safeContext: {},
+        onFailure: (failure) => showFlash(settingsErrorMessage(failure), { tone: "danger" }),
+      },
     );
   }
 
@@ -102,10 +101,16 @@
     if (!restarting) load();
   });
 
+  const downloading = $derived(status?.state === "downloading");
+
   $effect(() => {
-    if (status?.state !== "downloading") return;
-    const timer = setInterval(load, 1000);
-    return () => clearInterval(timer);
+    if (!downloading) return;
+    // One read at a time, stopped when the download ends or Settings closes.
+    const execution = runtime.runCommand(
+      pollWhileVisible(readStatus.pipe(Effect.catch(() => Effect.void)), "1 second"),
+      { operation: "poll search by meaning download", safeContext: {}, onFailure: () => {} },
+    );
+    return () => execution.interrupt();
   });
 </script>
 

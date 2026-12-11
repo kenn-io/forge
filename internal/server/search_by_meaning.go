@@ -270,11 +270,9 @@ func (s *Server) saveSearchByMeaning(endpoint string) (bool, error) {
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
-	saved := !s.cfg.Embeddings.Enabled()
-	if saved {
-		if err := s.saveLocalRecipe(); err != nil {
-			return false, err
-		}
+	saved, err := s.saveLocalRecipe()
+	if err != nil {
+		return false, err
 	}
 	if err := config.RecordLocalEmbeddingChoice(endpoint); err != nil {
 		slog.Warn("record search by meaning choice", "err", err)
@@ -283,19 +281,23 @@ func (s *Server) saveSearchByMeaning(endpoint string) (bool, error) {
 }
 
 // saveLocalRecipe adds the default local recipe to the config file as it is
-// now, so a hand edit Forge hasn't loaded survives. The caller holds cfgMu.
-func (s *Server) saveLocalRecipe() error {
-	candidate, err := config.Load(s.cfgPath)
+// now, unless the file already configures a model, so a hand edit Forge
+// hasn't loaded survives. It reports whether it saved. The caller holds cfgMu.
+func (s *Server) saveLocalRecipe() (bool, error) {
+	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
 	if err != nil {
-		return err
+		return false, err
+	}
+	if candidate.Embeddings.Enabled() {
+		return false, nil
 	}
 	candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
 	if candidate.LocalEmbeddings == "" {
 		candidate.LocalEmbeddings = "auto"
 	}
 	if err := candidate.Save(s.cfgPath); err != nil {
-		return err
+		return false, err
 	}
 	s.cfg.Embeddings, s.cfg.LocalEmbeddings = candidate.Embeddings, candidate.LocalEmbeddings
-	return nil
+	return true, nil
 }

@@ -2545,18 +2545,22 @@ func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testin
 	for _, tc := range []struct {
 		name       string
 		configured string
+		requested  string
 		wantRepos  int
 	}{
-		{name: "new", configured: "widget", wantRepos: 2},
-		{name: "already configured", configured: "new-name", wantRepos: 1},
-		{name: "configured under old name", configured: "old-name", wantRepos: 1},
+		{name: "new", configured: "widget", requested: "old-name", wantRepos: 2},
+		{name: "already configured", configured: "new-name", requested: "old-name", wantRepos: 1},
+		{name: "configured under old name", configured: "old-name", requested: "old-name", wantRepos: 1},
+		{name: "configured under current name", configured: "new-name", requested: "new-name", wantRepos: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serverfake.RunParallelServerTest(t)
 			assert := assert.New(t)
 			require := require.New(t)
+			var apiCalls atomic.Int32
 			mock := &serverfake.MockGH{
 				GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+					apiCalls.Add(1)
 					if repo == "old-name" {
 						repo = "new-name"
 					}
@@ -2582,10 +2586,11 @@ port = 8091
 owner = "acme"
 name = "`+tc.configured+`"
 `, mock)
+			callsAfterSetup := apiCalls.Load()
 
 			rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
 				"repos": []map[string]string{
-					{"provider": "github", "host": "github.com", "owner": "acme", "name": "old-name", "repo_path": "acme/old-name"},
+					{"provider": "github", "host": "github.com", "owner": "acme", "name": tc.requested, "repo_path": "acme/" + tc.requested},
 				},
 			})
 
@@ -2598,6 +2603,7 @@ name = "`+tc.configured+`"
 			assert.Equal("new-name", resp.Added[0].Name)
 			assert.Equal("acme/new-name", resp.Added[0].RepoPath)
 			assert.Len(resp.Repos, tc.wantRepos)
+			assert.Greater(apiCalls.Load(), callsAfterSetup)
 		})
 	}
 }

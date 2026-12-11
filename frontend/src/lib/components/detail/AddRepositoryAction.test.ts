@@ -67,13 +67,6 @@ function badRequest(detail: string): never {
 it.each([
   { label: "repository", input: ref, repos: addedRepos, added: bulkAdded.added, expected: "other/repo" },
   {
-    label: "renamed repository",
-    input: oldLink,
-    repos: [{ provider: "github", owner: "other", name: "new-name" }],
-    added: [renamed],
-    expected: "other/new-name",
-  },
-  {
     label: "renamed repository with concurrent additions",
     input: oldLink,
     repos: [

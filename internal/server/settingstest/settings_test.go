@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -468,48 +467,6 @@ func TestHandlePreviewReposRejectsInvalidPattern(t *testing.T) {
 
 	require.Equal(http.StatusBadRequest, rr.Code, rr.Body.String())
 	assert.Contains(rr.Body.String(), "invalid glob pattern")
-}
-
-func TestHandleBulkAddReposResolvesAlreadyConfiguredRepositories(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
-	require := require.New(t)
-	var apiCalls atomic.Int32
-	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			if repo == "api" {
-				apiCalls.Add(1)
-			}
-			return &gh.Repository{
-				Name:     new(repo),
-				Owner:    &gh.User{Login: new(owner)},
-				Archived: new(false),
-			}, nil
-		},
-	}
-	srv, _, _ := setupTestServerWithConfigContent(t, `
-sync_interval = "5m"
-github_token_env = "KENN_FORGE_GITHUB_TOKEN"
-host = "127.0.0.1"
-port = 8091
-
-[[repos]]
-owner = "acme"
-name = "api"
-`, mock)
-	callsAfterSetup := apiCalls.Load()
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
-		"repos": []map[string]string{
-			{"provider": "github", "host": "github.com", "owner": "acme", "name": "api", "repo_path": "acme/api"},
-		},
-	})
-
-	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	var result generated.BulkAddReposResult
-	require.NoError(json.NewDecoder(rr.Body).Decode(&result))
-	require.Len(result.Added, 1)
-	assert.Equal("acme/api", result.Added[0].RepoPath)
-	assert.Greater(apiCalls.Load(), callsAfterSetup)
 }
 
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients

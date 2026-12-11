@@ -11,8 +11,10 @@ import (
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/config"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
+	"go.kenn.io/forge/platform"
 )
 
 // A client that disconnects after the repository is validated but before it is
@@ -46,7 +48,7 @@ func TestBulkAddReposCancelledBeforePersistenceStaysConsistent(t *testing.T) {
 			}, nil
 		},
 	}
-	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
+	srv, database, cfgPath, syncer := servertest.SetupTestServerWithConfigContent(t, `
 sync_interval = "5m"
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"
 host = "127.0.0.1"
@@ -68,5 +70,13 @@ name = "widget"
 	req.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(httptest.NewRecorder(), req)
 
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	assert.Contains(cfg.Repos, config.Repo{Owner: "acme", Name: "api", Platform: "github"})
+	repo, err := database.GetRepositoryByProviderID(t.Context(), platform.RepositoryIdentity{
+		Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(4242),
+	})
+	require.NoError(err)
+	require.NotNil(repo)
 	assert.True(syncer.IsTrackedRepo("acme", "api"))
 }

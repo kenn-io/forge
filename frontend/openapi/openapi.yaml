@@ -7118,8 +7118,6 @@ components:
           type: boolean
         code:
           type: string
-        connectable:
-          type: boolean
         required_capability:
           type: string
         retry_at:

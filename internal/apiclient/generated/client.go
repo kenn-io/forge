@@ -73853,7 +73853,6 @@ type NotificationsSettingsUpdate struct {
 type OperationAvailability struct {
 	Available          bool    `json:"available"`
 	Code               *string `json:"code,omitempty"`
-	Connectable        *bool   `json:"connectable,omitempty"`
 	RequiredCapability *string `json:"required_capability,omitempty"`
 	RetryAt            *string `json:"retry_at,omitempty"`
 	UnavailableReason  *string `json:"unavailable_reason,omitempty"`

@@ -49,7 +49,6 @@ type ProviderCapabilitiesResponse struct {
 
 type OperationAvailability struct {
 	Available          bool   `json:"available"`
-	Connectable        bool   `json:"connectable,omitzero"`
 	Code               string `json:"code,omitempty"`
 	UnavailableReason  string `json:"unavailable_reason,omitempty"`
 	RequiredCapability string `json:"required_capability,omitempty"`

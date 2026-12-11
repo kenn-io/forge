@@ -156,28 +156,6 @@ describe("WorkspaceFirstRunPanel", () => {
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 
-  it("shows why Check again failed", async () => {
-    const fetchStatus = vi.fn(async (input: RequestInfo | URL) => {
-      if (requestedRefresh(input)) {
-        throw new TypeError("Network unavailable");
-      }
-      return new Response(
-        JSON.stringify({
-          git: { available: true, version: "2.45.0" },
-          gh: { available: true, authenticated: false },
-          glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    });
-    vi.stubGlobal("fetch", fetchStatus);
-    await renderPanel();
-
-    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-
-    expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Kenn Forge");
-  });
-
   it("uses an install-gh recovery hint when gh is unavailable", async () => {
     setupTooling({ ghAuthed: false, ghAvailable: false });
     await renderPanel();

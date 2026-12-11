@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -251,7 +250,6 @@ func DeriveOperationAvailabilityWithContext(
 		return httpapi.OperationAvailability{
 			Code:              writeCred.Code,
 			UnavailableReason: writeCred.Reason,
-			Connectable:       writeCred.Connectable,
 		}
 	}
 	if op.Name == OperationMergePR && !repo.ViewerCanMerge {
@@ -395,9 +393,8 @@ const WriteCredentialProbeTimeout = 5 * time.Second
 // authenticate. An empty code means the mutation chain resolves a
 // token.
 type WriteCredentialGate struct {
-	Code        string
-	Reason      string
-	Connectable bool
+	Code   string
+	Reason string
 }
 
 type WriteCredentialProbe struct {
@@ -430,7 +427,6 @@ func (s *Handlers) CachedWriteCredentialGate(
 		s.WriteCredProbeMu.Unlock()
 		<-inFlight
 	}
-	gen := *s.WriteCredProbeGen
 	done := make(chan struct{})
 	if (*s.WriteCredProbeInFlight) == nil {
 		(*s.WriteCredProbeInFlight) = make(map[string]chan struct{})
@@ -447,30 +443,15 @@ func (s *Handlers) CachedWriteCredentialGate(
 	gate := probe()
 
 	s.WriteCredProbeMu.Lock()
-	// A probe that started before InvalidateWriteCredentialProbes read the
-	// old credential chain, so its verdict goes only to its own caller.
-	if *s.WriteCredProbeGen == gen {
-		if (*s.WriteCredProbes) == nil {
-			(*s.WriteCredProbes) = make(map[string]WriteCredentialProbe)
-		}
-		(*s.WriteCredProbes)[cacheKey] = WriteCredentialProbe{
-			gate:      gate,
-			checkedAt: (*s.Now)(),
-		}
+	if (*s.WriteCredProbes) == nil {
+		(*s.WriteCredProbes) = make(map[string]WriteCredentialProbe)
+	}
+	(*s.WriteCredProbes)[cacheKey] = WriteCredentialProbe{
+		gate:      gate,
+		checkedAt: (*s.Now)(),
 	}
 	s.WriteCredProbeMu.Unlock()
 	return gate
-}
-
-// InvalidateWriteCredentialProbes drops every cached write-credential
-// verdict after an account connect, whose new identity the routed cache
-// key can't tell apart from the old one. Probes still running keep their
-// in-flight entries but no longer write to the cache.
-func (s *Handlers) InvalidateWriteCredentialProbes() {
-	s.WriteCredProbeMu.Lock()
-	*s.WriteCredProbeGen++
-	clear(*s.WriteCredProbes)
-	s.WriteCredProbeMu.Unlock()
 }
 
 func RouterIdentityRequired(syncer *ghclient.Syncer, repo ghclient.RepoRef) bool {
@@ -521,8 +502,7 @@ func WriteCredentialGateFromError(host string, err error) WriteCredentialGate {
 		}
 	case errors.Is(err, tokenauth.ErrMissingToken):
 		return WriteCredentialGate{
-			Code:        AvailabilityCodeMissingWriteCredential,
-			Connectable: config.AccountConnectable("github", host),
+			Code: AvailabilityCodeMissingWriteCredential,
 			Reason: fmt.Sprintf(
 				"No user credential for writes on %s: the GitHub App token only covers sync reads. Configure a PAT or gh CLI auth.",
 				host,

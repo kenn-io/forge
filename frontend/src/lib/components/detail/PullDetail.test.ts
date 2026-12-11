@@ -1087,30 +1087,6 @@ describe("PullDetail provider workflow actions", () => {
     );
   });
 
-  it("opens an unavailable workflow so the user can reload it after fixing the definition", async () => {
-    const detail = pullDetail();
-    enableWorkflowActions(detail);
-    const api = workflowClient(detail);
-    const broken = { ...releaseWorkflow, available: false, unavailable_reason: "Choice input has no options." };
-    api.GET.mockImplementation(async (path) =>
-      String(path).endsWith("/workflows")
-        ? { data: { repo: detail.repo, environments: [], workflows: [broken] } }
-        : String(path).endsWith("/runs")
-          ? { data: { repo: detail.repo, items: [], exhausted: true } }
-          : { data: api.repoSettings },
-    );
-    renderPullDetail(detail, api.repoSettings, api.client, {
-      actionsModeVisible: true,
-      runtimeClient: api.client,
-    });
-    await fireEvent.click(await screen.findByRole("button", { name: "Run workflow" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Release" }));
-
-    const dialog = within(screen.getByRole("dialog", { name: "Run workflow" }));
-    expect(dialog.getByText(/Choice input has no options\./)).toBeTruthy();
-    expect(dialog.getByRole("button", { name: "Reload workflows" })).toBeTruthy();
-  });
-
   it("closes an open workflow dialog when the refreshed catalog removes that workflow", async () => {
     const rendered = await openReleaseWorkflow(pullDetail());
     rendered.api.GET.mockResolvedValue({ data: { repo: pullDetail().repo, environments: [], workflows: [] } });
@@ -3156,23 +3132,22 @@ describe("PullDetail approvals", () => {
   });
 
   describe("sign-in notice for a missing write credential", () => {
-    const missing = (connectable: boolean) =>
+    const missing = () =>
       repoOperations({
         merge_pr: {
           available: false,
           code: "missing_write_credential",
           unavailable_reason: "No user credential for writes on github.com",
-          ...(connectable ? { connectable: true } : {}),
         },
       });
 
     // Renders against the real detail store. The server starts without a write
     // credential and only grants one when the test performs the step that
     // creates it, so the merge gate comes from the reloaded pull request.
-    function renderMissingCredential(options: { connectable?: boolean } = {}) {
+    function renderMissingCredential() {
       const detail = pullDetail();
       detail.repo.capabilities.merge_mutation = true;
-      detail.repo.operations = missing(options.connectable ?? true);
+      detail.repo.operations = missing();
       const repoSettings = {
         AllowSquashMerge: true,
         AllowMergeCommit: false,
@@ -3265,14 +3240,6 @@ describe("PullDetail approvals", () => {
       expect(page.POST.mock.calls.find(([path]) => path.endsWith("/merge"))?.[1]).toMatchObject({
         body: { commit_title: expect.any(String) },
       });
-    });
-
-    it("shows no notice when the host cannot sign in", async () => {
-      renderMissingCredential({ connectable: false });
-
-      const merge = await screen.findByRole<HTMLButtonElement>("button", { name: "Squash and merge" });
-      expect(merge.disabled).toBe(true);
-      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     });
   });
 

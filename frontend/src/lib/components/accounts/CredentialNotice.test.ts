@@ -112,20 +112,6 @@ describe("CredentialNotice", () => {
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
   });
 
-  it.each([
-    ["settings", () => readLocal.mockRejectedValueOnce(new Error("Could not reach Kenn Forge"))],
-    ["the account list", () => vi.mocked(listAccounts).mockRejectedValueOnce(new Error("Could not reach Kenn Forge"))],
-  ])("offers Check again instead of a sign-in when %s fail to load, then recovers", async (_read, failRead) => {
-    failRead();
-    renderNotice();
-
-    expect(await screen.findByRole("button", { name: "Check again" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-
-    expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
-  });
-
   it("offers a token instead of a browser sign-in when browser sign-in is unavailable", async () => {
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
     renderNotice();

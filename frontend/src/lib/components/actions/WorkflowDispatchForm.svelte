@@ -45,57 +45,32 @@
   }: Props = $props();
   interface Draft {
     readonly ref: string;
+    readonly definitionKey: string;
     readonly values: Readonly<Record<string, unknown>>;
-    // Input types when the values were stored, so a reload can tell a changed input from an unchanged one.
-    readonly types: Readonly<Record<string, string>>;
   }
   let drafts = $state<Record<string, Draft>>({});
   let submittedKeys = $state<Record<string, boolean>>({});
   let admissions = $state<Record<string, { blocked: boolean; ownerObserved: boolean }>>({});
-  // A reload gives the workflow a new definition SHA but keeps what the user typed, so drafts
-  // key on workflow and ref alone; the SHA stays in the keys that guard a pending dispatch.
-  const draftKey = $derived(`${workflow.id}\u0000${initialRef}`);
-  const dispatchKey = $derived(`${workflow.id}\u0000${workflow.definition_sha}\u0000${initialRef}`);
-  const inputs = $derived(workflow.inputs ?? []);
-  const defaultDraft = $derived.by<Draft>(() => ({
-    ref: initialRef,
-    values: Object.fromEntries(inputs.map((input) => [input.name, defaultValue(input)])),
-    types: Object.fromEntries(inputs.map((input) => [input.name, input.type])),
-  }));
-  // A stored draft holds only what the user edited. A stored value stays only while its input
-  // still exists with the same type and, for a choice or environment, is still an option;
-  // otherwise the new definition's default applies.
-  const draft = $derived.by<Draft>(() => {
-    const stored = drafts[draftKey];
-    if (stored === undefined) return defaultDraft;
+  const draftKey = $derived(`${workflow.id}\u0000${workflow.definition_sha}\u0000${initialRef}`);
+  const defaultDraft = $derived.by<Draft>(() => {
     return {
-      ...defaultDraft,
-      ref: stored.ref,
+      definitionKey: draftKey,
+      ref: initialRef,
       values: Object.fromEntries(
-        inputs.map((input) => [
+        (workflow.inputs ?? []).map((input) => [
           input.name,
-          input.name in stored.values && stored.types[input.name] === input.type && storedValueFits(input, stored.values[input.name])
-            ? stored.values[input.name]
-            : defaultValue(input),
+          input.has_default ? input.default : input.type === "boolean" ? false : "",
         ]),
       ),
     };
   });
-  const emptyDraft = $derived<Draft>({ ref: initialRef, values: {}, types: {} });
-  function edit(input: (typeof inputs)[number], value: unknown): void {
-    const stored = drafts[draftKey] ?? emptyDraft;
-    drafts[draftKey] = {
-      ...stored,
-      values: { ...stored.values, [input.name]: value },
-      types: { ...stored.types, [input.name]: input.type },
-    };
-  }
-  const submitted = $derived(submittedKeys[dispatchKey] === true);
-  const admitted = $derived(admissions[dispatchKey]?.blocked === true);
+  const draft = $derived(drafts[draftKey] ?? defaultDraft);
+  const submitted = $derived(submittedKeys[draftKey] === true);
+  const admitted = $derived(admissions[draftKey]?.blocked === true);
   const pending = $derived(presentation.kind === "pending");
   const controlsDisabled = $derived(pending || admitted);
   const unavailableInputReason = $derived.by(() => {
-    for (const input of inputs) {
+    for (const input of workflow.inputs ?? []) {
       if (input.required && input.type === "choice" && (input.options?.length ?? 0) === 0) {
         return `No choices are available for ${input.name}. Reload workflows or choose another workflow.`;
       }
@@ -118,18 +93,6 @@
     return presentation.kind === "idle" && presentation.reloadError && reason ? `${reason} ${presentation.reloadError}` : reason;
   });
   const errors = $derived(submitted ? validationErrors() : {});
-
-  function defaultValue(input: NonNullable<Workflow["inputs"]>[number]): unknown {
-    return input.has_default ? input.default : input.type === "boolean" ? false : "";
-  }
-
-  function storedValueFits(input: NonNullable<Workflow["inputs"]>[number], value: unknown): boolean {
-    if (input.type === "choice") return typeof value === "string" && (value === "" || (input.options ?? []).includes(value));
-    if (input.type === "environment") {
-      return typeof value === "string" && (value === "" || environments.some((environment) => environment.name === value));
-    }
-    return true;
-  }
 
   function inputControlId(name: string, index: number): string {
     return `workflow-input-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "input"}-${index}`;
@@ -206,7 +169,7 @@
 
   function submit(): void {
     if (pending || admitted || explicitlyUnavailable || presentation.kind !== "idle") return;
-    submittedKeys[dispatchKey] = true;
+    submittedKeys[draftKey] = true;
     const currentErrors = validationErrors();
     if (Object.keys(currentErrors).length > 0) return;
     const normalized: Record<string, unknown> = {};
@@ -215,12 +178,12 @@
       if (!input.required && value === "") continue;
       normalized[input.name] = input.type === "string" ? String(value).trim() : value;
     }
-    admissions[dispatchKey] = { blocked: true, ownerObserved: false };
+    admissions[draftKey] = { blocked: true, ownerObserved: false };
     onsubmit({ ref: draft.ref.trim(), inputs: normalized });
   }
 </script>
 
-<div class="dispatch-root" {@attach observePresentation(dispatchKey, presentation.kind)}>
+<div class="dispatch-root" {@attach observePresentation(draftKey, presentation.kind)}>
   {#if presentation.kind === "conflict"}
     <div class="dispatch-outcome">
       <p class="notice notice--error" role="alert">
@@ -274,7 +237,7 @@
         <input
           aria-label="Git ref"
           value={draft.ref}
-          oninput={(event) => { drafts[draftKey] = { ...(drafts[draftKey] ?? emptyDraft), ref: event.currentTarget.value }; }}
+          oninput={(event) => { drafts[draftKey] = { ...draft, ref: event.currentTarget.value }; }}
           disabled={controlsDisabled}
           required
           aria-required="true"
@@ -292,7 +255,7 @@
               checked={draft.values[input.name] === true}
               disabled={controlsDisabled}
               {...(input.required ? { ariaDescribedby: requiredDescriptionId } : {})}
-              onchange={(checked) => { edit(input, checked); }}
+              onchange={(checked) => { drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: checked } }; }}
             >
               {input.name}{#if input.required} <span aria-hidden="true">*</span>{/if}
             </Checkbox>
@@ -318,7 +281,10 @@
                   options={dropdownOptions(input)}
                   disabled={controlsDisabled}
                   onchange={(value) => {
-                    edit(input, value);
+                    drafts[draftKey] = {
+                      ...draft,
+                      values: { ...draft.values, [input.name]: value },
+                    };
                   }}
                 />
               </div>
@@ -331,7 +297,7 @@
                 required={input.required}
                 aria-required={input.required ? "true" : undefined}
                 value={String(draft.values[input.name] ?? "")}
-                oninput={(event) => { const raw = event.currentTarget.value; edit(input, input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw); }}
+                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }; }}
                 aria-invalid={errors[input.name] ? "true" : undefined}
                 aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
               />
@@ -345,7 +311,7 @@
       {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}</p>{/if}
       <div class="form-actions">
         <Button type="submit" size="sm" tone="workflow" surface="solid" disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}>{pending || admitted ? "Running workflow…" : "Run workflow"}</Button>
-        {#if onreload && explicitlyUnavailable}<Button type="button" size="sm" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
+        {#if onreload && unavailableInputReason}<Button type="button" size="sm" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
       </div>
     </form>
   {/if}

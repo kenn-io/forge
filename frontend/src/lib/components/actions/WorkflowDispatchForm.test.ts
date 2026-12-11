@@ -212,24 +212,6 @@ describe("WorkflowDispatchForm", () => {
     expect(dropdown("channel").textContent).toContain("beta");
   });
 
-  it("keeps an explicitly cleared optional environment instead of restoring its default", async () => {
-    const onsubmit = vi.fn();
-    render(WorkflowDispatchForm, {
-      workflow: workflow([
-        { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
-      ]),
-      environments,
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" },
-      onsubmit,
-    });
-    await chooseDropdownOption("target", "production");
-    await chooseDropdownOption("target", "Select an environment");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
-  });
-
   it("uses collision-free declared-index IDs for labels and described errors", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([
@@ -580,86 +562,9 @@ describe("WorkflowDispatchForm", () => {
       expect(screen.getByRole("alert").textContent).toContain("Catalog transport failed.");
     });
 
-    it("offers Reload workflows for a workflow the provider rejected, which supplies no inputs", () => {
-      render(
-        WorkflowDispatchForm,
-        base({
-          workflow: { ...workflow([]), available: false, unavailable_reason: "workflow input has no choices" },
-          onreload: vi.fn(),
-        }),
-      );
-      expect(screen.getByRole("button", { name: "Reload workflows" })).toBeTruthy();
-    });
-
     it("shows no Reload workflows when every choice has options", () => {
       render(WorkflowDispatchForm, base({ workflow: workflow([channel(["beta"])]), onreload: vi.fn() }));
       expect(screen.queryByRole("button", { name: "Reload workflows" })).toBeNull();
-    });
-
-    it("keeps the typed ref and compatible inputs across a new definition and drops a removed choice", async () => {
-      const first = workflow([
-        { name: "note", type: "string", required: false, has_default: true, default: "" },
-        {
-          name: "channel",
-          type: "choice",
-          required: false,
-          has_default: true,
-          default: "beta",
-          options: ["beta", "stable"],
-        },
-        { name: "retries", type: "number", required: false, has_default: true, default: 1 },
-        { name: "target", type: "string", required: false, has_default: true, default: "production" },
-        {
-          name: "stage",
-          type: "choice",
-          required: false,
-          has_default: true,
-          default: "production",
-          options: ["production", "staging"],
-        },
-      ]);
-      const view = render(WorkflowDispatchForm, base({ workflow: first, onreload: vi.fn() }));
-      await fireEvent.input(screen.getByRole("textbox", { name: "Git ref" }), { target: { value: "release" } });
-      await fireEvent.input(screen.getByRole("textbox", { name: "note" }), { target: { value: "ship it" } });
-      await chooseDropdownOption("channel", "stable");
-      await fireEvent.input(screen.getByRole("spinbutton", { name: "retries" }), { target: { value: "5" } });
-
-      await view.rerender(
-        base({
-          onreload: vi.fn(),
-          workflow: {
-            ...workflow([
-              { name: "note", type: "string", required: false, has_default: true, default: "" },
-              {
-                name: "channel",
-                type: "choice",
-                required: false,
-                has_default: true,
-                default: "beta",
-                options: ["beta"],
-              },
-              { name: "retries", type: "string", required: false, has_default: true, default: "none" },
-              { name: "target", type: "string", required: false, has_default: true, default: "staging" },
-              {
-                name: "stage",
-                type: "choice",
-                required: false,
-                has_default: true,
-                default: "staging",
-                options: ["production", "staging"],
-              },
-            ]),
-            definition_sha: "definition-2",
-          },
-        }),
-      );
-
-      expect((screen.getByRole("textbox", { name: "Git ref" }) as HTMLInputElement).value).toBe("release");
-      expect((screen.getByRole("textbox", { name: "note" }) as HTMLInputElement).value).toBe("ship it");
-      expect(dropdown("channel").textContent).toContain("beta");
-      expect((screen.getByRole("textbox", { name: "retries" }) as HTMLInputElement).value).toBe("none");
-      expect((screen.getByRole("textbox", { name: "target" }) as HTMLInputElement).value).toBe("staging");
-      expect(dropdown("stage").textContent).toContain("staging");
     });
   });
 });

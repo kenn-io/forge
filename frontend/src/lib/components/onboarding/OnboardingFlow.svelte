@@ -541,19 +541,12 @@
     );
   }
 
-  function retryTooling(provider: string): void {
+  function retryTooling(): void {
     if (toolingRetrying) return;
     toolingRetrying = true;
     toolingRetryError = null;
-    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => { if (provider === "github") loadRepositories(true); else toolingRetrying = false; }))), {
-      operation: "refresh onboarding tooling",
-      safeContext: {},
-      onFailure: (failure) => {
-        toolingRetryError = failure._tag === "ApiProblemError"
-          ? failure.problem.detail ?? failure.problem.title ?? "Couldn't check gh"
-          : "Could not reach Kenn Forge";
-        toolingRetrying = false;
-      },
+    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
+      operation: "refresh onboarding tooling", safeContext: {}, onFailure: () => {},
     });
   }
 
@@ -698,7 +691,7 @@
           busy={local.busy || local.loading || localRecovery}
           retrying={toolingRetrying}
           retryError={toolingRetryError}
-          onCheckAgain={(provider) => void retryTooling(provider)}
+          onCheckAgain={() => void retryTooling()}
           onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
           onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}

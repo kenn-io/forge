@@ -1171,11 +1171,10 @@
   // Why the merge button is disabled. It is shown under the actions as well
   // as in the button's tooltip, because a disabled button's tooltip often
   // never appears. A queue entry and a state conflict have their own notices.
-  // credentialNotice marks the missing sign-in, which the sign-in notice explains.
-  function mergeBlock(pr: Pick<PullRequest, "State" | "MergeableState">): { reason: string; credentialNotice?: true } | undefined {
-    if (stalePR) return { reason: "Loading the latest state of this pull request" };
+  function mergeBlockedReason(pr: Pick<PullRequest, "State" | "MergeableState">): string | undefined {
+    if (stalePR) return "Loading the latest state of this pull request";
     if (!repoSettingsValidated) {
-      return { reason: repoSettingsFailed ? "Could not load merge settings" : "Checking merge settings" };
+      return repoSettingsFailed ? "Could not load merge settings" : "Checking merge settings";
     }
     // Cancelling a queued merge needs no immediate merge, so the merge
     // operation's availability does not gate it; the cancel route checks.
@@ -1183,19 +1182,18 @@
     const gate = operationGate(repoOperations?.merge_pr);
     if (midStackMergeBlocked) {
       const reason = `Merge #${midStackBlocker} first; mid-stack merges are disabled in settings`;
-      return {
-        reason: nativeStacksOffOnGitHub
-          ? `${reason}. To merge a stack made with gh stack from its top, turn on "Prefer GitHub native stacks" in settings`
-          : reason,
-      };
+      return nativeStacksOffOnGitHub
+        ? `${reason}. To merge a stack made with gh stack from its top, turn on "Prefer GitHub native stacks" in settings`
+        : reason;
     }
-    if (hasMergeConflicts(pr)) return { reason: "Resolve merge conflicts before merging" };
-    if (mergeDisabledByProvider) return { reason: "Blocked by branch protection or repository rules" };
+    if (hasMergeConflicts(pr)) return "Resolve merge conflicts before merging";
+    if (mergeDisabledByProvider) {
+      return "Blocked by branch protection or repository rules";
+    }
     if (headPinMissing) {
-      return { reason: "The reviewed head commit has not been synced yet; merging is disabled until the next sync records it" };
+      return "The reviewed head commit has not been synced yet; merging is disabled until the next sync records it";
     }
-    if (!gate.unavailable) return undefined;
-    return showsCredentialNotice(repoOperations?.merge_pr) ? { reason: gate.reason, credentialNotice: true } : { reason: gate.reason };
+    return gate.unavailable && !showsCredentialNotice(repoOperations?.merge_pr, credentialHost) ? gate.reason : undefined;
   }
 
   function handleStateConflict(
@@ -1343,10 +1341,10 @@
   const repoOperations = $derived(
     detailStore.getDetail()?.repo?.operations ?? (repoSettingsValidated ? repoSettings?.operations : undefined),
   );
-  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some(showsCredentialNotice));
   const credentialHost = $derived(
     detailStore.getDetail()?.repo?.platform_host ?? detailStore.getDetail()?.platform_host ?? platformHost ?? "",
   );
+  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some((op) => showsCredentialNotice(op, credentialHost)));
   const addCommentGate = $derived(operationGate(repoOperations?.add_comment));
   const editCommentGate = $derived(operationGate(repoOperations?.edit_comment));
   const deleteCommentGate = $derived(operationGate(repoOperations?.delete_comment));
@@ -1771,7 +1769,7 @@
   );
 
   function openWorkflowDialog(workflow: WorkflowDefinition): void {
-    if (stalePR || !workflowCatalogDemandEnabled) return;
+    if (stalePR || !workflowCatalogDemandEnabled || !workflow.available) return;
     workflowDialogWorkflowId = workflow.id;
     closeActionMenu();
   }
@@ -3168,7 +3166,7 @@
             ? mergeQueueEntryDescription(mergeQueueEntry)
             : stateConflict && !deferredMergePending
               ? "Refresh and re-review the pull request before merging"
-              : mergeBlock(pr)?.reason
+              : mergeBlockedReason(pr)
                 ?? (deferredMergePending
                   ? autoMergeCancelTitle(autoMergeEnabled, autoMergeEnabledBy)
                   : "")}
@@ -3453,6 +3451,7 @@
             <button
               type="button"
               class="workflow-actions-menu__item"
+              disabled={!workflow.available}
               title={!workflow.available ? workflow.unavailable_reason || "Unavailable" : undefined}
               onclick={() => openWorkflowDialog(workflow)}
             >
@@ -3803,12 +3802,11 @@
           {/if}
           {#if hasPrimaryPRActions}
             {@const mergeBlocked = canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict
-              ? mergeBlock(pr)
+              ? mergeBlockedReason(pr)
               : undefined}
             {#if mergeBlocked}
-              {#if !mergeBlocked.credentialNotice}
               <p class="merge-blocked-notice" role="status">
-                Merge unavailable: {mergeBlocked.reason}.
+                Merge unavailable: {mergeBlocked}.
                 {#if mergeDisabledByProvider && canonicalProvider(detail.repo?.provider ?? provider) === "github" && pr.URL}
                   <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
                 {/if}
@@ -3816,7 +3814,6 @@
                   <Button size="sm" onclick={() => repoSettingsAttempt++}>Retry</Button>
                 {/if}
               </p>
-              {/if}
             {:else if canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict && autoMergeEnabled}
               {@const providerKind = canonicalProvider(detail.repo?.provider ?? provider)}
               {@const providerName = providerDisplayLabel(detail.repo?.provider ?? provider)}
@@ -4103,7 +4100,7 @@
           repoPath={detail.repo.repo_path}
           disabled={stalePR || !capabilities.comment_mutation || addCommentGate.unavailable}
           editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment) ? addCommentGate.reason : undefined}
+          disabledReason={addCommentGate.unavailable ? addCommentGate.reason : undefined}
         />
       </div>
 

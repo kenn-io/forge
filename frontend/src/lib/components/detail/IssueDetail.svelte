@@ -683,8 +683,8 @@
 
   // Per-operation mutation availability from the issue detail payload.
   const repoOperations = $derived(issues.getIssueDetail()?.repo?.operations);
-  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some(showsCredentialNotice));
   const credentialHost = $derived(issues.getIssueDetail()?.repo?.platform_host ?? platformHost ?? "");
+  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some((op) => showsCredentialNotice(op, credentialHost)));
   const addCommentGate = $derived(operationGate(repoOperations?.add_comment));
   const editCommentGate = $derived(operationGate(repoOperations?.edit_comment));
   const deleteCommentGate = $derived(operationGate(repoOperations?.delete_comment));
@@ -1833,7 +1833,7 @@
           repoPath={detail.repo.repo_path}
           disabled={staleIssue || !capabilities.comment_mutation || addCommentGate.unavailable}
           editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment) ? addCommentGate.reason : undefined}
+          disabledReason={addCommentGate.unavailable ? addCommentGate.reason : undefined}
         />
       </div>
 

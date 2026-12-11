@@ -237,24 +237,14 @@
   });
 
   let checkingTooling = $state(false);
-  let toolingError = $state<string | null>(null);
   let toolingExecution: { interrupt: () => void } | undefined;
 
   // gh installs and sign-ins happen in a terminal, so this asks the server to look again.
   function checkToolingAgain(): void {
     checkingTooling = true;
-    toolingError = null;
     toolingExecution = runtime.runCommand(
       refreshToolingStatus.pipe(Effect.ensuring(Effect.sync(() => { checkingTooling = false; }))),
-      {
-        operation: "refresh first-run tooling",
-        safeContext: {},
-        onFailure: (failure) => {
-          toolingError = failure._tag === "ApiProblemError"
-            ? failure.problem.detail ?? failure.problem.title ?? "Couldn't check gh"
-            : "Could not reach Kenn Forge";
-        },
-      },
+      { operation: "refresh first-run tooling", safeContext: {}, onFailure: () => {} },
     );
   }
 
@@ -452,7 +442,6 @@
             {#if ghReasonShown(action)}
               <div class="first-run-action__check">
                 <Button size="sm" disabled={checkingTooling} onclick={checkToolingAgain}>{checkingTooling ? "Checking…" : "Check again"}</Button>
-                {#if toolingError}<p class="first-run-action__error" role="alert">{toolingError}</p>{/if}
               </div>
             {/if}
           {/if}
@@ -735,16 +724,7 @@
 
   /* Lines up with the reason text above it. */
   .first-run-action__check {
-    display: grid;
-    justify-items: start;
-    gap: var(--space-3);
     margin: var(--space-3) 0 0 2px;
-  }
-
-  .first-run-action__error {
-    margin: 0;
-    color: var(--accent-red);
-    font-size: var(--font-size-sm);
   }
 
   .first-run-form {

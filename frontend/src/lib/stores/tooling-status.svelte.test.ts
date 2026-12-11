@@ -75,20 +75,6 @@ describe("resolveToolingStatus", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("reports a refresh failure while leaving the cached status intact", async () => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValueOnce(toolingResponse(serverStatus))
-      .mockRejectedValueOnce(new Error("server unreachable"));
-    vi.stubGlobal("fetch", fetcher);
-    resolveToolingStatus(runtime);
-    await vi.waitFor(() => expect(resolveToolingStatus(runtime)).toEqual(serverStatus));
-    const onFailure = vi.fn();
-    await runtime.runCommand(refreshToolingStatus, { operation: "refresh tooling", safeContext: {}, onFailure }).exit;
-    expect(onFailure).toHaveBeenCalledOnce();
-    expect(resolveToolingStatus(runtime)).toEqual(serverStatus);
-  });
-
   it("aborts a disposed runtime's probe and lets a replacement runtime retry", async () => {
     const signals: AbortSignal[] = [];
     const fetcher = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

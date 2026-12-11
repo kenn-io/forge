@@ -17,7 +17,7 @@
     tooling: ToolingStatusValue | undefined;
     retrying: boolean;
     retryError: string | null;
-    onCheckAgain: (provider: string) => void;
+    onCheckAgain: () => void;
     onContinueGitHub: () => void;
     onChooseRepositories: (provider: string, host: string) => void;
     busy: boolean;
@@ -32,8 +32,7 @@
   let showOther = $state<boolean | null>(null);
   let accountsLoaded = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
-  // The provider whose token needs a restart, or "" when none does.
-  let restartRequired = $state("");
+  let restartRequired = $state(false);
   let accountsVersion = 0;
   const ghReady = $derived(githubAccount(tooling).ready);
   const tokenFailed = $derived(Boolean(tooling?.github_token?.source) && tooling?.github_token?.ready === false);
@@ -85,7 +84,7 @@
           <ProviderIcon provider={provider.id} size={20} />
           <div class="provider-copy">
             <div class="provider-text">
-              <div class="provider-title"><strong>{provider.label}</strong>{#if ready && !(provider.id === "github" && retryError)}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
+              <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
               {#if provider.id === "github"}<span>Adds pull requests and reviews for these repositories</span>{/if}
               {#if !ready && cliStatus(provider.id)}<span>{cliStatus(provider.id)}</span>{/if}
             </div>
@@ -103,12 +102,12 @@
               {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
                 accountsVersion++;
                 connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
-                if (restart) restartRequired = provider.id;
-                if (!restart && provider.id !== "github") expanded = "";
-                if (provider.id === "github" && !restart) onCheckAgain(provider.id);
+                restartRequired ||= restart;
+                if (!restart) expanded = "";
+                if (provider.id === "github" && !restart) onCheckAgain();
               }} />{/if}
-              {#if retryError}<p class="retry-error" role="alert">{retryError}</p>{/if}
-              <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(provider.id); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
+              {#if retryError}<p role="alert">{retryError}</p>{/if}
+              <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
               <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? "Connect with a token" : "Connect"}</Button></div>
             {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
@@ -119,7 +118,7 @@
       {/if}
     {/each}
   </div>
-  {#if restartRequired}<RestartSetting onRestarted={() => { const provider = restartRequired; restartRequired = ""; refreshAccounts(); onCheckAgain(provider); }}>Restart Forge to use this token.</RestartSetting>{/if}
+  {#if restartRequired}<RestartSetting onRestarted={() => { restartRequired = false; refreshAccounts(); onCheckAgain(); }}>Restart Forge to use this token.</RestartSetting>{/if}
   {@render children?.()}
   {#if tooling && accountsLoaded && hubResolved && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>
@@ -220,11 +219,6 @@
 
   .provider-status--ready {
     color: var(--accent-green);
-  }
-
-  .retry-error {
-    margin: var(--space-2) 0 0;
-    color: var(--accent-red);
   }
 
   .readiness-actions {

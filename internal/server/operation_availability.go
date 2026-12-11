@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -127,8 +126,7 @@ func (s *Server) rateLimitedReason(repo db.Repo, bucket operationapi.ApiBucket) 
 // Results are cached per (host, canonical chain): a config reload
 // that re-points the host's credential chain misses the cache
 // immediately, while the TTL covers changes behind an unchanged chain
-// (a token file rewritten in place, a gh CLI login). An account connect
-// clears the cache, since the routed key holds no chain data. Cold-cache
+// (a token file rewritten in place, a gh CLI login). Cold-cache
 // probes are single-flighted so concurrent list requests share one
 // resolution instead of each shelling out to the gh CLI.
 func (s *Server) WriteCredentialGateForRepo(repo db.Repo) operationapi.WriteCredentialGate {
@@ -140,8 +138,7 @@ func (s *Server) WriteCredentialGateForRepo(repo db.Repo) operationapi.WriteCred
 		if operationapi.RouterIdentityRequired(s.syncer, ref) {
 			if _, ok := s.syncer.WriteIdentityForRepo(ref); !ok {
 				return operationapi.WriteCredentialGate{
-					Code:        operationapi.AvailabilityCodeMissingWriteCredential,
-					Connectable: config.AccountConnectable("github", httpapi.ProviderHost(repo)),
+					Code: operationapi.AvailabilityCodeMissingWriteCredential,
 					Reason: fmt.Sprintf(
 						"No startup-resolved user credential for writes on %s. Configure a PAT or gh CLI auth, then restart kenn-forge.",
 						httpapi.ProviderHost(repo),

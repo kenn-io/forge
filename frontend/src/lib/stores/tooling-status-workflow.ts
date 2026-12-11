@@ -1,13 +1,12 @@
 import { Cache, Context, Duration, Effect, Layer } from "effect";
 import type { ToolingStatusBody } from "../api/generated/models/index.js";
-import type { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import { GeneratedApi } from "../api/generated-api.js";
 
 export type ServerToolingStatus = ToolingStatusBody;
 
 interface ToolingStatusWorkflowService {
   readonly load: Effect.Effect<ServerToolingStatus | undefined, never>;
-  readonly refresh: Effect.Effect<ServerToolingStatus, ApiProblemError | TransientTransportError>;
+  readonly refresh: Effect.Effect<ServerToolingStatus | undefined, never>;
 }
 
 export class ToolingStatusWorkflow extends Context.Service<ToolingStatusWorkflow, ToolingStatusWorkflowService>()(
@@ -30,7 +29,10 @@ export const ToolingStatusWorkflowLive = Layer.effect(ToolingStatusWorkflow)(
 
     return {
       load: Cache.get(cache, "standalone"),
-      refresh: fetchStatus(true).pipe(Effect.tap((status) => Cache.set(cache, "standalone", status))),
+      refresh: fetchStatus(true).pipe(
+        Effect.tap((status) => Cache.set(cache, "standalone", status)),
+        Effect.catch(() => Effect.succeed(undefined)),
+      ),
     };
   }),
 );

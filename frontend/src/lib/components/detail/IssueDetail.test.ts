@@ -650,7 +650,7 @@ describe("IssueDetail activity view", () => {
     expect(screen.queryByRole("button", { name: "Delete comment" })).toBeNull();
   });
 
-  it("offers GitHub sign-in when a connectable host has no write credential", async () => {
+  it("offers GitHub sign-in when github.com has no write credential", async () => {
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
     const detail = issueDetail();
     detail.repo.capabilities.comment_mutation = true;
@@ -659,7 +659,6 @@ describe("IssueDetail activity view", () => {
         available: false,
         code: "missing_write_credential",
         unavailable_reason: "No user credential for writes on github.com",
-        connectable: true,
       },
     });
 

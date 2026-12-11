@@ -19,14 +19,11 @@
   const runtime = getAppRuntime();
   // Both stay unset until the load succeeds, so a failed read never offers a local sign-in.
   let loaded = $state<{ githubSignIn: boolean; hub?: FleetHub | undefined } | undefined>();
-  let loadFailed = $state(false);
   let connecting = $state(false);
   let restartRequired = $state(false);
   let execution: { interrupt: () => void } | undefined;
 
-  function load(): void {
-    loadFailed = false;
-    execution?.interrupt();
+  onMount(() => {
     execution = runtime.runCommand(
       Effect.gen(function* () {
         const accounts = yield* Effect.tryPromise(() => listAccounts());
@@ -34,12 +31,8 @@
         const fleet = settings.fleet;
         loaded = { githubSignIn: accounts.githubSignIn, hub: fleet?.role === "spoke" ? fleet.hub : undefined };
       }),
-      { operation: "read credential notice accounts and fleet", safeContext: {}, onFailure: () => { loadFailed = true; } },
+      { operation: "read credential notice accounts and fleet", safeContext: {}, onFailure: () => {} },
     );
-  }
-
-  onMount(() => {
-    load();
     return () => execution?.interrupt();
   });
 
@@ -55,17 +48,15 @@
 {:else}
   <div class="credential-notice" role="status">
     <div class="row">
-      <span class="message">{message}{loadFailed ? " Couldn't load settings." : ""}</span>
+      <span class="message">{message}</span>
       {#if loaded?.hub}
         <HubAccountsLink hub={loaded.hub} />
       {:else if loaded && !connecting}
         <Button size="sm" onclick={() => { connecting = true; }}>{loaded.githubSignIn ? "Sign in with GitHub" : "Add a GitHub token"}</Button>
-      {:else if loadFailed}
-        <Button size="sm" onclick={load}>Check again</Button>
       {/if}
     </div>
     {#if loaded && !loaded.hub && connecting}
-      <ProviderConnect provider="github" initialHost={host} fixedHost githubSignIn={loaded.githubSignIn} cancelLabel="Cancel sign-in" onCancel={() => { connecting = false; }} onConnected={connected} />
+      <ProviderConnect provider="github" initialHost={host} fixedHost githubSignIn={loaded.githubSignIn} onCancel={() => { connecting = false; }} onConnected={connected} />
     {/if}
   </div>
 {/if}

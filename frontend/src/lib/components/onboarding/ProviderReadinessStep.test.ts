@@ -98,68 +98,30 @@ describe("ProviderReadinessStep", () => {
       ),
     ).toBeNull();
   });
-  it("keeps the GitHub row open with the retry error when the check after sign-in fails", async () => {
+  it("restarts a GitHub sign-in from the restart bar, reads the accounts, and checks again", async () => {
+    vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
+      githubSignIn: false,
+    });
     vi.mocked(connectAccount).mockResolvedValueOnce({
       kind: "github",
       host: "github.com",
       login: "user",
       ready: true,
-      restartRequired: false,
+      restartRequired: true,
     });
     const onCheckAgain = vi.fn();
-    const retryError = "Could not reach GitHub. Check your connection and try again.";
-    renderStep({ ...callbacks, onCheckAgain, retryError, tooling });
+    renderStep({ ...callbacks, onCheckAgain, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    expect(within(row).queryByRole("alert")).toBeNull();
-    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
-    expect(within(row).getByRole("alert").textContent).toBe(retryError);
+    await fireEvent.click(await within(row).findByRole("button", { name: /Connect with a token|Add host/ }));
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+
     await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
-    expect(within(row).getByRole("alert").textContent).toBe(retryError);
-    expect(within(row).getByRole("button", { name: "Check again" })).toBeTruthy();
-    expect(within(row).queryByText("Ready")).toBeNull();
+    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
+    expect(listAccounts).toHaveBeenCalledTimes(2);
   });
-
-  it.each([
-    ["github", "github.com"],
-    ["forgejo", "codeberg.org"],
-  ] as const)(
-    "restarts a %s sign-in from the restart bar, reads the accounts, and checks again",
-    async (kind, host) => {
-      vi.mocked(listAccounts).mockResolvedValue({
-        accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
-        githubSignIn: false,
-      });
-      vi.mocked(connectAccount).mockResolvedValueOnce({
-        kind,
-        host,
-        login: "user",
-        ready: true,
-        restartRequired: true,
-      });
-      const onCheckAgain = vi.fn();
-      renderStep({ ...callbacks, onCheckAgain, tooling });
-      let row: HTMLElement;
-      if (kind === "github") {
-        row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-        await fireEvent.click(await within(row).findByRole("button", { name: /Connect with a token|Add host/ }));
-      } else {
-        const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
-        await fireEvent.click(within(other).getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
-        row = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-        await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-      }
-      await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
-      await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-      await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
-
-      await waitFor(() => expect(onCheckAgain).toHaveBeenCalledWith(kind));
-      expect(onCheckAgain).toHaveBeenCalledOnce();
-      expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
-      expect(listAccounts).toHaveBeenCalledTimes(2);
-    },
-  );
 
   it.each([true, false])("keeps readiness %s and restart guidance across hosts", async (ready) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({

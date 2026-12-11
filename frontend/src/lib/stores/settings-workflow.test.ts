@@ -637,122 +637,60 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
-  it.effect("keeps a concurrently configured repository when promotion rejects its clone path", () =>
-    Effect.gen(function* () {
-      const observedRequests: string[] = [];
-      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = input instanceof Request ? input : new Request(input, init);
-        observedRequests.push(request.method);
-        if (request.method === "POST")
-          return Promise.resolve(Response.json({ ...makeSettings(), added: [], created: false }));
-        return Promise.resolve(
-          Response.json(
-            { code: "validationError", detail: "clone path does not exist", type: "about:blank" },
-            { status: 400 },
-          ),
-        );
-      });
-      const workflow = yield* SettingsWorkflow;
-      const failure = yield* Effect.flip(
-        workflow.promoteRepo(
-          { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
-          "/missing/api",
-          false,
-        ),
-      );
-      assert.strictEqual(failure._tag, "ApiProblemError");
-      assert.deepStrictEqual(observedRequests, ["POST", "PUT"]);
-    }),
-  );
-
-  it.effect("keeps the repository when the add response was lost and promotion rejects its clone path", () =>
-    Effect.gen(function* () {
-      const observedRequests: string[] = [];
-      const configured = makeSettings([
-        {
-          provider: "github",
-          platform_host: "github.com",
-          owner: "acme",
-          name: "api",
-          repo_path: "acme/api",
-          is_glob: false,
-          issue_pr_references: false,
-          matched_repo_count: 0,
-          hidden_from_ui: false,
-        },
-      ]);
-      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = input instanceof Request ? input : new Request(input, init);
-        observedRequests.push(request.method);
-        if (request.method === "POST") return Promise.reject(new TypeError("response lost after commit"));
-        if (request.method === "GET") return Promise.resolve(Response.json(configured));
-        return Promise.resolve(
-          Response.json(
-            { code: "validationError", detail: "clone path does not exist", type: "about:blank" },
-            { status: 400 },
-          ),
-        );
-      });
-      const workflow = yield* SettingsWorkflow;
-      const failure = yield* Effect.flip(
-        workflow.promoteRepo(
-          { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
-          "/missing/api",
-          false,
-        ),
-      );
-      assert.strictEqual(failure._tag, "ApiProblemError");
-      assert.deepStrictEqual(observedRequests, ["POST", "GET", "PUT"]);
-    }),
-  );
-
-  it.effect("rolls back a newly added exact repository when its clone path is rejected", () =>
-    Effect.gen(function* () {
-      const observedRequests: string[] = [];
-      const fetch: typeof globalThis.fetch = (input, init) => {
-        const request = input instanceof Request ? input : new Request(input, init);
-        const path = new URL(request.url).pathname;
-        observedRequests.push(`${request.method} ${path}`);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [], created: true }));
-        if (request.method === "PUT") {
-          return Promise.resolve(
-            Response.json(
-              {
-                code: "validationError",
-                detail: "clone path does not exist",
-                type: "about:blank",
-              },
-              { status: 400 },
-            ),
-          );
-        }
-        return Promise.resolve(new Response(null, { status: 204 }));
-      };
-      vi.stubGlobal("fetch", fetch);
-
-      const workflow = yield* SettingsWorkflow;
-      const failure = yield* Effect.flip(
-        workflow.promoteRepo(
+  for (const outcome of ["created", "already configured", "lost response"] as const) {
+    it.effect(`handles rejected promotion after ${outcome}`, () =>
+      Effect.gen(function* () {
+        const observedRequests: string[] = [];
+        const configured = makeSettings([
           {
             provider: "github",
-            host: "github.com",
+            platform_host: "github.com",
             owner: "acme",
             name: "api",
             repo_path: "acme/api",
+            is_glob: false,
+            issue_pr_references: false,
+            matched_repo_count: 0,
+            hidden_from_ui: false,
           },
-          "/missing/api",
-          false,
-        ),
-      );
-
-      assert.strictEqual(failure._tag, "ApiProblemError");
-      assert.deepStrictEqual(observedRequests, [
-        "POST /api/v1/repos/bulk",
-        "PUT /api/v1/repo/github/acme/api/worktree-base",
-        "DELETE /api/v1/repo/github/acme/api",
-      ]);
-    }),
-  );
+        ]);
+        const added = [
+          { provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+        ];
+        vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          observedRequests.push(`${request.method} ${new URL(request.url).pathname}`);
+          if (request.method === "POST") {
+            if (outcome === "lost response") return Promise.reject(new TypeError("response lost after commit"));
+            return Promise.resolve(Response.json({ ...configured, added, created: outcome === "created" }));
+          }
+          if (request.method === "GET") return Promise.resolve(Response.json(configured));
+          if (request.method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+          return Promise.resolve(
+            Response.json(
+              { code: "validationError", detail: "clone path does not exist", type: "about:blank" },
+              { status: 400 },
+            ),
+          );
+        });
+        const workflow = yield* SettingsWorkflow;
+        const failure = yield* Effect.flip(
+          workflow.promoteRepo(
+            { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+            "/missing/api",
+            false,
+          ),
+        );
+        assert.strictEqual(failure._tag, "ApiProblemError");
+        assert.deepStrictEqual(observedRequests, [
+          "POST /api/v1/repos/bulk",
+          ...(outcome === "lost response" ? ["GET /api/v1/settings"] : []),
+          "PUT /api/v1/repo/github/acme/api/worktree-base",
+          ...(outcome === "created" ? ["DELETE /api/v1/repo/github/acme/api"] : []),
+        ]);
+      }),
+    );
+  }
 
   it.effect("reports a confirmed surviving repository after rollback fails", () =>
     Effect.gen(function* () {

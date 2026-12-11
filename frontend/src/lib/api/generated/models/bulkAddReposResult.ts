@@ -23,7 +23,7 @@ import type { SyncSettingsResponse } from "./syncSettingsResponse.ts";
 import type { Terminal } from "./terminal.ts";
 import type { WorkspaceSettingsResponse } from "./workspaceSettingsResponse.ts";
 
-export interface BulkAddReposBody {
+export interface BulkAddReposResult {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   acp: Acp;

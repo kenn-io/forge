@@ -50,7 +50,7 @@ name = "new-name"
 		},
 	})
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	var body repoapi.BulkAddReposBody
+	var body repoapi.BulkAddReposResult
 	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
 	require.Len(body.Added, 1)
 	require.Equal("new-name", body.Added[0].Name)

@@ -64123,6 +64123,8 @@ type UpdateRepoWorktreeBaseBody = RepoWorktreeBaseRequest
 
 type AddRepoBody = AddRepoInputBody
 
+type BulkAddReposBody = BulkAddReposRequest
+
 type PreviewReposBody = RepoPreviewRequest
 
 type RecordUntrackedRepoOpenBody = UntrackedOpenInputBody
@@ -66495,7 +66497,7 @@ type AddRepoResponse = SettingsResponse
 
 type AddRepoErrorResponse = ProblemError
 
-type BulkAddReposResponse = BulkAddReposBody
+type BulkAddReposResponse = BulkAddReposResult
 
 type BulkAddReposErrorResponse = ProblemError
 
@@ -71540,7 +71542,13 @@ type BulkAddRepoRequest struct {
 	RepoPath     *string `json:"repo_path,omitempty"`
 }
 
-type BulkAddReposBody struct {
+type BulkAddReposRequest struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string              `json:"$schema,omitempty"`
+	Repos  []BulkAddRepoRequest `json:"repos"`
+}
+
+type BulkAddReposResult struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema   *string  `json:"$schema,omitempty"`
 	Acp      ACP      `json:"acp"`
@@ -71570,12 +71578,6 @@ type BulkAddReposBody struct {
 	Sync                   SyncSettingsResponse      `json:"sync"`
 	Terminal               Terminal                  `json:"terminal"`
 	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
-}
-
-type BulkAddReposRequest struct {
-	// Schema A URL to the JSON Schema for this object.
-	Schema *string              `json:"$schema,omitempty"`
-	Repos  []BulkAddRepoRequest `json:"repos"`
 }
 
 type CICheck struct {

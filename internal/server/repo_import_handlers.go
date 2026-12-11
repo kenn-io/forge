@@ -16,7 +16,7 @@ import (
 func (s *Server) applyBulkExactRepos(
 	ctx context.Context,
 	resolved []repoapi.ResolvedBulkRepo,
-) (repoapi.BulkAddReposBody, error) {
+) (repoapi.BulkAddReposResult, error) {
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
@@ -45,7 +45,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
 			httpapi.CodeBadRequest, err.Error(), nil,
 		)}
 	}
@@ -53,7 +53,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
 			"save config: " + err.Error(),
 		)}
 	}
@@ -61,7 +61,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
 	}
 	s.settingsapi.MergeTrackedRepos(addRefs)
 	s.streamapi.ApplyWorkspaceConfigLocked()
@@ -75,14 +75,14 @@ func (s *Server) applyBulkExactRepos(
 func (s *Server) bulkAddedBody(
 	ctx context.Context,
 	refs []ghclient.RepoRef,
-) (repoapi.BulkAddReposBody, error) {
+) (repoapi.BulkAddReposResult, error) {
 	body, err := s.buildLocalSettingsResponse(ctx)
 	if err != nil {
-		return repoapi.BulkAddReposBody{}, &repoapi.BulkApplyError{
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	return repoapi.BulkAddReposBody{SettingsResponse: body, Added: repoapi.AddedRepos(refs)}, nil
+	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(refs)}, nil
 }
 
 func (s *Server) bulkAddRepos(

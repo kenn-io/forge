@@ -2522,7 +2522,7 @@ name = "widget"
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
 	assert.GreaterOrEqual(getCalls.Load(), callsAfterSetup+2)
 
-	var resp repoapi.BulkAddReposBody
+	var resp repoapi.BulkAddReposResult
 	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
 	require.Len(resp.Repos, 3)
 	assert.Equal("acme", resp.Repos[1].Owner)
@@ -2575,7 +2575,7 @@ name = "widget"
 	})
 
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	var resp repoapi.BulkAddReposBody
+	var resp repoapi.BulkAddReposResult
 	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
 	require.Len(resp.Added, 1)
 	assert.Equal("github", resp.Added[0].Provider)

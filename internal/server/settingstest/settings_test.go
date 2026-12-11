@@ -470,7 +470,7 @@ func TestHandlePreviewReposRejectsInvalidPattern(t *testing.T) {
 	assert.Contains(rr.Body.String(), "invalid glob pattern")
 }
 
-func TestHandleBulkAddReposReturnsAlreadyConfiguredWhenAllSkippedBeforeValidation(t *testing.T) {
+func TestHandleBulkAddReposResolvesAlreadyConfiguredRepositories(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
 	require := require.New(t)
@@ -497,14 +497,19 @@ port = 8091
 owner = "acme"
 name = "api"
 `, mock)
+	callsAfterSetup := apiCalls.Load()
 	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
 		"repos": []map[string]string{
 			{"provider": "github", "host": "github.com", "owner": "acme", "name": "api", "repo_path": "acme/api"},
 		},
 	})
 
-	require.Equal(http.StatusBadRequest, rr.Code, rr.Body.String())
-	assert.Contains(rr.Body.String(), "all selected repositories are already configured")
+	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+	var result generated.BulkAddReposResult
+	require.NoError(json.NewDecoder(rr.Body).Decode(&result))
+	require.Len(result.Added, 1)
+	assert.Equal("acme/api", result.Added[0].RepoPath)
+	assert.Greater(apiCalls.Load(), callsAfterSetup)
 }
 
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients

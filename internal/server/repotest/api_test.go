@@ -1331,6 +1331,11 @@ type resolveBitbucketProvider struct {
 	*serverfake.ApiTestGitLabProvider
 }
 
+var (
+	_ platform.IssueReader        = (*resolveBitbucketProvider)(nil)
+	_ platform.MergeRequestReader = (*resolveBitbucketProvider)(nil)
+)
+
 func (p *resolveBitbucketProvider) GetMergeRequest(
 	ctx context.Context,
 	ref platform.RepoRef,

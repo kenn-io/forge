@@ -120,7 +120,11 @@ func teamProblem(err error, host string) error {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, "Team lookup needs a GitHub user credential for this organization. In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used.", nil)
 	}
 	if errors.Is(err, ghclient.ErrMissingWriteIdentity) {
-		return httpapi.BadRequest(httpapi.CodeBadRequest, "Forge uses your GitHub user credential to look up teams. Configure a personal token or run gh auth login, then restart Forge and try again.", nil)
+		const detail = "Forge uses your GitHub user credential to look up teams. Configure a personal token or run gh auth login, then restart Forge and try again."
+		if config.AccountConnectable("github", host) {
+			return httpapi.BadRequest(httpapi.CodeMissingCredential, detail, map[string]any{"provider": "github", "platformHost": host})
+		}
+		return httpapi.BadRequest(httpapi.CodeBadRequest, detail, nil)
 	}
 	if errors.Is(err, platform.ErrPermissionDenied) || errors.Is(err, platform.ErrNotFound) || platformgithub.StatusCode(err) == http.StatusNotFound {
 		const hint = "GitHub could not access the organization or team. Check that the owner is an organization rather than a personal account, that the organization and team exist and are available to your credential, and that the credential has classic read:org scope or fine-grained organization Members read permission"

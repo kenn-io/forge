@@ -150,6 +150,36 @@ func TestToolingStatusCachesProbes(t *testing.T) {
 		"second request within the TTL must not re-probe")
 }
 
+// A terminal `gh auth login` is invisible to the server, so Check again
+// asks for refresh=true and must skip the cached unauthenticated status.
+func TestToolingStatusRefreshSkipsCache(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+
+	srv, _, _ := setupTestServer(t)
+	runner := &recordingToolingRunner{errs: map[string]error{
+		"gh auth token --hostname github.com": errors.New("not logged in"),
+	}}
+	srv.toolingRun = runner.run
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	assert.False(decodeToolingStatus(t, ts).Gh.Authenticated)
+	delete(runner.errs, "gh auth token --hostname github.com")
+	assert.False(decodeToolingStatus(t, ts).Gh.Authenticated, "a plain read within the TTL serves the cache")
+
+	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/tooling-status?refresh=true", nil)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var refreshed repoapi.ToolingStatusBody
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&refreshed))
+	assert.True(refreshed.Gh.Authenticated)
+
+	probes := len(runner.calls)
+	assert.True(decodeToolingStatus(t, ts).Gh.Authenticated)
+	assert.Len(runner.calls, probes, "the refreshed status is cached for later reads")
+}
+
 // TestToolingStatusProbesConfiguredHosts verifies provider-awareness:
 // configured self-hosted platform hosts are probed instead of the
 // public defaults, and the response reports the probed host.

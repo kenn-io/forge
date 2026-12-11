@@ -112,6 +112,7 @@ func (s *Server) wireHandlers() {
 		RepoResolver:           s.repoResolver,
 		WriteCredProbeInFlight: &s.writeCredProbeInFlight,
 		WriteCredProbeMu:       &s.writeCredProbeMu,
+		WriteCredProbeGen:      &s.writeCredProbeGen,
 		WriteCredProbes:        &s.writeCredProbes,
 	}
 	s.providerapi = &providerapi.Handlers{

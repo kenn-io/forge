@@ -9,6 +9,7 @@
   import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
+  import RestartSetting from "../settings/RestartSetting.svelte";
   import { repoImportProviders } from "../settings/repoImportProviders.js";
   import AgentSetupHelp from "./AgentSetupHelp.svelte";
 
@@ -105,7 +106,7 @@
                 if (!restart) expanded = "";
                 if (provider.id === "github" && !restart) onCheckAgain();
               }} />{/if}
-              {#if retryError}<p role="alert">{retryError}</p>{/if}
+              {#if retryError}<p class="retry-error" role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
               <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? "Connect with a token" : "Connect"}</Button></div>
@@ -117,7 +118,7 @@
       {/if}
     {/each}
   </div>
-  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {#if restartRequired}<RestartSetting onRestarted={() => { restartRequired = false; refreshAccounts(); onCheckAgain(); }}>Restart Forge to use this token.</RestartSetting>{/if}
   {@render children?.()}
   {#if tooling && accountsLoaded && hubResolved && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>
@@ -218,6 +219,11 @@
 
   .provider-status--ready {
     color: var(--accent-green);
+  }
+
+  .retry-error {
+    margin: 0;
+    color: var(--accent-red);
   }
 
   .readiness-actions {

@@ -1,6 +1,8 @@
 import type { ComponentProps } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { Effect, Layer } from "effect";
 import { tick } from "svelte";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
@@ -11,6 +13,16 @@ vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn(),
   connectAccount: vi.fn(),
 }));
+
+vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
+  return {
+    ...actual,
+    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
+      restart: Effect.sync(() => makeStartupSnapshot()),
+    }),
+  };
+});
 
 vi.mock("../../utils/pageNavigation.js", () => ({ navigateToURL: vi.fn() }));
 
@@ -109,6 +121,29 @@ describe("AccountsSettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     await waitFor(() => expect(screen.queryByLabelText("Token")).toBeNull());
     expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
+  });
+
+  it("restarts from the restart bar and reads the accounts again", async () => {
+    vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
+      githubSignIn: false,
+    });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: true,
+    });
+    renderAccounts();
+    await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+
+    await waitFor(() => expect(screen.queryByText("Restart Forge to use this token.")).toBeNull());
+    // Once on load, once after the token saved, once after the restart.
+    expect(listAccounts).toHaveBeenCalledTimes(3);
   });
 
   it("leaves an occupied default host blank when adding another account", async () => {

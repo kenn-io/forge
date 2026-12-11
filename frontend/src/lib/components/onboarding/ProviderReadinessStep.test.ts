@@ -1,9 +1,21 @@
 import { createRawSnippet, tick, type ComponentProps } from "svelte";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
+import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
+
+vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
+  return {
+    ...actual,
+    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
+      restart: Effect.sync(() => makeStartupSnapshot()),
+    }),
+  };
+});
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn().mockResolvedValue({ accounts: [] }),
@@ -86,6 +98,31 @@ describe("ProviderReadinessStep", () => {
       ),
     ).toBeNull();
   });
+  it("restarts from the restart bar, then reads the accounts and checks again", async () => {
+    vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
+      githubSignIn: false,
+    });
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: true,
+    });
+    const onCheckAgain = vi.fn();
+    renderStep({ ...callbacks, onCheckAgain, tooling });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(await within(row).findByRole("button", { name: /Sign in with GitHub|Add host/ }));
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+
+    await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
+    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
+    expect(listAccounts).toHaveBeenCalledTimes(2);
+  });
+
   it.each([true, false])("keeps readiness %s and restart guidance across hosts", async (ready) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "github.com", ready, credential: false }],

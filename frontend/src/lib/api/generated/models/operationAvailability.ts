@@ -5,6 +5,7 @@
 export interface OperationAvailability {
   available: boolean;
   code?: string;
+  connectable?: boolean;
   required_capability?: string;
   retry_at?: string;
   unavailable_reason?: string;

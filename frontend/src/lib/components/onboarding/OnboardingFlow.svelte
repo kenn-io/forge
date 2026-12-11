@@ -546,7 +546,14 @@
     toolingRetrying = true;
     toolingRetryError = null;
     runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
-      operation: "refresh onboarding tooling", safeContext: {}, onFailure: () => {},
+      operation: "refresh onboarding tooling",
+      safeContext: {},
+      onFailure: (failure) => {
+        toolingRetryError = failure._tag === "ApiProblemError"
+          ? failure.problem.detail ?? failure.problem.title ?? "Couldn't check gh"
+          : "Could not reach Kenn Forge";
+        toolingRetrying = false;
+      },
     });
   }
 

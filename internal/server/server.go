@@ -223,6 +223,7 @@ type Server struct {
 	writeCredProbeMu       sync.Mutex
 	writeCredProbes        map[string]operationapi.WriteCredentialProbe
 	writeCredProbeInFlight map[string]chan struct{}
+	writeCredProbeGen      uint64
 	viewerLoginMu          sync.Mutex
 	viewerLoginCache       map[string]authapi.ViewerLoginCacheEntry
 	viewerLoginInFlight    map[string]*authapi.ViewerLoginCall

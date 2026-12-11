@@ -21,6 +21,7 @@ type Handlers struct {
 	RepoResolver                 *httpapi.RepositoryResolver
 	WriteCredProbeInFlight       *map[string]chan struct{}
 	WriteCredProbeMu             *sync.Mutex
+	WriteCredProbeGen            *uint64
 	WriteCredProbes              *map[string]WriteCredentialProbe
 	MergeRequestAuthoredByViewer func(ctx context.Context, repo dbpkg.Repo, mr dbpkg.MergeRequest) bool
 	MutationRateLimitedReason    func(repo dbpkg.Repo, bucket ApiBucket) RateLimitAvailability

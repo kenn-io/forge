@@ -7118,6 +7118,8 @@ components:
           type: boolean
         code:
           type: string
+        connectable:
+          type: boolean
         required_capability:
           type: string
         retry_at:
@@ -31273,6 +31275,14 @@ paths:
   /tooling-status:
     get:
       operationId: get-tooling-status
+      parameters:
+        - description: Probe again instead of serving a status cached in the last 30 seconds
+          explode: false
+          in: query
+          name: refresh
+          schema:
+            description: Probe again instead of serving a status cached in the last 30 seconds
+            type: boolean
       responses:
         "200":
           content:

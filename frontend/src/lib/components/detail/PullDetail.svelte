@@ -57,7 +57,8 @@
   import { buildPullRequestFilesRoute } from "../../routes.js";
   import { moveTaskListItem, toggleTaskListItem } from "../../utils/task-list.js";
   import type { ApplySuggestionRequest } from "../../utils/markdown-suggestions.js";
-  import { displayedCapabilities, firstUnavailableGate, operationGate } from "./operation-gates.js";
+  import { displayedCapabilities, firstUnavailableGate, operationGate, showsCredentialNotice } from "./operation-gates.js";
+  import CredentialNotice from "../accounts/CredentialNotice.svelte";
   import { bucketForCheck, parseCIChecks } from "../../utils/ci-buckets.js";
   import { autoMergeCancelTitle, autoMergeDetailNotice } from "../../utils/auto-merge.js";
   import {
@@ -1170,10 +1171,11 @@
   // Why the merge button is disabled. It is shown under the actions as well
   // as in the button's tooltip, because a disabled button's tooltip often
   // never appears. A queue entry and a state conflict have their own notices.
-  function mergeBlockedReason(pr: Pick<PullRequest, "State" | "MergeableState">): string | undefined {
-    if (stalePR) return "Loading the latest state of this pull request";
+  // credentialNotice marks the missing sign-in, which the sign-in notice explains.
+  function mergeBlock(pr: Pick<PullRequest, "State" | "MergeableState">): { reason: string; credentialNotice?: true } | undefined {
+    if (stalePR) return { reason: "Loading the latest state of this pull request" };
     if (!repoSettingsValidated) {
-      return repoSettingsFailed ? "Could not load merge settings" : "Checking merge settings";
+      return { reason: repoSettingsFailed ? "Could not load merge settings" : "Checking merge settings" };
     }
     // Cancelling a queued merge needs no immediate merge, so the merge
     // operation's availability does not gate it; the cancel route checks.
@@ -1181,18 +1183,19 @@
     const gate = operationGate(repoOperations?.merge_pr);
     if (midStackMergeBlocked) {
       const reason = `Merge #${midStackBlocker} first; mid-stack merges are disabled in settings`;
-      return nativeStacksOffOnGitHub
-        ? `${reason}. To merge a stack made with gh stack from its top, turn on "Prefer GitHub native stacks" in settings`
-        : reason;
+      return {
+        reason: nativeStacksOffOnGitHub
+          ? `${reason}. To merge a stack made with gh stack from its top, turn on "Prefer GitHub native stacks" in settings`
+          : reason,
+      };
     }
-    if (hasMergeConflicts(pr)) return "Resolve merge conflicts before merging";
-    if (mergeDisabledByProvider) {
-      return "Blocked by branch protection or repository rules";
-    }
+    if (hasMergeConflicts(pr)) return { reason: "Resolve merge conflicts before merging" };
+    if (mergeDisabledByProvider) return { reason: "Blocked by branch protection or repository rules" };
     if (headPinMissing) {
-      return "The reviewed head commit has not been synced yet; merging is disabled until the next sync records it";
+      return { reason: "The reviewed head commit has not been synced yet; merging is disabled until the next sync records it" };
     }
-    return gate.unavailable ? gate.reason : undefined;
+    if (!gate.unavailable) return undefined;
+    return showsCredentialNotice(repoOperations?.merge_pr) ? { reason: gate.reason, credentialNotice: true } : { reason: gate.reason };
   }
 
   function handleStateConflict(
@@ -1339,6 +1342,10 @@
   // fallback for older detail payloads without operations.
   const repoOperations = $derived(
     detailStore.getDetail()?.repo?.operations ?? (repoSettingsValidated ? repoSettings?.operations : undefined),
+  );
+  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some(showsCredentialNotice));
+  const credentialHost = $derived(
+    detailStore.getDetail()?.repo?.platform_host ?? detailStore.getDetail()?.platform_host ?? platformHost ?? "",
   );
   const addCommentGate = $derived(operationGate(repoOperations?.add_comment));
   const editCommentGate = $derived(operationGate(repoOperations?.edit_comment));
@@ -2730,6 +2737,13 @@
               </Button>
             {/snippet}
 
+      {#if credentialNotice}
+        <CredentialNotice
+          host={credentialHost}
+          message="Merging, reviewing, and commenting need your GitHub account."
+          onReady={retryDetailLoad}
+        />
+      {/if}
       <!-- Header -->
       <div class="detail-header">
         {#if editingTitle}
@@ -3154,7 +3168,7 @@
             ? mergeQueueEntryDescription(mergeQueueEntry)
             : stateConflict && !deferredMergePending
               ? "Refresh and re-review the pull request before merging"
-              : mergeBlockedReason(pr)
+              : mergeBlock(pr)?.reason
                 ?? (deferredMergePending
                   ? autoMergeCancelTitle(autoMergeEnabled, autoMergeEnabledBy)
                   : "")}
@@ -3790,11 +3804,12 @@
           {/if}
           {#if hasPrimaryPRActions}
             {@const mergeBlocked = canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict
-              ? mergeBlockedReason(pr)
+              ? mergeBlock(pr)
               : undefined}
             {#if mergeBlocked}
+              {#if !mergeBlocked.credentialNotice}
               <p class="merge-blocked-notice" role="status">
-                Merge unavailable: {mergeBlocked}.
+                Merge unavailable: {mergeBlocked.reason}.
                 {#if mergeDisabledByProvider && canonicalProvider(detail.repo?.provider ?? provider) === "github" && pr.URL}
                   <a href={pr.URL} target="_blank" rel="noopener noreferrer">GitHub's merge box names the rule</a>
                 {/if}
@@ -3802,6 +3817,7 @@
                   <Button size="sm" onclick={() => repoSettingsAttempt++}>Retry</Button>
                 {/if}
               </p>
+              {/if}
             {:else if canMergeAction && !mergePending && !mergeQueueEntry && !stateConflict && autoMergeEnabled}
               {@const providerKind = canonicalProvider(detail.repo?.provider ?? provider)}
               {@const providerName = providerDisplayLabel(detail.repo?.provider ?? provider)}
@@ -4088,7 +4104,7 @@
           repoPath={detail.repo.repo_path}
           disabled={stalePR || !capabilities.comment_mutation || addCommentGate.unavailable}
           editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable ? addCommentGate.reason : undefined}
+          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment) ? addCommentGate.reason : undefined}
         />
       </div>
 

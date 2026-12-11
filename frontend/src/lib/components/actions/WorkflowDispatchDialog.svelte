@@ -36,7 +36,8 @@
 </script>
 
 <Modal {open} title="Run workflow" width={520} frameId="workflow-dispatch" onClose={() => { void close(); }}>
-  <WorkflowDispatchForm {workflow} {environments} {initialRef} {operation} state={presentation} {onsubmit} />
+  <!-- An idle form owns its Reload beside Run workflow; a conflict replaces the form, so its Reload is the footer's. -->
+  <WorkflowDispatchForm {workflow} {environments} {initialRef} {operation} state={presentation} {reloading} onreload={presentation.kind === "idle" ? onreload : undefined} {onsubmit} />
   {#snippet footer()}
     <DialogButton onclick={() => { void close(); }}>{presentation.kind === "idle" ? "Cancel" : "Close"}</DialogButton>
     {#if presentation.kind === "conflict"}

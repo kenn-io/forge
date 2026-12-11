@@ -11,13 +11,13 @@
     loadSnapshotHosts,
     type HostSummary,
   } from "../../api/fleet-snapshot.ts";
-  import { SelectDropdown } from "@kenn-io/kit-ui";
+  import { Button, SelectDropdown } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
   import type { AppExecution } from "../../app/runtime.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { navigate } from "../../stores/router.svelte.ts";
-  import { resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
+  import { refreshToolingStatus, resolveToolingStatus } from "../../stores/tooling-status.svelte.ts";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import {
     ProjectMutationWorkflow,
@@ -233,7 +233,33 @@
   onDestroy(() => {
     componentDestroyed = true;
     repositoryExecution?.interrupt();
+    toolingExecution?.interrupt();
   });
+
+  let checkingTooling = $state(false);
+  let toolingError = $state<string | null>(null);
+  let toolingExecution: { interrupt: () => void } | undefined;
+
+  // gh installs and sign-ins happen in a terminal, so this asks the server to look again.
+  function checkToolingAgain(): void {
+    checkingTooling = true;
+    toolingError = null;
+    toolingExecution = runtime.runCommand(
+      refreshToolingStatus.pipe(Effect.ensuring(Effect.sync(() => { checkingTooling = false; }))),
+      {
+        operation: "refresh first-run tooling",
+        safeContext: {},
+        onFailure: (failure) => {
+          toolingError = failure._tag === "ApiProblemError"
+            ? failure.problem.detail ?? failure.problem.title ?? "Couldn't check gh"
+            : "Could not reach Kenn Forge";
+        },
+      },
+    );
+  }
+
+  const ghReasonShown = (definition: ActionDefinition): boolean =>
+    definition.requiresGh && !ghAuthed && !(definition.id === "connect-github" && scopedHostKey);
 
   function backToActions(): void {
     repositoryExecution?.interrupt();
@@ -423,6 +449,12 @@
             >
               {reason}
             </p>
+            {#if ghReasonShown(action)}
+              <div class="first-run-action__check">
+                <Button size="sm" disabled={checkingTooling} onclick={checkToolingAgain}>{checkingTooling ? "Checking…" : "Check again"}</Button>
+                {#if toolingError}<p class="first-run-action__error" role="alert">{toolingError}</p>{/if}
+              </div>
+            {/if}
           {/if}
         </li>
       {/each}
@@ -699,6 +731,20 @@
 
   .first-run-action__reason {
     margin: 0 0 0 2px;
+  }
+
+  /* Lines up with the reason text above it. */
+  .first-run-action__check {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-3);
+    margin: var(--space-3) 0 0 2px;
+  }
+
+  .first-run-action__error {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: var(--font-size-sm);
   }
 
   .first-run-form {

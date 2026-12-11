@@ -287,6 +287,62 @@ test.describe("missing write credential gates non-merge mutations", () => {
     expect(mutationCalls).toEqual([]);
   });
 
+  test("signing in from the notice enables the writes on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    let signedIn = false;
+    const connectableOps = Object.fromEntries(
+      Object.keys(operations).map((name) => [name, { ...unavailable, connectable: true }]),
+    );
+    await page.route("**/api/v1/accounts", async (route) => {
+      if (route.request().method() === "POST") {
+        signedIn = true;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            kind: "github",
+            host: "github.com",
+            login: "user",
+            ready: true,
+            restartRequired: false,
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ accounts: [], githubSignIn: false }),
+      });
+    });
+    await page.route(`**/api/v1/pulls/github/acme/widgets/${draftPR.Number}`, async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.fallback();
+        return;
+      }
+      const envelope = detailEnvelopePR(draftPR) as { repo: Record<string, unknown> };
+      envelope.repo = {
+        ...envelope.repo,
+        operations: signedIn
+          ? Object.fromEntries(Object.keys(operations).map((name) => [name, { available: true }]))
+          : connectableOps,
+      };
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(envelope) });
+    });
+
+    await page.goto(`/pulls/github/acme/widgets/${draftPR.Number}`);
+    await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toBeVisible();
+    await expect(page.locator(".btn--ready").first()).toBeDisabled();
+
+    await page.getByRole("button", { name: "Add a GitHub token" }).click();
+    await page.getByLabel("Token").fill("example-token");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+
+    await expect(page.locator(".btn--ready").first()).toBeEnabled();
+    await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toHaveCount(0);
+  });
+
   test("a REST rate limit on update_content disables content edits with the retry reason", async ({ page }) => {
     // First-class content operations inherit per-operation rate-limit
     // gating: when only update_content is rate-limited, content edits
@@ -490,4 +546,56 @@ test.describe("missing write credential gates non-merge mutations", () => {
 
     expect(mutationCalls).toEqual([]);
   });
+});
+
+const missingCredential = {
+  type: "about:blank",
+  title: "Bad Request",
+  status: 400,
+  detail: "No GitHub user credential for github.com.",
+  code: "missingCredential",
+  details: { provider: "github", platformHost: "github.com" },
+};
+
+test("team picker sign-in form fits inside the dialog", async ({ page }) => {
+  await mockApi(page);
+  await page.route("**/api/v1/accounts", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: { accounts: [], githubSignIn: false } })
+      : route.fallback(),
+  );
+  await page.route("**/api/v1/repos/github-teams*", (route) =>
+    route.fulfill({ status: 400, contentType: "application/problem+json", body: JSON.stringify(missingCredential) }),
+  );
+  await page.goto("/pulls");
+  await page
+    .getByRole("button", { name: /Global/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Select from GitHub team…" }).click();
+  const dialog = page.getByRole("dialog", { name: /GitHub team/ });
+  await dialog.getByRole("button", { name: "Add a GitHub token" }).click();
+  await expect(dialog.locator(".credential-notice").getByRole("button", { name: "Cancel sign-in" })).toBeVisible();
+
+  const host = dialog.getByText("github.com", { exact: true });
+  const hostBox = (await host.boundingBox())!;
+  expect(hostBox.height).toBeLessThan(30);
+  const tokenBox = (await dialog.getByLabel("Token").boundingBox())!;
+  const connectBox = (await dialog.getByRole("button", { name: "Connect", exact: true }).boundingBox())!;
+  const sameRow = connectBox.y < tokenBox.y + tokenBox.height && tokenBox.y < connectBox.y + connectBox.height;
+  expect(sameRow ? tokenBox.x + tokenBox.width <= connectBox.x : tokenBox.y + tokenBox.height <= connectBox.y).toBe(
+    true,
+  );
+  const labelBox = (await dialog.getByLabel("Token").locator("xpath=ancestor::label").boundingBox())!;
+  expect(labelBox.height).toBeLessThan(tokenBox.height + 40);
+  const clipped = await dialog.evaluate((el) => {
+    const body = el.querySelector(".team-picker-content")!;
+    return (
+      body.scrollWidth > body.clientWidth ||
+      Array.from(body.querySelectorAll("*")).some(
+        (n) => n.getBoundingClientRect().right > body.getBoundingClientRect().right + 1,
+      )
+    );
+  });
+  expect(clipped).toBe(false);
 });

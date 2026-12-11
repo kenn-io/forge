@@ -1,4 +1,6 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
+import { listAccounts } from "../../api/generated/accounts/accounts.js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
 import type { ComponentProps } from "svelte";
@@ -49,6 +51,13 @@ async function waitForWorkspaceLookup(): Promise<void> {
 
 const clipboardMockState = vi.hoisted(() => ({
   resolvers: [] as Array<(ok: boolean) => void>,
+}));
+
+vi.mock("../../api/generated/accounts/accounts.js", () => ({
+  listAccounts: vi.fn(),
+  connectAccount: vi.fn(),
+  exchangeGithubDevice: vi.fn(),
+  startGithubDevice: vi.fn(),
 }));
 
 vi.mock("@kenn-io/kit-ui", async (importOriginal) => {
@@ -639,6 +648,30 @@ describe("IssueDetail activity view", () => {
     renderIssueDetail(detail);
 
     expect(screen.queryByRole("button", { name: "Delete comment" })).toBeNull();
+  });
+
+  it("offers GitHub sign-in when a connectable host has no write credential", async () => {
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
+    const detail = issueDetail();
+    detail.repo.capabilities.comment_mutation = true;
+    detail.repo.operations = repoOperations({
+      add_comment: {
+        available: false,
+        code: "missing_write_credential",
+        unavailable_reason: "No user credential for writes on github.com",
+        connectable: true,
+      },
+    });
+
+    renderIssueDetail(
+      detail,
+      undefined,
+      {},
+      { GET: vi.fn(async () => ({ data: makeStartupSnapshot() })), POST: vi.fn() },
+    );
+
+    expect(await screen.findByText("Commenting and editing this issue need your GitHub account.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
   });
 });
 

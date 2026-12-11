@@ -1,4 +1,6 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
+import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick, type ComponentProps } from "svelte";
@@ -78,6 +80,13 @@ const markdownMockState = vi.hoisted(() => ({
 
 const clipboardMockState = vi.hoisted(() => ({
   resolvers: [] as Array<(ok: boolean) => void>,
+}));
+
+vi.mock("../../api/generated/accounts/accounts.js", () => ({
+  listAccounts: vi.fn(),
+  connectAccount: vi.fn(),
+  exchangeGithubDevice: vi.fn(),
+  startGithubDevice: vi.fn(),
 }));
 
 vi.mock("@kenn-io/kit-ui", async (importOriginal) => {
@@ -3120,6 +3129,103 @@ describe("PullDetail approvals", () => {
     });
     expect(button.disabled).toBe(true);
     expect(button.title).toBe("No user credential for writes on github.com");
+  });
+
+  describe("sign-in notice for a missing write credential", () => {
+    const missing = (connectable: boolean) =>
+      repoOperations({
+        merge_pr: {
+          available: false,
+          code: "missing_write_credential",
+          unavailable_reason: "No user credential for writes on github.com",
+          ...(connectable ? { connectable: true } : {}),
+        },
+      });
+
+    // Renders against the real detail store so the reload after a sign-in
+    // fetches the PR again and the merge gate comes from that response.
+    function renderMissingCredential(options: { connectable?: boolean } = {}) {
+      const detail = pullDetail();
+      detail.repo.capabilities.merge_mutation = true;
+      detail.repo.operations = missing(options.connectable ?? true);
+      const repoSettings = {
+        AllowSquashMerge: true,
+        AllowMergeCommit: false,
+        AllowRebaseMerge: false,
+        ViewerCanMerge: true,
+      };
+      let active = detail;
+      let fetches = 0;
+      const GET = vi.fn(async (path: string) => {
+        if (path.includes("/pulls/")) {
+          fetches += 1;
+          return { data: active };
+        }
+        if (path.endsWith("/settings/local")) return { data: makeStartupSnapshot() };
+        return { data: { ...repoSettings, operations: active.repo.operations } };
+      });
+      const client = { GET, POST: vi.fn(async () => ({ data: {} })) };
+      detailRuntime = makeTestAppRuntime(client);
+      const store = createDetailStore({ runtime: detailRuntime });
+      renderPullDetail(detail, repoSettings, client, {
+        runtimeClient: client,
+        store,
+        detailProps: { autoSync: false },
+      });
+      return {
+        fetches: () => fetches,
+        grantCredential: () => {
+          active = pullDetail();
+          active.repo.capabilities.merge_mutation = true;
+          active.repo.operations = repoOperations();
+        },
+      };
+    }
+
+    async function signInWithToken(restartRequired: boolean): Promise<void> {
+      vi.mocked(connectAccount).mockResolvedValue({
+        kind: "github",
+        host: "github.com",
+        login: "user",
+        ready: true,
+        restartRequired,
+      });
+      await fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+      await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    }
+
+    beforeEach(() => {
+      vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
+    });
+
+    it("signs in on the page and enables Merge from the reloaded pull request", async () => {
+      const page = renderMissingCredential();
+      expect(await screen.findByText("Merging, reviewing, and commenting need your GitHub account.")).toBeTruthy();
+      const merge = await screen.findByRole<HTMLButtonElement>("button", { name: "Squash and merge" });
+      expect(merge.disabled).toBe(true);
+      expect(screen.queryByText(/Merge unavailable/)).toBeNull();
+      const fetchesBefore = page.fetches();
+      page.grantCredential();
+
+      await signInWithToken(false);
+
+      await waitFor(() => expect(page.fetches()).toBeGreaterThan(fetchesBefore));
+      await waitFor(() =>
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Squash and merge" }).disabled).toBe(false),
+      );
+      expect(screen.queryByText("Merging, reviewing, and commenting need your GitHub account.")).toBeNull();
+    });
+
+    it("keeps today's hover text and shows no notice when the host cannot sign in", async () => {
+      renderMissingCredential({ connectable: false });
+
+      const merge = await screen.findByRole<HTMLButtonElement>("button", { name: "Squash and merge" });
+      expect(merge.disabled).toBe(true);
+      expect(merge.title).toBe("No user credential for writes on github.com");
+      expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    });
   });
 
   it("opens the merge modal in deferred mode when CI is still pending", async () => {

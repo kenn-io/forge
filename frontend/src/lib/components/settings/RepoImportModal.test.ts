@@ -171,7 +171,8 @@ describe("RepoImportModal", () => {
       await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
     } else {
-      expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
+      expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
       expect(preview).toHaveBeenCalledTimes(1);
     }
   });

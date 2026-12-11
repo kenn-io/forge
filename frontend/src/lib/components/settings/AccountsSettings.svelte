@@ -6,6 +6,7 @@
   import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
+  import RestartSetting from "./RestartSetting.svelte";
   import { repoImportProvider, repoImportProviders } from "./repoImportProviders.js";
 
   let { hub }: { hub?: FleetHub | undefined } = $props();
@@ -36,7 +37,7 @@
       </div>
     {/each}
   </div>
-  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {#if restartRequired}<RestartSetting onRestarted={() => { restartRequired = false; void refresh(); }}>Restart Forge to use this token.</RestartSetting>{/if}
   {#if error}<p role="alert">{error} <Button size="sm" onclick={() => void refresh()}>Retry</Button></p>{/if}
   {#if hub}
     <HubAccountsLink {hub} />

@@ -600,6 +600,35 @@ describe("OnboardingFlow", () => {
     expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
   });
 
+  it("shows the error and re-enables Check again when the tooling check fails", async () => {
+    mocks.tooling.value = {
+      git: { available: true, version: "2.50" },
+      gh: { available: true, authenticated: false, host: "github.com" },
+      glab: { available: false, authenticated: false },
+    };
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/tooling-status") {
+        return Promise.reject(new TypeError("Network unavailable"));
+      }
+      return fetch(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    await fireEvent.click(
+      within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
+        "button",
+        { name: "Sign in with GitHub" },
+      ),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Could not reach Kenn Forge")).toBeTruthy();
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Check again" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(mocks.listUserRepositories).not.toHaveBeenCalled();
+  });
+
   it("opens repository import for the selected provider and host", async () => {
     const fetch = globalThis.fetch;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {

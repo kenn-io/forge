@@ -5,6 +5,9 @@ import type { RepoPresetCatalogEntry } from "../stores/repo-presets.js";
 import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workflow.js";
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
+import { makeStartupSnapshot } from "../../test/startupSnapshot.js";
+import { connectAccount, listAccounts } from "../api/generated/accounts/accounts.js";
+import { ApiProblemError } from "../api/effect-errors.js";
 
 beforeAll(installOffsetParentStub);
 afterAll(removeOffsetParentStub);
@@ -14,21 +17,31 @@ const { listTeams, listTeamRepos } = vi.hoisted(() => ({
   listTeamRepos: vi.fn<(host: string, org: string, slug: string) => Promise<GitHubTeamRepository[]>>(),
 }));
 
+vi.mock("../api/generated/accounts/accounts.js", () => ({
+  listAccounts: vi.fn(),
+  connectAccount: vi.fn(),
+  exchangeGithubDevice: vi.fn(),
+  startGithubDevice: vi.fn(),
+}));
+
 vi.mock("../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../stores/settings-workflow.js")>();
   const { ApiProblemError } = await import("../api/effect-errors.js");
   const failure = (operation: string, cause: unknown) =>
-    new ApiProblemError({
-      operation,
-      problem: {
-        code: "upstreamError",
-        detail: cause instanceof Error ? cause.message : String(cause),
-        type: "about:blank",
-      },
-    });
+    cause instanceof ApiProblemError
+      ? cause
+      : new ApiProblemError({
+          operation,
+          problem: {
+            code: "upstreamError",
+            detail: cause instanceof Error ? cause.message : String(cause),
+            type: "about:blank",
+          },
+        });
   return {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
+      readLocal: Effect.sync(() => makeStartupSnapshot()),
       listGitHubTeams: (host, org) =>
         Effect.tryPromise({ try: () => listTeams(host, org), catch: (cause) => failure("list teams", cause) }),
       listGitHubTeamRepositories: (host, org, slug) =>
@@ -155,6 +168,43 @@ describe("RepoTeamPicker", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("then restart Forge and reopen this picker");
     expect(screen.queryByText(/No teams in acme/)).toBeNull();
     expect((screen.getByRole("button", { name: "Use selection" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("offers GitHub sign-in when the team lookup needs an account and re-runs the lookup once signed in", async () => {
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
+    listTeams
+      .mockRejectedValueOnce(
+        new ApiProblemError({
+          operation: "list teams",
+          problem: {
+            code: "missingCredential",
+            detail: "No GitHub user credential for github.com",
+            type: "about:blank",
+            details: { provider: "github", platformHost: "github.com" },
+          },
+        }),
+      )
+      .mockResolvedValueOnce([{ slug: "platform", name: "Platform" }]);
+    renderPicker();
+
+    expect(await screen.findByText("Team lookup needs your GitHub account.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(listTeams).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("Team lookup needs your GitHub account.")).toBeNull());
   });
 
   it("retries a failed team list", async () => {

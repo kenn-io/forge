@@ -68,6 +68,10 @@ function setupTooling({ ghAuthed, ghAvailable = true }: SetupArgs): void {
   );
 }
 
+const requestedRefresh = (input: RequestInfo | URL): boolean =>
+  new URL(input instanceof Request ? input.url : String(input), "http://localhost").searchParams.get("refresh") ===
+  "true";
+
 async function renderPanel(props: ComponentProps<typeof WorkspaceFirstRunPanel> = {}) {
   const view = render(WorkspaceFirstRunPanel, { props });
   if (!props.hostKey) await screen.findByLabelText("git available");
@@ -128,6 +132,50 @@ describe("WorkspaceFirstRunPanel", () => {
     });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Run gh auth login to use this option.")).toBeTruthy();
+  });
+
+  it("enables the GitHub action after Check again finds gh signed in", async () => {
+    const statuses = (authenticated: boolean) =>
+      new Response(
+        JSON.stringify({
+          git: { available: true, version: "2.45.0" },
+          gh: { available: true, authenticated },
+          glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    const fetchStatus = vi.fn(async (input: RequestInfo | URL) => statuses(requestedRefresh(input)));
+    vi.stubGlobal("fetch", fetchStatus);
+    await renderPanel();
+    const option = () => screen.getByRole("button", { name: /Connect a GitHub repository/i }) as HTMLButtonElement;
+    expect(option().disabled).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    await waitFor(() => expect(option().disabled).toBe(false));
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("shows why Check again failed", async () => {
+    const fetchStatus = vi.fn(async (input: RequestInfo | URL) => {
+      if (requestedRefresh(input)) {
+        throw new TypeError("Network unavailable");
+      }
+      return new Response(
+        JSON.stringify({
+          git: { available: true, version: "2.45.0" },
+          gh: { available: true, authenticated: false },
+          glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchStatus);
+    await renderPanel();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Kenn Forge");
   });
 
   it("uses an install-gh recovery hint when gh is unavailable", async () => {

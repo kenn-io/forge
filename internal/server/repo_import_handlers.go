@@ -123,8 +123,7 @@ func (s *Server) bulkAddRepos(
 		}
 		candidates = append(candidates, repo)
 	}
-	onlyConfigured := len(candidates) == 0
-	if onlyConfigured {
+	if len(candidates) == 0 {
 		candidates = configured
 	}
 

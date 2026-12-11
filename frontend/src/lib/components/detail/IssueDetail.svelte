@@ -886,7 +886,7 @@
   // resolves to its current route; an unchanged route has no effect to
   // rerun, so the detail loads again directly.
   function openAfterAdd(item: RoutableItemRef): void {
-    if (item.repoPath !== repoPath) {
+    if (item.repoPath !== repoPath || item.itemType !== "issue") {
       navigate(buildItemRoute(item));
       return;
     }

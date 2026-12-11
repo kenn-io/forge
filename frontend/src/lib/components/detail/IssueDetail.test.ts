@@ -62,6 +62,7 @@ vi.mock("@kenn-io/kit-ui", async (importOriginal) => {
 import IssueDetailComponent from "./IssueDetail.svelte";
 import IssueDetailTestHarness from "./IssueDetailTestHarness.svelte";
 import { getCommentDraftKey, setCommentDraft } from "./comment-drafts.svelte.js";
+import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import { providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 
@@ -181,6 +182,7 @@ function renderIssueDetail(
     runtimeClient?: GeneratedClient;
     quickActions?: QuickAction[];
     detailProps?: Partial<ComponentProps<typeof IssueDetailComponent>>;
+    notTracked?: boolean;
   } = {},
   apiClient: { GET: ReturnType<typeof vi.fn>; POST: ReturnType<typeof vi.fn> } = {
     GET: vi.fn(),
@@ -194,11 +196,12 @@ function renderIssueDetail(
     endIssueVisit: vi.fn(),
     startIssueDetailPolling: vi.fn(),
     stopIssueDetailPolling: vi.fn(),
-    getIssueDetail: () => detail,
+    getIssueDetail: () => (options.notTracked ? null : detail),
+    isIssueDetailNotTracked: () => options.notTracked ?? false,
     getIssueDetailEnvelopeTick: () => envelopeTick,
     isIssueDetailFromCache: () => options.detailFromCache ?? false,
     isIssueDetailLoading: () => options.detailLoading ?? false,
-    getIssueDetailError: () => null,
+    getIssueDetailError: () => (options.notTracked ? "acme/widget isn't in Forge yet." : null),
     isIssueStaleRefreshing: () => options.staleRefreshing ?? false,
     isIssueDetailSyncing: () => options.detailSyncing ?? false,
     getIssueDetailLoaded: () => true,
@@ -254,7 +257,9 @@ function renderIssueDetail(
           activity: { loadActivity: vi.fn() },
           detailActivityView: createDetailActivityViewStore(),
           events: { subscribeWorkspaceEvents: () => () => undefined },
+          sync: { refreshSyncStatus: vi.fn() },
           settings: {
+            setConfiguredRepos: vi.fn(),
             getWorkspaceSettings: () => ({ default_execution_target: options.defaultExecutionTarget ?? "" }),
             getLaunchTargets: () => launchTargets,
             getQuickActions: () => options.quickActions ?? [],
@@ -293,6 +298,27 @@ function renderIssueDetail(
 }
 
 describe("IssueDetail activity view", () => {
+  it("navigates to the pull request route when Add resolves an issue-style link to a pull request", async () => {
+    const added = { provider: "github", platform_host: "github.com", owner: "acme", name: "widget", repo_path: "acme/widget" };
+    const client = makeGeneratedClient({
+      RepositoriesService: {
+        bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,
+        resolveRepoItem: (async () => ({ number: 7, item_type: "pr", repo_tracked: true })) as never,
+      },
+    });
+    const { issuesStore, navigate } = renderIssueDetail(issueDetail(), undefined, {
+      notTracked: true,
+      runtimeClient: client,
+    });
+
+    const button = await screen.findByRole("button", { name: "Add acme/widget" });
+    const loadsBefore = issuesStore.loadIssueDetail.mock.calls.length;
+    await fireEvent.click(button);
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/pulls/github/acme/widget/7"));
+    expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore);
+  });
+
   it.each([false, true])("allows a cached issue draft only for the selected item (mismatch=%s)", async (mismatch) => {
     const detail = issueDetail();
     detail.repo.capabilities = { ...detail.repo.capabilities, comment_mutation: true };

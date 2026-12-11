@@ -300,6 +300,38 @@ function renderIssueDetail(
 }
 
 describe("IssueDetail activity view", () => {
+  it("reloads the issue after Add when the repository route is unchanged", async () => {
+    const added = {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widget",
+      repo_path: "acme/widget",
+    };
+    const client = makeGeneratedClient({
+      RepositoriesService: {
+        bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,
+        resolveRepoItem: (async () => ({ number: 7, item_type: "issue", repo_tracked: true })) as never,
+      },
+    });
+    const { issuesStore, navigate } = renderIssueDetail(issueDetail(), undefined, {
+      notTracked: true,
+      runtimeClient: client,
+    });
+    const loadsBefore = issuesStore.loadIssueDetail.mock.calls.length;
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
+
+    await waitFor(() => expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore + 1));
+    expect(issuesStore.loadIssueDetail).toHaveBeenLastCalledWith(
+      "acme",
+      "widget",
+      7,
+      expect.objectContaining({ provider: "github", repoPath: "acme/widget" }),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("navigates to the pull request route when Add resolves an issue-style link to a pull request", async () => {
     const added = {
       provider: "github",

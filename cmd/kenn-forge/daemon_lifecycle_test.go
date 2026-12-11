@@ -167,9 +167,11 @@ func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
 	for _, tt := range []struct {
 		name            string
 		destinationBusy bool
+		destinationLock bool
 	}{
 		{name: "destination free"},
 		{name: "destination already has a daemon", destinationBusy: true},
+		{name: "destination locked by a daemon from another home", destinationLock: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			require := require.New(t)
@@ -193,6 +195,13 @@ func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
 					return daemon.RuntimeRecord{}, daemon.PingInfo{}, false, nil
 				}
 			}
+			recordedStatus := deps.readStatus
+			deps.readStatus = func(dataDir string) (runtimelock.Status, error) {
+				if dataDir == moved.DataDir {
+					return runtimelock.Status{Running: tt.destinationLock}, nil
+				}
+				return recordedStatus(dataDir)
+			}
 			asked := false
 			var question string
 			deps.confirm = func(q string) (bool, error) {
@@ -209,7 +218,7 @@ func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
 
 			err = newDaemonLifecycle(deps).Start(t.Context(), configPath, io.Discard)
 
-			if tt.destinationBusy {
+			if tt.destinationBusy || tt.destinationLock {
 				require.ErrorContains(err, "kenn-forge daemon restart")
 				assert.False(t, asked, "asked to restart though the replacement cannot start")
 				assert.NotContains(t, *events, "stop", "old daemon stopped though the replacement cannot start")

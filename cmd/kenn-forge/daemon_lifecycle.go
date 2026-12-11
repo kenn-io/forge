@@ -384,13 +384,31 @@ func (l *daemonLifecycle) restartDestinationFree(
 	if mutation.target.DataDir == mutation.config.DataDir {
 		return true, nil
 	}
+	occupied, err := l.destinationOccupied(ctx, mutation)
+	return !occupied && err == nil, err
+}
+
+// destinationOccupied reports whether a daemon runs at the config's data
+// directory, found by the registry or, when started from another home, only
+// by the data-dir lock.
+func (l *daemonLifecycle) destinationOccupied(
+	ctx context.Context,
+	mutation *preparedDaemonMutation,
+) (bool, error) {
 	_, _, found, err := l.deps.findVerified(
 		ctx, mutation.store, mutation.config.DataDir,
 	)
 	if err != nil {
 		return false, fmt.Errorf("daemon start: discover daemon: %w", err)
 	}
-	return !found, nil
+	if found {
+		return true, nil
+	}
+	status, err := l.deps.readStatus(mutation.config.DataDir)
+	if err != nil {
+		return false, fmt.Errorf("daemon start: read lock: %w", err)
+	}
+	return status.Running, nil
 }
 
 // askRestart puts the question to the user with the lifecycle locks released.

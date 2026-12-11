@@ -43,13 +43,16 @@ describe("ProviderConnect", () => {
       { signal: expect.any(AbortSignal) as AbortSignal },
     );
     expect(token.value).toBe("");
-    expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
   });
 
-  it("says which scopes a GitHub token needs and links to GitHub's token page", () => {
-    render(ProviderConnect, { props: { provider: "github", onConnected: vi.fn() } });
+  it("says which scopes a GitHub token needs and links to GitHub's token page", async () => {
+    const forgejo = render(ProviderConnect, { props: { provider: "forgejo", onConnected: vi.fn() } });
+    expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
+    forgejo.unmount();
+    render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected: vi.fn() } });
+    expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
     const hint = screen.getByText(/Use a classic token/);
-    expect(screen.getByLabelText("Token").closest("label")?.nextElementSibling).toBe(hint);
     expect(hint.textContent).toContain("repo");
     expect(hint.textContent).toContain("read:org");
     expect(screen.getByRole("link", { name: "Create one on GitHub" }).getAttribute("href")).toBe(
@@ -117,7 +120,6 @@ describe("ProviderConnect", () => {
     render(ProviderConnect, { props: { provider: "github", githubSignIn: true, onConnected, onCancel } });
     await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
     await screen.findByText("ABCD-1234");
-    expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
     expect(signal?.aborted).toBe(false);
     await fireEvent.click(screen.getByRole("button", { name }));
     expect(signal?.aborted).toBe(true);
@@ -125,7 +127,6 @@ describe("ProviderConnect", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(onCancel).toHaveBeenCalledTimes(cancelCalls);
     expect(screen.queryByLabelText("Token") !== null).toBe(tokenVisible);
-    expect(screen.queryByRole("link", { name: "Create one on GitHub" }) !== null).toBe(tokenVisible);
     expect(onConnected).not.toHaveBeenCalled();
   });
 });

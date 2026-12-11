@@ -56,7 +56,7 @@
     allowAdd = true,
     frameId,
     onfilter,
-    onretry = undefined,
+    onretry,
     onCancel,
     onApply,
   }: Props = $props();

@@ -544,8 +544,8 @@ a worklist about "flaky CI" or looking for duplicates of a bug. Code and diffs
 are never embedded.
 
 To enable local search, open **Settings → Search by meaning**, click
-**Turn on**, then **Restart now**. You can also run `kenn-forge embeddings
-local` and restart Forge. Forge prefers a running Ollama with Nomic, then the
+**Turn on**, then **Restart now**. You can also run
+`kenn-forge embeddings local` and restart Forge. Forge prefers a running Ollama with Nomic, then the
 shared built-in server, and downloads missing shared assets once you approve.
 If the local model later goes missing, the same panel offers **Turn on**
 again. Run the command again if you want to switch from automatic discovery

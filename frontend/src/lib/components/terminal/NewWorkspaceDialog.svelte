@@ -832,13 +832,12 @@
           {#if workspaceTargetReason && !workspaceTargetPending}
             <p class="form-error" role="alert">
               {workspaceTargetReason}
-              {#if workspaceHostsLoaded && workspaceHostsError}Couldn't check again.{/if}
               {#if workspaceTargetRecheckable}
                 <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
               {/if}
             </p>
-          {:else if workspaceHostsError && !selectedWorkspaceHost && !selectedWorkspaceHostKey.startsWith("https://")}
-            <!-- A devbox or saved node ID accepts work without fleet status, so this recheck does not block Create. -->
+          {:else if workspaceHostsError}
+            <!-- The selected machine accepts work without fresh fleet status, so this recheck does not block Create. -->
             <p class="field-message" role="status">
               Couldn't read its status. You can still create the workspace.
               <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
@@ -865,10 +864,7 @@
             <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
           </p>
         {:else}
-          <span class="field-message">
-            No Kata daemons configured.
-            <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
-          </span>
+          <span class="field-message">No Kata daemons configured.</span>
         {/if}
       </div>
 

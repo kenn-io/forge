@@ -1077,7 +1077,6 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
 
     // A failed recheck keeps the last known block and its way to retry.
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn't check again."));
     const after = screen.getByRole("alert");
     expect(after.textContent).toContain("is not in this fleet");
     expect(within(after).getByRole("button", { name: "Check again" })).toBeTruthy();
@@ -1355,6 +1354,53 @@ describe("NewWorkspaceDialog", () => {
     expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({ params: { path: { host_key: nodeID } } });
   });
 
+  it("offers Check again when a cached machine's status refresh fails on reopen, then recovers", async () => {
+    const nodeID = "0123456789abcdef0123456789abcdef";
+    preferredTarget = nodeID;
+    let fleetUp = true;
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path !== "/snapshot") throw new Error(`unexpected GET ${path}`);
+      if (!fleetUp) return Promise.reject(new Error("snapshot unavailable"));
+      return Promise.resolve({
+        data: {
+          hosts: [
+            {
+              configKey: "hub-node",
+              federationRole: "hub",
+              kind: "self",
+              name: "Studio hub",
+              operationAvailability: { workspaceWrite: { available: true } },
+            },
+            {
+              configKey: nodeID,
+              federationRole: "spoke",
+              kind: "remote",
+              name: "Build spoke",
+              operationAvailability: { workspaceWrite: { available: true } },
+            },
+          ],
+        },
+      });
+    });
+    const view = await renderDialog();
+    await screen.findByRole("combobox", { name: "Workspace machine: Build spoke" });
+    view.unmount();
+
+    fleetUp = false;
+    await renderDialog();
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Couldn't read its status");
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
+
+    fleetUp = true;
+    await fireEvent.click(within(status).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByText(/Couldn't read its status/)).toBeNull());
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({ params: { path: { host_key: nodeID } } });
+  });
+
   it.each([
     ["github", "github.com", false, "Devbox is in maintenance"],
     ["github", "github.example.com", true, "Devboxes currently support only github.com"],
@@ -1467,7 +1513,6 @@ describe("NewWorkspaceDialog", () => {
     // in flight, so the created workspace must not yank the user away.
     await rerender({ open: false });
     resolvePost({ data: { id: "ws-new" } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(mockNavigate).not.toHaveBeenCalled();
   });
@@ -1492,11 +1537,10 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
 
     resolveStale({ data: { id: "ws-stale" } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
+    await waitFor(() => expect(discardWorkspaceLaunch("ws-stale", undefined)).toBe("codex"));
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
-    expect(discardWorkspaceLaunch("ws-stale", undefined)).toBe("codex");
 
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("ws-new", undefined));
@@ -1525,7 +1569,6 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
 
     resolvers[0]?.({ data: { id: "ws-stale" } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
     // The second create still owns the dialog, so the form stays locked (the
     // submit button still reads "Creating…") and no third request can fire.

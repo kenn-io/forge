@@ -72193,7 +72193,10 @@ type ConnectInputBody struct {
 	Schema *string `json:"$schema,omitempty"`
 	Host   string  `json:"host"`
 	Kind   string  `json:"kind"`
-	Token  string  `json:"token"`
+
+	// Owner GitHub organization this token is for. Omit to connect the host account.
+	Owner *string `json:"owner,omitempty"`
+	Token string  `json:"token"`
 }
 
 type ConnectOutputBody struct {
@@ -75344,6 +75347,7 @@ type RepoSyncProblem struct {
 	Host       string    `json:"host"`
 	Repository string    `json:"repository"`
 	Since      time.Time `json:"since"`
+	TokenOwner *string   `json:"token_owner,omitempty"`
 }
 
 type RepoUIVisibilityRequest struct {

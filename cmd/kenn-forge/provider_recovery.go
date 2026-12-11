@@ -157,9 +157,9 @@ type providerHostRecovery struct {
 	rateTrackers []*github.RateTracker
 }
 
-func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, token string) (string, error) {
+func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, owner, token string) (string, error) {
 	if kind == "github" {
-		return r.validateGitHubAccount(ctx, host, token)
+		return r.validateGitHubAccount(ctx, host, owner, token)
 	}
 	factory := r.factories[kind]
 	if factory == nil {
@@ -183,13 +183,15 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 	return resolver.AuthenticatedUser(ctx, platform.RepoRef{})
 }
 
-func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, token string) (string, error) {
+func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, owner, token string) (string, error) {
 	resolver := r.resolver
 	if resolver == nil {
 		resolver = github.HTTPIdentityResolver{}
 	}
 	identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
-	if err == nil && r.git != nil {
+	// An organization token may belong to another GitHub user, as one in
+	// config.toml may.
+	if err == nil && owner == "" && r.git != nil {
 		r.git.routesMu.RLock()
 		route := r.git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
 		r.git.routesMu.RUnlock()

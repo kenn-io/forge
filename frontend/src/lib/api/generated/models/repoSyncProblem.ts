@@ -7,4 +7,5 @@ export interface RepoSyncProblem {
   host: string;
   repository: string;
   since: string;
+  token_owner?: string;
 }

@@ -473,7 +473,7 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 			}
 			routes.githubRoutes[key] = gitCredentialRoute{identityBound: true, writeIdentity: identity}
 			calls.Store(0)
-			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "", "example-token")
 			require.Equal(t, int32(1), calls.Load())
 			require.Equal(t, "example-token", token)
 			if tc.wantError {
@@ -482,6 +482,10 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 				require.ErrorContains(t, err, "before restarting")
 			} else {
 				require.NoError(t, err)
+			}
+			if tc.wantError {
+				_, err = recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "org-a", "example-token")
+				require.NoError(t, err, "an organization token may belong to another user")
 			}
 		})
 	}

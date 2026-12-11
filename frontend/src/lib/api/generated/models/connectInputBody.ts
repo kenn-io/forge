@@ -7,5 +7,7 @@ export interface ConnectInputBody {
   readonly $schema?: string;
   host: string;
   kind: string;
+  /** GitHub organization this token is for. Omit to connect the host account. */
+  owner?: string;
   token: string;
 }

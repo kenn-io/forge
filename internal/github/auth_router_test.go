@@ -474,6 +474,11 @@ func TestHostRouterReturnsSafeMissingRouteError(t *testing.T) {
 	require.ErrorContains(err, "private-org/repo")
 	require.ErrorContains(err, "ghe.example.com")
 	require.ErrorContains(err, "config.toml and restart Forge")
+
+	org := &MissingRouteError{Host: "github.com", Owner: "acme"}
+	require.ErrorContains(org, "Add a token for this organization in Settings > Accounts")
+	require.NotContains(org.Error(), "config.toml")
+	require.ErrorContains(&MissingRouteError{Host: "github.com"}, "config.toml")
 }
 
 // routedNativeStackClient is a route client that also serves the preview stack

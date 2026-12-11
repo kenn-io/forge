@@ -220,7 +220,7 @@ func (s *Server) finishedSearchByMeaningJob(recipeSaved bool) string {
 
 func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
 	m := s.searchByMeaning
-	var asked int64
+	asked, recipeSaved := int64(0), false
 	confirm := func(_ context.Context, size int64) (bool, error) {
 		if size > shown {
 			asked = size
@@ -234,7 +234,6 @@ func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
 		m.mu.Unlock()
 	}
 	endpoint, err := m.options.Install(ctx, m.options.Selection.Builtin, confirm, progress)
-	recipeSaved := false
 	if err == nil {
 		recipeSaved, err = s.saveSearchByMeaning(endpoint)
 	}
@@ -285,11 +284,8 @@ func (s *Server) saveSearchByMeaning(endpoint string) (bool, error) {
 // hasn't loaded survives. It reports whether it saved. The caller holds cfgMu.
 func (s *Server) saveLocalRecipe() (bool, error) {
 	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
-	if err != nil {
+	if err != nil || candidate.Embeddings.Enabled() {
 		return false, err
-	}
-	if candidate.Embeddings.Enabled() {
-		return false, nil
 	}
 	candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
 	if candidate.LocalEmbeddings == "" {

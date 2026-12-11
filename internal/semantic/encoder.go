@@ -133,9 +133,7 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 // is missing; a canceled or failed lookup leaves the record as it was.
 func (e *Encoder) resolveEndpoint(ctx context.Context) (string, bool, error) {
 	endpoint, builtin, err := e.resolve(ctx)
-	if missing := errors.Is(err, ErrModelUnavailable); missing || err == nil {
-		e.missing.Store(missing)
-	}
+	e.missing.Store(errors.Is(err, ErrModelUnavailable) || err != nil && e.missing.Load())
 	return endpoint, builtin, err
 }
 

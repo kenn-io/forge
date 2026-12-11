@@ -144,7 +144,6 @@
 
   function loadWorkspaceHosts(session: object): void {
     fleetLoadExecution?.interrupt();
-    workspaceHostsLoaded = false;
     workspaceHostsError = "";
     function receiveHosts(hosts: HostSummary[]): void {
       if (activeSession !== session) return;
@@ -189,6 +188,21 @@
     }
     kataSearchController?.abort();
     kataSearchController = null;
+  }
+
+  // Keeps the chosen daemon when it is still listed, so Check again rereads it.
+  function loadKataRoster(session: object): AbortController {
+    kataRosterController?.abort();
+    const controller = new AbortController();
+    kataRosterController = controller;
+    void kataDaemons.load(controller.signal).then(() => {
+      if (activeSession !== session || controller.signal.aborted) return;
+      if (!kataDaemons.error() && !kataDaemons.daemons().some((daemon) => daemon.id === selectedDaemonID)) {
+        selectedDaemonID = kataDaemons.defaultDaemonID();
+      }
+      if (kataRosterController === controller) kataRosterController = null;
+    });
+    return controller;
   }
 
   function resetKataSelection(): void {
@@ -329,13 +343,7 @@
     reposLoading = requestedSource === "repository";
     resetKataSelection();
     if (requestedSource === "kata_issue") {
-      const controller = new AbortController();
-      kataRosterController = controller;
-      void kataDaemons.load(controller.signal).then(() => {
-        if (activeSession !== session || controller.signal.aborted) return;
-        selectedDaemonID = kataDaemons.defaultDaemonID();
-        if (kataRosterController === controller) kataRosterController = null;
-      });
+      const controller = loadKataRoster(session);
       return () => {
         controller.abort();
         cancelKataSearch();
@@ -373,13 +381,7 @@
     activeSession = session;
     if (source === "kata_issue") {
       reposLoading = false;
-      const controller = new AbortController();
-      kataRosterController = controller;
-      void kataDaemons.load(controller.signal).then(() => {
-        if (activeSession !== session || controller.signal.aborted) return;
-        selectedDaemonID = kataDaemons.defaultDaemonID();
-        if (kataRosterController === controller) kataRosterController = null;
-      });
+      loadKataRoster(session);
       return;
     }
     loadWorkspaceHosts(session);
@@ -413,15 +415,21 @@
     if (selectedWorkspaceHostKey.startsWith("https://")) {
       return workspaceHostsLoaded
         ? `Your default machine, ${selectedWorkspaceHostKey}, is not in this fleet. Choose another machine.`
-        : workspaceHostsError || "Checking your default machine…";
+        : workspaceHostsError ? "Couldn't read your default machine's status." : "Checking your default machine…";
     }
     return workspaceHostsLoaded
       ? "Your selected machine is unavailable. Choose another machine or reconnect it in Settings → Workspaces."
       : "";
   });
-  // The Run on option already says the default is loading or its status failed.
+  // Machine status can change, so a reason that comes from it offers a recheck.
+  const workspaceTargetRecheckable = $derived(
+    !!selected
+      && !(selected.projectId && selectedWorkspaceHostKey)
+      && !(selectedWorkspaceHostKey.startsWith("devbox:") && devboxRepositoryUnavailableReason(selected)),
+  );
+  // The Run on option already says the default is loading.
   const workspaceTargetPending = $derived(
-    !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("https://") && !workspaceHostsLoaded,
+    !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("https://") && !workspaceHostsLoaded && !workspaceHostsError,
   );
   const workspaceHostOptions = $derived<SelectDropdownOption[]>(
     [
@@ -822,12 +830,24 @@
           />
           <small class="field-hint">Files, agents and tests run on the selected machine. Change the default in Settings → Workspaces.</small>
           {#if workspaceTargetReason && !workspaceTargetPending}
-            <p class="form-error" role="alert">{workspaceTargetReason}</p>
+            <p class="form-error" role="alert">
+              {workspaceTargetReason}
+              {#if workspaceHostsLoaded && workspaceHostsError}Couldn't check again.{/if}
+              {#if workspaceTargetRecheckable}
+                <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
+              {/if}
+            </p>
+          {:else if workspaceHostsError}
+            <!-- The selected machine accepts work without fresh fleet status, so this recheck does not block Create. -->
+            <p class="field-message" role="status">
+              Couldn't read its status. You can still create the workspace.
+              <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
+            </p>
           {/if}
         </label>
       {/if}
     {:else}
-      <label class="field">
+      <div class="field">
         <span class="field-label">Kata daemon</span>
         {#if kataDaemons.loading()}
           <span class="field-message">Loading daemons…</span>
@@ -839,10 +859,15 @@
             title="Kata daemon"
             disabled={submitting}
           />
+        {:else if kataDaemons.error()}
+          <p class="form-error" role="alert">
+            {kataDaemons.error()}
+            <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
+          </p>
         {:else}
-          <span class="field-message">{kataDaemons.error() ?? "No Kata daemons configured."}</span>
+          <span class="field-message">No Kata daemons configured.</span>
         {/if}
-      </label>
+      </div>
 
       <div class="field">
         <span class="field-label">Issue</span>
@@ -857,7 +882,10 @@
       </div>
 
       {#if selectedDaemonProblem}
-        <p class="form-error" role="alert">{selectedDaemonProblem}</p>
+        <p class="form-error" role="alert">
+          {selectedDaemonProblem}
+          <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
+        </p>
       {/if}
 
       {#if kataSearching}
@@ -1004,6 +1032,9 @@
   }
 
   .field-message {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     color: var(--text-muted);
     font-size: var(--font-size-xs);
@@ -1053,8 +1084,8 @@
     gap: 8px;
     margin: 0;
     padding: 6px 8px;
-    background: var(--bg-error-subtle, #ffebe9);
-    color: var(--text-error, #cf222e);
+    background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+    color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
   }

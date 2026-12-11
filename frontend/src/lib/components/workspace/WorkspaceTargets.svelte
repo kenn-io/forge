@@ -7,7 +7,7 @@
 </script>
 
 <script lang="ts">
-  import { Checkbox, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import GitPullRequestIcon from "@lucide/svelte/icons/git-pull-request";
   import GitPullRequestClosedIcon from "@lucide/svelte/icons/git-pull-request-closed";
   import GitMergeIcon from "@lucide/svelte/icons/git-merge";
@@ -35,6 +35,7 @@
   let targets = $state<WorkspaceTarget[]>([]);
   let kataAvailable = $state(false);
   let error = $state(false);
+  let retryAttempt = $state(0);
   let showClosed = $state(false);
   let collapsed = $state(true);
   let removing = $state<WorkspaceTarget | null>(null);
@@ -102,6 +103,7 @@
     const hostKey = workspaceHostKey;
     void refreshToken;
     void removalRevision;
+    void retryAttempt;
     const execution = untrack(() => runtime.runCommand(
       executeGeneratedApiRequest("load workspace targets", (client, signal) => {
         if (hostKey?.startsWith("devbox:")) {
@@ -128,7 +130,7 @@
     {#snippet actions()}
       <Checkbox label="Show closed" bind:checked={showClosed} />
     {/snippet}
-    {#if error}<p role="status">Could not refresh targets.</p>{/if}
+    {#if error}<p role="status">Could not refresh targets. <Button size="sm" onclick={() => retryAttempt++}>Retry</Button></p>{/if}
     {#if removeError}<p role="alert">Could not remove target. Try again.</p>{/if}
     <ul aria-label="Workspace targets">
       {#each visibleTargets as target (`${target.type}:${JSON.stringify(target.repo ?? target.kata)}:${target.number}`)}

@@ -3,6 +3,7 @@
   import { tick, untrack } from "svelte";
   import {
     autoReposition,
+    Button,
     Chip,
     ColorLabel,
     DiffStats,
@@ -73,7 +74,7 @@
     | { readonly kind: "loaded"; readonly ref: ResolvableItemReference; readonly preview: ItemPreview }
     | { readonly kind: "not-synced"; readonly ref: ResolvableItemReference }
     | { readonly kind: "not-found"; readonly ref: ResolvableItemReference }
-    | { readonly kind: "error"; readonly ref: ResolvableItemReference; readonly message: string };
+    | { readonly kind: "error"; readonly ref: ResolvableItemReference; readonly message: string; readonly retrying?: boolean };
 
   const runtime = getAppRuntime();
   const popoverId = $props.id();
@@ -260,7 +261,8 @@
     loadingTimer = setTimeout(() => {
       loadingTimer = undefined;
       if (token !== requestToken || getURLChangeCount() !== urlCountAtOpen || !activeAnchor?.isConnected) return;
-      card = { kind: "loading", ref };
+      // A retry keeps the error row, so the card neither shrinks under the pointer nor loses its button.
+      card = card?.kind === "error" ? { ...card, retrying: true } : { kind: "loading", ref };
       visible = true;
       attachDescribedBy(activeAnchor);
       void position();
@@ -286,6 +288,14 @@
         },
       ),
     );
+  }
+
+  // Focus goes back to the link first: the reply replaces this button, and
+  // losing focus with it would dismiss the card.
+  function retryPreview(): void {
+    if (!activeAnchor || card?.kind !== "error") return;
+    activeAnchor.focus({ preventScroll: true });
+    openForAnchor(activeAnchor, card.ref);
   }
 
   function isCurrentOpenItem(ref: ResolvableItemReference): boolean {
@@ -636,6 +646,7 @@
       <div class="item-ref-popover__status-row item-ref-popover__status-row--wrap">
         <span class="item-ref-popover__status-ref">{card.ref.repoPath} #{card.ref.number}</span>
         <span class="item-ref-popover__status-msg">{card.message}</span>
+        <Button size="sm" busy={card.retrying ?? false} onclick={retryPreview}>Retry</Button>
       </div>
     {:else if loadedPreview}
       {@const item = loadedPreview.kind === "pr" ? loadedPreview.pull : loadedPreview.issue}

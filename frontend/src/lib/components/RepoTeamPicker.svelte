@@ -175,6 +175,15 @@
     if (selectedOrg) loadTeams(selectedOrg);
   });
 
+  // Retry reloads whichever read failed, or the catalog when it came up short.
+  const retry = $derived.by((): (() => void) | undefined => {
+    const org = selectedOrg;
+    if (org && teams.status === "failed") return () => loadTeams(org);
+    if (org && teamSlug && teamRepos.status === "failed") return () => loadTeamRepos(org, teamSlug);
+    if (onRetry && teamRepos.status === "loaded" && catalogReady && !complete) return onRetry;
+    return undefined;
+  });
+
   function apply(): void {
     if (selection === undefined) return;
     onApply(selection);
@@ -250,8 +259,8 @@
 
   {#snippet footer()}
     <DialogButton onclick={onClose}>Cancel</DialogButton>
-    {#if onRetry && teamRepos.status === "loaded" && catalogReady && !complete}
-      <DialogButton onclick={onRetry}>Retry</DialogButton>
+    {#if retry}
+      <DialogButton onclick={retry}>Retry</DialogButton>
     {/if}
     <DialogButton tone="primary" disabled={selection === undefined} onclick={apply}>
       Use selection

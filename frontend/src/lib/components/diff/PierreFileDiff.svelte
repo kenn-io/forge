@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Spinner } from "@kenn-io/kit-ui";
+  import { Button, Spinner } from "@kenn-io/kit-ui";
   import { DEFAULT_TOKENIZE_MAX_LENGTH, FileDiff, VirtualizedFileDiff } from "@pierre/diffs";
   import type {
     DiffLineAnnotation,
@@ -161,6 +161,8 @@
   let lineAnnotationWrappers = new Map<string, HTMLElement>();
   let transientAnnotationRow: TransientAnnotationRow | undefined;
   let pendingContextExpansion: PendingContextExpansion | undefined;
+  // The expansion whose context load failed, replayed by Retry.
+  let failedContextExpansion: PendingContextExpansion | undefined;
   let syntaxHighlightWorkerActive = false;
   let syntaxHighlightWorkerPool: WorkerPoolManager | undefined;
   let appWorkerPool = $state.raw<WorkerPoolManager | undefined>();
@@ -398,6 +400,7 @@
     fullContextFileDiff = undefined;
     fullContextRendered = false;
     pendingContextExpansion = undefined;
+    failedContextExpansion = undefined;
     rendered = emptyTextualDiff;
     renderAttemptKey = "";
     renderRetryCount = 0;
@@ -1077,6 +1080,7 @@
           }
           syntaxContextLoadFailedFileKey = requestFileKey;
           contextError = outcome.failure;
+          failedContextExpansion = pendingContextExpansion;
           pendingContextExpansion = undefined;
           debugPierreDiff("expand failed", {
             path: renderFile.path,
@@ -1157,6 +1161,13 @@
         onFailure: () => {},
       },
     );
+  }
+
+  function retryFullContextLoad(): void {
+    syntaxContextLoadFailedFileKey = "";
+    pendingContextExpansion = failedContextExpansion?.fileKey === fileKey ? failedContextExpansion : undefined;
+    failedContextExpansion = undefined;
+    startFullContextLoad(fileKey);
   }
 
   function startFullContextLoad(requestFileKey: string): void {
@@ -1814,7 +1825,10 @@
   {/if}
 </div>
 {#if contextError}
-  <div class="context-error">Could not load more context: {contextError}</div>
+  <div class="context-error" role="alert">
+    Could not load more context: {contextError}
+    <Button size="sm" onclick={retryFullContextLoad}>Retry</Button>
+  </div>
 {/if}
 
 <style>
@@ -1864,6 +1878,9 @@
   }
 
   .context-error {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 6px 12px;
     color: var(--danger);
     border-top: 1px solid var(--diff-border);

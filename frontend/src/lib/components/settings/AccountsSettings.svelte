@@ -38,7 +38,7 @@
     {/each}
   </div>
   {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
-  {#if error}<p role="alert">{error}</p>{/if}
+  {#if error}<p role="alert">{error} <Button size="sm" onclick={() => void refresh()}>Retry</Button></p>{/if}
   {#if hub}
     <HubAccountsLink {hub} />
   {:else if updating}

@@ -692,6 +692,61 @@ describe("item reference hover popover", () => {
     expect(hiddenLink.target).toBe("");
   });
 
+  it("keeps the card open through a slow Retry after a failed preview", async () => {
+    let previewReads = 0;
+    let releaseRetry!: () => void;
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/205", {
+      overrides: [
+        (req) => {
+          if (req.method !== "GET" || req.url.pathname !== "/api/v1/pulls") return null;
+          if (!req.url.searchParams.getAll("numbers").includes("104")) return null;
+          previewReads += 1;
+          if (previewReads === 1) {
+            return new Response(
+              JSON.stringify({ title: "Internal Server Error", status: 500, detail: "preview failed" }),
+              { status: 500, headers: { "content-type": "application/problem+json" } },
+            );
+          }
+          // The retried read stays open until the test releases it.
+          return new Response(
+            new ReadableStream({
+              async start(controller) {
+                await retryGate;
+                controller.enqueue(new TextEncoder().encode(JSON.stringify([targetPull])));
+                controller.close();
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+        ...overrides(),
+      ],
+    });
+    await vi.waitFor(() => expect(detailTitle()).toContain("Enable shared retry policy"), WAIT);
+
+    const link = document.querySelector<HTMLAnchorElement>('.markdown-body a.item-ref[data-number="104"]')!;
+    dispatchPointer(link, "pointerover");
+    await vi.waitFor(() => expect(popoverEl()?.querySelector("button")?.textContent).toContain("Retry"), WAIT);
+
+    const retry = popoverEl()!.querySelector<HTMLButtonElement>("button")!;
+    dispatchPointer(popoverEl()!, "pointerenter");
+    try {
+      await userEvent.click(retry);
+      await vi.waitFor(
+        () => expect(popoverEl()?.querySelector("button")?.getAttribute("aria-busy")).toBe("true"),
+        WAIT,
+      );
+      releaseRetry();
+      await vi.waitFor(() => expect(popoverEl()?.textContent).toContain("Configure retry backoff pool"), WAIT);
+      expect(previewReads).toBe(2);
+    } finally {
+      releaseRetry();
+    }
+  });
+
   it("keeps the loading spinner and a long repository reference on one line while wrapping status messages", async () => {
     const longPath = "org/platform-engineering/distributed-systems/core-infrastructure-services";
     let releaseLoad!: () => void;

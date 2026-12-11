@@ -33,7 +33,7 @@ func TestKataDaemonHealthProbeEndsWhenShutdownStarts(t *testing.T) {
 	})
 	health := make(chan kataDaemonHealth, 1)
 	go func() {
-		health <- h.kataDaemonHealth("work", katacatalog.Daemon{ID: "work", URL: "http://kata.example.test"})
+		health <- h.kataDaemonHealth("work", katacatalog.Daemon{ID: "work", URL: "http://kata.example.test"}, false)
 	}()
 	<-transport.started
 

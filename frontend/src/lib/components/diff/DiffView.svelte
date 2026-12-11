@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Spinner } from "@kenn-io/kit-ui";
+  import { Button, Spinner } from "@kenn-io/kit-ui";
   import { Virtualizer } from "@pierre/diffs";
   import { Effect } from "effect";
   import { onMount, tick, untrack } from "svelte";
@@ -650,6 +650,7 @@
       {#if reportErrors}<ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`} />{/if}
       <div class="diff-state">
         <p class="diff-state-msg diff-state-msg--error">{error}</p>
+        <Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>
       </div>
     {:else if diff}
       <div class="diff-main">

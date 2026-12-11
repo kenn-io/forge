@@ -48,6 +48,22 @@ describe("AccountsSettings", () => {
     vi.mocked(exchangeGithubDevice).mockReset();
   });
 
+  it("retries a failed account list", async () => {
+    vi.mocked(listAccounts)
+      .mockRejectedValueOnce(new Error("Could not reach Kenn Forge"))
+      .mockResolvedValueOnce({
+        accounts: [{ kind: "gitlab", host: "gitlab.example.org", ready: true, credential: true }],
+        githubSignIn: false,
+      });
+    renderAccounts();
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Kenn Forge");
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("gitlab.example.org")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("lists hub accounts on a spoke and signs in to the hub to connect", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [

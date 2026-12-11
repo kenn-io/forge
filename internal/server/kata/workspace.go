@@ -808,7 +808,7 @@ func (h *Handler) getKataProjectMappings(
 	if problem != nil {
 		return nil, problem
 	}
-	health := h.kataDaemonHealth(daemon.ID, daemon)
+	health := h.kataDaemonHealth(daemon.ID, daemon, false)
 	if health.State != "connected" {
 		return nil, kataDaemonUnavailableProblem(daemon.ID, health)
 	}

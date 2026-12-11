@@ -76,7 +76,7 @@ func (h *Handler) listKataDaemons(context.Context, *struct{}) (*listKataDaemonsO
 	for i, configured := range catalog.Daemons {
 		go func() {
 			defer wg.Done()
-			health[i] = h.kataDaemonHealth(configured.ID, resolved[i])
+			health[i] = h.kataDaemonHealth(configured.ID, resolved[i], true)
 		}()
 	}
 	wg.Wait()
@@ -187,7 +187,8 @@ func (h *Handler) selectKataDaemonForID(requestedID string) (katacatalog.Daemon,
 	return selected, nil
 }
 
-func (h *Handler) kataDaemonHealth(id string, d katacatalog.Daemon) kataDaemonHealth {
+// fresh skips a cached result so an explicit recheck sees the daemon's current state.
+func (h *Handler) kataDaemonHealth(id string, d katacatalog.Daemon, fresh bool) kataDaemonHealth {
 	if d.URL == "" {
 		return kataDaemonHealth{State: "down"}
 	}
@@ -200,7 +201,7 @@ func (h *Handler) kataDaemonHealth(id string, d katacatalog.Daemon) kataDaemonHe
 	if h.kataHealthInFlight == nil {
 		h.kataHealthInFlight = map[string]*kataDaemonInflightProbe{}
 	}
-	if c, ok := h.kataHealthCache[cacheKey]; ok && time.Now().Before(c.expires) {
+	if c, ok := h.kataHealthCache[cacheKey]; ok && !fresh && time.Now().Before(c.expires) {
 		health := c.health
 		h.kataHealthMu.Unlock()
 		return health

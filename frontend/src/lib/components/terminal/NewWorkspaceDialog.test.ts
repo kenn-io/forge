@@ -1,5 +1,5 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import {
   discardWorkspaceLaunch,
@@ -798,6 +798,63 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(search.disabled).toBe(false));
   });
 
+  const connectedDaemon = {
+    id: "local",
+    url: "http://local",
+    auth: "none",
+    default: true,
+    api_schema_version: "0.13.0",
+    health: "connected",
+  };
+  it.each([
+    {
+      name: "rechecks a stopped Kata daemon from its hint",
+      firstRead: () => ({
+        data: {
+          daemons: [
+            { ...connectedDaemon, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" },
+          ],
+        },
+      }),
+      findAlert: () => screen.findByText(/local daemon not running/),
+    },
+    {
+      name: "names the Kata daemon recheck Check again when the daemon list fails",
+      firstRead: () => {
+        throw new Error("kata unavailable");
+      },
+      findAlert: async () => {
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain("kata unavailable");
+        return alert;
+      },
+    },
+  ])("$name", async ({ firstRead, findAlert }) => {
+    let daemonReads = 0;
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path === "/kata/daemons") {
+        daemonReads += 1;
+        if (daemonReads > 1) return Promise.resolve({ data: { daemons: [connectedDaemon] } });
+        try {
+          return Promise.resolve(firstRead());
+        } catch (err) {
+          return Promise.reject(err);
+        }
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    await renderDialog();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Kata issue" }));
+    const alert = await findAlert();
+    await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
+
+    const search = (await screen.findByRole("searchbox", { name: "Search Kata issues" })) as HTMLInputElement;
+    await waitFor(() => expect(search.disabled).toBe(false));
+    expect(daemonReads).toBe(2);
+  });
+
   it("routes non-default hosts through the host-scoped path", async () => {
     mockGet.mockResolvedValue({ data: [repoFixture("acme", "widget", 1001, "git.example.test", "forgejo")] });
     await renderDialog();
@@ -967,7 +1024,7 @@ describe("NewWorkspaceDialog", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/terminal/fleet/build-b-node/ws-new");
   });
 
-  it("states an unresolved origin default once, in the machine picker, until the fleet loads", async () => {
+  it("states an unresolved origin default in the machine picker while the fleet loads, and offers Check again when it fails", async () => {
     preferredTarget = "https://build-b.example.test";
     const snapshot = Promise.withResolvers<unknown>();
     mockGet.mockImplementation((path: string) =>
@@ -979,7 +1036,11 @@ describe("NewWorkspaceDialog", () => {
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
     snapshot.reject(new Error("snapshot unavailable"));
     await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
-    expect(screen.queryByRole("alert")).toBeNull();
+    const alert = await screen.findByRole("alert");
+    // The picker already says the status is unavailable; the alert says what failed.
+    expect(alert.textContent).toContain("Couldn't read your default machine's status.");
+    expect(alert.textContent).not.toContain("status unavailable");
+    expect(within(alert).getByRole("button", { name: "Check again" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -991,9 +1052,37 @@ describe("NewWorkspaceDialog", () => {
       }),
     );
     await renderDialog();
-    expect((await screen.findByRole("alert")).textContent).toBe(
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
       "Your default machine, https://gone.example.test, is not in this fleet. Choose another machine.",
     );
+  });
+
+  it("keeps the not-in-this-fleet block and its Check again when the recheck fails", async () => {
+    preferredTarget = "https://gone.example.test";
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve({
+        data: path === "/snapshot" ? { hosts: [] } : [repoFixture("acme", "widget", 1001)],
+      }),
+    );
+    await renderDialog();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("is not in this fleet");
+    const snapshotReads = () => mockGet.mock.calls.filter(([path]) => path === "/snapshot").length;
+    const before = snapshotReads();
+    mockGet.mockImplementation((path: string) =>
+      path === "/snapshot"
+        ? Promise.reject(new Error("snapshot unavailable"))
+        : Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] }),
+    );
+    await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
+
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn't check again."));
+    const after = screen.getByRole("alert");
+    expect(after.textContent).toContain("is not in this fleet");
+    expect(within(after).getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("uses the preferred devbox and keeps its target separate from fleet peers", async () => {
@@ -1220,6 +1309,65 @@ describe("NewWorkspaceDialog", () => {
   });
 
   it.each([
+    ["with no cached machine list", false],
+    ["with a cached machine list on reopen", true],
+  ])("offers Check again after fleet status fails %s, then creates on the saved node ID", async (_name, cached) => {
+    const nodeID = "0123456789abcdef0123456789abcdef";
+    preferredTarget = nodeID;
+    let fleetUp = cached;
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") {
+        return Promise.resolve({ data: [repoFixture("acme", "widget", 1001), repoFixture("acme", "gadget", 1002)] });
+      }
+      if (path !== "/snapshot") throw new Error(`unexpected GET ${path}`);
+      if (!fleetUp) return Promise.reject(new Error("snapshot unavailable"));
+      return Promise.resolve({
+        data: {
+          hosts: [
+            {
+              configKey: "hub-node",
+              federationRole: "hub",
+              kind: "self",
+              name: "Studio hub",
+              operationAvailability: { workspaceWrite: { available: true } },
+            },
+            {
+              configKey: nodeID,
+              federationRole: "spoke",
+              kind: "remote",
+              name: "Build spoke",
+              operationAvailability: { workspaceWrite: { available: true } },
+            },
+          ],
+        },
+      });
+    });
+    const view = await renderDialog();
+    if (cached) {
+      await screen.findByRole("combobox", { name: "Workspace machine: Build spoke" });
+      view.unmount();
+      fleetUp = false;
+      await renderDialog();
+    }
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Couldn't read its status");
+    // The failed refresh leaves the cached host in place on reopen; without a cache the label says status unavailable.
+    if (cached) screen.getByRole("combobox", { name: "Workspace machine: Build spoke" });
+    else await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
+    expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
+
+    fleetUp = true;
+    await fireEvent.click(within(status).getByRole("button", { name: "Check again" }));
+    await screen.findByRole("combobox", { name: "Workspace machine: Build spoke" });
+    expect(screen.queryByText(/Couldn't read its status/)).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    expect(itemAt(mockPost.mock.calls, 0)[0]).toBe("/fleet/hosts/{host_key}/repo/{provider}/{owner}/{name}/workspaces");
+    expect(itemAt(mockPost.mock.calls, 0)[1]).toMatchObject({ params: { path: { host_key: nodeID } } });
+  });
+
+  it.each([
     ["github", "github.com", false, "Devbox is in maintenance"],
     ["github", "github.example.com", true, "Devboxes currently support only github.com"],
     ["gitlab", "gitlab.com", true, "Devboxes currently support only github.com"],
@@ -1331,7 +1479,8 @@ describe("NewWorkspaceDialog", () => {
     // in flight, so the created workspace must not yank the user away.
     await rerender({ open: false });
     resolvePost({ data: { id: "ws-new" } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The abandoned create still remembers the repo just before it skips navigation.
+    await waitFor(() => expect(localStorage.getItem("kenn-forge:workspace:new_repo")).not.toBeNull());
 
     expect(mockNavigate).not.toHaveBeenCalled();
   });
@@ -1356,11 +1505,10 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
 
     resolveStale({ data: { id: "ws-stale" } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
+    await waitFor(() => expect(discardWorkspaceLaunch("ws-stale", undefined)).toBe("codex"));
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
-    expect(discardWorkspaceLaunch("ws-stale", undefined)).toBe("codex");
 
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith("ws-new", undefined));
@@ -1389,7 +1537,7 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
 
     resolvers[0]?.({ data: { id: "ws-stale" } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => expect(localStorage.getItem("kenn-forge:workspace:new_repo")).not.toBeNull());
 
     // The second create still owns the dialog, so the form stays locked (the
     // submit button still reads "Creating…") and no third request can fire.

@@ -19,6 +19,8 @@ const activityState = vi.hoisted(() => ({
   overdue: 0,
   progress: undefined as string | undefined,
   repoErrors: [] as { repository: string; host: string; error: string; since: string }[],
+  lastError: undefined as string | undefined,
+  triggerSync: vi.fn(),
 }));
 
 const runtime = vi.hoisted(() => ({
@@ -61,7 +63,9 @@ vi.mock("../../context.js", () => ({
         progress: activityState.progress,
         detail_refresh_overdue: activityState.overdue,
         repo_errors: activityState.repoErrors,
+        last_error: activityState.lastError,
       }),
+      triggerSync: activityState.triggerSync,
       getRateLimits: () => ({ provider_pools: {}, local_ceilings: {} }),
       getProviderAvailable: () => activityState.providerAvailable,
     },
@@ -134,6 +138,8 @@ describe("StatusBar Activity counts", () => {
     activityState.overdue = 0;
     activityState.progress = undefined;
     activityState.repoErrors = [];
+    activityState.lastError = undefined;
+    activityState.triggerSync.mockClear();
     runtime.runCommand.mockClear();
   });
 
@@ -246,6 +252,16 @@ describe("StatusBar Activity counts", () => {
     render(StatusBar);
     expect(screen.getByText("12 overdue checks")).toBeTruthy();
     expect(screen.getByTitle(/not checked in 24 hours/)).toBeTruthy();
+  });
+
+  it("starts a sync from the sync error indicator", () => {
+    activityState.lastError = "provider timed out";
+    render(StatusBar);
+
+    const indicator = screen.getByRole("button", { name: "Sync error. Sync again" });
+    expect(indicator.getAttribute("title")).toBe("provider timed out");
+    indicator.click();
+    expect(activityState.triggerSync).toHaveBeenCalledTimes(1);
   });
 
   it("names repositories whose sync keeps failing while a pass runs", async () => {

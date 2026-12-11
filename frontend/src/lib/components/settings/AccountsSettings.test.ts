@@ -222,7 +222,9 @@ describe("AccountsSettings", () => {
 
   it("requires a nonblank organization and token", async () => {
     await openOrganizationForm();
-    expect(screen.getByText("Add a token for one organization. Saving replaces any token it already has.")).toBeTruthy();
+    expect(
+      screen.getByText("Add a token for one organization. Saving replaces any token it already has."),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     expect(screen.getByRole("group", { name: "Host" }).textContent).toContain("github.com");
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
@@ -235,7 +237,13 @@ describe("AccountsSettings", () => {
   });
 
   it("saves an organization token", async () => {
-    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "other-user", ready: true, restartRequired: false });
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "other-user",
+      ready: true,
+      restartRequired: false,
+    });
     await openOrganizationForm();
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
     await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: " org-a " } });
@@ -249,7 +257,13 @@ describe("AccountsSettings", () => {
 
   it("keeps the restart line across visits until restarting", async () => {
     vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
-    vi.mocked(connectAccount).mockResolvedValue({ kind: "github", host: "github.com", login: "other-user", ready: true, restartRequired: true });
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "other-user",
+      ready: true,
+      restartRequired: true,
+    });
     const first = renderWithAppRuntime(AccountsSettings, {});
     await fireEvent.click(await screen.findByRole("button", { name: "Add organization token" }));
     expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();

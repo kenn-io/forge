@@ -2733,6 +2733,10 @@
     viewing?: boolean;
   }
 
+  function runtimeLaunchInFlight(): boolean {
+    return terminalLaunching || launchingKey !== null;
+  }
+
   function fetchRuntimeProgram(
     options: FetchRuntimeOptions = {},
   ) {
@@ -2753,6 +2757,10 @@
           sessions: data.sessions.length,
         });
         if (!isCurrentWorkspace(id, hostKey)) return null;
+        // A launch owns placing and activating its new session; applying a
+        // mid-launch runtime poll first would expose the session in a default
+        // group before the launch handler switches the active leaf or splits it.
+        if (runtimeLive && runtimeLaunchInFlight() && admission === undefined) return null;
         const fingerprint = JSON.stringify(data);
         const acceptedLaunch = pendingWorkspaceLaunch(id, hostKey);
         if (
@@ -2957,13 +2965,14 @@
           return Effect.sync(() => {
             const session = state.session;
             clearClosedSession(session);
-            const group = terminalLayout.terminalGroups.find((candidate) => candidate.id === placement.groupID);
+            const groupsWithoutSession = closeSessionInTerminalGroups(terminalLayout.terminalGroups, session.key);
+            const group = groupsWithoutSession.find((candidate) => candidate.id === placement.groupID);
             const groups = group === undefined
               ? [
-                  ...terminalLayout.terminalGroups,
+                  ...groupsWithoutSession,
                   createTerminalGroup(session.key, placement.groupID),
                 ]
-              : updateTerminalGroupTree(terminalLayout.terminalGroups, placement.groupID, (candidate) => ({
+              : updateTerminalGroupTree(groupsWithoutSession, placement.groupID, (candidate) => ({
                   ...candidate,
                   activeSessionKey: session.key,
                   tree: splitPane(candidate.tree, placement.targetLeafID ?? null, session.key, placement.direction),
@@ -3016,7 +3025,10 @@
           const sessionsWithLaunch = upsertRuntimeSession(session);
           if (placement.insertIntoTree) {
             const groups = addTerminalGroup(terminalLayout.terminalGroups, session.key);
-            const activeGroupID = groups.at(-1)?.id ?? terminalLayout.activeTerminalGroupID;
+            const activeGroupID =
+              terminalGroupForSession(groups, session.key)?.id ??
+              groups.at(-1)?.id ??
+              terminalLayout.activeTerminalGroupID;
             terminalLayout = normalizeLayoutForSessions(
               sessionsWithLaunch,
               layoutWithTerminalGroups(
@@ -4128,7 +4140,7 @@
     const execution = appRuntime.runCommand(
       pollWhileVisible(
         Effect.suspend(() =>
-          isCurrentWorkspace(id, hostKey)
+          isCurrentWorkspace(id, hostKey) && !runtimeLaunchInFlight()
             ? fetchRuntimeProgram({ viewing: true }).pipe(Effect.asVoid)
             : Effect.void,
         ),

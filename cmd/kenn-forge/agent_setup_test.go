@@ -361,6 +361,34 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 	}
 }
 
+func TestAgentSetupLegacyMCPOffWithoutDefaultConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KENN_FORGE_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude"))
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+	legacy := filepath.Join(home, ".config", "middleman")
+	require.NoError(t, os.MkdirAll(legacy, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte("[mcp]\nenabled = false\n"), 0o600))
+	runner := &startingDaemonRunner{onStart: func(string) error { return nil }}
+	var out bytes.Buffer
+	cmd := newAgentCommand(loadMCPQuickstart, runner)
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"setup", "--agent", "claude"})
+	_ = cmd.ExecuteContext(t.Context())
+	assert.Zero(t, runner.starts)
+	assert.NoFileExists(t, config.DefaultConfigPath())
+	hint := out.String()
+	assert.Contains(t, hint, "kenn-forge daemon start")
+	assert.Contains(t, hint, "set `[mcp].enabled = true`")
+
+	info, err := loadMCPQuickstart(t.Context(), config.DefaultConfigPath(), time.Second)
+	require.NoError(t, err)
+	assert.False(t, info.Enabled)
+}
+
 func TestAgentSetupStartFailure(t *testing.T) {
 	home := setupAgentTest(t, filepath.Join(t.TempDir(), "data"))
 	runner := &startingDaemonRunner{onStart: func(string) error { return errors.New("daemon start: port in use") }}

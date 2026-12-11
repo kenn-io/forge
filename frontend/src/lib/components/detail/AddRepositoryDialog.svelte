@@ -1,18 +1,20 @@
 <script module lang="ts">
-  import type { RoutableItemRef } from "../../stores/router.svelte.js";
+  import { getURLChangeCount, type RoutableItemRef } from "../../stores/router.svelte.js";
   import type { ResolvableItemReference } from "../../utils/item-reference.js";
 
   interface Offer {
     readonly ref: ResolvableItemReference;
     readonly onNavigate: (item: RoutableItemRef) => void;
+    readonly urlChangesAtOffer: number;
   }
 
   let offer = $state<Offer | null>(null);
 
   // Offers to add the repository of a reference Forge doesn't track, then
-  // opens the item through onNavigate, the opener of the link that was clicked.
+  // opens the item through onNavigate, the opener of the link that was clicked,
+  // unless the user has navigated elsewhere in the meantime.
   export function offerAddRepository(ref: ResolvableItemReference, onNavigate: (item: RoutableItemRef) => void): void {
-    offer = { ref, onNavigate };
+    offer = { ref, onNavigate, urlChangesAtOffer: getURLChangeCount() };
   }
 </script>
 
@@ -35,9 +37,9 @@
   }
 
   function open(item: RoutableItemRef): void {
-    const navigateTo = offer?.onNavigate;
+    const current = offer;
     close();
-    navigateTo?.(item);
+    if (current && getURLChangeCount() === current.urlChangesAtOffer) current.onNavigate(item);
   }
 
   function openOnProvider(): void {

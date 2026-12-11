@@ -7,6 +7,7 @@
   import { STORES_KEY } from "../../context.js";
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import AddRepositoryDialog, { offerAddRepository } from "./AddRepositoryDialog.svelte";
+  import type { RoutableItemRef } from "../../stores/router.svelte.js";
   import type { ResolvableItemReference } from "../../utils/item-reference.js";
 
   type Props = Partial<ComponentProps<typeof AddRepositoryAction>> & {
@@ -14,9 +15,10 @@
     stores: { settings: { setConfiguredRepos: (repos: unknown) => void }; sync: { refreshSyncStatus: () => void } };
     /** Renders the dialog offering this reference instead of the action. */
     offer?: ResolvableItemReference;
+    onNavigate?: (item: RoutableItemRef) => void;
   };
 
-  let { client, stores, offer, ...props }: Props = $props();
+  let { client, stores, offer, onNavigate = () => {}, ...props }: Props = $props();
   const runtime = untrack(() => makeAppRuntime(client));
   setAppRuntime(runtime);
   setContext(STORES_KEY, untrack(() => stores));
@@ -24,7 +26,7 @@
     Effect.runFork(runtime.disposeEffect);
   });
   $effect(() => {
-    if (offer) offerAddRepository(offer, () => {});
+    if (offer) offerAddRepository(offer, onNavigate);
   });
 </script>
 

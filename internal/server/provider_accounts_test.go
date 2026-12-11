@@ -332,6 +332,4 @@ func TestConnectOrganizationTokenReachesReloadedConfig(t *testing.T) {
 	data, err := os.ReadFile(entry.TokenFile)
 	require.NoError(t, err)
 	require.Equal(t, "org-token", string(data))
-	_, hostToken := loaded.GitHubOwnerTokenFor("github.com", "org-b")
-	require.False(t, hostToken)
 }

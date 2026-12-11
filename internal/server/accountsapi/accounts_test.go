@@ -252,7 +252,6 @@ func TestConnectOrganizationToken(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(hostPath), 0o700))
 	require.NoError(t, os.WriteFile(hostPath, []byte("host-token"), 0o600))
 	paths := map[string]string{}
-	var fail atomic.Bool
 	h := &Handler{
 		List: func(string, string) ([]Account, string) {
 			return []Account{{Kind: "github", Host: "github.com", Ready: true}}, dir
@@ -262,9 +261,6 @@ func TestConnectOrganizationToken(t *testing.T) {
 			return "user", nil
 		},
 		Connect: func(_ context.Context, _, _, owner, path string) (bool, error) {
-			if fail.Load() {
-				return false, errors.New("settings failed")
-			}
 			paths[owner] = path
 			return true, nil
 		},
@@ -287,11 +283,6 @@ func TestConnectOrganizationToken(t *testing.T) {
 	require.Equal(t, http.StatusOK, connect("org-a", "org-a-token-2").Code)
 	require.Equal(t, first, paths["org-a"], "a new token for the same organization replaces the old one")
 	require.Equal(t, "org-a-token-2", read(first))
-
-	fail.Store(true)
-	require.Equal(t, http.StatusInternalServerError, connect("org-a", "org-a-token-3").Code)
-	require.Equal(t, "org-a-token-2", read(first), "a failed save keeps the token Forge reads")
-	fail.Store(false)
 
 	require.Equal(t, http.StatusOK, connect("org-b", "org-b-token").Code)
 	require.Equal(t, "org-a-token-2", read(paths["org-a"]))

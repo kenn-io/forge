@@ -176,23 +176,27 @@ describe("RepoTeamPicker", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  it("offers the organization token link when the team lookup fails", async () => {
-    listTeams.mockRejectedValue(new Error("GitHub denied access to acme."));
-    renderPicker();
-
-    expect(await screen.findByRole("button", { name: "Add a token for acme" })).toBeTruthy();
-  });
-
-  it("links a failed team repository lookup to the organization token form", async () => {
+  it.each([
+    ["the team lookup fails", () => listTeams.mockRejectedValue(new Error("GitHub denied access to acme.")), false],
+    ["the organization has no visible teams", () => listTeams.mockResolvedValue([]), false],
+    [
+      "a team's repository lookup fails",
+      () => {
+        listTeams.mockResolvedValue([{ slug: "payments", name: "Payments" }]);
+        listTeamRepos.mockRejectedValue(new Error("GitHub denied access to acme's payments team."));
+      },
+      true,
+    ],
+  ])("links to the organization token form when %s", async (_name, arrange, choosesTeam) => {
     const { navigate } = await import("../stores/router.svelte.js");
-    listTeams.mockResolvedValue([{ slug: "payments", name: "Payments" }]);
-    listTeamRepos.mockRejectedValue(new Error("GitHub denied access to acme's payments team."));
+    vi.mocked(navigate).mockClear();
+    arrange();
     const { onClose } = renderPicker();
 
-    await chooseTeam("Payments");
-    expect((await screen.findByRole("alert")).textContent).toContain("denied access");
-    await fireEvent.click(screen.getByRole("button", { name: "Add a token for acme" }));
-    expect(onClose).toHaveBeenCalled();
+    if (choosesTeam) await chooseTeam("Payments");
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a token for acme" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith("/settings?section=settings-accounts&organization=acme");
   });
 
@@ -211,7 +215,6 @@ describe("RepoTeamPicker", () => {
     expect((await screen.findByRole("status")).textContent).toContain(
       "No teams in acme are visible to this credential.",
     );
-    expect(screen.getByRole("button", { name: "Add a token for acme" })).toBeTruthy();
   });
 
   it("waits for an organization choice when several are configured and drops a replaced team reply", async () => {

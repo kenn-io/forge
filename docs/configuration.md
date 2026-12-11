@@ -543,12 +543,14 @@ agents can find work by meaning instead of keywords, for example when building
 a worklist about "flaky CI" or looking for duplicates of a bug. Code and diffs
 are never embedded.
 
-To enable local search, run `kenn-forge embeddings local`. Forge prefers a
-running Ollama with Nomic, then the shared built-in server. With your consent,
-setup downloads missing shared assets. Run setup again if you want to switch
-from automatic discovery or a configured endpoint to the built-in server; a
-configured endpoint takes precedence over `local_embeddings = "builtin"`.
-Restart Forge after setup.
+To enable local search, open **Settings → Search by meaning**, click
+**Turn on**, then **Restart now**. You can also run `kenn-forge embeddings
+local` and restart Forge. Forge prefers a running Ollama with Nomic, then the
+shared built-in server, and downloads missing shared assets once you approve.
+If the local model later goes missing, the same panel offers **Turn on**
+again. Run the command again if you want to switch from automatic discovery
+or a configured endpoint to the built-in server; a configured endpoint takes
+precedence over `local_embeddings = "builtin"`.
 
 Turning on the built-in server records a shared choice. When another Kenn app
 records that choice, the Forge that syncs providers enables the built-in server
@@ -596,8 +598,10 @@ The Forge that syncs providers builds the index in `semantic.db` under
 `[embeddings]` or `local_embeddings` requires a restart. If you switch a
 compatible Nomic recipe to the built-in server, Forge keeps the existing index.
 Changing the model, width, fingerprint salt, or prefix rebuilds the index, and
-searches return partial results while the backfill runs. The index is derived
-data. Deleting `semantic.db` only costs a rebuild.
+searches return partial results while the backfill runs. After you first turn
+on search by meaning, results are also incomplete until Forge finishes indexing
+existing pull requests and issues. The index is derived data. Deleting
+`semantic.db` only costs a rebuild.
 
 ## Workspace agents
 

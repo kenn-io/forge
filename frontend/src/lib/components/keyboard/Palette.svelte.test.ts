@@ -536,7 +536,7 @@ describe("Palette", () => {
 
   it("Meaning mode shows why semantic search is unavailable", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
-    const detail = "enable semantic search with kenn-forge embeddings local on the Forge that syncs providers";
+    const detail = "Search by meaning couldn't start. Check Forge's log.";
     const unavailable = new GeneratedProblemResponse(
       { status: 503, code: "serviceUnavailable", title: "Service Unavailable", detail },
       new Response(null, { status: 503 }),
@@ -552,6 +552,36 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "flaky ci" } });
 
     await waitFor(() => expect(screen.getByText(detail)).toBeTruthy());
+  });
+
+  it("Meaning mode offers Set up when search by meaning is off", async () => {
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    const off = new GeneratedProblemResponse(
+      {
+        status: 503,
+        code: "serviceUnavailable",
+        title: "Service Unavailable",
+        detail: "Search by meaning is off. Turn it on in Settings.",
+        details: { reason: "semanticSearchOff" },
+      },
+      new Response(null, { status: 503 }),
+    );
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: vi.fn(async () => Promise.reject(off)) },
+      IssuesService: { listIssues: vi.fn(async () => Promise.reject(off)) },
+    });
+    const { rerender } = render(Palette, { props: { client } });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "flaky ci" } });
+
+    const setUp = await screen.findByRole("button", { name: "Set up" });
+    expect(screen.getByText(/Search by meaning is off/)).toBeTruthy();
+    expect(screen.queryByText("Search by meaning is off. Turn it on in Settings.")).toBeNull();
+    await fireEvent.click(setUp);
+    expect(window.location.pathname + window.location.search).toBe("/settings?section=settings-search-by-meaning");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
   });
 
   it("searches unloaded titles for short Meaning queries", async () => {

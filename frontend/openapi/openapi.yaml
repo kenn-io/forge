@@ -10363,6 +10363,56 @@ components:
         - drained_ack_generation
         - preparation_digest
       type: object
+    SearchByMeaningStatus:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/SearchByMeaningStatus.json
+          format: uri
+          readOnly: true
+          type: string
+        download_bytes:
+          description: Bytes Turn on would download, about; zero when nothing is missing.
+          format: int64
+          type: integer
+        downloaded:
+          description: Bytes downloaded so far while downloading.
+          format: int64
+          type: integer
+        error:
+          description: What stopped the last Turn on.
+          type: string
+        ollama_available:
+          description: Whether Turn on would use Ollama on this computer instead of downloading.
+          type: boolean
+        repairable:
+          description: Whether Turn on can download the unavailable model again.
+          type: boolean
+        state:
+          description: "Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."
+          enum:
+            - hub
+            - downloading
+            - restart
+            - failed
+            - unavailable
+            - "on"
+            - "off"
+          type: string
+        total:
+          description: Total bytes to download while downloading; zero when unknown.
+          format: int64
+          type: integer
+      required:
+        - state
+        - download_bytes
+        - ollama_available
+        - repairable
+        - downloaded
+        - total
+      type: object
     SecurityAlertIdentifierResponse:
       additionalProperties: false
       properties:
@@ -10664,6 +10714,9 @@ components:
           type: array
         roborev:
           $ref: "#/components/schemas/RoborevSettingsResponse"
+        search_by_meaning_restart_required:
+          description: Whether search by meaning was turned on and waits for a restart.
+          type: boolean
         sync:
           $ref: "#/components/schemas/SyncSettingsResponse"
         terminal:
@@ -11942,6 +11995,24 @@ components:
         instance_id:
           format: uuid
           type: string
+      type: object
+    TurnOnSearchByMeaningInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/TurnOnSearchByMeaningInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        shown_bytes:
+          description: The download size Settings showed; a clearly larger download stops before it starts.
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - shown_bytes
       type: object
     UnpreparedWorkspace:
       additionalProperties: false
@@ -30908,6 +30979,49 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Restart Forge
+      tags:
+        - Settings
+  /settings/search-by-meaning:
+    get:
+      operationId: get-search-by-meaning
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchByMeaningStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Get search by meaning status on this Forge
+      tags:
+        - Settings
+    post:
+      operationId: turn-on-search-by-meaning
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TurnOnSearchByMeaningInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchByMeaningStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Turn on search by meaning on this Forge
       tags:
         - Settings
   /settings/terminal/rex:

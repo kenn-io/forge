@@ -7,7 +7,8 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { mountBrowserApp, type MountedBrowserApp } from "./test/browserAppHarness.js";
+import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
+import { SEARCH_MODE_KEY } from "./lib/stores/keyboard/palette-semantic.js";
 import { mockSettings } from "./test/mockApiFetch.js";
 
 const WAIT = 10_000;
@@ -21,9 +22,49 @@ function navLabels(): string[] {
 describe("settings sidebar search", () => {
   let mounted: MountedBrowserApp | null = null;
 
-  afterEach(() => {
+  afterEach(async () => {
     mounted?.unmount();
     mounted = null;
+    localStorage.clear();
+    await resetKeyboardModuleState();
+  });
+
+  it("opens search by meaning settings from the palette's Set up", async () => {
+    await page.viewport(1280, 900);
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    const off = () =>
+      Response.json(
+        {
+          status: 503,
+          code: "serviceUnavailable",
+          title: "Service Unavailable",
+          detail: "Search by meaning is off. Turn it on in Settings.",
+          details: { reason: "semanticSearchOff" },
+        },
+        { status: 503, headers: { "content-type": "application/problem+json" } },
+      );
+    mounted = await mountBrowserApp("/pulls", {
+      overrides: [
+        (req) => (req.url.searchParams.get("semantic") === "true" ? off() : null),
+        (req) =>
+          req.url.pathname === "/api/v1/settings/search-by-meaning"
+            ? Response.json({
+                state: "off",
+                download_bytes: 295_000_000,
+                ollama_available: false,
+                repairable: false,
+                downloaded: 0,
+                total: 0,
+              })
+            : null,
+      ],
+    });
+    await page.getByRole("button", { name: "Open command palette" }).click();
+    await page.getByRole("textbox", { name: "Search command palette" }).fill("flaky ci");
+    await page.getByRole("button", { name: "Set up" }).click();
+
+    await expect.element(page.getByRole("heading", { name: "Search by meaning", exact: true })).toBeVisible();
+    await expect.element(page.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeVisible();
   });
 
   it("opens repository settings from the pull list", async () => {
@@ -36,7 +77,7 @@ describe("settings sidebar search", () => {
   it("puts general settings first and opens the existing section links", async () => {
     await page.viewport(1280, 900);
     mounted = await mountBrowserApp("/settings");
-    await vi.waitFor(() => expect(navLabels()).toHaveLength(15), WAIT);
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(16), WAIT);
     expect(document.querySelector(".kit-settings__group-title")?.textContent?.trim()).toBe("General");
     expect(navLabels().slice(0, 2)).toEqual(["Appearance", "Visible modes"]);
     await expect.element(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
@@ -74,7 +115,7 @@ describe("settings sidebar search", () => {
   it("filters categories by keywords, shows an empty notice, and restores on clear", async () => {
     await page.viewport(1280, 900);
     mounted = await mountBrowserApp("/settings");
-    await vi.waitFor(() => expect(navLabels()).toHaveLength(15), WAIT);
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(16), WAIT);
 
     const search = document.querySelector<HTMLInputElement>(".kit-settings__sidebar-header input[type='search']");
     expect(search).not.toBeNull();
@@ -100,14 +141,14 @@ describe("settings sidebar search", () => {
     expect(document.querySelector(".settings-page")?.textContent).toContain("No matching settings");
 
     await setQuery("");
-    await vi.waitFor(() => expect(navLabels()).toHaveLength(15), WAIT);
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(16), WAIT);
     expect(document.querySelector(".settings-page")?.textContent).not.toContain("No matching settings");
   });
 
   it("keeps the selected category while it is filtered out and restores it on clear", async () => {
     await page.viewport(1280, 900);
     mounted = await mountBrowserApp("/settings");
-    await vi.waitFor(() => expect(navLabels()).toHaveLength(15), WAIT);
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(16), WAIT);
 
     const workspacesButton = Array.from(document.querySelectorAll<HTMLButtonElement>(".kit-settings__nav-item")).find(
       (btn) => btn.textContent?.includes("Workspaces"),
@@ -134,7 +175,7 @@ describe("settings sidebar search", () => {
   it("'Back to app' routes to an in-app view rather than browser history", async () => {
     await page.viewport(1280, 900);
     mounted = await mountBrowserApp("/settings");
-    await vi.waitFor(() => expect(navLabels()).toHaveLength(15), WAIT);
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(16), WAIT);
 
     // The fix's contract is that this control must not fall back to
     // window.history.back(): on a direct or bookmarked /settings entry the
@@ -183,7 +224,7 @@ describe("settings sidebar search", () => {
       ],
     });
 
-    await vi.waitFor(() => expect(navLabels()).toHaveLength(15), WAIT);
+    await vi.waitFor(() => expect(navLabels()).toHaveLength(16), WAIT);
     expect(navLabels()).toContain("Kata mappings");
     expect(mounted.api.requests.filter((req) => req.url.pathname.includes("/kata/daemons"))).toHaveLength(1);
     await vi.waitFor(

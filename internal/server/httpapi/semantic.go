@@ -1,9 +1,17 @@
 package httpapi
 
 import (
+	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
+
+	"go.kenn.io/forge/internal/semantic"
 )
+
+// SemanticSearchOffReason marks a semantic list request that can't run until
+// search by meaning is turned on in Settings, so clients can offer Set up.
+const SemanticSearchOffReason = "semanticSearchOff"
 
 // SemanticSearchAvailable validates a list request that ranks by meaning: it
 // needs q and an embedding index on this node.
@@ -12,7 +20,7 @@ func SemanticSearchAvailable(q string, indexed bool) error {
 		return Validation("query.q", "semantic ranking requires q")
 	}
 	if !indexed {
-		return ServiceUnavailable("enable semantic search with kenn-forge embeddings local on the Forge that syncs providers")
+		return semanticSearchOff()
 	}
 	return nil
 }
@@ -21,5 +29,16 @@ func SemanticSearchAvailable(q string, indexed bool) error {
 // embedding endpoint, without echoing endpoint details to the client.
 func SemanticSearchFailed(err error) error {
 	slog.Warn("semantic search failed", "err", err)
-	return ServiceUnavailable("semantic search failed; check the embeddings endpoint or run kenn-forge embeddings local")
+	if errors.Is(err, semantic.ErrModelUnavailable) {
+		return semanticSearchOff()
+	}
+	return ServiceUnavailable("Search by meaning failed. Check that its model is running, or open Search by meaning in Settings.")
+}
+
+func semanticSearchOff() error {
+	return NewProblem(
+		http.StatusServiceUnavailable, CodeServiceUnavailable,
+		"Search by meaning is off. Turn it on in Settings.",
+		map[string]any{"reason": SemanticSearchOffReason},
+	)
 }

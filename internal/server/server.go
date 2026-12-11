@@ -134,6 +134,9 @@ type ServerOptions struct {
 	// SemanticSearch is the provider owner's embedding index. Nil disables
 	// semantic list ranking on this node; a spoke forwards it to its hub.
 	SemanticSearch *semantic.Indexer
+	// SearchByMeaning lets Settings turn on search by meaning. Nil on a node
+	// that doesn't sync providers.
+	SearchByMeaning *SearchByMeaningOptions
 	// TerminalClipboard overrides native clipboard integration in tests.
 	TerminalClipboard systemclipboard.Writer
 	// HostCheck overrides the Host validation middleware options.
@@ -183,6 +186,7 @@ type Server struct {
 	// config-file watcher reload can detect when those changed and
 	// surface restart_required to the UI without ever mutating them.
 	bootCfgSnapshot     configreload.StartupConfigSnapshot
+	searchByMeaning     *searchByMeaning
 	fleetEnabledAtBoot  bool
 	runtimeStripEnvVars []string
 	ptyOwnerClient      *ptyowner.Client
@@ -592,6 +596,7 @@ func newServer(
 		streamCancel:            streamCancel,
 		bgDeadline:              bgDeadline,
 		workspaceDependentsDone: make(chan struct{}),
+		searchByMeaning:         newSearchByMeaning(options.SearchByMeaning),
 	}
 	// The T3 Code client must exist before wireHandlers and the runtime
 	// manager capture it. Execution workers never serve the embedded chat.

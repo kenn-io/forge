@@ -36,6 +36,8 @@ type SettingsResponse struct {
 	MCP           McpSettingsResponse             `json:"mcp"`
 	Mobile        MobileConnectionResponse        `json:"mobile"`
 	Roborev       RoborevSettingsResponse         `json:"roborev"`
+	// SearchByMeaningRestartRequired is true after Turn on until Forge restarts.
+	SearchByMeaningRestartRequired bool `json:"search_by_meaning_restart_required,omitempty" doc:"Whether search by meaning was turned on and waits for a restart."`
 	// ProviderSettingsLoaded is false on a spoke whose response lacks the hub's
 	// settings; its hub-owned fields then hold spoke-local values.
 	ProviderSettingsLoaded bool `json:"provider_settings_loaded" doc:"Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are."`

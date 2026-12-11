@@ -148,6 +148,7 @@ func (s *Server) buildLocalSettingsResponse(
 		Roborev: spokeapi.RoborevSettingsResponse{
 			InitManagedClones: roborev.InitManagedClones,
 		},
+		SearchByMeaningRestartRequired: s.searchByMeaningRestartRequired(),
 	}, nil
 }
 

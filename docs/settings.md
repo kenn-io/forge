@@ -26,6 +26,7 @@ category.
 | Workspace agents | Enable agents and edit the command, arguments, and environment used to launch each one. |
 | Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. Multiple quick actions can share a label when each targets a different agent. |
 | Fleet federation | Connect remote Forge hosts and control which sessions they share. |
+| Search by meaning | Turn on search by meaning, which finds pull requests and issues from a description. The panel shows the download size before anything downloads, and offers **Turn on** again if the local model goes missing. Results are incomplete until Forge finishes indexing existing pull requests and issues. On a fleet spoke, the hub manages it. |
 | MCP companion | Enable or disable the local MCP companion, configure its listener port and diff cache size, and inspect its endpoint. |
 
 Each form saves from its own panel, and you can switch between categories
@@ -46,10 +47,10 @@ configuration-file option, see [Airplane mode](configuration.md#airplane-mode).
 
 ## Settings that apply after a restart
 
-**Sync → Sync every**, **Activity → Notifications**, **MCP companion**, and
-**Fleet federation** take effect when Forge restarts. After you save a change
-that needs a restart, the panel shows **Restart now**; Settings reconnects once
-Forge is back. If the saved settings fail to load or a configured port is
+**Sync → Sync every**, **Activity → Notifications**, **Search by meaning**,
+**MCP companion**, and **Fleet federation** take effect when Forge restarts.
+After you save a change that needs a restart, the panel shows **Restart now**;
+Settings reconnects once Forge is back. If the saved settings fail to load or a configured port is
 already in use, Forge reports the error and keeps running. On a fleet spoke,
 Sync and Notifications belong to the hub, so the row says they apply after the
 hub restarts.

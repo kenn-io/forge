@@ -45,6 +45,8 @@ export interface SettingsResponse {
   repo_presets: RepoPreset[];
   repos: ConfiguredRepoStatus[];
   roborev: RoborevSettingsResponse;
+  /** Whether search by meaning was turned on and waits for a restart. */
+  search_by_meaning_restart_required?: boolean;
   sync: SyncSettingsResponse;
   terminal: Terminal;
   workspaces: WorkspaceSettingsResponse;

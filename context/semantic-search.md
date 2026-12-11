@@ -61,6 +61,11 @@ semantic ranking of the pull request and issue lists.
   list's `merged` and `closed_unmerged` states
   (`internal/mcpserver/tools_read.go::Server.searchPulls`).
 - The command palette's Meaning mode ranks through the same list routes; it
-  keeps commands and docs local and shows the server's problem detail when
-  semantic search is unavailable
+  keeps commands and docs local, offers **Set up** when the problem's
+  `details.reason` is `semanticSearchOff`, and otherwise shows its detail
   (`frontend/src/lib/stores/keyboard/palette-semantic.ts::rankByMeaning`).
+- Settings turns it on and repairs a missing local model: status reads the
+  startup selection, the running index, and whether a search failed with
+  `semantic.ErrModelUnavailable`; Turn on downloads, saves the default local
+  recipe when none is configured, and asks for a restart
+  (`internal/server/search_by_meaning.go`).

@@ -63,7 +63,7 @@
 
 <div class="connect">
   {#if organizationForm}<div>Add a token for one organization. Saving replaces any token it already has.</div>{/if}
-  <div class="fields">
+  <div class="fields" class:organization={organizationForm}>
     {#if fixedHost}
       <div class="field" role="group" aria-labelledby={hostLabelId}><span id={hostLabelId}>Host</span><span class="host">{host}</span></div>
     {:else}
@@ -82,11 +82,13 @@
   .connect { display: grid; justify-items: start; gap: var(--space-3); }
   .fields { display: grid; grid-template-columns: repeat(4, auto); gap: var(--space-3); align-items: end; }
   .fields > .hint { grid-column: 2; grid-row: 2; }
+  .fields.organization { grid-template-columns: repeat(5, auto); }
+  .fields.organization > .hint { grid-column: 3; }
   .fields:has(> .hint) { margin-bottom: var(--space-4); }
   label, .field { display: grid; gap: var(--space-1); }
   .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }
   .error { color: var(--accent-red); margin: 0; }
   .hint { contain: inline-size; justify-self: stretch; margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .hint code { font-size: inherit; }
-  @media (max-width: 640px) { .fields { grid-template-columns: minmax(0, 1fr); align-items: stretch; } .fields > .hint { grid-column: auto; grid-row: auto; } }
+  @media (max-width: 640px) { .fields, .fields.organization { grid-template-columns: minmax(0, 1fr); align-items: stretch; } .fields > .hint, .fields.organization > .hint { grid-column: auto; grid-row: auto; } }
 </style>

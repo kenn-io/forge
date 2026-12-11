@@ -31,7 +31,7 @@ raw markdown at /docs/<page>.md, and the docs index at /docs/index.md.
 - [External PR context](https://forge.kenn.io/docs/external-pr-context.md): Private PR cards and actions from configured CLI integrations
 - [Faster GitHub updates](https://forge.kenn.io/docs/activity-relay.md): Connect Forge to a shared relay, run the service, configure webhooks, and check a real update
 - [Commands](https://forge.kenn.io/docs/commands.md): CLI command reference for the kenn-forge binary
-- [Devboxes](https://forge.kenn.io/docs/devboxes.md): Run agent workspaces in Linux accounts over Tailscale, with organization-scoped GitHub App access
+- [Devboxes](https://forge.kenn.io/docs/devboxes.md): Run agent workspaces in Linux accounts over Tailscale, with account-scoped GitHub App access
 - [Federated fleet](https://forge.kenn.io/docs/federated-fleet.md): Why to use a hub-and-spoke fleet, how ownership works, and how to set it up
 - [MCP companion](https://forge.kenn.io/docs/kenn-forge-mcp.md): Model Context Protocol server for agent access to the console
 - [GitHub CLI shim](https://forge.kenn.io/docs/gh-shim.md): Answer repeated agent gh pr list and view queries from synced Forge data

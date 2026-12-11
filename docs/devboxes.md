@@ -75,23 +75,27 @@ account. Your personal GitHub credentials stay on the controller.
 
 Repository access follows these steps:
 
-1. **The operator enables the repository.** Your operator installs the
-   organization's GitHub App on the repositories you need and adds developer
-   accounts to the broker configuration. Connecting a devbox in Forge does not
-   itself grant GitHub access.
+1. **The operator enables the repository.** Your operator installs a GitHub App
+   on each organization or personal user account whose repositories you need,
+   lists those installations in the broker configuration, and adds developer
+   accounts. Connecting a devbox in Forge does not itself grant GitHub access.
 2. **Git asks for a credential.** When Forge clones a repository, or when Git
    fetches or pushes from a managed worktree, Git asks the broker for access to
-   that specific repository. Agents and SSH shells use the same Git helper. For
-   forks the App can read, developer `git` requests use the App token of the fork's
-   immediate organization parent, including terminal pushes such as
+   that specific repository. Agents and SSH shells use the same Git helper. The
+   broker routes the request by repository owner to the matching installation.
+   For forks an organization installation can read, developer `git` requests use
+   the App token of the fork's immediate organization parent, including terminal
+   pushes such as
    `git push https://github.com/contributor-a/project.git HEAD:feature-branch`.
    GitHub limits those pushes to open pull request heads with maintainer edits
    allowed.
 3. **The broker identifies the caller and checks access.** The request goes over
    a local Unix socket, where Linux supplies the caller's user ID. The broker
-   looks up that ID in its configured account list and checks the linked GitHub
-   user's current organization membership, repository permissions, configured
-   App installation, and repository identity.
+   looks up that ID in its configured account list and verifies the matching App
+   installation and repository identity. For organization installations, it
+   checks the linked GitHub user's current organization membership and
+   repository permissions. For personal user installations, it verifies that the
+   linked GitHub user ID owns that personal account.
 4. **Git receives a temporary token.** The broker requests a GitHub App
    installation token scoped to that single repository. Read access lets you
    clone and fetch, and write access also permits pushes, subject to GitHub's
@@ -244,20 +248,25 @@ tokens out of source control and deployment logs.
 
 ### GitHub App and branch rules
 
-Create this GitHub App once for your organization in GitHub's browser UI. It is
-separate from any App your controller uses to sync GitHub data. The same
-installation can serve multiple devboxes, and you do not create an App per host
-or developer. The examples below use `example-org`, `project-a`, and `user-a`.
-Replace them with your organization, pilot repository, and developer login.
+Create a GitHub App for each organization you want devboxes to reach, and
+optionally for a developer's personal GitHub account. These Apps are separate
+from any App your controller uses to sync GitHub data. The same installation can
+serve multiple devboxes, and a single broker can hold multiple organization and
+personal user installations at once. The examples below use `example-org`,
+`project-a`, and `user-a`. Replace them with your organizations, pilot
+repository, and developer login.
 
 #### Register and install the App
 
-Before you start, sign in to GitHub as an organization owner or authorized App
-manager, and prepare a disposable repository in that organization for the push
-and branch-rule checks below.
+For an organization, sign in to GitHub as an organization owner or authorized
+App manager, and prepare a disposable repository in that organization for the
+push and branch-rule checks below. For a personal account, sign in as that user
+and open your personal **Settings → Developer settings → GitHub Apps → New
+GitHub App**.
 
-1. Open your **organization's Settings → Developer settings → GitHub Apps →
-   New GitHub App**. Do not create the App under your personal account.
+1. For an organization, open your **organization's Settings → Developer
+   settings → GitHub Apps → New GitHub App**. For a personal account, create the
+   App under that personal account's developer settings.
 2. Enter a globally unique name, such as `example-org-devboxes`. For
    **Homepage URL**, enter your organization's website or GitHub page. You do
    not need a running Forge server or a public callback endpoint to register the
@@ -275,13 +284,14 @@ and branch-rule checks below.
    | Repository | Checks | Read-only |
    | Repository | Commit statuses | Read-only |
    | Repository | Metadata | Read-only (automatic) |
-   | Organization | Members | Read-only |
+   | Organization | Members | Read-only (organization installations only) |
 
+   Personal GitHub user accounts do not have organization member permissions;
+   leave **Organization → Members** at **No access** for a personal account App.
    The Workflows permission lets writable accounts push changes to workflow
    files, and the broker requests it only when the installation has granted
    **Workflows: write**. If you are updating an existing App, add the permission
-   and have an organization owner accept the updated permissions on the
-   installation.
+   and accept the updated permissions on the installation.
 
 5. For **Where can this GitHub App be installed?**, select **Only on this
    account**, then click **Create GitHub App**.
@@ -289,10 +299,10 @@ and branch-rule checks below.
    ID. Under **Private keys**, click **Generate a private key**. Store the
    downloaded PEM file on your trusted operator workstation, outside Git, with
    mode `0600`. You do not need a client secret.
-7. Open **Install App** and select your organization. Choose **All repositories**
-   for organization-wide devbox access, or **Only select repositories** for a
-   limited rollout, then click **Install**. Complete the branch-rule checks
-   below before granting access to production repositories.
+7. Open **Install App** and select your organization or personal account. Choose
+   **All repositories** or **Only select repositories** for a limited rollout,
+   then click **Install**. Complete the branch-rule checks below before granting
+   access to production repositories.
 
 These follow GitHub's standard
 [registration](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app),
@@ -308,30 +318,45 @@ workstation. Do not sign in with a personal GitHub credential on the devbox.
 
 ```sh
 gh api --paginate /orgs/example-org/installations \
-  --jq '.installations[] | {app_slug, app_id, installation_id: .id, repository_selection}'
-gh api /orgs/example-org --jq .id
-gh api /users/user-a --jq '{id, login}'
+  --jq '.installations[] | {app_slug, app_id, installation_id: .id, account: .account.login, account_id: .account.id, account_type: .account.type, repository_selection}'
+gh api /orgs/example-org --jq '{id, login, type}'
+gh api /users/user-a --jq '{id, login, type}'
 ```
 
-Find the installation whose `app_slug` matches the App you created, and copy its
-`app_id`, its `installation_id`, and the organization's `id` into the broker
-TOML below. Use the user's `id` for `github_user_id`, and use that developer's
-Linux account ID for `uid`. None of these IDs are secrets.
+For a personal user installation, list your user installations from the same
+workstation:
 
-Have your deployment tooling install the PEM at `private_key_file`, readable
-only by the broker service account and never by development accounts. Host
-administrators remain trusted with this organization-scoped App authority. Keep
-the PEM out of source control and logs. The App authenticates pushes, while each
-developer's commit name and GitHub noreply email determine commit attribution.
+```sh
+gh api --paginate /user/installations \
+  --jq '.installations[] | select(.account.type == "User") | {app_slug, app_id, installation_id: .id, account: .account.login, account_id: .account.id, account_type: .account.type, repository_selection}'
+```
+
+Find each installation whose `app_slug` matches the App you created, and copy
+its `app_id`, `installation_id`, `account`, `account_id`, and `account_type`
+(`Organization` or `User`) into an `[[installations]]` block in the broker TOML
+below. Use each user's numeric `id` for `github_user_id`, and use that
+developer's Linux account ID for `uid`. None of these IDs are secrets.
+
+Have your deployment tooling install each PEM at its `private_key_file`,
+readable only by the broker service account and never by development accounts.
+Two installations of the same App may point to the same `private_key_file`. Host
+administrators remain trusted with these App keys. Keep every PEM out of source
+control and logs. The App authenticates pushes, while each developer's commit
+name and GitHub noreply email determine commit attribution.
 
 Before issuing a short-lived installation token for one repository, the broker
-checks the GitHub ID rostered for the calling Unix UID, that GitHub user's
-current organization membership, the repository identity, and the repository
-permission. Read-only collaborators get read-only Git access, and token caching
-does not skip those admission checks. The App installation controls which
-repositories are available to developers, and the broker has no separate
-repository list for them. When you add a repository to the installation, you do
-not need to change the broker configuration or restart the broker.
+routes the repository owner to the matching installation, checks the GitHub ID
+rostered for the calling Unix UID, and verifies the App installation and
+repository identity. For organization installations, it also checks the GitHub
+user's current organization membership and repository permission; read-only
+collaborators get read-only Git access. For personal user installations, the
+broker admits only the enrolled developer whose `github_user_id` matches
+`account_id` and denies other developers, service accounts, and contributor
+forks. Token caching is scoped per installation and repository name and never
+skips those admission checks. Each App installation controls which repositories
+are available to developers, and the broker has no separate repository list for
+them. When you add a repository to an installation, you do not need to change
+the broker configuration or restart the broker.
 [Service accounts](#service-accounts) instead list their repositories.
 
 #### Protect the default branch
@@ -354,11 +379,22 @@ The broker configuration uses TOML:
 
 ```toml
 socket = "/run/forge-broker/broker.sock"
-private_key_file = "/etc/forge-broker/app.pem"
+
+[[installations]]
+private_key_file = "/etc/forge-broker/example-org-app.pem"
 app_id = 100
 installation_id = 200
-organization_id = 300
-organization = "example-org"
+account_id = 300
+account = "example-org"
+account_type = "Organization"
+
+[[installations]]
+private_key_file = "/etc/forge-broker/user-a-app.pem"
+app_id = 101
+installation_id = 201
+account_id = 1234
+account = "user-a"
+account_type = "User"
 
 [[accounts]]
 uid = 1001
@@ -374,9 +410,11 @@ with `SO_PEERCRED`. Any local account can connect to its socket, and the broker
 rejects any unlisted UID regardless of request fields. It does not listen on the
 network.
 
-If you are upgrading a broker that uses `[[repositories]]`, remove those
-sections when you update the binary. The new broker rejects the old settings,
-and repository access now follows the App installation.
+If you are upgrading a broker from the older single-organization format, move
+the top-level `app_id`, `installation_id`, `private_key_file`, `organization`
+(now `account`), and `organization_id` (now `account_id`) fields into an
+`[[installations]]` section with `account_type = "Organization"`, and remove any
+`[[repositories]]` sections. The broker rejects the old top-level settings.
 
 For systemd, create a system user named `forge-broker` with no login shell or
 home directory. Install the configuration and PEM under `/etc/forge-broker`,
@@ -441,9 +479,10 @@ the listed repositories:
 - The broker refuses every other repository, even when the App installation can
   reach it.
 
-The broker refuses service accounts every contributor fork outside the
-organization, for every profile, even when the fork's parent is a listed
-repository. Erasing a fork's credential is refused too.
+The broker refuses service accounts every personal user installation and every
+contributor fork outside configured organizations, for every profile, even when
+a repository ID is listed or a fork's parent is a listed repository. Erasing
+credentials for personal repositories or forks is refused too.
 
 Each service account must list at least one repository in either list, and the
 broker refuses to start if both lists are empty. If an account only needs to

@@ -70,11 +70,12 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
   never break the wire format.
 - **Execution workers (`devbox_worker.go`, `internal/devbox/broker.go`):**
   worker bearer authorizes execution routes only (never Serve headers or
-  provider/fleet admin). The Linux GitHub broker checks Unix peer UIDs and
-  current per-user/service-account repository-ID grants before minting
-  single-repo tokens (developer forks get git-only creds from parent org;
-  service accounts get no fork creds; wrapper closes/reopens only App-authored
-  PRs).
+  provider/fleet admin). The Linux GitHub broker routes by owner across
+  configured organization and personal `User` installations, checks Unix peer
+  UIDs and current per-user/service-account repository-ID grants before minting
+  single-repo tokens (personal accounts admit only their owner; developer forks
+  get git-only creds from a configured parent org; service accounts get no
+  personal or fork creds; wrapper closes/reopens only App-authored PRs).
 
 ## Event Replay (`EventHub`)
 

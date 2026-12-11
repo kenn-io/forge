@@ -2007,6 +2007,9 @@ components:
           type: string
         kind:
           type: string
+        owner:
+          description: GitHub organization this token is for. Omit to connect the host account.
+          type: string
         token:
           type: string
       required:
@@ -9753,6 +9756,8 @@ components:
           type: string
         since:
           format: date-time
+          type: string
+        token_owner:
           type: string
       required:
         - repository

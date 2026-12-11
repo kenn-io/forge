@@ -235,7 +235,13 @@ server must serve Bitbucket at the hostname root, such as
 
 ### GitHub credentials by owner
 
-When one token cannot read every repository, map fine-grained PATs to owners:
+When one token cannot read every repository, give an organization its own
+token. For a github.com organization, select **Add organization token** in
+**Settings → Accounts**, enter the organization and the token, and restart
+Forge. Forge saves the token in its data directory and adds the mapping to
+`config.toml`. Adding the same organization again replaces its token. For
+GitHub Enterprise hosts, or to use an environment variable, map fine-grained
+PATs to owners by hand:
 
 ```toml
 [[github_owner_tokens]]
@@ -247,8 +253,6 @@ owner = "org-b"
 token_file = "~/.kenn/forge/tokens/org-b"
 ```
 
-Configure owner mappings in TOML only.
-
 For GitHub, Forge selects credentials by host and owner. If a GitHub App
 installation covers a repository, that installation handles reads even when the
 repository also sets its own `token_file` or `token_env`. Among PATs, exact
@@ -258,7 +262,8 @@ order, and the GitHub CLI comes last.
 
 PATs for the same GitHub user share one rate limit and sync budget, while
 different users and App installations have separate budgets. After routing an
-owner to a PAT from a different GitHub user, restart Forge.
+owner to a PAT from a different GitHub user, restart Forge. A new or replaced
+organization token also takes effect after a restart.
 
 ### GitHub App reads
 

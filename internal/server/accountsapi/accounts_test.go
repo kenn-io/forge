@@ -58,7 +58,7 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 		List: func(string, string) ([]Account, string) {
 			return []Account{{Kind: kind, Host: host}}, dir
 		},
-		Validate: func(_ context.Context, gotKind, gotHost, token string) (string, error) {
+		Validate: func(_ context.Context, gotKind, gotHost, _, token string) (string, error) {
 			require.Equal(t, kind, gotKind)
 			require.Equal(t, host, gotHost)
 			if token != "valid-token" && token != "new-token" {
@@ -66,7 +66,7 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 			}
 			return "user", nil
 		},
-		Connect: func(_ context.Context, _, _, path string) (bool, error) {
+		Connect: func(_ context.Context, _, _, _, path string) (bool, error) {
 			require.Equal(t, filepath.Join(dir, "provider-tokens", kind+"-"+host+".token"), path)
 			return false, nil
 		},
@@ -104,8 +104,8 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 		paths := map[string]string{}
 		h := &Handler{
 			List:     func(string, string) ([]Account, string) { return nil, dir },
-			Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-			Connect:  func(_ context.Context, _, host, path string) (bool, error) { paths[host] = path; return false, nil },
+			Validate: func(context.Context, string, string, string, string) (string, error) { return "user", nil },
+			Connect:  func(_ context.Context, _, host, _, path string) (bool, error) { paths[host] = path; return false, nil },
 		}
 		mux := accountMux(h)
 		for _, host := range []string{"git.example.org:123", "git.example.org_123"} {
@@ -137,8 +137,11 @@ func TestConnectAccountRestartResultIsScopedToReadyHost(t *testing.T) {
 				List: func(string, string) ([]Account, string) {
 					return []Account{{Kind: tc.kind, Host: tc.host, Ready: tc.ready && connected}}, dir
 				},
-				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-				Connect:  func(context.Context, string, string, string) (bool, error) { connected = true; return true, nil },
+				Validate: func(context.Context, string, string, string, string) (string, error) { return "user", nil },
+				Connect: func(context.Context, string, string, string, string) (bool, error) {
+					connected = true
+					return true, nil
+				},
 			}
 			res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts", fmt.Sprintf(`{"kind":%q,"host":%q,"token":"token"}`, tc.kind, tc.host))
 			require.Equal(t, http.StatusOK, res.Code, res.Body.String())
@@ -172,8 +175,8 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 			}
 			h := &Handler{
 				List:     func(string, string) ([]Account, string) { return nil, dir },
-				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-				Connect: func(_ context.Context, _, _, gotPath string) (bool, error) {
+				Validate: func(context.Context, string, string, string, string) (string, error) { return "user", nil },
+				Connect: func(_ context.Context, _, _, _, gotPath string) (bool, error) {
 					require.Equal(t, path, gotPath)
 					data, err := os.ReadFile(gotPath)
 					require.NoError(t, err)
@@ -202,13 +205,13 @@ func TestConcurrentConnectRejectsDifferentGitHubIdentity(t *testing.T) {
 	var connects atomic.Int32
 	h := &Handler{
 		List: func(string, string) ([]Account, string) { return nil, dir },
-		Validate: func(_ context.Context, _, _, token string) (string, error) {
+		Validate: func(_ context.Context, _, _, _, token string) (string, error) {
 			if token == "second" && published.Load() {
 				return "", huma.Error409Conflict("different identity")
 			}
 			return token, nil
 		},
-		Connect: func(_ context.Context, _, _, _ string) (bool, error) {
+		Connect: func(_ context.Context, _, _, _, _ string) (bool, error) {
 			if connects.Add(1) == 1 {
 				close(firstStarted)
 				<-releaseFirst
@@ -241,4 +244,69 @@ func TestConcurrentConnectRejectsDifferentGitHubIdentity(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "provider-tokens", "github-github.com.token"))
 	require.NoError(t, err)
 	require.Equal(t, "first", string(data))
+}
+
+func TestConnectOrganizationToken(t *testing.T) {
+	dir := t.TempDir()
+	hostPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
+	require.NoError(t, os.MkdirAll(filepath.Dir(hostPath), 0o700))
+	require.NoError(t, os.WriteFile(hostPath, []byte("host-token"), 0o600))
+	paths := map[string]string{}
+	var fail atomic.Bool
+	h := &Handler{
+		List: func(string, string) ([]Account, string) {
+			return []Account{{Kind: "github", Host: "github.com", Ready: true}}, dir
+		},
+		Validate: func(_ context.Context, _, _, owner, _ string) (string, error) {
+			require.NotEmpty(t, owner, "an organization token never reaches the host flow")
+			return "user", nil
+		},
+		Connect: func(_ context.Context, _, _, owner, path string) (bool, error) {
+			if fail.Load() {
+				return false, errors.New("settings failed")
+			}
+			paths[owner] = path
+			return true, nil
+		},
+	}
+	mux := accountMux(h)
+	connect := func(owner, token string) *httptest.ResponseRecorder {
+		return accountRequest(t, mux, http.MethodPost, "/accounts", fmt.Sprintf(`{"kind":"github","host":"github.com","owner":%q,"token":%q}`, owner, token))
+	}
+	read := func(path string) string {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return string(data)
+	}
+
+	res := connect(" org-a ", "org-a-token")
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Equal(t, "org-a-token", read(paths["org-a"]))
+
+	first := paths["org-a"]
+	require.Equal(t, http.StatusOK, connect("org-a", "org-a-token-2").Code)
+	require.Equal(t, first, paths["org-a"], "a new token for the same organization replaces the old one")
+	require.Equal(t, "org-a-token-2", read(first))
+
+	fail.Store(true)
+	require.Equal(t, http.StatusInternalServerError, connect("org-a", "org-a-token-2").Code)
+	require.Equal(t, "org-a-token-2", read(first), "a failed save keeps the token Forge reads")
+	fail.Store(false)
+
+	require.Equal(t, http.StatusOK, connect("org-b", "org-b-token").Code)
+	require.Equal(t, "org-a-token-2", read(paths["org-a"]))
+	require.Equal(t, "org-b-token", read(paths["org-b"]))
+
+	for _, owner := range []string{"a/b", "*", "", "   "} {
+		res := connect(owner, "bad-token")
+		require.Equal(t, http.StatusBadRequest, res.Code, owner)
+		require.Contains(t, res.Body.String(), "body.owner")
+	}
+	res = accountRequest(t, mux, http.MethodPost, "/accounts", `{"kind":"forgejo","host":"code.example.org","owner":"org-a","token":"x"}`)
+	require.Equal(t, http.StatusBadRequest, res.Code)
+
+	require.Equal(t, "host-token", read(hostPath))
+	files, err := os.ReadDir(filepath.Dir(hostPath))
+	require.NoError(t, err)
+	require.Len(t, files, 3, "host, org-a, and org-b each keep one file")
 }

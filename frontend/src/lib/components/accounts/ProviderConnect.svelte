@@ -11,11 +11,15 @@
     fixedHost?: boolean;
     existingHosts?: string[];
     submitLabel?: string;
+    /** Set to save a token for one github.com organization, starting with this name. */
+    organization?: string | undefined;
     onConnected: (host: string, login: string, restartRequired: boolean) => void;
     onCancel?: () => void;
   }
-  let { provider, initialHost, fixedHost = false, existingHosts = [], submitLabel = "Connect", onConnected, onCancel }: Props = $props();
+  let { provider, initialHost, fixedHost = false, existingHosts = [], submitLabel = "Connect", organization: initialOrganization, onConnected, onCancel }: Props = $props();
+  const organizationForm = untrack(() => initialOrganization !== undefined);
   let host = $state(untrack(() => initialHost ?? repoImportProvider(provider).defaultHost));
+  let organization = $state(untrack(() => initialOrganization ?? ""));
   let token = $state("");
   let busy = $state(false);
   let error = $state("");
@@ -45,7 +49,8 @@
     const current = new AbortController();
     controller = current;
     try {
-      const result = await connectAccount({ kind: provider, host, token: submittedToken }, { signal: current.signal });
+      const owner = organizationForm ? { owner: organization.trim() } : {};
+      const result = await connectAccount({ kind: provider, host, ...owner, token: submittedToken }, { signal: current.signal });
       if (current.signal.aborted) return;
       finish(result);
     } catch (err) {
@@ -57,15 +62,17 @@
 </script>
 
 <div class="connect">
+  {#if organizationForm}<div>Add a token for one organization. Saving replaces any token it already has.</div>{/if}
   <div class="fields">
     {#if fixedHost}
       <div class="field" role="group" aria-labelledby={hostLabelId}><span id={hostLabelId}>Host</span><span class="host">{host}</span></div>
     {:else}
       <label>Host <TextInput block bind:value={host} disabled={busy || provider === "github"} placeholder={hostHint} /></label>
     {/if}
+    {#if organizationForm}<label>Organization <TextInput block bind:value={organization} disabled={busy} placeholder="org-a" /></label>{/if}
     <label>Token <TextInput block type="password" bind:value={token} disabled={busy} /></label>
     {#if provider === "github"}<p class="hint">Use a classic token with the <code>repo</code> and <code>read:org</code> scopes. <a href="https://github.com/settings/tokens/new?scopes=repo,read:org" target="_blank" rel="noopener noreferrer">Create one on GitHub</a></p>{/if}
-    <Button disabled={busy || !host || !token} onclick={connect} label={submitLabel}>{#if busy}<Spinner size={13} />{/if}</Button>
+    <Button disabled={busy || !host || !token || (organizationForm && !organization.trim())} onclick={connect} label={submitLabel}>{#if busy}<Spinner size={13} />{/if}</Button>
     {#if onCancel}<Button onclick={cancel}>Cancel</Button>{/if}
   </div>
   {#if error}<p role="alert" class="error">{error}</p>{/if}

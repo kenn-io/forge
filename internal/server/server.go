@@ -175,7 +175,7 @@ type Server struct {
 	cfgMu          sync.Mutex
 	configReloadMu sync.Mutex
 
-	providerAccountValidate func(context.Context, *config.Config, string, string, string) (string, error)
+	providerAccountValidate func(context.Context, *config.Config, string, string, string, string) (string, error)
 	accountsAPI             *accountsapi.Handler
 	// repoVisibilityMu serializes hidden-from-UI mutations with the orphan
 	// sweep so a visibility write cannot interleave with a concurrent

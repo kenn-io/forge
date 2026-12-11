@@ -73,6 +73,9 @@ func (e *MissingRouteError) Error() string {
 	if target == "" {
 		target = "ownerless request"
 	}
+	if strings.EqualFold(e.Host, "github.com") && strings.TrimSpace(e.Owner) != "" {
+		return fmt.Sprintf("no GitHub credential route for %s on %s. Add a token for this organization in Settings > Accounts, restart Forge, then try again.", target, e.Host)
+	}
 	return fmt.Sprintf("no GitHub credential route for %s on %s. Configure a GitHub token for this repository or owner in Forge's config.toml and restart Forge.", target, e.Host)
 }
 

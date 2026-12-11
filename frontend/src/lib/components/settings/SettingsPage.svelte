@@ -304,7 +304,7 @@
                   {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
                 </p>
               {:else if meta.id === "settings-accounts"}
-            <AccountsSettings {hub} />
+            <AccountsSettings {hub} onRestarted={applyRestarted} bind:restarting />
               {:else if meta.id === "settings-sync"}
             {#if providerOwner === "local" || providerReady}
               <SyncCadenceSettings

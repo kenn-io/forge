@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -191,4 +192,81 @@ func TestRepoSyncFailureFollowsARenameResolvedDuringThePass(t *testing.T) {
 	assert.Equal("acme/new", problems[0].Repository)
 	assert.Contains(problems[0].Error, "pull request listing unavailable")
 	assert.Equal(since, problems[0].Since, "the failure keeps the time it started")
+}
+
+func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *testing.T) {
+	status := func(code int) error {
+		return fmt.Errorf("get repository: %w", &gh.ErrorResponse{Response: &http.Response{StatusCode: code}, Message: http.StatusText(code)})
+	}
+	github := RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "github.com"}
+	ownerRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}}
+	repoRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}}
+	appRoute := &Route{
+		Key:          RouteKey{Host: "github.com", Owner: "org-a"},
+		ReadIdentity: IdentityKey{Host: "github.com", Principal: "installation:7"},
+	}
+	for _, tc := range []struct {
+		name   string
+		repo   RepoRef
+		err    error
+		routes []*Route
+		want   string
+	}{
+		{"forbidden", github, status(http.StatusForbidden), nil, "org-a"},
+		{"permission denied", github, &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, nil, "org-a"},
+		{"missing route", github, &MissingRouteError{Host: "github.com", Owner: "org-a"}, nil, "org-a"},
+		{"expired token", github, status(http.StatusUnauthorized), nil, "org-a"},
+		{"private repository without access", github, status(http.StatusNotFound), nil, "org-a"},
+		{"network error", github, errors.New("connection reset"), nil, ""},
+		{"enterprise host", RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "ghe.example.com"}, status(http.StatusForbidden), nil, ""},
+		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, "org-a"},
+		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, ""},
+		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{tc.repo}, time.Minute, nil, nil)
+			if tc.routes != nil {
+				router, err := NewHostRouter("github.com", tc.routes...)
+				require.NoError(t, err)
+				syncer.updateHosts(func(state *providerHostState) {
+					state.routers = map[string]*HostRouter{"github.com": router}
+				})
+			}
+			syncer.recordRepoSync(tc.repo, tc.err)
+			problems := syncer.Status().RepoErrors
+			require.Len(t, problems, 1)
+			assert.Equal(t, tc.want, problems[0].TokenOwner)
+		})
+	}
+}
+
+func TestRepoSyncProblemFollowsATransferToANewOrganization(t *testing.T) {
+	var moved atomic.Bool
+	id := int64(4242)
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, _, name string) (*gh.Repository, error) {
+			owner := "org-a"
+			if moved.Load() {
+				owner = "org-b"
+			}
+			return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}}, nil
+		},
+		listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+			return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "Resource not accessible by integration"}
+		},
+	}
+	syncer := NewSyncer(
+		map[string]Client{"github.com": client}, openTestDB(t), nil,
+		[]RepoRef{{Owner: "org-a", Name: "widget", PlatformHost: "github.com"}}, time.Minute, nil, nil,
+	)
+	syncer.RunOnce(t.Context())
+	require.Len(t, syncer.Status().RepoErrors, 1)
+	assert.Equal(t, "org-a", syncer.Status().RepoErrors[0].TokenOwner)
+
+	moved.Store(true)
+	syncer.RunOnce(t.Context())
+	problems := syncer.Status().RepoErrors
+	require.Len(t, problems, 1)
+	assert.Equal(t, "org-b/widget", problems[0].Repository)
+	assert.Equal(t, "org-b", problems[0].TokenOwner)
 }

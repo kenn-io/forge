@@ -2605,8 +2605,11 @@
         if (resolution.kind === "providerPage") navigateToURL(resolution.url);
         // The queue saved no target for an untracked item, so the added one saves its own.
         else if (resolution.reason === "not-tracked") {
-          offerAddRepository(reference, (item) =>
-            selectWorkspaceItem(item.itemType, { ...item, platformHost: resolvedPlatformHost(item.provider, item.platformHost) }));
+          offerAddRepository(reference, (item) => {
+            // The dialog is global: skip the open once the user has left this workspace or picked another item.
+            if (selectionGeneration !== itemSelectionGeneration || !isCurrentWorkspace(id, hostKey)) return;
+            selectWorkspaceItem(item.itemType, { ...item, platformHost: resolvedPlatformHost(item.provider, item.platformHost) });
+          });
         }
         else showFlash(resolution.message, { tone: "danger" });
       }).pipe(Effect.tap(() => Effect.sync(() => {

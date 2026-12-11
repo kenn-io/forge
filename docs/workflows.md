@@ -183,6 +183,9 @@ Claude Code and Codex in one step, run:
 kenn-forge agent setup
 ```
 
+If Forge is off and MCP is enabled in its settings, setup starts it.
+`--check` and `--print` don't.
+
 Active work, approval requests, and input requests update while the sidebar is
 open. To manage hooks separately without MCP, check hook status with
 `kenn-forge agent-hook status` or run `kenn-forge agent-hook install` (add

@@ -421,6 +421,58 @@ func TestAgentSetupLegacyMCPOff(t *testing.T) {
 	}
 }
 
+// Follows the disabled-MCP next step as printed: a file edit goes into Forge's
+// config, and Forge Settings is only reachable once the daemon has started.
+func TestAgentSetupLegacyMCPOffGuidanceCanBeFollowed(t *testing.T) {
+	for _, untouchedDefault := range []bool{false, true} {
+		t.Run(fmt.Sprintf("default=%t", untouchedDefault), func(t *testing.T) {
+			_, legacyDataDir := setupLegacyAgentTest(t)
+			path := config.DefaultConfigPath()
+			// setupAgentTest wrote a config under the temp KENN_FORGE_HOME;
+			// the default path now in play must start out missing.
+			require.NoFileExists(t, path)
+			if untouchedDefault {
+				require.NoError(t, config.EnsureDefault(path))
+			}
+			var out bytes.Buffer
+			cmd := newAgentCommand(loadMCPQuickstart, &recordingDaemonRunner{})
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"setup", "--agent", "claude", "--json"})
+			require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+			var report agentsetup.Report
+			require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+			require.Len(t, report.Rows, 2)
+			hint := report.Rows[1].NextStep
+			start := strings.Index(hint, "kenn-forge daemon start")
+			require.GreaterOrEqual(t, start, 0, hint)
+
+			if edit := strings.Index(hint, "[mcp].enabled = true"); edit >= 0 {
+				require.Less(t, edit, start, hint)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+				require.NoError(t, err)
+				_, err = file.WriteString("\n[mcp]\nenabled = true\n")
+				require.NoError(t, err)
+				require.NoError(t, file.Close())
+				_, err = config.LoadOrCreate(path)
+				require.NoError(t, err, "daemon start after following: %s", hint)
+			} else {
+				require.Greater(t, strings.Index(hint, "Settings"), start, hint)
+				cfg, err := config.LoadOrCreate(path)
+				require.NoError(t, err, "daemon start after following: %s", hint)
+				enabled := true
+				cfg.MCP.Enabled = &enabled
+				require.NoError(t, cfg.Save(path))
+			}
+
+			restarted, err := config.LoadOrCreate(path)
+			require.NoError(t, err, "daemon restart after following: %s", hint)
+			assert.True(t, restarted.MCPEnabled())
+			assert.Equal(t, legacyDataDir, restarted.DataDir)
+		})
+	}
+}
+
 func TestAgentSetupRunningDaemonIgnoresLegacyConfig(t *testing.T) {
 	home, _ := setupLegacyAgentTest(t)
 	require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))

@@ -191,8 +191,8 @@ func stoppedMCPQuickstart(enabled bool, configPath string) mcpQuickstartInfo {
 		info.NextSteps = []string{startStep}
 	} else {
 		info.NextSteps = []string{
-			"Enable the MCP companion in Forge Settings or set `[mcp].enabled = true`.",
 			startStep,
+			"Enable the MCP companion in Forge Settings and restart the Forge daemon.",
 		}
 	}
 	return info

@@ -343,9 +343,13 @@ test.describe("missing write credential gates non-merge mutations", () => {
     await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toHaveCount(0);
 
     const readyRequest = page.waitForRequest(
-      (request) => request.method() === "POST" && request.url().endsWith(`/pulls/github/acme/widgets/${draftPR.Number}/ready-for-review`),
+      (request) =>
+        request.method() === "POST" &&
+        request.url().endsWith(`/pulls/github/acme/widgets/${draftPR.Number}/ready-for-review`),
     );
-    await page.route("**/ready-for-review", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+    await page.route("**/ready-for-review", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+    );
     await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page.getByRole("button", { name: "Ready for review" }).click();
     await readyRequest;
@@ -359,7 +363,9 @@ test.describe("missing write credential gates non-merge mutations", () => {
       Object.keys(operations).map((name) => [name, { ...unavailable, connectable: true }]),
     );
     const currentOps = () =>
-      restarted ? Object.fromEntries(Object.keys(operations).map((name) => [name, { available: true }])) : connectableOps;
+      restarted
+        ? Object.fromEntries(Object.keys(operations).map((name) => [name, { available: true }]))
+        : connectableOps;
 
     await page.route("**/api/v1/accounts", async (route) => {
       if (route.request().method() === "POST") {

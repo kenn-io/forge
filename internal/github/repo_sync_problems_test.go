@@ -205,29 +205,41 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		Key:          RouteKey{Host: "github.com", Owner: "org-a"},
 		ReadIdentity: IdentityKey{Host: "github.com", Principal: "installation:7"},
 	}
+	// A repository transferred from org-a to org-b still takes its
+	// credential from org-a's route, so an org-b token would never be picked.
+	transferred := RepoRef{Owner: "org-b", Name: "widget", PlatformHost: "github.com"}
+	registerAlias := func(router *HostRouter) {
+		router.RegisterRepoCredentialAlias("org-b", "widget",
+			RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, platform.RepositoryIDKey(4242))
+	}
 	for _, tc := range []struct {
 		name   string
 		repo   RepoRef
 		err    error
 		routes []*Route
+		setup  func(*HostRouter)
 		want   string
 	}{
-		{"forbidden", github, status(http.StatusForbidden), nil, "org-a"},
-		{"permission denied", github, &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, nil, "org-a"},
-		{"missing route", github, &MissingRouteError{Host: "github.com", Owner: "org-a"}, nil, "org-a"},
-		{"expired token", github, status(http.StatusUnauthorized), nil, "org-a"},
-		{"private repository without access", github, status(http.StatusNotFound), nil, "org-a"},
-		{"network error", github, errors.New("connection reset"), nil, ""},
-		{"enterprise host", RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "ghe.example.com"}, status(http.StatusForbidden), nil, ""},
-		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, "org-a"},
-		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, ""},
-		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, ""},
+		{"forbidden", github, status(http.StatusForbidden), nil, nil, "org-a"},
+		{"permission denied", github, &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, nil, nil, "org-a"},
+		{"missing route", github, &MissingRouteError{Host: "github.com", Owner: "org-a"}, nil, nil, "org-a"},
+		{"expired token", github, status(http.StatusUnauthorized), nil, nil, "org-a"},
+		{"private repository without access", github, status(http.StatusNotFound), nil, nil, "org-a"},
+		{"network error", github, errors.New("connection reset"), nil, nil, ""},
+		{"enterprise host", RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "ghe.example.com"}, status(http.StatusForbidden), nil, nil, ""},
+		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, nil, "org-a"},
+		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, nil, ""},
+		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, nil, ""},
+		{"transfer alias", transferred, status(http.StatusNotFound), []*Route{ownerRoute}, registerAlias, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{tc.repo}, time.Minute, nil, nil)
 			if tc.routes != nil {
 				router, err := NewHostRouter("github.com", tc.routes...)
 				require.NoError(t, err)
+				if tc.setup != nil {
+					tc.setup(router)
+				}
 				syncer.updateHosts(func(state *providerHostState) {
 					state.routers = map[string]*HostRouter{"github.com": router}
 				})
@@ -269,25 +281,4 @@ func TestRepoSyncProblemFollowsATransferToANewOrganization(t *testing.T) {
 	require.Len(t, problems, 1)
 	assert.Equal(t, "org-b/widget", problems[0].Repository)
 	assert.Equal(t, "org-b", problems[0].TokenOwner)
-}
-
-func TestRepoSyncProblemOffersNoOwnerTokenForARepositoryRoutedThroughATransferAlias(t *testing.T) {
-	// A repository transferred from org-a to org-b still takes its
-	// credential from org-a's route, so an org-b token would never be picked.
-	repo := RepoRef{Owner: "org-b", Name: "widget", PlatformHost: "github.com"}
-	router, err := NewHostRouter("github.com", &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}})
-	require.NoError(t, err)
-	router.RegisterRepoCredentialAlias("org-b", "widget",
-		RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, platform.RepositoryIDKey(4242))
-
-	syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
-	syncer.updateHosts(func(state *providerHostState) {
-		state.routers = map[string]*HostRouter{"github.com": router}
-	})
-	syncer.recordRepoSync(repo, fmt.Errorf("get repository: %w",
-		&gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Not Found"}))
-
-	problems := syncer.Status().RepoErrors
-	require.Len(t, problems, 1)
-	assert.Empty(t, problems[0].TokenOwner)
 }

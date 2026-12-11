@@ -1,6 +1,5 @@
 import type { ComponentProps } from "svelte";
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { Effect, Layer } from "effect";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -15,25 +14,15 @@ vi.mock("../../api/generated/accounts/accounts.js", () => ({
   connectAccount: vi.fn(),
 }));
 
-vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
-  return {
-    ...actual,
-    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
-      restart: Effect.sync(() => makeStartupSnapshot()),
-    }),
-  };
-});
-
 vi.mock("../../utils/pageNavigation.js", () => ({ navigateToURL: vi.fn() }));
 
-const restartedSettings = vi.hoisted(() => ({ mcp: { enabled: false } }));
+const restartedSettings = makeStartupSnapshot();
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
   const { Effect, Layer } = await import("effect");
   return {
     ...actual,
-    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({ restart: Effect.succeed(restartedSettings as never) }),
+    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({ restart: Effect.sync(() => restartedSettings) }),
   };
 });
 
@@ -54,8 +43,22 @@ function renderAccounts(componentProps: ComponentProps<typeof AccountsSettings> 
   renderWithAppRuntime(AccountsSettings, componentProps);
 }
 
+// The restart line is module state that outlives a component, so a test that
+// leaves it showing would satisfy a later test's assertion on it.
+async function clearRestartLine(): Promise<void> {
+  vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
+  const view = renderWithAppRuntime(AccountsSettings, {});
+  const restart = within(view.container).queryByRole("button", { name: "Restart now" });
+  if (restart) {
+    await fireEvent.click(restart);
+    await waitFor(() => expect(within(view.container).queryByText("Restart Forge to use this token.")).toBeNull());
+  }
+  view.unmount();
+}
+
 describe("AccountsSettings", () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await clearRestartLine();
     window.history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
     vi.mocked(navigateToURL).mockReset();
@@ -229,6 +232,7 @@ describe("AccountsSettings", () => {
     });
     const first = renderWithAppRuntime(AccountsSettings, {});
     await fireEvent.click(await screen.findByRole("button", { name: "Add organization token" }));
+    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
     expect(
       screen.getByText("Add a token for one organization. Saving replaces any token it already has."),
     ).toBeTruthy();

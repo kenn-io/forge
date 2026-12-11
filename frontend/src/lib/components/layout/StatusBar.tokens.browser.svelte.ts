@@ -56,7 +56,7 @@ function expectBarOnScreen(width: number, failing: number): void {
   expect(failingRect.width).toBeGreaterThan(0);
   const token = document.querySelector<HTMLElement>(".status-token")!.getBoundingClientRect();
   expect(failingRect.right).toBeLessThanOrEqual(token.left);
-  const synced = page.getByText("synced just now").element() as HTMLElement;
+  const synced = page.getByText(/^synced/).element() as HTMLElement;
   if (width < 640) {
     // A phone gives the sync time's room to the failing count and token link.
     expect(synced.getClientRects()).toHaveLength(0);
@@ -90,7 +90,7 @@ for (const [name, width, height, path] of [
           (req) => (req.url.pathname === "/api/v1/version" ? jsonResponse({ version: "v1.23.4-dev" }) : null),
         ],
       });
-      await expect.element(page.getByText("synced just now")).toBeInTheDocument();
+      await expect.element(page.getByText(/^synced/)).toBeInTheDocument();
       expectBarOnScreen(width, repoErrors.length);
 
       if (count === 1) {

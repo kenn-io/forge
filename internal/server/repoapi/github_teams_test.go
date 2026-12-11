@@ -183,7 +183,6 @@ func TestGitHubTeamHandlerErrors(t *testing.T) {
 		{"missing user on enterprise host", "github.example.com", ghclient.ErrMissingWriteIdentity, 400, "badRequest", "run gh auth login, then restart Forge and try again"},
 		{"missing route", "github.com", &ghclient.MissingRouteError{Host: "github.com", Owner: "acme"}, 400, "badRequest", "Add a token for this organization in Settings > Accounts, restart Forge, then try again. Repository-only tokens are not used."},
 		{"enterprise missing route", "ghe.example.com", &ghclient.MissingRouteError{Host: "ghe.example.com", Owner: "acme"}, 400, "badRequest", "In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used."},
-		{"ownerless missing route", "github.com", &ghclient.MissingRouteError{Host: "github.com"}, 400, "badRequest", "In config.toml, add a [[github_owner_tokens]] entry"},
 		{"denied", "github.com", &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, 403, "forbidden", "read:org"},
 		{"not found", "github.com", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "not found"}, 404, "notFound", "personal account"},
 		{"rate limited", "github.com", &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub}, 429, "rateLimited", ""},

@@ -71,7 +71,7 @@
 
   {#snippet footer()}
     <div class="add-repository-footer">
-      <DialogButton onclick={close}>Cancel</DialogButton>
+      <DialogButton onclick={close}>{phase ? "Close" : "Cancel"}</DialogButton>
       {#if providerURL && offer}
         <DialogButton onclick={openOnProvider}>Open on {providerDisplayLabel(offer.ref.provider)}</DialogButton>
       {/if}

@@ -289,6 +289,10 @@ function rexSocketPath(endpoint: string | undefined): string {
   }
 }
 
+function fieldsMatch<T extends object>(current: T, requested: Partial<T>): boolean {
+  return Object.entries(requested).every(([key, value]) => current[key as keyof T] === value);
+}
+
 function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSettingsRequest): boolean {
   return (
     (request.acp === undefined ||
@@ -303,12 +307,8 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
     (request.detail === undefined || sameValue(settings.detail, request.detail)) &&
     (request.issues === undefined || sameValue(settings.issues, request.issues)) &&
     (request.kata_projects === undefined || sameValue(settings.kata_projects, request.kata_projects)) &&
-    (request.notifications === undefined ||
-      Object.entries(request.notifications).every(
-        ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
-      )) &&
-    (request.mcp === undefined ||
-      Object.entries(request.mcp).every(([key, value]) => settings.mcp[key as keyof typeof settings.mcp] === value)) &&
+    (request.notifications === undefined || fieldsMatch(settings.notifications, request.notifications)) &&
+    (request.mcp === undefined || fieldsMatch(settings.mcp, request.mcp)) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&

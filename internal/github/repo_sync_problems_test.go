@@ -221,6 +221,10 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		router.RegisterRepoCredentialAlias("org-b", "widget",
 			RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, platform.RepositoryIDKey(4242))
 	}
+	renameAlias := func(router *HostRouter) {
+		router.RegisterRepoCredentialAlias("org-a", "widget",
+			RouteKey{Host: "github.com", Owner: "ORG-A", Name: "old"}, platform.RepositoryIDKey(4242))
+	}
 	for _, tc := range []struct {
 		name   string
 		repo   RepoRef
@@ -239,6 +243,7 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, nil, "org-a"},
 		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, nil, ""},
 		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, nil, ""},
+		{"rename alias", github, status(http.StatusNotFound), []*Route{ownerRoute}, renameAlias, "org-a"},
 		{"transfer alias", transferred, status(http.StatusNotFound), []*Route{ownerRoute}, registerAlias, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

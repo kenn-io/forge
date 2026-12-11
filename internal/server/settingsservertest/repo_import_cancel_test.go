@@ -1,0 +1,76 @@
+package settingsservertest
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	gh "github.com/google/go-github/v93/github"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/config"
+	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
+	servertest "go.kenn.io/forge/internal/testutil/servertest"
+)
+
+// A client that disconnects after the repository is validated but before it is
+// stored must not leave the repository in the config file while the database
+// and tracked set lack it. Otherwise every retry answers "already configured"
+// for a repository that can't be opened.
+func TestBulkAddReposCancelledBeforePersistenceStaysConsistent(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+
+	reqCtx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	mock := &serverfake.MockGH{
+		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+			if repo == "api" {
+				// The client goes away once validation has answered.
+				cancel()
+			}
+			return &gh.Repository{
+				ID:       new(int64(4242)),
+				Name:     new(repo),
+				Owner:    &gh.User{Login: new(owner)},
+				Archived: new(false),
+			}, nil
+		},
+	}
+	srv, _, cfgPath, syncer := servertest.SetupTestServerWithConfigContent(t, `
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN"
+host = "127.0.0.1"
+port = 8091
+
+[[repos]]
+owner = "acme"
+name = "widget"
+`, mock)
+
+	var body bytes.Buffer
+	require.NoError(json.NewEncoder(&body).Encode(map[string]any{
+		"repos": []map[string]string{
+			{"provider": "github", "host": "github.com", "owner": "acme", "name": "api", "repo_path": "acme/api"},
+		},
+	}))
+	req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/api/v1/repos/bulk", &body)
+	req.Host = "127.0.0.1:8091"
+	req.Header.Set("Content-Type", "application/json")
+	srv.ServeHTTP(httptest.NewRecorder(), req)
+
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	inConfig := false
+	for _, r := range cfg.Repos {
+		if r.Name == "api" {
+			inConfig = true
+		}
+	}
+	assert.Equal(inConfig, syncer.IsTrackedRepo("acme", "api"),
+		"config file and tracked set must agree (in config: %v)", inConfig)
+}

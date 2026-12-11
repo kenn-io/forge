@@ -18,6 +18,7 @@ import {
   itemReferenceAnchorAttributes,
   parseKnownProviderItemURL,
   parseProviderItemURL,
+  type ProviderContext,
 } from "../../utils/item-reference.js";
 import {
   joinFolderPath,
@@ -51,6 +52,9 @@ export interface DocsMarkdownOptions {
   // Repository previews provide this so #123-style references render like
   // issue/PR comments instead of Docs/Kata short-id links.
   repoContext?: RepoContext | undefined;
+  // Configured providers, so a link to a self-hosted PR or issue is
+  // recognized and offers Add when the repository is untracked.
+  providerContexts?: ReadonlyArray<ProviderContext> | undefined;
 }
 
 export interface FrontmatterSplit {
@@ -435,7 +439,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       // can offer Add.
       const itemRef = options.repoContext
         ? parseProviderItemURL(href, options.repoContext)
-        : parseKnownProviderItemURL(href, []);
+        : parseKnownProviderItemURL(href, options.providerContexts ?? []);
       if (itemRef) return `<a ${itemReferenceAnchorAttributes(itemRef)}${title}>${inner}</a>`;
       if (isExternal(href)) {
         const externalHref = cleanURIForScheme(href);

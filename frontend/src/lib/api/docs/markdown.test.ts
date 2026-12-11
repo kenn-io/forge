@@ -188,6 +188,13 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('href="https://example.com/acme/widgets/pull/9" target="_blank"');
   });
 
+  test("renders self-hosted item URLs as item references when the provider is configured", () => {
+    const options = { ...baseOptions, providerContexts: [{ provider: "forgejo", platformHost: "git.example.com" }] };
+    const html = renderDocsMarkdown("See https://git.example.com/o/r/pulls/5.", options);
+    expect(html).toContain('class="item-ref" href="/host/git.example.com/pulls/forgejo/o/r/5"');
+    expect(renderDocsMarkdown("See https://git.example.com/o/r/pulls/5.", baseOptions)).not.toContain("item-ref");
+  });
+
   test("does not turn repo references inside raw code into provider item links", () => {
     const html = renderDocsMarkdown("<code>#12</code>", {
       ...baseOptions,

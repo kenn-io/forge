@@ -553,6 +553,42 @@ func cloneE2EWorkflowJob(job *gh.WorkflowJob) *gh.WorkflowJob {
 	return &clone
 }
 
+// seedUntrackedReferenceFixture lets the provider serve the pull request in
+// an untracked repository that acme/widgets#1 links to, so specs can add the
+// repository from the link and open the pull request.
+func seedUntrackedReferenceFixture(fc *testutil.FixtureClient) {
+	at := gh.Timestamp{Time: time.Date(2026, 3, 30, 14, 0, 0, 0, time.UTC)}
+	cloneURL := "https://github.com/other/repo.git"
+	pr := &gh.PullRequest{
+		ID:        new(int64(77077)),
+		NodeID:    new("PR_77077"),
+		Number:    new(77),
+		Title:     new("External follow-up PR"),
+		HTMLURL:   new("https://github.com/other/repo/pull/77"),
+		State:     new("open"),
+		Draft:     new(false),
+		User:      &gh.User{Login: new("mallory")},
+		CreatedAt: &at,
+		UpdatedAt: &at,
+		Head:      &gh.PullRequestBranch{Ref: new("feature"), SHA: new("7777777777777777777777777777777777777777"), Repo: &gh.Repository{CloneURL: &cloneURL}},
+		Base:      &gh.PullRequestBranch{Ref: new("main")},
+	}
+	fc.PRs["other/repo"] = append(fc.PRs["other/repo"], pr)
+	fc.OpenPRs["other/repo"] = append(fc.OpenPRs["other/repo"], pr)
+	// GitHub's issues API also returns pull requests, marked by their links.
+	fc.Issues["other/repo"] = append(fc.Issues["other/repo"], &gh.Issue{
+		ID:               new(int64(77077)),
+		Number:           new(77),
+		Title:            new("External follow-up PR"),
+		HTMLURL:          new("https://github.com/other/repo/pull/77"),
+		State:            new("open"),
+		User:             &gh.User{Login: new("mallory")},
+		CreatedAt:        &at,
+		UpdatedAt:        &at,
+		PullRequestLinks: &gh.PullRequestLinks{HTMLURL: new("https://github.com/other/repo/pull/77")},
+	})
+}
+
 func seedWorkflowPullRefFixture(
 	ctx context.Context,
 	database *db.DB,
@@ -1997,6 +2033,7 @@ func buildAppState(
 	if err := seedWorkflowPullRefFixture(ctx, database, fc); err != nil {
 		return nil, fmt.Errorf("seed workflow pull refs: %w", err)
 	}
+	seedUntrackedReferenceFixture(fc)
 	fc.ListRepositoriesByOwnerFn = func(
 		ctx context.Context, owner string,
 	) ([]*gh.Repository, error) {

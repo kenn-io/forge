@@ -346,8 +346,98 @@ test.describe("missing write credential gates non-merge mutations", () => {
       (request) => request.method() === "POST" && request.url().endsWith(`/pulls/github/acme/widgets/${draftPR.Number}/ready-for-review`),
     );
     await page.route("**/ready-for-review", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
-    await page.locator(".btn--ready").first().click();
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page.getByRole("button", { name: "Ready for review" }).click();
     await readyRequest;
+  });
+
+  test("a token that needs a restart enables Merge after Restart now and submits the merge", async ({ page }) => {
+    await mockApi(page);
+    const openPR = { ...draftPR, IsDraft: false, Title: "Open PR on an app-only host" };
+    let restarted = false;
+    const connectableOps = Object.fromEntries(
+      Object.keys(operations).map((name) => [name, { ...unavailable, connectable: true }]),
+    );
+    const currentOps = () =>
+      restarted ? Object.fromEntries(Object.keys(operations).map((name) => [name, { available: true }])) : connectableOps;
+
+    await page.route("**/api/v1/accounts", async (route) => {
+      if (route.request().method() === "POST") {
+        // The server has accepted the token but only uses it after a restart.
+        await route.fulfill({
+          json: { kind: "github", host: "github.com", login: "user", ready: false, restartRequired: true },
+        });
+        return;
+      }
+      await route.fulfill({ json: { accounts: [], githubSignIn: false } });
+    });
+    const restartRequests: string[] = [];
+    await page.route("**/api/v1/settings/restart", async (route) => {
+      restartRequests.push(route.request().method());
+      restarted = true;
+      await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    });
+    await page.route(`**/api/v1/pulls/github/acme/widgets/${openPR.Number}`, async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.fallback();
+        return;
+      }
+      const envelope = detailEnvelopePR(openPR) as { repo: Record<string, unknown> };
+      envelope.repo = { ...envelope.repo, platform_repo_id: 4242, operations: currentOps() };
+      await route.fulfill({ json: envelope });
+    });
+    await page.route("**/api/v1/repo/github/acme/widgets", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        json: {
+          ID: openPR.RepoID,
+          Owner: "acme",
+          Name: "widgets",
+          AllowSquashMerge: true,
+          AllowMergeCommit: true,
+          AllowRebaseMerge: true,
+          ViewerCanMerge: true,
+          LastSyncStartedAt: "2026-04-01T12:00:00Z",
+          LastSyncCompletedAt: "2026-04-01T12:00:30Z",
+          LastSyncError: "",
+          CreatedAt: "2026-03-01T00:00:00Z",
+          operations: currentOps(),
+        },
+      });
+    });
+    const mergeRequests: string[] = [];
+    await page.route(`**/api/v1/pulls/github/acme/widgets/${openPR.Number}/merge**`, async (route) => {
+      mergeRequests.push(route.request().method());
+      await route.fulfill({ json: { merged: true, sha: "merge-sha", message: "merged" } });
+    });
+
+    await page.goto(`/pulls/github/acme/widgets/${openPR.Number}`);
+    await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toBeVisible();
+    await expect(page.locator(".btn--merge").first()).toBeDisabled();
+
+    await page.getByRole("button", { name: "Add a GitHub token" }).click();
+    await page.getByLabel("Token").fill("example-token");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+
+    // Accepted but not yet usable: the restart must happen before Merge opens.
+    await expect(page.getByText("Restart Forge to use this token.")).toBeVisible();
+    await expect(page.locator(".btn--merge").first()).toBeDisabled();
+    expect(restartRequests).toEqual([]);
+
+    await page.getByRole("button", { name: "Restart now" }).click();
+    await expect(page.locator(".btn--merge").first()).toBeEnabled();
+    expect(restartRequests).toEqual(["POST"]);
+    await expect(page.getByText("Restart Forge to use this token.")).toHaveCount(0);
+
+    await page.locator(".btn--merge").first().click();
+    await page
+      .getByRole("dialog", { name: "Merge Pull Request" })
+      .getByRole("button", { name: "Squash and merge" })
+      .click();
+    await expect.poll(() => mergeRequests).toEqual(["POST"]);
   });
 
   test("a REST rate limit on update_content disables content edits with the retry reason", async ({ page }) => {

@@ -436,18 +436,10 @@ func (l *daemonLifecycle) restartStillHolds(
 	if !pinned || err != nil {
 		return false, err
 	}
-	if !sameRestartTarget(asked.target, fresh.target) {
+	if !sameConfigRuntime(asked.target, fresh.target) {
 		return false, nil
 	}
 	return l.restartDestinationFree(ctx, fresh)
-}
-
-// sameRestartTarget matches the exact daemon process, not only its address.
-func sameRestartTarget(first, second *daemonruntime.ConfigRuntime) bool {
-	return sameConfigRuntime(first, second) && first != nil &&
-		first.Record.ProcessIdentity == second.Record.ProcessIdentity &&
-		first.Record.ProcessIdentityV2 == second.Record.ProcessIdentityV2 &&
-		first.Record.StartedAt.Equal(second.Record.StartedAt)
 }
 
 func (l *daemonLifecycle) Stop(

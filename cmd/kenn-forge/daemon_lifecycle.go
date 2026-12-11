@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/config"
@@ -306,7 +307,7 @@ func (l *daemonLifecycle) offerRestart(
 ) (handled bool, err error) {
 	// Offer only to replace an older version, comparing a source build by
 	// its tag: an older kenn-forge may be unable to open a newer one's data.
-	if l.deps.confirm == nil || !selfupdate.IsNewer(expected, running) {
+	if l.deps.confirm == nil || !selfupdate.IsNewer(expected, strings.TrimSuffix(running, "-dirty")) {
 		return false, nil
 	}
 	pinned, err := l.pinRestartTarget(ctx, mutation, running)

@@ -2,12 +2,13 @@ package settingsservertest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
 	gh "github.com/google/go-github/v93/github"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/server/repoapi"
 	"go.kenn.io/forge/internal/testutil"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
@@ -19,7 +20,6 @@ import (
 // every retry would repeat.
 func TestBulkAddReposRenamedRepositoryAlreadyConfigured(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
 	require := require.New(t)
 
 	mock := &serverfake.MockGH{
@@ -50,5 +50,9 @@ name = "new-name"
 		},
 	})
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	assert.Contains(rr.Body.String(), "new-name")
+	var body repoapi.BulkAddReposBody
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
+	require.Len(body.Added, 1)
+	require.Equal("new-name", body.Added[0].Name)
+	require.Equal("acme/new-name", body.Added[0].RepoPath)
 }

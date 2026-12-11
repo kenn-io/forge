@@ -1643,6 +1643,19 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 				CreatedAt:      now,
 				UpdatedAt:      now,
 				LastActivityAt: now,
+			}, {
+				Repo:           ref,
+				PlatformID:     508,
+				Number:         8,
+				Title:          "Bitbucket PR 8",
+				Author:         "alice",
+				State:          "open",
+				HeadBranch:     "feat/shared",
+				BaseBranch:     "main",
+				URL:            "https://bitbucket.org/acme/widgets/pull-requests/8",
+				CreatedAt:      now,
+				UpdatedAt:      now,
+				LastActivityAt: now,
 			}},
 			Issues: []platform.Issue{{
 				Repo:           ref,
@@ -1674,6 +1687,17 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 				Author:         "bob",
 				State:          "open",
 				URL:            "https://bitbucket.org/acme/widgets/issues/6",
+				CreatedAt:      now,
+				UpdatedAt:      now,
+				LastActivityAt: now,
+			}, {
+				Repo:           ref,
+				PlatformID:     608,
+				Number:         8,
+				Title:          "Bitbucket Issue 8",
+				Author:         "bob",
+				State:          "open",
+				URL:            "https://bitbucket.org/acme/widgets/issues/8",
 				CreatedAt:      now,
 				UpdatedAt:      now,
 				LastActivityAt: now,
@@ -1716,7 +1740,7 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 		for _, tc := range []struct {
 			number int64
 			want   string
-		}{{5, "pr"}, {6, "issue"}} {
+		}{{8, "pr"}, {6, "issue"}} {
 			resp, err := client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
 				PathParams: &generated.ResolveRepoItemPath{
 					Provider: "bitbucket",

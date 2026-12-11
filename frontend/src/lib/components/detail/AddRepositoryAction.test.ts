@@ -24,9 +24,17 @@ const bulkAdded = {
   repos: addedRepos,
   added: [{ provider: "github", platform_host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }],
 };
+const oldLink = { ...ref, name: "old-name", repoPath: "other/old-name" };
+const renamed = {
+  provider: "github",
+  platform_host: "github.com",
+  owner: "other",
+  name: "new-name",
+  repo_path: "other/new-name",
+};
 
 function setup(
-  services: { bulkAddRepos?: () => Promise<unknown>; resolveRepoItem?: () => Promise<unknown> },
+  services: { bulkAddRepos?: () => Promise<unknown>; resolveRepoItem?: (params: { name: string }) => Promise<unknown> },
   props: Record<string, unknown> = {},
 ) {
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
@@ -56,24 +64,65 @@ function badRequest(detail: string): never {
   throw new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 }));
 }
 
-it("adds the repository, updates the configured repositories, and opens the item", async () => {
-  const onResolved = vi.fn();
-  const { stores, bulkAddRepos } = setup({}, { onResolved });
+it.each([
+  { label: "repository", input: ref, repos: addedRepos, added: bulkAdded.added, expected: "other/repo" },
+  {
+    label: "renamed repository",
+    input: oldLink,
+    repos: [{ provider: "github", owner: "other", name: "new-name" }],
+    added: [renamed],
+    expected: "other/new-name",
+  },
+  {
+    label: "renamed repository with concurrent additions",
+    input: oldLink,
+    repos: [
+      { provider: "github", owner: "team", name: "concurrent" },
+      { provider: "github", owner: "team", name: "other-concurrent" },
+      { provider: "github", owner: "other", name: "new-name" },
+    ],
+    added: [renamed],
+    expected: "other/new-name",
+  },
+])(
+  "adds the $label, updates configured repositories, and opens the item",
+  async ({ input, repos, added, expected }) => {
+    const onResolved = vi.fn();
+    const { stores, bulkAddRepos, resolveRepoItem } = setup(
+      {
+        bulkAddRepos: async () => ({ repos, added }),
+        resolveRepoItem: async (params: { name: string }) =>
+          params.name === added[0]!.name
+            ? { number: 77, item_type: "pr", repo_tracked: true }
+            : { number: 77, repo_tracked: false },
+      },
+      { ref: input, label: `Add ${input.repoPath}`, onResolved },
+    );
 
-  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
+    await fireEvent.click(screen.getByRole("button", { name: `Add ${input.repoPath}` }));
 
-  await waitFor(() =>
-    expect(onResolved).toHaveBeenCalledWith(
-      expect.objectContaining({ itemType: "pr", repoPath: "other/repo", number: 77 }),
-    ),
-  );
-  expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos);
-  expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
-  expect(bulkAddRepos).toHaveBeenCalledWith(
-    { repos: [{ provider: "github", host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }] },
-    expect.anything(),
-  );
-});
+    await waitFor(() =>
+      expect(onResolved).toHaveBeenCalledWith(
+        expect.objectContaining({ itemType: "pr", repoPath: expected, number: 77 }),
+      ),
+    );
+    expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(repos);
+    expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
+    expect(resolveRepoItem).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: "other", name: added[0]!.name }),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(bulkAddRepos).toHaveBeenCalledWith(
+      {
+        repos: [
+          { provider: "github", host: "github.com", owner: "other", name: input.name, repo_path: input.repoPath },
+        ],
+      },
+      expect.anything(),
+    );
+  },
+);
 
 it("shows why an add failed, and Retry adds again before opening", async () => {
   const onResolved = vi.fn();

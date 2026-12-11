@@ -77,6 +77,6 @@ name = "widget"
 			inConfig = true
 		}
 	}
-	assert.Equal(inConfig, syncer.IsTrackedRepo("acme", "api"),
-		"config file and tracked set must agree (in config: %v)", inConfig)
+	assert.True(inConfig)
+	assert.True(syncer.IsTrackedRepo("acme", "api"))
 }

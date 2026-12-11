@@ -295,18 +295,9 @@ describe("itemRefHandler", () => {
       { class: "", href: "https://github.com/other/repo/pull/77", target: "_blank" },
       { repo_tracked: false, number: 77 },
       false,
-      false,
     ],
-    ["an untracked reference on a plain click", untrackedReference, { repo_tracked: false }, false, true],
-    [
-      "an untracked reference when the repository list never loaded",
-      untrackedReference,
-      { repo_tracked: false },
-      true,
-      false,
-    ],
-  ])("offers to add the repository of %s", async (_label, attributes, resolved, listFails, plainClick) => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    ["an untracked reference when the repository list never loaded", untrackedReference, { repo_tracked: false }, true],
+  ])("offers to add the repository of %s", async (_label, attributes, resolved, listFails) => {
     const onNotTracked = vi.fn();
     if (listFails) mocks.repos.mockRejectedValue(new Error("offline"));
     mocks.post.mockResolvedValue(resolved);
@@ -316,14 +307,22 @@ describe("itemRefHandler", () => {
 
     expect(click.captured).toBe(true);
     expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-    if (plainClick) {
-      expect(click.href).toBe("http://localhost:3000/issues/github/acme/widgets/12");
-      expect(mocks.post).toHaveBeenCalledTimes(1);
-      // Forge's resolver records the open; the page records none of its own.
-      expect(mocks.recordOpen).not.toHaveBeenCalled();
-      expect(open).not.toHaveBeenCalled();
-      expect(mocks.showFlash).not.toHaveBeenCalled();
-    }
+  });
+
+  it("offers to add an untracked reference on a plain click", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const onNotTracked = vi.fn();
+    mocks.post.mockResolvedValue({ repo_tracked: false });
+
+    const click = await clickItemRef(untrackedReference, [], undefined, onNotTracked);
+    await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
+    expect(click.captured).toBe(true);
+    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
+    expect(click.href).toBe("http://localhost:3000/issues/github/acme/widgets/12");
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.recordOpen).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(mocks.showFlash).not.toHaveBeenCalled();
   });
 
   it.each([

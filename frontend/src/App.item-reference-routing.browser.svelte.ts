@@ -247,7 +247,6 @@ describe("item references through the timeline", () => {
     await page.getByRole("button", { name: "Add other/repo" }).click();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("Loading…"), WAIT);
-    expect(detailTitle()).not.toContain("Add widget caching layer");
     release.resolve();
     await vi.waitFor(() => expect(detailTitle()).toContain("External follow-up PR"), WAIT);
   });

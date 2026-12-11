@@ -16,7 +16,7 @@ function renderOffer(
   render(Harness, {
     props: {
       client: extra.client ?? makeGeneratedClient({}),
-      onNavigate: extra.onNavigate,
+      ...(extra.onNavigate ? { onNavigate: extra.onNavigate } : {}),
       stores: { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } },
       offer: {
         provider: "github",

@@ -343,7 +343,14 @@
       >{repoErrors.length} {repoErrors.length === 1 ? "repo" : "repos"} failing</button>
       <span class="status-sep">&middot;</span>
     {:else if sync.getSyncState()?.last_error}
-      <span class="status-item status-item--error" title={sync.getSyncState()?.last_error}>sync error</span>
+      <button
+        type="button"
+        class="status-item status-item--error status-button"
+        aria-label="Sync error. Sync again"
+        title={sync.getSyncState()?.last_error}
+        disabled={sync.getSyncState()?.running || sync.getProviderAvailable() === false}
+        onclick={() => sync.triggerSync()}
+      >sync error</button>
       <span class="status-sep">&middot;</span>
     {/if}
     {#if liveUpdateState === "reconnecting" || (liveUpdateState === "disconnected" && events.getLastError())}

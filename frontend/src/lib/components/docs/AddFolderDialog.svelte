@@ -71,6 +71,8 @@
   let showHidden = $state(false);
   let loadingBrowse = $state(false);
   let browseError = $state<string | null>(null);
+  // The folder the last listing asked for, which Retry asks for again.
+  let browseTarget = "";
   let browseExecution: AppExecution<void, never> | null = null;
 
   let error = $state<string | null>(null);
@@ -107,6 +109,7 @@
   });
 
   function loadBrowse(target: string): void {
+    browseTarget = target;
     loadingBrowse = true;
     browseError = null;
     const requestedAPI = api;
@@ -318,7 +321,7 @@
           <ArrowUp size={13} strokeWidth={2} />
         </IconButton>
         <span class="picker-path" title={browsePath}>
-          {browsePath || "Loading…"}
+          {browsePath || (browseError ? "" : "Loading…")}
         </span>
         <IconButton
           size="sm"
@@ -339,7 +342,10 @@
 
       <ul class="picker-list" aria-label="Subfolders" {@attach overlayScrollbars({ axis: "y" })}>
         {#if browseError}
-          <li class="picker-msg error">{browseError}</li>
+          <li class="picker-msg error">
+            {browseError}
+            <Button size="sm" onclick={() => loadBrowse(browseTarget)}>Retry</Button>
+          </li>
         {:else if loadingBrowse && entries.length === 0}
           <li class="picker-msg muted">Loading…</li>
         {:else if visibleEntries.length === 0}
@@ -566,7 +572,7 @@
   }
 
   .picker-msg.error {
-    color: var(--text-error, #cf222e);
+    color: var(--accent-red);
   }
 
   :global(.picker-hidden-toggle) {
@@ -594,8 +600,8 @@
   .modal-error {
     margin: 0;
     padding: 6px 8px;
-    background: var(--bg-error-subtle, #ffebe9);
-    color: var(--text-error, #cf222e);
+    background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+    color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
   }

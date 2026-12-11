@@ -545,13 +545,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   function setHideWhitespace(v: boolean): void {
     hideWhitespace = v;
     safeSetItem("diff-hide-whitespace", String(v));
-    if (currentOwner && currentName && currentNumber) {
-      reloadDiffOnly();
-    } else if (currentOwner && currentName && currentCommitSHA) {
-      reloadCommitDiffOnly();
-    } else if (currentWorkspaceID) {
-      reloadWorkspaceDiffOnly();
-    }
+    reloadShownDiff(reloadDiffOnly);
   }
 
   function setViewMode(mode: DiffViewMode): void {
@@ -704,6 +698,21 @@ export function createDiffStore(opts: DiffStoreOptions) {
 
   function reloadCommitDiffOnly(): void {
     loadCommitDiff(currentRouteRef(), currentCommitSHA);
+  }
+
+  function reloadShownDiff(reloadPull: () => void): void {
+    if (currentOwner && currentName && currentNumber) {
+      reloadPull();
+    } else if (currentOwner && currentName && currentCommitSHA) {
+      reloadCommitDiffOnly();
+    } else if (currentWorkspaceID) {
+      reloadWorkspaceDiffOnly();
+    }
+  }
+
+  // Loads the shown diff again, a pull request's file list included, after a failed load.
+  function retryDiff(): void {
+    reloadShownDiff(() => loadDiff(currentOwner, currentName, currentNumber, currentRouteRef()));
   }
 
   function toggleFileCollapsed(owner: string, name: string, number: number, filePath: string): void {
@@ -1737,6 +1746,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     toggleFileCollapsed,
     setAllVisibleFilesCollapsed,
     loadDiff,
+    retryDiff,
     loadCommitDiff,
     loadFilePreview,
     loadFileContextPreviews,

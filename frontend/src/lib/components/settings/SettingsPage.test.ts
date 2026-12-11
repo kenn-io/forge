@@ -435,4 +435,32 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("switch", { name: "Airplane mode" })).toBeTruthy();
     await waitFor(() => expect(screen.getAllByText("Could not reach Kenn Forge").length).toBeGreaterThan(0));
   });
+
+  it("retries hub settings that failed while local settings loaded", async () => {
+    const local = { ...makeSettings(), provider_settings_loaded: false };
+    local.fleet.role = "spoke";
+    const hub = { ...makeSettings(), provider_settings_loaded: true };
+    hub.fleet.role = "spoke";
+    loadLocalSettings.mockReturnValue(Effect.succeed(local));
+    loadSettings
+      .mockReturnValueOnce(
+        Effect.fail({
+          _tag: "TransientTransportError",
+          operation: "load hub settings",
+          cause: new Error("offline"),
+        }),
+      )
+      .mockReturnValue(Effect.succeed(hub));
+
+    renderWithAppRuntime(SettingsPage, {});
+    await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
+    await waitFor(() => expect(screen.getAllByText("Could not reach Kenn Forge").length).toBeGreaterThan(0));
+
+    const [retry] = screen.getAllByRole("button", { name: "Retry" });
+    await fireEvent.click(retry!);
+
+    await waitFor(() => expect(screen.queryByText("Could not reach Kenn Forge")).toBeNull());
+    expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0);
+    expect(screen.getByRole("switch", { name: "Airplane mode" })).toBeTruthy();
+  });
 });

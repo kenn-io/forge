@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	katacatalog "go.kenn.io/forge/internal/kata"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
 
@@ -33,25 +34,6 @@ type kataDaemonRosterWire struct {
 	Source  string           `json:"source,omitempty"`
 }
 
-func TestKataDaemonsEndpointEmptyWhenCatalogAbsent(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-
-	t.Setenv("KATA_HOME", t.TempDir())
-	srv, _ := setupTestServer(t)
-
-	rr := doJSON(t, srv, http.MethodGet, "/api/v1/kata/daemons", nil)
-	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-
-	raw := rr.Body.String()
-	var body kataDaemonRosterWire
-	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
-	assert.Empty(body.Source)
-	assert.Empty(body.Daemons)
-	assert.Contains(raw, `"daemons":[]`)
-	assert.NotContains(raw, `"source"`)
-}
-
 func TestKataDaemonsEndpointIgnoresForgeConfigAndLegacyEnvCatalogSources(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -64,6 +46,8 @@ func TestKataDaemonsEndpointIgnoresForgeConfigAndLegacyEnvCatalogSources(t *test
 	defer upstream.Close()
 
 	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_DB", "")
 	t.Setenv("KATA_URL", upstream.URL)
 	t.Setenv("KATA_TOKEN", "legacy-secret")
 	srv, _, _ := setupTestServerWithConfigContent(t, `
@@ -87,8 +71,12 @@ url = "`+upstream.URL+`"
 	raw := rr.Body.String()
 	var body kataDaemonRosterWire
 	require.NoError(json.NewDecoder(bytes.NewReader([]byte(raw))).Decode(&body))
-	assert.Empty(body.Source)
-	assert.Empty(body.Daemons)
+	assert.Equal("kata runtime dir", body.Source)
+	require.Len(body.Daemons, 1)
+	assert.Equal("local", body.Daemons[0].ID)
+	assert.True(body.Daemons[0].Default)
+	assert.Equal("down", body.Daemons[0].Health)
+	assert.Contains(body.Daemons[0].Hint, "kata daemon start")
 	assert.Zero(probes.Load())
 	assert.NotContains(raw, "kenn-forge-owned")
 	assert.NotContains(raw, "legacy-secret")
@@ -441,12 +429,13 @@ url = "`+upstream.target+`"
 	assert.Equal(t, "connected", got["u"].Health)
 }
 
-func TestKataDaemonsEndpointCachesHealthWithinTTL(t *testing.T) {
-	assert := assert.New(t)
-
-	var probes atomic.Int32
+func TestKataDaemonsEndpointRecheckSeesRecoveredDaemon(t *testing.T) {
+	var up atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		probes.Add(1)
+		if !up.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		writeKataHealthOK(w)
 	}))
 	defer upstream.Close()
@@ -460,10 +449,27 @@ url = "`+upstream.URL+`"
 `)
 	srv, _ := setupTestServer(t)
 
-	requestKataDaemons(t, srv)
-	requestKataDaemons(t, srv)
+	assert.Equal(t, "down", requestKataDaemonsByID(t, srv)["home"].Health)
+	up.Store(true)
+	assert.Equal(t, "connected", requestKataDaemonsByID(t, srv)["home"].Health)
+}
 
-	assert.Equal(int32(1), probes.Load())
+func TestKataDaemonHealthCachesUntilFresh(t *testing.T) {
+	var probes atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		probes.Add(1)
+		writeKataHealthOK(w)
+	}))
+	defer upstream.Close()
+	h := New(Deps{Stop: t.Context()})
+	d := katacatalog.Daemon{ID: "home", URL: upstream.URL}
+
+	h.kataDaemonHealth("home", d, false)
+	h.kataDaemonHealth("home", d, false)
+	assert.Equal(t, int32(1), probes.Load())
+
+	h.kataDaemonHealth("home", d, true)
+	assert.Equal(t, int32(2), probes.Load())
 }
 
 func TestKataDaemonsEndpointHealthCacheSeparatesLocalAndRemoteMode(t *testing.T) {

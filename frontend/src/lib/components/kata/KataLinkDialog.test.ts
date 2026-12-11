@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { GeneratedClient } from "../../api/generated-api.js";
@@ -70,6 +70,80 @@ describe("KataLinkDialog", () => {
     expect((screen.getByRole("searchbox", { name: "Search Kata issues" }) as HTMLInputElement).disabled).toBe(false);
     expect(screen.queryByLabelText(/daemon URL/i)).toBeNull();
     expect(screen.queryByLabelText(/issue UID/i)).toBeNull();
+  });
+
+  const connected = {
+    id: "local",
+    url: "http://local",
+    auth: "none",
+    default: true,
+    api_schema_version: "0.13.0",
+    health: "connected",
+  } as const;
+  it.each([
+    {
+      name: "rechecks a stopped daemon from its hint",
+      first: (get: ReturnType<typeof vi.fn<KataService["listKataDaemons"]>>) =>
+        get.mockResolvedValueOnce({
+          daemons: [{ ...connected, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }],
+        }),
+      findAlert: () => screen.findByText(/local daemon not running/),
+      clickRecheck: (alert: HTMLElement) => alert.querySelector("button")!,
+      gone: "local daemon not running",
+    },
+    {
+      name: "rechecks the daemon list after its first load fails",
+      first: (get: ReturnType<typeof vi.fn<KataService["listKataDaemons"]>>) =>
+        get.mockRejectedValueOnce(new Error("Forge unreachable")),
+      findAlert: async () => {
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain("Forge unreachable");
+        expect(screen.queryByText("No Kata daemons configured.")).toBeNull();
+        return alert;
+      },
+      clickRecheck: (alert: HTMLElement) => within(alert).getByRole("button", { name: "Check again" }),
+      gone: "Forge unreachable",
+    },
+  ])("$name", async ({ first, findAlert, clickRecheck, gone }) => {
+    const get = vi.fn<KataService["listKataDaemons"]>();
+    first(get).mockResolvedValueOnce({ daemons: [connected] });
+    renderDialog(clientWith(get));
+
+    const alert = await findAlert();
+    await fireEvent.click(clickRecheck(alert));
+
+    const search = (await screen.findByRole("searchbox", { name: "Search Kata issues" })) as HTMLInputElement;
+    await waitFor(() => expect(search.disabled).toBe(false));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(new RegExp(gone))).toBeNull();
+  });
+
+  it("keeps the chosen daemon when a recheck fails", async () => {
+    const daemon = { url: "http://kata", auth: "none", api_schema_version: "0.13.0" } as const;
+    const get = vi
+      .fn<KataService["listKataDaemons"]>()
+      .mockResolvedValueOnce({
+        daemons: [
+          { ...daemon, id: "chosen", health: "unreachable", hint: "chosen daemon not running", default: true },
+          { ...daemon, id: "other", health: "connected", default: false },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("Forge unreachable"))
+      .mockResolvedValueOnce({
+        daemons: [
+          { ...daemon, id: "chosen", health: "connected", default: false },
+          { ...daemon, id: "other", health: "connected", default: true },
+        ],
+      });
+    renderDialog(clientWith(get));
+
+    const alert = await screen.findByText(/chosen daemon not running/);
+    await fireEvent.click(alert.querySelector("button")!);
+    expect(await screen.findByText("Forge unreachable")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+    expect(await screen.findByRole("combobox", { name: /Kata daemon: chosen/ })).toBeTruthy();
   });
 
   it("debounces reference search and submits the selected canonical identity", async () => {

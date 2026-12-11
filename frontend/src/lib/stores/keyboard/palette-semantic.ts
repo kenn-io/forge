@@ -70,6 +70,15 @@ export const rankByMeaning = Effect.fn("Palette.rankByMeaning")(function* (query
   return { pulls, issues } satisfies SemanticMatches;
 });
 
+// SEARCH_BY_MEANING_SETTINGS opens the Settings section that turns it on.
+export const SEARCH_BY_MEANING_SETTINGS = "/settings?section=settings-search-by-meaning";
+
+// semanticSearchOff reports that search by meaning is off on the Forge that
+// syncs providers, as opposed to failing.
+export function semanticSearchOff(failure: ApiProblemError | TransientTransportError): boolean {
+  return failure._tag === "ApiProblemError" && failure.problem.details?.["reason"] === "semanticSearchOff";
+}
+
 // semanticFailureMessage shows the server's explanation.
 export function semanticFailureMessage(
   failure: ApiProblemError | TransientTransportError,

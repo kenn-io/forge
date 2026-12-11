@@ -513,18 +513,28 @@ func (s *Handlers) StartConfigWatcher() {
 func (s *Handlers) HandleConfigFileChanged() {
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
-	s.HandleConfigFileChangedLocked()
+	s.handleConfigFileChangedLocked(false)
 }
 
-// HandleConfigFileChangedLocked applies a saved config while the caller holds ConfigReloadMu.
-func (s *Handlers) HandleConfigFileChangedLocked() ConfigChangedEvent {
+// HandleAccountSavedLocked applies a config written by an account save while
+// the caller holds ConfigReloadMu. The save changes only a credential the
+// provider just accepted, so another route's token failure is not this
+// reload's to reject.
+// The watcher re-reads this write with probes enabled and may broadcast
+// valid:false for another broken credential. The config is already applied,
+// and the frontend ignores that event.
+func (s *Handlers) HandleAccountSavedLocked() ConfigChangedEvent {
+	return s.handleConfigFileChangedLocked(true)
+}
+
+func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes bool) ConfigChangedEvent {
 	// Checked under the reload lock: cfgPath is settled at construction,
 	// but tests swap it to exercise persistence failures.
 	if (*s.CfgPath) == "" {
 		return ConfigChangedEvent{}
 	}
 
-	event := s.ApplyConfigChange(s.BgCtx)
+	event := s.applyConfigChange(s.BgCtx, skipTokenProbes)
 	(*s.Hub).Broadcast(syncevents.Event{
 		Type: "config.changed",
 		Data: event,
@@ -545,6 +555,10 @@ func (s *Handlers) HandleConfigFileChangedLocked() ConfigChangedEvent {
 // The SSE broadcast is intentionally moved out of this function (to
 // handleConfigFileChanged) so a slow subscriber cannot stall the daemon.
 func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
+	return s.applyConfigChange(ctx, false)
+}
+
+func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) ConfigChangedEvent {
 	s.CfgMu.Lock()
 	if (*s.Cfg) == nil {
 		s.CfgMu.Unlock()
@@ -586,15 +600,17 @@ func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
 			Error: SanitizeConfigError(err, (*s.CfgPath)),
 		}
 	}
-	if err := s.ValidateReloadProviderTokenSources(ctx, newCfg); err != nil {
-		slog.Warn(
-			"config reload failed provider token validation; keeping last-known-good",
-			"path", (*s.CfgPath),
-			"err", err,
-		)
-		return ConfigChangedEvent{
-			Valid: false,
-			Error: SanitizeConfigError(err, (*s.CfgPath)),
+	if !skipTokenProbes {
+		if err := s.ValidateReloadProviderTokenSources(ctx, newCfg); err != nil {
+			slog.Warn(
+				"config reload failed provider token validation; keeping last-known-good",
+				"path", (*s.CfgPath),
+				"err", err,
+			)
+			return ConfigChangedEvent{
+				Valid: false,
+				Error: SanitizeConfigError(err, (*s.CfgPath)),
+			}
 		}
 	}
 

@@ -57,6 +57,7 @@ import (
 	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
 )
 
 type splitLogHandler struct {
@@ -977,10 +978,20 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 
 	// Only the provider owner syncs pull requests and issues, so only it
 	// embeds them; spokes forward semantic list requests to their hub.
+	var searchByMeaning *server.SearchByMeaningOptions
 	if syncer != nil {
-		semanticIndexer, err = openSemanticSearch(ctx, cfg, database, defaultLocalEmbeddingDeps())
+		deps := defaultLocalEmbeddingDeps()
+		var selection server.SearchByMeaningSelection
+		semanticIndexer, selection, err = openSemanticSearch(ctx, cfg, database, deps)
 		if err != nil {
 			slog.Warn("semantic search disabled", "err", err)
+		}
+		searchByMeaning = &server.SearchByMeaningOptions{
+			Selection: selection,
+			Inspect: func(ctx context.Context, skipOllama bool) (embedlocal.Status, error) {
+				return embedlocal.Inspect(ctx, embedlocal.Options{SkipOllama: skipOllama})
+			},
+			Install: deps.resolve,
 		}
 	}
 
@@ -1019,6 +1030,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 			TokenSources:                    tokenSources,
 			Archive:                         archiveService,
 			SemanticSearch:                  semanticIndexer,
+			SearchByMeaning:                 searchByMeaning,
 			DetachRuntimeSessionsForRestart: detachRuntimeSessionsForRestart(cfg.ExecutionWorker.Enabled),
 		},
 	)

@@ -87,7 +87,7 @@ type searchItemsInput struct {
 	ItemTypes []string        `json:"item_types,omitempty" jsonschema:"pr, issue"`
 	Repo      repoFilterInput `json:"repo,omitzero"`
 	State     string          `json:"state,omitempty" jsonschema:"open, closed, merged or all; default open"`
-	Semantic  bool            `json:"semantic,omitempty" jsonschema:"rank by meaning across titles, descriptions, and comments instead of matching text; enable semantic search with kenn-forge embeddings local"`
+	Semantic  bool            `json:"semantic,omitempty" jsonschema:"rank by meaning across titles, descriptions, and comments instead of matching text; turn on search by meaning in Forge Settings"`
 	Limit     int             `json:"limit,omitempty"`
 }
 

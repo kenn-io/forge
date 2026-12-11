@@ -188,7 +188,7 @@ func (h *Handler) kataClientForConnectedDaemon(daemonID string) (*kataDaemonClie
 	if problem != nil {
 		return nil, problem
 	}
-	health := h.kataDaemonHealth(client.daemon.ID, client.daemon)
+	health := h.kataDaemonHealth(client.daemon.ID, client.daemon, false)
 	if health.State != "connected" {
 		return nil, kataDaemonUnavailableProblem(daemonID, health)
 	}

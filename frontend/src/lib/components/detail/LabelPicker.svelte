@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -20,6 +20,8 @@
     ontoggle: (name: string) => void;
     onclear?: () => void;
     onclose: () => void;
+    /** Shown beside the error when the label list failed to load. */
+    onretry?: (() => void) | undefined;
   }
 
   const {
@@ -34,6 +36,7 @@
     ontoggle,
     onclear = undefined,
     onclose,
+    onretry = undefined,
   }: Props = $props();
 
   let query = $state("");
@@ -64,7 +67,7 @@
   }
 </script>
 
-<div bind:this={pickerEl} class="label-picker kit-popover-card" role="dialog" aria-label="Edit labels">
+<div bind:this={pickerEl} class="label-picker kit-popover-card" role="dialog" aria-label="Edit labels" tabindex="-1">
   <div class="label-picker__header">
     <div class="label-picker__title">
       <strong>Edit labels</strong>
@@ -105,7 +108,10 @@
   </div>
 
   {#if error}
-    <div class="label-picker__error" role="alert">{error}</div>
+    <div class="label-picker__error" role="alert">
+      {error}
+      {#if onretry}<Button size="sm" onclick={() => { pickerEl?.focus(); onretry(); }}>Retry</Button>{/if}
+    </div>
   {/if}
 
   <div class="label-picker__list" role="menu" aria-label="Repository labels" {@attach overlayScrollbars({ axis: "both", host: pickerEl })}>
@@ -136,7 +142,7 @@
         </span>
       </button>
     {:else}
-      <div class="label-picker__empty">No labels found</div>
+      {#if !error}<div class="label-picker__empty">No labels found</div>{/if}
     {/each}
   </div>
 </div>
@@ -150,6 +156,10 @@
     flex-direction: column;
     overflow: hidden;
     color: var(--text-primary);
+  }
+  /* Retry parks focus here so Escape still reaches the popover; the picker needs no ring. */
+  .label-picker:focus {
+    outline: none;
   }
 
   .label-picker__header {
@@ -216,6 +226,10 @@
   }
 
   .label-picker__error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     margin: 6px 8px 0;
     border: 1px solid var(--accent-red);
     border-radius: var(--radius-sm);

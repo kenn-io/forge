@@ -11822,6 +11822,31 @@ func (o *UpdateRepoPresetRequestOptions) GetHeader() (map[string]string, error) 
 	return nil, nil
 }
 
+// TurnOnSearchByMeaningRequestOptions is the options needed to make a request to TurnOnSearchByMeaning.
+type TurnOnSearchByMeaningRequestOptions struct {
+	Body *TurnOnSearchByMeaningBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *TurnOnSearchByMeaningRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *TurnOnSearchByMeaningRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *TurnOnSearchByMeaningRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *TurnOnSearchByMeaningRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetTerminalRexStatusRequestOptions is the options needed to make a request to GetTerminalRexStatus.
 type GetTerminalRexStatusRequestOptions struct {
 	Query *GetTerminalRexStatusQuery
@@ -14101,6 +14126,8 @@ type ClientInterface interface {
 	DeleteRepoPresetWithResponse(ctx context.Context, options *DeleteRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteRepoPresetResp, error)
 	UpdateRepoPresetWithResponse(ctx context.Context, options *UpdateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoPresetResp, error)
 	RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error)
+	GetSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSearchByMeaningResp, error)
+	TurnOnSearchByMeaningWithResponse(ctx context.Context, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TurnOnSearchByMeaningResp, error)
 	GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error)
 	GetSnapshotWithResponse(ctx context.Context, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotResp, error)
 	GetSnapshotAggregateWithResponse(ctx context.Context, options *GetSnapshotAggregateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotAggregateResp, error)
@@ -40311,6 +40338,142 @@ func (c *Client) RestartServerWithResponse(ctx context.Context, reqEditors ...ru
 	}
 }
 
+// GetSearchByMeaning Get search by meaning status on this Forge
+func (c *Client) GetSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSearchByMeaningResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/search-by-meaning")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetSearchByMeaningResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetSearchByMeaningErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetSearchByMeaningResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetSearchByMeaningResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetSearchByMeaningErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetSearchByMeaningErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// TurnOnSearchByMeaning Turn on search by meaning on this Forge
+func (c *Client) TurnOnSearchByMeaningWithResponse(ctx context.Context, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TurnOnSearchByMeaningResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/search-by-meaning")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &TurnOnSearchByMeaningResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(TurnOnSearchByMeaningErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(TurnOnSearchByMeaningResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOnSearchByMeaningResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(TurnOnSearchByMeaningErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOnSearchByMeaningErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetTerminalRexStatus Check Rex terminal server readiness on this host
 func (c *Client) GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error) {
 	var err error
@@ -51312,6 +51475,36 @@ func (c *Client) RestartServerRaw(ctx context.Context, httpClient *http.Client, 
 	return httpClient.Do(req)
 }
 
+// GetSearchByMeaningRaw returns an unread response. The caller must close its body.
+func (c *Client) GetSearchByMeaningRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "GET",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// TurnOnSearchByMeaningRaw returns an unread response. The caller must close its body.
+func (c *Client) TurnOnSearchByMeaningRaw(ctx context.Context, httpClient *http.Client, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // GetTerminalRexStatusRaw returns an unread response. The caller must close its body.
 func (c *Client) GetTerminalRexStatusRaw(ctx context.Context, httpClient *http.Client, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -59436,6 +59629,38 @@ func NewRestartServerRequest(ctx context.Context, baseURL string, reqEditors ...
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewGetSearchByMeaningRequest constructs a typed request for a caller-owned transport.
+func NewGetSearchByMeaningRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "GET",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewTurnOnSearchByMeaningRequest constructs a typed request for a caller-owned transport.
+func NewTurnOnSearchByMeaningRequest(ctx context.Context, baseURL string, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewGetTerminalRexStatusRequest constructs a typed request for a caller-owned transport.
 func NewGetTerminalRexStatusRequest(ctx context.Context, baseURL string, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -60998,6 +61223,19 @@ const (
 	RexStatusStateReady              RexStatusState = "ready"
 	RexStatusStateUnreachable        RexStatusState = "unreachable"
 	RexStatusStateUnsupportedVersion RexStatusState = "unsupported_version"
+)
+
+// SearchByMeaningStatusState Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+type SearchByMeaningStatusState string
+
+const (
+	SearchByMeaningStatusStateDownloading SearchByMeaningStatusState = "downloading"
+	SearchByMeaningStatusStateFailed      SearchByMeaningStatusState = "failed"
+	SearchByMeaningStatusStateHub         SearchByMeaningStatusState = "hub"
+	SearchByMeaningStatusStateOff         SearchByMeaningStatusState = "off"
+	SearchByMeaningStatusStateOn          SearchByMeaningStatusState = "on"
+	SearchByMeaningStatusStateRestart     SearchByMeaningStatusState = "restart"
+	SearchByMeaningStatusStateUnavailable SearchByMeaningStatusState = "unavailable"
 )
 
 type SyncSettingsUpdateBranchRetentionDays int64
@@ -63935,6 +64173,8 @@ type CreateRepoPresetBody = RepoPreset
 
 type UpdateRepoPresetBody = UpdateRepoPresetInputBody
 
+type TurnOnSearchByMeaningBody = TurnOnSearchByMeaningInputBody
+
 type SetStarredBody = StarredRequest
 
 type CaptureTelemetryEventBody = TelemetryEventInputBody
@@ -66359,6 +66599,14 @@ type UpdateRepoPresetResponse = SettingsResponse
 type UpdateRepoPresetErrorResponse = ProblemError
 
 type RestartServerErrorResponse = ProblemError
+
+type GetSearchByMeaningResponse = SearchByMeaningStatus
+
+type GetSearchByMeaningErrorResponse = ProblemError
+
+type TurnOnSearchByMeaningResponse = SearchByMeaningStatus
+
+type TurnOnSearchByMeaningErrorResponse = ProblemError
 
 type GetTerminalRexStatusResponse = RexStatus
 
@@ -70095,6 +70343,24 @@ type RestartServerResp struct {
 	StatusCode                        int
 	Error                             *RestartServerErrorResponse
 	ApplicationProblemPlusJSONDefault *RestartServerErrorResponse
+}
+
+type GetSearchByMeaningResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetSearchByMeaningErrorResponse
+	JSON200                           *GetSearchByMeaningResponse
+	ApplicationProblemPlusJSONDefault *GetSearchByMeaningErrorResponse
+}
+
+type TurnOnSearchByMeaningResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *TurnOnSearchByMeaningErrorResponse
+	JSON200                           *TurnOnSearchByMeaningResponse
+	ApplicationProblemPlusJSONDefault *TurnOnSearchByMeaningErrorResponse
 }
 
 type GetTerminalRexStatusResp struct {
@@ -74738,6 +75004,32 @@ type SealSpokePreparationInputBody struct {
 	ReceiptsDigest       string  `json:"receipts_digest"`
 }
 
+type SearchByMeaningStatus struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// DownloadBytes Bytes Turn on would download, about; zero when nothing is missing.
+	DownloadBytes int64 `json:"download_bytes"`
+
+	// Downloaded Bytes downloaded so far while downloading.
+	Downloaded int64 `json:"downloaded"`
+
+	// ErrorData What stopped the last Turn on.
+	ErrorData *string `json:"error,omitempty"`
+
+	// OllamaAvailable Whether Turn on would use Ollama on this computer instead of downloading.
+	OllamaAvailable bool `json:"ollama_available"`
+
+	// Repairable Whether Turn on can download the unavailable model again.
+	Repairable bool `json:"repairable"`
+
+	// State Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+	State SearchByMeaningStatusState `json:"state"`
+
+	// Total Total bytes to download while downloading; zero when unknown.
+	Total int64 `json:"total"`
+}
+
 type SecurityAlertIdentifierResponse struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -74847,15 +75139,18 @@ type SettingsResponse struct {
 	Notifications NotificationsSettingsResponse `json:"notifications"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
-	ProviderSettingsLoaded bool                      `json:"provider_settings_loaded"`
-	PullRequests           PullRequests              `json:"pull_requests"`
-	QuickActions           []QuickAction             `json:"quick_actions"`
-	RepoPresets            []RepoPreset              `json:"repo_presets"`
-	Repos                  []ConfiguredRepoStatus    `json:"repos"`
-	Roborev                RoborevSettingsResponse   `json:"roborev"`
-	Sync                   SyncSettingsResponse      `json:"sync"`
-	Terminal               Terminal                  `json:"terminal"`
-	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
+	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
+	PullRequests           PullRequests            `json:"pull_requests"`
+	QuickActions           []QuickAction           `json:"quick_actions"`
+	RepoPresets            []RepoPreset            `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus  `json:"repos"`
+	Roborev                RoborevSettingsResponse `json:"roborev"`
+
+	// SearchByMeaningRestartRequired Whether search by meaning was turned on and waits for a restart.
+	SearchByMeaningRestartRequired *bool                     `json:"search_by_meaning_restart_required,omitempty"`
+	Sync                           SyncSettingsResponse      `json:"sync"`
+	Terminal                       Terminal                  `json:"terminal"`
+	Workspaces                     WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type SiblingBrowserLoginTicketBody struct {
@@ -75306,6 +75601,14 @@ type TriggerSyncResponse struct {
 	Schema     *string    `json:"$schema,omitempty"`
 	Generation *int64     `json:"generation,omitempty"`
 	InstanceID *uuid.UUID `json:"instance_id,omitempty"`
+}
+
+type TurnOnSearchByMeaningInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// ShownBytes The download size Settings showed; a clearly larger download stops before it starts.
+	ShownBytes int64 `json:"shown_bytes"`
 }
 
 type UnpreparedWorkspace struct {

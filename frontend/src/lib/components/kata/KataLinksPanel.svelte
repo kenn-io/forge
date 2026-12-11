@@ -334,11 +334,15 @@
       {#each store.diagnostics() as diagnostic (`${diagnostic.daemon_id}:${diagnostic.reason}`)}
         <span>{diagnostic.daemon_id}: {diagnostic.reason}</span>
       {/each}
+      <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Check again</Button>
     </div>
   {/if}
 
   {#if store.error()}
-    <p class="error" role="alert">{store.error()}</p>
+    <p class="error" role="alert">
+      {store.error()}
+      <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Retry</Button>
+    </p>
   {/if}
   {#if actionError}
     <p class="error" role="alert">{actionError}</p>
@@ -346,12 +350,12 @@
 
   {#if store.loading() && store.links().length === 0}
     <div class="loading"><Spinner size={14} /> Loading linked issues…</div>
-  {:else if store.links().length === 0}
+  {:else if store.links().length === 0 && !store.error()}
     <EmptyState
       title="No Kata issues linked yet."
       description="Link a task to keep its current detail alongside this Forge item."
     />
-  {:else}
+  {:else if store.links().length > 0}
     <div class="panel-grid">
       <div class="link-list" aria-label="Linked Kata issue list" {@attach overlayScrollbars({ axis: "y" })}>
         {#each store.links() as link (`${link.daemon_id}:${link.issue_uid}`)}
@@ -505,6 +509,7 @@
 
   .diagnostics {
     display: grid;
+    justify-items: start;
     gap: var(--space-1);
     background: var(--surface-warning-subtle);
     color: var(--text-secondary);

@@ -92,8 +92,8 @@ Pick the narrowest lane that exercises the behavior's real owner:
 - Keep black-box flows in separate test packages to parallelize `-race` builds.
   Use `t.Parallel()` only when touching no process-global state, `t.Setenv`,
   fixed ports, or shared resources (gate tmux/PTY pressure with
-  `semaphore.Weighted`). Drain `Server.Shutdown` before SQLite `t.TempDir`
-  removal; wrap Windows PTY test descendants in a kill-on-close Job Object.
+  `semaphore.Weighted`). Wrap Windows PTY test descendants in a kill-on-close
+  Job Object.
 - Use `internal/testutil/dbtest.Open` for ordinary DB tests (`OpenWithMigrationsAt`
   for migrations) and `workspacetest.NewManager` outside `internal/workspace`.
 - **No sleeps for synchronization:** wait on channels/observers, or test

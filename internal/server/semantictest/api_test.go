@@ -1,9 +1,12 @@
 package semantictest
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,11 +18,13 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/embedfake"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
+	"go.kenn.io/kit/embedlocal"
 )
 
 func TestMain(m *testing.M) {
@@ -109,4 +114,66 @@ func TestSemanticListWithoutEmbeddingsIsUnavailable(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+}
+
+func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.Open(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 1, serverfake.WithSeedPRTitle("Warm the cache after deploys"))
+	endpoint := embedfake.New(t, "cache")
+	var modelRuns atomic.Bool
+	resolve := func(context.Context) (string, bool, error) {
+		if !modelRuns.Load() {
+			return "", false, fmt.Errorf("local embeddings: %w: model not reachable", semantic.ErrModelUnavailable)
+		}
+		return endpoint.Embedder("test-model").BaseURL, false, nil
+	}
+	encoder, err := semantic.NewEncoder(endpoint.Embedder("test-model"), resolve)
+	require.NoError(t, err)
+	indexer, err := semantic.Open(ctx, filepath.Join(t.TempDir(), semantic.SidecarFile), encoder, database, time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = indexer.Close() })
+	modelRuns.Store(true)
+	require.NoError(t, indexer.Refresh(ctx))
+	modelRuns.Store(false)
+
+	syncer := ghclient.NewSyncer(
+		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, nil, nil, time.Minute, nil, nil,
+	)
+	t.Cleanup(syncer.Stop)
+	srv := servertest.New(t, database, syncer, nil, "/", nil, server.ServerOptions{
+		SemanticSearch: indexer,
+		SearchByMeaning: &server.SearchByMeaningOptions{
+			Selection: server.SearchByMeaningSelection{Selected: true, Local: true, Builtin: true},
+			// Zero bytes left to download also describes a same-size corrupt
+			// model, so it can't be what clears the repair offer.
+			Inspect: func(context.Context, bool) (embedlocal.Status, error) { return embedlocal.Status{}, nil },
+		},
+	})
+	client := servertest.SetupTestClient(t, srv).HTTP
+	search := func() (*generated.ListPullsResp, error) {
+		return client.ListPullsWithResponse(ctx, &generated.ListPullsRequestOptions{
+			Query: &generated.ListPullsQuery{Q: new("cache"), Semantic: new(true)},
+		})
+	}
+
+	failed, err := search()
+	require.Error(t, err)
+	require.Equal(t, http.StatusServiceUnavailable, failed.StatusCode)
+	assert.Contains(t, string(failed.Body), httpapi.SemanticSearchOffReason)
+	status, err := client.GetSearchByMeaningWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, generated.SearchByMeaningStatusStateUnavailable, status.JSON200.State)
+	require.True(t, status.JSON200.Repairable)
+
+	modelRuns.Store(true)
+	worked, err := search()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, worked.StatusCode, string(worked.Body))
+	require.Len(t, *worked.JSON200, 1, "the model answered, so the search ranked a result")
+
+	status, err = client.GetSearchByMeaningWithResponse(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, generated.SearchByMeaningStatusStateOn, status.JSON200.State)
+	assert.False(t, status.JSON200.Repairable)
 }

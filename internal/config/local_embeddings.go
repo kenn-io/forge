@@ -24,3 +24,13 @@ func LocalEmbeddingCompatible(e embedconfig.Embedder) bool {
 	m := parts.Model
 	return (m.Name == embedlocal.TextModel || m.Name == "nomic-embed-text:latest" || m.Name == "nomic-embed-text:v1.5") && m.Revision == "" && m.Dimensions <= 768 && (m.Dimensions == 768 || m.RequestDimensions)
 }
+
+// RecordLocalEmbeddingChoice records, for other apps that share the built-in
+// model, that search by meaning is on, unless endpoint is Ollama. Kit discovers Ollama at a fixed
+// URL; its built-in server uses a dynamic port.
+func RecordLocalEmbeddingChoice(endpoint string) error {
+	if endpoint == "http://127.0.0.1:11434/v1" {
+		return nil
+	}
+	return embedlocal.RecordChoice()
+}

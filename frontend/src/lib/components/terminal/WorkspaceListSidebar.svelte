@@ -2,6 +2,8 @@
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import AuthorFilterMenu from "../shared/AuthorFilterMenu.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "./workspace-author-filter.js";
+  import { triChoice } from "../shared/list-filter-menus.js";
+  import type { TriFilter } from "../../utils/tri-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
@@ -216,6 +218,10 @@
   let searchQuery = $state("");
   let author = $state("");
   let closedPullRequestsOnly = $state(false);
+  // Required keeps workspaces started from a provider issue or Kata task;
+  // excluded keeps ones started from a pull request. Ad-hoc workspaces were
+  // started from neither, so a set filter hides them either way.
+  let createdFromIssue = $state<TriFilter>(undefined);
   let sortMode = $state<WorkspaceListSort>(loadWorkspaceListSort());
   let pinnedWorkspaceKeys = $state.raw(loadPinnedWorkspaces());
   let pinsCollapsed = $state(false);
@@ -313,6 +319,7 @@
   const visibleWorkspaces = $derived(scopedWorkspaces.filter((ws) =>
     workspaceMatchesAuthor(ws, author) &&
     (!closedPullRequestsOnly || pullRequestClosed(ws)) &&
+    workspaceMatchesOrigin(ws) &&
     (!hasSearchQuery || workspaceMatchesSearch(ws, parsedSearchQuery)),
   ));
 
@@ -323,8 +330,15 @@
   );
   const unpinnedWorkspaces = $derived(visibleWorkspaces.filter((ws) => !isPinned(ws)));
 
+  const filtersActive = $derived(
+    hasSearchQuery ||
+      Boolean(author) ||
+      closedPullRequestsOnly ||
+      createdFromIssue !== undefined ||
+      selectedRepoValues.size > 0,
+  );
   const sidebarCountLabel = $derived(
-    hasSearchQuery || author || closedPullRequestsOnly || selectedRepoValues.size > 0
+    filtersActive
       ? `${visibleWorkspaces.length}/${workspaces.length}`
       : `${workspaces.length}`,
   );
@@ -354,6 +368,7 @@
 
   const viewBadgeCount = $derived(
     Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(hasSearchQuery) +
+    Number(createdFromIssue !== undefined) +
     Number(sortMode !== defaultWorkspaceListSort) +
       Number(
         displayOptions.showOrgNames !==
@@ -382,6 +397,14 @@
           description: "Show only workspaces whose pull request was merged or closed.",
           active: closedPullRequestsOnly,
           onSelect: () => (closedPullRequestsOnly = !closedPullRequestsOnly),
+        },
+        {
+          ...triChoice("created-from-issue", "Created from issue", {
+            get: () => createdFromIssue,
+            set: (value) => (createdFromIssue = value),
+          }),
+          description:
+            "Tick for workspaces started from an issue or Kata task, cross for ones started from a pull request.",
         },
       ],
     },
@@ -481,6 +504,7 @@
   function resetFilters(): void {
     author = "";
     closedPullRequestsOnly = false;
+    createdFromIssue = undefined;
     searchQuery = "";
     setSort(defaultWorkspaceListSort);
     displayOptions = { ...defaultWorkspaceListDisplayOptions };
@@ -591,7 +615,7 @@
   }
 
   // Moves within the group's full membership, not just its visible rows, so
-  // workspaces a search, author, or PR state filter hides keep their places.
+  // workspaces a search, author, PR state, or origin filter hides keep their places.
   function applyReorder(group: string, source: string, target: string, side: ReorderSide): void {
     if (group === pinnedReorderGroup) {
       pinnedWorkspaceKeys = moveOrderKey(pinnedWorkspaceKeys, source, target, side);
@@ -1001,6 +1025,12 @@
   function pullRequestClosed(ws: Workspace): boolean {
     const state = workspaceItemState(ws, "pr");
     return state === "merged" || state === "closed";
+  }
+
+  function workspaceMatchesOrigin(ws: Workspace): boolean {
+    if (createdFromIssue === undefined) return true;
+    if (createdFromIssue === "exclude") return ws.item_type === "pull_request";
+    return ws.item_type === "issue" || ws.item_type === "kata_task";
   }
 
   function shortBranch(ref: string): string {
@@ -2174,7 +2204,7 @@
       <p class="filter-empty">Loading workspaces...</p>
     {:else if workspaceListStatus === "retrying" && workspaces.length === 0}
       <p class="filter-empty">Still loading workspaces. Retrying...</p>
-    {:else if visibleWorkspaces.length === 0 && (hasSearchQuery || author || closedPullRequestsOnly || selectedRepoValues.size > 0)}
+    {:else if visibleWorkspaces.length === 0 && filtersActive}
       <p class="filter-empty">No workspaces match.</p>
     {:else if visibleWorkspaces.length === 0}
       <p class="filter-empty">No workspaces yet.</p>

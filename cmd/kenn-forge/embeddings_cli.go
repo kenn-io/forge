@@ -23,7 +23,7 @@ func defaultLocalEmbeddingDeps() localEmbeddingDeps {
 	return localEmbeddingDeps{embedlocal.Endpoint, embedlocal.Install}
 }
 
-func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, confirm func(context.Context, int64) (bool, error)) (string, error) {
+func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, confirm func(context.Context, int64) (bool, error), progress func(downloaded, total int64)) (string, error) {
 	opts := embedlocal.Options{SkipOllama: builtin}
 	endpoint, err := d.endpoint(ctx, opts)
 	if !errors.Is(err, embedlocal.ErrNotFound) {
@@ -33,7 +33,7 @@ func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, confirm f
 	if err != nil {
 		return "", err
 	}
-	installation, err := d.install(ctx, embedlocal.InstallOptions{DataDir: dir, Confirm: confirm})
+	installation, err := d.install(ctx, embedlocal.InstallOptions{DataDir: dir, Confirm: confirm, Progress: progress})
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +103,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 			return ok, err
 		}
 		// Discover first, so a switch and any download share one confirmation.
-		endpoint, err := deps.resolve(cmd.Context(), local == "builtin", confirm)
+		endpoint, err := deps.resolve(cmd.Context(), local == "builtin", confirm, nil)
 		if err != nil {
 			return err
 		}
@@ -129,11 +129,8 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 		if err := cfg.Save(path); err != nil {
 			return err
 		}
-		// Kit discovers Ollama at this fixed URL; its built-in server uses a dynamic port.
-		if endpoint != "http://127.0.0.1:11434/v1" {
-			if err := embedlocal.RecordChoice(); err != nil {
-				fmt.Fprintf(stderr, "Warning: search by meaning choice write reported an error: %v\n", err)
-			}
+		if err := config.RecordLocalEmbeddingChoice(endpoint); err != nil {
+			fmt.Fprintf(stderr, "Warning: search by meaning choice write reported an error: %v\n", err)
 		}
 		_, err = fmt.Fprintf(stdout, "Local embeddings configured. If Forge runs as a service, restart it through your service manager. Otherwise run%s:\n  %s\n", commandHintShell, commandHint(cmd, []string{"kenn-forge", "daemon", "restart"}, "config"))
 		return err

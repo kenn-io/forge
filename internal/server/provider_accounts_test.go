@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,10 +222,10 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
 }
 
-func TestConnectAccountRejectedReloadPreservesConfig(t *testing.T) {
+func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	dir := t.TempDir()
 	tokenPath := filepath.Join(dir, "existing.token")
-	require.NoError(t, os.WriteFile(tokenPath, []byte("token"), 0o600))
+	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 	sources := tokenauth.NewSourceSet(tokenauth.Options{})
 	srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
@@ -243,17 +244,20 @@ func TestConnectAccountRejectedReloadPreservesConfig(t *testing.T) {
 		srv.ServeHTTP(res, req)
 		return res
 	}
-	first := connect("first.example.org")
-	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	res := connect("second.example.org")
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.True(t, slices.ContainsFunc(srv.cfg.Platforms, func(p config.PlatformConfig) bool {
+		return p.Type == "forgejo" && p.Host == "second.example.org" && p.TokenFile != ""
+	}))
 	before, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
-	res := connect("second.example.org")
+	syncer.SetArchiveService(&reloadArchiveLifecycleRecorder{err: errors.New("archive store unavailable")})
+	res = connect("third.example.org")
 	require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
-	require.Contains(t, res.Body.String(), "no token for github host")
+	require.Contains(t, res.Body.String(), "archive store unavailable")
 	after, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
-	require.Equal(t, string(before), string(after))
+	require.Equal(t, before, after)
 }
 
 func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {

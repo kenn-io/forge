@@ -33,4 +33,17 @@ describe("ProviderConnect", () => {
     );
     expect(token.value).toBe("");
   });
+
+  it("shows GitHub token scopes only for GitHub", () => {
+    const forgejo = render(ProviderConnect, { props: { provider: "forgejo", onConnected: vi.fn() } });
+    expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();
+    forgejo.unmount();
+    render(ProviderConnect, { props: { provider: "github", onConnected: vi.fn() } });
+    const hint = screen.getByText(/Use a classic token/);
+    expect(hint.textContent).toContain("repo");
+    expect(hint.textContent).toContain("read:org");
+    expect(screen.getByRole("link", { name: "Create one on GitHub" }).getAttribute("href")).toBe(
+      "https://github.com/settings/tokens/new?scopes=repo,read:org",
+    );
+  });
 });

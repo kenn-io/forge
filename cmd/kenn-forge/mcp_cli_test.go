@@ -161,3 +161,78 @@ func TestLoadMCPQuickstartLegacyMCPOffWithoutDefaultConfig(t *testing.T) {
 	assert.Contains(t, info.NextSteps[1], "Forge Settings")
 	assert.Contains(t, info.NextSteps[1], "set `[mcp].enabled = true`")
 }
+
+func TestLoadMCPQuickstartLegacyMCPOffWithExistingDefaultConfig(t *testing.T) {
+	const legacyOff = "[mcp]\nenabled = false\n"
+	for _, tc := range []struct {
+		name        string
+		marker      string
+		destination func(t *testing.T) string
+		wantEnabled bool
+	}{
+		{
+			name: "untouched generated default follows legacy setting",
+			destination: func(t *testing.T) string {
+				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
+				body, err := os.ReadFile(config.DefaultConfigPath())
+				require.NoError(t, err)
+				return string(body)
+			},
+			wantEnabled: false,
+		},
+		{
+			name:   "completed migration keeps the generated default",
+			marker: "v2\n",
+			destination: func(t *testing.T) string {
+				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
+				body, err := os.ReadFile(config.DefaultConfigPath())
+				require.NoError(t, err)
+				return string(body)
+			},
+			wantEnabled: true,
+		},
+		{
+			name:   "interrupted migration keeps the existing config",
+			marker: "v1\n",
+			destination: func(t *testing.T) string {
+				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
+				body, err := os.ReadFile(config.DefaultConfigPath())
+				require.NoError(t, err)
+				return string(body)
+			},
+			wantEnabled: true,
+		},
+		{
+			name: "customized config keeps its own setting",
+			destination: func(t *testing.T) string {
+				require.NoError(t, os.MkdirAll(filepath.Dir(config.DefaultConfigPath()), 0o700))
+				body := "[mcp]\nenabled = true\n"
+				require.NoError(t, os.WriteFile(config.DefaultConfigPath(), []byte(body), 0o600))
+				return body
+			},
+			wantEnabled: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("KENN_FORGE_HOME", "")
+			require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+			legacy := filepath.Join(home, ".config", "middleman")
+			require.NoError(t, os.MkdirAll(legacy, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte(legacyOff), 0o600))
+			if tc.marker != "" {
+				require.NoError(t, os.MkdirAll(config.DefaultDataDir(), 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(config.DefaultDataDir(), ".legacy-config-migrated"), []byte(tc.marker), 0o600))
+			}
+			before := tc.destination(t)
+
+			info, err := loadMCPQuickstart(t.Context(), config.DefaultConfigPath(), time.Second)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantEnabled, info.Enabled)
+			after, err := os.ReadFile(config.DefaultConfigPath())
+			require.NoError(t, err)
+			assert.Equal(t, before, string(after), "preview must not write the config")
+		})
+	}
+}

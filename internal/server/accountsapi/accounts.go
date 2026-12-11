@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/kit/atomicfile"
-	"golang.org/x/oauth2"
 )
 
 type Account struct {
@@ -29,13 +28,11 @@ type Handler struct {
 	Validate func(context.Context, string, string, string) (string, error)
 	Connect  func(context.Context, string, string, string) (bool, error)
 	Lock     sync.Locker
-	Device   *oauth2.Config
 }
 
 type listOutput struct {
 	Body struct {
-		Accounts     []Account `json:"accounts"`
-		GitHubSignIn bool      `json:"githubSignIn"`
+		Accounts []Account `json:"accounts"`
 	}
 }
 type connectInput struct {
@@ -59,15 +56,12 @@ type connectOutput struct {
 func (h *Handler) Register(api huma.API) {
 	huma.Get(api, "/accounts", h.list, httpapi.DocumentOperation("list-accounts", "List provider accounts", "Accounts"))
 	huma.Post(api, "/accounts", h.connect, httpapi.DocumentOperation("connect-account", "Connect a provider account", "Accounts"))
-	huma.Post(api, "/accounts/github/device", h.startDevice, httpapi.DocumentOperation("start-github-device", "Start GitHub sign in", "Accounts"))
-	huma.Post(api, "/accounts/github/device/token", h.exchangeDevice, httpapi.DocumentOperation("exchange-github-device", "Exchange GitHub device code", "Accounts"))
 }
 
 func (h *Handler) list(context.Context, *struct{}) (*listOutput, error) {
 	accounts, _ := h.List("", "")
 	out := &listOutput{}
 	out.Body.Accounts = accounts
-	out.Body.GitHubSignIn = h.deviceConfig().ClientID != ""
 	return out, nil
 }
 

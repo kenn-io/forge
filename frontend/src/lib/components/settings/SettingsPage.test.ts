@@ -86,11 +86,8 @@ vi.mock("./RepoSettings.svelte", async () => ({
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn().mockResolvedValue({
     accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
-    githubSignIn: false,
   }),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 vi.mock("./TerminalSettings.svelte", async () => ({
   default: (await import("../../testing/AppViewStub.svelte")).default,

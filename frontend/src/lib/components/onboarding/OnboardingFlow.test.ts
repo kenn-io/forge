@@ -468,7 +468,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts")
         return Response.json({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       if (path === "/api/v1/filesystem/validate-repo")
         return Response.json({ is_valid: true, root_path: "/code/alpha" });
@@ -511,7 +510,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts")
         return Response.json({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       if (path.endsWith("/repos/preview"))
         return Response.json({
@@ -609,7 +607,6 @@ describe("OnboardingFlow", () => {
       if (new URL(request.url).pathname === "/api/v1/accounts") {
         return respond({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       }
       return fetch(input, init);
@@ -632,7 +629,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts") {
         return respond({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       }
       if (path.endsWith("/repos/preview")) {
@@ -682,7 +678,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts") {
         return respond({
           accounts: [{ kind: "github", host: "github.com", ready: false, credential: true }],
-          githubSignIn: false,
         });
       }
       return fetch(input, init);

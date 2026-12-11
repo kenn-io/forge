@@ -6,7 +6,7 @@ import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn().mockResolvedValue({ accounts: [], githubSignIn: false }),
+  listAccounts: vi.fn().mockResolvedValue({ accounts: [] }),
   connectAccount: vi.fn(),
 }));
 
@@ -46,7 +46,7 @@ function renderStep(componentProps: ComponentProps<typeof ProviderReadinessStep>
 describe("ProviderReadinessStep", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
   });
   afterEach(() => {
     Reflect.deleteProperty(navigator, "clipboard");
@@ -58,21 +58,16 @@ describe("ProviderReadinessStep", () => {
     });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(within(row).getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: /^Connect|Sign in with GitHub/ })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^Connect/ })).toBeNull();
   });
-  it.each([
-    { githubSignIn: false, label: "Connect with a token" },
-    { githubSignIn: true, label: "Sign in with GitHub" },
-  ])("labels GitHub's action $label when browser sign-in is $githubSignIn", async ({ githubSignIn, label }) => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [], githubSignIn });
+  it("labels GitHub's action Connect with a token", async () => {
     renderStep({ ...callbacks, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    expect(await within(row).findByRole("button", { name: label })).toBeTruthy();
+    expect(await within(row).findByRole("button", { name: "Connect with a token" })).toBeTruthy();
   });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
-      githubSignIn: false,
     });
     renderStep({ ...callbacks, tooling, hub: { node_id: "hub-node", base_url: "https://hub.example" } });
     expect(screen.queryByText(/GitHub CLI/)).toBeNull();
@@ -94,7 +89,6 @@ describe("ProviderReadinessStep", () => {
   it.each([true, false])("keeps readiness %s and restart guidance across hosts", async (ready) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "github.com", ready, credential: false }],
-      githubSignIn: false,
     });
     vi.mocked(connectAccount).mockResolvedValueOnce({
       kind: "github",
@@ -165,7 +159,7 @@ describe("ProviderReadinessStep", () => {
       hint: false,
     },
   ])("shows Enterprise sign-in guidance for $name", async ({ available, accounts, hint }) => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts, githubSignIn: false });
+    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts });
     renderStep({
       ...callbacks,
       tooling: { ...tooling, gh: { available, authenticated: false, host: "ghe.example.org" } },
@@ -209,7 +203,6 @@ describe("ProviderReadinessStep", () => {
   it("keeps an unverified configured token from reading as ready when an account is listed", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
-      githubSignIn: false,
     });
     renderStep({ ...callbacks, tooling: { ...tooling, github_token: { source: "EXAMPLE_TOKEN", ready: false } } });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
@@ -221,10 +214,9 @@ describe("ProviderReadinessStep", () => {
   });
   it("refreshes a saved account after its host starts", async () => {
     vi.mocked(listAccounts)
-      .mockResolvedValueOnce({ accounts: [], githubSignIn: false })
+      .mockResolvedValueOnce({ accounts: [] })
       .mockResolvedValueOnce({
         accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-        githubSignIn: false,
       });
     vi.mocked(connectAccount).mockResolvedValueOnce({
       kind: "forgejo",
@@ -277,14 +269,12 @@ describe("ProviderReadinessStep", () => {
     await within(row).findByRole("button", { name: "Choose repositories" });
     finishList({
       accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
-      githubSignIn: false,
     });
     await tick();
     expect(within(row).getByText(/code.example.org/)).toBeTruthy();
     expect(within(row).getByRole("button", { name: "Choose repositories" })).toBeTruthy();
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: true }],
-      githubSignIn: false,
     });
     await fireEvent.click(within(row).getByRole("button", { name: "Add host" }));
     await fireEvent.click(within(row).getByRole("button", { name: "Check again" }));
@@ -294,7 +284,6 @@ describe("ProviderReadinessStep", () => {
   it("connects a second Forgejo host", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "forgejo", host: "one.example.org", ready: true, credential: true }],
-      githubSignIn: false,
     });
     vi.mocked(connectAccount).mockResolvedValueOnce({
       kind: "forgejo",
@@ -330,7 +319,6 @@ describe("ProviderReadinessStep", () => {
         { kind: "forgejo", host: "two.example.org", ready: true, credential: true },
         { kind: "github", host: "ghe.example.org", ready: true, credential: true },
       ],
-      githubSignIn: false,
     });
     renderStep({ ...callbacks, tooling });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
@@ -351,7 +339,6 @@ describe("ProviderReadinessStep", () => {
       accounts: [
         { kind: "forgejo", host: "code.example.org", ready: false, credential: true, reason: "connection refused" },
       ],
-      githubSignIn: false,
     });
     renderStep({ ...callbacks, tooling });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
@@ -394,10 +381,9 @@ describe("ProviderReadinessStep", () => {
 
   it("offers the coding-agent prompt until a code host is ready", async () => {
     vi.mocked(listAccounts)
-      .mockResolvedValueOnce({ accounts: [], githubSignIn: false })
+      .mockResolvedValueOnce({ accounts: [] })
       .mockResolvedValueOnce({
         accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-        githubSignIn: false,
       });
     renderStep({ ...callbacks, tooling });
     await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(1));
@@ -444,7 +430,7 @@ describe("ProviderReadinessStep", () => {
     renderStep({ ...callbacks, tooling });
     await tick();
     expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
-    resolveAccounts({ accounts: [], githubSignIn: false });
+    resolveAccounts({ accounts: [] });
     expect(await screen.findByRole("button", { name: "Copy prompt" })).toBeTruthy();
   });
 
@@ -466,7 +452,6 @@ describe("ProviderReadinessStep", () => {
   it("drops CLI status once a provider account is ready", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
-      githubSignIn: false,
     });
     renderStep({ ...callbacks, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;

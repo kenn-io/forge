@@ -14,10 +14,8 @@ beforeAll(installOffsetParentStub);
 afterAll(removeOffsetParentStub);
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn().mockResolvedValue({ accounts: [], githubSignIn: false }),
+  listAccounts: vi.fn().mockResolvedValue({ accounts: [] }),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 const { preview, bulk } = vi.hoisted(() => ({

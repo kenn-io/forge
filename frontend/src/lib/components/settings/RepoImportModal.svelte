@@ -2,8 +2,7 @@
   import { Button, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import { TextInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
-  import { onDestroy, onMount } from "svelte";
-  import { listAccounts } from "../../api/generated/accounts/accounts.js";
+  import { onDestroy } from "svelte";
   import type { Settings } from "../../api/types.js";
   import { problemMissingCredential } from "../../api/problems.js";
   import type { FleetHub } from "../../api/generated/models/fleetHub.js";
@@ -65,7 +64,6 @@
   let error = $state<string | null>(null);
   let missingCredential = $state<{ provider: string; host: string } | undefined>();
   let connecting = $state(false);
-  let githubSignIn = $state(false);
   let previewExecution: AppExecution<void, never> | null = null;
 
   const sortedRows = $derived(sortRows(rows, sort));
@@ -84,7 +82,6 @@
     }
   });
 
-  onMount(() => { void listAccounts().then((result) => { githubSignIn = result.githubSignIn; }).catch(() => {}); });
   onDestroy(() => previewExecution?.interrupt());
 
   function resetPreviewState(): void {
@@ -300,7 +297,7 @@
       {#if error}
         <div class="error-msg" role="alert">{error}{#if missingCredential && hub}{" "}<HubAccountsLink {hub} />{:else if missingCredential && !connecting}<Button class="error-action" onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
         {#if missingCredential && connecting && !hub}
-          <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost {githubSignIn} onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) error = "Token saved. Restart Forge to use it."; else handlePreview(); }} />
+          <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) error = "Token saved. Restart Forge to use it."; else handlePreview(); }} />
         {/if}
       {/if}
 

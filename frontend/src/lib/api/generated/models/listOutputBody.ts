@@ -7,5 +7,4 @@ export interface ListOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   accounts: Account[];
-  githubSignIn: boolean;
 }

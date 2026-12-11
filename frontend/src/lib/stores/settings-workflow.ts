@@ -291,7 +291,8 @@ function rexSocketPath(endpoint: string | undefined): string {
 
 function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSettingsRequest): boolean {
   return (
-    (request.acp === undefined || Object.entries(request.acp).every(([key, value]) => settings.acp[key as keyof typeof settings.acp] === value)) &&
+    (request.acp === undefined ||
+      Object.entries(request.acp).every(([key, value]) => settings.acp[key as keyof typeof settings.acp] === value)) &&
     (request.airplane_mode === undefined || settings.airplane_mode === request.airplane_mode) &&
     (request.activity === undefined ||
       sameValue(
@@ -306,7 +307,8 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
       Object.entries(request.notifications).every(
         ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
       )) &&
-    (request.mcp === undefined || Object.entries(request.mcp).every(([key, value]) => settings.mcp[key as keyof typeof settings.mcp] === value)) &&
+    (request.mcp === undefined ||
+      Object.entries(request.mcp).every(([key, value]) => settings.mcp[key as keyof typeof settings.mcp] === value)) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&

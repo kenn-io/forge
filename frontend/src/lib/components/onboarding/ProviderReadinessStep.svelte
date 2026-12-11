@@ -223,7 +223,7 @@
   }
 
   .retry-error {
-    margin: 0;
+    margin: var(--space-2) 0 0;
     color: var(--accent-red);
   }
 

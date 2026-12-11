@@ -151,6 +151,9 @@ func (c *Client) normalizePull(ctx context.Context, ref platform.RepoRef, p pull
 		}
 		resolved, err := request[commit](ctx, c, http.MethodGet, target+"/commit/"+url.PathEscape(b.Commit.Hash)+"?fields=hash", nil)
 		if err != nil {
+			if errors.Is(err, platform.ErrNotFound) {
+				return platform.MergeRequest{}, missing("commit hash")
+			}
 			return platform.MergeRequest{}, err
 		}
 		if len(resolved.Hash) != 40 {

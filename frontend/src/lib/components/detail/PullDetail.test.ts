@@ -6400,29 +6400,30 @@ describe("PullDetail adding an untracked repository", () => {
     return { ...rendered, store };
   }
 
-  it("opens the pull request under the repository's current name", async () => {
-    const { navigate, store } = renderUntracked("acme/old-name", { name: "new-name", repo_path: "acme/new-name" });
+  it.each([
+    {
+      label: "renamed repository",
+      path: "acme/old-name",
+      name: "new-name",
+      resolvedPath: "acme/new-name",
+      itemType: "pr",
+      route: "/pulls/github/acme/new-name/12",
+    },
+    {
+      label: "issue",
+      path: "acme/widget",
+      name: "widget",
+      resolvedPath: "acme/widget",
+      itemType: "issue",
+      route: "/issues/github/acme/widget/12",
+    },
+  ] as const)("opens the $label after Add", async ({ path, name, resolvedPath, itemType, route }) => {
+    const { navigate, store } = renderUntracked(path, { name, repo_path: resolvedPath }, false, itemType);
     const loads = vi.mocked(store.loadDetail).mock.calls.length;
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/old-name" }));
+    await fireEvent.click(await screen.findByRole("button", { name: `Add ${path}` }));
 
-    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
-    expect(navigate.mock.calls[0]![0]).toContain("acme/new-name");
-    expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
-  });
-
-  it("navigates to the issue when Add resolves a pull request link to an issue", async () => {
-    const { navigate, store } = renderUntracked(
-      "acme/widget",
-      { name: "widget", repo_path: "acme/widget" },
-      false,
-      "issue",
-    );
-    const loads = vi.mocked(store.loadDetail).mock.calls.length;
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
-
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/issues/github/acme/widget/12"));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(route));
     expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
   });
 

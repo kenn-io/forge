@@ -189,7 +189,7 @@ describe("item references through the timeline", () => {
 
   // Answers the add and the resolve for other/repo, and the pull request read
   // once added; until then the read says the repository isn't tracked.
-  function addOverrides(pullRead: () => Response | Promise<Response> = () => otherPull()) {
+  function addOverrides() {
     let added = false;
     return [
       (req: { method: string; url: URL }) => {
@@ -222,7 +222,7 @@ describe("item references through the timeline", () => {
         if (req.method === "POST" && req.url.pathname === "/api/v1/repo/github/other/repo/resolve/77")
           return jsonResponse({ number: 77, item_type: "pr", repo_tracked: added });
         if (!/^\/api\/v1\/pulls\/github\/other\/repo\/77(\/sync\/async)?$/.test(req.url.pathname)) return null;
-        if (added) return pullRead();
+        if (added) return otherPull();
         return jsonResponse({ status: 404, code: "repoNotFound", title: "Not Found", detail: "repo not found" }, 404);
       },
       ...overrides(),

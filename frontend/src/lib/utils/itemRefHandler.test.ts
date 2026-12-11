@@ -289,18 +289,6 @@ describe("itemRefHandler", () => {
     expect(onNotTracked).not.toHaveBeenCalled();
   });
 
-  it("offers to add an untracked reference on a plain click", async () => {
-    const onNotTracked = vi.fn();
-    mocks.post.mockResolvedValue({ repo_tracked: false });
-
-    const click = await clickItemRef(untrackedReference, [], undefined, onNotTracked);
-    await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
-    expect(click.captured).toBe(true);
-    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-    expect(mocks.post).toHaveBeenCalledTimes(1);
-    expect(mocks.recordOpen).not.toHaveBeenCalled();
-  });
-
   it.each([
     ["ctrl-click", "click", { button: 0, ctrlKey: true }, true],
     ["cmd-click", "click", { button: 0, metaKey: true }, true],
@@ -325,7 +313,11 @@ describe("itemRefHandler", () => {
     const { initItemRefHandler } = await import("./itemRefHandler.js");
     const runtime = makeAppRuntime(
       makeGeneratedClient({
-        RepositoriesService: { listRepos: mocks.repos, resolveRepoItem: mocks.post },
+        RepositoriesService: {
+          listRepos: mocks.repos,
+          resolveRepoItem: mocks.post,
+          recordUntrackedRepoOpen: mocks.recordOpen,
+        },
       }),
     );
     mocks.post.mockResolvedValue({ repo_tracked: false });
@@ -343,8 +335,11 @@ describe("itemRefHandler", () => {
     const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     anchor.dispatchEvent(event);
     await vi.waitFor(() => expect(worklistOffer).toHaveBeenCalledTimes(1));
+    expect(event.defaultPrevented).toBe(true);
+    expect(worklistOffer).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
     expect(appOffer).not.toHaveBeenCalled();
     expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.recordOpen).not.toHaveBeenCalled();
     cleanupContainer();
     cleanupDocument();
     await Effect.runPromise(runtime.disposeEffect);

@@ -265,7 +265,7 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, repl
 	}
 	foreign := false
 	if action == "uninstall" {
-		target, targetErr := resolveAgentHookTarget(configPath, binary, config.LoadPending)
+		target, targetErr := resolveAgentHookTarget(configPath, binary)
 		for _, agent := range agents {
 			opts := agenthook.InstallOptions{Marker: agentHookMarker}
 			if targetErr == nil {
@@ -317,7 +317,7 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, repl
 		return nil
 	}
 
-	target, err := resolveAgentHookTarget(configPath, binary, config.LoadPending)
+	target, err := resolveAgentHookTarget(configPath, binary)
 	if err != nil {
 		return err
 	}
@@ -389,7 +389,7 @@ func agentHookStatus(configPath, rawAgent, binary string, stdout io.Writer) erro
 	if err != nil {
 		return err
 	}
-	target, err := resolveAgentHookTarget(configPath, binary, config.LoadPending)
+	target, err := resolveAgentHookTarget(configPath, binary)
 	if err != nil {
 		return err
 	}
@@ -430,8 +430,8 @@ type agentHookTarget struct {
 	home       string
 }
 
-func resolveAgentHookTarget(configPath, binary string, load func(string) (*config.Config, error)) (agentHookTarget, error) {
-	cfg, err := load(configPath)
+func resolveAgentHookTarget(configPath, binary string) (agentHookTarget, error) {
+	cfg, err := config.LoadPending(configPath)
 	if err != nil {
 		return agentHookTarget{}, err
 	}

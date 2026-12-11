@@ -142,9 +142,7 @@ kenn-forge agent setup
 ```
 
 This command installs lifecycle hooks for each client it finds and registers
-[Forge MCP](../kenn-forge-mcp.md) when the daemon is running with MCP active.
-If Forge is off and MCP is enabled in its settings, setup starts it.
-`--check` and `--print` don't. Run
+[Forge MCP](../kenn-forge-mcp.md) when the daemon is running with MCP on. Run
 `kenn-forge agent setup --check` to see what is connected, and add
 `--agent NAME` to set up a single agent. After upgrading Forge, rerun setup so
 existing hooks pick up changes. In a terminal, setup lists new or changed Codex

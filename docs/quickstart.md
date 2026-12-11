@@ -137,9 +137,7 @@ register Forge's [MCP companion](kenn-forge-mcp.md) when the daemon is running:
 kenn-forge agent setup
 ```
 
-If Forge is off and MCP is enabled in its settings, setup starts it.
-`--check` and `--print` don't. Verify the setup with
-`kenn-forge agent setup --check`, or connect any stdio
+Verify the setup with `kenn-forge agent setup --check`, or connect any stdio
 MCP client directly to the running daemon with `kenn-forge mcp serve`.
 
 ## Manage provider accounts

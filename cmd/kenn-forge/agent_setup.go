@@ -26,13 +26,6 @@ func newAgentCommand(load mcpQuickstartLoader, runner daemonCommandRunner) *cobr
 		if err != nil || info.pid != 0 {
 			return info, err
 		}
-		// A running daemon uses the file on disk, so only a stopped one gets
-		// the preview of the settings its next start will use.
-		next, err := config.LoadNextStart(configPath)
-		if err != nil {
-			return mcpQuickstartInfo{}, err
-		}
-		info = stoppedMCPQuickstart(next.MCPEnabled(), configPath)
 		check, _ := setup.Flags().GetBool("check")
 		printOnly, _ := setup.Flags().GetBool("print")
 		if !info.Enabled || check || printOnly {
@@ -52,13 +45,7 @@ func newAgentCommand(load mcpQuickstartLoader, runner daemonCommandRunner) *cobr
 			// before the hook target because starting the daemon can import old
 			// settings and change where hooks report.
 			info, discoveryErr := discoverOnce()
-			// Same rule as discovery: only a stopped daemon's hooks follow the
-			// settings its next start will use.
-			loadConfig := config.LoadPending
-			if discoveryErr == nil && info.pid == 0 {
-				loadConfig = config.LoadNextStart
-			}
-			target, err := resolveAgentHookTarget(configPath, "", loadConfig)
+			target, err := resolveAgentHookTarget(configPath, "")
 			var hooks agentsetup.Item
 			if err != nil {
 				hooks = agentsetup.Item{Name: "hooks", Check: func(context.Context) (agentsetup.Status, error) {

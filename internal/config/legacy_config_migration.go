@@ -103,21 +103,12 @@ func migrateLegacyConfig(configPath string) error {
 // LoadPending loads path, or for a missing default config the one the first
 // daemon start would create, without writing anything beside it.
 func LoadPending(path string) (*Config, error) {
-	return loadPending(path, false)
-}
-
-// LoadNextStart is LoadPending, except that it also previews the legacy config
-// the next daemon start would put in place of an untouched default config.
-func LoadNextStart(path string) (*Config, error) {
-	return loadPending(path, true)
-}
-
-func loadPending(path string, previewReplacement bool) (*Config, error) {
-	current, readErr := os.ReadFile(path)
-	missing := errors.Is(readErr, os.ErrNotExist)
-	replaceable := previewReplacement && readErr == nil && bytes.Equal(current, []byte(defaultConfigContents()))
-	if (!missing && !replaceable) || filepath.Clean(path) != filepath.Clean(DefaultConfigPath()) {
-		return Load(path)
+	cfg, err := Load(path)
+	if err == nil {
+		return cfg, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) || filepath.Clean(path) != filepath.Clean(DefaultConfigPath()) {
+		return cfg, err
 	}
 	body := []byte(defaultConfigContents())
 	if os.Getenv("KENN_FORGE_HOME") == "" {
@@ -126,15 +117,14 @@ func loadPending(path string, previewReplacement bool) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		// A v1 marker means the migration keeps the file on disk.
-		if marker == "v1\n" && missing {
+		if marker == "v1\n" {
 			return nil, fmt.Errorf("complete legacy config migration to %s: %w", path, os.ErrNotExist)
 		}
-		if source != nil && marker != "v1\n" {
+		if source != nil {
 			body, _ = transformLegacyConfig(source, oldHome, DefaultDataDir())
 		}
 	}
-	cfg, err := decodeConfig(path, body, Overrides{})
+	cfg, err = decodeConfig(path, body, Overrides{})
 	if err != nil {
 		return cfg, err
 	}

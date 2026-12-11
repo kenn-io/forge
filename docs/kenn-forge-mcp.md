@@ -6,8 +6,6 @@ workflow, and workspace services as the UI. It does not force provider refreshes
 or add provider mutations.
 
 To connect installed Claude Code and Codex clients, run `kenn-forge agent setup`.
-If Forge is off and MCP is enabled in its settings, setup starts it.
-`--check` and `--print` don't.
 To verify the connection, run `kenn-forge agent setup --check`, or pass
 `--print` to print manual registration commands. Outside Forge-launched
 terminals, export `KENN_FORGE_API_TOKEN` from the reported `token_path` when

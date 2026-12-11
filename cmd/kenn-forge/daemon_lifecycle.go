@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/config"
@@ -14,6 +15,8 @@ import (
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/shutdownbudget"
 	"go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/selfupdate"
+	"golang.org/x/mod/semver"
 )
 
 const daemonStopTimeout = shutdownbudget.Total
@@ -56,6 +59,8 @@ type daemonLifecycleDeps struct {
 	stop               func(context.Context, daemon.RuntimeRecord, string, time.Duration) error
 	remove             func(string) error
 	writeRuntimeStatus func(string, bool, io.Writer) error
+	// confirm asks the user a yes/no question. Nil means never ask.
+	confirm func(question string) (bool, error)
 }
 
 type daemonLifecycle struct {
@@ -132,13 +137,20 @@ func (l *daemonLifecycle) Start(
 		return err
 	}
 	defer joinLifecycleLockRelease("daemon start", mutation.locks, &resultErr)
-	if err := l.reconcileStartTarget(ctx, mutation); err != nil {
+	handled, err := l.reconcileStartTarget(ctx, mutation, stdout)
+	if handled || err != nil {
 		return err
 	}
 
 	record, err := l.ensureBackgroundWithProgress(ctx, mutation.configPath, mutation.config, stdout)
 	if err != nil {
-		if _, ok := errors.AsType[*daemonruntime.VersionMismatchError](err); ok {
+		if mismatch, ok := errors.AsType[*daemonruntime.VersionMismatchError](err); ok {
+			handled, offerErr := l.offerRestart(
+				ctx, mutation, mismatch.Running, mismatch.Expected, stdout,
+			)
+			if handled || offerErr != nil {
+				return offerErr
+			}
 			return fmt.Errorf(
 				"daemon start: %w; run `kenn-forge daemon restart` to replace it",
 				err,
@@ -235,34 +247,92 @@ func (l *daemonLifecycle) Status(
 func (l *daemonLifecycle) reconcileStartTarget(
 	ctx context.Context,
 	mutation *preparedDaemonMutation,
-) error {
+	stdout io.Writer,
+) (handled bool, err error) {
 	target := mutation.target
 	if target == nil {
-		return nil
+		return false, nil
 	}
 	_, found, err := l.deps.findVerifiedRecord(ctx, target.Record, target.DataDir)
 	if err != nil {
-		return fmt.Errorf("daemon start: authenticate config runtime: %w", err)
+		return false, fmt.Errorf("daemon start: authenticate config runtime: %w", err)
 	}
 	if found {
 		if target.DataDir != mutation.config.DataDir {
-			return fmt.Errorf(
+			handled, err := l.offerRestart(
+				ctx, mutation, target.Record.Version, version, stdout,
+			)
+			if handled || err != nil {
+				return handled, err
+			}
+			return false, fmt.Errorf(
 				"daemon start: config already has a daemon running from data_dir %q; run `kenn-forge daemon restart` to replace it",
 				target.DataDir,
 			)
 		}
-		return nil
+		return false, nil
 	}
 	status, err := l.deps.readStatus(target.DataDir)
 	if err != nil {
-		return fmt.Errorf("daemon start: read runtime status: %w", err)
+		return false, fmt.Errorf("daemon start: read runtime status: %w", err)
 	}
 	if status.Running {
-		return errors.New("daemon start: authoritative runtime lock is held, but daemon identity could not be authenticated; stale runtime record was preserved")
+		return false, errors.New("daemon start: authoritative runtime lock is held, but daemon identity could not be authenticated; stale runtime record was preserved")
 	}
-	return l.removeRuntimeRecord(
+	return false, l.removeRuntimeRecord(
 		"daemon start", "unauthenticated", target.Record.SourcePath,
 	)
+}
+
+// offerRestart asks whether to replace a running daemon from an older release
+// and, on yes, replaces it before the caller releases its locks. It reports
+// handled false when the caller should return its own restart hint.
+func (l *daemonLifecycle) offerRestart(
+	ctx context.Context,
+	mutation *preparedDaemonMutation,
+	running, expected string,
+	stdout io.Writer,
+) (handled bool, err error) {
+	if l.deps.confirm == nil || !isOlderRelease(running, expected) {
+		return false, nil
+	}
+	// A daemon started from another config has no target yet. Pin the one
+	// asked about, so a yes can't stop a different daemon started meanwhile.
+	if mutation.target == nil {
+		record, _, found, err := l.deps.findVerified(
+			ctx, mutation.store, mutation.config.DataDir,
+		)
+		if err != nil {
+			return false, fmt.Errorf("daemon start: discover daemon: %w", err)
+		}
+		if !found || record.Version != running {
+			return false, nil
+		}
+		mutation.target = &daemonruntime.ConfigRuntime{
+			Record: record, DataDir: mutation.config.DataDir,
+		}
+	}
+	confirmed, err := l.deps.confirm(fmt.Sprintf(
+		"kenn-forge %s is still running; this is %s.\nRestart now? Running workspaces will be detached.",
+		running, expected,
+	))
+	if err != nil {
+		return false, fmt.Errorf("daemon start: %w", err)
+	}
+	if !confirmed {
+		return false, nil
+	}
+	return true, l.replaceLocked(ctx, "daemon start", mutation, stdout)
+}
+
+// isOlderRelease reports whether running is clearly an earlier release than
+// expected. A source build's or malformed version doesn't show its age, and an
+// older kenn-forge may be unable to open a newer one's data.
+func isOlderRelease(running, expected string) bool {
+	return semver.IsValid("v"+strings.TrimPrefix(running, "v")) &&
+		!selfupdate.IsDevBuildVersion(running) &&
+		!strings.HasSuffix(running, "-dirty") &&
+		selfupdate.IsNewer(expected, running)
 }
 
 func (l *daemonLifecycle) Stop(
@@ -314,8 +384,19 @@ func (l *daemonLifecycle) Restart(
 	}
 	defer joinLifecycleLockRelease("daemon restart", mutation.locks, &resultErr)
 
+	return l.replaceLocked(ctx, "daemon restart", mutation, stdout)
+}
+
+// replaceLocked stops the daemon for mutation, if any, and starts a new one.
+// The caller holds the mutation's lifecycle locks.
+func (l *daemonLifecycle) replaceLocked(
+	ctx context.Context,
+	operation string,
+	mutation *preparedDaemonMutation,
+	stdout io.Writer,
+) error {
 	stopped, err := l.stopLocked(
-		ctx, "daemon restart", mutation.config.DataDir,
+		ctx, operation, mutation.config.DataDir,
 		mutation.store, mutation.target,
 	)
 	if err != nil {
@@ -323,15 +404,15 @@ func (l *daemonLifecycle) Restart(
 	}
 	record, err := l.ensureBackgroundWithProgress(ctx, mutation.configPath, mutation.config, stdout)
 	if err != nil {
-		return fmt.Errorf("daemon restart: start replacement: %w", err)
+		return fmt.Errorf("%s: start replacement: %w", operation, err)
 	}
 	if stopped == nil {
 		if _, err := fmt.Fprintln(stdout, "kenn-forge daemon was not running before start"); err != nil {
-			return fmt.Errorf("daemon restart: report prior status: %w", err)
+			return fmt.Errorf("%s: report prior status: %w", operation, err)
 		}
 	}
 	if err := writeDaemonRunning(stdout, record); err != nil {
-		return fmt.Errorf("daemon restart: report running daemon: %w", err)
+		return fmt.Errorf("%s: report running daemon: %w", operation, err)
 	}
 	return nil
 }

@@ -226,8 +226,8 @@ func interactiveSecretReader(stdin io.Reader, stderr io.Writer) func(string) (st
 	}
 }
 
-func stdinIsTerminal(stdin io.Reader) bool {
-	file, ok := stdin.(*os.File)
+func isTerminal(stream any) bool {
+	file, ok := stream.(*os.File)
 	return ok && term.IsTerminal(int(file.Fd()))
 }
 

@@ -6365,7 +6365,11 @@ describe("PullDetail task body saves", () => {
 });
 
 describe("PullDetail adding an untracked repository", () => {
-  function renderUntracked(repoPath: string, added: { name: string; repo_path: string }) {
+  function renderUntracked(
+    repoPath: string,
+    added: { name: string; repo_path: string },
+    showingDetail = false,
+  ) {
     const client = makeGeneratedClient({
       RepositoriesService: {
         bulkAddRepos: (async () => ({
@@ -6379,7 +6383,7 @@ describe("PullDetail adding an untracked repository", () => {
     const real = createDetailStore({ runtime: detailRuntime });
     const store = {
       ...real,
-      getDetail: () => null,
+      getDetail: () => (showingDetail ? pullDetail() : null),
       getDetailError: () => "acme/old-name isn't in Forge yet.",
       isDetailNotTracked: () => true,
       isDetailLoading: () => false,
@@ -6390,7 +6394,7 @@ describe("PullDetail adding an untracked repository", () => {
       runtimeClient: client,
       store,
       sync: { refreshSyncStatus: vi.fn(), getProviderAvailable: () => true },
-      detailProps: { owner, name, repoPath, number: 12 },
+      detailProps: { owner, name, repoPath, number: showingDetail ? 1 : 12 },
     });
     return { ...rendered, store };
   }
@@ -6404,6 +6408,16 @@ describe("PullDetail adding an untracked repository", () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
     expect(navigate.mock.calls[0]![0]).toContain("acme/new-name");
     expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
+  });
+
+  it("offers Add above a pull request that is still showing when its refresh finds the repository untracked", async () => {
+    const { store } = renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true);
+    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+
+    expect(await screen.findByText(/Couldn't refresh this pull request/)).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
+
+    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
   });
 
   it("loads the pull request again when the name is unchanged", async () => {

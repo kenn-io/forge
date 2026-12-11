@@ -1461,11 +1461,11 @@
       <div class="issue-detail-content">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {#if detailMismatch && issues.isIssueDetailNotTracked()}
+          {#if issues.isIssueDetailNotTracked()}
             {#key `${provider}:${platformHost}:${repoPath}#${number}`}
               <AddRepositoryAction
                 ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
-                message={`Couldn't load this issue: ${issues.getIssueDetailError()}`}
+                message={`${detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"} ${issues.getIssueDetailError()}`}
                 label={`Add ${repoPath}`}
                 onResolved={openAfterAdd}
               />

@@ -2671,11 +2671,11 @@
     <div class="pull-detail-wrap">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {#if detailMismatch && detailStore.isDetailNotTracked()}
+          {#if detailStore.isDetailNotTracked()}
             {#key `${provider}:${platformHost}:${repoPath}#${number}`}
               <AddRepositoryAction
                 ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
-                message={`Couldn't load this pull request: ${detailStore.getDetailError()}`}
+                message={`${detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"} ${detailStore.getDetailError()}`}
                 label={`Add ${repoPath}`}
                 onResolved={openAfterAdd}
               />

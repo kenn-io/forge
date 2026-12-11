@@ -111,7 +111,7 @@ describe("ProviderReadinessStep", () => {
     renderStep({ ...callbacks, onCheckAgain, retryError, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(within(row).queryByRole("alert")).toBeNull();
-    await fireEvent.click(await within(row).findByRole("button", { name: "Sign in with GitHub" }));
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
     expect(within(row).getByRole("alert").textContent).toBe(retryError);
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
@@ -143,7 +143,7 @@ describe("ProviderReadinessStep", () => {
       let row: HTMLElement;
       if (kind === "github") {
         row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-        await fireEvent.click(await within(row).findByRole("button", { name: /Sign in with GitHub|Add host/ }));
+        await fireEvent.click(await within(row).findByRole("button", { name: /Connect with a token|Add host/ }));
       } else {
         const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
         await fireEvent.click(within(other).getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));

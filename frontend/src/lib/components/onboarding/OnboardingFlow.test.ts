@@ -618,7 +618,7 @@ describe("OnboardingFlow", () => {
     await fireEvent.click(
       within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
         "button",
-        { name: "Sign in with GitHub" },
+        { name: "Connect with a token" },
       ),
     );
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));

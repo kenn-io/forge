@@ -155,19 +155,6 @@ describe("itemRefHandler", () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
-  it("offers to add the repository of an untracked new-tab item link", async () => {
-    mocks.post.mockResolvedValue({ repo_tracked: false, number: 77 });
-    const onNotTracked = vi.fn();
-    const result = await clickItemRef(
-      { class: "", href: "https://github.com/other/repo/pull/77", target: "_blank" },
-      [],
-      undefined,
-      onNotTracked,
-    );
-    expect(result.captured).toBe(true);
-    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-  });
-
   it("routes explicit current-page links inside Forge", async () => {
     mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "pr" });
     const result = await clickItemRef({ class: "", href: "https://github.com/acme/widgets/pull/12", target: "_self" });
@@ -292,23 +279,6 @@ describe("itemRefHandler", () => {
     "data-external-url": "https://github.com/other/repo/issues/77",
   };
 
-  it("offers to add an untracked reference on a plain click, asking Forge rather than the repository list", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    const onNotTracked = vi.fn();
-    mocks.post.mockResolvedValue({ repo_tracked: false });
-
-    const click = await clickItemRef(untrackedReference, [], undefined, onNotTracked);
-    await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
-
-    expect(click).toEqual({ captured: true, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
-    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-    expect(mocks.post).toHaveBeenCalledTimes(1);
-    // Forge's resolver records the open; the page records none of its own.
-    expect(mocks.recordOpen).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.showFlash).not.toHaveBeenCalled();
-  });
-
   it("opens a hidden tracked repository missing from the repository list", async () => {
     const onNotTracked = vi.fn();
     mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "issue" });
@@ -319,15 +289,41 @@ describe("itemRefHandler", () => {
     expect(onNotTracked).not.toHaveBeenCalled();
   });
 
-  it("offers to add an untracked reference when the repository list never loaded", async () => {
+  it.each([
+    [
+      "an untracked new-tab item link",
+      { class: "", href: "https://github.com/other/repo/pull/77", target: "_blank" },
+      { repo_tracked: false, number: 77 },
+      false,
+      false,
+    ],
+    ["an untracked reference on a plain click", untrackedReference, { repo_tracked: false }, false, true],
+    [
+      "an untracked reference when the repository list never loaded",
+      untrackedReference,
+      { repo_tracked: false },
+      true,
+      false,
+    ],
+  ])("offers to add the repository of %s", async (_label, attributes, resolved, listFails, plainClick) => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const onNotTracked = vi.fn();
-    mocks.repos.mockRejectedValue(new Error("offline"));
-    mocks.post.mockResolvedValue({ repo_tracked: false });
+    if (listFails) mocks.repos.mockRejectedValue(new Error("offline"));
+    mocks.post.mockResolvedValue(resolved);
 
-    const click = await clickItemRef(untrackedReference, [], undefined, onNotTracked);
-
+    const click = await clickItemRef(attributes, [], undefined, onNotTracked);
     await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
+
     expect(click.captured).toBe(true);
+    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
+    if (plainClick) {
+      expect(click.href).toBe("http://localhost:3000/issues/github/acme/widgets/12");
+      expect(mocks.post).toHaveBeenCalledTimes(1);
+      // Forge's resolver records the open; the page records none of its own.
+      expect(mocks.recordOpen).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+      expect(mocks.showFlash).not.toHaveBeenCalled();
+    }
   });
 
   it.each([
@@ -384,7 +380,7 @@ describe("itemRefHandler", () => {
     const { RepositoryReads } = await import("../api/repository-reads.js");
     const runtime = makeAppRuntime(
       makeGeneratedClient({
-        RepositoriesService: { listRepos: mocks.repos, recordUntrackedRepoOpen: mocks.recordOpen },
+        RepositoriesService: { listRepos: mocks.repos },
       }),
     );
     const anchor = document.createElement("a");
@@ -394,7 +390,7 @@ describe("itemRefHandler", () => {
     document.body.appendChild(anchor);
     const cleanup = initItemRefHandler(runtime, undefined, document);
     await vi.waitFor(() => expect(mocks.repos).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const [listed] = await mocks.repos.mock.results[0]!.value;
     const ctrlClick = () => {
       const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
       anchor.dispatchEvent(event);
@@ -403,7 +399,6 @@ describe("itemRefHandler", () => {
     };
 
     expect(ctrlClick()).toBe("https://github.com/other/repo/issues/77");
-    const [listed] = await mocks.repos.mock.results[0]!.value;
     mocks.repos.mockResolvedValue([{ ...listed, Owner: "other", Name: "repo" }]);
     await runtime.runCommand(
       Effect.gen(function* () {

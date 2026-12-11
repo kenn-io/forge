@@ -4,7 +4,10 @@ import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import Harness from "./AddRepositoryActionHarness.svelte";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const ref = {
   provider: "github",
@@ -51,7 +54,7 @@ function badRequest(detail: string): never {
 
 it("adds the repository, updates the configured repositories, and opens the item", async () => {
   const onResolved = vi.fn();
-  const { stores } = setup({}, { onResolved });
+  const { stores, bulkAddRepos } = setup({}, { onResolved });
 
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
@@ -62,6 +65,10 @@ it("adds the repository, updates the configured repositories, and opens the item
   );
   expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos);
   expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
+  expect(bulkAddRepos).toHaveBeenCalledWith(
+    { repos: [{ provider: "github", host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }] },
+    expect.anything(),
+  );
 });
 
 it("shows why an add failed, and Retry adds again before opening", async () => {
@@ -82,6 +89,7 @@ it("shows why an add failed, and Retry adds again before opening", async () => {
 });
 
 it("opens the item once sync has the added repository", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     { resolveRepoItem: async () => ({ number: 77, repo_tracked: false }) },
@@ -92,21 +100,10 @@ it("opens the item once sync has the added repository", async () => {
 
   await waitFor(() => expect(resolveRepoItem).toHaveBeenCalledTimes(1));
   resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  await vi.advanceTimersByTimeAsync(1000);
+  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
-});
-
-it.each([
-  ["a typed reference", ref, "Open on GitHub"],
-  ["an untyped reference", { ...ref, itemType: undefined }, null],
-])("offers the provider page in the dialog only for %s", async (_label, offered, providerButton) => {
-  setup({}, { offer: offered });
-
-  await screen.findByRole("button", { name: "Add and open" });
-  if (providerButton) expect(screen.getByRole("button", { name: providerButton })).toBeTruthy();
-  else expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
-  await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 });
 
 it("refreshes configured repositories, sync status, and the catalog when the dialog closes during a successful add", async () => {

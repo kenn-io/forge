@@ -33,15 +33,6 @@ test("suggests an opened untracked repository in Settings", async ({ page, conte
     await expect.poll(() => providerLoads).toBe(1);
     await expect.poll(opens).toBe(2);
 
-    await link.click();
-    const [providerTab] = await Promise.all([
-      context.waitForEvent("page"),
-      page.getByRole("dialog").getByRole("button", { name: "Open on GitHub" }).click(),
-    ]);
-    await expect(providerTab).toHaveURL(providerURL);
-    expect(providerLoads).toBe(2);
-    await expect.poll(opens).toBe(3);
-
     await page.goto(`${base}/settings?section=settings-repositories`);
     const suggestions = page.locator(".repo-suggestions");
     await expect(suggestions.getByText("Suggested from links you opened")).toBeVisible();
@@ -63,21 +54,6 @@ test("adds an untracked repository from a reference and opens the pull request",
     await expect(page).toHaveURL(`${base}/pulls/github/other/repo/77`);
     await expect(page.locator(".pull-detail .detail-title")).toContainText("External follow-up PR");
     await expect(page.getByRole("dialog")).toHaveCount(0);
-  } finally {
-    await server.stop();
-  }
-});
-
-test("adds an untracked repository from its pull request page", async ({ page }) => {
-  const server = await startIsolatedE2EServer();
-  try {
-    const base = server.info.base_url;
-    await page.goto(`${base}/pulls/github/other/repo/77`);
-    await expect(page.getByText("other/repo isn't in Forge yet.")).toBeVisible();
-    await page.getByRole("button", { name: "Add other/repo" }).click();
-
-    await expect(page.locator(".pull-detail .detail-title")).toContainText("External follow-up PR");
-    await expect(page).toHaveURL(`${base}/pulls/github/other/repo/77`);
   } finally {
     await server.stop();
   }

@@ -8,7 +8,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderOffer(externalUrl: string) {
+function renderOffer(externalUrl: string | undefined, itemType: "issue" | "none" = "issue") {
   render(Harness, {
     props: {
       client: makeGeneratedClient({}),
@@ -20,7 +20,7 @@ function renderOffer(externalUrl: string) {
         name: "widget",
         repoPath: "acme/widget",
         number: 7,
-        itemType: "issue" as const,
+        itemType: itemType === "none" ? undefined : itemType,
         externalUrl,
       },
     },
@@ -50,3 +50,10 @@ it.each(["javascript:alert(1)#x", "https://evil.example/acme/widget/issues/7#iss
     expect(open).toHaveBeenCalledWith("https://github.com/acme/widget/issues/7", "_blank", "noopener,noreferrer");
   },
 );
+
+it("offers no provider page for a reference whose item type is unknown", async () => {
+  renderOffer(undefined, "none");
+
+  await screen.findByRole("button", { name: "Add and open" });
+  expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
+});

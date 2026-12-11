@@ -224,21 +224,6 @@ describe("item references through the timeline", () => {
     return jsonResponse(pullDetail("other", "repo", 77, "External follow-up PR", []));
   }
 
-  it("adds an untracked cross-repository reference's repository and opens it", async () => {
-    mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", { overrides: addOverrides() });
-    await vi.waitFor(() => expect(detailTitle()).toContain("Add widget caching layer"), WAIT);
-
-    await page.getByRole("link", { name: "External follow-up PR", exact: false }).click();
-    await page.getByRole("button", { name: "Add and open" }).click();
-
-    await vi.waitFor(() => expect(window.location.pathname).toBe("/pulls/github/other/repo/77"), WAIT);
-    await vi.waitFor(() => expect(detailTitle()).toContain("External follow-up PR"), WAIT);
-    const bulk = mounted.api.requests.find((r) => r.url.pathname === "/api/v1/repos/bulk");
-    expect(JSON.parse(bulk?.bodyText ?? "{}")).toEqual({
-      repos: [{ provider: "github", host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }],
-    });
-  });
-
   it("adds an untracked pull request's repository from its page and shows loading until it opens", async () => {
     const release = Promise.withResolvers<void>();
     mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", {

@@ -63,7 +63,7 @@ describe("buildMarkdownRichPreview", () => {
     );
 
     const html = preview.blocks.map((block) => block.unifiedHtml).join("");
-    expect(html).not.toContain("markdown-rich-diff__split-list");
+    expect(html).not.toContain("kit-markdown-diff__split-list");
     expect(html.match(/<ul/g)).toHaveLength(1);
     expect(html).toContain('<a href="https://example.com">the ref</a>');
     expect(preview.blocks.some((block) => block.newStart === 7 && block.newEnd === 7)).toBe(true);
@@ -81,7 +81,7 @@ describe("buildMarkdownRichPreview", () => {
     );
 
     const html = preview.blocks.map((block) => block.unifiedHtml).join("");
-    expect(html).toContain("markdown-rich-diff__split-list");
+    expect(html).toContain("kit-markdown-diff__split-list");
     expect(html.match(/<ul/g)).toHaveLength(2);
     expect(preview.blocks.filter((block) => block.unifiedHtml.includes("<li>")).map((block) => block.newLines)).toEqual(
       [[1, 2], [3]],
@@ -100,7 +100,7 @@ describe("buildMarkdownRichPreview", () => {
       { splitOldLines: [2], splitNewLines: [2] },
     );
 
-    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("markdown-rich-diff__split-list"));
+    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("kit-markdown-diff__split-list"));
     expect(listBlocks.map((block) => block.newLines)).toEqual([
       [1, 2],
       [3, 4],
@@ -118,7 +118,7 @@ describe("buildMarkdownRichPreview", () => {
       { splitOldLines: [2], splitNewLines: [2] },
     );
 
-    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("markdown-rich-diff__split-list"));
+    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("kit-markdown-diff__split-list"));
     expect(listBlocks).toHaveLength(1);
     expect(listBlocks[0]?.newLines).toEqual([1, 2]);
   });
@@ -136,7 +136,7 @@ describe("buildMarkdownRichPreview", () => {
 
     const orderedLists = preview.blocks
       .map((block) => block.unifiedHtml)
-      .filter((html) => html.includes("markdown-rich-diff__split-list"));
+      .filter((html) => html.includes("kit-markdown-diff__split-list"));
     expect(orderedLists).toHaveLength(2);
     expect(orderedLists[0]).toContain('start="3"');
     expect(orderedLists[1]).toContain('start="5"');
@@ -180,7 +180,7 @@ describe("buildMarkdownRichPreview", () => {
       { splitOldLines: [3], splitNewLines: [3] },
     );
 
-    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("markdown-rich-diff__split-list"));
+    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("kit-markdown-diff__split-list"));
     expect(listBlocks.map((block) => block.newLines)).toEqual([[1, 2, 3], [4]]);
     expect(listBlocks[0]?.unifiedHtml).toContain("child");
     expect(listBlocks[1]?.unifiedHtml).not.toContain("child");
@@ -201,7 +201,7 @@ describe("buildMarkdownRichPreview", () => {
       { splitOldLines: [4], splitNewLines: [4] },
     );
 
-    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("markdown-rich-diff__split-list"));
+    const listBlocks = preview.blocks.filter((block) => block.unifiedHtml.includes("kit-markdown-diff__split-list"));
     expect(listBlocks.map((block) => block.newLines)).toEqual([[1, 2, 3, 4, 5, 6], [7]]);
     expect(listBlocks[0]?.unifiedHtml).toContain("<p>second</p>");
     expect(listBlocks[0]?.unifiedHtml).toContain("<p>second detail</p>");
@@ -219,9 +219,9 @@ describe("buildMarkdownRichPreview", () => {
     );
 
     const added = preview.blocks.find((block) => block.newStart === 3);
-    expect(added?.unifiedHtml).toContain('class="markdown-diff__block"');
+    expect(added?.unifiedHtml).toContain('class="kit-markdown-diff__block"');
     expect(added?.unifiedHtml).not.toContain("<ins>Added</ins>");
-    expect(added?.beforeHtml).toContain("markdown-diff__placeholder");
+    expect(added?.beforeHtml).toContain("kit-markdown-diff__placeholder");
     expect(added?.afterHtml).toContain("Added paragraph with several words");
   });
 

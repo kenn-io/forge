@@ -47,10 +47,10 @@ describe("DiffReviewThreadInlineComment", () => {
     (globalThis as GlobalWithResizeObserver).ResizeObserver = ResizeObserverStub;
     document.body.innerHTML = `
       <div class="file-content">
-        <div class="diff-rich-preview markdown-rich-diff--unified"></div>
+        <div class="kit-markdown-diff__surface kit-markdown-diff__surface--unified"></div>
       </div>
     `;
-    const preview = document.querySelector<HTMLElement>(".diff-rich-preview");
+    const preview = document.querySelector<HTMLElement>(".kit-markdown-diff__surface");
     expect(preview).toBeTruthy();
 
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function getBoundingClientRect(
@@ -59,7 +59,7 @@ describe("DiffReviewThreadInlineComment", () => {
       if (this.classList.contains("file-content")) {
         return { left: 0, right: 1000, width: 1000 } as DOMRect;
       }
-      if (this.classList.contains("diff-rich-preview")) {
+      if (this.classList.contains("kit-markdown-diff__surface")) {
         return { left: 100, right: 500, width: 400 } as DOMRect;
       }
       if (this.classList.contains("inline-review-thread")) {

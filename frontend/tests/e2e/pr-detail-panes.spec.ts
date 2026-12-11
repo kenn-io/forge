@@ -501,7 +501,7 @@ for (const theme of ["e-reader", "e-reader-color"] as const) {
 
     const rendered = () =>
       page
-        .locator(".pierre-diff")
+        .locator(".kit-pierre-diff__container")
         .first()
         .evaluate((host) => {
           const root = host.shadowRoot;

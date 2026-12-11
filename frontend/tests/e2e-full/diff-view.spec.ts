@@ -917,13 +917,13 @@ const diffContextSelector = '[data-content] [data-line-type="context"]';
 const diffHunkSeparatorsSelector = '[data-content] [data-separator="line-info"]';
 
 async function pierreDiffCount(file: ReturnType<Page["locator"]>, selector: string) {
-  return await file.locator(".pierre-diff").evaluate((host, selector) => {
+  return await file.locator(".kit-pierre-diff__container").evaluate((host, selector) => {
     return host.shadowRoot?.querySelectorAll(selector).length ?? 0;
   }, selector);
 }
 
 async function pierreDiffTexts(file: ReturnType<Page["locator"]>, selector: string) {
-  return await file.locator(".pierre-diff").evaluate((host, selector) => {
+  return await file.locator(".kit-pierre-diff__container").evaluate((host, selector) => {
     return Array.from(host.shadowRoot?.querySelectorAll(selector) ?? []).map(
       (element) => element.textContent?.trim() ?? "",
     );
@@ -934,7 +934,7 @@ async function pierreRenderedDiffTextStats(
   file: ReturnType<Page["locator"]>,
   selector = "[data-content] [data-line-type]",
 ) {
-  return await file.locator(".pierre-diff").evaluate((host, selector) => {
+  return await file.locator(".kit-pierre-diff__container").evaluate((host, selector) => {
     const rows = Array.from(host.shadowRoot?.querySelectorAll(selector) ?? []).map(
       (element) => element.textContent?.trim() ?? "",
     );
@@ -957,7 +957,7 @@ async function expectPierreDiffCountAtLeast(file: ReturnType<Page["locator"]>, s
 async function expectPierreDiffFirstVisible(file: ReturnType<Page["locator"]>, selector: string) {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate((host, selector) => {
+      return await file.locator(".kit-pierre-diff__container").evaluate((host, selector) => {
         const element = host.shadowRoot?.querySelector(selector);
         if (!(element instanceof HTMLElement)) return false;
         const rect = element.getBoundingClientRect();
@@ -970,7 +970,7 @@ async function expectPierreDiffFirstVisible(file: ReturnType<Page["locator"]>, s
 async function expectPierreDiffFirstText(file: ReturnType<Page["locator"]>, selector: string, text: string) {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate((host, selector) => {
+      return await file.locator(".kit-pierre-diff__container").evaluate((host, selector) => {
         return host.shadowRoot?.querySelector(selector)?.textContent ?? "";
       }, selector);
     })
@@ -980,7 +980,7 @@ async function expectPierreDiffFirstText(file: ReturnType<Page["locator"]>, sele
 async function expectPierreDiffVisibleText(file: ReturnType<Page["locator"]>, selector: string, text: string) {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate(
+      return await file.locator(".kit-pierre-diff__container").evaluate(
         (host, { selector, text }) => {
           return Array.from(host.shadowRoot?.querySelectorAll(selector) ?? []).some((element) => {
             if (!(element instanceof HTMLElement)) return false;
@@ -997,7 +997,7 @@ async function expectPierreDiffVisibleText(file: ReturnType<Page["locator"]>, se
 async function expectPierreDiffVisibleExactText(file: ReturnType<Page["locator"]>, selector: string, text: string) {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate((host, selector) => {
+      return await file.locator(".kit-pierre-diff__container").evaluate((host, selector) => {
         return Array.from(host.shadowRoot?.querySelectorAll(selector) ?? [])
           .filter((element): element is HTMLElement => {
             if (!(element instanceof HTMLElement)) return false;
@@ -1011,7 +1011,7 @@ async function expectPierreDiffVisibleExactText(file: ReturnType<Page["locator"]
 }
 
 async function pierreAdditionTokenStats(file: ReturnType<Page["locator"]>, lineText: string) {
-  return await file.locator(".pierre-diff").evaluate((host, lineText) => {
+  return await file.locator(".kit-pierre-diff__container").evaluate((host, lineText) => {
     const rows = Array.from(
       host.shadowRoot?.querySelectorAll('[data-content] [data-line-type="change-addition"]') ?? [],
     );
@@ -1045,7 +1045,7 @@ async function expectRenderedNonBlankRows(file: ReturnType<Page["locator"]>, tex
 async function expectVisibleExpandedRowContent(file: ReturnType<Page["locator"]>, expectedText: string) {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate((host, expectedText) => {
+      return await file.locator(".kit-pierre-diff__container").evaluate((host, expectedText) => {
         const root = host.shadowRoot;
         const gutters = Array.from(root?.querySelectorAll("[data-gutter] > [data-line-index]") ?? []);
         const contents = Array.from(root?.querySelectorAll("[data-content] > [data-line-index]") ?? []);
@@ -1097,7 +1097,7 @@ async function expectRenderedPierreContainmentDisabled(page: Page): Promise<void
   await expect
     .poll(
       async () => {
-        return await page.locator(".diff-file .pierre-diff").evaluateAll((hosts) => {
+        return await page.locator(".diff-file .kit-pierre-diff__container").evaluateAll((hosts) => {
           for (const host of hosts) {
             const root = host.shadowRoot;
             const code = root?.querySelector("code");
@@ -1139,7 +1139,7 @@ async function scrollDiffAreaUntilPierreText(
   scrollDelta: number,
 ): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const hasText = await file.locator(".pierre-diff").evaluate(
+    const hasText = await file.locator(".kit-pierre-diff__container").evaluate(
       (host, { selector, text }) => {
         return Array.from(host.shadowRoot?.querySelectorAll(selector) ?? []).some((element) =>
           element.textContent?.includes(text),
@@ -1161,7 +1161,7 @@ async function scrollDiffAreaUntilPierreText(
 async function expectPierreCodeTabSize(file: ReturnType<Page["locator"]>, tabSize: string) {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate((host) => {
+      return await file.locator(".kit-pierre-diff__container").evaluate((host) => {
         const code = host.shadowRoot?.querySelector("[data-code]");
         return code instanceof HTMLElement ? getComputedStyle(code).tabSize : "";
       });
@@ -1177,7 +1177,7 @@ async function clickPierreContextExpander(
   options: { shiftKey?: boolean } = {},
 ): Promise<void> {
   const separator = file
-    .locator(".pierre-diff [data-separator][data-expand-index]")
+    .locator(".kit-pierre-diff__container [data-separator][data-expand-index]")
     .filter({ visible: true })
     .nth(separatorIndex);
   const expander = separator.locator(buttonSelector).filter({ visible: true }).first();
@@ -1187,7 +1187,7 @@ async function clickPierreContextExpander(
 async function expectPierreDarkBackgroundMatchesAppSurface(file: ReturnType<Page["locator"]>) {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate((host) => {
+      return await file.locator(".kit-pierre-diff__container").evaluate((host) => {
         const sample = document.createElement("div");
         sample.style.cssText = [
           "position: fixed",
@@ -1217,7 +1217,7 @@ async function expectPierreDarkBackgroundMatchesAppSurface(file: ReturnType<Page
 async function expectPierreChangeColorsMatchAppTokens(file: ReturnType<Page["locator"]>, themeType: "dark" | "light") {
   await expect
     .poll(async () => {
-      return await file.locator(".pierre-diff").evaluate((host, themeType) => {
+      return await file.locator(".kit-pierre-diff__container").evaluate((host, themeType) => {
         const sample = document.createElement("div");
         sample.style.cssText = [
           "position: fixed",
@@ -1567,13 +1567,13 @@ async function visiblePierreLoadingCount(page: Page): Promise<number> {
   return await page.locator(".diff-file").evaluateAll((files) => {
     return files.filter((file) => {
       const rect = file.getBoundingClientRect();
-      return rect.bottom > 0 && rect.top < window.innerHeight && file.querySelector(".pierre-diff-loading");
+      return rect.bottom > 0 && rect.top < window.innerHeight && file.querySelector(".kit-pierre-diff__loading");
     }).length;
   });
 }
 
 async function renderedPierreDiffCount(page: Page): Promise<number> {
-  return await page.locator(".diff-file .pierre-diff").evaluateAll((hosts) => {
+  return await page.locator(".diff-file .kit-pierre-diff__container").evaluateAll((hosts) => {
     return hosts.filter((host) => {
       return host.shadowRoot?.querySelector("[data-content]") !== null;
     }).length;
@@ -1591,7 +1591,7 @@ async function selectPierreReviewLine(file: Locator, line: number, side: "left" 
     `[data-column-number="${line}"][data-line-type="${type}"]`,
     ...fallback.map((lineType) => `[data-column-number="${line}"][data-line-type="${lineType}"]`),
   ].join(",");
-  const target = file.locator(`.pierre-diff ${selector}`).first().locator("[data-line-number-content]");
+  const target = file.locator(`.kit-pierre-diff__container ${selector}`).first().locator("[data-line-number-content]");
   await expect(target).toBeVisible({ timeout: 10_000 });
   await target.press("Enter");
   await clickVisibleTarget(file.getByRole("button", { name: "Add comment to selected lines" }));
@@ -2157,7 +2157,7 @@ test.describe("diff view", () => {
     await expect(earlierFile.locator(".file-content")).toBeAttached();
     await expect
       .poll(async () =>
-        earlierFile.locator(".pierre-diff-shell").evaluate((el) => Math.round(el.getBoundingClientRect().height)),
+        earlierFile.locator(".kit-pierre-diff__shell").evaluate((el) => Math.round(el.getBoundingClientRect().height)),
       )
       .toBeGreaterThan(300);
   });
@@ -2324,7 +2324,7 @@ test.describe("diff view", () => {
     // Scoped to the diff area: the conversation pane stays mounted behind the
     // files pane, and a review-thread snippet there renders its own always
     // wrapped pierre diff earlier in the DOM.
-    const firstCodeLine = page.locator(".diff-area .pierre-diff [data-line]").first();
+    const firstCodeLine = page.locator(".diff-area .kit-pierre-diff__container [data-line]").first();
 
     await openDiffFilterMenu(page);
     const wrapToggle = page.getByRole("switch", { name: "Word wrap" });
@@ -2370,7 +2370,7 @@ test.describe("diff view", () => {
 
     await previewToggle.click();
     await expect(previewToggle).toBeChecked();
-    const markdownPreview = page.locator(".markdown-rich-diff--unified");
+    const markdownPreview = page.locator(".kit-markdown-diff__surface--unified");
     await expect(markdownPreview.getByRole("heading", { name: "Rendered preview" })).toBeVisible();
     await expect(markdownPreview).toContainText("Markdown task");
     await expect(markdownPreview).toContainText("paragraph that should be highlighted.");
@@ -2405,7 +2405,7 @@ test.describe("diff view", () => {
     await page.getByRole("switch", { name: "Rich preview" }).click();
     await page.getByRole("switch", { name: "Side-by-side diffs" }).click();
 
-    const markdownPreview = page.locator('[data-file-path="docs/preview.md"] .markdown-rich-diff--split');
+    const markdownPreview = page.locator('[data-file-path="docs/preview.md"] .kit-markdown-diff__surface--split');
     await expect(markdownPreview).toBeVisible();
     const beforeChange = markdownPreview
       .locator('[aria-label="Before markdown preview"] del')
@@ -2423,10 +2423,10 @@ test.describe("diff view", () => {
     await expect
       .poll(() => afterChange.evaluate((element) => getComputedStyle(element).textDecorationLine))
       .toBe("none");
-    const blockFillPreview = page.locator('[data-file-path="docs/block-fill.md"] .markdown-rich-diff--split');
+    const blockFillPreview = page.locator('[data-file-path="docs/block-fill.md"] .kit-markdown-diff__surface--split');
     await expect(blockFillPreview).toBeVisible();
     const deletedBlock = blockFillPreview
-      .locator('[aria-label="Before markdown preview"] del.markdown-diff__block')
+      .locator('[aria-label="Before markdown preview"] del.kit-markdown-diff__block')
       .filter({ hasText: "Removed standalone block" })
       .first();
     await expect(deletedBlock).toBeVisible();
@@ -2467,15 +2467,15 @@ test.describe("diff view", () => {
     await openDiffFilterMenu(page);
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
-    const markdownPreview = page.locator('[data-file-path="docs/block-fill.md"] .markdown-rich-diff--unified');
+    const markdownPreview = page.locator('[data-file-path="docs/block-fill.md"] .kit-markdown-diff__surface--unified');
     await expect(markdownPreview).toBeVisible();
     await expectNonTransparentBackground(
-      markdownPreview.locator("del.markdown-diff__block").filter({
+      markdownPreview.locator("del.kit-markdown-diff__block").filter({
         hasText: "Removed standalone block that should have a filled background.",
       }),
     );
     await expectNonTransparentBackground(
-      markdownPreview.locator("ins.markdown-diff__block").filter({
+      markdownPreview.locator("ins.kit-markdown-diff__block").filter({
         hasText: "Added standalone block that should have a filled background.",
       }),
     );
@@ -2494,23 +2494,22 @@ test.describe("diff view", () => {
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
     const markdownFile = page.locator('[data-file-path="docs/preview.md"]');
-    await expect(markdownFile.locator(".markdown-rich-diff--unified")).toBeVisible();
+    await expect(markdownFile.locator(".kit-markdown-diff__surface--unified")).toBeVisible();
     const reviewCard = markdownFile
-      .locator(".markdown-rich-diff--unified .inline-review-thread")
+      .locator(".kit-markdown-diff__surface--unified .inline-review-thread")
       .filter({ hasText: reviewBody });
     await expect(reviewCard).toBeVisible();
     await expect
       .poll(() =>
         reviewCard.evaluate(
-          (element) =>
-            element.previousElementSibling?.classList.contains("markdown-rich-diff__anchored-block") ?? false,
+          (element) => element.previousElementSibling?.classList.contains("kit-markdown-diff__anchored-block") ?? false,
         ),
       )
       .toBe(true);
     await expect
       .poll(() =>
         reviewCard.evaluate((element) => {
-          const preview = element.closest(".markdown-rich-diff--unified");
+          const preview = element.closest(".kit-markdown-diff__surface--unified");
           if (!preview) return false;
           const cardRect = element.getBoundingClientRect();
           const previewRect = preview.getBoundingClientRect();
@@ -2534,11 +2533,11 @@ test.describe("diff view", () => {
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
     const markdownFile = page.locator('[data-file-path="docs/list-review.md"]');
-    await expect(markdownFile.locator(".markdown-rich-diff--unified")).toBeVisible();
-    await expect(markdownFile.locator(".markdown-rich-diff__split-list")).toHaveCount(3);
+    await expect(markdownFile.locator(".kit-markdown-diff__surface--unified")).toBeVisible();
+    await expect(markdownFile.locator(".kit-markdown-diff__split-list")).toHaveCount(3);
     await expect
       .poll(() =>
-        markdownFile.locator(".markdown-rich-diff__split-list").evaluateAll((lists) =>
+        markdownFile.locator(".kit-markdown-diff__split-list").evaluateAll((lists) =>
           lists.every((list) => {
             const style = getComputedStyle(list);
             return style.marginTop === "0px" && style.marginBottom === "0px";
@@ -2549,17 +2548,17 @@ test.describe("diff view", () => {
     await expect
       .poll(() =>
         markdownFile
-          .locator(".markdown-diff__block")
+          .locator(".kit-markdown-diff__block")
           .evaluateAll(
-            (blocks) => blocks.filter((block) => block.querySelector(".markdown-rich-diff__split-list")).length,
+            (blocks) => blocks.filter((block) => block.querySelector(".kit-markdown-diff__split-list")).length,
           ),
       )
       .toBeGreaterThan(0);
     await expect
       .poll(() =>
-        markdownFile.locator(".markdown-diff__block").evaluateAll((blocks) =>
+        markdownFile.locator(".kit-markdown-diff__block").evaluateAll((blocks) =>
           blocks
-            .filter((block) => block.querySelector(".markdown-rich-diff__split-list"))
+            .filter((block) => block.querySelector(".kit-markdown-diff__split-list"))
             .every((block) => {
               const style = getComputedStyle(block);
               return (
@@ -2573,14 +2572,14 @@ test.describe("diff view", () => {
       )
       .toBe(true);
     await expect
-      .poll(() => markdownFile.locator(".markdown-rich-diff--unified .review-thread-body").allInnerTexts())
+      .poll(() => markdownFile.locator(".kit-markdown-diff__surface--unified .review-thread-body").allInnerTexts())
       .toEqual(["Issues review note", "Actions review note"]);
 
     const issuesCard = markdownFile
-      .locator(".markdown-rich-diff--unified .inline-review-thread")
+      .locator(".kit-markdown-diff__surface--unified .inline-review-thread")
       .filter({ hasText: "Issues review note" });
     const actionsCard = markdownFile
-      .locator(".markdown-rich-diff--unified .inline-review-thread")
+      .locator(".kit-markdown-diff__surface--unified .inline-review-thread")
       .filter({ hasText: "Actions review note" });
     await expect
       .poll(() => issuesCard.evaluate((element) => element.previousElementSibling?.textContent?.trim() ?? ""))
@@ -2589,10 +2588,10 @@ test.describe("diff view", () => {
       .poll(() => actionsCard.evaluate((element) => element.previousElementSibling?.textContent?.trim() ?? ""))
       .toContain("Actions");
     await expect
-      .poll(() => markdownFile.locator(".markdown-rich-diff__split-list").last().textContent())
+      .poll(() => markdownFile.locator(".kit-markdown-diff__split-list").last().textContent())
       .toContain("Statuses");
     await expect
-      .poll(() => markdownFile.locator(".markdown-rich-diff__split-list").last().textContent())
+      .poll(() => markdownFile.locator(".kit-markdown-diff__split-list").last().textContent())
       .toContain("Members");
   });
 
@@ -2608,11 +2607,11 @@ test.describe("diff view", () => {
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
     const markdownPreview = page.locator(
-      '[data-file-path="docs/untargeted-list-review.md"] .markdown-rich-diff--unified',
+      '[data-file-path="docs/untargeted-list-review.md"] .kit-markdown-diff__surface--unified',
     );
     await expect(markdownPreview).toBeVisible();
     await expect(markdownPreview.locator("ul")).toHaveCount(1);
-    await expect(markdownPreview.locator("ul.markdown-rich-diff__split-list")).toHaveCount(0);
+    await expect(markdownPreview.locator("ul.kit-markdown-diff__split-list")).toHaveCount(0);
 
     const reviewCard = markdownPreview.locator(".inline-review-thread").filter({ hasText: reviewBody });
     await expect(reviewCard).toBeVisible();
@@ -2632,7 +2631,9 @@ test.describe("diff view", () => {
     await openDiffFilterMenu(page);
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
-    const markdownPreview = page.locator('[data-file-path="docs/changed-list-review.md"] .markdown-rich-diff--unified');
+    const markdownPreview = page.locator(
+      '[data-file-path="docs/changed-list-review.md"] .kit-markdown-diff__surface--unified',
+    );
     await expect(markdownPreview).toBeVisible();
     await expect(markdownPreview.locator("ins", { hasText: "Actions" })).toBeVisible();
     await expect(markdownPreview.locator("ins", { hasText: "Issues" })).toHaveCount(0);
@@ -2682,7 +2683,9 @@ test.describe("diff view", () => {
     await openDiffFilterMenu(page);
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
-    const addedPreview = page.locator('[data-file-path="docs/edge-added-list-review.md"] .markdown-rich-diff--unified');
+    const addedPreview = page.locator(
+      '[data-file-path="docs/edge-added-list-review.md"] .kit-markdown-diff__surface--unified',
+    );
     await expect(addedPreview).toBeVisible();
     await expect(addedPreview.locator("ins", { hasText: "Prepended" })).toBeVisible();
     await expect(addedPreview.locator("ins", { hasText: "Appended" })).toBeVisible();
@@ -2694,7 +2697,7 @@ test.describe("diff view", () => {
     await expect(addedPreview.locator(".inline-review-thread").filter({ hasText: "Appended item" })).toBeVisible();
 
     const deletedPreview = page.locator(
-      '[data-file-path="docs/edge-deleted-list-review.md"] .markdown-rich-diff--unified',
+      '[data-file-path="docs/edge-deleted-list-review.md"] .kit-markdown-diff__surface--unified',
     );
     await expect(deletedPreview).toBeVisible();
     await expect(deletedPreview.locator("del", { hasText: "Removed first" })).toBeVisible();
@@ -2720,7 +2723,7 @@ test.describe("diff view", () => {
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
     const markdownFile = page.locator('[data-file-path="docs/preview.md"]');
-    await expect(markdownFile.locator(".markdown-rich-diff--unified")).toBeVisible();
+    await expect(markdownFile.locator(".kit-markdown-diff__surface--unified")).toBeVisible();
     const fallbackCard = markdownFile.locator(".preview-shell > .inline-review-thread").filter({
       hasText: reviewBody,
     });
@@ -2728,10 +2731,12 @@ test.describe("diff view", () => {
     await expect(fallbackCard).toHaveClass(/inline-review-thread--file-level/);
     await expect(fallbackCard).toContainText("Line unavailable");
     await expect(
-      markdownFile.locator(".markdown-rich-diff--unified .inline-review-thread").filter({ hasText: reviewBody }),
+      markdownFile
+        .locator(".kit-markdown-diff__surface--unified .inline-review-thread")
+        .filter({ hasText: reviewBody }),
     ).toHaveCount(0);
     await expect(
-      markdownFile.locator(".markdown-rich-diff--unified ~ .inline-review-thread").filter({ hasText: reviewBody }),
+      markdownFile.locator(".kit-markdown-diff ~ .inline-review-thread").filter({ hasText: reviewBody }),
     ).toHaveCount(1);
   });
 
@@ -2744,7 +2749,7 @@ test.describe("diff view", () => {
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
     const markdownFile = page.locator('[data-file-path="docs/multihunk.md"]');
-    const markdownPreview = markdownFile.locator(".markdown-rich-diff--unified");
+    const markdownPreview = markdownFile.locator(".kit-markdown-diff__surface--unified");
     await expect(markdownPreview).toBeVisible();
     const codeBlock = markdownPreview.locator("code").filter({ hasText: "first hunk code" });
     await expect(codeBlock).toBeVisible();
@@ -2773,10 +2778,12 @@ test.describe("diff view", () => {
     await expect(fallbackCard).toHaveClass(/inline-review-thread--file-level/);
     await expect(fallbackCard).toContainText("Line unavailable");
     await expect(
-      markdownFile.locator(".markdown-rich-diff--unified .inline-review-thread").filter({ hasText: reviewBody }),
+      markdownFile
+        .locator(".kit-markdown-diff__surface--unified .inline-review-thread")
+        .filter({ hasText: reviewBody }),
     ).toHaveCount(0);
     await expect(
-      markdownFile.locator(".markdown-rich-diff--unified ~ .inline-review-thread").filter({ hasText: reviewBody }),
+      markdownFile.locator(".kit-markdown-diff ~ .inline-review-thread").filter({ hasText: reviewBody }),
     ).toHaveCount(1);
   });
 
@@ -2922,7 +2929,7 @@ test.describe("diff view", () => {
     await expect(sideBySide).toBeChecked();
     await expect
       .poll(async () => {
-        return await firstFile.locator(".pierre-diff").evaluate((host) => {
+        return await firstFile.locator(".kit-pierre-diff__container").evaluate((host) => {
           return host.shadowRoot?.querySelector("pre")?.getAttribute("data-diff-type");
         });
       })
@@ -3961,7 +3968,8 @@ test.describe("diff view performance", () => {
         return {
           inMargin: inMargin.length,
           rendered: inMargin.filter(
-            (file) => file.querySelector(".pierre-diff")?.shadowRoot?.querySelector("[data-content]") != null,
+            (file) =>
+              file.querySelector(".kit-pierre-diff__container")?.shadowRoot?.querySelector("[data-content]") != null,
           ).length,
         };
       });
@@ -4161,7 +4169,7 @@ test.describe("diff view (git-backed)", () => {
 
       const distantFile = page.locator(`[data-file-path="${distantPath}"]`);
       await distantFile.scrollIntoViewIfNeeded();
-      await expect(distantFile.locator(".pierre-diff-loading")).toHaveCount(0);
+      await expect(distantFile.locator(".kit-pierre-diff__loading")).toHaveCount(0);
       await expect.poll(() => previewRequests.length, { timeout: 15_000 }).toBe(24);
       await expect.poll(() => activePreviewRequests, { timeout: 15_000 }).toBe(0);
       expect(maxActivePreviewRequests).toBeLessThanOrEqual(8);
@@ -4239,7 +4247,7 @@ test.describe("diff view (git-backed)", () => {
       await categoryFilter.getByRole("button", { name: "Plans/docs (2)" }).click();
 
       const planFile = page.locator('[data-file-path="docs/cache-plan.md"]');
-      const planPreview = planFile.locator(".markdown-rich-diff--unified");
+      const planPreview = planFile.locator(".kit-markdown-diff__surface--unified");
       await expect(planPreview.locator("ins", { hasText: "Cache refresh plan" })).toBeVisible();
       await expect(planPreview.locator("ins", { hasText: "Verify changed-file summaries refresh" })).toBeVisible();
 
@@ -4307,7 +4315,7 @@ test.describe("diff view (git-backed)", () => {
 
       const cacheFile = page.locator('[data-file-path="internal/cache.go"]');
       await cacheFile.scrollIntoViewIfNeeded();
-      const lineContent = cacheFile.locator('.pierre-diff [data-line][data-diff-new-line="1"]').first();
+      const lineContent = cacheFile.locator('.kit-pierre-diff__container [data-line][data-diff-new-line="1"]').first();
       await expect(lineContent).toBeVisible();
       await lineContent.click();
       await expect(page.getByPlaceholder("Leave a comment")).toHaveCount(0);

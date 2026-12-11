@@ -340,10 +340,10 @@
     if (target.line != null) return true;
     const el = diffFileElement(target.path);
     if (!el) return false;
-    if (el.querySelector(".binary-notice, .empty-textual-diff")) return true;
-    const shell = el.querySelector(".pierre-diff-shell");
+    if (el.querySelector(".binary-notice, .kit-pierre-diff__empty")) return true;
+    const shell = el.querySelector(".kit-pierre-diff__shell");
     if (shell?.getAttribute("aria-busy") === "true") return false;
-    const host = el.querySelector<HTMLElement>(".pierre-diff");
+    const host = el.querySelector<HTMLElement>(".kit-pierre-diff__container");
     return !host || host.shadowRoot?.querySelector("pre[data-diff]") != null;
   }
 

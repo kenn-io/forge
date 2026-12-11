@@ -107,13 +107,16 @@ describe("ProviderReadinessStep", () => {
       restartRequired: false,
     });
     const onCheckAgain = vi.fn();
-    const props = { ...callbacks, onCheckAgain, tooling };
-    renderStep(props);
+    const retryError = "Could not reach GitHub. Check your connection and try again.";
+    renderStep({ ...callbacks, onCheckAgain, retryError, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    expect(within(row).queryByRole("alert")).toBeNull();
     await fireEvent.click(await within(row).findByRole("button", { name: "Sign in with GitHub" }));
+    expect(within(row).getByRole("alert").textContent).toBe(retryError);
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
+    expect(within(row).getByRole("alert").textContent).toBe(retryError);
     expect(within(row).getByRole("button", { name: "Check again" })).toBeTruthy();
   });
 

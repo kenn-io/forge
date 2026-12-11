@@ -4,10 +4,9 @@
   interface Props {
     error: string;
     onretry?: () => void;
-    retrying?: boolean;
   }
 
-  const { error, onretry, retrying = false }: Props = $props();
+  const { error, onretry }: Props = $props();
 </script>
 
 <div class="list-load-error-banner" role="alert">
@@ -16,7 +15,7 @@
     <p class="list-load-error-banner__note">The items below may be out of date or not match your search.</p>
   </div>
   {#if onretry}
-    <Button size="sm" disabled={retrying} onclick={onretry}>Retry</Button>
+    <Button size="sm" onclick={onretry}>Retry</Button>
   {/if}
 </div>
 

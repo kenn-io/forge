@@ -706,7 +706,17 @@ describe("item reference hover popover", () => {
               { status: 500, headers: { "content-type": "application/problem+json" } },
             );
           }
-          return new Promise<Response>((resolve) => setTimeout(() => resolve(jsonResponse([targetPull])), 600));
+          // The retried read settles after the card's loading delay.
+          return new Response(
+            new ReadableStream({
+              async start(controller) {
+                await new Promise((resolve) => setTimeout(resolve, 600));
+                controller.enqueue(new TextEncoder().encode(JSON.stringify([targetPull])));
+                controller.close();
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
         },
         ...overrides(),
       ],

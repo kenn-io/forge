@@ -366,7 +366,7 @@
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>
   {/if}
   {#if listError !== null && issues.getIssues().length > 0}
-    <ListLoadErrorBanner error={listError} retrying={issues.isIssuesLoading()} onretry={() => issues.loadIssues()} />
+    <ListLoadErrorBanner error={listError} onretry={() => issues.loadIssues()} />
   {:else if listError === null && includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}

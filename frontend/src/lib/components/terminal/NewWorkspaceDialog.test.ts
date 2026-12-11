@@ -807,9 +807,11 @@ describe("NewWorkspaceDialog", () => {
         const daemon = { id: "local", url: "http://local", auth: "none", default: true, api_schema_version: "0.13.0" };
         return Promise.resolve({
           data: {
-            daemons: [daemonReads === 1
-              ? { ...daemon, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }
-              : { ...daemon, health: "connected" }],
+            daemons: [
+              daemonReads === 1
+                ? { ...daemon, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }
+                : { ...daemon, health: "connected" },
+            ],
           },
         });
       }

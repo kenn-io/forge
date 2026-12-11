@@ -555,7 +555,7 @@
     </p>
   {/if}
   {#if activeListError !== null && activeLoadedItems.length > 0}
-    <ListLoadErrorBanner error={activeListError} retrying={listType === "mrs" ? prLoading : issueLoading} onretry={loadList} />
+    <ListLoadErrorBanner error={activeListError} onretry={loadList} />
   {:else if activeListError === null && includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}

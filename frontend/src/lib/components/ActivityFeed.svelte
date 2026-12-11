@@ -515,7 +515,7 @@
   {#if activity.getActivityError()}
     <div class="error-banner error-banner--action" role="alert">
       <span>{activity.getActivityError()}</span>
-      <button type="button" disabled={activity.isActivityLoading()} onclick={() => activity.loadActivity()}>Retry</button>
+      <button type="button" onclick={() => activity.loadActivity()}>Retry</button>
     </div>
   {:else if includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />

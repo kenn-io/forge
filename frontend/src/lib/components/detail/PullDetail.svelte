@@ -2009,6 +2009,7 @@
     const requestGeneration = mutationRouteGeneration;
     pendingLabel = labelName;
     labelPickerError = null;
+    labelCatalogFailed = false;
     const nextLabels = nextCatalogLabels(labels, labelCatalog, labelName);
     detailStore.setPullLabels(owner, name, number, nextLabels, {
       onFailure: (message) => {
@@ -2028,6 +2029,7 @@
     const requestGeneration = mutationRouteGeneration;
     pendingLabel = CLEAR_LABELS_PENDING;
     labelPickerError = null;
+    labelCatalogFailed = false;
     detailStore.setPullLabels(owner, name, number, [], {
       onFailure: (message) => {
         if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
@@ -2656,7 +2658,7 @@
         <div class="detail-load-error" data-testid="detail-load-error">
           {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
           {detailStore.getDetailError()}
-          <Button size="sm" disabled={detailStore.isDetailLoading()} onclick={retryDetailLoad}>Retry</Button>
+          <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
         </div>
       {/if}
       {#if !hideTabs}
@@ -3825,6 +3827,11 @@
                   {/if}
                 </p>
               {/if}
+            {:else if repoSettingsFailed && repoSettings === null && pr.State === "open"}
+              <p class="merge-blocked-notice" role="status">
+                Couldn't load merge settings.
+                <Button size="sm" onclick={() => repoSettingsAttempt++}>Retry</Button>
+              </p>
             {/if}
             {#if branchBehindBlocksMerge}
               <div class="merge-block-notice" role="status">

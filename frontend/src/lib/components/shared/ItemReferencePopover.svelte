@@ -646,7 +646,7 @@
       <div class="item-ref-popover__status-row item-ref-popover__status-row--wrap">
         <span class="item-ref-popover__status-ref">{card.ref.repoPath} #{card.ref.number}</span>
         <span class="item-ref-popover__status-msg">{card.message}</span>
-        <Button size="sm" busy={card.retrying} onclick={retryPreview}>Retry</Button>
+        <Button size="sm" busy={card.retrying ?? false} onclick={retryPreview}>Retry</Button>
       </div>
     {:else if loadedPreview}
       {@const item = loadedPreview.kind === "pr" ? loadedPreview.pull : loadedPreview.issue}

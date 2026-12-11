@@ -344,7 +344,7 @@
         {#if browseError}
           <li class="picker-msg error">
             {browseError}
-            <Button size="sm" disabled={loadingBrowse} onclick={() => loadBrowse(browseTarget)}>Retry</Button>
+            <Button size="sm" onclick={() => loadBrowse(browseTarget)}>Retry</Button>
           </li>
         {:else if loadingBrowse && entries.length === 0}
           <li class="picker-msg muted">Loading…</li>

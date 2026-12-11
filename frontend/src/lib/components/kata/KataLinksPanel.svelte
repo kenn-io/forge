@@ -338,10 +338,7 @@
   {/if}
 
   {#if store.error()}
-    <p class="error" role="alert">
-      {store.error()}
-      <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Retry</Button>
-    </p>
+    <p class="error" role="alert">{store.error()}</p>
   {/if}
   {#if actionError}
     <p class="error" role="alert">{actionError}</p>

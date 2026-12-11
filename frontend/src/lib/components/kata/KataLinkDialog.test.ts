@@ -73,9 +73,18 @@ describe("KataLinkDialog", () => {
   });
 
   it("rechecks a stopped daemon from its hint", async () => {
-    const down = { id: "local", url: "http://local", auth: "none", default: true, api_schema_version: "0.13.0" } as const;
-    const get = vi.fn<KataService["listKataDaemons"]>()
-      .mockResolvedValueOnce({ daemons: [{ ...down, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }] })
+    const down = {
+      id: "local",
+      url: "http://local",
+      auth: "none",
+      default: true,
+      api_schema_version: "0.13.0",
+    } as const;
+    const get = vi
+      .fn<KataService["listKataDaemons"]>()
+      .mockResolvedValueOnce({
+        daemons: [{ ...down, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }],
+      })
       .mockResolvedValueOnce({ daemons: [{ ...down, health: "connected" }] });
     renderDialog(clientWith(get));
 

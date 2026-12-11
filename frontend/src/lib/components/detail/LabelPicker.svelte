@@ -110,7 +110,7 @@
   {#if error}
     <div class="label-picker__error" role="alert">
       {error}
-      {#if onretry}<Button size="sm" disabled={syncing} onclick={onretry}>Retry</Button>{/if}
+      {#if onretry}<Button size="sm" onclick={onretry}>Retry</Button>{/if}
     </div>
   {/if}
 

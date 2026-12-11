@@ -1166,6 +1166,29 @@ describe("PullDetail activity refresh", () => {
     },
   );
 
+  it("retries merge settings that failed with none cached", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.merge_mutation = true;
+    const settings = { AllowSquashMerge: true, AllowMergeCommit: false, AllowRebaseMerge: false, ViewerCanMerge: true };
+    let failing = true;
+    const apiClient = {
+      GET: vi.fn(async () =>
+        failing
+          ? { error: { title: "Internal Server Error", status: 500 }, response: new Response(null, { status: 500 }) }
+          : { data: settings },
+      ),
+      POST: vi.fn(async () => ({ data: {} })),
+    };
+    renderPullDetail(detail, settings, apiClient);
+
+    const notice = await screen.findByText(/Couldn't load merge settings/);
+    failing = false;
+    await fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("button", { name: "Squash and merge" })).toBeTruthy();
+    expect(screen.queryByText(/Couldn't load merge settings/)).toBeNull();
+  });
+
   it("does not reload pull detail when repositoryKey hydrates for the same repository, but reloads on replacement", async () => {
     const detail = pullDetail();
     const loadedKey = repositoryKeyFromWire(detail.repo);

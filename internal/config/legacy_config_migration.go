@@ -82,6 +82,8 @@ func migrateLegacyConfig(configPath string) error {
 		return err
 	}
 	switch action {
+	case legacyKeepDestination:
+		// The existing config stays as is; only the marker is written.
 	case legacyPublishMigrated:
 		if err := atomicfile.Replace(tmpPath, configPath); err != nil {
 			return fmt.Errorf("publish migrated config %s: %w", configPath, err)

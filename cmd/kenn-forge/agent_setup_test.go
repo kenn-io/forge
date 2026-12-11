@@ -321,8 +321,9 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 			name: "bad agent name",
 			args: []string{"--agent", "not/valid"},
 			wantErr: func(t *testing.T, err error) {
+				t.Helper()
 				require.Error(t, err)
-				assert.NotErrorIs(t, err, agentsetup.ErrNotReady)
+				require.NotErrorIs(t, err, agentsetup.ErrNotReady)
 				assert.Contains(t, err.Error(), "not/valid")
 			},
 		},
@@ -331,6 +332,7 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 			args:   []string{"--agent", "claude"},
 			config: "[mcp]\nenabled = false\n",
 			wantErr: func(t *testing.T, err error) {
+				t.Helper()
 				require.ErrorIs(t, err, agentsetup.ErrNotReady)
 			},
 		},

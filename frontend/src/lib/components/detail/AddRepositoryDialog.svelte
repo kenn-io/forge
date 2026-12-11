@@ -25,7 +25,10 @@
 
   let action = $state<ReturnType<typeof AddRepositoryAction> | undefined>();
   const phase = $derived(action?.getPhase() ?? null);
-  const providerURL = $derived(offer?.ref.itemType ? buildCanonicalProviderItemURL(offer.ref) : undefined);
+  const canonicalURL = $derived(offer?.ref.itemType ? buildCanonicalProviderItemURL(offer.ref) : undefined);
+  // Open the clicked link itself, keeping a fragment such as a comment anchor,
+  // only when it is the item's canonical URL, so a crafted link can't open elsewhere.
+  const providerURL = $derived(offer?.ref.externalUrl?.split("#")[0] === canonicalURL ? offer?.ref.externalUrl : canonicalURL);
 
   function close(): void {
     offer = null;

@@ -116,8 +116,9 @@
 <style>
   .connect { display: grid; justify-items: start; gap: var(--space-3); }
   .code, .actions { display: flex; gap: var(--space-3); }
-  .fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: var(--space-3); align-items: end; }
+  .fields { display: grid; grid-template-columns: repeat(4, auto); gap: var(--space-3); align-items: end; }
   .fields > .hint { grid-column: 2; grid-row: 2; }
+  .fields:has(> .hint) { margin-bottom: var(--space-4); }
   .code { align-items: center; }
   label, .field { display: grid; gap: var(--space-1); }
   .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }

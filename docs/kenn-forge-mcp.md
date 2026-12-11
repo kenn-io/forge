@@ -10,9 +10,9 @@ If Forge is off and MCP is enabled in its settings, setup starts it.
 `--check` and `--print` don't. If the running daemon has MCP enabled in
 settings but not active, restart the daemon.
 To verify the connection, run `kenn-forge agent setup --check`, or pass
-`--print` to print manual registration commands. When authentication is
-enabled, setup registers `kenn-forge mcp serve`, which reads the token for you,
-so you don't need to export one.
+`--print` to print manual registration commands. Outside Forge-launched
+terminals, export `KENN_FORGE_API_TOKEN` from the reported `token_path` when
+authentication is enabled.
 
 After you upgrade Forge, rerun setup to update existing hooks. In a terminal,
 setup lists new or changed Codex hooks and asks whether to trust them; the
@@ -88,7 +88,7 @@ request timeout. Token contents never appear in the output. For client
 configuration and restart guidance, run `kenn-forge mcp quickstart`.
 
 For Claude Code and Codex, use `kenn-forge agent setup` instead of the manual
-steps below. For other MCP clients that speak stdio or cannot export
+steps below. For MCP clients that speak stdio or cannot export
 `KENN_FORGE_API_TOKEN`, use the stdio relay:
 
 ```sh

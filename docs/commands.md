@@ -197,16 +197,13 @@ kenn-forge mcp quickstart
 ```
 
 `agent setup` installs lifecycle hooks for installed agents and registers
-Forge's MCP endpoint when the daemon is running with MCP active. When
-authentication is enabled, it registers `kenn-forge mcp serve` instead, which
-reads the token for you. If Forge is
+Forge's MCP endpoint when the daemon is running with MCP active. If Forge is
 off and MCP is enabled in its settings, setup starts it. `--check` and
 `--print` don't. If the running daemon has MCP enabled in settings but not
-active, restart the daemon. Pass
-`--agent NAME` to limit setup to one client. When you run it in a terminal and
-it writes new or changed Codex hooks, it lists them and asks whether to trust
-them in Codex. The default is no. If you decline, or setup doesn't ask,
-review new or changed hooks in Codex's `/hooks`.
+active, restart the daemon. Pass `--agent NAME` to limit setup to one client.
+When you run it in a terminal and it writes new or changed Codex hooks, it
+lists them and asks whether to trust them in Codex. The default is no. If you
+decline, or setup doesn't ask, review new or changed hooks in Codex's `/hooks`.
 
 `mcp serve` relays newline-delimited JSON-RPC over stdin and stdout to the
 running Forge daemon's `/mcp` endpoint. It discovers the active listener and

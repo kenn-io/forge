@@ -33,5 +33,4 @@ describe("ProviderConnect", () => {
     );
     expect(token.value).toBe("");
   });
-
 });

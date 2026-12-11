@@ -2,10 +2,7 @@ import type { ComponentProps } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  connectAccount,
-  listAccounts,
-} from "../../api/generated/accounts/accounts.js";
+import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
 import AccountsSettings from "./AccountsSettings.svelte";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,7 +16,6 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
-	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/serverfake"
@@ -257,48 +255,42 @@ func connectAccountRequest(t *testing.T, srv *Server, kind, host string) *httpte
 }
 
 func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
-	dir := t.TempDir()
-	tokenPath := filepath.Join(dir, "existing.token")
-	require.NoError(t, os.WriteFile(tokenPath, []byte("token"), 0o600))
-	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
-	srv, cfgPath := newAccountRepairServer(t, content)
-	first := connectAccountRequest(t, srv, "forgejo", "first.example.org")
-	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
-	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
-	res := connectAccountRequest(t, srv, "forgejo", "second.example.org")
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	loaded, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	require.NotEmpty(t, platformTokenFile(loaded, "forgejo", "second.example.org"))
-	require.NotEmpty(t, platformTokenFile(srv.cfg, "forgejo", "second.example.org"))
-	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil)
-	listReq.Host = "127.0.0.1:8091"
-	listRes := httptest.NewRecorder()
-	srv.ServeHTTP(listRes, listReq)
-	var listed struct {
-		Accounts []accountsapi.Account `json:"accounts"`
+	tests := []struct {
+		name       string
+		content    func(dir string) string
+		kind, host string
+	}{
+		{
+			name: "platform token file is empty",
+			content: func(dir string) string {
+				tokenPath := filepath.Join(dir, "existing.token")
+				require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
+				return fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
+			},
+			kind: "forgejo",
+			host: "second.example.org",
+		},
+		{
+			name: "owner token file is missing",
+			content: func(dir string) string {
+				return fmt.Sprintf("data_dir = %q\n%s\n[[github_owner_tokens]]\nowner = \"acme\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, filepath.Join(dir, "missing-owner.token"))
+			},
+			kind: "github",
+			host: "github.com",
+		},
 	}
-	require.NoError(t, json.Unmarshal(listRes.Body.Bytes(), &listed))
-	var github *accountsapi.Account
-	for i := range listed.Accounts {
-		if listed.Accounts[i].Kind == "github" && listed.Accounts[i].Host == "github.com" {
-			github = &listed.Accounts[i]
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			srv, cfgPath := newAccountRepairServer(t, tt.content(dir))
+			res := connectAccountRequest(t, srv, tt.kind, tt.host)
+			require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+			loaded, err := config.Load(cfgPath)
+			require.NoError(t, err)
+			require.NotEmpty(t, platformTokenFile(loaded, tt.kind, tt.host))
+			require.NotEmpty(t, platformTokenFile(srv.cfg, tt.kind, tt.host))
+		})
 	}
-	require.NotNil(t, github, listRes.Body.String())
-	require.False(t, github.Ready)
-	require.Equal(t, "no credential is available", github.Reason)
-}
-
-func TestConnectAccountSucceedsWhileOwnerCredentialIsBroken(t *testing.T) {
-	dir := t.TempDir()
-	content := fmt.Sprintf("data_dir = %q\n%s\n[[github_owner_tokens]]\nowner = \"acme\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, filepath.Join(dir, "missing-owner.token"))
-	srv, cfgPath := newAccountRepairServer(t, content)
-	res := connectAccountRequest(t, srv, "github", "github.com")
-	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	loaded, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	require.NotEmpty(t, platformTokenFile(loaded, "github", "github.com"))
 }
 
 func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {

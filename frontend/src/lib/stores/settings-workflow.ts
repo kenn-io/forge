@@ -293,10 +293,6 @@ function rexSocketPath(endpoint: string | undefined): string {
   }
 }
 
-function fieldsMatch<T extends object>(current: T, requested: Partial<T>): boolean {
-  return Object.entries(requested).every(([key, value]) => current[key as keyof T] === value);
-}
-
 function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSettingsRequest): boolean {
   return (
     (request.acp === undefined ||
@@ -311,8 +307,10 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
     (request.detail === undefined || sameValue(settings.detail, request.detail)) &&
     (request.issues === undefined || sameValue(settings.issues, request.issues)) &&
     (request.kata_projects === undefined || sameValue(settings.kata_projects, request.kata_projects)) &&
-    (request.notifications === undefined || fieldsMatch(settings.notifications, request.notifications)) &&
-    (request.mcp === undefined || fieldsMatch(settings.mcp, request.mcp)) &&
+    (request.notifications === undefined ||
+      Object.entries(request.notifications).every(
+        ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
+      )) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&
@@ -488,23 +486,9 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
       const retained = yield* reconcileRetainedUncertainty(keys);
       if (Option.isSome(retained) && committed(retained.value)) return fromSnapshot(retained.value);
       return yield* request.pipe(
-        Effect.catchTags({
-          TransientTransportError: (failure) =>
-            recoverSettingsMutation(operation, keys, failure, committed).pipe(Effect.map(fromSnapshot)),
-          // A rejection can follow an earlier commit whose response nobody read,
-          // such as adding a repository that an abandoned add already saved.
-          ApiProblemError: (failure) =>
-            api
-              .execute(`GET /settings after rejected ${operation}`, (signal) =>
-                api.client.SettingsService.getSettings({ signal }),
-              )
-              .pipe(
-                Effect.mapError(() => failure),
-                Effect.flatMap((settings) =>
-                  committed(settings) ? Effect.succeed(fromSnapshot(settings)) : Effect.fail(failure),
-                ),
-              ),
-        }),
+        Effect.catchTag("TransientTransportError", (failure) =>
+          recoverSettingsMutation(operation, keys, failure, committed).pipe(Effect.map(fromSnapshot)),
+        ),
       );
     });
     const persist = Effect.fn("SettingsWorkflow.persist")(function* (command: SettingsCommand) {
@@ -692,13 +676,32 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
             return settingsCommandResult(settings);
           }
           case "BulkAddRepos": {
+            const committed = (snapshot: SettingsSnapshot) =>
+              command.repos.every((repo) => containsRepoInput(snapshot, repo));
             const settings = yield* runRecoverableSettingsMutation(
               "bulk repository add",
               command.repos.map(repoInputMutationKey),
-              api.execute("POST /repos/bulk", (signal) =>
-                api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
-              ),
-              (snapshot) => command.repos.every((repo) => containsRepoInput(snapshot, repo)),
+              api
+                .execute("POST /repos/bulk", (signal) =>
+                  api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
+                )
+                .pipe(
+                  // A rejection can follow an earlier commit whose response nobody read,
+                  // such as an abandoned add that already saved the repositories.
+                  Effect.catchTag("ApiProblemError", (failure) =>
+                    api
+                      .execute("GET /settings after rejected bulk repository add", (signal) =>
+                        api.client.SettingsService.getSettings({ signal }),
+                      )
+                      .pipe(
+                        Effect.mapError(() => failure),
+                        Effect.flatMap((snapshot) =>
+                          committed(snapshot) ? Effect.succeed({ ...snapshot, added: [] }) : Effect.fail(failure),
+                        ),
+                      ),
+                  ),
+                ),
+              committed,
               (snapshot) => ({ ...snapshot, added: [] }),
             );
             return { _tag: "BulkAdded", result: settings } as const;

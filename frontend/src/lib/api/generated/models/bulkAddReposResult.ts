@@ -32,6 +32,8 @@ export interface BulkAddReposResult {
   added: AddedRepo[];
   agents: Agent[];
   airplane_mode: boolean;
+  /** Whether this request created at least one repository configuration entry. */
+  created: boolean;
   detail: Detail;
   fleet: FleetSettingsResponse;
   issues: Issues;

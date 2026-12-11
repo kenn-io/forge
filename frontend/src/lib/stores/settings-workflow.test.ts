@@ -637,6 +637,75 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
+  it.effect("keeps a concurrently configured repository when promotion rejects its clone path", () =>
+    Effect.gen(function* () {
+      const observedRequests: string[] = [];
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        observedRequests.push(request.method);
+        if (request.method === "POST")
+          return Promise.resolve(Response.json({ ...makeSettings(), added: [], created: false }));
+        return Promise.resolve(
+          Response.json(
+            { code: "validationError", detail: "clone path does not exist", type: "about:blank" },
+            { status: 400 },
+          ),
+        );
+      });
+      const workflow = yield* SettingsWorkflow;
+      const failure = yield* Effect.flip(
+        workflow.promoteRepo(
+          { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+          "/missing/api",
+          false,
+        ),
+      );
+      assert.strictEqual(failure._tag, "ApiProblemError");
+      assert.deepStrictEqual(observedRequests, ["POST", "PUT"]);
+    }),
+  );
+
+  it.effect("keeps the repository when the add response was lost and promotion rejects its clone path", () =>
+    Effect.gen(function* () {
+      const observedRequests: string[] = [];
+      const configured = makeSettings([
+        {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: "api",
+          repo_path: "acme/api",
+          is_glob: false,
+          issue_pr_references: false,
+          matched_repo_count: 0,
+          hidden_from_ui: false,
+        },
+      ]);
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        observedRequests.push(request.method);
+        if (request.method === "POST") return Promise.reject(new TypeError("response lost after commit"));
+        if (request.method === "GET") return Promise.resolve(Response.json(configured));
+        return Promise.resolve(
+          Response.json(
+            { code: "validationError", detail: "clone path does not exist", type: "about:blank" },
+            { status: 400 },
+          ),
+        );
+      });
+      const workflow = yield* SettingsWorkflow;
+      const failure = yield* Effect.flip(
+        workflow.promoteRepo(
+          { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+          "/missing/api",
+          false,
+        ),
+      );
+      assert.strictEqual(failure._tag, "ApiProblemError");
+      assert.deepStrictEqual(observedRequests, ["POST", "GET", "PUT"]);
+    }),
+  );
+
   it.effect("rolls back a newly added exact repository when its clone path is rejected", () =>
     Effect.gen(function* () {
       const observedRequests: string[] = [];
@@ -644,7 +713,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const path = new URL(request.url).pathname;
         observedRequests.push(`${request.method} ${path}`);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [] }));
+        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [], created: true }));
         if (request.method === "PUT") {
           return Promise.resolve(
             Response.json(
@@ -689,7 +758,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [] }));
+        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [], created: true }));
         if (request.method === "GET") {
           return Promise.resolve(
             Response.json(
@@ -752,7 +821,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [] }));
+        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [], created: true }));
         if (request.method === "GET") return Promise.resolve(Response.json(makeSettings()));
         if (request.method === "DELETE") {
           return Promise.resolve(
@@ -789,7 +858,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [] }));
+        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [], created: true }));
         const detail =
           request.method === "PUT"
             ? "clone path does not exist"
@@ -854,7 +923,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const path = new URL(request.url).pathname;
         observedRequests.push(`${request.method} ${path}`);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [] }));
+        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [], created: true }));
         if (request.method === "GET") {
           reconciliationRequests += 1;
           if (firstAttempt) {
@@ -964,7 +1033,7 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [] }));
+        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [], created: true }));
         if (request.method === "GET") {
           return Promise.resolve(
             Response.json(

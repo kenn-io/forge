@@ -1740,6 +1740,9 @@ components:
           type: array
         airplane_mode:
           type: boolean
+        created:
+          description: Whether this request created at least one repository configuration entry.
+          type: boolean
         detail:
           $ref: "#/components/schemas/Detail"
         fleet:
@@ -1789,6 +1792,7 @@ components:
           $ref: "#/components/schemas/WorkspaceSettingsResponse"
       required:
         - added
+        - created
         - airplane_mode
         - repos
         - repo_presets

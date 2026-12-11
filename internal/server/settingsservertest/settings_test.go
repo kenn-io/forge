@@ -2531,6 +2531,7 @@ name = "widget"
 	require.Len(resp.Added, 2)
 	assert.Equal("api", resp.Added[0].Name)
 	assert.Equal("worker", resp.Added[1].Name)
+	assert.True(resp.Created)
 	assert.True(syncer.IsTrackedRepo("acme", "api"))
 	assert.True(syncer.IsTrackedRepo("acme", "worker"))
 
@@ -2603,6 +2604,7 @@ name = "`+tc.configured+`"
 			assert.Equal("new-name", resp.Added[0].Name)
 			assert.Equal("acme/new-name", resp.Added[0].RepoPath)
 			assert.Len(resp.Repos, tc.wantRepos)
+			assert.Equal(tc.wantRepos == 2, resp.Created)
 			assert.Greater(apiCalls.Load(), callsAfterSetup)
 		})
 	}

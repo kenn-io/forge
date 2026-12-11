@@ -683,7 +683,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
               ),
               (snapshot) => command.repos.every((repo) => containsRepoInput(snapshot, repo)),
-              (snapshot) => ({ ...snapshot, added: [] }),
+              (snapshot) => ({ ...snapshot, added: [], created: false }),
             );
             return { _tag: "BulkAdded", result: settings } as const;
           }
@@ -717,15 +717,16 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               });
             }
             if (!exactRepoAlreadyAdded) {
-              yield* runRecoverableSettingsMutation(
+              const added = yield* runRecoverableSettingsMutation(
                 "promotion repository add",
                 [repoMutationKey(owner, name, options)],
                 api.execute("POST /repos/bulk for promotion", (signal) =>
                   api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
                 ),
                 (settings) => containsExactRepo(settings, owner, name, options),
-                (settings) => ({ ...settings, added: [] }),
+                (settings) => ({ ...settings, added: [], created: false }),
               );
+              exactRepoAlreadyAdded = !added.created;
             }
             const settings = yield* api
               .execute("PUT promoted repository worktree base", (signal) =>

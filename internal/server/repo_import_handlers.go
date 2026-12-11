@@ -45,7 +45,7 @@ func (s *Server) applyBulkExactRepos(
 		if err != nil {
 			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
 		}
-		return s.bulkAddedBody(ctx, refs)
+		return s.bulkAddedBody(ctx, refs, false)
 	}
 
 	prev := slices.Clone(s.cfg.Repos)
@@ -76,7 +76,7 @@ func (s *Server) applyBulkExactRepos(
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
-	return s.bulkAddedBody(ctx, addRefs)
+	return s.bulkAddedBody(ctx, addRefs, true)
 }
 
 // bulkAddedBody answers a bulk add with the settings snapshot and the
@@ -84,6 +84,7 @@ func (s *Server) applyBulkExactRepos(
 func (s *Server) bulkAddedBody(
 	ctx context.Context,
 	refs []ghclient.RepoRef,
+	created bool,
 ) (repoapi.BulkAddReposResult, error) {
 	body, err := s.buildLocalSettingsResponse(ctx)
 	if err != nil {
@@ -91,7 +92,7 @@ func (s *Server) bulkAddedBody(
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(refs)}, nil
+	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(refs), Created: created}, nil
 }
 
 func (s *Server) bulkAddRepos(

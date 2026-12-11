@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"sync"
-	"sync/atomic"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
@@ -56,8 +55,6 @@ type searchByMeaning struct {
 	// larger than the size shown.
 	asked int64
 	err   string
-	// recipeSaved is set when Turn on added the local recipe to the config.
-	recipeSaved atomic.Bool
 }
 
 func newSearchByMeaning(options *SearchByMeaningOptions) *searchByMeaning {
@@ -212,9 +209,9 @@ func (s *Server) turnOnUnavailable() string {
 // finishedSearchByMeaningJob is the job a finished Turn on leaves: a restart
 // for a Forge that started without the index or whose config changed, none
 // once a running index finds the model again.
-func (s *Server) finishedSearchByMeaningJob() string {
+func (s *Server) finishedSearchByMeaningJob(recipeSaved bool) string {
 	index := s.options.SemanticSearch
-	if index == nil || s.searchByMeaning.recipeSaved.Swap(false) {
+	if index == nil || recipeSaved {
 		return "restart"
 	}
 	index.ClearModelMissing()
@@ -237,8 +234,9 @@ func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
 		m.mu.Unlock()
 	}
 	endpoint, err := m.options.Install(ctx, m.options.Selection.Builtin, confirm, progress)
+	recipeSaved := false
 	if err == nil {
-		err = s.saveSearchByMeaning(endpoint)
+		recipeSaved, err = s.saveSearchByMeaning(endpoint)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -250,7 +248,7 @@ func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
 		slog.Warn("turn on search by meaning", "err", err)
 		m.job, m.err = "failed", searchByMeaningFailure(err)
 	default:
-		m.job = s.finishedSearchByMeaningJob()
+		m.job = s.finishedSearchByMeaningJob(recipeSaved)
 	}
 }
 
@@ -265,22 +263,23 @@ func searchByMeaningFailure(err error) string {
 
 // saveSearchByMeaning saves the default local recipe, as the embeddings CLI
 // does, unless a model is already configured, and records the choice for
-// other apps that share the built-in model.
-func (s *Server) saveSearchByMeaning(endpoint string) error {
+// other apps that share the built-in model. It reports whether it saved the
+// recipe.
+func (s *Server) saveSearchByMeaning(endpoint string) (bool, error) {
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
-	if !s.cfg.Embeddings.Enabled() {
+	saved := !s.cfg.Embeddings.Enabled()
+	if saved {
 		if err := s.saveLocalRecipe(); err != nil {
-			return err
+			return false, err
 		}
-		s.searchByMeaning.recipeSaved.Store(true)
 	}
 	if err := config.RecordLocalEmbeddingChoice(endpoint); err != nil {
 		slog.Warn("record search by meaning choice", "err", err)
 	}
-	return nil
+	return saved, nil
 }
 
 // saveLocalRecipe adds the default local recipe to the config file as it is

@@ -56,12 +56,14 @@ func TestAgentSetupStopped(t *testing.T) {
 
 func TestAgentSetupStoppedPrint(t *testing.T) {
 	setupAgentTest(t, "/tmp/forge-test-data")
+	runner := &recordingDaemonRunner{}
 	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
 		return stoppedMCPQuickstart(true, path), nil
-	}, &recordingDaemonRunner{})
+	}, runner)
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--print"})
 	err := cmd.ExecuteContext(t.Context())
+	assert.Empty(t, runner.operation)
 	require.ErrorContains(t, err, "Forge daemon isn't running")
 	require.ErrorContains(t, err, "kenn-forge daemon start")
 }
@@ -107,7 +109,10 @@ func TestAgentSetupSelectedConfig(t *testing.T) {
 	home := setupAgentTest(t, "/tmp/forge-test-data")
 	path := filepath.Join(home, "custom config.toml")
 	require.NoError(t, os.WriteFile(path, []byte("data_dir = '/tmp/custom-data'\n"), 0o600))
-	runner := &startingDaemonRunner{onStart: func(string) error { return errors.New("daemon start: port in use") }}
+	runner := &startingDaemonRunner{onStart: func(got string) error {
+		assert.Equal(t, path, got)
+		return errors.New("daemon start: port in use")
+	}}
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, got string, _ time.Duration) (mcpQuickstartInfo, error) {
 		assert.Equal(t, path, got)
@@ -116,7 +121,6 @@ func TestAgentSetupSelectedConfig(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--config", path})
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-	assert.Equal(t, 1, runner.starts)
 	data, err := os.ReadFile(filepath.Join(home, "claude", "settings.json"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), path)
@@ -214,10 +218,12 @@ func TestAgentSetupWithoutConfig(t *testing.T) {
 	t.Setenv("KENN_FORGE_DATA_DIR", "")
 	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
 	var out bytes.Buffer
-	cmd := newAgentCommand(loadMCPQuickstart, &recordingDaemonRunner{})
+	runner := &recordingDaemonRunner{}
+	cmd := newAgentCommand(loadMCPQuickstart, runner)
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--check", "--json"})
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+	assert.Empty(t, runner.operation)
 	var report agentsetup.Report
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
 	require.Len(t, report.Rows, 2)
@@ -235,11 +241,13 @@ func TestAgentSetupForeignHooks(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, fixture, 0o600))
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
-		return stoppedMCPQuickstart(true, path), nil
-	}, &startingDaemonRunner{onStart: func(string) error { return errors.New("daemon start: port in use") }})
+		info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true}, "")
+		info.pid = 123
+		return info, nil
+	}, &recordingDaemonRunner{})
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--json", "--replace"})
-	// The daemon doesn't start; check the hook row independently.
+	// MCP stays inactive, so setup isn't ready; check the hook row independently.
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
 	var report agentsetup.Report
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
@@ -332,8 +340,6 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 		config string
 	}{
 		{name: "bad agent name", args: []string{"--agent", "not/valid"}},
-		{name: "check", args: []string{"--agent", "claude", "--check"}},
-		{name: "print", args: []string{"--agent", "claude", "--print"}},
 		{name: "mcp off", args: []string{"--agent", "claude"}, config: "[mcp]\nenabled = false\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -349,44 +355,11 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 			_ = cmd.ExecuteContext(t.Context())
 			assert.Zero(t, runner.starts)
 			if tc.config != "" {
-				// Forge Settings is only reachable once the daemon has started,
-				// and a headless user can edit the config before starting.
-				hint := out.String()
-				start := strings.Index(hint, "kenn-forge daemon start")
-				require.GreaterOrEqual(t, start, 0, hint)
-				assert.Greater(t, strings.Index(hint, "Forge Settings"), start, hint)
-				assert.Contains(t, hint, "set `[mcp].enabled = true`")
+				assert.Contains(t, out.String(), "kenn-forge daemon start")
+				assert.Contains(t, out.String(), "set `[mcp].enabled = true`")
 			}
 		})
 	}
-}
-
-func TestAgentSetupLegacyMCPOffWithoutDefaultConfig(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("KENN_FORGE_HOME", "")
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude"))
-	t.Setenv("PATH", filepath.Join(home, "bin"))
-	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
-	legacy := filepath.Join(home, ".config", "middleman")
-	require.NoError(t, os.MkdirAll(legacy, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte("[mcp]\nenabled = false\n"), 0o600))
-	runner := &startingDaemonRunner{onStart: func(string) error { return nil }}
-	var out bytes.Buffer
-	cmd := newAgentCommand(loadMCPQuickstart, runner)
-	cmd.SetOut(&out)
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"setup", "--agent", "claude"})
-	_ = cmd.ExecuteContext(t.Context())
-	assert.Zero(t, runner.starts)
-	assert.NoFileExists(t, config.DefaultConfigPath())
-	hint := out.String()
-	assert.Contains(t, hint, "kenn-forge daemon start")
-	assert.Contains(t, hint, "set `[mcp].enabled = true`")
-
-	info, err := loadMCPQuickstart(t.Context(), config.DefaultConfigPath(), time.Second)
-	require.NoError(t, err)
-	assert.False(t, info.Enabled)
 }
 
 func TestAgentSetupStartFailure(t *testing.T) {

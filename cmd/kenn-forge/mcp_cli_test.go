@@ -140,3 +140,24 @@ func TestLoadMCPQuickstartMissingConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadMCPQuickstartLegacyMCPOffWithoutDefaultConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KENN_FORGE_HOME", "")
+	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+	legacy := filepath.Join(home, ".config", "middleman")
+	require.NoError(t, os.MkdirAll(legacy, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte("[mcp]\nenabled = false\n"), 0o600))
+
+	info, err := loadMCPQuickstart(t.Context(), config.DefaultConfigPath(), time.Second)
+	require.NoError(t, err)
+	assert.False(t, info.Enabled)
+	assert.NoFileExists(t, config.DefaultConfigPath())
+	// Forge Settings is only reachable once the daemon has started, and a
+	// headless user can edit the config before starting.
+	require.Len(t, info.NextSteps, 2)
+	assert.Contains(t, info.NextSteps[0], "kenn-forge daemon start")
+	assert.Contains(t, info.NextSteps[1], "Forge Settings")
+	assert.Contains(t, info.NextSteps[1], "set `[mcp].enabled = true`")
+}

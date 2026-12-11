@@ -121,29 +121,10 @@ describe("AccountsSettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     await waitFor(() => expect(screen.queryByLabelText("Token")).toBeNull());
     expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
-  });
-
-  it("restarts from the restart bar and reads the accounts again", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
-      githubSignIn: false,
-    });
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: true,
-      restartRequired: true,
-    });
-    renderAccounts();
-    await fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
-    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
-
+    await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
     await waitFor(() => expect(screen.queryByText("Restart Forge to use this token.")).toBeNull());
-    // Once on load, once after the token saved, once after the restart.
-    expect(listAccounts).toHaveBeenCalledTimes(3);
+    // Once on load, once after each of the two token saves, once after the restart.
+    expect(listAccounts).toHaveBeenCalledTimes(4);
   });
 
   it("leaves an occupied default host blank when adding another account", async () => {

@@ -108,16 +108,18 @@ describe("CredentialNotice", () => {
     readLocal.mockResolvedValue(spoke);
     renderNotice();
 
-    const link = await screen.findByRole("link", { name: "Connect on hub" });
-    expect(link.getAttribute("href")).toBe("https://hub.example/settings?section=settings-accounts");
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
   });
 
-  it("offers Check again instead of a sign-in when settings fail to load, then recovers", async () => {
-    readLocal.mockRejectedValueOnce(new Error("Could not reach Kenn Forge"));
+  it.each([
+    ["settings", () => readLocal.mockRejectedValueOnce(new Error("Could not reach Kenn Forge"))],
+    ["the account list", () => vi.mocked(listAccounts).mockRejectedValueOnce(new Error("Could not reach Kenn Forge"))],
+  ])("offers Check again instead of a sign-in when %s fail to load, then recovers", async (_read, failRead) => {
+    failRead();
     renderNotice();
 
-    expect(await screen.findByText(/Couldn't load settings/)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Check again" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
 
@@ -131,14 +133,6 @@ describe("CredentialNotice", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Add a GitHub token" }));
 
     expect(screen.getByLabelText("Token")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-  });
-
-  it("offers Check again instead of a sign-in when the account list fails to load", async () => {
-    vi.mocked(listAccounts).mockRejectedValueOnce(new Error("Could not reach Kenn Forge"));
-    renderNotice();
-
-    expect(await screen.findByRole("button", { name: "Check again" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
   });
 });

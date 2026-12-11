@@ -608,6 +608,15 @@ describe("WorkflowDispatchForm", () => {
           options: ["beta", "stable"],
         },
         { name: "retries", type: "number", required: false, has_default: true, default: 1 },
+        { name: "target", type: "string", required: false, has_default: true, default: "production" },
+        {
+          name: "stage",
+          type: "choice",
+          required: false,
+          has_default: true,
+          default: "production",
+          options: ["production", "staging"],
+        },
       ]);
       const view = render(WorkflowDispatchForm, base({ workflow: first, onreload: vi.fn() }));
       await fireEvent.input(screen.getByRole("textbox", { name: "Git ref" }), { target: { value: "release" } });
@@ -630,6 +639,15 @@ describe("WorkflowDispatchForm", () => {
                 options: ["beta"],
               },
               { name: "retries", type: "string", required: false, has_default: true, default: "none" },
+              { name: "target", type: "string", required: false, has_default: true, default: "staging" },
+              {
+                name: "stage",
+                type: "choice",
+                required: false,
+                has_default: true,
+                default: "staging",
+                options: ["production", "staging"],
+              },
             ]),
             definition_sha: "definition-2",
           },
@@ -640,29 +658,8 @@ describe("WorkflowDispatchForm", () => {
       expect((screen.getByRole("textbox", { name: "note" }) as HTMLInputElement).value).toBe("ship it");
       expect(dropdown("channel").textContent).toContain("beta");
       expect((screen.getByRole("textbox", { name: "retries" }) as HTMLInputElement).value).toBe("none");
-    });
-
-    it("uses the new definition's defaults for inputs the user left alone after editing only the ref", async () => {
-      const target = (defaultValue: string, options: string[]) => [
-        { name: "target", type: "string", required: false, has_default: true, default: defaultValue },
-        { name: "channel", type: "choice", required: false, has_default: true, default: defaultValue, options },
-      ] as const;
-      const view = render(
-        WorkflowDispatchForm,
-        base({ workflow: workflow([...target("production", ["production", "staging"])]), onreload: vi.fn() }),
-      );
-      await fireEvent.input(screen.getByRole("textbox", { name: "Git ref" }), { target: { value: "release" } });
-
-      await view.rerender(
-        base({
-          onreload: vi.fn(),
-          workflow: { ...workflow([...target("staging", ["production", "staging"])]), definition_sha: "definition-2" },
-        }),
-      );
-
-      expect((screen.getByRole("textbox", { name: "Git ref" }) as HTMLInputElement).value).toBe("release");
       expect((screen.getByRole("textbox", { name: "target" }) as HTMLInputElement).value).toBe("staging");
-      expect(dropdown("channel").textContent).toContain("staging");
+      expect(dropdown("stage").textContent).toContain("staging");
     });
   });
 });

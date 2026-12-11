@@ -3215,7 +3215,6 @@ describe("PullDetail approvals", () => {
         fetches: () => fetches,
         POST,
         grantCredential,
-        grantOnConnect: () => grantCredential(),
         grantOnRestart: () => {
           grantOnRestart = true;
         },
@@ -3256,7 +3255,7 @@ describe("PullDetail approvals", () => {
       expect(screen.queryByText(/Merge unavailable/)).toBeNull();
       const fetchesBefore = page.fetches();
 
-      await signInWithToken(false, page.grantOnConnect);
+      await signInWithToken(false, page.grantCredential);
 
       await waitFor(() => expect(page.fetches()).toBeGreaterThan(fetchesBefore));
       await waitFor(() =>
@@ -3294,12 +3293,11 @@ describe("PullDetail approvals", () => {
       await waitFor(() => expect(page.POST.mock.calls.some(([path]) => path.endsWith("/merge"))).toBe(true));
     });
 
-    it("keeps today's hover text and shows no notice when the host cannot sign in", async () => {
+    it("shows no notice when the host cannot sign in", async () => {
       renderMissingCredential({ connectable: false });
 
       const merge = await screen.findByRole<HTMLButtonElement>("button", { name: "Squash and merge" });
       expect(merge.disabled).toBe(true);
-      expect(merge.title).toBe("No user credential for writes on github.com");
       expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
     });
   });

@@ -121,50 +121,45 @@ describe("ProviderReadinessStep", () => {
     expect(within(row).queryByText("Ready")).toBeNull();
   });
 
-  it("restarts from the restart bar, then reads the accounts and checks again", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({
-      accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
-      githubSignIn: false,
-    });
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: true,
-      restartRequired: true,
-    });
-    const onCheckAgain = vi.fn();
-    renderStep({ ...callbacks, onCheckAgain, tooling });
-    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(await within(row).findByRole("button", { name: /Sign in with GitHub|Add host/ }));
-    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+  it.each([
+    ["github", "github.com"],
+    ["forgejo", "codeberg.org"],
+  ] as const)(
+    "restarts a %s sign-in from the restart bar, reads the accounts, and checks again",
+    async (kind, host) => {
+      vi.mocked(listAccounts).mockResolvedValue({
+        accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
+        githubSignIn: false,
+      });
+      vi.mocked(connectAccount).mockResolvedValueOnce({
+        kind,
+        host,
+        login: "user",
+        ready: true,
+        restartRequired: true,
+      });
+      const onCheckAgain = vi.fn();
+      renderStep({ ...callbacks, onCheckAgain, tooling });
+      let row: HTMLElement;
+      if (kind === "github") {
+        row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+        await fireEvent.click(await within(row).findByRole("button", { name: /Sign in with GitHub|Add host/ }));
+      } else {
+        const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
+        await fireEvent.click(within(other).getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
+        row = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+        await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+      }
+      await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+      await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
 
-    await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
-    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
-    expect(listAccounts).toHaveBeenCalledTimes(2);
-  });
-
-  it("names Forgejo when restarting after a Forgejo sign-in", async () => {
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "forgejo",
-      host: "codeberg.org",
-      login: "user",
-      ready: true,
-      restartRequired: true,
-    });
-    const onCheckAgain = vi.fn();
-    renderStep({ ...callbacks, onCheckAgain, tooling });
-    const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(other).getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
-    const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
-    await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
-    await waitFor(() => expect(onCheckAgain).toHaveBeenCalledWith("forgejo"));
-  });
+      await waitFor(() => expect(onCheckAgain).toHaveBeenCalledWith(kind));
+      expect(onCheckAgain).toHaveBeenCalledOnce();
+      expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
+      expect(listAccounts).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it.each([true, false])("keeps readiness %s and restart guidance across hosts", async (ready) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({

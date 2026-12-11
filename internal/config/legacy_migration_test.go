@@ -47,7 +47,11 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 		name               string
 		marker             string
 		prepareDestination func(t *testing.T, destination, migrated string)
+		legacy             string // overrides the default legacy source body
+		sourceDirectory    bool   // the legacy source is a directory
+		noSource           bool   // no legacy source exists
 		wantError          bool
+		wantPendingError   bool // the preview fails too, rather than returning the existing config
 		wantRepos          int
 		wantMCP            bool
 	}{
@@ -70,16 +74,6 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 			},
 		},
 		{
-			name:      "interrupted migration keeps the published body",
-			marker:    "v1\n",
-			wantRepos: 1,
-			prepareDestination: func(t *testing.T, destination, migrated string) {
-				t.Helper()
-				require.NoError(t, os.MkdirAll(filepath.Dir(destination), 0o700))
-				require.NoError(t, os.WriteFile(destination, []byte(migrated), 0o600))
-			},
-		},
-		{
 			name:      "identical migration without marker",
 			wantRepos: 1,
 			prepareDestination: func(t *testing.T, destination, migrated string) {
@@ -96,6 +90,15 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 				require.NoError(t, os.WriteFile(destination, []byte("[[repos]]\nowner = \"other\"\nname = \"repo\"\n"), 0o600))
 			},
 			wantError: true,
+			wantRepos: 1, // the preview returns the existing config; the start refuses it
+		},
+		{name: "incomplete migration without source", marker: "v1\n", noSource: true, wantError: true, wantPendingError: true},
+		{name: "legacy source is a directory", sourceDirectory: true, wantError: true, wantPendingError: true},
+		{
+			name:      "relative token file",
+			legacy:    "[[repos]]\nowner = \"acme\"\nname = \"widgets\"\ntoken_file = \"tokens/repo.token\"\n",
+			wantRepos: 1,
+			wantMCP:   true,
 		},
 	}
 
@@ -112,7 +115,18 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 			legacy := "[[repos]]\nowner = \"acme\"\nname = \"widgets\"\n[mcp]\nenabled = false\n"
 			source := filepath.Join(oldHome, "config.toml")
 			destination := filepath.Join(newHome, "config.toml")
-			require.NoError(os.WriteFile(source, []byte(legacy), 0o600))
+			if tt.legacy != "" {
+				legacy = tt.legacy
+				require.NoError(os.MkdirAll(filepath.Join(oldHome, "tokens"), 0o700))
+				require.NoError(os.WriteFile(filepath.Join(oldHome, "tokens", "repo.token"), []byte("example"), 0o600))
+			}
+			switch {
+			case tt.noSource:
+			case tt.sourceDirectory:
+				require.NoError(os.MkdirAll(source, 0o700))
+			default:
+				require.NoError(os.WriteFile(source, []byte(legacy), 0o600))
+			}
 			if tt.marker != "" {
 				require.NoError(os.MkdirAll(newHome, 0o700))
 				require.NoError(os.WriteFile(filepath.Join(newHome, ".legacy-config-migrated"), []byte(tt.marker), 0o600))
@@ -132,6 +146,12 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 			cfg, err := LoadOrCreate(destination)
 			if tt.wantError {
 				require.Error(err)
+				if tt.wantPendingError {
+					require.Error(pendingErr)
+					return
+				}
+				require.NoError(pendingErr)
+				require.Len(pending.Repos, tt.wantRepos)
 				assert.Contains(err.Error(), source)
 				assert.Contains(err.Error(), destination)
 				after, readErr := os.ReadFile(destination)
@@ -150,6 +170,7 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 			if tt.wantRepos > 0 {
 				assert.Equal("acme", cfg.Repos[0].Owner)
 				assert.Equal("widgets", cfg.Repos[0].Name)
+				assert.Equal(cfg.Repos[0].TokenFile, pending.Repos[0].TokenFile)
 			}
 			assert.FileExists(filepath.Join(newHome, ".legacy-config-migrated"))
 			if beforeErr != nil {

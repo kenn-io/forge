@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,14 +55,12 @@ func TestAgentSetupStopped(t *testing.T) {
 
 func TestAgentSetupStoppedPrint(t *testing.T) {
 	setupAgentTest(t, "/tmp/forge-test-data")
-	runner := &recordingDaemonRunner{}
 	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
 		return stoppedMCPQuickstart(true, path), nil
-	}, runner)
+	}, &recordingDaemonRunner{})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--print"})
 	err := cmd.ExecuteContext(t.Context())
-	assert.Empty(t, runner.operation)
 	require.ErrorContains(t, err, "Forge daemon isn't running")
 	require.ErrorContains(t, err, "kenn-forge daemon start")
 }
@@ -164,7 +161,6 @@ func TestAgentSetupMCPTokenSettings(t *testing.T) {
 func TestAgentSetupAuthGuidance(t *testing.T) {
 	setupAgentTest(t, "/tmp/forge-test-data")
 	info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: "http://127.0.0.1:8091/mcp", ActiveRequiresAuth: true}, "/tmp/token")
-	info.pid = 123
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(context.Context, string, time.Duration) (mcpQuickstartInfo, error) { return info, nil }, &recordingDaemonRunner{})
 	cmd.SetOut(&out)
@@ -214,12 +210,10 @@ func TestAgentSetupWithoutConfig(t *testing.T) {
 	t.Setenv("KENN_FORGE_DATA_DIR", "")
 	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
 	var out bytes.Buffer
-	runner := &recordingDaemonRunner{}
-	cmd := newAgentCommand(loadMCPQuickstart, runner)
+	cmd := newAgentCommand(loadMCPQuickstart, &recordingDaemonRunner{})
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--check", "--json"})
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-	assert.Empty(t, runner.operation)
 	var report agentsetup.Report
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
 	require.Len(t, report.Rows, 2)
@@ -259,11 +253,8 @@ type startingDaemonRunner struct {
 	onStart func(configPath string) error
 }
 
-func (r *startingDaemonRunner) Start(_ context.Context, configPath string, stdout io.Writer) error {
+func (r *startingDaemonRunner) Start(_ context.Context, configPath string, _ io.Writer) error {
 	r.starts++
-	if _, err := fmt.Fprintln(stdout, "kenn-forge running"); err != nil {
-		return err
-	}
 	return r.onStart(configPath)
 }
 
@@ -335,6 +326,22 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 		config  string
 		wantErr func(t *testing.T, err error)
 	}{
+		{
+			name: "print",
+			args: []string{"--agent", "claude", "--print"},
+			wantErr: func(t *testing.T, err error) {
+				t.Helper()
+				require.ErrorContains(t, err, "Forge daemon isn't running")
+			},
+		},
+		{
+			name: "check",
+			args: []string{"--agent", "claude", "--check"},
+			wantErr: func(t *testing.T, err error) {
+				t.Helper()
+				require.ErrorIs(t, err, agentsetup.ErrNotReady)
+			},
+		},
 		{
 			name: "bad agent name",
 			args: []string{"--agent", "not/valid"},

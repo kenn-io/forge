@@ -83,7 +83,7 @@
   });
   const emptyDraft = $derived<Draft>({ ref: initialRef, values: {}, types: {} });
   function edit(input: (typeof inputs)[number], value: unknown): void {
-    const stored = drafts[draftKey] ?? { ...emptyDraft, ref: draft.ref };
+    const stored = drafts[draftKey] ?? emptyDraft;
     drafts[draftKey] = {
       ...stored,
       values: { ...stored.values, [input.name]: value },

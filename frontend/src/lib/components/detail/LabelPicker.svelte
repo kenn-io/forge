@@ -142,7 +142,7 @@
         </span>
       </button>
     {:else}
-      <div class="label-picker__empty">No labels found</div>
+      {#if !error}<div class="label-picker__empty">No labels found</div>{/if}
     {/each}
   </div>
 </div>

@@ -321,7 +321,7 @@
           <ArrowUp size={13} strokeWidth={2} />
         </IconButton>
         <span class="picker-path" title={browsePath}>
-          {browsePath || "Loading…"}
+          {browsePath || (browseError ? "" : "Loading…")}
         </span>
         <IconButton
           size="sm"
@@ -572,7 +572,7 @@
   }
 
   .picker-msg.error {
-    color: var(--text-error, #cf222e);
+    color: var(--accent-red);
   }
 
   :global(.picker-hidden-toggle) {
@@ -600,8 +600,8 @@
   .modal-error {
     margin: 0;
     padding: 6px 8px;
-    background: var(--bg-error-subtle, #ffebe9);
-    color: var(--text-error, #cf222e);
+    background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+    color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
   }

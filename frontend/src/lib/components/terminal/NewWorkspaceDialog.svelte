@@ -832,6 +832,7 @@
           {#if workspaceTargetReason && !workspaceTargetPending}
             <p class="form-error" role="alert">
               {workspaceTargetReason}
+              {#if workspaceHostsLoaded && workspaceHostsError}Couldn't check again.{/if}
               {#if workspaceTargetRecheckable}
                 <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
               {/if}

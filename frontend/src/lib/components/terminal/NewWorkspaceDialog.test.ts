@@ -1077,6 +1077,7 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
 
     // A failed recheck keeps the last known block and its way to retry.
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn't check again."));
     const after = screen.getByRole("alert");
     expect(after.textContent).toContain("is not in this fleet");
     expect(within(after).getByRole("button", { name: "Check again" })).toBeTruthy();

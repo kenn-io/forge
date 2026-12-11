@@ -60,14 +60,15 @@ describe("ProviderReadinessStep", () => {
     expect(within(row).getByRole("button", { name: "Continue with GitHub" })).toBeTruthy();
     expect(within(row).queryByRole("button", { name: /^Connect|Sign in with GitHub/ })).toBeNull();
   });
-  it.each([
-    { githubSignIn: false, label: "Connect with a token" },
-    { githubSignIn: true, label: "Sign in with GitHub" },
-  ])("labels GitHub's action $label when browser sign-in is $githubSignIn", async ({ githubSignIn, label }) => {
-    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [], githubSignIn });
+  it("opens token connection when GitHub has no credential", async () => {
+    vi.mocked(listAccounts).mockResolvedValueOnce({
+      accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
+    });
     renderStep({ ...callbacks, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    expect(await within(row).findByRole("button", { name: label })).toBeTruthy();
+    await waitFor(() => expect(listAccounts).toHaveBeenCalled());
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
+    expect(within(row).getByLabelText("Token")).toBeTruthy();
   });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({

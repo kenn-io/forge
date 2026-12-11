@@ -7,7 +7,7 @@ import ProviderConnect from "../accounts/ProviderConnect.svelte";
 import ProviderReadinessStep from "./ProviderReadinessStep.svelte";
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn().mockResolvedValue({ accounts: [], githubSignIn: false }),
+  listAccounts: vi.fn().mockResolvedValue({ accounts: [] }),
   connectAccount: vi.fn(),
 }));
 

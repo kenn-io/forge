@@ -44,7 +44,6 @@ describe("AccountsSettings", () => {
       .mockRejectedValueOnce(new Error("Could not reach Kenn Forge"))
       .mockResolvedValueOnce({
         accounts: [{ kind: "gitlab", host: "gitlab.example.org", ready: true, credential: true }],
-        githubSignIn: false,
       });
     renderAccounts();
 

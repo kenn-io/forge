@@ -3827,7 +3827,7 @@
                   {/if}
                 </p>
               {/if}
-            {:else if repoSettingsFailed && repoSettings === null && pr.State === "open"}
+            {:else if repoSettingsFailed && pr.State === "open"}
               <p class="merge-blocked-notice" role="status">
                 Couldn't load merge settings.
                 <Button size="sm" onclick={() => repoSettingsAttempt++}>Retry</Button>

@@ -832,6 +832,7 @@
           {#if workspaceTargetReason && !workspaceTargetPending}
             <p class="form-error" role="alert">
               {workspaceTargetReason}
+              {#if workspaceHostsLoaded && workspaceHostsError}Couldn't check again.{/if}
               {#if workspaceTargetRecheckable}
                 <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
               {/if}
@@ -846,7 +847,7 @@
         </label>
       {/if}
     {:else}
-      <label class="field">
+      <div class="field">
         <span class="field-label">Kata daemon</span>
         {#if kataDaemons.loading()}
           <span class="field-message">Loading daemons…</span>
@@ -864,7 +865,7 @@
             <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
           </span>
         {/if}
-      </label>
+      </div>
 
       <div class="field">
         <span class="field-label">Issue</span>

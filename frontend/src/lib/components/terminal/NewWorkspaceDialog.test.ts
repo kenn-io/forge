@@ -828,6 +828,41 @@ describe("NewWorkspaceDialog", () => {
     expect(daemonReads).toBe(2);
   });
 
+  it("names the Kata daemon recheck Check again when the daemon list fails", async () => {
+    let daemonReads = 0;
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path === "/kata/daemons") {
+        daemonReads += 1;
+        return daemonReads === 1
+          ? Promise.reject(new Error("kata unavailable"))
+          : Promise.resolve({
+              data: {
+                daemons: [
+                  {
+                    id: "local",
+                    url: "http://local",
+                    auth: "none",
+                    default: true,
+                    api_schema_version: "0.13.0",
+                    health: "connected",
+                  },
+                ],
+              },
+            });
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    await renderDialog();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Kata issue" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+
+    const search = (await screen.findByRole("searchbox", { name: "Search Kata issues" })) as HTMLInputElement;
+    await waitFor(() => expect(search.disabled).toBe(false));
+    expect(daemonReads).toBe(2);
+  });
+
   it("routes non-default hosts through the host-scoped path", async () => {
     mockGet.mockResolvedValue({ data: [repoFixture("acme", "widget", 1001, "git.example.test", "forgejo")] });
     await renderDialog();
@@ -1041,6 +1076,7 @@ describe("NewWorkspaceDialog", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const after = screen.getByRole("alert");
     expect(after.textContent).toContain("is not in this fleet");
+    expect(after.textContent).toContain("Couldn't check again.");
     expect(within(after).getByRole("button", { name: "Check again" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(true);
   });

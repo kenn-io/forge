@@ -345,7 +345,7 @@
     {:else if sync.getSyncState()?.last_error}
       <button
         type="button"
-        class="status-item status-item--error status-button"
+        class="status-item status-item--error status-button status-button--sync-error"
         aria-label="Sync error. Sync again"
         title={sync.getSyncState()?.last_error}
         disabled={sync.getSyncState()?.running || sync.getProviderAvailable() === false}
@@ -430,15 +430,17 @@
     border: 0;
     background: transparent;
     font: inherit;
-    text-decoration: underline dotted;
-    text-underline-offset: 2px;
     cursor: pointer;
   }
-  .status-button:hover:enabled,
-  .status-button:focus-visible {
+  .status-button--sync-error {
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+  }
+  .status-button--sync-error:hover:enabled,
+  .status-button--sync-error:focus-visible {
     text-decoration-style: solid;
   }
-  .status-button:disabled {
+  .status-button--sync-error:disabled {
     text-decoration: none;
     cursor: default;
   }

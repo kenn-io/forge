@@ -67,7 +67,7 @@
   }
 </script>
 
-<div bind:this={pickerEl} class="label-picker kit-popover-card" role="dialog" aria-label="Edit labels">
+<div bind:this={pickerEl} class="label-picker kit-popover-card" role="dialog" aria-label="Edit labels" tabindex="-1">
   <div class="label-picker__header">
     <div class="label-picker__title">
       <strong>Edit labels</strong>
@@ -110,7 +110,7 @@
   {#if error}
     <div class="label-picker__error" role="alert">
       {error}
-      {#if onretry}<Button size="sm" onclick={onretry}>Retry</Button>{/if}
+      {#if onretry}<Button size="sm" onclick={() => { pickerEl?.focus(); onretry(); }}>Retry</Button>{/if}
     </div>
   {/if}
 
@@ -156,6 +156,10 @@
     flex-direction: column;
     overflow: hidden;
     color: var(--text-primary);
+  }
+  /* Retry parks focus here so Escape still reaches the popover; the picker needs no ring. */
+  .label-picker:focus {
+    outline: none;
   }
 
   .label-picker__header {

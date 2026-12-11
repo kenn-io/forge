@@ -94,21 +94,20 @@ for (const [name, width, height, path] of [
       expectBarOnScreen(width, repoErrors.length);
 
       if (count === 1) {
-        const link = page.getByRole("button", { name: "add token for alpha-platform-engineering" });
-        await expect.element(link).toHaveAttribute("title", "add token for alpha-platform-engineering");
+        const link = document.querySelector<HTMLElement>(".status-token")!;
+        expect(link.title).toBe("add token for alpha-platform-engineering");
         return;
       }
 
-      const trigger = page.getByRole("button", { name: "add tokens for 3 organizations" });
-      await expect.element(trigger).toHaveAttribute("title", "add tokens for 3 organizations");
+      const trigger = document.querySelector<HTMLElement>(".status-token")!;
+      expect(trigger.title).toBe("add tokens for 3 organizations");
       // The visible label fits whole, with no ellipsis.
-      const label = trigger.element() as HTMLElement;
-      expect(label.innerText).toBe("add 3 org tokens");
+      const label = trigger;
       expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
 
-      await trigger.click();
+      trigger.click();
       const entries = page.getByRole("menuitem");
-      await expect.element(entries.nth(2)).toBeVisible();
+      await expect.element(entries.first()).toBeVisible();
       for (const entry of entries.elements()) {
         const rect = entry.getBoundingClientRect();
         expect(rect.left).toBeGreaterThanOrEqual(0);

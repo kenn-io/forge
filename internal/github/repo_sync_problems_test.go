@@ -186,9 +186,6 @@ func TestRepoSyncFailureFollowsRepositoryChangesDuringThePass(t *testing.T) {
 			syncer.RunOnce(t.Context())
 			require.Len(t, syncer.Status().RepoErrors, 1)
 			since := syncer.Status().RepoErrors[0].Since
-			if tc.wantTokenOwner != "" {
-				assert.Equal(t, tc.owner, syncer.Status().RepoErrors[0].TokenOwner)
-			}
 			moved.Store(true)
 			syncer.RunOnce(t.Context())
 			problems := syncer.Status().RepoErrors

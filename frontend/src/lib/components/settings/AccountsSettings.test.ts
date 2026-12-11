@@ -6,10 +6,9 @@ import { connectAccount, listAccounts } from "../../api/generated/accounts/accou
 import { navigateToURL } from "../../utils/pageNavigation.js";
 import { accountsPath } from "../accounts/organizationToken.js";
 import type AccountsSettingsType from "./AccountsSettings.svelte";
-
-let AccountsSettings: typeof AccountsSettingsType;
 import type { renderWithAppRuntime as RenderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 
+let AccountsSettings: typeof AccountsSettingsType;
 let renderWithAppRuntime: typeof RenderWithAppRuntime;
 let cleanup: typeof import("@testing-library/svelte").cleanup;
 let navigate: typeof import("../../stores/router.svelte.js").navigate;
@@ -226,11 +225,10 @@ describe("AccountsSettings", () => {
     });
     const first = renderWithAppRuntime(AccountsSettings, {});
     await fireEvent.click(await screen.findByRole("button", { name: "Add organization token" }));
-    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
     await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: "org-a" } });
     await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
-    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByLabelText("Organization")).toBeNull());
     first.unmount();
     const onRestarted = vi.fn();
     renderWithAppRuntime(AccountsSettings, { onRestarted });

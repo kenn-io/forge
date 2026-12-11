@@ -412,6 +412,39 @@ describe("createIssuesStore", () => {
     expect(store.getIssueDetail()?.issue.Number).toBe(7);
   });
 
+  it("clears the not-tracked error when a provider event installs the issue", async () => {
+    const problem: ProblemBody = { code: "repoNotFound", status: 404, title: "Not found", detail: "repo not found" };
+    const get = vi.fn().mockResolvedValue(issueDetail());
+    const store = createIssuesStore({
+      client: makeGeneratedClient({
+        IssuesService: { getIssue: get },
+        RepositoriesService: { recordUntrackedRepoOpen: vi.fn(async () => undefined) },
+      }),
+    });
+    await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
+    get.mockReset().mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
+    await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
+    await vi.waitFor(() => expect(store.isIssueDetailNotTracked()).toBe(true));
+
+    get.mockReset().mockResolvedValue(issueDetail());
+    store.startIssueDetailPolling("acme", "widget", 7, { provider: "github", repoPath: "acme/widget" });
+    expect(store.isIssueDetailNotTracked()).toBe(true);
+    await Effect.runPromise(
+      runtime!
+        .runCommand(store.refreshActiveIssueDetailEffect(), {
+          operation: "test provider refresh after add",
+          safeContext: {},
+          onFailure: () => {},
+        })
+        .await.pipe(Effect.flatMap((exit) => exit)),
+    );
+
+    expect(store.getIssueDetail()?.issue.Number).toBe(7);
+    expect(store.getIssueDetailError()).toBeNull();
+    expect(store.isIssueDetailNotTracked()).toBe(false);
+    store.stopIssueDetailPolling();
+  });
+
   it("does not install a response from a different repository", async () => {
     const store = createIssuesStore({
       client: mockClient({ GET: vi.fn().mockResolvedValue({ data: issueDetail() }) }),

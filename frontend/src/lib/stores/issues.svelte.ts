@@ -1349,6 +1349,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
                 applyEnvelopeAt(envelopeTick, () => {
                   issueDetail = withPreservedLocalBody(next);
                   issueDetailLoaded = data.detail_loaded ?? issueDetailLoaded;
+                  detailError = null;
                   applied = true;
                 });
                 return applied;

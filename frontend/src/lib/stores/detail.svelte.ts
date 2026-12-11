@@ -1580,6 +1580,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
                   return false;
                 }
                 const didApply = applyEnvelopeAt(envelopeTick, () => {
+                  storeError = null;
                   applyRefreshedDetail(withPreservedLocalBody(next));
                 });
                 if (didApply) noteObservedFetchedAt(data.detail_fetched_at);

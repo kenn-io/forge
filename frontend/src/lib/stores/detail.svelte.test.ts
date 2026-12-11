@@ -609,6 +609,28 @@ describe("createDetailStore", () => {
     expect(store.isDetailNotTracked()).toBe(true);
   });
 
+  it("clears the not-tracked error when a provider event installs the pull request", async () => {
+    const get = vi.fn().mockResolvedValue({
+      error: {
+        code: ProblemCodes.repoNotFound,
+        type: "about:blank",
+        title: "Not Found",
+        detail: "repo not found",
+      },
+    });
+    const store = createDetailStore({ client: mockClient({ GET: get }) });
+    const identity = { provider: "github", platformHost: "github.com", repoPath: "acme/widget", sync: false };
+    await loadDetail(store, "acme", "widget", 7, identity);
+    expect(store.isDetailNotTracked()).toBe(true);
+
+    get.mockReset().mockResolvedValue({ data: pullDetail("head") });
+    await refreshDetail(store, "acme", "widget", 7, identity);
+
+    expect(store.getDetail()?.repo_name).toBe("widget");
+    expect(store.getDetailError()).toBeNull();
+    expect(store.isDetailNotTracked()).toBe(false);
+  });
+
   it("drops another pull request while an added repository's pull request loads", async () => {
     const release = Promise.withResolvers<unknown>();
     let otherReads = 0;

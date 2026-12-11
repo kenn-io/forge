@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/server/accountsapi"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/serverfake"
@@ -273,9 +275,19 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	listReq.Host = "127.0.0.1:8091"
 	listRes := httptest.NewRecorder()
 	srv.ServeHTTP(listRes, listReq)
-	require.Contains(t, listRes.Body.String(), `"host":"github.com"`)
-	require.Contains(t, listRes.Body.String(), `"ready":false`)
-	require.Contains(t, listRes.Body.String(), "no credential is available")
+	var listed struct {
+		Accounts []accountsapi.Account `json:"accounts"`
+	}
+	require.NoError(t, json.Unmarshal(listRes.Body.Bytes(), &listed))
+	var github *accountsapi.Account
+	for i := range listed.Accounts {
+		if listed.Accounts[i].Kind == "github" && listed.Accounts[i].Host == "github.com" {
+			github = &listed.Accounts[i]
+		}
+	}
+	require.NotNil(t, github, listRes.Body.String())
+	require.False(t, github.Ready)
+	require.Equal(t, "no credential is available", github.Reason)
 }
 
 func TestConnectAccountSucceedsWhileOwnerCredentialIsBroken(t *testing.T) {

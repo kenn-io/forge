@@ -290,13 +290,17 @@ describe("itemRefHandler", () => {
   });
 
   it.each([
-    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true],
-    ["cmd-click", "click", { button: 0, metaKey: true }, true],
-    ["shift-click", "click", { button: 0, shiftKey: true }, true],
-    ["middle click", "auxclick", { button: 1 }, true],
-    ["context menu", "contextmenu", { button: 2 }, false],
-  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records) => {
-    const click = await clickItemRef(untrackedReference, [], { type, init });
+    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true, false],
+    ["cmd-click", "click", { button: 0, metaKey: true }, true, false],
+    ["shift-click", "click", { button: 0, shiftKey: true }, true, false],
+    ["middle click", "auxclick", { button: 1 }, true, false],
+    ["context menu", "contextmenu", { button: 2 }, false, false],
+    ["ctrl-click with an unsafe URL", "click", { button: 0, ctrlKey: true }, false, true],
+  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records, unsafe) => {
+    const reference = unsafe
+      ? { ...untrackedReference, "data-external-url": "javascript:alert(1)" }
+      : untrackedReference;
+    const click = await clickItemRef(reference, [], { type, init });
 
     expect(mocks.recordOpen).toHaveBeenCalledTimes(records ? 1 : 0);
     if (records)
@@ -304,7 +308,11 @@ describe("itemRefHandler", () => {
         expect.objectContaining({ provider: "github", host: "github.com", owner: "other", name: "repo", number: 77 }),
         { signal: expect.anything(), keepalive: true },
       );
-    expect(click).toEqual({ captured: false, href: "https://github.com/other/repo/issues/77", target: "" });
+    expect(click).toEqual({
+      captured: false,
+      href: unsafe ? "http://localhost:3000/issues/github/acme/widgets/12" : "https://github.com/other/repo/issues/77",
+      target: "",
+    });
     expect(mocks.post).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
@@ -340,6 +348,10 @@ describe("itemRefHandler", () => {
     expect(appOffer).not.toHaveBeenCalled();
     expect(mocks.post).toHaveBeenCalledTimes(1);
     expect(mocks.recordOpen).not.toHaveBeenCalled();
+    const modified = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
+    anchor.dispatchEvent(modified);
+    modified.preventDefault();
+    await vi.waitFor(() => expect(mocks.recordOpen).toHaveBeenCalledTimes(1));
     cleanupContainer();
     cleanupDocument();
     await Effect.runPromise(runtime.disposeEffect);

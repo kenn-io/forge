@@ -321,7 +321,7 @@
           <ArrowUp size={13} strokeWidth={2} />
         </IconButton>
         <span class="picker-path" title={browsePath}>
-          {browsePath || "Loading…"}
+          {browsePath || (browseError ? "" : "Loading…")}
         </span>
         <IconButton
           size="sm"

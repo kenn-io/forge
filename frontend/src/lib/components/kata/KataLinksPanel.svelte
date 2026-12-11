@@ -355,7 +355,7 @@
       title="No Kata issues linked yet."
       description="Link a task to keep its current detail alongside this Forge item."
     />
-  {:else}
+  {:else if store.links().length > 0}
     <div class="panel-grid">
       <div class="link-list" aria-label="Linked Kata issue list" {@attach overlayScrollbars({ axis: "y" })}>
         {#each store.links() as link (`${link.daemon_id}:${link.issue_uid}`)}

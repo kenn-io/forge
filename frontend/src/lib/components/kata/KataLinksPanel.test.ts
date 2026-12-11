@@ -343,6 +343,7 @@ describe("KataLinksPanel", () => {
 
     expect((await screen.findByRole("alert")).textContent).toContain("Kata daemon unreachable");
     expect(screen.queryByText("No Kata issues linked yet.")).toBeNull();
+    expect(screen.queryByLabelText("Linked Kata issue list")).toBeNull();
   });
 
   it("offers retry beside a failed selected Kata issue load", async () => {

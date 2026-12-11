@@ -622,7 +622,6 @@
     font-weight: 700;
   }
 
-  .mapping-section-header p,
   .load-error {
     display: grid;
     justify-items: start;
@@ -633,6 +632,7 @@
     margin: 0;
   }
 
+  .mapping-section-header p,
   .empty-mappings {
     margin: 2px 0 0;
     color: var(--text-muted);

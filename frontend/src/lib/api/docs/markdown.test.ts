@@ -177,10 +177,15 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('href="https://example.com/acme/widgets/pull/9" target="_blank"');
   });
 
-  test("keeps item URLs external without repo context", () => {
-    const html = renderDocsMarkdown("See https://github.com/acme/widgets/pull/7.", baseOptions);
-    expect(html).toContain('href="https://github.com/acme/widgets/pull/7" target="_blank"');
-    expect(html).not.toContain("item-ref");
+  test("renders known provider item URLs as item references without repo context", () => {
+    const html = renderDocsMarkdown(
+      "See https://github.com/acme/widgets/pull/7, [the issue](https://github.com/acme/tools/issues/13), and https://example.com/acme/widgets/pull/9.",
+      baseOptions,
+    );
+    expect(html).toContain('class="item-ref" href="/pulls/github/acme/widgets/7"');
+    expect(html).toContain('data-external-url="https://github.com/acme/widgets/pull/7"');
+    expect(html).toContain('class="item-ref" href="/issues/github/acme/tools/13"');
+    expect(html).toContain('href="https://example.com/acme/widgets/pull/9" target="_blank"');
   });
 
   test("does not turn repo references inside raw code into provider item links", () => {

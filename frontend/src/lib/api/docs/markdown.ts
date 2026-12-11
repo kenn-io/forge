@@ -14,7 +14,11 @@ import { Marked, type MarkedExtension, type Tokens } from "marked";
 import { codeFenceLanguage, escapeHtml } from "@kenn-io/kit-ui/utils/markdown";
 import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
-import { itemReferenceAnchorAttributes, parseProviderItemURL } from "../../utils/item-reference.js";
+import {
+  itemReferenceAnchorAttributes,
+  parseKnownProviderItemURL,
+  parseProviderItemURL,
+} from "../../utils/item-reference.js";
 import {
   joinFolderPath,
   parseWikilink,
@@ -426,8 +430,12 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       }
       if (isUnsafeUri(href)) return `<span>${inner}</span>`;
       // A same-host PR or issue URL stays in-app, matching how `#12` renders
-      // when the document belongs to a repository.
-      const itemRef = options.repoContext ? parseProviderItemURL(href, options.repoContext) : null;
+      // when the document belongs to a repository. Without one, any known
+      // provider URL renders as an item reference so untracked repositories
+      // can offer Add.
+      const itemRef = options.repoContext
+        ? parseProviderItemURL(href, options.repoContext)
+        : parseKnownProviderItemURL(href, []);
       if (itemRef) return `<a ${itemReferenceAnchorAttributes(itemRef)}${title}>${inner}</a>`;
       if (isExternal(href)) {
         const externalHref = cleanURIForScheme(href);

@@ -520,6 +520,9 @@ func (s *Handlers) HandleConfigFileChanged() {
 // the caller holds ConfigReloadMu. The save changes only a credential the
 // provider just accepted, so another route's token failure is not this
 // reload's to reject.
+// The watcher re-reads this write with probes enabled and may broadcast
+// valid:false for another broken credential. The config is already applied,
+// and the frontend ignores that event.
 func (s *Handlers) HandleAccountSavedLocked() ConfigChangedEvent {
 	return s.handleConfigFileChangedLocked(true)
 }

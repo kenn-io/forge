@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
@@ -290,4 +290,40 @@ it("marks only the target shown in the panel as current", async () => {
   expect(currentTitles()).toEqual(["Kata task"]);
   await view.rerender({ ...props, current: null });
   expect(currentTitles()).toEqual([]);
+});
+
+it("Retry reloads a target list that failed to load", async () => {
+  const target: WorkspaceTarget = {
+    id: 1,
+    type: "issue",
+    number: 7,
+    state: "open",
+    title: "Recovered issue",
+    source: "tracked",
+    unavailable: false,
+    url: "",
+    repo: {
+      provider: "github",
+      platform_host: "github.com",
+      platform_repo_id: 101,
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+      capabilities: providerCapabilities(),
+    },
+  };
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ title: "unavailable" }, { status: 500 }))
+    .mockResolvedValue(Response.json({ targets: [target], kata_available: false }));
+  render(WorkspaceTargets, { props: { workspaceID: "ws-1", onselect: vi.fn() } });
+  await fireEvent.click(await screen.findByRole("button", { name: /^Targets/ }));
+  const status = await screen.findByRole("status");
+  expect(status.textContent).toContain("Could not refresh targets.");
+
+  await fireEvent.click(within(status).getByRole("button", { name: "Retry" }));
+
+  await screen.findByText("Recovered issue");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Could not refresh targets.")).toBeNull();
 });

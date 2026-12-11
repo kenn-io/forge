@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/svelte";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { DiffLineAnnotation, FileDiffOptions, Virtualizer } from "@pierre/diffs";
 import type { DiffFile } from "../../api/types.js";
@@ -549,6 +549,36 @@ describe("PierreFileDiff", () => {
     await fireEvent.click(expandButton);
 
     await waitFor(() => expect(loadFileContext).toHaveBeenCalledOnce());
+  });
+
+  it("Retry reloads failed context and replays the expansion the user asked for", async () => {
+    const loadFileContext = vi.fn((callbacks: LoadFileContextCallbacks) => {
+      if (loadFileContext.mock.calls.length === 1) callbacks.onFailure("context unavailable");
+      else callbacks.onSuccess({ oldText: "line 1\nold line\n", newText: "line 1\nnew line\n" });
+      callbacks.onSettled();
+    });
+    render(PierreFileDiff, { props: { file: makeFile(), loadFileContext } });
+    const expandButton = await waitFor(() => {
+      const button = document
+        .querySelector(".pierre-diff")
+        ?.shadowRoot?.querySelector<HTMLElement>("[data-expand-button]");
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    await fireEvent.click(expandButton);
+    const alert = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(".context-error");
+      expect(node?.textContent).toContain("context unavailable");
+      return node!;
+    });
+    expect(pierre.expandCount()).toBe(0);
+
+    await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(pierre.expandCount()).toBe(1));
+    expect(loadFileContext).toHaveBeenCalledTimes(2);
+    expect(pierre.lastExpansion()).toEqual({ direction: "down", expansionLineCount: undefined, hunkIndex: 0 });
+    expect(document.querySelector(".context-error")).toBeNull();
   });
 
   it("shows the empty textual state for metadata-only patches", async () => {

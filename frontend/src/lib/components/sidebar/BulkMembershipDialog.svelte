@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import MinusIcon from "@lucide/svelte/icons/minus";
   import DialogButton from "../shared/DialogButton.svelte";
@@ -36,6 +36,8 @@
     frameId: string;
     /** Called as the filter changes, for options that come from a server search. */
     onfilter?: ((query: string) => void) | undefined;
+    /** Shown beside the error when the options failed to load. */
+    onretry?: (() => void) | undefined;
     onCancel: () => void;
     onApply: (change: { add: string[]; remove: string[] }) => void;
   }
@@ -54,6 +56,7 @@
     allowAdd = true,
     frameId,
     onfilter,
+    onretry = undefined,
     onCancel,
     onApply,
   }: Props = $props();
@@ -119,7 +122,10 @@
       ariaLabel={filterLabel}
     />
     {#if error}
-      <p class="membership__error" role="alert">{error}</p>
+      <div class="membership__error" role="alert">
+        {error}
+        {#if onretry}<Button size="sm" onclick={onretry}>Retry</Button>{/if}
+      </div>
     {/if}
     <div class="membership__list" role="group" aria-label={title} {@attach overlayScrollbars({ axis: "y" })}>
       {#each filtered as option (option.key)}
@@ -153,7 +159,7 @@
           {/if}
         </button>
       {:else}
-        <p class="membership__empty">{loading ? "Loading…" : emptyText}</p>
+        {#if loading || !error}<p class="membership__empty">{loading ? "Loading…" : emptyText}</p>{/if}
       {/each}
     </div>
   </div>
@@ -251,6 +257,10 @@
   }
 
   .membership__error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
     color: var(--accent-red);
   }
 </style>

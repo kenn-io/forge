@@ -32,6 +32,7 @@ describe("ItemActionsMenu with a mixed selection", () => {
   const approvePullWorkflowsOnHost = vi.fn();
   const getRepo = vi.fn();
   const getRepoOnHost = vi.fn();
+  const listRepoLabels = vi.fn();
 
   beforeEach(() => {
     globalThis.fetch = createMockApiFetch().fetch;
@@ -58,7 +59,7 @@ describe("ItemActionsMenu with a mixed selection", () => {
       props: {
         client: makeGeneratedClient({
           PullRequestsService: { mergePull, mergePullOnHost, approvePullWorkflows, approvePullWorkflowsOnHost },
-          RepositoriesService: { getRepo, getRepoOnHost },
+          RepositoriesService: { getRepo, getRepoOnHost, listRepoLabels },
         }),
         anchor: { x: 10, y: 10 },
         returnFocus: undefined,
@@ -160,6 +161,32 @@ describe("ItemActionsMenu with a mixed selection", () => {
     );
     expect(dialog.textContent).not.toContain("Loading merge methods...");
     expect(within(dialog).getByRole("button", { name: "Merge 1 PR" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("offers Retry when the label catalog fails, without calling the list empty", async () => {
+    const failure = {
+      type: "about:blank",
+      title: "Internal error",
+      status: 500,
+      code: "internalError" as const,
+      detail: "boom",
+    };
+    listRepoLabels
+      .mockReset()
+      .mockRejectedValueOnce(new GeneratedProblemResponse(failure, Response.json(failure, { status: 500 })))
+      .mockResolvedValue({ labels: [{ name: "triage", color: "ededed", description: "" }] });
+    renderMenu([{ kind: "issue", item: { ...issue, labels: [] } }]);
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit labels..." }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(within(dialog).getByRole("alert").textContent).toContain("Could not load repository labels"),
+    );
+    expect(dialog.textContent).not.toContain("No labels found");
+
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: /triage/ })).toBeTruthy());
+    expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 
   it("explains why a pull request with failed CI cannot be merged from the list", () => {

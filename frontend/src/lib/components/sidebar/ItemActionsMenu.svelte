@@ -683,6 +683,7 @@
     allowAdd={membership.field === "assignees" || membership.error === ""}
     frameId="item-membership-edit"
     onfilter={membership.field === "assignees" ? searchUsers : undefined}
+    onretry={membership.field === "labels" && membership.error ? () => openLabels(membership!.targets) : undefined}
     onCancel={closeMembership}
     onApply={applyMembership}
   />

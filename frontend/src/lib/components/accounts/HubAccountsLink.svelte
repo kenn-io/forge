@@ -5,14 +5,14 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { navigateToURL } from "../../utils/pageNavigation.js";
+  import { accountsPath } from "./organizationToken.js";
 
   // Provider credentials live on the hub and change only through a local
   // browser session there, so a spoke signs the browser in to the hub.
-  const accountsPath = "/settings?section=settings-accounts";
-
-  let { hub }: { hub: FleetHub } = $props();
+  let { hub, organization }: { hub: FleetHub; organization?: string | undefined } = $props();
   const runtime = getAppRuntime();
-  const href = $derived(new URL(accountsPath, hub.base_url).href);
+  const path = $derived(accountsPath(organization));
+  const href = $derived(new URL(path, hub.base_url).href);
   let busy = $state(false);
 
   function open(event: MouseEvent): void {
@@ -21,7 +21,7 @@
     if (busy) return;
     busy = true;
     runtime.runCommand(
-      resolveFleetHostDestination({ nodeID: hub.node_id, baseURL: href }, accountsPath).pipe(
+      resolveFleetHostDestination({ nodeID: hub.node_id, baseURL: href }, path).pipe(
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => {
             busy = false;

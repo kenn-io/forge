@@ -61,7 +61,7 @@
   {#if restartRequired}<div class="restart"><RestartSetting onRestarted={restarted} bind:restarting>Restart Forge to use this token.</RestartSetting></div>{/if}
   {#if error}<p role="alert">{error} <Button size="sm" onclick={() => void refresh()}>Retry</Button></p>{/if}
   {#if hub}
-    <HubAccountsLink {hub} />
+    <HubAccountsLink {hub} {organization} />
   {:else if updating}
     <div class="account-form">
       {#key `${updating.kind}/${updating.host}`}

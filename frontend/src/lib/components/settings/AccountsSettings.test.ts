@@ -256,4 +256,21 @@ describe("AccountsSettings", () => {
     navigate("/settings?section=settings-accounts&organization=org-b");
     await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Organization").value).toBe("org-b"));
   });
+
+  it("carries the organization to the hub's Accounts page on a spoke", async () => {
+    window.history.replaceState(null, "", accountsPath("org-a"));
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
+    const hubOrgAccounts = `https://hub.example${accountsPath("org-a")}`;
+    const requests = stubBrowserLogin(() =>
+      Response.json({ url: `${hubOrgAccounts}&login_ticket=ticket-1`, expires_at: "2026-12-02T12:01:00Z" }),
+    );
+    renderAccounts({ hub });
+    const link = await screen.findByRole("link", { name: "Connect on hub" });
+    expect(link.getAttribute("href")).toBe(hubOrgAccounts);
+    await fireEvent.click(link);
+    await waitFor(() => expect(navigateToURL).toHaveBeenCalledWith(`${hubOrgAccounts}&login_ticket=ticket-1`));
+    expect(requests).toEqual([
+      { path: "/api/v1/fleet/hosts/hub-node/browser-login", body: { path: accountsPath("org-a") } },
+    ]);
+  });
 });

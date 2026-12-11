@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	katacatalog "go.kenn.io/forge/internal/kata"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
 
@@ -464,6 +465,24 @@ url = "`+upstream.URL+`"
 	assert.Equal(t, "down", requestKataDaemonsByID(t, srv)["home"].Health)
 	up.Store(true)
 	assert.Equal(t, "connected", requestKataDaemonsByID(t, srv)["home"].Health)
+}
+
+func TestKataDaemonHealthCachesUntilFresh(t *testing.T) {
+	var probes atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		probes.Add(1)
+		writeKataHealthOK(w)
+	}))
+	defer upstream.Close()
+	h := New(Deps{Stop: t.Context()})
+	d := katacatalog.Daemon{ID: "home", URL: upstream.URL}
+
+	h.kataDaemonHealth("home", d, false)
+	h.kataDaemonHealth("home", d, false)
+	assert.Equal(t, int32(1), probes.Load())
+
+	h.kataDaemonHealth("home", d, true)
+	assert.Equal(t, int32(2), probes.Load())
 }
 
 func TestKataDaemonsEndpointHealthCacheSeparatesLocalAndRemoteMode(t *testing.T) {

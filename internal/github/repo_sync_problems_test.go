@@ -245,6 +245,7 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, nil, ""},
 		{"rename alias", github, status(http.StatusNotFound), []*Route{ownerRoute}, renameAlias, "org-a"},
 		{"transfer alias", transferred, status(http.StatusNotFound), []*Route{ownerRoute}, registerAlias, ""},
+		{"transfer alias without route", transferred, status(http.StatusNotFound), []*Route{}, registerAlias, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{tc.repo}, time.Minute, nil, nil)

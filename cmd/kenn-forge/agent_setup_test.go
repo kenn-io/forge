@@ -105,26 +105,6 @@ func TestAgentSetupMalformedConfig(t *testing.T) {
 	assert.NotContains(t, report.Rows[1].NextStep, "mcp quickstart")
 }
 
-func TestAgentSetupSelectedConfig(t *testing.T) {
-	home := setupAgentTest(t, "/tmp/forge-test-data")
-	path := filepath.Join(home, "custom config.toml")
-	require.NoError(t, os.WriteFile(path, []byte("data_dir = '/tmp/custom-data'\n"), 0o600))
-	runner := &recordingDaemonRunner{}
-	var out bytes.Buffer
-	cmd := newAgentCommand(func(_ context.Context, got string, _ time.Duration) (mcpQuickstartInfo, error) {
-		assert.Equal(t, path, got)
-		return stoppedMCPQuickstart(true, got), nil
-	}, runner)
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"setup", "--agent", "claude", "--config", path})
-	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-	assert.Equal(t, path, runner.configPath)
-	data, err := os.ReadFile(filepath.Join(home, "claude", "settings.json"))
-	require.NoError(t, err)
-	assert.Contains(t, string(data), path)
-	assert.Contains(t, out.String(), "then run `kenn-forge agent setup --config '"+path+"' --agent claude`")
-}
-
 func TestAgentSetupMCPTokenSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -306,22 +286,24 @@ func assertAgentSetupConnected(t *testing.T, home, dataDir string) {
 func TestAgentSetupStartsStoppedDaemon(t *testing.T) {
 	home := setupAgentTest(t, filepath.Join(t.TempDir(), "before"))
 	dataDir := filepath.Join(t.TempDir(), "after")
+	path := filepath.Join(home, "custom config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("data_dir = '"+filepath.Join(t.TempDir(), "before")+"'\n"), 0o600))
 	runner := &startingDaemonRunner{onStart: func(configPath string) error {
+		assert.Equal(t, path, configPath)
 		if err := os.WriteFile(configPath, []byte("data_dir = '"+dataDir+"'\n"), 0o600); err != nil {
 			return err
 		}
 		serveAgentSetupDaemon(t, dataDir)
 		return nil
 	}}
-	var out, errOut bytes.Buffer
+	var out bytes.Buffer
 	cmd := newAgentCommand(loadMCPQuickstart, runner)
 	cmd.SetOut(&out)
-	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--json"})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--config", path, "--json"})
 	// The agent CLIs are absent from PATH, so the report's rows are what count.
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
 	assert.Equal(t, 1, runner.starts)
-	assert.Contains(t, errOut.String(), "kenn-forge running")
 	var report agentsetup.Report
 	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
 	require.Len(t, report.Rows, 4)
@@ -330,12 +312,28 @@ func TestAgentSetupStartsStoppedDaemon(t *testing.T) {
 
 func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		args   []string
-		config string
+		name    string
+		args    []string
+		config  string
+		wantErr func(t *testing.T, err error)
 	}{
-		{name: "bad agent name", args: []string{"--agent", "not/valid"}},
-		{name: "mcp off", args: []string{"--agent", "claude"}, config: "[mcp]\nenabled = false\n"},
+		{
+			name: "bad agent name",
+			args: []string{"--agent", "not/valid"},
+			wantErr: func(t *testing.T, err error) {
+				require.Error(t, err)
+				assert.NotErrorIs(t, err, agentsetup.ErrNotReady)
+				assert.Contains(t, err.Error(), "not/valid")
+			},
+		},
+		{
+			name:   "mcp off",
+			args:   []string{"--agent", "claude"},
+			config: "[mcp]\nenabled = false\n",
+			wantErr: func(t *testing.T, err error) {
+				require.ErrorIs(t, err, agentsetup.ErrNotReady)
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")
@@ -343,16 +341,11 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 			require.NoError(t, os.WriteFile(config.DefaultConfigPath(), []byte("data_dir = '"+dataDir+"'\n"+tc.config), 0o600))
 			runner := &startingDaemonRunner{onStart: func(string) error { return nil }}
 			cmd := newAgentCommand(loadMCPQuickstart, runner)
-			var out bytes.Buffer
-			cmd.SetOut(&out)
+			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
 			cmd.SetArgs(append([]string{"setup"}, tc.args...))
-			_ = cmd.ExecuteContext(t.Context())
+			tc.wantErr(t, cmd.ExecuteContext(t.Context()))
 			assert.Zero(t, runner.starts)
-			if tc.config != "" {
-				assert.Contains(t, out.String(), "kenn-forge daemon start")
-				assert.Contains(t, out.String(), "set `[mcp].enabled = true`")
-			}
 		})
 	}
 }

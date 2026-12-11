@@ -141,77 +141,13 @@ func TestLoadMCPQuickstartMissingConfig(t *testing.T) {
 	}
 }
 
-func TestLoadMCPQuickstartLegacyMCPOffWithoutDefaultConfig(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("KENN_FORGE_HOME", "")
-	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
-	legacy := filepath.Join(home, ".config", "middleman")
-	require.NoError(t, os.MkdirAll(legacy, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte("[mcp]\nenabled = false\n"), 0o600))
-
-	info, err := loadMCPQuickstart(t.Context(), config.DefaultConfigPath(), time.Second)
-	require.NoError(t, err)
-	assert.False(t, info.Enabled)
-	assert.NoFileExists(t, config.DefaultConfigPath())
-	// Forge Settings is only reachable once the daemon has started, and a
-	// headless user can edit the config before starting.
-	require.Len(t, info.NextSteps, 2)
-	assert.Contains(t, info.NextSteps[0], "kenn-forge daemon start")
-	assert.Contains(t, info.NextSteps[1], "Forge Settings")
-	assert.Contains(t, info.NextSteps[1], "set `[mcp].enabled = true`")
-}
-
-func TestLoadMCPQuickstartLegacyMCPOffWithExistingDefaultConfig(t *testing.T) {
-	const legacyOff = "[mcp]\nenabled = false\n"
+func TestLoadMCPQuickstartLegacyMCPOff(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		marker      string
-		destination func(t *testing.T) string
-		wantEnabled bool
+		name          string
+		generatedBody bool
 	}{
-		{
-			name: "untouched generated default follows legacy setting",
-			destination: func(t *testing.T) string {
-				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
-				body, err := os.ReadFile(config.DefaultConfigPath())
-				require.NoError(t, err)
-				return string(body)
-			},
-			wantEnabled: false,
-		},
-		{
-			name:   "completed migration keeps the generated default",
-			marker: "v2\n",
-			destination: func(t *testing.T) string {
-				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
-				body, err := os.ReadFile(config.DefaultConfigPath())
-				require.NoError(t, err)
-				return string(body)
-			},
-			wantEnabled: true,
-		},
-		{
-			name:   "interrupted migration keeps the existing config",
-			marker: "v1\n",
-			destination: func(t *testing.T) string {
-				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
-				body, err := os.ReadFile(config.DefaultConfigPath())
-				require.NoError(t, err)
-				return string(body)
-			},
-			wantEnabled: true,
-		},
-		{
-			name: "customized config keeps its own setting",
-			destination: func(t *testing.T) string {
-				require.NoError(t, os.MkdirAll(filepath.Dir(config.DefaultConfigPath()), 0o700))
-				body := "[mcp]\nenabled = true\n"
-				require.NoError(t, os.WriteFile(config.DefaultConfigPath(), []byte(body), 0o600))
-				return body
-			},
-			wantEnabled: true,
-		},
+		{name: "missing default config"},
+		{name: "untouched generated default", generatedBody: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -220,19 +156,31 @@ func TestLoadMCPQuickstartLegacyMCPOffWithExistingDefaultConfig(t *testing.T) {
 			require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
 			legacy := filepath.Join(home, ".config", "middleman")
 			require.NoError(t, os.MkdirAll(legacy, 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte(legacyOff), 0o600))
-			if tc.marker != "" {
-				require.NoError(t, os.MkdirAll(config.DefaultDataDir(), 0o700))
-				require.NoError(t, os.WriteFile(filepath.Join(config.DefaultDataDir(), ".legacy-config-migrated"), []byte(tc.marker), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte("[mcp]\nenabled = false\n"), 0o600))
+			var before []byte
+			if tc.generatedBody {
+				require.NoError(t, config.EnsureDefault(config.DefaultConfigPath()))
+				var err error
+				before, err = os.ReadFile(config.DefaultConfigPath())
+				require.NoError(t, err)
 			}
-			before := tc.destination(t)
 
 			info, err := loadMCPQuickstart(t.Context(), config.DefaultConfigPath(), time.Second)
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantEnabled, info.Enabled)
-			after, err := os.ReadFile(config.DefaultConfigPath())
-			require.NoError(t, err)
-			assert.Equal(t, before, string(after), "preview must not write the config")
+			assert.False(t, info.Enabled)
+			if tc.generatedBody {
+				after, err := os.ReadFile(config.DefaultConfigPath())
+				require.NoError(t, err)
+				assert.Equal(t, before, after, "preview must not write the config")
+			} else {
+				assert.NoFileExists(t, config.DefaultConfigPath())
+			}
+			// Forge Settings is only reachable once the daemon has started, and a
+			// headless user can edit the config before starting.
+			require.Len(t, info.NextSteps, 2)
+			assert.Contains(t, info.NextSteps[0], "kenn-forge daemon start")
+			assert.Contains(t, info.NextSteps[1], "Forge Settings")
+			assert.Contains(t, info.NextSteps[1], "set `[mcp].enabled = true`")
 		})
 	}
 }

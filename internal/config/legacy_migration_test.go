@@ -45,19 +45,43 @@ func TestLoadOrCreateCopiesLegacyDefaultConfig(t *testing.T) {
 func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 	tests := []struct {
 		name               string
+		marker             string
 		prepareDestination func(t *testing.T, destination, migrated string)
 		wantError          bool
+		wantRepos          int
+		wantMCP            bool
 	}{
-		{name: "missing destination"},
+		{name: "missing destination", wantRepos: 1},
 		{
-			name: "generated default",
+			name:      "generated default",
+			wantRepos: 1,
 			prepareDestination: func(t *testing.T, destination, _ string) {
 				t.Helper()
 				require.NoError(t, EnsureDefault(destination))
 			},
 		},
 		{
-			name: "identical migration without marker",
+			name:    "completed migration keeps the generated default",
+			marker:  "v2\n",
+			wantMCP: true,
+			prepareDestination: func(t *testing.T, destination, _ string) {
+				t.Helper()
+				require.NoError(t, EnsureDefault(destination))
+			},
+		},
+		{
+			name:      "interrupted migration keeps the published body",
+			marker:    "v1\n",
+			wantRepos: 1,
+			prepareDestination: func(t *testing.T, destination, migrated string) {
+				t.Helper()
+				require.NoError(t, os.MkdirAll(filepath.Dir(destination), 0o700))
+				require.NoError(t, os.WriteFile(destination, []byte(migrated), 0o600))
+			},
+		},
+		{
+			name:      "identical migration without marker",
+			wantRepos: 1,
 			prepareDestination: func(t *testing.T, destination, migrated string) {
 				t.Helper()
 				require.NoError(t, os.MkdirAll(filepath.Dir(destination), 0o700))
@@ -85,14 +109,25 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 			oldHome := filepath.Join(home, ".config", "middleman")
 			newHome := filepath.Join(home, ".kenn", "forge")
 			require.NoError(os.MkdirAll(oldHome, 0o700))
-			legacy := "[[repos]]\nowner = \"acme\"\nname = \"widgets\"\n"
+			legacy := "[[repos]]\nowner = \"acme\"\nname = \"widgets\"\n[mcp]\nenabled = false\n"
 			source := filepath.Join(oldHome, "config.toml")
 			destination := filepath.Join(newHome, "config.toml")
 			require.NoError(os.WriteFile(source, []byte(legacy), 0o600))
+			if tt.marker != "" {
+				require.NoError(os.MkdirAll(newHome, 0o700))
+				require.NoError(os.WriteFile(filepath.Join(newHome, ".legacy-config-migrated"), []byte(tt.marker), 0o600))
+			}
 			if tt.prepareDestination != nil {
 				tt.prepareDestination(t, destination, legacy)
 			}
 			before, beforeErr := os.ReadFile(destination)
+
+			// The preview must report what the first daemon start will use,
+			// without writing beside the destination.
+			pending, pendingErr := LoadPending(destination)
+			after, afterErr := os.ReadFile(destination)
+			assert.Equal(before, after)
+			assert.Equal(beforeErr == nil, afterErr == nil)
 
 			cfg, err := LoadOrCreate(destination)
 			if tt.wantError {
@@ -107,9 +142,15 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 			}
 
 			require.NoError(err)
-			require.Len(cfg.Repos, 1)
-			assert.Equal("acme", cfg.Repos[0].Owner)
-			assert.Equal("widgets", cfg.Repos[0].Name)
+			require.NoError(pendingErr)
+			assert.Equal(cfg.MCPEnabled(), pending.MCPEnabled())
+			assert.Equal(tt.wantMCP, cfg.MCPEnabled())
+			require.Len(cfg.Repos, tt.wantRepos)
+			require.Len(pending.Repos, tt.wantRepos)
+			if tt.wantRepos > 0 {
+				assert.Equal("acme", cfg.Repos[0].Owner)
+				assert.Equal("widgets", cfg.Repos[0].Name)
+			}
 			assert.FileExists(filepath.Join(newHome, ".legacy-config-migrated"))
 			if beforeErr != nil {
 				assert.ErrorIs(beforeErr, os.ErrNotExist)
@@ -462,4 +503,46 @@ func TestLoadOrCreateRefusesDatabaseMoveWhileMiddlemanDaemonIsActive(t *testing.
 	assert.Contains(err.Error(), "middleman daemon is still using")
 	assert.FileExists(filepath.Join(dataDir, legacyDatabaseFile))
 	assert.NoFileExists(filepath.Join(dataDir, forgeDatabaseFile))
+}
+
+func TestPendingConfigMatchesFirstStart(t *testing.T) {
+	for _, tc := range []struct {
+		name, marker, legacy string
+		directory            bool
+	}{
+		{name: "incomplete migration without source", marker: "v1\n"},
+		{name: "legacy source is a directory", directory: true},
+		{name: "relative token file", legacy: "[[repos]]\nowner = 'acme'\nname = 'widgets'\ntoken_file = 'tokens/repo.token'\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("KENN_FORGE_HOME", "")
+			t.Setenv("KENN_FORGE_DATA_DIR", "")
+			require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+			legacy := filepath.Join(home, ".config", "middleman")
+			if tc.marker != "" {
+				require.NoError(t, os.MkdirAll(DefaultDataDir(), 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(DefaultDataDir(), ".legacy-config-migrated"), []byte(tc.marker), 0o600))
+			}
+			if tc.directory {
+				require.NoError(t, os.MkdirAll(filepath.Join(legacy, "config.toml"), 0o700))
+			} else if tc.legacy != "" {
+				require.NoError(t, os.MkdirAll(filepath.Join(legacy, "tokens"), 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte(tc.legacy), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(legacy, "tokens", "repo.token"), []byte("example"), 0o600))
+			}
+			path := DefaultConfigPath()
+			pending, previewErr := LoadPending(path)
+			assert.NoFileExists(t, path)
+			actual, startErr := LoadOrCreate(path)
+			if startErr != nil {
+				require.Error(t, previewErr)
+				return
+			}
+			require.NoError(t, previewErr)
+			require.Len(t, pending.Repos, 1)
+			assert.Equal(t, actual.Repos[0].TokenFile, pending.Repos[0].TokenFile)
+		})
+	}
 }

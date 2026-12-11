@@ -57,7 +57,7 @@ If the Releases page has no published version, build from source instead.
 
 ## Build from source
 
-To build from source, you need Go 1.27.4+ and [Bun](https://bun.sh/).
+To build from source, you need Go 1.27.5+ and [Bun](https://bun.sh/).
 
 ```sh
 git clone https://github.com/kenn-io/forge.git kenn-forge

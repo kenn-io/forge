@@ -103,7 +103,7 @@
                 accountsVersion++;
                 connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
                 restartRequired ||= restart;
-                if (!restart) expanded = "";
+                if (!restart && provider.id !== "github") expanded = "";
                 if (provider.id === "github" && !restart) onCheckAgain();
               }} />{/if}
               {#if retryError}<p class="retry-error" role="alert">{retryError}</p>{/if}

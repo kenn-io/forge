@@ -98,6 +98,25 @@ describe("ProviderReadinessStep", () => {
       ),
     ).toBeNull();
   });
+  it("keeps the GitHub row open with the retry error when the check after sign-in fails", async () => {
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
+    const onCheckAgain = vi.fn();
+    const props = { ...callbacks, onCheckAgain, tooling };
+    renderStep(props);
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(await within(row).findByRole("button", { name: "Sign in with GitHub" }));
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
+    expect(within(row).getByRole("button", { name: "Check again" })).toBeTruthy();
+  });
+
   it("restarts from the restart bar, then reads the accounts and checks again", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],

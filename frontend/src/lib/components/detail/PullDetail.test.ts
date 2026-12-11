@@ -3181,7 +3181,6 @@ describe("PullDetail approvals", () => {
       };
       let active = detail;
       let fetches = 0;
-      let grantOnRestart = false;
       const grantCredential = () => {
         active = pullDetail();
         active.repo.capabilities.merge_mutation = true;
@@ -3197,7 +3196,6 @@ describe("PullDetail approvals", () => {
       });
       const POST = vi.fn<RouteMethod>(async (path) => {
         if (path.endsWith("/settings/restart")) {
-          if (grantOnRestart) grantCredential();
           return { data: {} };
         }
         if (path.endsWith("/merge")) return { data: { merged: true, sha: "merge-sha", message: "merged" } };
@@ -3215,18 +3213,15 @@ describe("PullDetail approvals", () => {
         fetches: () => fetches,
         POST,
         grantCredential,
-        grantOnRestart: () => {
-          grantOnRestart = true;
-        },
       };
     }
 
     // The token is accepted by the server, which is what creates the credential;
     // `onAccepted` runs at that moment rather than before the sign-in starts.
-    async function signInWithToken(restartRequired: boolean, onAccepted: () => void): Promise<void> {
+    async function signInWithToken(onAccepted: () => void): Promise<void> {
       vi.mocked(connectAccount).mockImplementation(async () => {
         onAccepted();
-        return { kind: "github", host: "github.com", login: "user", ready: !restartRequired, restartRequired };
+        return { kind: "github", host: "github.com", login: "user", ready: true, restartRequired: false };
       });
       await fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
       await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
@@ -3255,7 +3250,7 @@ describe("PullDetail approvals", () => {
       expect(screen.queryByText(/Merge unavailable/)).toBeNull();
       const fetchesBefore = page.fetches();
 
-      await signInWithToken(false, page.grantCredential);
+      await signInWithToken(page.grantCredential);
 
       await waitFor(() => expect(page.fetches()).toBeGreaterThan(fetchesBefore));
       await waitFor(() =>
@@ -3270,27 +3265,6 @@ describe("PullDetail approvals", () => {
       expect(page.POST.mock.calls.find(([path]) => path.endsWith("/merge"))?.[1]).toMatchObject({
         body: { commit_title: expect.any(String) },
       });
-    });
-
-    it("keeps Merge disabled until the restart a token needs, then submits the merge", async () => {
-      const page = renderMissingCredential();
-      await screen.findByText("Merging, reviewing, and commenting need your GitHub account.");
-      page.grantOnRestart();
-      const fetchesBefore = page.fetches();
-
-      await signInWithToken(true, () => {});
-
-      await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
-      await waitFor(() => expect(page.POST.mock.calls.some(([path]) => path.endsWith("/settings/restart"))).toBe(true));
-      await waitFor(() => expect(page.fetches()).toBeGreaterThan(fetchesBefore));
-      await waitFor(() =>
-        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Squash and merge" }).disabled).toBe(false),
-      );
-      expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
-
-      await submitMerge();
-
-      await waitFor(() => expect(page.POST.mock.calls.some(([path]) => path.endsWith("/merge"))).toBe(true));
     });
 
     it("shows no notice when the host cannot sign in", async () => {

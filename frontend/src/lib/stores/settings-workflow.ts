@@ -724,7 +724,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                   api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
                 ),
                 (settings) => containsExactRepo(settings, owner, name, options),
-                (settings) => settings,
+                (settings) => ({ ...settings, added: [] }),
               );
             }
             const settings = yield* api

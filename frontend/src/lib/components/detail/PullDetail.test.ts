@@ -1087,6 +1087,30 @@ describe("PullDetail provider workflow actions", () => {
     );
   });
 
+  it("opens an unavailable workflow so the user can reload it after fixing the definition", async () => {
+    const detail = pullDetail();
+    enableWorkflowActions(detail);
+    const api = workflowClient(detail);
+    const broken = { ...releaseWorkflow, available: false, unavailable_reason: "Choice input has no options." };
+    api.GET.mockImplementation(async (path) =>
+      String(path).endsWith("/workflows")
+        ? { data: { repo: detail.repo, environments: [], workflows: [broken] } }
+        : String(path).endsWith("/runs")
+          ? { data: { repo: detail.repo, items: [], exhausted: true } }
+          : { data: api.repoSettings },
+    );
+    renderPullDetail(detail, api.repoSettings, api.client, {
+      actionsModeVisible: true,
+      runtimeClient: api.client,
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Run workflow" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Release" }));
+
+    const dialog = within(screen.getByRole("dialog", { name: "Run workflow" }));
+    expect(dialog.getByText(/Choice input has no options\./)).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Reload workflows" })).toBeTruthy();
+  });
+
   it("closes an open workflow dialog when the refreshed catalog removes that workflow", async () => {
     const rendered = await openReleaseWorkflow(pullDetail());
     rendered.api.GET.mockResolvedValue({ data: { repo: pullDetail().repo, environments: [], workflows: [] } });

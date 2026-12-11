@@ -198,7 +198,6 @@
           onFailure: (failure) =>
             Effect.sync(() => {
               daemons = [];
-              selectedDaemonID = "";
               applyRosterFailure(failure);
             }),
           onSuccess: (roster) =>

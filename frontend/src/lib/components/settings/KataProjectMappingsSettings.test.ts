@@ -271,7 +271,7 @@ describe("KataProjectMappingsSettings", () => {
     expect(mockGetKataProjectMappings).toHaveBeenNthCalledWith(2, "work");
   });
 
-  it("retries the daemon the user picked", async () => {
+  it("retries the daemon the user picked, even after the daemon list fails", async () => {
     mockFetchKataDaemons.mockReturnValue(
       Effect.succeed([
         { id: "work", url: "http://127.0.0.1:7777", default: true, auth: "none", health: "connected" },
@@ -288,6 +288,9 @@ describe("KataProjectMappingsSettings", () => {
     await fireEvent.click(await screen.findByRole("combobox", { name: /Kata mapping daemon: work/ }));
     await fireEvent.click(screen.getByRole("option", { name: /personal.*Health: connected/ }));
     await screen.findByText("Kata daemon personal is unavailable");
+    mockFetchKataDaemons.mockReturnValueOnce(Effect.fail(new Error("Kata daemon list is unavailable")));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText("Kata daemon list is unavailable");
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     await screen.findByText("This Kata daemon reports no projects.");

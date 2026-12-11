@@ -29576,8 +29576,7 @@ func (c *Client) ResolveRepoItemOnHostWithResponse(ctx context.Context, options 
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"item_type":        {Style: "form", Explode: &[]bool{false}[0]},
-		"skip_open_record": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/resolve/{number}",
@@ -38177,8 +38176,7 @@ func (c *Client) ResolveRepoItemWithResponse(ctx context.Context, options *Resol
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"item_type":        {Style: "form", Explode: &[]bool{false}[0]},
-		"skip_open_record": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/resolve/{number}",
@@ -48827,8 +48825,7 @@ func (c *Client) RefreshRepoOnHostRaw(ctx context.Context, httpClient *http.Clie
 func (c *Client) ResolveRepoItemOnHostRaw(ctx context.Context, httpClient *http.Client, options *ResolveRepoItemOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"item_type":        {Style: "form", Explode: &[]bool{false}[0]},
-		"skip_open_record": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/resolve/{number}",
@@ -50969,8 +50966,7 @@ func (c *Client) RefreshRepoRaw(ctx context.Context, httpClient *http.Client, op
 func (c *Client) ResolveRepoItemRaw(ctx context.Context, httpClient *http.Client, options *ResolveRepoItemRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"item_type":        {Style: "form", Explode: &[]bool{false}[0]},
-		"skip_open_record": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/resolve/{number}",
@@ -56828,8 +56824,7 @@ func NewResolveRepoItemOnHostRequest(ctx context.Context, baseURL string, option
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"item_type":        {Style: "form", Explode: &[]bool{false}[0]},
-		"skip_open_record": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/resolve/{number}",
@@ -59098,8 +59093,7 @@ func NewResolveRepoItemRequest(ctx context.Context, baseURL string, options *Res
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"item_type":        {Style: "form", Explode: &[]bool{false}[0]},
-		"skip_open_record": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/resolve/{number}",
@@ -64742,9 +64736,6 @@ type GetMarkdownMediaOnHostQuery struct {
 type ResolveRepoItemOnHostQuery struct {
 	// ItemType Optional item type hint for providers whose issues and merge requests have separate number spaces.
 	ItemType *ResolveRepoItemOnHostQueryItemType `json:"item_type,omitempty"`
-
-	// SkipOpenRecord Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it.
-	SkipOpenRecord *bool `json:"skip_open_record,omitempty"`
 }
 
 type GetRepoWebURLOnHostQuery struct {
@@ -64996,9 +64987,6 @@ type GetMarkdownMediaQuery struct {
 type ResolveRepoItemQuery struct {
 	// ItemType Optional item type hint for providers whose issues and merge requests have separate number spaces.
 	ItemType *ResolveRepoItemQueryItemType `json:"item_type,omitempty"`
-
-	// SkipOpenRecord Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it.
-	SkipOpenRecord *bool `json:"skip_open_record,omitempty"`
 }
 
 type GetRepoWebURLQuery struct {

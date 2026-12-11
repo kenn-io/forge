@@ -90,9 +90,7 @@ export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
     const { provider, platformHost, owner, name, repoPath, number, itemType } = ref;
     const result = yield* executeGeneratedApiRequest("resolve item reference", (client, signal) => {
       const routeRef = { provider, platformHost, owner, name, repoPath };
-      // A lookup isn't an open; callers record one when the person leaves for
-      // the provider.
-      const query = { skip_open_record: true, ...(itemType === undefined ? {} : { item_type: itemType }) };
+      const query = itemType === undefined ? undefined : { item_type: itemType };
       return providerUsesHostRoute(routeRef)
         ? client.RepositoriesService.resolveRepoItemOnHost({ ...providerHostRouteParams(routeRef), number }, query, {
             signal,
@@ -221,17 +219,6 @@ export function openItemReferenceFromAnchor(anchor: HTMLAnchorElement | null, it
   return false;
 }
 
-export function recordUntrackedItemOpen(runtime: AppRuntime, ref: ResolvableItemReference): void {
-  recordUntrackedRepoOpen(runtime, {
-    provider: ref.provider,
-    host: ref.platformHost ?? "",
-    owner: ref.owner,
-    name: ref.name,
-    ...(ref.itemType ? { item_type: ref.itemType } : {}),
-    number: ref.number,
-  });
-}
-
 export function recordUntrackedRepoOpen(runtime: AppRuntime, body: UntrackedOpenInputBody): void {
   runtime.runCommand(
     executeGeneratedApiRequest("record untracked repository open", (client, signal) =>
@@ -273,9 +260,15 @@ export function initItemRefHandler(
     if (!ref) return;
 
     // A plain click asks Forge, which knows every tracked repository, hidden
-    // ones included.
+    // ones included, and records an open of an untracked one.
     const plainClick = e.type === "click" && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
-    if (plainClick && (!anchor.target || anchor.target.toLowerCase() === "_self")) {
+    // A new-tab link to a tracked item keeps opening in a new tab. One to an
+    // untracked item, as Docs without a repository render them, offers to add
+    // the repository instead.
+    const target = anchor.target.toLowerCase();
+    const offersAdd =
+      target === "_blank" && onNotTracked !== undefined && !isTrackedItemReference(ref, getRepositories());
+    if (plainClick && (!target || target === "_self" || offersAdd)) {
       e.preventDefault();
       execution?.interrupt();
       execution = resolveReference(ref) ?? null;
@@ -298,7 +291,14 @@ export function initItemRefHandler(
     }
     if (browserURL && !recordedOpenEvents.has(e) && (e.type === "click" || (e.type === "auxclick" && e.button === 1))) {
       recordedOpenEvents.add(e);
-      recordUntrackedItemOpen(runtime, ref);
+      recordUntrackedRepoOpen(runtime, {
+        provider: ref.provider,
+        host: ref.platformHost ?? "",
+        owner: ref.owner,
+        name: ref.name,
+        ...(ref.itemType ? { item_type: ref.itemType } : {}),
+        number: ref.number,
+      });
     }
   }
 

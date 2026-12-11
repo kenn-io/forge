@@ -18,14 +18,11 @@
 
 <script lang="ts">
   import { providerDisplayLabel } from "../../api/provider-labels.js";
-  import { getAppRuntime } from "../../app/runtime-context.js";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
-  import { recordUntrackedItemOpen } from "../../utils/itemRefHandler.js";
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import DialogButton from "../shared/DialogButton.svelte";
   import Modal from "../shared/Modal.svelte";
 
-  const runtime = getAppRuntime();
   let action = $state<ReturnType<typeof AddRepositoryAction> | undefined>();
   const phase = $derived(action?.getPhase() ?? null);
   const providerURL = $derived(offer?.ref.itemType ? buildCanonicalProviderItemURL(offer.ref) : undefined);
@@ -41,10 +38,7 @@
   }
 
   function openOnProvider(): void {
-    if (providerURL && offer) {
-      window.open(providerURL, "_blank", "noopener,noreferrer");
-      recordUntrackedItemOpen(runtime, offer.ref);
-    }
+    if (providerURL) window.open(providerURL, "_blank", "noopener,noreferrer");
     close();
   }
 </script>
@@ -69,7 +63,25 @@
       <DialogButton onclick={openOnProvider}>Open on {providerDisplayLabel(offer.ref.provider)}</DialogButton>
     {/if}
     <DialogButton tone="primary" disabled={phase !== null} onclick={() => action?.run()}>
-      {#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if action?.failed()}Retry{:else}Add and open{/if}
+      <!-- The hidden widest label keeps the button's width, so the footer doesn't shift. -->
+      <span class="stable-label">
+        <span aria-hidden="true">Add and open</span>
+        <span>{#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if action?.failed()}Retry{:else}Add and open{/if}</span>
+      </span>
     </DialogButton>
   {/snippet}
 </Modal>
+
+<style>
+  .stable-label {
+    display: inline-grid;
+  }
+
+  .stable-label > * {
+    grid-area: 1 / 1;
+  }
+
+  .stable-label > [aria-hidden="true"] {
+    visibility: hidden;
+  }
+</style>

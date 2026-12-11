@@ -155,6 +155,19 @@ describe("itemRefHandler", () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
+  it("offers to add the repository of an untracked new-tab item link", async () => {
+    mocks.post.mockResolvedValue({ repo_tracked: false, number: 77 });
+    const onNotTracked = vi.fn();
+    const result = await clickItemRef(
+      { class: "", href: "https://github.com/other/repo/pull/77", target: "_blank" },
+      [],
+      undefined,
+      onNotTracked,
+    );
+    expect(result.captured).toBe(true);
+    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
+  });
+
   it("routes explicit current-page links inside Forge", async () => {
     mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "pr" });
     const result = await clickItemRef({ class: "", href: "https://github.com/acme/widgets/pull/12", target: "_self" });
@@ -203,7 +216,7 @@ describe("itemRefHandler", () => {
 
     expect(mocks.post).toHaveBeenCalledWith(
       { provider: "github", owner: "acme", name: "widgets", number: 12 },
-      { skip_open_record: true, item_type: "pr" },
+      { item_type: "pr" },
       { signal: expect.any(AbortSignal) },
     );
     expect(mocks.navigate).toHaveBeenCalledWith("/pulls/github/acme/widgets/12");
@@ -251,7 +264,7 @@ describe("itemRefHandler", () => {
         name: "project",
         number: 10,
       }),
-      { skip_open_record: true, item_type: "issue" },
+      { item_type: "issue" },
       expect.objectContaining({ signal: expect.anything() }),
     );
   });
@@ -263,7 +276,7 @@ describe("itemRefHandler", () => {
 
     expect(mocks.post).toHaveBeenCalledWith(
       expect.objectContaining({ provider: "bitbucket", owner: "acme", name: "widgets", number: 5 }),
-      { skip_open_record: true, item_type: "issue" },
+      { item_type: "issue" },
       expect.objectContaining({ signal: expect.anything() }),
     );
     expect(mocks.navigate).toHaveBeenCalledWith("/issues/bitbucket/acme/widgets/5");
@@ -289,8 +302,8 @@ describe("itemRefHandler", () => {
 
     expect(click).toEqual({ captured: true, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
     expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-    // Nothing counts as an open until the person leaves for the provider.
-    expect(mocks.post).toHaveBeenCalledWith(expect.anything(), { skip_open_record: true }, expect.anything());
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    // Forge's resolver records the open; the page records none of its own.
     expect(mocks.recordOpen).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
     expect(mocks.showFlash).not.toHaveBeenCalled();

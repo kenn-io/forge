@@ -1329,6 +1329,8 @@ func newGitealikeResolveServer(
 // the real Bitbucket clients.
 type resolveBitbucketProvider struct {
 	*serverfake.ApiTestGitLabProvider
+	// eventsMissing makes this pull request's events call 404 after its row saves.
+	eventsMissing int
 }
 
 var (
@@ -1345,6 +1347,17 @@ func (p *resolveBitbucketProvider) GetMergeRequest(
 		return platform.MergeRequest{}, platform.ErrNotFound
 	}
 	return p.ApiTestGitLabProvider.GetMergeRequest(ctx, ref, number)
+}
+
+func (p *resolveBitbucketProvider) ListMergeRequestEvents(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) ([]platform.MergeRequestEvent, error) {
+	if number == p.eventsMissing {
+		return nil, platform.ErrNotFound
+	}
+	return p.ApiTestGitLabProvider.ListMergeRequestEvents(ctx, ref, number)
 }
 
 func (p *resolveBitbucketProvider) GetIssue(
@@ -1617,6 +1630,19 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 				CreatedAt:      now,
 				UpdatedAt:      now,
 				LastActivityAt: now,
+			}, {
+				Repo:           ref,
+				PlatformID:     507,
+				Number:         7,
+				Title:          "Bitbucket PR 7",
+				Author:         "alice",
+				State:          "open",
+				HeadBranch:     "feat/events",
+				BaseBranch:     "main",
+				URL:            "https://bitbucket.org/acme/widgets/pull-requests/7",
+				CreatedAt:      now,
+				UpdatedAt:      now,
+				LastActivityAt: now,
 			}},
 			Issues: []platform.Issue{{
 				Repo:           ref,
@@ -1626,6 +1652,17 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 				Author:         "bob",
 				State:          "open",
 				URL:            "https://bitbucket.org/acme/widgets/issues/5",
+				CreatedAt:      now,
+				UpdatedAt:      now,
+				LastActivityAt: now,
+			}, {
+				Repo:           ref,
+				PlatformID:     607,
+				Number:         7,
+				Title:          "Bitbucket Issue 7",
+				Author:         "bob",
+				State:          "open",
+				URL:            "https://bitbucket.org/acme/widgets/issues/7",
 				CreatedAt:      now,
 				UpdatedAt:      now,
 				LastActivityAt: now,
@@ -1642,10 +1679,10 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 				LastActivityAt: now,
 			}},
 		}
-		registry, err := platform.NewRegistry(&resolveBitbucketProvider{provider})
+		registry, err := platform.NewRegistry(&resolveBitbucketProvider{ApiTestGitLabProvider: provider, eventsMissing: 7})
 		require.NoError(err)
 		database := dbtest.Open(t)
-		_, err = reposeed.Seed(ctx, database, db.RepoIdentity{
+		repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{
 			Platform:     string(platform.KindBitbucket),
 			PlatformHost: platform.DefaultBitbucketHost,
 			Owner:        "acme",
@@ -1725,6 +1762,21 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 			require.Equal(string(itemType), resp.JSON200.ItemType)
 			require.True(resp.JSON200.RepoTracked)
 		}
+
+		// A 404 after PR #7 saves isn't an absent pull request, so it can't
+		// fetch and save Issue #7 in its place.
+		_, err = client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
+			PathParams: &generated.ResolveRepoItemPath{
+				Provider: "bitbucket",
+				Owner:    "acme",
+				Name:     "widgets",
+				Number:   7,
+			},
+		})
+		require.Error(err)
+		issue, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 7)
+		require.NoError(err)
+		require.Nil(issue, "a later 404 must not save the same-numbered issue")
 	})
 }
 

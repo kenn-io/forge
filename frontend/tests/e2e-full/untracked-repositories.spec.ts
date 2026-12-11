@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { startIsolatedE2EServer, startIsolatedE2EServerWithOptions } from "./support/e2eServer";
 
 // A fresh process keeps counts recorded by other specs out of this one's list.
-test("counts an untracked repository open only when the person leaves for the provider", async ({ page, context }) => {
+test("suggests an opened untracked repository in Settings", async ({ page, context }) => {
   const server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
   try {
     const base = server.info.base_url;
@@ -21,16 +21,17 @@ test("counts an untracked repository open only when the person leaves for the pr
     await page.goto(`${base}/pulls/github/acme/widgets/1`);
     const link = page.getByRole("link", { name: /External follow-up PR other\/repo#77/ });
 
+    // Forge records the open when it resolves the clicked reference.
     await link.click();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    expect(await opens()).toBe(0);
+    await expect.poll(opens).toBe(1);
 
     // A modified click leaves opening the provider page to the browser. Chromium
     // doesn't report a cross-site background tab as a page, so watch its load.
     await link.click({ modifiers: ["ControlOrMeta"] });
     await expect.poll(() => providerLoads).toBe(1);
-    await expect.poll(opens).toBe(1);
+    await expect.poll(opens).toBe(2);
 
     await link.click();
     const [providerTab] = await Promise.all([
@@ -39,7 +40,7 @@ test("counts an untracked repository open only when the person leaves for the pr
     ]);
     await expect(providerTab).toHaveURL(providerURL);
     expect(providerLoads).toBe(2);
-    await expect.poll(opens).toBe(2);
+    await expect.poll(opens).toBe(3);
 
     await page.goto(`${base}/settings?section=settings-repositories`);
     const suggestions = page.locator(".repo-suggestions");

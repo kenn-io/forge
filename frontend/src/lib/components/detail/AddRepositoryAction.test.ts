@@ -81,7 +81,7 @@ it("shows why an add failed, and Retry adds again before opening", async () => {
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it("says sync is in progress when the added repository isn't ready, and Retry only opens", async () => {
+it("opens the item once sync has the added repository", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     { resolveRepoItem: async () => ({ number: 77, repo_tracked: false }) },
@@ -90,12 +90,11 @@ it("says sync is in progress when the added repository isn't ready, and Retry on
 
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
-  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Sync in progress.");
+  await waitFor(() => expect(resolveRepoItem).toHaveBeenCalledTimes(1));
   resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
-  expect(resolveRepoItem).toHaveBeenCalledTimes(2);
 });
 
 it.each([

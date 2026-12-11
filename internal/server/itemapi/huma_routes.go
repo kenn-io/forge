@@ -45,13 +45,12 @@ type SyncIssueInput struct {
 }
 
 type ResolveItemInput struct {
-	Provider       string `path:"provider"`
-	PlatformHost   string
-	Owner          string `path:"owner"`
-	Name           string `path:"name"`
-	Number         int    `path:"number"`
-	ItemType       string `query:"item_type" enum:"pr,issue" doc:"Optional item type hint for providers whose issues and merge requests have separate number spaces."`
-	SkipOpenRecord bool   `query:"skip_open_record" doc:"Don't count this lookup as an open of an untracked repository; the caller records the open if the person goes to it."`
+	Provider     string `path:"provider"`
+	PlatformHost string
+	Owner        string `path:"owner"`
+	Name         string `path:"name"`
+	Number       int    `path:"number"`
+	ItemType     string `query:"item_type" enum:"pr,issue" doc:"Optional item type hint for providers whose issues and merge requests have separate number spaces."`
 }
 
 type GetRepoInput struct {
@@ -644,9 +643,7 @@ func (s *Handlers) ResolveItem(
 		ctx, input.Provider, input.PlatformHost, input.Owner, input.Name,
 	)
 	if errors.Is(err, httpapi.ErrRepoNotFound) {
-		if !input.SkipOpenRecord {
-			_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
-		}
+		_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
 		return &ResolveItemOutput{
 			Body: resolveItemResponse{
 				Number:      number,
@@ -666,9 +663,7 @@ func (s *Handlers) ResolveItem(
 		itemTypeHint = ""
 	}
 	if !s.IsConfiguredRepoTracked(repo.Repo) {
-		if !input.SkipOpenRecord {
-			_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
-		}
+		_ = httpapi.RecordUntrackedRepoOpen(ctx, s.Db, *s.Syncer, input.Provider, input.PlatformHost, input.Owner, input.Name, requestedItemType, number)
 		return &ResolveItemOutput{
 			Body: resolveItemResponse{
 				Number:      number,
@@ -790,9 +785,17 @@ func (s *Handlers) ResolveItem(
 			if errors.Is(mrErr, ghclient.ErrRepoNotTracked) {
 				return nil, httpapi.Forbidden(mrErr.Error(), nil)
 			}
-			// Bitbucket reports an absent pull request as a plain not-found.
-			mrAbsent := errors.Is(mrErr, platform.ErrLookupNotPresent) ||
-				(providerKind == platform.KindBitbucket && errors.Is(mrErr, platform.ErrNotFound))
+			// Bitbucket reports an absent pull request as a plain not-found, as
+			// it does a 404 from a later events or checks call; a saved pull
+			// request row tells the two apart.
+			mrAbsent := errors.Is(mrErr, platform.ErrLookupNotPresent)
+			if !mrAbsent && providerKind == platform.KindBitbucket && errors.Is(mrErr, platform.ErrNotFound) {
+				_, prSaved, savedErr := s.Db.ResolveItemNumberOfType(ctx, repo.ID, number, "pr")
+				if savedErr != nil {
+					return nil, httpapi.Internal("resolve item: " + savedErr.Error())
+				}
+				mrAbsent = !prSaved
+			}
 			canFallbackToIssue := mrAbsent ||
 				errors.Is(mrErr, platform.ErrRepositoryFeatureDisabled) ||
 				errors.Is(mrErr, platform.ErrUnsupportedCapability)

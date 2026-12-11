@@ -258,6 +258,59 @@ describe("item references through the timeline", () => {
     await vi.waitFor(() => expect(detailTitle()).toContain("External follow-up PR"), WAIT);
   });
 
+  it("saves a newly added item as a workspace target", async () => {
+    const workspace = {
+      id: "ws-1",
+      repo: repoRef("acme", "widgets"),
+      platform_host: "github.com",
+      repo_owner: "acme",
+      repo_name: "widgets",
+      item_type: "pull_request",
+      item_number: 1,
+      source_item_visible: true,
+      git_head_ref: "feature/x",
+      worktree_path: "/tmp/worktrees/ws-1",
+      tmux_session: "kenn-forge-ws-1",
+      status: "ready",
+      enrichment_status: "fresh",
+      created_at: "2026-03-30T14:00:00Z",
+    };
+    const initial = pullDetail("acme", "widgets", 1, "Add widget caching layer", []);
+    initial.merge_request.Body = "See [follow-up](https://github.com/other/repo/pull/77).";
+    localStorage.setItem("kenn-forge-workspace-sidebar-open", "true");
+    localStorage.setItem("kenn-forge-workspace-sidebar-tab:ws-1", "pr");
+    mounted = await mountBrowserApp("/terminal/ws-1", {
+      overrides: [
+        (req) => {
+          const path = req.url.pathname;
+          if (path === "/api/v1/workspaces") return jsonResponse({ workspaces: [workspace] });
+          if (path === "/api/v1/workspaces/ws-1") return jsonResponse(workspace);
+          if (path === "/api/v1/workspaces/ws-1/runtime") return jsonResponse({ launch_targets: [], sessions: [] });
+          if (req.method === "PUT" && path === "/api/v1/workspaces/ws-1/targets") return jsonResponse({});
+          if (path === "/api/v1/repo/github/other/repo") {
+            return jsonResponse({ ID: 3, PlatformRepoID: 1003, Owner: "other", Name: "repo", Platform: "github" });
+          }
+          if (/^\/api\/v1\/pulls\/github\/acme\/widgets\/1(\/sync(?:\/async)?)?$/.test(path))
+            return jsonResponse(initial);
+          return null;
+        },
+        ...addOverrides(),
+      ],
+    });
+
+    const sidebar = page.getByRole("region", { name: "Workspace details pane" });
+    await sidebar.getByRole("link", { name: "follow-up", exact: false }).click();
+    await page.getByRole("button", { name: "Add and open" }).click();
+
+    await expect.element(sidebar.getByRole("heading", { name: "External follow-up PR", exact: true })).toBeVisible();
+    await vi.waitFor(() => {
+      const saved = mounted!.api.requests.filter(
+        (r) => r.method === "PUT" && r.url.pathname === "/api/v1/workspaces/ws-1/targets",
+      );
+      expect(saved.map((r) => JSON.parse(r.bodyText ?? "{}").number)).toEqual([77]);
+    }, WAIT);
+  });
+
   it.each([
     ["pr", "https://github.com/acme/tools/pull/1", "Add CLI flag parser"],
     ["issue", "https://github.com/acme/widgets/issues/7", "Theme toggle does not stick"],

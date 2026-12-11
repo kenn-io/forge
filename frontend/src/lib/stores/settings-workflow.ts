@@ -482,9 +482,23 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
       const retained = yield* reconcileRetainedUncertainty(keys);
       if (Option.isSome(retained) && committed(retained.value)) return fromSnapshot(retained.value);
       return yield* request.pipe(
-        Effect.catchTag("TransientTransportError", (failure) =>
-          recoverSettingsMutation(operation, keys, failure, committed).pipe(Effect.map(fromSnapshot)),
-        ),
+        Effect.catchTags({
+          TransientTransportError: (failure) =>
+            recoverSettingsMutation(operation, keys, failure, committed).pipe(Effect.map(fromSnapshot)),
+          // A rejection can follow an earlier commit whose response nobody read,
+          // such as adding a repository that an abandoned add already saved.
+          ApiProblemError: (failure) =>
+            api
+              .execute(`GET /settings after rejected ${operation}`, (signal) =>
+                api.client.SettingsService.getSettings({ signal }),
+              )
+              .pipe(
+                Effect.mapError(() => failure),
+                Effect.flatMap((settings) =>
+                  committed(settings) ? Effect.succeed(fromSnapshot(settings)) : Effect.fail(failure),
+                ),
+              ),
+        }),
       );
     });
     const persist = Effect.fn("SettingsWorkflow.persist")(function* (command: SettingsCommand) {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Effect, Result } from "effect";
+  import { Effect, Result, Schedule } from "effect";
   import { onDestroy } from "svelte";
   import { Button } from "@kenn-io/kit-ui";
   import { resolvedPlatformHost } from "../../api/provider-routes.js";
@@ -74,7 +74,14 @@
           added = true;
           phase = "resolving";
         }
-        const resolution = yield* resolveItemReferenceEffect(target);
+        // The item opens once sync has the repository's row.
+        const resolution = yield* resolveItemReferenceEffect(target).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            times: 30,
+            while: (result) => !destroyed && result.kind === "unresolved" && result.reason === "not-tracked",
+          }),
+        );
         if (destroyed) return;
         phase = null;
         if (resolution.kind === "item") onResolved(resolution.item);
@@ -94,7 +101,7 @@
   }
 </script>
 
-<div class="add-repository-action" class:centered>
+<div class="add-repository-action" class:centered class:banner={showButton && !centered}>
   <p class="add-repository-message">{message}</p>
   {#if error}
     <p class="add-repository-error" role="alert">{error}</p>
@@ -118,7 +125,12 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: var(--space-2);
+    gap: var(--space-4);
+  }
+
+  /* A banner's tight padding would crowd the button against its edge. */
+  .banner {
+    padding-block: var(--space-3);
   }
 
   .centered {

@@ -1205,6 +1205,43 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
+  it.effect("treats a rejected bulk add of an already saved repository as added", () =>
+    Effect.gen(function* () {
+      const configured = makeSettings([
+        {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: "api",
+          repo_path: "acme/api",
+          is_glob: false,
+          issue_pr_references: false,
+          matched_repo_count: 0,
+          hidden_from_ui: false,
+        },
+      ]);
+      const fetch: typeof globalThis.fetch = (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return Promise.resolve(
+          request.method === "POST"
+            ? Response.json(
+                { code: "badRequest", detail: "all selected repositories are already configured", type: "about:blank" },
+                { status: 400 },
+              )
+            : Response.json(configured),
+        );
+      };
+      vi.stubGlobal("fetch", fetch);
+
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.bulkAddRepos([
+        { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+      ]);
+
+      assert.strictEqual(result.repos[0]?.name, "api");
+    }),
+  );
+
   it.effect("reconciles retained settings uncertainty before retrying the same intent", () =>
     Effect.gen(function* () {
       const original = makeSettings();

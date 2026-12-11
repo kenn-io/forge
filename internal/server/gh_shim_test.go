@@ -59,24 +59,19 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 		r.Header.Del("Accept-Encoding")
 		hub.ServeHTTP(rec, r)
 		var payload map[string]any
-		if assert.NoError(json.Unmarshal(rec.Body.Bytes(), &payload)) {
-			// Exercise both spoke fallback guards: clear nested platform_base_sha so
-			// only top-level platform_base_sha supplies baseRefOid, and report
-			// head_repo_kind=unknown while keeping the non-empty fork clone URL.
-			if mrMap, ok := payload["merge_request"].(map[string]any); ok {
-				delete(mrMap, "platform_base_sha")
-			}
-			payload["head_repo_kind"] = string(pullapi.HeadRepoKindUnknown)
-			encoded, err := json.Marshal(payload)
-			if assert.NoError(err) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(rec.Code)
-				_, _ = w.Write(encoded)
-				return
-			}
+		if !assert.NoError(json.Unmarshal(rec.Body.Bytes(), &payload)) {
+			return
 		}
+		// Exercise both spoke fallback guards: clear nested platform_base_sha so
+		// only top-level platform_base_sha supplies baseRefOid, and report
+		// head_repo_kind=unknown while keeping the non-empty fork clone URL.
+		if mrMap, ok := payload["merge_request"].(map[string]any); ok {
+			delete(mrMap, "platform_base_sha")
+		}
+		payload["head_repo_kind"] = string(pullapi.HeadRepoKindUnknown)
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(rec.Code)
-		_, _ = w.Write(rec.Body.Bytes())
+		_ = json.NewEncoder(w).Encode(payload)
 	}))
 	t.Cleanup(hubHTTP.Close)
 	spoke, localDB := newFederatedProviderNodeForTest(t, proxyTestNodeID, hubHTTP.URL, hubHTTP.Client())

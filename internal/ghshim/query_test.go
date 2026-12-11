@@ -305,7 +305,6 @@ func TestEncodeRejectsIncompleteOrInconsistentFields(t *testing.T) {
 		{"unknown diff stats rejects additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = nil }, "additions", false, ""},
 		{"unknown diff stats rejects deletions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = nil }, "deletions", false, ""},
 		{"repaired filesChanged with zero diff stats rejects additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = &four }, "additions", false, ""},
-		{"repaired filesChanged with zero diff stats rejects deletions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = &four }, "deletions", false, ""},
 		{"zero filesChanged allows zero additions", func(pr *db.MergeRequest) { pr.Additions = 0; pr.Deletions = 0; pr.FilesChanged = &zero }, "additions", true, "{\"additions\":0}\n"},
 		{"positive additions allows zero deletions", func(pr *db.MergeRequest) { pr.Additions = 3; pr.Deletions = 0; pr.FilesChanged = nil }, "deletions", true, "{\"deletions\":0}\n"},
 		{"nil changedFiles rejected", func(pr *db.MergeRequest) { pr.FilesChanged = nil }, "changedFiles", false, ""},

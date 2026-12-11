@@ -118,14 +118,10 @@ func forgeSetupMCP(agent string, info mcpQuickstartInfo, discoveryErr error, com
 	if discoveryErr == nil && info.Active {
 		return withTokenGuidance(agentsetup.MCP(agent, "kenn-forge", forgeMCPServer(info)), info)
 	}
-	// Enabled is the saved setting; Active is what the running daemon serves.
-	reason, steps := "Forge MCP is on in settings but isn't active in the running daemon", info.NextSteps
-	switch {
-	case discoveryErr != nil:
+	reason, steps := "Forge MCP isn't active", info.NextSteps
+	if discoveryErr != nil {
 		reason, steps = discoveryErr.Error(), []string{"Check the Forge config and daemon."}
-	case !info.Enabled:
-		reason = "Forge MCP is off in settings"
-	case info.pid == 0:
+	} else if info.pid == 0 {
 		reason = "Forge daemon isn't running"
 	}
 	nextStep := strings.TrimSuffix(strings.Join(steps, " "), ".") + ", then run `" + command + "`."

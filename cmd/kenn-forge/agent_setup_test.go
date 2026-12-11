@@ -50,7 +50,7 @@ func TestAgentSetupInactiveMCP(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--check"})
 	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-	assert.Contains(t, out.String(), "Forge MCP is on in settings but isn't active in the running daemon")
+	assert.Contains(t, out.String(), "Forge MCP isn't active")
 	assert.Contains(t, out.String(), "Restart the Forge daemon")
 }
 
@@ -404,9 +404,9 @@ func TestAgentSetupLegacyMCPOff(t *testing.T) {
 				var report agentsetup.Report
 				require.NoError(t, json.Unmarshal(out.Bytes(), &report))
 				require.Len(t, report.Rows, 4)
-				assert.Equal(t, "Forge MCP is off in settings", report.Rows[1].Reason)
+				assert.Equal(t, "Forge daemon isn't running", report.Rows[1].Reason)
 				assert.Contains(t, report.Rows[1].NextStep, "Enable the MCP companion")
-				assert.Equal(t, "Forge MCP is off in settings", report.Rows[3].Reason)
+				assert.Equal(t, "Forge daemon isn't running", report.Rows[3].Reason)
 				assert.Contains(t, report.Rows[3].NextStep, "Enable the MCP companion")
 				assert.Equal(t, before, read())
 				if args == nil {

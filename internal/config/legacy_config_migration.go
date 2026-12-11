@@ -119,31 +119,20 @@ func loadPending(path string, previewReplacement bool) (*Config, error) {
 	if (!missing && !replaceable) || filepath.Clean(path) != filepath.Clean(DefaultConfigPath()) {
 		return Load(path)
 	}
-	oldHome := legacyDefaultHome()
-	var source []byte
+	body := []byte(defaultConfigContents())
 	if os.Getenv("KENN_FORGE_HOME") == "" {
-		var marker string
-		var err error
-		source, marker, err = readLegacyConfigSource(oldHome, DefaultDataDir())
+		oldHome := legacyDefaultHome()
+		source, marker, err := readLegacyConfigSource(oldHome, DefaultDataDir())
 		if err != nil {
 			return nil, err
 		}
 		// A v1 marker means the migration keeps the file on disk.
-		if marker == "v1\n" {
-			if missing {
-				return nil, fmt.Errorf("complete legacy config migration to %s: %w", path, os.ErrNotExist)
-			}
-			source = nil
+		if marker == "v1\n" && missing {
+			return nil, fmt.Errorf("complete legacy config migration to %s: %w", path, os.ErrNotExist)
 		}
-	}
-	body := []byte(defaultConfigContents())
-	if source != nil {
-		var err error
-		if body, err = transformLegacyConfig(source, oldHome, DefaultDataDir()); err != nil {
-			return nil, err
+		if source != nil && marker != "v1\n" {
+			body, _ = transformLegacyConfig(source, oldHome, DefaultDataDir())
 		}
-	} else if !missing {
-		return Load(path)
 	}
 	cfg, err := decodeConfig(path, body, Overrides{})
 	if err != nil {

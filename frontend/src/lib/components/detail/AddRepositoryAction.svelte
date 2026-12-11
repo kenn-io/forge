@@ -31,6 +31,8 @@
   // Set once the server reports the added repository, so Retry only opens the item. It carries the owner
   // and name the provider reports now, which differ from the link's when the repository was renamed.
   let added = $state<ResolvableItemReference | null>(null);
+  // Set once the add succeeds, even when the response names no single repository, so the message and dialog show it.
+  let saved = $state(false);
   let error = $state<string | null>(null);
   // Error text from other layers can end without a period.
   const errorSentence = $derived(error && !/[.!?]$/.test(error) ? `${error}.` : error);
@@ -51,7 +53,7 @@
   }
 
   export function wasAdded(): boolean {
-    return added !== null;
+    return saved;
   }
 
   export function failed(): boolean {
@@ -67,7 +69,7 @@
       Effect.gen(function* () {
         if (!added) {
           const workflow = yield* SettingsWorkflow;
-          const saved = yield* Effect.result(workflow.bulkAddRepos([
+          const result = yield* Effect.result(workflow.bulkAddRepos([
             {
               provider: target.provider,
               host: resolvedPlatformHost(target.provider, target.platformHost),
@@ -76,18 +78,19 @@
               repo_path: target.repoPath,
             },
           ]));
-          if (Result.isFailure(saved)) {
+          if (Result.isFailure(result)) {
             if (!destroyed) {
               phase = null;
-              error = settingsErrorMessage(saved.failure);
+              error = settingsErrorMessage(result.failure);
             }
             return;
           }
-          settings.setConfiguredRepos(saved.success.repos);
+          settings.setConfiguredRepos(result.success.repos);
+          saved = true;
           sync.refreshSyncStatus();
           // Links to the repository go to Forge again once the catalog has it.
           yield* (yield* RepositoryReads).refresh.pipe(Effect.ignore);
-          added = addedReference(target, saved.success.added);
+          added = addedReference(target, result.success.added);
           if (destroyed) return;
           phase = "resolving";
         }
@@ -111,7 +114,7 @@
 </script>
 
 <div class="add-repository-action" class:centered class:banner={showButton && !centered}>
-  <p class="add-repository-message">{added ? `${added.repoPath} was added.` : message}</p>
+  <p class="add-repository-message">{saved ? `${(added ?? ref).repoPath} was added.` : message}</p>
   {#if error}
     <p class="add-repository-error" role="alert">{errorSentence}</p>
   {/if}

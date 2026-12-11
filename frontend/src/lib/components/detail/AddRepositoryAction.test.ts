@@ -171,6 +171,7 @@ it("Retry adds again when a recovered add reported no repository, then opens the
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
   await screen.findByRole("alert");
+  expect(screen.getByText("other/old-name was added.")).toBeTruthy();
   bulkAddRepos.mockResolvedValue({ repos: addedRepos, added: [renamed] });
   await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));

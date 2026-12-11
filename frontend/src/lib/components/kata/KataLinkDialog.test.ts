@@ -123,6 +123,34 @@ describe("KataLinkDialog", () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the chosen daemon when a recheck fails", async () => {
+    const daemon = { url: "http://kata", auth: "none", api_schema_version: "0.13.0" } as const;
+    const get = vi
+      .fn<KataService["listKataDaemons"]>()
+      .mockResolvedValueOnce({
+        daemons: [
+          { ...daemon, id: "chosen", health: "unreachable", hint: "chosen daemon not running", default: true },
+          { ...daemon, id: "other", health: "connected", default: false },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("Forge unreachable"))
+      .mockResolvedValueOnce({
+        daemons: [
+          { ...daemon, id: "chosen", health: "connected", default: false },
+          { ...daemon, id: "other", health: "connected", default: true },
+        ],
+      });
+    renderDialog(clientWith(get));
+
+    const alert = await screen.findByText(/chosen daemon not running/);
+    await fireEvent.click(alert.querySelector("button")!);
+    expect(await screen.findByText("Forge unreachable")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+    expect(await screen.findByRole("combobox", { name: /Kata daemon: chosen/ })).toBeTruthy();
+  });
+
   it("debounces reference search and submits the selected canonical identity", async () => {
     const get = vi.fn<(operation: string) => void>();
     const listDaemons = vi.fn(() => {

@@ -197,7 +197,7 @@
     kataRosterController = controller;
     void kataDaemons.load(controller.signal).then(() => {
       if (activeSession !== session || controller.signal.aborted) return;
-      if (!kataDaemons.daemons().some((daemon) => daemon.id === selectedDaemonID)) {
+      if (!kataDaemons.error() && !kataDaemons.daemons().some((daemon) => daemon.id === selectedDaemonID)) {
         selectedDaemonID = kataDaemons.defaultDaemonID();
       }
       if (kataRosterController === controller) kataRosterController = null;

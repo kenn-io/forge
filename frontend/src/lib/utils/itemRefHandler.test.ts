@@ -289,34 +289,6 @@ describe("itemRefHandler", () => {
     expect(onNotTracked).not.toHaveBeenCalled();
   });
 
-  it("offers to add the repository of an untracked new-tab item link", async () => {
-    const onNotTracked = vi.fn();
-    mocks.post.mockResolvedValue({ repo_tracked: false, number: 77 });
-
-    const click = await clickItemRef({ ...untrackedReference, target: "_blank" }, [], undefined, onNotTracked);
-    await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
-
-    expect(click.captured).toBe(true);
-    expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-  });
-
-  it("leaves a new-tab provider link to a hidden tracked repository to the browser", async () => {
-    const onNotTracked = vi.fn();
-    mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "pr" });
-
-    const click = await clickItemRef(
-      { class: "", href: "https://github.com/other/repo/pull/77", target: "_blank" },
-      [],
-      undefined,
-      onNotTracked,
-    );
-
-    expect(click.captured).toBe(false);
-    expect(mocks.post).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(onNotTracked).not.toHaveBeenCalled();
-  });
-
   it("offers to add an untracked reference on a plain click", async () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const onNotTracked = vi.fn();

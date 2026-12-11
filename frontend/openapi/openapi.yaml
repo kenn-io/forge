@@ -1713,7 +1713,7 @@ components:
         activity:
           $ref: "#/components/schemas/Activity"
         added:
-          description: Repositories this request added or found already configured, under the owner and name the provider reports now.
+          description: Newly added repositories, or resolved repositories if none were added. Exact configured matches are filtered before resolution. Names reflect the provider's current names.
           items:
             $ref: "#/components/schemas/AddedRepo"
           type: array

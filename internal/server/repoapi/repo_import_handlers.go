@@ -63,16 +63,15 @@ type bulkAddReposRequest struct {
 
 type BulkAddReposOutput = httpapi.CreatedOutput[BulkAddReposBody]
 
-// BulkAddReposBody is the settings snapshot plus the repositories this request
-// added or found already configured. A repository renamed since the caller's
-// link was made is stored under its current name, so only Added ties a request
-// to the entry it resolved to.
+// BulkAddReposBody is the settings snapshot plus newly added repositories, or
+// resolved repositories when none were added. Exact configured matches are
+// filtered before resolution. Resolved names reflect the provider's current name.
 type BulkAddReposBody struct {
 	spokeapi.SettingsResponse
-	Added []AddedRepo `json:"added" nullable:"false" doc:"Repositories this request added or found already configured, under the owner and name the provider reports now."`
+	Added []AddedRepo `json:"added" nullable:"false" doc:"Newly added repositories, or resolved repositories if none were added. Exact configured matches are filtered before resolution. Names reflect the provider's current names."`
 }
 
-// AddedRepo is one repository a bulk add created.
+// AddedRepo is one repository returned by a bulk add.
 type AddedRepo struct {
 	Provider     string `json:"provider"`
 	PlatformHost string `json:"platform_host"`

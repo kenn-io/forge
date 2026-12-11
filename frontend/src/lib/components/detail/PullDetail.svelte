@@ -2617,10 +2617,11 @@
   <div class="state-center">
     {#if detailStore.isDetailNotTracked()}
       {#key `${provider}:${platformHost}:${repoPath}#${number}`}
-        <div class="state-msg state-msg--error">
+        <!-- Muted, so only a failed add shows in red. -->
+        <div class="state-msg">
           <AddRepositoryAction
             ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
-            message={`Error: ${detailStore.getDetailError()}`}
+            message={detailStore.getDetailError() ?? ""}
             label={`Add ${repoPath}`}
             onResolved={reloadAfterAdd}
             centered

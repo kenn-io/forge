@@ -30,6 +30,8 @@
   // Set once the repository is in Forge, so Retry only opens the item.
   let added = $state(false);
   let error = $state<string | null>(null);
+  // Error text from other layers can end without a period.
+  const errorSentence = $derived(error && !/[.!?]$/.test(error) ? `${error}.` : error);
   let destroyed = false;
   onDestroy(() => {
     destroyed = true;
@@ -106,18 +108,16 @@
 <div class="add-repository-action" class:centered class:banner={showButton && !centered}>
   <p class="add-repository-message">{message}</p>
   {#if error}
-    <p class="add-repository-error" role="alert">{error}</p>
+    <p class="add-repository-error" role="alert">{errorSentence}</p>
   {/if}
   {#if showButton}
-    <Button
-      size="sm"
-      tone="info"
-      surface="solid"
-      busy={phase !== null}
-      busyLabel={phase === "adding" ? "Adding…" : "Opening…"}
-      onclick={run}
-    >
-      {error ? "Retry" : label}
+    <!-- Matches the dialog's busy style: the label changes and no spinner covers it. run ignores clicks while busy. -->
+    <Button size="sm" tone="info" surface="solid" onclick={run}>
+      <!-- The hidden widest label keeps the button's width, so the layout doesn't shift. -->
+      <span class="stable-label">
+        <span aria-hidden="true">{label}</span>
+        <span>{#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if error}Retry{:else}{label}{/if}</span>
+      </span>
     </Button>
   {/if}
 </div>
@@ -148,5 +148,22 @@
     margin: 0;
     color: var(--accent-red);
     font-size: var(--font-size-sm);
+  }
+
+  /* On the full page the failure matches the message's size. */
+  .centered .add-repository-error {
+    font-size: inherit;
+  }
+
+  .stable-label {
+    display: inline-grid;
+  }
+
+  .stable-label > * {
+    grid-area: 1 / 1;
+  }
+
+  .stable-label > [aria-hidden="true"] {
+    visibility: hidden;
   }
 </style>

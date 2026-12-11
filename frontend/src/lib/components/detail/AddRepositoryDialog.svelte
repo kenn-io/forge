@@ -58,21 +58,39 @@
   {/if}
 
   {#snippet footer()}
-    <DialogButton onclick={close}>Cancel</DialogButton>
-    {#if providerURL && offer}
-      <DialogButton onclick={openOnProvider}>Open on {providerDisplayLabel(offer.ref.provider)}</DialogButton>
-    {/if}
-    <DialogButton tone="primary" disabled={phase !== null} onclick={() => action?.run()}>
-      <!-- The hidden widest label keeps the button's width, so the footer doesn't shift. -->
-      <span class="stable-label">
-        <span aria-hidden="true">Add and open</span>
-        <span>{#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if action?.failed()}Retry{:else}Add and open{/if}</span>
-      </span>
-    </DialogButton>
+    <div class="add-repository-footer">
+      <DialogButton onclick={close}>Cancel</DialogButton>
+      {#if providerURL && offer}
+        <DialogButton onclick={openOnProvider}>Open on {providerDisplayLabel(offer.ref.provider)}</DialogButton>
+      {/if}
+      <!-- Left enabled while busy so "Adding…" keeps full contrast; run ignores clicks until it finishes. -->
+      <DialogButton tone="primary" onclick={() => action?.run()}>
+        <!-- The hidden widest label keeps the button's width, so the footer doesn't shift. -->
+        <span class="stable-label">
+          <span aria-hidden="true">Add and open</span>
+          <span>{#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if action?.failed()}Retry{:else}Add and open{/if}</span>
+        </span>
+      </DialogButton>
+    </div>
   {/snippet}
 </Modal>
 
 <style>
+  .add-repository-footer {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--row-gap);
+  }
+
+  /* On a phone the buttons fill each row, so a wrapped main button spans the width instead of sitting alone at the right. */
+  @media (max-width: 640px) {
+    .add-repository-footer > :global(*) {
+      flex: 1 1 auto;
+    }
+  }
+
   .stable-label {
     display: inline-grid;
   }

@@ -22,8 +22,7 @@
   let error = $state("");
   let code = $state("");
   let url = $state("");
-  // An open token form stays put if browser sign-in support arrives later.
-  let tokenForm = $state(untrack(() => provider === "github" && !githubSignIn));
+  let tokenForm = $state(false);
   let controller: AbortController | undefined;
   const defaultHost = $derived(repoImportProvider(provider).defaultHost);
   const hostHint = $derived(existingHosts.some((h) => h.toLowerCase() === defaultHost.toLowerCase()) ? "git.example.com" : defaultHost);

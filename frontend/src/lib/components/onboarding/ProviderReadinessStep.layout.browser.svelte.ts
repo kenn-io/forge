@@ -17,7 +17,11 @@ describe("ProviderReadinessStep layout", () => {
     await page.viewport(1280, 900);
     const screen = await render(ProviderReadinessStep, {
       props: {
-        tooling: { git: { available: true }, gh: { available: false, authenticated: false }, glab: { available: false, authenticated: false } },
+        tooling: {
+          git: { available: true },
+          gh: { available: false, authenticated: false },
+          glab: { available: false, authenticated: false },
+        },
         retrying: false,
         retryError: "gh is not authenticated",
         onCheckAgain: () => {},

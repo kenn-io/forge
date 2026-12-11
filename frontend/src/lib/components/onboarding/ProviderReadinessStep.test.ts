@@ -43,18 +43,6 @@ function renderStep(componentProps: ComponentProps<typeof ProviderReadinessStep>
   renderWithAppRuntime(ProviderReadinessStep, componentProps);
 }
 
-function githubRow(): HTMLElement {
-  return screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-}
-
-async function openForgejo(): Promise<HTMLElement> {
-  const other = screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!;
-  await fireEvent.click(within(other).getByRole("button", { name: "GitLab, Forgejo, or Gitea" }));
-  const forgejo = screen.getByText("Forgejo", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-  await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
-  return forgejo;
-}
-
 describe("ProviderReadinessStep", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -80,107 +68,6 @@ describe("ProviderReadinessStep", () => {
     renderStep({ ...callbacks, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
     expect(await within(row).findByRole("button", { name: label })).toBeTruthy();
-  });
-  it.each([true, false])("opens GitHub's token form while the lookup is pending and keeps typed input when sign-in is %s", async (githubSignIn) => {
-    const list = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
-    vi.mocked(listAccounts).mockReturnValueOnce(list.promise);
-    renderStep({ ...callbacks, tooling });
-    const row = githubRow();
-    const connect = within(row).getByRole<HTMLButtonElement>("button", { name: "Connect" });
-    expect(connect.disabled).toBe(false);
-    await fireEvent.click(connect);
-    const token = within(row).getByLabelText<HTMLInputElement>("Token");
-    await fireEvent.input(token, { target: { value: "ghp_typed" } });
-    list.resolve({ accounts: [], githubSignIn });
-    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(1));
-    await tick();
-    expect(within(row).getByLabelText<HTMLInputElement>("Token").value).toBe("ghp_typed");
-    expect(within(row).queryByRole("button", { name: "Use a token instead" })).toBeNull();
-  });
-  it.each([
-    { githubSignIn: false, field: "Token" },
-    { githubSignIn: true, field: "" },
-  ])("opens GitHub's form for sign-in $githubSignIn once the lookup answers", async ({ githubSignIn, field }) => {
-    const list = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
-    vi.mocked(listAccounts).mockReturnValueOnce(list.promise);
-    renderStep({ ...callbacks, tooling });
-    const row = githubRow();
-    list.resolve({ accounts: [], githubSignIn });
-    const action = await within(row).findByRole<HTMLButtonElement>("button", {
-      name: githubSignIn ? "Sign in with GitHub" : "Connect with a token",
-    });
-    expect(action.disabled).toBe(false);
-    await fireEvent.click(action);
-    if (field) {
-      expect(within(row).getByLabelText(field)).toBeTruthy();
-      expect(within(row).getByRole("link", { name: "Create one on GitHub" })).toBeTruthy();
-    } else {
-      expect(within(row).getByRole("button", { name: "Use a token instead" })).toBeTruthy();
-      expect(within(row).queryByLabelText("Token")).toBeNull();
-    }
-  });
-  it("opens the token form after a failed lookup and keeps it when a later lookup offers browser sign-in", async () => {
-    vi.mocked(listAccounts).mockRejectedValueOnce(new Error("offline"));
-    renderStep({ ...callbacks, tooling });
-    const row = githubRow();
-    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
-    expect(within(row).getByLabelText("Token")).toBeTruthy();
-    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [], githubSignIn: true });
-    await fireEvent.click(within(row).getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(2));
-    await tick();
-    expect(within(row).getByLabelText("Token")).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Use a token instead" })).toBeNull();
-  });
-  it("enables GitHub's action when another host connects while the lookup is pending", async () => {
-    const list = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
-    vi.mocked(listAccounts).mockReturnValueOnce(list.promise);
-    vi.mocked(connectAccount).mockResolvedValueOnce({
-      kind: "forgejo",
-      host: "code.example.org",
-      login: "user",
-      ready: true,
-      restartRequired: false,
-    });
-    renderStep({ ...callbacks, tooling });
-    const forgejo = await openForgejo();
-    await fireEvent.input(within(forgejo).getByLabelText("Host"), { target: { value: "code.example.org" } });
-    await fireEvent.input(within(forgejo).getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(within(forgejo).getByRole("button", { name: "Connect" }));
-    await within(forgejo).findByRole("button", { name: "Choose repositories" });
-    list.resolve({ accounts: [], githubSignIn: false });
-    const action = await within(githubRow()).findByRole<HTMLButtonElement>("button", { name: "Connect with a token" });
-    expect(action.disabled).toBe(false);
-  });
-  it("offers browser sign-in after a failed lookup succeeds on retry and the token form closes", async () => {
-    vi.mocked(listAccounts).mockRejectedValueOnce(new Error("offline"));
-    renderStep({ ...callbacks, tooling });
-    const row = githubRow();
-    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
-    vi.mocked(listAccounts).mockResolvedValueOnce({ accounts: [], githubSignIn: true });
-    await fireEvent.click(within(row).getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(listAccounts).toHaveBeenCalledTimes(2));
-    await tick();
-    expect(within(row).getByLabelText("Token")).toBeTruthy();
-    await fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
-    await fireEvent.click(await within(row).findByRole("button", { name: "Sign in with GitHub" }));
-    expect(within(row).getByRole("button", { name: "Use a token instead" })).toBeTruthy();
-    expect(within(row).queryByLabelText("Token")).toBeNull();
-  });
-  it("keeps browser sign-in when a stale lookup fails after one succeeded", async () => {
-    const first = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
-    const second = Promise.withResolvers<Awaited<ReturnType<typeof listAccounts>>>();
-    vi.mocked(listAccounts).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    renderStep({ ...callbacks, tooling });
-    const forgejo = await openForgejo();
-    await fireEvent.click(within(forgejo).getByRole("button", { name: "Check again" }));
-    second.resolve({ accounts: [], githubSignIn: true });
-    const row = githubRow();
-    await within(row).findByRole("button", { name: "Sign in with GitHub" });
-    first.reject(new Error("offline"));
-    await tick();
-    await tick();
-    expect(within(row).getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
   });
   it("links a spoke to its hub instead of offering Connect", async () => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
@@ -285,7 +172,7 @@ describe("ProviderReadinessStep", () => {
     });
     await waitFor(() => expect(listAccounts).toHaveBeenCalled());
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(await within(row).findByRole("button", { name: /Connect with a token|Add host|Details/ }));
+    await fireEvent.click(within(row).getByRole("button", { name: /Connect with a token|Add host|Details/ }));
     if (accounts.some((account) => account.ready)) await screen.findByRole("button", { name: "Choose repositories" });
     if (hint) {
       expect(screen.getByText(/For ghe.example.org/).textContent).toContain(
@@ -517,7 +404,7 @@ describe("ProviderReadinessStep", () => {
     expect(screen.getByRole("button", { name: "Copy prompt" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Forge documentation" })).toBeTruthy();
     const github = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(await within(github).findByRole("button", { name: "Connect with a token" }));
+    await fireEvent.click(within(github).getByRole("button", { name: "Connect with a token" }));
     await fireEvent.click(within(github).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull());
   });
@@ -587,7 +474,7 @@ describe("ProviderReadinessStep", () => {
     await waitFor(() => expect(within(row).queryByText(/GitHub CLI/)).toBeNull());
   });
 
-  it("keeps the step's own action usable while provider rows are busy", async () => {
+  it("keeps the step's own action usable while provider rows are busy", () => {
     renderStep({
       ...callbacks,
       busy: true,
@@ -595,7 +482,7 @@ describe("ProviderReadinessStep", () => {
       children: createRawSnippet(() => ({ render: () => '<button type="button">Continue</button>' })),
     });
     expect(insideInert(screen.getByRole("button", { name: "Continue" }))).toBe(false);
-    expect(insideInert(await screen.findByRole("button", { name: "Connect with a token" }))).toBe(true);
+    expect(insideInert(screen.getByRole("button", { name: "Connect with a token" }))).toBe(true);
   });
 
   it.each([

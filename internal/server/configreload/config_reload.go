@@ -601,7 +601,6 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 		}
 	}
 	if !skipTokenProbes {
-		// Account saves skip the probes; see HandleAccountSavedLocked.
 		if err := s.ValidateReloadProviderTokenSources(ctx, newCfg); err != nil {
 			slog.Warn(
 				"config reload failed provider token validation; keeping last-known-good",

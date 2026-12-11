@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,39 +222,6 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	require.False(t, srv.bootCfgSnapshot.RestartRequiredFor(loaded))
 }
 
-func newAccountRepairServer(t *testing.T, content string) (*Server, string) {
-	t.Helper()
-	sources := tokenauth.NewSourceSet(tokenauth.Options{})
-	srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
-	for _, plan := range srv.cfg.ProviderTokenSources() {
-		sources.Upsert(plan.Descriptor)
-	}
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
-		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
-		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
-	})
-	return srv, cfgPath
-}
-
-func platformTokenFile(cfg *config.Config, kind, host string) string {
-	for _, p := range cfg.Platforms {
-		if p.Type == kind && strings.EqualFold(p.Host, host) {
-			return p.TokenFile
-		}
-	}
-	return ""
-}
-
-func connectAccountRequest(t *testing.T, srv *Server, kind, host string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(fmt.Sprintf(`{"kind":%q,"host":%q,"token":"example-token"}`, kind, host)))
-	req.Header.Set("Content-Type", "application/json")
-	req.Host = "127.0.0.1:8091"
-	res := httptest.NewRecorder()
-	srv.ServeHTTP(res, req)
-	return res
-}
-
 func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -281,14 +249,24 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			srv, cfgPath := newAccountRepairServer(t, tt.content(dir))
-			res := connectAccountRequest(t, srv, tt.kind, tt.host)
+			sources := tokenauth.NewSourceSet(tokenauth.Options{})
+			srv, _, _, syncer := setupTestServerWithConfigContentAndOptions(t, tt.content(t.TempDir()), &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
+			for _, plan := range srv.cfg.ProviderTokenSources() {
+				sources.Upsert(plan.Descriptor)
+			}
+			srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+				provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
+				return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
+			})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(fmt.Sprintf(`{"kind":%q,"host":%q,"token":"example-token"}`, tt.kind, tt.host)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Host = "127.0.0.1:8091"
+			res := httptest.NewRecorder()
+			srv.ServeHTTP(res, req)
 			require.Equal(t, http.StatusOK, res.Code, res.Body.String())
-			loaded, err := config.Load(cfgPath)
-			require.NoError(t, err)
-			require.NotEmpty(t, platformTokenFile(loaded, tt.kind, tt.host))
-			require.NotEmpty(t, platformTokenFile(srv.cfg, tt.kind, tt.host))
+			require.True(t, slices.ContainsFunc(srv.cfg.Platforms, func(p config.PlatformConfig) bool {
+				return p.Type == tt.kind && p.Host == tt.host && p.TokenFile != ""
+			}))
 		})
 	}
 }

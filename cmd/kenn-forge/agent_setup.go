@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -73,7 +72,7 @@ func newAgentCommand(load mcpQuickstartLoader, runner daemonCommandRunner) *cobr
 			if len(selected) > 0 {
 				command += " --agent " + strings.Join(selected, ",")
 			}
-			return []agentsetup.Item{hooks, forgeSetupMCP(agent, configPath, info, discoveryErr, command)}, nil
+			return []agentsetup.Item{hooks, forgeSetupMCP(agent, info, discoveryErr, command)}, nil
 		},
 	}
 	setup = agentsetup.NewCommand(options)
@@ -115,13 +114,9 @@ func setupCommand(configPath string) string {
 	return shellquote.Join(args...)
 }
 
-func forgeSetupMCP(agent, configPath string, info mcpQuickstartInfo, discoveryErr error, command string) agentsetup.Item {
+func forgeSetupMCP(agent string, info mcpQuickstartInfo, discoveryErr error, command string) agentsetup.Item {
 	if discoveryErr == nil && info.Active {
-		server, err := forgeMCPServer(configPath, info)
-		if err == nil {
-			return agentsetup.MCP(agent, "kenn-forge", server)
-		}
-		discoveryErr = err
+		return withTokenGuidance(agentsetup.MCP(agent, "kenn-forge", forgeMCPServer(info)), info)
 	}
 	// Enabled is the saved setting; Active is what the running daemon serves.
 	reason, steps := "Forge MCP is on in settings but isn't active in the running daemon", info.NextSteps
@@ -141,24 +136,37 @@ func forgeSetupMCP(agent, configPath string, info mcpQuickstartInfo, discoveryEr
 	}}
 }
 
-// forgeMCPServer registers the HTTP endpoint, or the stdio relay when a token
-// is required: the relay reads the token itself, while an HTTP entry would
-// depend on a variable that setup can't export into the user's shell.
-func forgeMCPServer(configPath string, info mcpQuickstartInfo) (agentmcp.Server, error) {
-	if !info.Authentication.Required {
-		return agentmcp.Server{URL: info.Endpoint, PreviousBearerTokenEnvVar: mcpTokenEnvironment}, nil
+func forgeMCPServer(info mcpQuickstartInfo) agentmcp.Server {
+	server := agentmcp.Server{URL: info.Endpoint}
+	if info.Authentication.Required {
+		server.BearerTokenEnvVar = mcpTokenEnvironment
+	} else {
+		server.PreviousBearerTokenEnvVar = mcpTokenEnvironment
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		return agentmcp.Server{}, fmt.Errorf("resolve kenn-forge executable: %w", err)
+	return server
+}
+
+// withTokenGuidance tells a user whose shell lacks the token where to find it,
+// both in check results and in the manual commands printed by --print.
+func withTokenGuidance(item agentsetup.Item, info mcpQuickstartInfo) agentsetup.Item {
+	if !info.Authentication.Required || os.Getenv(mcpTokenEnvironment) != "" {
+		return item
 	}
-	absoluteConfigPath, err := filepath.Abs(configPath)
-	if err != nil {
-		return agentmcp.Server{}, fmt.Errorf("resolve Forge config path: %w", err)
+	check, commands := item.Check, item.Commands
+	path := info.Authentication.TokenPath
+	item.Check = func(ctx context.Context) (agentsetup.Status, error) {
+		status, err := check(ctx)
+		if status.State != agentsetup.StateOK {
+			status.NextStep += fmt.Sprintf("; export %s from %s", mcpTokenEnvironment, path)
+		}
+		return status, err
 	}
-	server := agentmcp.Server{Command: executable, Args: []string{"mcp", "serve", "--config", absoluteConfigPath}}
-	if home := os.Getenv("KENN_FORGE_HOME"); home != "" {
-		server.Env = map[string]string{"KENN_FORGE_HOME": home}
+	item.Commands = func() (agenthook.Commands, error) {
+		cmds, err := commands()
+		cmds.POSIX = fmt.Sprintf("export %s=\"$(cat %s)\"\n%s", mcpTokenEnvironment, shellquote.Join(path), cmds.POSIX)
+		cmds.PowerShell = fmt.Sprintf("$env:%s = (Get-Content -Raw -LiteralPath '%s').Trim()\n%s", mcpTokenEnvironment, strings.ReplaceAll(path, "'", "''"), cmds.PowerShell)
+		return cmds, err
 	}
-	return server, nil
+	// A fresh Item drops the library's retry-only next step so the token hint survives.
+	return agentsetup.Item{Name: item.Name, Install: item.Install, Check: item.Check, Commands: item.Commands}
 }

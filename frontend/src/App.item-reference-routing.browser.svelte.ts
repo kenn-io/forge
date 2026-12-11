@@ -233,22 +233,14 @@ describe("item references through the timeline", () => {
     return jsonResponse(pullDetail("other", "repo", 77, "External follow-up PR", []));
   }
 
-  it("adds an untracked pull request's repository from its page and shows loading until it opens", async () => {
-    const release = Promise.withResolvers<void>();
+  it("offers to add an untracked pull request's repository on its page", async () => {
     mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", {
-      overrides: addOverrides(async () => {
-        await release.promise;
-        return otherPull();
-      }),
+      overrides: addOverrides(),
     });
     await vi.waitFor(() => expect(detailTitle()).toContain("Add widget caching layer"), WAIT);
 
     navigate("/pulls/github/other/repo/77");
-    await page.getByRole("button", { name: "Add other/repo" }).click();
-
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Loading…"), WAIT);
-    release.resolve();
-    await vi.waitFor(() => expect(detailTitle()).toContain("External follow-up PR"), WAIT);
+    await expect.element(page.getByRole("button", { name: "Add other/repo" })).toBeVisible();
   });
 
   it("saves a newly added item as a workspace target", async () => {

@@ -32,35 +32,31 @@ function renderOffer(
   });
 }
 
-it("opens the provider at the comment a reference points to", async () => {
+it.each([
+  {
+    url: "https://github.com/acme/widget/issues/7#issuecomment-123",
+    expected: "https://github.com/acme/widget/issues/7#issuecomment-123",
+    itemType: "issue",
+  },
+  { url: "javascript:alert(1)#x", expected: "https://github.com/acme/widget/issues/7", itemType: "issue" },
+  {
+    url: "https://evil.example/acme/widget/issues/7#issuecomment-123",
+    expected: "https://github.com/acme/widget/issues/7",
+    itemType: "issue",
+  },
+  { url: undefined, expected: undefined, itemType: "none" },
+] as const)("offers the appropriate provider page for $url", async ({ url, expected, itemType }) => {
   const open = vi.fn();
   vi.stubGlobal("open", open);
-  const url = "https://github.com/acme/widget/issues/7#issuecomment-123";
-  renderOffer(url);
+  renderOffer(url, itemType);
 
-  await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub" }));
-
-  expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
-});
-
-it.each(["javascript:alert(1)#x", "https://evil.example/acme/widget/issues/7#issuecomment-123"])(
-  "opens the item's own provider page instead of a link elsewhere: %s",
-  async (url) => {
-    const open = vi.fn();
-    vi.stubGlobal("open", open);
-    renderOffer(url);
-
+  if (expected) {
     await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub" }));
-
-    expect(open).toHaveBeenCalledWith("https://github.com/acme/widget/issues/7", "_blank", "noopener,noreferrer");
-  },
-);
-
-it("offers no provider page for a reference whose item type is unknown", async () => {
-  renderOffer(undefined, "none");
-
-  await screen.findByRole("button", { name: "Add and open" });
-  expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
+    expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
+  } else {
+    await screen.findByRole("button", { name: "Add and open" });
+    expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
+  }
 });
 
 function addingClient(release: Promise<void>) {
@@ -86,16 +82,7 @@ function addingClient(release: Promise<void>) {
   });
 }
 
-it("opens the item once the repository is added", async () => {
-  const onNavigate = vi.fn();
-  renderOffer(undefined, "issue", { client: addingClient(Promise.resolve()), onNavigate });
-
-  await fireEvent.click(screen.getByRole("button", { name: "Add and open" }));
-
-  await waitFor(() => expect(onNavigate).toHaveBeenCalledTimes(1));
-});
-
-it("closes without opening the item when the user navigates away while the repository is being added", async () => {
+it.each([false, true])("opens the added item unless the user navigated away: %s", async (navigated) => {
   let finish: () => void = () => {};
   const release = new Promise<void>((resolve) => {
     finish = resolve;
@@ -105,9 +92,9 @@ it("closes without opening the item when the user navigates away while the repos
 
   await fireEvent.click(screen.getByRole("button", { name: "Add and open" }));
   await screen.findByRole("button", { name: "Adding…" });
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  if (navigated) window.dispatchEvent(new PopStateEvent("popstate"));
   finish();
 
   await waitFor(() => expect(screen.queryByRole("button", { name: "Adding…" })).toBeNull());
-  expect(onNavigate).not.toHaveBeenCalled();
+  expect(onNavigate).toHaveBeenCalledTimes(navigated ? 0 : 1);
 });

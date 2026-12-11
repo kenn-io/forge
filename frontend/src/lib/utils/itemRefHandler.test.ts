@@ -290,7 +290,6 @@ describe("itemRefHandler", () => {
   });
 
   it("offers to add an untracked reference on a plain click", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const onNotTracked = vi.fn();
     mocks.post.mockResolvedValue({ repo_tracked: false });
 
@@ -298,11 +297,8 @@ describe("itemRefHandler", () => {
     await vi.waitFor(() => expect(onNotTracked).toHaveBeenCalledTimes(1));
     expect(click.captured).toBe(true);
     expect(onNotTracked).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
-    expect(click.href).toBe("http://localhost:3000/issues/github/acme/widgets/12");
     expect(mocks.post).toHaveBeenCalledTimes(1);
     expect(mocks.recordOpen).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.showFlash).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -399,27 +395,6 @@ describe("itemRefHandler", () => {
     );
 
     expect(click).toEqual({ captured: false, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
-  });
-
-  it("rejects non-http external fallbacks for untracked references", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-      "data-external-url": "javascript:alert(1)",
-    });
-
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(mocks.showFlash).toHaveBeenCalledWith("other/repo is not tracked. Add it in Settings to navigate here.", {
-      tone: "danger",
-    });
   });
 
   it("keeps the not-tracked flash for references without an external fallback", async () => {

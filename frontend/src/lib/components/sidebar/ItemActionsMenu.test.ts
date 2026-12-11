@@ -183,8 +183,12 @@ describe("ItemActionsMenu with a mixed selection", () => {
       expect(within(dialog).getByRole("alert").textContent).toContain("Could not load repository labels"),
     );
     expect(dialog.textContent).not.toContain("No labels found");
+    expect(within(dialog).queryByRole("group", { name: /^Labels for / })).toBeNull();
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    const retry = within(dialog).getByRole("button", { name: "Retry" });
+    retry.focus();
+    await fireEvent.click(retry);
+    expect(document.activeElement).toBe(within(dialog).getByRole("searchbox"));
     await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: /triage/ })).toBeTruthy());
     expect(within(dialog).queryByRole("alert")).toBeNull();
   });

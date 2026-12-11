@@ -62,6 +62,7 @@
   }: Props = $props();
 
   let query = $state("");
+  let filterInput = $state<HTMLInputElement>();
   // Options the user changed, with the state they chose.
   let chosen = $state.raw<ReadonlyMap<string, "all" | "none">>(new Map());
 
@@ -114,6 +115,7 @@
   <div class="membership">
     <SearchInput
       value={query}
+      bind:inputEl={filterInput}
       oninput={setQuery}
       onclear={() => setQuery("")}
       block
@@ -124,44 +126,47 @@
     {#if error}
       <div class="membership__error" role="alert">
         {error}
-        {#if onretry}<Button size="sm" onclick={onretry}>Retry</Button>{/if}
+        <!-- Retry unmounts once the reload starts, so keep focus in the dialog. -->
+        {#if onretry}<Button size="sm" onclick={() => { onretry(); filterInput?.focus(); }}>Retry</Button>{/if}
       </div>
     {/if}
-    <div class="membership__list" role="group" aria-label={title} {@attach overlayScrollbars({ axis: "y" })}>
-      {#each filtered as option (option.key)}
-        {@const state = shownState(option.key)}
-        <button
-          type="button"
-          class={["membership__row", { "membership__row--changed": chosen.has(option.key) }]}
-          role="checkbox"
-          aria-checked={state === "all" ? "true" : state === "some" ? "mixed" : "false"}
-          disabled={busy || (!allowAdd && currentState(option.key) === "none")}
-          onclick={() => cycle(option.key)}
-        >
-          <span class="membership__box" aria-hidden="true">
-            {#if state === "all"}
-              <CheckIcon size="12" strokeWidth="2.6" />
-            {:else if state === "some"}
-              <MinusIcon size="12" strokeWidth="2.6" />
+    {#if filtered.length > 0 || loading || !error}
+      <div class="membership__list" role="group" aria-label={title} {@attach overlayScrollbars({ axis: "y" })}>
+        {#each filtered as option (option.key)}
+          {@const state = shownState(option.key)}
+          <button
+            type="button"
+            class={["membership__row", { "membership__row--changed": chosen.has(option.key) }]}
+            role="checkbox"
+            aria-checked={state === "all" ? "true" : state === "some" ? "mixed" : "false"}
+            disabled={busy || (!allowAdd && currentState(option.key) === "none")}
+            onclick={() => cycle(option.key)}
+          >
+            <span class="membership__box" aria-hidden="true">
+              {#if state === "all"}
+                <CheckIcon size="12" strokeWidth="2.6" />
+              {:else if state === "some"}
+                <MinusIcon size="12" strokeWidth="2.6" />
+              {/if}
+            </span>
+            {#if option.color !== undefined}
+              <span class="membership__swatch" style={swatch(option.color)} aria-hidden="true"></span>
             {/if}
-          </span>
-          {#if option.color !== undefined}
-            <span class="membership__swatch" style={swatch(option.color)} aria-hidden="true"></span>
-          {/if}
-          <span class="membership__text">
-            <span class="membership__name">{option.label}</span>
-            {#if option.description}
-              <span class="membership__description">{option.description}</span>
+            <span class="membership__text">
+              <span class="membership__name">{option.label}</span>
+              {#if option.description}
+                <span class="membership__description">{option.description}</span>
+              {/if}
+            </span>
+            {#if state === "some"}
+              <span class="membership__count">{counts.get(option.key) ?? 0} of {total}</span>
             {/if}
-          </span>
-          {#if state === "some"}
-            <span class="membership__count">{counts.get(option.key) ?? 0} of {total}</span>
-          {/if}
-        </button>
-      {:else}
-        {#if loading || !error}<p class="membership__empty">{loading ? "Loading…" : emptyText}</p>{/if}
-      {/each}
-    </div>
+          </button>
+        {:else}
+          <p class="membership__empty">{loading ? "Loading…" : emptyText}</p>
+        {/each}
+      </div>
+    {/if}
   </div>
 
   {#snippet footer()}

@@ -238,10 +238,7 @@ describe("KataLinksPanel", () => {
   });
 
   it("rechecks links from a daemon diagnostic", async () => {
-    const { client, methods } = listAndDetailClient([link()], detail(), {
-      state: "unavailable",
-      diagnostics: [{ daemon_id: "daemon-a", reason: "Kata daemon is not reachable" }],
-    });
+    const { client, methods } = listAndDetailClient([link()], detail());
     methods.listLinks.mockResolvedValueOnce(
       response([link()], {
         state: "unavailable",

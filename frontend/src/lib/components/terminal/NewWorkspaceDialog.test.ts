@@ -798,66 +798,56 @@ describe("NewWorkspaceDialog", () => {
     await waitFor(() => expect(search.disabled).toBe(false));
   });
 
-  it("rechecks a stopped Kata daemon from its hint", async () => {
+  const connectedDaemon = {
+    id: "local",
+    url: "http://local",
+    auth: "none",
+    default: true,
+    api_schema_version: "0.13.0",
+    health: "connected",
+  };
+  it.each([
+    {
+      name: "rechecks a stopped Kata daemon from its hint",
+      firstRead: () => ({
+        data: {
+          daemons: [
+            { ...connectedDaemon, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" },
+          ],
+        },
+      }),
+      findAlert: () => screen.findByText(/local daemon not running/),
+    },
+    {
+      name: "names the Kata daemon recheck Check again when the daemon list fails",
+      firstRead: () => {
+        throw new Error("kata unavailable");
+      },
+      findAlert: async () => {
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain("kata unavailable");
+        return alert;
+      },
+    },
+  ])("$name", async ({ firstRead, findAlert }) => {
     let daemonReads = 0;
     mockGet.mockImplementation((path: string) => {
       if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
       if (path === "/kata/daemons") {
         daemonReads += 1;
-        const daemon = { id: "local", url: "http://local", auth: "none", default: true, api_schema_version: "0.13.0" };
-        return Promise.resolve({
-          data: {
-            daemons: [
-              daemonReads === 1
-                ? { ...daemon, health: "unreachable", hint: "local daemon not running; run `kata daemon start`" }
-                : { ...daemon, health: "connected" },
-            ],
-          },
-        });
+        if (daemonReads > 1) return Promise.resolve({ data: { daemons: [connectedDaemon] } });
+        try {
+          return Promise.resolve(firstRead());
+        } catch (err) {
+          return Promise.reject(err);
+        }
       }
       throw new Error(`unexpected GET ${path}`);
     });
     await renderDialog();
 
     await fireEvent.click(screen.getByRole("button", { name: "Kata issue" }));
-    const alert = await screen.findByText(/local daemon not running/);
-    await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
-
-    const search = (await screen.findByRole("searchbox", { name: "Search Kata issues" })) as HTMLInputElement;
-    await waitFor(() => expect(search.disabled).toBe(false));
-    expect(daemonReads).toBe(2);
-  });
-
-  it("names the Kata daemon recheck Check again when the daemon list fails", async () => {
-    let daemonReads = 0;
-    mockGet.mockImplementation((path: string) => {
-      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
-      if (path === "/kata/daemons") {
-        daemonReads += 1;
-        return daemonReads === 1
-          ? Promise.reject(new Error("kata unavailable"))
-          : Promise.resolve({
-              data: {
-                daemons: [
-                  {
-                    id: "local",
-                    url: "http://local",
-                    auth: "none",
-                    default: true,
-                    api_schema_version: "0.13.0",
-                    health: "connected",
-                  },
-                ],
-              },
-            });
-      }
-      throw new Error(`unexpected GET ${path}`);
-    });
-    await renderDialog();
-
-    await fireEvent.click(screen.getByRole("button", { name: "Kata issue" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("kata unavailable");
+    const alert = await findAlert();
     await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
 
     const search = (await screen.findByRole("searchbox", { name: "Search Kata issues" })) as HTMLInputElement;
@@ -1066,6 +1056,18 @@ describe("NewWorkspaceDialog", () => {
     expect(alert.textContent).toContain(
       "Your default machine, https://gone.example.test, is not in this fleet. Choose another machine.",
     );
+  });
+
+  it("keeps the not-in-this-fleet block and its Check again when the recheck fails", async () => {
+    preferredTarget = "https://gone.example.test";
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve({
+        data: path === "/snapshot" ? { hosts: [] } : [repoFixture("acme", "widget", 1001)],
+      }),
+    );
+    await renderDialog();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("is not in this fleet");
     const snapshotReads = () => mockGet.mock.calls.filter(([path]) => path === "/snapshot").length;
     const before = snapshotReads();
     mockGet.mockImplementation((path: string) =>
@@ -1076,7 +1078,6 @@ describe("NewWorkspaceDialog", () => {
     await fireEvent.click(within(alert).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(snapshotReads()).toBeGreaterThan(before));
 
-    // A failed recheck keeps the last known block and its way to retry.
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Couldn't check again."));
     const after = screen.getByRole("alert");
     expect(after.textContent).toContain("is not in this fleet");

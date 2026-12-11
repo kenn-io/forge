@@ -293,7 +293,7 @@ func TestLocalEndpointRediscoveredForRequests(t *testing.T) {
 }
 
 func TestModelMissingTracksEachIndex(t *testing.T) {
-	var lookupErr error = ErrModelUnavailable
+	lookupErr := ErrModelUnavailable
 	encoder, err := NewEncoder(embedfake.New(t, "cache").Embedder("test-model"), func(context.Context) (string, bool, error) {
 		return "http://127.0.0.1:1234/v1", false, lookupErr
 	})

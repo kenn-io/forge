@@ -294,8 +294,11 @@ func (s *Server) modelChangedSinceStart(cfg *config.Config) bool {
 // the one Forge started with. The caller holds cfgMu.
 func (s *Server) saveLocalRecipe() (bool, error) {
 	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
-	if err != nil || candidate.Embeddings.Enabled() {
-		return err == nil && s.modelChangedSinceStart(candidate), err
+	if err != nil {
+		return false, err
+	}
+	if candidate.Embeddings.Enabled() {
+		return s.modelChangedSinceStart(candidate), nil
 	}
 	candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
 	if candidate.LocalEmbeddings == "" {

@@ -119,7 +119,8 @@ func (s *Syncer) organizationTokenCanServe(repo RepoRef) bool {
 	if err != nil {
 		return true
 	}
-	return !router.routedThroughAlias(repo.Owner, repo.Name) && route.Key.Name == "" && !strings.HasPrefix(route.ReadIdentity.Principal, "installation:")
+	_, aliased := router.repoCredentialAliasTarget(repo.Owner, repo.Name)
+	return !aliased && route.Key.Name == "" && !strings.HasPrefix(route.ReadIdentity.Principal, "installation:")
 }
 
 // moveRepoSyncProblem keeps a failure recorded under the previous route or

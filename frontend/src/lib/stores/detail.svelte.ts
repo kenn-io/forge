@@ -1563,11 +1563,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
           onSuccess: (data) =>
             Effect.gen(function* () {
               const status = ownership();
-              const observed = {
-                applied: false,
-                ...(data.detail_fetched_at != null && { fetchedAt: data.detail_fetched_at }),
-              };
-              if (status === "irrelevant" || (status === "superseded" && observeStaleSuccess)) return observed;
+              const fetched = data.detail_fetched_at != null && { fetchedAt: data.detail_fetched_at };
+              if (status === "irrelevant" || (status === "superseded" && observeStaleSuccess)) {
+                return { applied: false, ...fetched };
+              }
               if (status === "superseded") return yield* Effect.fail(superseded());
               latestSuccessfulDetailRequestSequenceBySelection.set(key, requestSequence);
               const next: PullDetail = { ...data, events: data.events ?? [] };
@@ -1587,10 +1586,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
                 return didApply;
               });
               if (supersededWhileInstalling) return yield* Effect.fail(superseded());
-              return {
-                applied,
-                ...(data.detail_fetched_at != null && { fetchedAt: data.detail_fetched_at }),
-              };
+              return { applied, ...fetched };
             }),
         }),
         Effect.ensuring(

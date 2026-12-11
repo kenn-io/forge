@@ -426,7 +426,11 @@
           {#if !effectiveWorkspace && selected.workspace && !selected.workspace.available && selected.workspace.unavailable_reason}
             <div class="workspace-unavailable">
               <p class="detail-message">{selected.workspace.unavailable_reason}</p>
-              <Button size="sm" onclick={() => navigate("/settings?section=settings-kata-projects")}>Open Kata mappings</Button>
+              {#if selected.workspace.resolution_status === "error"}
+                <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Retry</Button>
+              {:else}
+                <Button size="sm" onclick={() => navigate("/settings?section=settings-kata-projects")}>Open Kata mappings</Button>
+              {/if}
             </div>
           {/if}
 

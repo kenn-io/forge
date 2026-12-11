@@ -542,7 +542,7 @@ func TestSetupHookBeforeFirstStartInvalidEnvironment(t *testing.T) {
 			if !tc.setData {
 				require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
 			}
-			_, err := resolveAgentHookTarget(config.DefaultConfigPath(), "/usr/bin/kenn-forge")
+			_, err := resolveAgentHookTarget(config.DefaultConfigPath(), "/usr/bin/kenn-forge", config.LoadPending)
 			require.Error(t, err)
 		})
 	}
@@ -559,7 +559,7 @@ func TestSetupHookBeforeLegacyMigration(t *testing.T) {
 	want := filepath.Join(home, "selected")
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), fmt.Appendf(nil, "data_dir = %q\n", want), 0o600))
 	path := config.DefaultConfigPath()
-	target, err := resolveAgentHookTarget(path, "/usr/bin/kenn-forge")
+	target, err := resolveAgentHookTarget(path, "/usr/bin/kenn-forge", config.LoadPending)
 	require.NoError(t, err)
 	assert.NoFileExists(t, path)
 	cfg, err := config.LoadOrCreate(path)

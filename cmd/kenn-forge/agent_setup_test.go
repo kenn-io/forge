@@ -10,16 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
-	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/kit/agentsetup"
 )
@@ -121,85 +118,39 @@ func TestAgentSetupSelectedConfig(t *testing.T) {
 	assert.Contains(t, out.String(), "then run `kenn-forge agent setup --config '"+path+"' --agent claude`")
 }
 
-func TestAgentSetupMCPTokenSettings(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		auth      bool
-		token     string
-		wantToken string
-	}{
-		{name: "auth on", auth: true, wantToken: "KENN_FORGE_API_TOKEN"},
-		{name: "auth off removes Forge token", token: "KENN_FORGE_API_TOKEN"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+func TestAgentSetupMCPAuthSettings(t *testing.T) {
+	const url = "http://127.0.0.1:8091/mcp"
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
 			home := setupAgentTest(t, "/tmp/forge-test-data")
 			path := filepath.Join(home, "claude", ".claude.json")
-			contents := `{"mcpServers":{"kenn-forge":{"type":"http","url":"http://127.0.0.1:8091/mcp"`
-			if tc.token != "" {
-				contents += `,"headers":{"Authorization":"Bearer ${` + tc.token + `}"}`
+			if agent == "codex" {
+				path = filepath.Join(home, "codex", "config.toml")
 			}
-			contents += `}}}`
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
-			info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: "http://127.0.0.1:8091/mcp", ActiveRequiresAuth: tc.auth}, "/tmp/token")
-			item := forgeSetupMCP("claude", info, nil, "kenn-forge agent setup")
-			require.NoError(t, item.Install(t.Context()))
-			data, err := os.ReadFile(path)
-			require.NoError(t, err)
-			var document map[string]any
-			require.NoError(t, json.Unmarshal(data, &document))
-			server := document["mcpServers"].(map[string]any)["kenn-forge"].(map[string]any)
-			headers, _ := server["headers"].(map[string]any)
-			if tc.wantToken == "" {
-				assert.NotContains(t, headers, "Authorization")
-			} else {
-				assert.Equal(t, "Bearer ${"+tc.wantToken+"}", headers["Authorization"])
+			install := func(auth bool) string {
+				info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: url, ActiveRequiresAuth: auth}, "/tmp/token")
+				item := forgeSetupMCP(agent, config.DefaultConfigPath(), info, nil, "kenn-forge agent setup")
+				require.NoError(t, item.Install(t.Context()))
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				return string(data)
 			}
-		})
-	}
-}
-
-func TestAgentSetupAuthGuidance(t *testing.T) {
-	setupAgentTest(t, "/tmp/forge-test-data")
-	info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: "http://127.0.0.1:8091/mcp", ActiveRequiresAuth: true}, "/tmp/token")
-	info.pid = 123
-	var out bytes.Buffer
-	cmd := newAgentCommand(func(context.Context, string, time.Duration) (mcpQuickstartInfo, error) { return info, nil }, &recordingDaemonRunner{})
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"setup", "--agent", "codex", "--print"})
-	require.NoError(t, cmd.ExecuteContext(t.Context()))
-	assert.Contains(t, out.String(), "export KENN_FORGE_API_TOKEN=\"$(cat /tmp/token)\"")
-	out.Reset()
-	cmd = newAgentCommand(func(context.Context, string, time.Duration) (mcpQuickstartInfo, error) { return info, nil }, &recordingDaemonRunner{})
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"setup", "--agent", "codex", "--check", "--json"})
-	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-	var report agentsetup.Report
-	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-	require.Len(t, report.Rows, 2)
-	assert.Contains(t, report.Rows[1].NextStep, "export KENN_FORGE_API_TOKEN from /tmp/token")
-}
-
-func TestAgentSetupPowerShellTokenPath(t *testing.T) {
-	pwsh, err := exec.LookPath("pwsh")
-	if err != nil {
-		t.Skip("pwsh is not installed")
-	}
-	t.Setenv(mcpTokenEnvironment, "")
-	for _, name := range []string{"token's file", "token[1]"} {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), name)
-			require.NoError(t, os.WriteFile(path, []byte("example-token\n"), 0o600))
-			info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: "http://127.0.0.1:8091/mcp", ActiveRequiresAuth: true}, path)
-			item := forgeSetupMCP("codex", info, nil, "kenn-forge agent setup")
-			commands, err := item.Commands()
+			executable, err := os.Executable()
 			require.NoError(t, err)
-			line, _, found := strings.Cut(commands.PowerShell, "\n")
-			require.True(t, found)
-			cmd := procutil.CommandContext(t.Context(), pwsh, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\n"+line+"\n[Console]::Write($env:KENN_FORGE_API_TOKEN)")
-			out, err := cmd.CombinedOutput()
-			require.NoError(t, err, string(out))
-			assert.Equal(t, "example-token", string(out))
+
+			open := install(false)
+			assert.Contains(t, open, url)
+
+			authenticated := install(true)
+			for _, want := range []string{executable, "serve", config.DefaultConfigPath(), "KENN_FORGE_HOME"} {
+				assert.Contains(t, authenticated, want)
+			}
+			assert.NotContains(t, authenticated, url)
+			assert.NotContains(t, authenticated, mcpTokenEnvironment)
+
+			open = install(false)
+			assert.Contains(t, open, url)
+			assert.NotContains(t, open, executable)
 		})
 	}
 }
@@ -409,6 +360,13 @@ func TestAgentSetupLegacyMCPOff(t *testing.T) {
 				assert.Equal(t, "Forge MCP is off in settings", report.Rows[3].Reason)
 				assert.Contains(t, report.Rows[3].NextStep, "Enable the MCP companion")
 				assert.Equal(t, before, read())
+				if args == nil {
+					for _, path := range []string{filepath.Join(home, "claude", "settings.json"), filepath.Join(home, "codex", "hooks.json")} {
+						hooks, err := os.ReadFile(path)
+						require.NoError(t, err)
+						assert.Contains(t, string(hooks), legacyDataDir)
+					}
+				}
 			})
 		}
 	}

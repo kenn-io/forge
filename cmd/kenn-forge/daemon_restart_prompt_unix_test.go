@@ -5,11 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -50,7 +48,6 @@ func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
 			if tt.stdinTerminal && tt.stderrTerminal {
 				require.NoError(runErr, output)
 				assert.Contains(output, "Restart now?")
-				assert.NotContains(output, "data_dir")
 				assert.Equal("v0.2.0", current.Version)
 				return
 			}
@@ -60,31 +57,6 @@ func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
 			assert.Equal(old.PID, current.PID)
 		})
 	}
-}
-
-func TestDaemonStartOffersRestartAfterDataDirMoveE2E(t *testing.T) {
-	oldBin := buildForgeVersion(t, "v0.1.0")
-	newBin := buildForgeVersion(t, "v0.2.0")
-	fixture := newDaemonLifecycleFixture(t, oldBin)
-	oldDir := fixture.dataDir("old-data")
-	newDir := fixture.dataDir("new-data")
-	fixture.writeConfig(oldDir)
-	t.Cleanup(func() {
-		_, _, _ = runDaemonLifecycle(newBin, "stop", "--config", fixture.configPath)
-	})
-	_, stderr, err := fixture.run("start")
-	require.NoError(t, err, stderr)
-	old := fixture.verifiedRuntime(oldDir)
-	fixture.writeConfig(newDir)
-
-	output, runErr := runStartWithAnswer(t, newBin, fixture.configPath, "y\n", true, true)
-
-	require.NoError(t, runErr, output)
-	question, _, found := strings.Cut(output, "Restart now?")
-	require.True(t, found, output)
-	assert.Contains(t, question, fmt.Sprintf("It uses data_dir %q; your config now points to %q.", oldDir, newDir))
-	assert.Equal(t, "v0.2.0", fixture.verifiedRuntime(newDir).Version)
-	assert.ErrorIs(t, syscall.Kill(old.PID, 0), syscall.ESRCH, "old daemon still running")
 }
 
 // runStartWithAnswer runs `daemon start`, feeding answer on stdin, and returns

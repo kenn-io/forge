@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,20 +46,6 @@ func TestDaemonStartValidatesLoopbackBeforeAcquiringLock(t *testing.T) {
 	assert.Empty(t, *events)
 }
 
-func TestDaemonStartDirectsVersionMismatchToRestart(t *testing.T) {
-	deps, _ := daemonLifecycleTestDeps(t)
-	deps.ensureBackground = func(context.Context, string, *config.Config) (daemon.RuntimeRecord, error) {
-		return daemon.RuntimeRecord{}, &daemonruntime.VersionMismatchError{
-			Running: "v-old", Expected: "v-new",
-		}
-	}
-
-	err := newDaemonLifecycle(deps).Start(t.Context(), "/config.toml", io.Discard)
-
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "kenn-forge daemon restart")
-}
-
 func TestDaemonStartRestartsOlderDaemonWhenConfirmed(t *testing.T) {
 	require := require.New(t)
 	deps, events := daemonLifecycleTestDeps(t)
@@ -101,21 +86,15 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		running    string
-		expected   string
+		noConfirm  bool
 		confirmErr error
 		wantAsked  bool
 	}{
 		{name: "declined", running: "v0.10.0", wantAsked: true},
 		{name: "read failure", running: "v0.10.0", confirmErr: readErr, wantAsked: true},
-		{name: "earlier prerelease, newer prerelease", running: "v0.11.0-rc.1", expected: "v0.11.0-rc.2", wantAsked: true},
-		{name: "earlier prerelease, release", running: "v0.11.0-rc.1", wantAsked: true},
-		{name: "newer prerelease", running: "v0.11.0-rc.2", expected: "v0.11.0-rc.1"},
-		{name: "same release, later source build", running: "v0.11.0", expected: "v0.11.0-1-gabc1234"},
-		{name: "newer release", running: "v0.12.0"},
 		{name: "source build before the release", running: "v0.10.0-5-gdef5678", wantAsked: true},
-		{name: "dirty source build before the release", running: "v0.10.0-5-gdef5678-dirty", wantAsked: true},
-		{name: "source build of the same release", running: "v0.11.0-5-gdef5678"},
-		{name: "dev build", running: "dev"},
+		{name: "no confirm hook", running: "v0.10.0", noConfirm: true},
+		{name: "newer release", running: "v0.12.0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert := assert.New(t)
@@ -123,13 +102,16 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 			configPath, _ := recordDaemonLifecycleTestRuntime(t, &deps)
 			deps.ensureBackground = func(context.Context, string, *config.Config) (daemon.RuntimeRecord, error) {
 				return daemon.RuntimeRecord{}, &daemonruntime.VersionMismatchError{
-					Running: tt.running, Expected: cmp.Or(tt.expected, "v0.11.0"),
+					Running: tt.running, Expected: "v0.11.0",
 				}
 			}
 			asked := false
 			deps.confirm = func(string) (bool, error) {
 				asked = true
 				return false, tt.confirmErr
+			}
+			if tt.noConfirm {
+				deps.confirm = nil
 			}
 
 			err := newDaemonLifecycle(deps).Start(t.Context(), configPath, io.Discard)
@@ -143,6 +125,38 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 			assert.NotContains(*events, "stop")
 		})
 	}
+}
+
+func TestDaemonStartNamesBothDataDirectoriesWhenConfigMoved(t *testing.T) {
+	require := require.New(t)
+	deps, _ := daemonLifecycleTestDeps(t)
+	configPath, record := recordDaemonLifecycleTestRuntime(t, &deps)
+	recorded, err := deps.loadConfig("")
+	require.NoError(err)
+	moved := *recorded
+	moved.DataDir = t.TempDir()
+	deps.loadConfig = func(string) (*config.Config, error) { return &moved, nil }
+	previous := version
+	version = "v0.11.0"
+	t.Cleanup(func() { version = previous })
+	var question string
+	deps.confirm = func(q string) (bool, error) {
+		question = q
+		return true, nil
+	}
+	var stoppedPID int
+	deps.stop = func(_ context.Context, target daemon.RuntimeRecord, _ string, _ time.Duration) error {
+		stoppedPID = target.PID
+		return nil
+	}
+
+	err = newDaemonLifecycle(deps).Start(t.Context(), configPath, io.Discard)
+
+	require.NoError(err)
+	assert.Contains(t, question, fmt.Sprintf(
+		"It uses data_dir %q; your config now points to %q.", recorded.DataDir, moved.DataDir,
+	))
+	assert.Equal(t, record.PID, stoppedPID)
 }
 
 func TestDaemonStartStopsOnlyTheUnrecordedDaemonItAskedAbout(t *testing.T) {

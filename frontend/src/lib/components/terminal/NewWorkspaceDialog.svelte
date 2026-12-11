@@ -1035,6 +1035,9 @@
   }
 
   .field-message {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     color: var(--text-muted);
     font-size: var(--font-size-xs);

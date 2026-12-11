@@ -299,7 +299,13 @@ function renderIssueDetail(
 
 describe("IssueDetail activity view", () => {
   it("navigates to the pull request route when Add resolves an issue-style link to a pull request", async () => {
-    const added = { provider: "github", platform_host: "github.com", owner: "acme", name: "widget", repo_path: "acme/widget" };
+    const added = {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widget",
+      repo_path: "acme/widget",
+    };
     const client = makeGeneratedClient({
       RepositoriesService: {
         bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,

@@ -1348,9 +1348,11 @@ describe("NewWorkspaceDialog", () => {
       fleetUp = false;
       await renderDialog();
     }
-    if (!cached) await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
     const status = await screen.findByRole("status");
     expect(status.textContent).toContain("Couldn't read its status");
+    // The failed refresh leaves the cached host in place on reopen; without a cache the label says status unavailable.
+    if (cached) screen.getByRole("combobox", { name: "Workspace machine: Build spoke" });
+    else await screen.findByRole("combobox", { name: /Workspace machine:.*status unavailable/i });
     expect((screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement).disabled).toBe(false);
 
     fleetUp = true;

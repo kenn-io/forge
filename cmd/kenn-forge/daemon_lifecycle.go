@@ -312,10 +312,17 @@ func (l *daemonLifecycle) offerRestart(
 			Record: record, DataDir: mutation.config.DataDir,
 		}
 	}
-	confirmed, err := l.deps.confirm(fmt.Sprintf(
-		"kenn-forge %s is still running; this is %s.\nRestart now? Running workspaces will be detached.",
-		running, expected,
-	))
+	question := fmt.Sprintf("kenn-forge %s is still running; this is %s.\n", running, expected)
+	if mutation.target.DataDir != mutation.config.DataDir {
+		// A yes switches the data the user sees, so name both directories.
+		question += fmt.Sprintf(
+			"It uses data_dir %q; your config now points to %q.\n",
+			mutation.target.DataDir, mutation.config.DataDir,
+		)
+	}
+	confirmed, err := l.deps.confirm(
+		question + "Restart now? Running workspaces will be detached.",
+	)
 	if err != nil {
 		return false, fmt.Errorf("daemon start: %w", err)
 	}

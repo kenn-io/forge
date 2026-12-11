@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -49,6 +50,7 @@ func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
 			if tt.stdinTerminal && tt.stderrTerminal {
 				require.NoError(runErr, output)
 				assert.Contains(output, "Restart now?")
+				assert.NotContains(output, "data_dir")
 				assert.Equal("v0.2.0", current.Version)
 				return
 			}
@@ -78,7 +80,9 @@ func TestDaemonStartOffersRestartAfterDataDirMoveE2E(t *testing.T) {
 	output, runErr := runStartWithAnswer(t, newBin, fixture.configPath, "y\n", true, true)
 
 	require.NoError(t, runErr, output)
-	assert.Contains(t, output, "Restart now?")
+	question, _, found := strings.Cut(output, "Restart now?")
+	require.True(t, found, output)
+	assert.Contains(t, question, fmt.Sprintf("It uses data_dir %q; your config now points to %q.", oldDir, newDir))
 	assert.Equal(t, "v0.2.0", fixture.verifiedRuntime(newDir).Version)
 	assert.ErrorIs(t, syscall.Kill(old.PID, 0), syscall.ESRCH, "old daemon still running")
 }

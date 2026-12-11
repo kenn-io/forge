@@ -247,7 +247,7 @@ function containsRepoInput(settings: SettingsSnapshot, input: RepoInput): boolea
     (repo) =>
       canonicalProvider(repo.provider) === canonicalProvider(input.provider) &&
       resolvedPlatformHost(repo.provider, repo.platform_host) === resolvedPlatformHost(input.provider, requestedHost) &&
-      repo.repo_path.toLowerCase() === requestedPath.toLowerCase(),
+      repo.repo_path === requestedPath,
   );
 }
 
@@ -676,32 +676,13 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
             return settingsCommandResult(settings);
           }
           case "BulkAddRepos": {
-            const committed = (snapshot: SettingsSnapshot) =>
-              command.repos.every((repo) => containsRepoInput(snapshot, repo));
             const settings = yield* runRecoverableSettingsMutation(
               "bulk repository add",
               command.repos.map(repoInputMutationKey),
-              api
-                .execute("POST /repos/bulk", (signal) =>
-                  api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
-                )
-                .pipe(
-                  // A rejection can follow an earlier commit whose response nobody read,
-                  // such as an abandoned add that already saved the repositories.
-                  Effect.catchTag("ApiProblemError", (failure) =>
-                    api
-                      .execute("GET /settings after rejected bulk repository add", (signal) =>
-                        api.client.SettingsService.getSettings({ signal }),
-                      )
-                      .pipe(
-                        Effect.mapError(() => failure),
-                        Effect.flatMap((snapshot) =>
-                          committed(snapshot) ? Effect.succeed({ ...snapshot, added: [] }) : Effect.fail(failure),
-                        ),
-                      ),
-                  ),
-                ),
-              committed,
+              api.execute("POST /repos/bulk", (signal) =>
+                api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
+              ),
+              (snapshot) => command.repos.every((repo) => containsRepoInput(snapshot, repo)),
               (snapshot) => ({ ...snapshot, added: [] }),
             );
             return { _tag: "BulkAdded", result: settings } as const;

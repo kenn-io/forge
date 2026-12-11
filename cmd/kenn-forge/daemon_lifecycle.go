@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -326,15 +327,25 @@ func (l *daemonLifecycle) offerRestart(
 
 // restartIsUpgrade reports whether expected is provably newer than running:
 // a newer tag, or a git-describe build of the clean release that is running.
-// A dirty build can hold unknown changes, so it never counts as older.
+// A dirty running build can hold unknown changes, so only a newer tag can
+// replace it.
 func restartIsUpgrade(running, expected string) bool {
 	if selfupdate.IsNewer(expected, strings.TrimSuffix(running, "-dirty")) {
 		return true
 	}
 	return !strings.HasSuffix(running, "-dirty") &&
 		!selfupdate.IsDevBuildVersion(running) &&
-		selfupdate.IsDevBuildVersion(expected) &&
-		strings.HasPrefix(expected, running+"-")
+		isDescribeOf(running, expected)
+}
+
+// describeSuffix is what git describe appends to a tag: commits since the
+// tag, the abbreviated commit, and -dirty for uncommitted changes.
+var describeSuffix = regexp.MustCompile(`^-\d+-g[0-9a-f]+(-dirty)?$`)
+
+// isDescribeOf reports whether v is a git-describe build of the tag release.
+func isDescribeOf(release, v string) bool {
+	rest, ok := strings.CutPrefix(v, release)
+	return ok && describeSuffix.MatchString(rest)
 }
 
 // pinRestartTarget names the daemon a yes would stop. A daemon started from

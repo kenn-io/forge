@@ -148,6 +148,9 @@ func TestDaemonStartOffersRestartForSourceBuildDescendedFromRunningRelease(t *te
 		{name: "dirty running build of the same tag", running: "v0.11.0-dirty", expected: "v0.11.0-5-gabcdef"},
 		{name: "source builds of the same tag are unordered", running: "v0.11.0-3-g1111111", expected: "v0.11.0-5-gabcdef"},
 		{name: "dirty build of the running release", running: "v0.11.0-dirty", expected: "v0.11.0"},
+		{name: "malformed suffix after the running release", running: "v0.11.0", expected: "v0.11.0-not-a-git-describe-string@"},
+		{name: "malformed suffix ending like a describe", running: "v0.11.0", expected: "v0.11.0-junk-5-gabcdef"},
+		{name: "dirty source build descended from the running release", running: "v0.11.0", expected: "v0.11.0-5-gabcdef-dirty", wantAsked: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			deps, events := daemonLifecycleTestDeps(t)

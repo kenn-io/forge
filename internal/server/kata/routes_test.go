@@ -441,12 +441,13 @@ url = "`+upstream.target+`"
 	assert.Equal(t, "connected", got["u"].Health)
 }
 
-func TestKataDaemonsEndpointCachesHealthWithinTTL(t *testing.T) {
-	assert := assert.New(t)
-
-	var probes atomic.Int32
+func TestKataDaemonsEndpointRecheckSeesRecoveredDaemon(t *testing.T) {
+	var up atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		probes.Add(1)
+		if !up.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		writeKataHealthOK(w)
 	}))
 	defer upstream.Close()
@@ -460,10 +461,9 @@ url = "`+upstream.URL+`"
 `)
 	srv, _ := setupTestServer(t)
 
-	requestKataDaemons(t, srv)
-	requestKataDaemons(t, srv)
-
-	assert.Equal(int32(1), probes.Load())
+	assert.Equal(t, "down", requestKataDaemonsByID(t, srv)["home"].Health)
+	up.Store(true)
+	assert.Equal(t, "connected", requestKataDaemonsByID(t, srv)["home"].Health)
 }
 
 func TestKataDaemonsEndpointHealthCacheSeparatesLocalAndRemoteMode(t *testing.T) {

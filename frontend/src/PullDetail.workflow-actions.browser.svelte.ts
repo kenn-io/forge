@@ -249,6 +249,7 @@ async function renderWorkflowDetail(phoneShell = false) {
     isDetailLoading: () => state.loading,
     getDetailError: () => state.error,
     isDetailSyncing: () => state.syncing,
+    isDetailNotTracked: () => false,
     getDetailLoaded: () => true,
     getDiscussionLoaded: () => true,
     setPullState: vi.fn(),

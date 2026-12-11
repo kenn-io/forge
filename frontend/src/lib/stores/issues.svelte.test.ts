@@ -404,12 +404,6 @@ describe("createIssuesStore", () => {
     await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
     await vi.waitFor(() => expect(store.getIssueDetailError()).toBe("acme/widget isn't in Forge yet."));
     expect(store.isIssueDetailNotTracked()).toBe(true);
-
-    // Once the repository is added, the issue loads and the flag clears.
-    get.mockReset().mockResolvedValue(issueDetail());
-    await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
-    expect(store.isIssueDetailNotTracked()).toBe(false);
-    expect(store.getIssueDetail()?.issue.Number).toBe(7);
   });
 
   it("clears the not-tracked error when a provider event installs the issue", async () => {

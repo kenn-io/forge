@@ -41,34 +41,38 @@ it.each([
     url: "https://github.com/acme/widget/issues/7#issuecomment-123",
     expected: "https://github.com/acme/widget/issues/7#issuecomment-123",
     itemType: "issue",
+    provider: "github",
   },
-  { url: "javascript:alert(1)#x", expected: "https://github.com/acme/widget/issues/7", itemType: "issue" },
+  {
+    url: "javascript:alert(1)#x",
+    expected: "https://github.com/acme/widget/issues/7",
+    itemType: "issue",
+    provider: "github",
+  },
   {
     url: "https://evil.example/acme/widget/issues/7#issuecomment-123",
     expected: "https://github.com/acme/widget/issues/7",
     itemType: "issue",
+    provider: "github",
   },
-  { url: undefined, expected: "https://github.com/acme/widget/issues/7", itemType: "none" },
-] as const)("offers the appropriate provider page for $url", async ({ url, expected, itemType }) => {
-  const open = vi.fn();
-  vi.stubGlobal("open", open);
-  renderOffer(url, itemType);
+  { url: undefined, expected: "https://github.com/acme/widget/issues/7", itemType: "none", provider: "github" },
+  { url: undefined, expected: undefined, itemType: "none", provider: "bitbucket" },
+] as const)(
+  "offers the appropriate provider page for $provider $url",
+  async ({ url, expected, itemType, provider }) => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    renderOffer(url, itemType, { provider });
 
-  if (expected) {
-    await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub" }));
-    expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
-  } else {
-    await screen.findByRole("button", { name: "Add and open" });
-    expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
-  }
-});
-
-it("offers no provider page for an untyped Bitbucket reference", async () => {
-  renderOffer(undefined, "none", { provider: "bitbucket" });
-
-  await screen.findByRole("button", { name: "Add and open" });
-  expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
-});
+    if (expected !== undefined) {
+      await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub" }));
+      expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
+    } else {
+      await screen.findByRole("button", { name: "Add and open" });
+      expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
+    }
+  },
+);
 
 function addingClient(release: Promise<void>) {
   return makeGeneratedClient({

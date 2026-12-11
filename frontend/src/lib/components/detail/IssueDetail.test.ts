@@ -300,7 +300,7 @@ function renderIssueDetail(
 }
 
 describe("IssueDetail activity view", () => {
-  it("reloads the issue after Add when the repository route is unchanged", async () => {
+  it.each(["issue", "pr"] as const)("opens the resolved %s after Add", async (itemType) => {
     const added = {
       provider: "github",
       platform_host: "github.com",
@@ -311,7 +311,7 @@ describe("IssueDetail activity view", () => {
     const client = makeGeneratedClient({
       RepositoriesService: {
         bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,
-        resolveRepoItem: (async () => ({ number: 7, item_type: "issue", repo_tracked: true })) as never,
+        resolveRepoItem: (async () => ({ number: 7, item_type: itemType, repo_tracked: true })) as never,
       },
     });
     const { issuesStore, navigate } = renderIssueDetail(issueDetail(), undefined, {
@@ -322,41 +322,19 @@ describe("IssueDetail activity view", () => {
 
     await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
 
-    await waitFor(() => expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore + 1));
-    expect(issuesStore.loadIssueDetail).toHaveBeenLastCalledWith(
-      "acme",
-      "widget",
-      7,
-      expect.objectContaining({ provider: "github", repoPath: "acme/widget" }),
-    );
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
-  it("navigates to the pull request route when Add resolves an issue-style link to a pull request", async () => {
-    const added = {
-      provider: "github",
-      platform_host: "github.com",
-      owner: "acme",
-      name: "widget",
-      repo_path: "acme/widget",
-    };
-    const client = makeGeneratedClient({
-      RepositoriesService: {
-        bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,
-        resolveRepoItem: (async () => ({ number: 7, item_type: "pr", repo_tracked: true })) as never,
-      },
-    });
-    const { issuesStore, navigate } = renderIssueDetail(issueDetail(), undefined, {
-      notTracked: true,
-      runtimeClient: client,
-    });
-
-    const button = await screen.findByRole("button", { name: "Add acme/widget" });
-    const loadsBefore = issuesStore.loadIssueDetail.mock.calls.length;
-    await fireEvent.click(button);
-
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/pulls/github/acme/widget/7"));
-    expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore);
+    if (itemType === "issue") {
+      await waitFor(() => expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore + 1));
+      expect(issuesStore.loadIssueDetail).toHaveBeenLastCalledWith(
+        "acme",
+        "widget",
+        7,
+        expect.objectContaining({ provider: "github", repoPath: "acme/widget" }),
+      );
+      expect(navigate).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith("/pulls/github/acme/widget/7"));
+      expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore);
+    }
   });
 
   it.each([false, true])("allows a cached issue draft only for the selected item (mismatch=%s)", async (mismatch) => {

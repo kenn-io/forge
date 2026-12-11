@@ -50,6 +50,11 @@ func TestDaemonStartRestartsOlderDaemonWhenConfirmed(t *testing.T) {
 	require := require.New(t)
 	deps, events := daemonLifecycleTestDeps(t)
 	configPath, record := recordDaemonLifecycleTestRuntime(t, &deps)
+	configHeld := 0
+	deps.acquireConfigLock = func(context.Context, daemon.RuntimeStore, string) (daemonLifecycleLock, error) {
+		configHeld++
+		return countingLock{held: &configHeld}, nil
+	}
 	starts := 0
 	deps.ensureBackground = func(context.Context, string, *config.Config) (daemon.RuntimeRecord, error) {
 		*events = append(*events, "start")
@@ -61,8 +66,10 @@ func TestDaemonStartRestartsOlderDaemonWhenConfirmed(t *testing.T) {
 		}
 		return daemonTestRuntime(42), nil
 	}
+	configHeldWhileAsking := -1
 	deps.confirm = func(string) (bool, error) {
 		*events = append(*events, "ask")
+		configHeldWhileAsking = configHeld
 		return true, nil
 	}
 	var stoppedPID int
@@ -77,6 +84,7 @@ func TestDaemonStartRestartsOlderDaemonWhenConfirmed(t *testing.T) {
 
 	require.NoError(err)
 	assert.Equal(t, []string{"lock", "start", "unlock", "ask", "lock", "stop", "remove", "start", "unlock"}, *events)
+	assert.Equal(t, 0, configHeldWhileAsking, "config lock held while waiting for the answer")
 	assert.Equal(t, record.PID, stoppedPID)
 	assert.Equal(t, "kenn-forge running at http://127.0.0.1:8091 (pid 42)\n", output.String())
 }
@@ -92,9 +100,9 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 	}{
 		{name: "declined", running: "v0.10.0", wantAsked: true},
 		{name: "read failure", running: "v0.10.0", confirmErr: readErr, wantAsked: true},
-		{name: "source build before the release", running: "v0.10.0-5-gdef5678", wantAsked: true},
+		{name: "source build of the running release", running: "v0.11.0-5-gdef5678"},
 		{name: "no confirm hook", running: "v0.10.0", noConfirm: true},
-		{name: "newer release", running: "v0.12.0"},
+		{name: "unparseable running version", running: "dev"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert := assert.New(t)
@@ -127,36 +135,65 @@ func TestDaemonStartKeepsRunningDaemonUnlessRestartConfirmed(t *testing.T) {
 	}
 }
 
-func TestDaemonStartNamesBothDataDirectoriesWhenConfigMoved(t *testing.T) {
-	require := require.New(t)
-	deps, _ := daemonLifecycleTestDeps(t)
-	configPath, record := recordDaemonLifecycleTestRuntime(t, &deps)
-	recorded, err := deps.loadConfig("")
-	require.NoError(err)
-	moved := *recorded
-	moved.DataDir = t.TempDir()
-	deps.loadConfig = func(string) (*config.Config, error) { return &moved, nil }
-	previous := version
-	version = "v0.11.0"
-	t.Cleanup(func() { version = previous })
-	var question string
-	deps.confirm = func(q string) (bool, error) {
-		question = q
-		return true, nil
-	}
-	var stoppedPID int
-	deps.stop = func(_ context.Context, target daemon.RuntimeRecord, _ string, _ time.Duration) error {
-		stoppedPID = target.PID
-		return nil
-	}
+func TestDaemonStartRestartQuestionWhenConfigMoved(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		destinationBusy bool
+	}{
+		{name: "destination free"},
+		{name: "destination already has a daemon", destinationBusy: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			deps, events := daemonLifecycleTestDeps(t)
+			configPath, record := recordDaemonLifecycleTestRuntime(t, &deps)
+			recorded, err := deps.loadConfig("")
+			require.NoError(err)
+			moved := *recorded
+			moved.DataDir = t.TempDir()
+			deps.loadConfig = func(string) (*config.Config, error) { return &moved, nil }
+			previous := version
+			version = "v0.11.0"
+			t.Cleanup(func() { version = previous })
+			if tt.destinationBusy {
+				other := daemonTestRuntime(77)
+				other.Version = "v0.12.0"
+				deps.findVerified = func(_ context.Context, _ daemon.RuntimeStore, dataDir string) (daemon.RuntimeRecord, daemon.PingInfo, bool, error) {
+					if dataDir == moved.DataDir {
+						return other, daemon.PingInfo{PID: other.PID}, true, nil
+					}
+					return daemon.RuntimeRecord{}, daemon.PingInfo{}, false, nil
+				}
+			}
+			asked := false
+			var question string
+			deps.confirm = func(q string) (bool, error) {
+				asked = true
+				question = q
+				return true, nil
+			}
+			var stoppedPID int
+			deps.stop = func(_ context.Context, target daemon.RuntimeRecord, _ string, _ time.Duration) error {
+				*events = append(*events, "stop")
+				stoppedPID = target.PID
+				return nil
+			}
 
-	err = newDaemonLifecycle(deps).Start(t.Context(), configPath, io.Discard)
+			err = newDaemonLifecycle(deps).Start(t.Context(), configPath, io.Discard)
 
-	require.NoError(err)
-	assert.Contains(t, question, fmt.Sprintf(
-		"It uses data_dir %q; your config now points to %q.", recorded.DataDir, moved.DataDir,
-	))
-	assert.Equal(t, record.PID, stoppedPID)
+			if tt.destinationBusy {
+				require.ErrorContains(err, "kenn-forge daemon restart")
+				assert.False(t, asked, "asked to restart though the replacement cannot start")
+				assert.NotContains(t, *events, "stop", "old daemon stopped though the replacement cannot start")
+				return
+			}
+			require.NoError(err)
+			assert.Contains(t, question, fmt.Sprintf(
+				"It uses data_dir %q; your config now points to %q.", recorded.DataDir, moved.DataDir,
+			))
+			assert.Equal(t, record.PID, stoppedPID)
+		})
+	}
 }
 
 func TestDaemonStartKeepsUnrecordedDaemonThatChangedWhileAsking(t *testing.T) {
@@ -166,15 +203,10 @@ func TestDaemonStartKeepsUnrecordedDaemonThatChangedWhileAsking(t *testing.T) {
 	deps.findVerified = func(context.Context, daemon.RuntimeStore, string) (daemon.RuntimeRecord, daemon.PingInfo, bool, error) {
 		return running, daemon.PingInfo{PID: running.PID}, true, nil
 	}
-	starts := 0
 	deps.ensureBackground = func(context.Context, string, *config.Config) (daemon.RuntimeRecord, error) {
-		starts++
-		if starts == 1 {
-			return daemon.RuntimeRecord{}, &daemonruntime.VersionMismatchError{
-				Running: "v0.10.0", Expected: "v0.11.0",
-			}
+		return daemon.RuntimeRecord{}, &daemonruntime.VersionMismatchError{
+			Running: "v0.10.0", Expected: "v0.11.0",
 		}
-		return daemonTestRuntime(42), nil
 	}
 	asked := false
 	deps.confirm = func(string) (bool, error) {
@@ -194,6 +226,13 @@ func TestDaemonStartKeepsUnrecordedDaemonThatChangedWhileAsking(t *testing.T) {
 	require.ErrorIs(t, err, errRestartTargetChanged)
 	assert.True(t, asked)
 	assert.Zero(t, stoppedPID, "stopped a daemon other than the one asked about")
+}
+
+type countingLock struct{ held *int }
+
+func (l countingLock) Release() error {
+	*l.held--
+	return nil
 }
 
 type failFirstWrite struct {

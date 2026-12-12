@@ -536,14 +536,14 @@ describe("status bar counts", () => {
     }, WAIT);
   });
 
-  it("keeps the repo count clear of the right-hand status indicators at 768px", async () => {
-    await page.viewport(768, 900);
+  it("keeps the repo count clear of the right-hand status indicators at 744px", async () => {
+    await page.viewport(744, 900);
     mounted = await mountBrowserApp("/repos", {
       overrides: [
         (req) => {
           if (req.method !== "GET" || !["/api/v1/pulls", "/api/v1/issues"].includes(req.url.pathname)) return null;
           const make = req.url.pathname === "/api/v1/pulls" ? pr : issue;
-          return jsonResponse(Array.from({ length: 120 }, (_, i) => make(i + 1, "open", "acme", `repo-${i % 12}`)));
+          return jsonResponse(Array.from({ length: 12 }, (_, i) => make(i + 1, "open", "acme", `repo-${i}`)));
         },
         (req) =>
           req.method === "GET" && req.url.pathname === "/api/v1/sync/status"

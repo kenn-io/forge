@@ -166,8 +166,22 @@ describe("comment draft persistence", () => {
     finishCommentSubmit(draftKey("pull", "group", "project", 1, "gitlab.example.com", "gitlab"));
     finishCommentSubmit(draftKey("issue", "group", "project", 1, "gitlab.example.com", "gitlab"));
     cleanup();
+    vi.restoreAllMocks();
     localStorage.clear();
     await Effect.runPromise(runtime.disposeEffect);
+  });
+
+  it.each([
+    ["pull", "Win32", "Ctrl+Enter"],
+    ["issue", "Win32", "Ctrl+Enter"],
+    ["pull", "MacIntel", "⌘Enter"],
+    ["issue", "MacIntel", "⌘Enter"],
+  ] as const)("shows the %s comment shortcut for %s", async (kind, platform, shortcut) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    renderCommentHarness({ kind });
+    await waitFor(() => {
+      expect(getCommentEditor().getAttribute("data-placeholder")).toBe(`Write a comment... (${shortcut} to submit)`);
+    });
   });
 
   it.each(["pull", "issue"] as const)(
@@ -861,7 +875,7 @@ describe("comment draft persistence", () => {
     });
   });
 
-  it("submits from the editor with Cmd+Enter", async () => {
+  it.each(["metaKey", "ctrlKey"] as const)("submits from the editor with %s and Enter", async (modifier) => {
     const submitComment = async () => Promise.resolve();
     const submitSpy = vi.fn(submitComment);
 
@@ -878,7 +892,7 @@ describe("comment draft persistence", () => {
     await fireEvent.focus(getCommentEditor());
     await fireEvent.keyDown(getCommentEditor(), {
       key: "Enter",
-      metaKey: true,
+      [modifier]: true,
     });
 
     await waitFor(() => {

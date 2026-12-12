@@ -1999,7 +1999,7 @@
 	      {itemType}
 	      itemNumber={number}
 	      value={replyDraft}
-	      placeholder="Reply to thread... (Cmd+Enter to submit)"
+	      placeholder="Reply to thread..."
 	      disabled={savingReplyThreadID === targetID}
 	      oninput={(nextBody) => {
 	        replyDraft = nextBody;

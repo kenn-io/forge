@@ -32,17 +32,22 @@ describe("NoCodeHostRepos", () => {
     const runtime = makeAppRuntime();
     const { stores } = createAppStores({ runtime });
     stores.settings.setConfiguredRepos([]);
+    const navigate = vi.fn();
     try {
       render(Harness, {
         props: { runtime, issues },
         context: new Map<symbol, unknown>([
           [STORES_KEY, stores],
-          [NAVIGATE_KEY, vi.fn()],
+          [NAVIGATE_KEY, navigate],
           [SIDEBAR_KEY, { toggleSidebar: vi.fn() }],
           [HOST_STATE_KEY, {}],
         ]),
       });
       expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+      expect(navigate).toHaveBeenCalledWith("/workspaces");
+      await fireEvent.click(screen.getByRole("button", { name: "Add one in Settings" }));
+      expect(navigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
     } finally {
       cleanup();
       await Effect.runPromise(runtime.disposeEffect);

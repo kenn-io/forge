@@ -230,6 +230,7 @@ describe("FocusListView search", () => {
 
       render(FocusListView, { props: { listType: "mrs", phonePresentation } });
 
+      expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
       expect(navigate).toHaveBeenCalledWith(path);
       expect(screen.queryByRole("button", { name: "Add one in Settings" })).toBeNull();

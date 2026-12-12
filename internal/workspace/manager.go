@@ -973,39 +973,25 @@ func (m *Manager) CreateAdHoc(
 
 // CreateKataTaskFromProject persists a Kata workspace rooted in a local project.
 func (m *Manager) CreateKataTaskFromProject(ctx context.Context, project *db.Project, metadata db.WorkspaceKataMetadata) (*Workspace, error) {
-	id, err := newWorkspaceID()
-	if err != nil {
-		return nil, err
-	}
-	branch, _, _, _, err := m.pickAdHocBranch(ctx, project.LocalPath, kataWorkspaceBranch(kataTaskBranchID(metadata), metadata.Title), id, false, true)
-	if err != nil {
-		return nil, err
-	}
-	ws := &Workspace{
-		ID: id, ProjectID: project.ID, RepoName: project.DisplayName,
-		ItemType: db.WorkspaceItemTypeKataTask, TmuxSession: "forge-" + id,
-		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating", KataMetadata: &metadata,
-	}
-	setAdHocWorkspaceIdentity(ws, filepath.Join(m.worktreeDir, "local", project.ID), branch, branch)
-	ws.ItemKey = db.KataWorkspaceItemKey(metadata)
-	if err := m.db.InsertWorkspace(ctx, ws); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, fmt.Errorf("%w: %w", ErrWorkspaceDuplicate, err)
-		}
-		return nil, fmt.Errorf("insert workspace: %w", err)
-	}
-	return ws, nil
+	return m.createWorkspaceFromProject(ctx, project, kataWorkspaceBranch(kataTaskBranchID(metadata), metadata.Title), &metadata)
 }
 
 // CreateAdHocFromProject persists an ad-hoc workspace rooted in a local project.
 func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Project, opts CreateAdHocOptions) (*Workspace, error) {
+	return m.createWorkspaceFromProject(ctx, project, opts.BranchName, nil)
+}
+
+func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Project, branchName string, metadata *db.WorkspaceKataMetadata) (*Workspace, error) {
 	id, err := newWorkspaceID()
 	if err != nil {
 		return nil, err
 	}
-	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, opts.BranchName, id, false, true)
+	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, branchName, id, false, true)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, ErrInvalidBranchName) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("check that %s is an accessible Git repository: %w", project.LocalPath, err)
 	}
 	repoDir := filepath.Join(m.worktreeDir, "local", project.ID)
 	ws := &Workspace{
@@ -1014,6 +1000,18 @@ func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Projec
 		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating",
 	}
 	setAdHocWorkspaceIdentity(ws, repoDir, branch, branch)
+	if metadata != nil {
+		ws.ItemType = db.WorkspaceItemTypeKataTask
+		ws.ItemKey = db.KataWorkspaceItemKey(*metadata)
+		ws.KataMetadata = metadata
+		if err := m.db.InsertWorkspace(ctx, ws); err != nil {
+			if isUniqueConstraintError(err) {
+				return nil, fmt.Errorf("%w: %w", ErrWorkspaceDuplicate, err)
+			}
+			return nil, fmt.Errorf("insert workspace: %w", err)
+		}
+		return ws, nil
+	}
 	if err := m.persistAdHocWorkspace(ctx, ws, repoDir, project.LocalPath, requested, attempt, nil); err != nil {
 		return nil, fmt.Errorf("insert workspace: %w", err)
 	}

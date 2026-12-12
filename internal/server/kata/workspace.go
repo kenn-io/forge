@@ -76,6 +76,7 @@ type kataProjectMappingDiagnostic struct {
 	Status      string                   `json:"status"`
 	Source      string                   `json:"source,omitempty"`
 	Repo        *httpapi.RepoRefResponse `json:"repo,omitempty"`
+	ProjectPath string                   `json:"project_path,omitempty"`
 }
 
 type kataProjectMappingsInput struct {
@@ -196,6 +197,9 @@ func unavailableKataWorkspaceTarget(status, source string) KataWorkspaceTargetRe
 		reason = "Link this project to a repository in Settings, Kata mappings."
 	case "ambiguous":
 		reason = "Multiple repositories match this Kata project. Choose one in Settings, Kata mappings."
+		if source == "local_project" {
+			reason = "Multiple local projects match this Kata project. Remove the extra ones."
+		}
 	case "invalid":
 		reason = "The configured Kata project mapping is invalid. Update it in Settings, Kata mappings."
 	case "error":
@@ -289,7 +293,7 @@ func (h *Handler) createKataWorkspace(
 					return h.kataWorkspaceCreateOutput(ctx, existing.ID, false)
 				}
 			}
-			return nil, httpapi.Internal("create Kata workspace: " + err.Error())
+			return nil, kataWorkspaceCreateError(err)
 		}
 		output, err := h.kataWorkspaceCreateOutput(ctx, ws.ID, true)
 		if err != nil {
@@ -337,15 +341,8 @@ func (h *Handler) createKataWorkspace(
 			if getErr == nil && existing != nil {
 				return h.kataWorkspaceCreateOutput(ctx, existing.ID, false)
 			}
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this Kata task", nil)
 		}
-		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, err.Error(), nil)
-		}
-		if errors.Is(err, workspace.ErrInvalidBranchName) {
-			return nil, httpapi.Validation("body.short_id", err.Error())
-		}
-		return nil, httpapi.Internal("create Kata workspace: " + err.Error())
+		return nil, kataWorkspaceCreateError(err)
 	}
 
 	output, err := h.kataWorkspaceCreateOutput(ctx, ws.ID, true)
@@ -354,6 +351,19 @@ func (h *Handler) createKataWorkspace(
 	}
 	h.workspaceAPI.RunWorkspaceSetupWithBasePath(ws, target.BasePath)
 	return output, nil
+}
+
+func kataWorkspaceCreateError(err error) error {
+	if errors.Is(err, workspace.ErrWorkspaceDuplicate) {
+		return httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this Kata task", nil)
+	}
+	if errors.Is(err, workspace.ErrWorkspaceNotFound) {
+		return httpapi.NotFound(httpapi.CodeNotFound, err.Error(), nil)
+	}
+	if errors.Is(err, workspace.ErrInvalidBranchName) {
+		return httpapi.Validation("body.short_id", err.Error())
+	}
+	return httpapi.Internal("create Kata workspace: " + err.Error())
 }
 
 func (h *Handler) canonicalKataWorkspaceMetadata(
@@ -446,7 +456,7 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "configured_clone"}, nil
 	}
 	if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(
-		projects, metadata.ProjectUID, metadata.ProjectName,
+		projects, metadata.ProjectUID, metadata.ProjectName, false,
 	); matches == 1 {
 		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "registered_project"}, nil
 	} else if matches > 1 {
@@ -461,30 +471,12 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 	} else if matches > 1 {
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "tracked_repo"}, nil
 	}
-	for _, byID := range []bool{true, false} {
-		var local *db.Project
-		for i := range projects {
-			project := &projects[i]
-			if project.IsStale || project.PlatformIdentity != nil {
-				continue
-			}
-			kataProject, _ := readKataProjectTOML(project.LocalPath)
-			matches := kataProject.matchesProjectUID(metadata.ProjectUID)
-			if !byID {
-				matches = !kataProject.hasIdentifier() && strings.TrimSpace(metadata.ProjectName) != "" &&
-					(strings.EqualFold(kataProject.Name, metadata.ProjectName) || (!kataProject.hasAnyProjectMetadata() && strings.EqualFold(project.DisplayName, metadata.ProjectName)))
-			}
-			if !matches {
-				continue
-			}
-			if local != nil {
-				return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "local_project"}, nil
-			}
-			local = project
-		}
-		if local != nil {
-			return kataWorkspaceRepoResolution{Target: kataResolvedWorkspaceRepo{Project: local, BasePath: local.LocalPath}, Status: "mapped", Source: "local_project"}, nil
-		}
+	if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(
+		projects, metadata.ProjectUID, metadata.ProjectName, true,
+	); matches == 1 {
+		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "local_project"}, nil
+	} else if matches > 1 {
+		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "local_project"}, nil
 	}
 	return kataWorkspaceRepoResolution{Status: "unmapped"}, nil
 }
@@ -560,53 +552,53 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 	projects []db.Project,
 	projectUID string,
 	projectName string,
+	local bool,
 ) (kataResolvedWorkspaceRepo, int) {
-	if target, matches := kataRegisteredProjectRepoMatches(projects, func(project db.Project) bool {
-		metadata, ok := readKataProjectTOML(project.LocalPath)
-		return ok && metadata.matchesProjectUID(projectUID)
-	}); matches != 0 {
-		return target, matches
-	}
-
 	name := strings.TrimSpace(projectName)
-	if name == "" {
-		return kataResolvedWorkspaceRepo{}, 0
-	}
-	if target, matches := kataRegisteredProjectRepoMatches(projects, func(project db.Project) bool {
-		metadata, ok := readKataProjectTOML(project.LocalPath)
-		return ok && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name)
-	}); matches != 0 {
-		return target, matches
-	}
-
-	return kataRegisteredProjectRepoMatches(projects, func(project db.Project) bool {
-		if metadata, ok := readKataProjectTOML(project.LocalPath); ok && metadata.hasAnyProjectMetadata() {
-			return false
-		}
-		identity := project.PlatformIdentity
-		return strings.EqualFold(project.DisplayName, name) ||
-			strings.EqualFold(identity.Name, name) ||
-			strings.EqualFold(identity.Owner+"/"+identity.Name, name)
-	})
-}
-
-func kataRegisteredProjectRepoMatches(
-	projects []db.Project,
-	matches func(db.Project) bool,
-) (kataResolvedWorkspaceRepo, int) {
-	matched := make(map[string]kataResolvedWorkspaceRepo)
+	matched := [3]map[string]kataResolvedWorkspaceRepo{{}, {}, {}}
 	for _, project := range projects {
-		if project.IsStale || project.PlatformIdentity == nil || !matches(project) {
+		if project.IsStale || (project.PlatformIdentity == nil) != local {
 			continue
 		}
-		target := kataResolvedRepoFromProject(project)
-		matched[kataResolvedRepoKey(target)+"\x00"+filepath.Clean(project.LocalPath)] = target
+		metadata, ok := readKataProjectTOML(project.LocalPath)
+		tier := -1
+		switch {
+		case ok && metadata.matchesProjectUID(projectUID):
+			tier = 0
+		case name != "" && ok && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name):
+			tier = 1
+		case name != "" && (!ok || !metadata.hasAnyProjectMetadata()):
+			if local && !ok {
+				if _, err := os.Lstat(filepath.Join(project.LocalPath, ".kata.toml")); !errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+			}
+			identity := project.PlatformIdentity
+			if strings.EqualFold(project.DisplayName, name) || (identity != nil &&
+				(strings.EqualFold(identity.Name, name) || strings.EqualFold(identity.Owner+"/"+identity.Name, name))) {
+				tier = 2
+			}
+		}
+		if tier < 0 {
+			continue
+		}
+		var target kataResolvedWorkspaceRepo
+		key := filepath.Clean(project.LocalPath)
+		if local {
+			target = kataResolvedWorkspaceRepo{Project: &project, BasePath: project.LocalPath}
+		} else {
+			target = kataResolvedRepoFromProject(project)
+			key = kataResolvedRepoKey(target) + "\x00" + key
+		}
+		matched[tier][key] = target
 	}
-	if len(matched) != 1 {
-		return kataResolvedWorkspaceRepo{}, len(matched)
-	}
-	for _, target := range matched {
-		return target, 1
+	for _, candidates := range matched {
+		if len(candidates) > 1 {
+			return kataResolvedWorkspaceRepo{}, len(candidates)
+		}
+		for _, target := range candidates {
+			return target, 1
+		}
 	}
 	return kataResolvedWorkspaceRepo{}, 0
 }
@@ -811,6 +803,7 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 		return kataProjectTOML{}, false
 	}
 	var doc struct {
+		Version int `toml:"version"`
 		Project struct {
 			UID      string `toml:"uid"`
 			Identity string `toml:"identity"`
@@ -818,6 +811,9 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 		} `toml:"project"`
 	}
 	if _, err := toml.Decode(string(raw), &doc); err != nil {
+		return kataProjectTOML{}, false
+	}
+	if doc.Version > 1 {
 		return kataProjectTOML{}, false
 	}
 	return kataProjectTOML{
@@ -919,6 +915,8 @@ func (h *Handler) getKataProjectMappings(
 				resolution.Target.Owner, resolution.Target.Name,
 			)
 			diagnostic.Repo = &repo
+		} else if resolution.Status == "mapped" {
+			diagnostic.ProjectPath = resolution.Target.Project.LocalPath
 		}
 		out.Body.Projects = append(out.Body.Projects, diagnostic)
 	}

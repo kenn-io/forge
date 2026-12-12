@@ -454,6 +454,7 @@
                 <span class="mapping-meta">Inferred repository: {project.repo.repo_path}</span>
               {:else if project.source === "local_project" && project.status === "mapped"}
                 <span>Local project</span>
+                <span class="mapping-meta">{project.project_path}</span>
               {:else}
                 <span class="mapping-empty">No inferred project</span>
               {/if}

@@ -110,11 +110,12 @@ describe("KataProjectMappingsSettings", () => {
   it("shows a matched local project", async () => {
     mockGetKataProjectMappings.mockReturnValue(Effect.succeed({
       daemon_id: "work",
-      projects: [{ daemon_id: "work", project_uid: "project-local", project_name: "Widget", status: "mapped", source: "local_project" }],
+      projects: [{ daemon_id: "work", project_uid: "project-local", project_name: "Widget", status: "mapped", source: "local_project", project_path: "/projects/widget" }],
       targets: [],
     }));
     render(KataProjectMappingsSettings, { props: { mappings: [], onUpdate: vi.fn() } });
     await waitFor(() => expect(screen.getAllByText("Local project")).toHaveLength(2));
+    expect(screen.getByText("/projects/widget")).toBeTruthy();
     expect(screen.queryByText("No inferred project")).toBeNull();
   });
 

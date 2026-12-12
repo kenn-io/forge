@@ -201,7 +201,7 @@
       if (input.required && missing) {
         next[input.name] = `${input.name} is required.`;
       } else if (value === undefined) {
-        next[input.name] = "Choose a value or leave it blank.";
+        next[input.name] = "Choose a value or leave it blank to use the workflow's default.";
       } else if (!missing && input.type === "number" && (typeof value !== "number" || !Number.isFinite(value))) {
         next[input.name] = `${input.name} must be a finite number.`;
       }

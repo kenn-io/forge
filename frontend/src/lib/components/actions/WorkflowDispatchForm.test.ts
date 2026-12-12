@@ -315,7 +315,9 @@ describe("WorkflowDispatchForm", () => {
       });
       expect(dropdown("target").textContent).toContain("Select an option");
       await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-      expect(screen.getByRole("alert").textContent).toBe("Choose a value or leave it blank.");
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Choose a value or leave it blank to use the workflow's default.",
+      );
       expect(props.onsubmit).not.toHaveBeenCalled();
       // The dropped value stays unselected when its option returns on a later reload.
       await view.rerender({

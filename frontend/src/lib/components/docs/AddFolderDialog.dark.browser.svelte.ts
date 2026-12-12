@@ -66,4 +66,18 @@ describe("AddFolderDialog in dark mode", () => {
     const cancel = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!;
     expect(cancel.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
   });
+
+  it("fits a loaded folder list and the dialog's actions on a phone screen", async () => {
+    await page.viewport(390, 664);
+    const api = createMockDocsBackend();
+    await render(AddFolderDialogTestHarness, {
+      props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn(), daemonRoster: ["home", "work"] },
+    });
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Documents"));
+
+    const cancel = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!;
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(cancel.getBoundingClientRect().bottom).toBeLessThanOrEqual(dialog.getBoundingClientRect().bottom);
+  });
 });

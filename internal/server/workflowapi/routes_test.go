@@ -242,9 +242,10 @@ func TestWorkflowCatalogPreservesEmptyDefaults(t *testing.T) {
 			status, body := workflowRequest(t, mux, http.MethodGet, path, nil)
 			require.Equal(t, http.StatusOK, status)
 			inputs := body["workflows"].([]any)[0].(map[string]any)["inputs"].([]any)
-			assert.Equal(t, "", inputs[0].(map[string]any)["default"])
+			assert.IsType(t, "", inputs[0].(map[string]any)["default"])
+			assert.Empty(t, inputs[0].(map[string]any)["default"])
 			assert.Equal(t, false, inputs[1].(map[string]any)["default"])
-			assert.Equal(t, float64(0), inputs[2].(map[string]any)["default"])
+			assert.InDelta(t, float64(0), inputs[2].(map[string]any)["default"], 0)
 			assert.NotContains(t, inputs[3].(map[string]any), "default")
 		})
 	}

@@ -705,7 +705,7 @@
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <div class="mobile-activity-empty">
         {NO_CODE_HOST_REPOS_TITLE}.<br />
-        {START_WORKSPACE_GUIDANCE}<br />
+        <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
         <button class="settings-link" onclick={() => navigate("/m/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </div>
     {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
@@ -1138,6 +1138,11 @@
     background: var(--bg-surface);
     font-size: var(--font-size-sm);
     text-align: center;
+  }
+
+  .state-guidance {
+    display: block;
+    text-wrap: balance;
   }
 
   .mobile-activity-error {

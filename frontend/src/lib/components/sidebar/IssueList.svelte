@@ -374,7 +374,7 @@
   <ScrollBox class="list-body" label="Issues" bind:viewport={listViewport}>
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <p class="state-message">{NO_CODE_HOST_REPOS_TITLE}.<br />
-        {START_WORKSPACE_GUIDANCE}<br />
+        <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
         <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
         &middot;
         <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button></p>
@@ -544,6 +544,11 @@
     font-size: var(--font-size-md);
     color: var(--text-muted);
     text-align: center;
+  }
+
+  .state-guidance {
+    display: block;
+    text-wrap: balance;
   }
 
   .state-retry {

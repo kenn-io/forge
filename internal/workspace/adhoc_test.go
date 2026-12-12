@@ -918,7 +918,7 @@ func TestGeneratedKataBindingsDoNotDirtyWorkspace(t *testing.T) {
 			if kind == "local" {
 				assert.FileExists(t, filepath.Join(ws.WorktreePath, ".kata.toml"))
 			}
-			dirty, err := dirtyFiles(t.Context(), ws.WorktreePath)
+			dirty, err := dirtyFiles(t.Context(), ws.WorktreePath, source)
 			require.NoError(t, err)
 			assert.Empty(t, dirty, "generated bindings must not block workspace actions")
 			if kind == "local" {
@@ -926,13 +926,13 @@ func TestGeneratedKataBindingsDoNotDirtyWorkspace(t *testing.T) {
 				binding, err := os.ReadFile(path)
 				require.NoError(t, err)
 				require.NoError(t, os.WriteFile(path, append(binding, []byte("# user edit\n")...), 0o644))
-				dirty, err := dirtyFiles(t.Context(), ws.WorktreePath)
+				dirty, err := dirtyFiles(t.Context(), ws.WorktreePath, source)
 				require.NoError(t, err)
 				assert.Contains(t, dirty, ".kata.toml", "changes to the binding must remain visible")
 				require.NoError(t, os.WriteFile(path, binding, 0o644))
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(ws.WorktreePath, "notes.txt"), []byte("user work"), 0o644))
-			dirty, err = dirtyFiles(t.Context(), ws.WorktreePath)
+			dirty, err = dirtyFiles(t.Context(), ws.WorktreePath, source)
 			require.NoError(t, err)
 			assert.Contains(t, dirty, "notes.txt")
 			require.NoError(t, os.Remove(filepath.Join(ws.WorktreePath, "notes.txt")))
@@ -940,6 +940,57 @@ func TestGeneratedKataBindingsDoNotDirtyWorkspace(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, dirty, "an untouched workspace must be removable without force")
 			assert.Equal(t, before, runWorkspaceTestGit(t, source, "status", "--porcelain"))
+		})
+	}
+}
+
+func TestKataWorkspaceFromLinkedCheckoutUsesItsOwnBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name, primaryBinding string
+	}{
+		{name: "primary has no binding"},
+		{name: "primary has another binding", primaryBinding: "version = 1\n[project]\nname = \"Other\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_HOME", t.TempDir())
+			t.Setenv("KATA_SERVER", "")
+			primary := gitfixture.ScratchDir(t)
+			initFingerprintRepo(t, primary)
+			linked := filepath.Join(t.TempDir(), "linked")
+			runWorkspaceTestGit(t, primary, "worktree", "add", "-b", "linked", linked, "HEAD")
+			if tc.primaryBinding != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(primary, ".kata.toml"), []byte(tc.primaryBinding), 0o644))
+			}
+			const binding = "version = 1\n[project]\nname = \"Widget\"\n"
+			require.NoError(t, os.WriteFile(filepath.Join(linked, ".kata.toml"), []byte(binding), 0o644))
+			database := openTestDB(t)
+			project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: linked, DefaultBranch: "main"})
+			require.NoError(t, err)
+			manager := newTestManager(t, database, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: "local", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+			require.NoError(t, err)
+			require.NoError(t, manager.Setup(t.Context(), ws))
+			copied := filepath.Join(ws.WorktreePath, ".kata.toml")
+			contents, err := os.ReadFile(copied)
+			require.NoError(t, err)
+			require.Equal(t, binding, string(contents))
+			err = manager.PullWorktreeBranch(t.Context(), ws.ID, "", "", "", "", "")
+			require.ErrorIs(t, err, ErrWorktreeNoUpstream, "the generated binding must not block branch sync")
+			require.NoError(t, os.WriteFile(copied, []byte(binding+"# user change\n"), 0o644))
+			err = manager.PullWorktreeBranch(t.Context(), ws.ID, "", "", "", "", "")
+			require.ErrorIs(t, err, ErrWorktreeDirty, "edits to the copied binding must remain visible")
+			dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(t, err)
+			assert.Contains(t, dirty, ".kata.toml")
+			require.NoError(t, os.WriteFile(copied, []byte(binding), 0o644))
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(t, err)
+			assert.Empty(t, dirty, "an unchanged copy must not block deletion")
+			contents, err = os.ReadFile(filepath.Join(linked, ".kata.toml"))
+			require.NoError(t, err)
+			assert.Equal(t, binding, string(contents))
 		})
 	}
 }

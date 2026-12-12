@@ -3633,7 +3633,7 @@ func (m *Manager) Delete(
 
 	// Deleting a workspace on an external worktree leaves its files in place.
 	if !force && !ws.ExternalWorktree {
-		files, checkErr := dirtyFiles(ctx, ws.WorktreePath)
+		files, checkErr := dirtyFiles(ctx, ws.WorktreePath, m.copiedKataSource(ctx, ws))
 		if checkErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
 			// Worktree may be missing/corrupt — surface as a
 			// dirty-state response so the UI can offer force-delete.
@@ -5912,15 +5912,16 @@ func runBuiltCmd(ctx context.Context, cmd *exec.Cmd) error {
 	return nil
 }
 
-// dirtyFiles returns the list of uncommitted files in a worktree.
+// dirtyFiles returns the list of uncommitted files in a worktree. kataSource
+// is the checkout setup copied .kata.toml from, or "".
 func dirtyFiles(
-	ctx context.Context, worktreePath string,
+	ctx context.Context, worktreePath, kataSource string,
 ) ([]string, error) {
 	files, err := gitStatusFiles(ctx, worktreePath)
 	if err != nil {
 		return nil, err
 	}
-	return dropCopiedKataBinding(ctx, worktreePath, files), nil
+	return dropCopiedKataBinding(ctx, worktreePath, kataSource, files), nil
 }
 
 func gitStatusFiles(

@@ -134,20 +134,32 @@ func pinKataDaemon(ctx context.Context, destination, daemonID string, keep bool)
 	return file.Close()
 }
 
+// copiedKataSource returns the project checkout setup copied .kata.toml from,
+// or "" when the workspace has no such copy.
+func (m *Manager) copiedKataSource(ctx context.Context, ws *Workspace) string {
+	if ws == nil || ws.ProjectID == "" || ws.KataMetadata == nil {
+		return ""
+	}
+	project, err := m.workspaceProject(ctx, ws)
+	if err != nil || project == nil {
+		return ""
+	}
+	return project.LocalPath
+}
+
 // dropCopiedKataBinding hides an untracked .kata.toml that matches the one in
-// the project checkout the worktree was made from. Setup copies it there, so
-// it isn't the user's work; once the user edits it, it shows again.
-func dropCopiedKataBinding(ctx context.Context, worktreePath string, files []string) []string {
-	if !slices.Contains(files, ".kata.toml") {
+// kataSource, the project checkout setup copied it from. It isn't the user's
+// work; once the user edits it, it shows again.
+func dropCopiedKataBinding(ctx context.Context, worktreePath, kataSource string, files []string) []string {
+	if kataSource == "" || !slices.Contains(files, ".kata.toml") {
 		return files
 	}
 	untracked, err := gitOutput(ctx, worktreePath, "ls-files", "--others", "--exclude-standard", "--", ".kata.toml")
-	commonDir, dirErr := worktreeCommonGitDir(ctx, worktreePath)
-	if err != nil || dirErr != nil || strings.TrimSpace(untracked) == "" || filepath.Base(commonDir) != ".git" {
+	if err != nil || strings.TrimSpace(untracked) == "" {
 		return files
 	}
 	copied, err := os.ReadFile(filepath.Join(worktreePath, ".kata.toml"))
-	source, srcErr := os.ReadFile(filepath.Join(filepath.Dir(commonDir), ".kata.toml"))
+	source, srcErr := os.ReadFile(filepath.Join(kataSource, ".kata.toml"))
 	if err != nil || srcErr != nil || !bytes.Equal(copied, source) {
 		return files
 	}

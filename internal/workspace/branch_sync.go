@@ -91,7 +91,7 @@ func (m *Manager) PushWorktreeBranch(
 		ctx = gitclone.WithRequiredCredential(ctx)
 	}
 	run := m.branchSyncGit(platformName, platformHost, owner, name, validated != nil && validated.ProjectID != "")
-	return pushWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir)
+	return pushWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir, m.copiedKataSource(ctx, validated))
 }
 
 // PullWorktreeBranch fast-forwards the current branch from its configured
@@ -118,7 +118,7 @@ func (m *Manager) PullWorktreeBranch(
 		ctx = gitclone.WithRequiredCredential(ctx)
 	}
 	run := m.branchSyncGit(platformName, platformHost, owner, name, validated != nil && validated.ProjectID != "")
-	return pullWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir)
+	return pullWorktreeBranch(ctx, m.branchSyncFetchRecovery(run, validated), dir, m.copiedKataSource(ctx, validated))
 }
 
 func (m *Manager) branchSyncFetchRecovery(run networkedBranchGit, ws *Workspace) networkedBranchGit {
@@ -181,9 +181,9 @@ func (m *Manager) validateBranchSyncLaunchSpec(
 func pushWorktreeBranch(
 	ctx context.Context,
 	run networkedBranchGit,
-	dir string,
+	dir, kataSource string,
 ) error {
-	if err := ensureBranchSyncClean(ctx, dir); err != nil {
+	if err := ensureBranchSyncClean(ctx, dir, kataSource); err != nil {
 		return err
 	}
 	upstream, err := currentBranchUpstream(ctx, dir)
@@ -271,8 +271,8 @@ func pushBranch(ctx context.Context, run networkedBranchGit, dir string, upstrea
 	return nil
 }
 
-func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir string) error {
-	if err := ensureBranchSyncClean(ctx, dir); err != nil {
+func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir, kataSource string) error {
+	if err := ensureBranchSyncClean(ctx, dir, kataSource); err != nil {
 		return err
 	}
 	upstream, err := currentBranchUpstream(ctx, dir)
@@ -298,8 +298,8 @@ func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir string)
 	return nil
 }
 
-func ensureBranchSyncClean(ctx context.Context, dir string) error {
-	dirty, err := dirtyFiles(ctx, dir)
+func ensureBranchSyncClean(ctx context.Context, dir, kataSource string) error {
+	dirty, err := dirtyFiles(ctx, dir, kataSource)
 	if err != nil {
 		return fmt.Errorf("check worktree dirty state: %w", err)
 	}

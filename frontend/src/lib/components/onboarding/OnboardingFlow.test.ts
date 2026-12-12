@@ -437,6 +437,30 @@ describe("OnboardingFlow", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
+  it("describes the local list neutrally after adding a repository outside ~/code", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({
+        home_dir: "/home/user",
+        repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
+      }),
+    );
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/v1/filesystem/validate-repo")
+        return Response.json({ is_valid: true, root_path: "/home/user/proj" });
+      return fallback(input, init);
+    });
+    renderFlow(storeFixture().stores);
+    await screen.findByRole("checkbox", { name: /alpha/ });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Other location" }), { target: { value: "~/proj" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByText("~/proj");
+    expect(screen.getByText("Repositories on this computer. Works without an account.")).toBeTruthy();
+    expect(screen.queryByText(/Found in ~\/code/)).toBeNull();
+  });
+
   it("counts a quoted pasted path once and ignores empty quotes", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({

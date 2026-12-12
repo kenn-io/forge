@@ -19,9 +19,7 @@ describe("AddFolderDialog browser path field", () => {
     await field.fill("/Users/mock/Documents");
     await userEvent.keyboard("{Enter}");
 
-    await vi.waitFor(() =>
-      expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal)),
-    );
+    await vi.waitFor(() => expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal)));
     expect(addFolder).not.toHaveBeenCalled();
   });
 });

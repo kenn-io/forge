@@ -164,7 +164,9 @@ describe("AddFolderDialog", () => {
     expect(browse.mock.calls.length).toBe(calls + 1);
     expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal));
     release!();
-    await waitFor(() => expect((screen.getByLabelText("Folder to browse") as HTMLInputElement).value).toBe("/Users/mock/Documents"));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Folder to browse") as HTMLInputElement).value).toBe("/Users/mock/Documents"),
+    );
   });
 
   test("opening a folder hides the previous folder's rows until its listing arrives", async () => {
@@ -173,7 +175,14 @@ describe("AddFolderDialog", () => {
     const browse = vi.spyOn(api, "browseDirectories");
     renderDialog({ api });
     await waitFor(() => screen.getByText("Documents"));
-    const sibling = screen.getAllByRole("button").find((b) => b.textContent?.trim() !== "Documents" && b.closest(".docs-folder-picker") && /^(Projects|Pictures|Downloads|Notes)$/.test(b.textContent?.trim() ?? ""));
+    const sibling = screen
+      .getAllByRole("button")
+      .find(
+        (b) =>
+          b.textContent?.trim() !== "Documents" &&
+          b.closest(".docs-folder-picker") &&
+          /^(Projects|Pictures|Downloads|Notes)$/.test(b.textContent?.trim() ?? ""),
+      );
     expect(sibling).toBeDefined();
     const siblingName = sibling!.textContent!.trim();
     let release: (() => void) | undefined;

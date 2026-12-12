@@ -437,6 +437,24 @@ describe("OnboardingFlow", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
+  it("describes the local list neutrally after adding a repository outside ~/code", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({
+        home_dir: "/home/user",
+        repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
+      }),
+    );
+    renderFlow(storeFixture().stores);
+    await screen.findByRole("checkbox", { name: /alpha/ });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Other location" }), {
+      target: { value: "/home/user/proj" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByText("~/proj");
+    expect(screen.getByText("Works without an account.")).toBeTruthy();
+    expect(screen.queryByText(/Found in ~\/code/)).toBeNull();
+  });
+
   it("counts a quoted pasted path once and ignores empty quotes", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({

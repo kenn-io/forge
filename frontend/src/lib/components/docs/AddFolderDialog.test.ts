@@ -84,12 +84,181 @@ describe("AddFolderDialog", () => {
     expect(screen.queryByText("folder listing unavailable")).toBeNull();
   });
 
+  test("a failed first listing shows the error without rows or an empty-folder message", async () => {
+    const api = createMockDocsBackend();
+    vi.spyOn(api, "browseDirectories").mockRejectedValue(new Error("folder listing unavailable"));
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("folder listing unavailable"));
+
+    expect(screen.queryByText("No subfolders here.")).toBeNull();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Use this folder" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  test("a failed typed folder leaves no old rows to open or pick", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    const browse = vi.spyOn(api, "browseDirectories");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    browse.mockRejectedValueOnce(new Error("no such folder"));
+    const field = screen.getByLabelText("Folder to browse") as HTMLInputElement;
+
+    await fireEvent.input(field, { target: { value: "/Users/mock/Missing" } });
+    await fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() => screen.getByText("no such folder"));
+    expect(screen.queryByRole("button", { name: "Documents" })).toBeNull();
+    expect(field.value).toBe("/Users/mock/Missing");
+    expect(screen.getByRole("button", { name: "Use this folder" }).hasAttribute("disabled")).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
+    expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("");
+
+    browse.mockImplementation(originalBrowse);
+    await fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(browse).toHaveBeenLastCalledWith("/Users/mock/Missing", expect.any(AbortSignal)));
+  });
+
+  test("a listing that finishes after the person typed keeps what they typed", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    let release: (() => void) | undefined;
+    vi.spyOn(api, "browseDirectories").mockImplementation(
+      (path, signal) =>
+        new Promise((resolve, reject) => {
+          release = () => originalBrowse(path, signal).then(resolve, reject);
+        }),
+    );
+    renderDialog({ api });
+    const field = screen.getByLabelText("Folder to browse") as HTMLInputElement;
+    await waitFor(() => expect(release).toBeDefined());
+
+    await fireEvent.input(field, { target: { value: "/Users/mock/Pro" } });
+    release!();
+
+    await waitFor(() => screen.getByText("Documents"));
+    expect(field.value).toBe("/Users/mock/Pro");
+  });
+
+  test("Refresh and Up don't act on the old folder while a clicked folder is loading", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    const browse = vi.spyOn(api, "browseDirectories");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    let release: (() => void) | undefined;
+    browse.mockImplementation(
+      (path, signal) =>
+        new Promise((resolve, reject) => {
+          release = () => originalBrowse(path, signal).then(resolve, reject);
+        }),
+    );
+
+    await fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+    await waitFor(() => expect(release).toBeDefined());
+    expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal));
+    expect(screen.getByRole("button", { name: "Up" }).hasAttribute("disabled")).toBe(true);
+    const calls = browse.mock.calls.length;
+    await fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(browse.mock.calls.length).toBe(calls + 1);
+    expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal));
+    release!();
+    await waitFor(() =>
+      expect((screen.getByLabelText("Folder to browse") as HTMLInputElement).value).toBe("/Users/mock/Documents"),
+    );
+  });
+
+  test("opening a folder hides the previous folder's rows until its listing arrives", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    const browse = vi.spyOn(api, "browseDirectories");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    const sibling = screen
+      .getAllByRole("button")
+      .find(
+        (b) =>
+          b.textContent?.trim() !== "Documents" &&
+          b.closest(".docs-folder-picker") &&
+          /^(Projects|Pictures|Downloads|Notes)$/.test(b.textContent?.trim() ?? ""),
+      );
+    expect(sibling).toBeDefined();
+    const siblingName = sibling!.textContent!.trim();
+    let release: (() => void) | undefined;
+    browse.mockImplementation(
+      (path, signal) =>
+        new Promise((resolve, reject) => {
+          release = () => originalBrowse(path, signal).then(resolve, reject);
+        }),
+    );
+
+    await fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+    await waitFor(() => expect(release).toBeDefined());
+
+    expect(screen.queryByRole("button", { name: siblingName })).toBeNull();
+    release!();
+  });
+
+  test("a path typed during the first listing can't be swapped for the folder that loads", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    let release: (() => void) | undefined;
+    vi.spyOn(api, "browseDirectories").mockImplementation(
+      (path, signal) =>
+        new Promise((resolve, reject) => {
+          release = () => originalBrowse(path, signal).then(resolve, reject);
+        }),
+    );
+    renderDialog({ api });
+    const field = screen.getByLabelText("Folder to browse") as HTMLInputElement;
+    await waitFor(() => expect(release).toBeDefined());
+    await fireEvent.input(field, { target: { value: "/work/notes" } });
+    release!();
+    await waitFor(() => screen.getByText("Documents"));
+
+    const use = screen.getByRole("button", { name: "Use this folder" });
+    expect(use.hasAttribute("disabled")).toBe(true);
+  });
+
+  test("editing the browser path turns 'Use this folder' off until that path is listed", async () => {
+    const api = createMockDocsBackend();
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    const field = screen.getByLabelText("Folder to browse") as HTMLInputElement;
+    const use = screen.getByRole("button", { name: "Use this folder" });
+    expect(use.hasAttribute("disabled")).toBe(false);
+
+    await fireEvent.input(field, { target: { value: "/Users/mock/Documents" } });
+    expect(use.hasAttribute("disabled")).toBe(true);
+
+    await fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(use.hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(use);
+    expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("/Users/mock/Documents");
+  });
+
   test("'Use this folder' copies the current browser path into the input", async () => {
     renderDialog();
     await waitFor(() => screen.getByText("Documents"));
     await fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
     const input = screen.getByPlaceholderText("~/Notes") as HTMLInputElement;
     expect(input.value).toBe("/Users/mock");
+  });
+
+  test("a click on a folder opens it and the path field shows it", async () => {
+    const api = createMockDocsBackend();
+    const browse = vi.spyOn(api, "browseDirectories");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+
+    await fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+
+    await waitFor(() => expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal)));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Folder to browse") as HTMLInputElement).value).toBe("/Users/mock/Documents"),
+    );
+    expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("");
   });
 
   test("submit calls api.addFolder and fires onAdded with the result", async () => {

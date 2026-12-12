@@ -239,7 +239,14 @@ describe("WorkflowDispatchForm", () => {
     const onsubmit = vi.fn();
     render(WorkflowDispatchForm, {
       workflow: workflow([
-        { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["", "eu", "us"] },
+        {
+          name: "region",
+          type: "choice",
+          required: false,
+          has_default: true,
+          default: "eu",
+          options: ["", "eu", "us"],
+        },
       ]),
       environments,
       initialRef: "main",

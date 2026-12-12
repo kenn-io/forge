@@ -205,6 +205,10 @@
     overflow-wrap: anywhere;
   }
 
+  .provider-copy > p[role="alert"] {
+    white-space: pre-line;
+  }
+
   .account-actions span {
     color: var(--text-muted);
     font-size: var(--font-size-sm);

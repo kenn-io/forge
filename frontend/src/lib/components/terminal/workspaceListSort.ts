@@ -50,6 +50,10 @@ export const defaultWorkspaceListDisplayOptions: WorkspaceListDisplayOptions = {
 
 const sortStorageKey = "kenn-forge:workspaceListSort";
 const displayStorageKey = "kenn-forge:workspaceListDisplayOptions";
+const displayOptionsSchema = Schema.Struct({
+  showOrgNames: Schema.optionalKey(Schema.Boolean),
+  showDiffStats: Schema.optionalKey(Schema.Boolean),
+});
 const pinsStorageKey = "kenn-forge:pinnedWorkspaces";
 const orderStorageKey = "kenn-forge:workspaceOrder";
 
@@ -204,15 +208,8 @@ export function loadWorkspaceListDisplayOptions(): WorkspaceListDisplayOptions {
     const raw = storedText(displayStorageKey).value;
     if (!raw) return { ...defaultWorkspaceListDisplayOptions };
 
-    const value = JSON.parse(raw) as Partial<WorkspaceListDisplayOptions>;
-    return {
-      showOrgNames:
-        typeof value.showOrgNames === "boolean" ? value.showOrgNames : defaultWorkspaceListDisplayOptions.showOrgNames,
-      showDiffStats:
-        typeof value.showDiffStats === "boolean"
-          ? value.showDiffStats
-          : defaultWorkspaceListDisplayOptions.showDiffStats,
-    };
+    const value = Schema.decodeUnknownSync(displayOptionsSchema)(JSON.parse(raw));
+    return { ...defaultWorkspaceListDisplayOptions, ...value };
   } catch {
     return { ...defaultWorkspaceListDisplayOptions };
   }

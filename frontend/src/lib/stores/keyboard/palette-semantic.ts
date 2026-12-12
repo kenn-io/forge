@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { Setting } from "@kenn-io/kit-ui";
 
 import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -23,20 +24,18 @@ export interface SemanticMatches {
   issues: Issue[];
 }
 
-export function readSearchMode(): PaletteSearchMode {
-  try {
-    return localStorage.getItem(SEARCH_MODE_KEY) === "meaning" ? "meaning" : "text";
-  } catch {
-    return "text";
-  }
+function searchModeSetting(): Setting<PaletteSearchMode> {
+  return new Setting<PaletteSearchMode>(SEARCH_MODE_KEY, "text", {
+    parse: (text) => (text === "meaning" ? "meaning" : "text"),
+    format: (value) => value,
+  });
 }
 
+export function readSearchMode(): PaletteSearchMode {
+  return searchModeSetting().value;
+}
 export function writeSearchMode(mode: PaletteSearchMode): void {
-  try {
-    localStorage.setItem(SEARCH_MODE_KEY, mode);
-  } catch {
-    // localStorage unavailable; the mode lasts until reload.
-  }
+  searchModeSetting().set(mode);
 }
 
 // semanticQueryFor returns the query to rank by meaning, or null when the

@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import type { PullRequest } from "../../api/types.js";
 import { labelFilterKey, matchesLabelFilters, type LabelFilters } from "../../utils/label-filter.js";
@@ -156,27 +157,31 @@ function labelFilters(value: unknown): LabelFilters {
   return filters;
 }
 
-/** The filters the Queues page last used, or none. */
-export function loadMergeQueueFilters(): MergeQueueFilters {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    if (typeof value !== "object" || value === null) return emptyMergeQueueFilters;
-    const candidate = value as Record<string, unknown>;
-    return {
-      query: typeof candidate.query === "string" ? candidate.query : "",
-      statuses: stringList(candidate.statuses),
-      authors: stringList(candidate.authors),
-      labels: labelFilters(candidate.labels),
-    };
-  } catch {
-    return emptyMergeQueueFilters;
-  }
+function mergeQueueFiltersSetting(): Setting<MergeQueueFilters> {
+  return new Setting(storageKey, emptyMergeQueueFilters, {
+    parse(text) {
+      try {
+        const value: unknown = JSON.parse(text);
+        if (typeof value !== "object" || value === null) return undefined;
+        const candidate = value as Record<string, unknown>;
+        return {
+          query: typeof candidate.query === "string" ? candidate.query : "",
+          statuses: stringList(candidate.statuses),
+          authors: stringList(candidate.authors),
+          labels: labelFilters(candidate.labels),
+        };
+      } catch {
+        return undefined;
+      }
+    },
+    format: (filters) => JSON.stringify({ ...filters, labels: [...filters.labels.values()] }),
+  });
 }
 
+/** The filters the Queues page last used, or none. */
+export function loadMergeQueueFilters(): MergeQueueFilters {
+  return mergeQueueFiltersSetting().value;
+}
 export function saveMergeQueueFilters(filters: MergeQueueFilters): void {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify({ ...filters, labels: [...filters.labels.values()] }));
-  } catch {
-    // Storage blocked: the filters still apply for this page instance.
-  }
+  mergeQueueFiltersSetting().set(filters);
 }

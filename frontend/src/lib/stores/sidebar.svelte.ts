@@ -1,3 +1,5 @@
+import { Setting } from "@kenn-io/kit-ui";
+
 const STORAGE_KEY = "kenn-forge-sidebar";
 const WIDTH_STORAGE_KEY = "kenn-forge-sidebar-width";
 const DEFAULT_WIDTH = 340;
@@ -16,53 +18,24 @@ function clampWidth(value: number): number {
   return Math.max(MIN_WIDTH, Math.round(value));
 }
 
-function loadPersisted(): boolean {
-  try {
-    return localStorage.getItem(STORAGE_KEY) === "collapsed";
-  } catch {
-    return false;
-  }
+function collapsedSetting(): Setting<boolean> {
+  return new Setting(STORAGE_KEY, false, { parse: (text) => text === "collapsed", format: () => "collapsed" });
 }
 
-function loadPersistedWidth(): number {
-  try {
-    const raw = localStorage.getItem(WIDTH_STORAGE_KEY);
-    if (!raw) {
-      return DEFAULT_WIDTH;
-    }
-    const parsed = Number(raw);
-    if (Number.isFinite(parsed)) {
-      return clampWidth(parsed);
-    }
-  } catch {
-    // Storage blocked
-  }
-  return DEFAULT_WIDTH;
-}
-
-function persist(value: boolean): void {
-  try {
-    if (value) {
-      localStorage.setItem(STORAGE_KEY, "collapsed");
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-  } catch {
-    // Storage blocked
-  }
-}
-
-function persistWidth(value: number): void {
-  try {
-    localStorage.setItem(WIDTH_STORAGE_KEY, String(clampWidth(value)));
-  } catch {
-    // Storage blocked
-  }
+function widthSetting(): Setting<number> {
+  return new Setting(WIDTH_STORAGE_KEY, DEFAULT_WIDTH, {
+    parse(text) {
+      if (!text) return undefined;
+      const parsed = Number(text);
+      return Number.isFinite(parsed) ? clampWidth(parsed) : undefined;
+    },
+    format: (value) => String(clampWidth(value)),
+  });
 }
 
 export function initSidebar(): void {
-  collapsed = loadPersisted();
-  width = loadPersistedWidth();
+  collapsed = collapsedSetting().value;
+  width = widthSetting().value;
 }
 
 export function isSidebarCollapsed(): boolean {
@@ -81,7 +54,8 @@ export function toggleSidebar(): void {
     return;
   }
   collapsed = !collapsed;
-  persist(collapsed);
+  if (collapsed) collapsedSetting().set(true);
+  else collapsedSetting().reset();
 }
 
 export function setSidebarCollapsed(value: boolean): void {
@@ -94,7 +68,7 @@ export function getSidebarWidth(): number {
 
 export function setSidebarWidth(value: number): void {
   width = clampWidth(value);
-  persistWidth(width);
+  widthSetting().set(width);
 }
 
 export function setNarrowOverride(narrow: boolean): void {

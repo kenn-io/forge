@@ -86,4 +86,25 @@ describe("ProviderReadinessStep layout", () => {
     expect(Math.abs(host.top - token.top)).toBeLessThan(1);
     expect(host.width).toBeLessThan(token.width);
   });
+
+  it("keeps a fixed GitHub host on one line inside a narrow dialog", async () => {
+    await page.viewport(1280, 900);
+    await render(ProviderConnect, {
+      props: {
+        provider: "github",
+        initialHost: "github.com",
+        fixedHost: true,
+        onConnected: () => {},
+        onCancel: () => {},
+      },
+      target: Object.assign(document.body.appendChild(document.createElement("div")), {
+        style: "width: 400px",
+      }),
+    });
+    const host = document.querySelector<HTMLElement>(".host")!;
+    const lineHeight = parseFloat(getComputedStyle(host).lineHeight) || 24;
+    expect(host.getBoundingClientRect().height).toBeLessThan(lineHeight * 2);
+    const connect = document.querySelector<HTMLElement>(".connect")!;
+    expect(connect.scrollWidth).toBeLessThanOrEqual(connect.clientWidth);
+  });
 });

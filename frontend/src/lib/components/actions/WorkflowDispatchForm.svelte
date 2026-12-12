@@ -66,7 +66,9 @@
   });
   const draft = $derived(drafts[draftKey] ?? defaultDraft);
   $effect(() => {
-    const values = { ...draft.values };
+    const savedDraft = drafts[draftKey];
+    if (!savedDraft) return;
+    const values = { ...savedDraft.values };
     let changed = false;
     for (const input of workflow.inputs ?? []) {
       const value = values[input.name];
@@ -75,7 +77,7 @@
         changed = true;
       }
     }
-    if (changed) drafts[draftKey] = { ...draft, values };
+    if (changed) drafts[draftKey] = { ...savedDraft, values };
   });
   const submitted = $derived(submittedKeys[draftKey] === true);
   const admitted = $derived(admissions[draftKey]?.blocked === true);
@@ -168,7 +170,7 @@
       const missing = value === undefined || value === null || value === "" || (input.type === "string" && String(value).trim() === "");
       if (input.required && missing) {
         next[input.name] = `${input.name} is required.`;
-      } else if (missing && input.type === "environment" && input.has_default && input.default) {
+      } else if (missing && input.type === "environment" && input.has_default && input.default && !environments.some((environment) => environment.name === input.default)) {
         next[input.name] = `${input.name} requires an environment because the workflow has a default.`;
       } else if (!missing && input.type === "number" && (typeof value !== "number" || !Number.isFinite(value))) {
         next[input.name] = `${input.name} must be a finite number.`;

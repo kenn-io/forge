@@ -1,4 +1,5 @@
 import * as roborevAPI from "../../api/roborev/generated/client.js";
+import { Setting } from "@kenn-io/kit-ui";
 import { Effect, Option, Ref } from "effect";
 import type { AppRuntime } from "../../app/runtime.js";
 import { executeRoborevRequest, type RoborevClient, RoborevStreamError } from "../../api/roborev/client.js";
@@ -63,7 +64,7 @@ const booleanFilterSubscribers = new Map<symbol, () => void>();
 
 function readBooleanPreference(key: string): boolean {
   try {
-    return localStorage.getItem(key) === "1";
+    return new Setting<string | null>(key, null, { parse: (text) => text }).value === "1";
   } catch {
     return false;
   }
@@ -71,7 +72,7 @@ function readBooleanPreference(key: string): boolean {
 
 function writeBooleanPreference(key: string, value: boolean): void {
   try {
-    localStorage.setItem(key, value ? "1" : "0");
+    new Setting<string | null>(key, null, { parse: (text) => text }).set(value ? "1" : "0");
   } catch {
     // Storage is best-effort; reactive state still owns this store instance.
   }

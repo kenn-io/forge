@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { visitSetting } from "../../stores/visit-setting.js";
 import type { PREvent } from "../../api/types.js";
 
 export interface PRTimelineFilterState {
@@ -82,10 +82,10 @@ function normalizeFilter(value: unknown): PRTimelineFilterState {
   };
 }
 
-let unsavedSetting: Setting<PRTimelineFilterState> | undefined;
-
-function timelineFilterSetting(): Setting<PRTimelineFilterState> {
-  return new Setting(PR_TIMELINE_FILTER_STORAGE_KEY, DEFAULT_PR_TIMELINE_FILTER, {
+const timelineFilterSetting = visitSetting<PRTimelineFilterState>(
+  PR_TIMELINE_FILTER_STORAGE_KEY,
+  DEFAULT_PR_TIMELINE_FILTER,
+  {
     parse(text) {
       try {
         return normalizeFilter(JSON.parse(text));
@@ -94,16 +94,15 @@ function timelineFilterSetting(): Setting<PRTimelineFilterState> {
       }
     },
     format: (value) => JSON.stringify(value),
-  });
-}
+  },
+);
 
 export function loadPRTimelineFilter(): PRTimelineFilterState {
-  return (unsavedSetting ?? timelineFilterSetting()).value;
+  return timelineFilterSetting.value;
 }
 
 export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
-  const setting = timelineFilterSetting();
-  unsavedSetting = setting.set(filter) ? undefined : setting;
+  timelineFilterSetting.set(filter);
 }
 
 export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState): PREvent[] {

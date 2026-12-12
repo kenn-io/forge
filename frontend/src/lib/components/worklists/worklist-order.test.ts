@@ -33,9 +33,13 @@ it("accepts external writes and clears after a blocked choice", () => {
   expect(readWorklistOrder()).toBe("agent");
   blockedRemove.mockRestore();
   localStorage.removeItem(key);
-  window.dispatchEvent(new StorageEvent("storage", { key, oldValue: "score", newValue: null, storageArea: localStorage }));
+  window.dispatchEvent(
+    new StorageEvent("storage", { key, oldValue: "score", newValue: null, storageArea: localStorage }),
+  );
   localStorage.setItem(key, "score");
-  window.dispatchEvent(new StorageEvent("storage", { key, oldValue: null, newValue: "score", storageArea: localStorage }));
+  window.dispatchEvent(
+    new StorageEvent("storage", { key, oldValue: null, newValue: "score", storageArea: localStorage }),
+  );
   expect(readWorklistOrder()).toBe("score");
 
   const blockedWrite = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

@@ -1,4 +1,4 @@
-import { sharedStoredText, visitStoredText } from "../../utils/stored-text.js";
+import { sharedStoredText } from "../../utils/stored-text.js";
 import { Schema } from "effect";
 import type { WorkspaceListItem } from "./workspace-list-schema.js";
 
@@ -56,8 +56,8 @@ const displayOptionsSchema = Schema.Struct({
 });
 const pinsStorageKey = "kenn-forge:pinnedWorkspaces";
 const orderStorageKey = "kenn-forge:workspaceOrder";
-const pinsSetting = visitStoredText(pinsStorageKey);
-const orderSetting = visitStoredText(orderStorageKey);
+const pinsSetting = sharedStoredText(pinsStorageKey);
+const orderSetting = sharedStoredText(orderStorageKey);
 
 const validSorts = new Set<WorkspaceListSort>(workspaceListSortOptions.map((option) => option.value));
 
@@ -127,11 +127,7 @@ export function loadPinnedWorkspaces(): readonly string[] {
 }
 
 export function savePinnedWorkspaces(keys: readonly string[]): void {
-  try {
-    pinsSetting.write(JSON.stringify(keys));
-  } catch {
-    // Storage blocked - pins still apply for the current page instance.
-  }
+  pinsSetting.write(JSON.stringify(keys));
 }
 
 // Repo groups keep their manual order as one list of workspace row keys:
@@ -147,11 +143,7 @@ export function loadWorkspaceOrder(): readonly string[] {
 }
 
 export function saveWorkspaceOrder(keys: readonly string[]): void {
-  try {
-    orderSetting.write(JSON.stringify(keys));
-  } catch {
-    // Storage blocked - the order still applies for the current page instance.
-  }
+  orderSetting.write(JSON.stringify(keys));
 }
 
 /**
@@ -188,20 +180,12 @@ export function moveOrderKey(
 }
 
 export function loadWorkspaceListSort(): WorkspaceListSort {
-  try {
-    const value = sharedStoredText(sortStorageKey).read() as WorkspaceListSort | null;
-    return value && validSorts.has(value) ? value : defaultWorkspaceListSort;
-  } catch {
-    return defaultWorkspaceListSort;
-  }
+  const value = sharedStoredText(sortStorageKey).read() as WorkspaceListSort | null;
+  return value && validSorts.has(value) ? value : defaultWorkspaceListSort;
 }
 
 export function saveWorkspaceListSort(sort: WorkspaceListSort): void {
-  try {
-    sharedStoredText(sortStorageKey).write(sort);
-  } catch {
-    // Storage blocked - the sort still applies for the current page instance.
-  }
+  sharedStoredText(sortStorageKey).write(sort);
 }
 
 export function loadWorkspaceListDisplayOptions(): WorkspaceListDisplayOptions {
@@ -217,9 +201,5 @@ export function loadWorkspaceListDisplayOptions(): WorkspaceListDisplayOptions {
 }
 
 export function saveWorkspaceListDisplayOptions(options: WorkspaceListDisplayOptions): void {
-  try {
-    sharedStoredText(displayStorageKey).write(JSON.stringify(options));
-  } catch {
-    // Storage blocked - the display options still apply for this page instance.
-  }
+  sharedStoredText(displayStorageKey).write(JSON.stringify(options));
 }

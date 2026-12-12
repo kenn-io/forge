@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { visitSetting } from "../../stores/visit-setting.js";
 import { ALL_SECURITY_SEVERITIES, type RepoFilter, type RepoSort, type SecuritySeverity } from "./repoSummary.js";
 
 const storageKey = "kenn-forge:repoSummaryFilters";
@@ -61,30 +61,25 @@ function normalizeFilters(value: unknown): RepoSummaryFilters {
   };
 }
 
-let unsavedSetting: Setting<RepoSummaryFilters> | undefined;
-
-function repoSummaryFiltersSetting(): Setting<RepoSummaryFilters> {
-  return new Setting(
-    storageKey,
-    { ...defaultRepoSummaryFilters, severities: [] },
-    {
-      parse(text) {
-        try {
-          return normalizeFilters(JSON.parse(text));
-        } catch {
-          return undefined;
-        }
-      },
-      format: (value) => JSON.stringify(normalizeFilters(value)),
+const repoSummaryFiltersSetting = visitSetting<RepoSummaryFilters>(
+  storageKey,
+  { ...defaultRepoSummaryFilters, severities: [] },
+  {
+    parse(text) {
+      try {
+        return normalizeFilters(JSON.parse(text));
+      } catch {
+        return undefined;
+      }
     },
-  );
-}
+    format: (value) => JSON.stringify(normalizeFilters(value)),
+  },
+);
 
 export function loadRepoSummaryFilters(): RepoSummaryFilters {
-  return (unsavedSetting ?? repoSummaryFiltersSetting()).value;
+  return repoSummaryFiltersSetting.value;
 }
 
 export function saveRepoSummaryFilters(filters: RepoSummaryFilters): void {
-  const setting = repoSummaryFiltersSetting();
-  unsavedSetting = setting.set(filters) ? undefined : setting;
+  repoSummaryFiltersSetting.set(filters);
 }

@@ -1,6 +1,7 @@
 import { createListPaging } from "./list-paging.svelte.js";
 import { untrack } from "svelte";
 import { visitSetting } from "./visit-setting.js";
+import { sharedStoredText } from "../utils/stored-text.js";
 import { Effect } from "effect";
 import { reuseUnchanged } from "../utils/reuse-unchanged.js";
 import { executeGeneratedApiRequest, GeneratedApi } from "../api/generated-api.js";
@@ -137,40 +138,38 @@ function normalizePersistedLabels(value: unknown): LabelFilters {
   return filters;
 }
 
-function createPullFiltersSetting() {
-  const defaults: PersistedPullFilters = { state: "open", starred: false, attributes: [], labels: new Map() };
-  return visitSetting<PersistedPullFilters>(PULL_FILTERS_STORAGE_KEY, defaults, {
-    parse(text) {
-      try {
-        const raw: unknown = JSON.parse(text);
-        if (typeof raw !== "object" || raw === null) return undefined;
-        const candidate = raw as Record<string, unknown>;
-        return {
-          state:
-            typeof candidate.state === "string" && VALID_PULL_STATES.has(candidate.state)
-              ? candidate.state
-              : defaults.state,
-          starred: candidate.starred === true,
-          attributes: normalizePersistedAttributes(candidate.attributes),
-          labels: normalizePersistedLabels(candidate.labels),
-        };
-      } catch {
-        return undefined;
-      }
-    },
-    format(filters) {
-      const hasCustomState = filters.state !== "open" && VALID_PULL_STATES.has(filters.state);
-      return JSON.stringify({
-        ...(hasCustomState && { state: filters.state }),
-        ...(filters.starred && { starred: true }),
-        ...(filters.attributes.length > 0 && { attributes: filters.attributes }),
-        ...(filters.labels.size > 0 && { labels: [...filters.labels.values()] }),
-      });
-    },
-  });
-}
+const pullFilterDefaults: PersistedPullFilters = { state: "open", starred: false, attributes: [], labels: new Map() };
+const pullFiltersCodec = {
+  parse(text: string): PersistedPullFilters | undefined {
+    try {
+      const raw: unknown = JSON.parse(text);
+      if (typeof raw !== "object" || raw === null) return undefined;
+      const candidate = raw as Record<string, unknown>;
+      return {
+        state:
+          typeof candidate.state === "string" && VALID_PULL_STATES.has(candidate.state)
+            ? candidate.state
+            : pullFilterDefaults.state,
+        starred: candidate.starred === true,
+        attributes: normalizePersistedAttributes(candidate.attributes),
+        labels: normalizePersistedLabels(candidate.labels),
+      };
+    } catch {
+      return undefined;
+    }
+  },
+  format(filters: PersistedPullFilters): string {
+    const hasCustomState = filters.state !== "open" && VALID_PULL_STATES.has(filters.state);
+    return JSON.stringify({
+      ...(hasCustomState && { state: filters.state }),
+      ...(filters.starred && { starred: true }),
+      ...(filters.attributes.length > 0 && { attributes: filters.attributes }),
+      ...(filters.labels.size > 0 && { labels: [...filters.labels.values()] }),
+    });
+  },
+};
 
-const filtersSetting = createPullFiltersSetting();
+const filtersSetting = sharedStoredText(PULL_FILTERS_STORAGE_KEY);
 
 const stackTreeSetting = visitSetting("kenn-forge:pullStackTree", false, {
   parse: (text) => text === "1",
@@ -257,7 +256,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   // --- state ---
 
-  const persistedFilters = filtersSetting.value;
+  const savedFilters = filtersSetting.read();
+  const persistedFilters =
+    (savedFilters === null ? undefined : pullFiltersCodec.parse(savedFilters)) ?? pullFilterDefaults;
 
   // List responses are only ever replaced, never mutated, so skip deep proxies.
   let listRows = $state.raw<PullRequest[]>([]);
@@ -296,9 +297,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
     const filters = { state: filterState, starred: filterStarred, attributes: attributeFilters, labels: labelFilters };
     const hasCustomState = filterState !== "open" && VALID_PULL_STATES.has(filterState);
     if (!hasCustomState && !filterStarred && attributeFilters.length === 0 && labelFilters.size === 0) {
-      filtersSetting.remove();
+      filtersSetting.write(null);
     } else {
-      filtersSetting.set(filters);
+      filtersSetting.write(pullFiltersCodec.format(filters));
     }
   }
 

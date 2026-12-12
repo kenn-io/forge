@@ -1787,12 +1787,20 @@ port = 8091
 	expected, err := filepath.EvalSymlinks(filepath.Join(projectPath, ".git"))
 	require.NoError(t, err)
 	require.Equal(t, expected, actual)
+	worktreeBinding := filepath.Join(stored.WorktreePath, ".kata.toml")
+	contents, err := os.ReadFile(worktreeBinding)
+	require.NoError(t, err)
+	require.Equal(t, "version = 1\n[project]\nname = \"Widget\"\n", string(contents))
+	require.NoError(t, os.WriteFile(worktreeBinding, []byte("user edit"), 0o644))
 	again := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", request)
 	require.Equal(t, http.StatusAccepted, again.Code, again.Body.String())
 	var reused workspaceapi.WorkspaceResponse
 	require.NoError(t, json.NewDecoder(again.Body).Decode(&reused))
 	require.Equal(t, created.ID, reused.ID)
 	require.False(t, reused.Created)
+	contents, err = os.ReadFile(worktreeBinding)
+	require.NoError(t, err)
+	require.Equal(t, "user edit", string(contents))
 }
 
 func TestKataWorkspaceLocalProjectNameAmbiguityAndIdentity(t *testing.T) {

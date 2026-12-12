@@ -1499,6 +1499,7 @@ func (m *Manager) SetupWithOptions(
 	// checkout of an adopted branch still rolls back; its empty returned
 	// managed branch separately prevents deleting the preexisting branch.
 	preserveWorktree := reusedWorktree
+	freshWorktree := !reusedWorktree
 	var gitDir string
 	commonDir, managedClone := reuse.commonDir, reuse.managedClone
 	remote := reuse.remote
@@ -1559,6 +1560,7 @@ func (m *Manager) SetupWithOptions(
 			)
 		}
 		preserveWorktree = preserveWorktree || restored
+		freshWorktree = !restored
 		commonDir = gitSetupDir.path
 		managedClone = !gitSetupDir.localBase
 		remote = gitSetupDir.remote
@@ -1566,6 +1568,23 @@ func (m *Manager) SetupWithOptions(
 	nextStage("finalize")
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+	}
+	if ws.ItemType == db.WorkspaceItemTypeKataTask && ws.ProjectID != "" && freshWorktree {
+		project, err := m.workspaceProject(ctx, ws)
+		if err == nil {
+			err = copyKataProjectBinding(project.LocalPath, ws.WorktreePath, ws.KataMetadata)
+			if err != nil {
+				err = fmt.Errorf("copy Kata project binding from %s: %w", project.LocalPath, err)
+			}
+		}
+		if err != nil {
+			rollbackBranch := branch
+			if preserveWorktree {
+				rollbackBranch = ""
+			}
+			m.rollbackWorktree(ctx, gitDir, ws, rollbackBranch)
+			return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+		}
 	}
 	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
 		branchErr := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {

@@ -230,6 +230,15 @@ describe("FocusListView search", () => {
     expect(navigate).toHaveBeenCalledWith("/workspaces");
   });
 
+  it("opens the phone Workspaces route from the empty state in phone presentation", async () => {
+    hasConfiguredRepos.value = false;
+
+    render(FocusListView, { props: { listType: "mrs", phonePresentation: true } });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+    expect(navigate).toHaveBeenCalledWith("/m/workspaces");
+  });
+
   it("cancels a pending search when the retained view changes identity", async () => {
     const view = render(FocusListView, { props: { listType: "mrs", repo: "acme/one" } });
     await fireEvent.input(screen.getByLabelText("Search PRs"), { target: { value: "stale" } });

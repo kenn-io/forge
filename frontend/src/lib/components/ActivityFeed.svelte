@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
@@ -533,11 +534,11 @@
   {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
     <ScrollBox label="Activity feed">
     <div class="table-container">
-      <EmptyState title="No code-host repositories tracked." description="Start a workspace from a local repository with New workspace in Workspaces.">
+      <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
         <div class="empty-links">
           <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
           <span aria-hidden="true">&middot;</span>
-          <button class="settings-link" onclick={() => navigate("/workspaces")}>Open Workspaces</button>
+          <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
         </div>
       </EmptyState>
     </div>

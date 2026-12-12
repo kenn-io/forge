@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../../utils/workspace-guidance.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
@@ -372,11 +373,11 @@
   {/if}
   <ScrollBox class="list-body" label="Issues" bind:viewport={listViewport}>
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message">No code-host repositories tracked.<br />
-        Start a workspace from a local repository with New workspace in Workspaces.<br />
+      <p class="state-message">{NO_CODE_HOST_REPOS_TITLE}.<br />
+        {START_WORKSPACE_GUIDANCE}<br />
         <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
         &middot;
-        <button class="settings-link" onclick={() => navigate("/workspaces")}>Open Workspaces</button></p>
+        <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button></p>
     {:else if issues.isIssuesLoading() && issues.getIssues().length === 0}
       <p class="state-message">Loading…</p>
     {:else if issues.getIssuesError() !== null && issues.getIssues().length === 0}

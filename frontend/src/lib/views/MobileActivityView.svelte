@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "../components/shared/RepoPrivateIcon.svelte";
   import {
     activityFilterMenu,
@@ -703,9 +704,9 @@
 
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <div class="mobile-activity-empty">
-        No code-host repositories tracked.<br />
-        Start a workspace from a local repository with New workspace in Workspaces.<br />
-        <button class="settings-link" onclick={() => navigate("/m/workspaces")}>Open Workspaces</button>
+        {NO_CODE_HOST_REPOS_TITLE}.<br />
+        {START_WORKSPACE_GUIDANCE}<br />
+        <button class="settings-link" onclick={() => navigate("/m/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </div>
     {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
       <div class="mobile-activity-empty">Loading activity…</div>

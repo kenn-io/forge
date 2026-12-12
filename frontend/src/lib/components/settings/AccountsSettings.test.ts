@@ -31,7 +31,6 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
 });
 
 const hub = { node_id: "hub-node", base_url: "https://hub.example" };
-const hubAccounts = "https://hub.example/settings?section=settings-accounts";
 
 function stubBrowserLogin(response: () => Response): { path: string; body: unknown }[] {
   const requests: { path: string; body: unknown }[] = [];
@@ -80,7 +79,10 @@ describe("AccountsSettings", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("lists hub accounts on a spoke and signs in to the hub to connect", async () => {
+  it.each([undefined, "org-a"])("lists hub accounts and connects on the hub for %s", async (organization) => {
+    const path = accountsPath(organization);
+    const hubAccounts = `https://hub.example${path}`;
+    window.history.replaceState(null, "", path);
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [
         { kind: "forgejo", host: "code.example.org", ready: false, credential: false },
@@ -99,9 +101,7 @@ describe("AccountsSettings", () => {
     expect(link.getAttribute("href")).toBe(hubAccounts);
     await fireEvent.click(link);
     await waitFor(() => expect(navigateToURL).toHaveBeenCalledWith(`${hubAccounts}&login_ticket=ticket-1`));
-    expect(requests).toEqual([
-      { path: "/api/v1/fleet/hosts/hub-node/browser-login", body: { path: "/settings?section=settings-accounts" } },
-    ]);
+    expect(requests).toEqual([{ path: "/api/v1/fleet/hosts/hub-node/browser-login", body: { path } }]);
   });
 
   it("offers Connect for App access and shows restart guidance", async () => {
@@ -247,28 +247,11 @@ describe("AccountsSettings", () => {
     });
     renderAccounts();
     expect((await screen.findByLabelText<HTMLInputElement>("Organization")).value).toBe("org-a");
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
     // A reload after saving shows Accounts, not the form again.
     expect(window.location.search).toBe("?section=settings-accounts");
 
     navigate("/settings?section=settings-accounts&organization=org-b");
     await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Organization").value).toBe("org-b"));
-  });
-
-  it("carries the organization to the hub's Accounts page on a spoke", async () => {
-    window.history.replaceState(null, "", accountsPath("org-a"));
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
-    const hubOrgAccounts = `https://hub.example${accountsPath("org-a")}`;
-    const requests = stubBrowserLogin(() =>
-      Response.json({ url: `${hubOrgAccounts}&login_ticket=ticket-1`, expires_at: "2026-12-02T12:01:00Z" }),
-    );
-    renderAccounts({ hub });
-    const link = await screen.findByRole("link", { name: "Connect on hub" });
-    expect(link.getAttribute("href")).toBe(hubOrgAccounts);
-    await fireEvent.click(link);
-    await waitFor(() => expect(navigateToURL).toHaveBeenCalledWith(`${hubOrgAccounts}&login_ticket=ticket-1`));
-    expect(requests).toEqual([
-      { path: "/api/v1/fleet/hosts/hub-node/browser-login", body: { path: accountsPath("org-a") } },
-    ]);
   });
 });

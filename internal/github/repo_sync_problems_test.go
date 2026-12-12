@@ -205,13 +205,16 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		return fmt.Errorf("get repository: %w", &gh.ErrorResponse{Response: &http.Response{StatusCode: code}, Message: http.StatusText(code)})
 	}
 	github := RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "github.com"}
-	ownerRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}}
+	ownerRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}, CredentialKey: "owner-token"}
 	repoRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}}
 	archiveRoute := &Route{
-		Key:          RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
-		ArchiveKey:   RouteKey{Host: "github.com", Owner: "org-a", Name: "WIDGET"},
-		ReadIdentity: IdentityKey{Host: "github.com", Principal: "user:7"},
+		Key:           RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
+		ArchiveKey:    RouteKey{Host: "github.com", Owner: "org-a", Name: "WIDGET"},
+		ReadIdentity:  IdentityKey{Host: "github.com", Principal: "user:7"},
+		CredentialKey: "owner-token",
 	}
+	archiveOverride := *archiveRoute
+	archiveOverride.CredentialKey = "repository-token"
 	appRoute := &Route{
 		Key:          RouteKey{Host: "github.com", Owner: "org-a"},
 		ReadIdentity: IdentityKey{Host: "github.com", Principal: "installation:7"},
@@ -244,7 +247,8 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		{"enterprise host", RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "ghe.example.com"}, status(http.StatusForbidden), nil, nil, ""},
 		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, nil, "org-a"},
 		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, nil, ""},
-		{"archive selected repository", github, status(http.StatusNotFound), []*Route{archiveRoute}, nil, "org-a"},
+		{"archive selected repository", github, status(http.StatusNotFound), []*Route{ownerRoute, archiveRoute}, nil, "org-a"},
+		{"archive selected repository with own token", github, status(http.StatusNotFound), []*Route{ownerRoute, &archiveOverride}, nil, ""},
 		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, nil, ""},
 		{"rename alias", github, status(http.StatusNotFound), []*Route{ownerRoute}, renameAlias, "org-a"},
 		{"transfer alias", transferred, status(http.StatusNotFound), []*Route{ownerRoute}, registerAlias, ""},

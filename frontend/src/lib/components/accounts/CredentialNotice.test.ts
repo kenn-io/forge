@@ -54,19 +54,6 @@ function renderNotice() {
   return { onReady };
 }
 
-async function signInWithToken(restartRequired: boolean): Promise<void> {
-  vi.mocked(connectAccount).mockResolvedValue({
-    kind: "github",
-    host: "github.com",
-    login: "user",
-    ready: true,
-    restartRequired,
-  });
-  await fireEvent.click(await screen.findByRole("button", { name: "Add a GitHub token" }));
-  await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
-  await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-}
-
 describe("CredentialNotice", () => {
   beforeEach(() => {
     readLocal.mockResolvedValue(makeStartupSnapshot());
@@ -77,21 +64,20 @@ describe("CredentialNotice", () => {
     vi.resetAllMocks();
   });
 
-  it("runs onReady at once when the sign-in needs no restart", async () => {
-    const { onReady } = renderNotice();
-    expect(screen.getByText(message)).toBeTruthy();
-
-    await signInWithToken(false);
-
-    await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-  });
-
   it("shows the restart bar first when the sign-in needs a restart, then runs onReady", async () => {
     restart.mockResolvedValue(makeStartupSnapshot());
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: true,
+    });
     const { onReady } = renderNotice();
 
-    await signInWithToken(true);
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a GitHub token" }));
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
     expect(onReady).not.toHaveBeenCalled();
@@ -99,15 +85,7 @@ describe("CredentialNotice", () => {
     await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
   });
 
-  it("links a spoke to its hub's accounts page and offers no local sign-in", async () => {
-    readLocal.mockResolvedValue(spoke);
-    renderNotice();
-
-    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Add a GitHub token" })).toBeNull();
-  });
-
-  it("offers Retry after a failed settings read and restores hub routing once it recovers", async () => {
+  it("offers Retry after a failed settings read, then links a spoke to its hub and offers no local sign-in", async () => {
     readLocal.mockRejectedValueOnce(new Error("settings unavailable")).mockResolvedValue(spoke);
     renderNotice();
 
@@ -115,5 +93,6 @@ describe("CredentialNotice", () => {
 
     expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a GitHub token" })).toBeNull();
   });
 });

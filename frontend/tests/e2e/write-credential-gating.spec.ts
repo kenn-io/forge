@@ -344,6 +344,7 @@ test.describe("missing write credential gates non-merge mutations", () => {
     await page.goto(`/pulls/github/acme/widgets/${openPR.Number}`);
     await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toBeVisible();
     await expect(page.locator(".btn--merge").first()).toBeDisabled();
+    await expect(page.getByText(/Merge unavailable/)).toHaveCount(0);
 
     await page.getByRole("button", { name: "Add a GitHub token" }).click();
     await page.getByLabel("Token").fill("example-token");

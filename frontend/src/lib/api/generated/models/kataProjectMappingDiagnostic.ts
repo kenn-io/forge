@@ -6,6 +6,7 @@ import type { RepoRefResponse } from "./repoRefResponse.ts";
 export interface KataProjectMappingDiagnostic {
   daemon_id: string;
   project_name: string;
+  project_path?: string;
   project_uid: string;
   repo?: RepoRefResponse;
   source?: string;

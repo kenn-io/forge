@@ -14,13 +14,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
 )
 
@@ -164,7 +167,7 @@ worktree_base_path = %q
 	assert.Equal("widget", resp.Repo.Name)
 }
 
-func TestKataWorkspaceTargetAutomaticMappingFromProjectIdentityWhenUIDPresent(t *testing.T) {
+func TestKataWorkspaceTargetIdentityDoesNotOverrideUID(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -196,10 +199,8 @@ worktree_base_path = %q
 		IssueUID:    "issue-kata-1",
 	})
 	require.NoError(err)
-	assert.True(resp.Available)
-	require.NotNil(resp.Repo)
-	assert.Equal("acme", resp.Repo.Owner)
-	assert.Equal("widget", resp.Repo.Name)
+	assert.False(resp.Available)
+	assert.Nil(resp.Repo)
 }
 
 func TestKataWorkspaceTargetAutomaticMappingFromProjectName(t *testing.T) {
@@ -905,8 +906,20 @@ func TestReadKataProjectTOMLReadsRegularFile(t *testing.T) {
 	project, ok := readKataProjectTOML(dir)
 	require.True(ok)
 	assert.Equal("project-kata", project.UID)
-	assert.Equal("github.com/acme/widget", project.Identity)
 	assert.Equal("Widget", project.Name)
+}
+
+func TestReadKataProjectTOMLLegacyIdentity(t *testing.T) {
+	for _, identity := range []string{"acme/Widget", "acme:Widget", "Widget"} {
+		t.Run(identity, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte("[project]\nidentity = \""+identity+"\"\n"), 0o644))
+			project, ok := readKataProjectTOML(dir)
+			require.True(t, ok)
+			assert.Equal(t, "Widget", project.Name)
+			assert.False(t, project.hasIdentifier())
+		})
+	}
 }
 
 func TestKataWorkspaceTargetUnavailableWhenAutomaticMappingAmbiguous(t *testing.T) {
@@ -963,7 +976,7 @@ worktree_base_path = %q
 	assert.Equal("ambiguous", wire["resolution_status"])
 	assert.Equal("configured_clone", wire["resolution_source"])
 	assert.Equal(
-		"Multiple repositories match this Kata project. Configure an explicit mapping in Settings.",
+		"Multiple repositories match this Kata project. Choose one in Settings, Kata mappings.",
 		wire["unavailable_reason"],
 	)
 }
@@ -1093,9 +1106,14 @@ func TestKataWorkspaceTargetUnavailableWhenMappingMissing(t *testing.T) {
 	assert.Equal("unmapped", wire["resolution_status"])
 	assert.NotContains(wire, "resolution_source")
 	assert.Equal(
-		"No repository mapping matches this Kata project. Configure a mapping in Settings.",
+		"Link Kata to a repository in Settings, Kata mappings.",
 		wire["unavailable_reason"],
 	)
+	unnamed, err := srv.kataWorkspaceTargetForMetadata(t.Context(), db.WorkspaceKataMetadata{
+		DaemonID: "desktop", ProjectUID: "project-kata", ProjectName: "  ", IssueUID: "issue-kata-1",
+	})
+	require.NoError(err)
+	assert.Equal("Link this project to a repository in Settings, Kata mappings.", unnamed.UnavailableReason)
 }
 
 func TestKataWorkspaceTargetManualMappingReturnsExistingWorkspace(t *testing.T) {
@@ -1667,4 +1685,290 @@ reuseEventObserved:
 		ProjectUID: "project-kata",
 		IssueUID:   "issue-kata-1",
 	}), reused.ItemKey)
+}
+
+func TestKataWorkspaceTargetLocalProject(t *testing.T) {
+	srv, database, _ := setupTestServerWithConfig(t)
+	projectPath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Kata\"\n"), 0o644))
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Other", LocalPath: projectPath})
+	require.NoError(t, err)
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-kata", ProjectName: "Kata"})
+	require.NoError(t, err)
+	require.Equal(t, "mapped", resolution.Status)
+	require.Equal(t, project.LocalPath, resolution.Target.BasePath)
+	metadata := db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-kata", ProjectName: "Kata", IssueUID: "issue-kata"}
+	target, err := srv.kataWorkspaceTargetForMetadata(t.Context(), metadata)
+	require.NoError(t, err)
+	require.True(t, target.Available)
+	require.Nil(t, target.Repo)
+	require.Equal(t, db.KataWorkspaceItemKey(metadata), target.ItemKey)
+}
+
+func TestKataWorkspaceTargetLocalProjectLegacyIdentity(t *testing.T) {
+	srv, database, _ := setupTestServerWithConfig(t)
+	projectPath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("version = 1\n[project]\nidentity = \"acme/Widget\"\n"), 0o644))
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Unrelated", LocalPath: projectPath})
+	require.NoError(t, err)
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "mapped", resolution.Status)
+	require.Equal(t, project.LocalPath, resolution.Target.BasePath)
+}
+
+func TestKataWorkspaceLocalProjectNameUsesExactCase(t *testing.T) {
+	upper := t.TempDir()
+	lower := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(upper, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Foo\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(lower, ".kata.toml"), []byte("version = 1\n[project]\nname = \"foo\"\n"), 0o644))
+	projects := []db.Project{{LocalPath: upper}, {LocalPath: lower}}
+	_, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects[:1], "project-foo", "foo", true)
+	require.Zero(t, matches)
+	target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects, "project-foo", "foo", true)
+	require.Equal(t, 1, matches)
+	require.Equal(t, lower, target.BasePath)
+	projects[0].PlatformIdentity = &db.PlatformIdentity{Platform: "github", Host: "github.com", Owner: "acme", Name: "repository"}
+	_, matches = kataAutomaticWorkspaceRepoByRegisteredProjects(projects[:1], "project-foo", "foo", false)
+	require.Equal(t, 1, matches)
+}
+
+func TestKataWorkspaceLocalProjectUIDRequiresSelectedName(t *testing.T) {
+	for _, tc := range []struct {
+		name, binding string
+		want          string
+	}{
+		{name: "missing name", binding: "", want: "unmapped"},
+		{name: "different name", binding: "name = \"Other\"\n", want: "unmapped"},
+		{name: "different case", binding: "name = \"widget\"\n", want: "unmapped"},
+		{name: "matching name", binding: "name = \"Widget\"\n", want: "mapped"},
+		{name: "legacy matching name", binding: "identity = \"acme/Widget\"\n", want: "mapped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, database, _ := setupTestServerWithConfig(t)
+			path := t.TempDir()
+			content := "version = 1\n[project]\nuid = \"project-widget\"\n" + tc.binding
+			require.NoError(t, os.WriteFile(filepath.Join(path, ".kata.toml"), []byte(content), 0o644))
+			_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Unrelated", LocalPath: path})
+			require.NoError(t, err)
+			resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget"})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, resolution.Status)
+		})
+	}
+}
+
+func TestKataWorkspaceTargetLocalProjectRequiresVersionOne(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, binding, status string
+	}{
+		{"missing name", "", "name = \"Widget\"", "unmapped"},
+		{"zero name", "version = 0\n", "name = \"Widget\"", "unmapped"},
+		{"one name", "version = 1\n", "name = \"Widget\"", "mapped"},
+		{"missing uid", "", "uid = \"project-widget\"\nname = \"Widget\"", "unmapped"},
+		{"zero uid", "version = 0\n", "uid = \"project-widget\"\nname = \"Widget\"", "unmapped"},
+		{"one uid", "version = 1\n", "uid = \"project-widget\"\nname = \"Widget\"", "mapped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, database, _ := setupTestServerWithConfig(t)
+			path := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(path, ".kata.toml"), []byte(tc.version+"[project]\n"+tc.binding+"\n"), 0o644))
+			_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Unrelated", LocalPath: path})
+			require.NoError(t, err)
+			result, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, result.Status)
+		})
+	}
+}
+
+func TestCreateKataWorkspaceFromLocalProject(t *testing.T) {
+	setupKataWorkspaceReferenceDaemon(t, kataIssueReference{
+		UID: "issue-local", ProjectUID: "project-local", ProjectName: "Widget",
+		ShortID: "task-123", Title: "Fix widget", Status: "open",
+	})
+	srv, database, _ := setupWorkspaceTestServerWithConfigContent(t, `
+sync_interval = "5m"
+host = "127.0.0.1"
+port = 8091
+`, &mockGH{})
+	projectPath := gitfixture.ScratchDir(t)
+	runGit(t, projectPath, "init", "--initial-branch=main")
+	runGit(t, projectPath, "config", "user.email", "test@example.com")
+	runGit(t, projectPath, "config", "user.name", "Test")
+	runGit(t, projectPath, "commit", "--allow-empty", "-m", "initial")
+	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: projectPath})
+	require.NoError(t, err)
+	request := map[string]any{"daemon_id": "desktop", "project_uid": "project-local", "issue_uid": "issue-local"}
+	response := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", request)
+	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
+	var created workspaceapi.WorkspaceResponse
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&created))
+	require.Equal(t, project.ID, created.ProjectID)
+	require.Equal(t, db.WorkspaceItemTypeKataTask, created.ItemType)
+	require.NotNil(t, created.Kata)
+	require.Equal(t, "issue-local", created.Kata.IssueUID)
+	target, err := srv.kataWorkspaceTargetForMetadata(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-local", IssueUID: "issue-local"})
+	require.NoError(t, err)
+	require.Nil(t, target.Repo)
+	require.NotNil(t, target.ExistingWorkspace)
+	require.Equal(t, created.ID, target.ExistingWorkspace.ID)
+	var stored *db.Workspace
+	require.Eventually(t, func() bool {
+		stored, err = database.GetWorkspace(t.Context(), created.ID)
+		return err == nil && stored != nil && stored.Status == "ready"
+	}, 10*time.Second, 25*time.Millisecond)
+	commonDir := gitOutput(t, stored.WorktreePath, "rev-parse", "--git-common-dir")
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(stored.WorktreePath, commonDir)
+	}
+	actual, err := filepath.EvalSymlinks(commonDir)
+	require.NoError(t, err)
+	expected, err := filepath.EvalSymlinks(filepath.Join(projectPath, ".git"))
+	require.NoError(t, err)
+	require.Equal(t, expected, actual)
+	worktreeBinding := filepath.Join(stored.WorktreePath, ".kata.toml")
+	contents, err := os.ReadFile(worktreeBinding)
+	require.NoError(t, err)
+	require.Equal(t, "version = 1\n[project]\nname = \"Widget\"\n", string(contents))
+	require.NoError(t, os.WriteFile(worktreeBinding, []byte("user edit"), 0o644))
+	again := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", request)
+	require.Equal(t, http.StatusAccepted, again.Code, again.Body.String())
+	var reused workspaceapi.WorkspaceResponse
+	require.NoError(t, json.NewDecoder(again.Body).Decode(&reused))
+	require.Equal(t, created.ID, reused.ID)
+	require.False(t, reused.Created)
+	contents, err = os.ReadFile(worktreeBinding)
+	require.NoError(t, err)
+	require.Equal(t, "user edit", string(contents))
+}
+
+func TestKataWorkspaceLocalProjectNameAmbiguityAndIdentity(t *testing.T) {
+	srv, database, _ := setupTestServerWithConfig(t)
+	first := t.TempDir()
+	second := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(first, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(second, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: first})
+	require.NoError(t, err)
+	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: second})
+	require.NoError(t, err)
+	metadata := db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-local", ProjectName: "Widget"}
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), metadata)
+	require.NoError(t, err)
+	require.Equal(t, "ambiguous", resolution.Status)
+	require.Equal(t, "Multiple local projects match this Kata project. Remove the extra ones.", unavailableKataWorkspaceTarget(resolution.Status, resolution.Source, "Widget").UnavailableReason)
+	require.NoError(t, os.WriteFile(filepath.Join(second, ".kata.toml"), []byte("version = 1\n[project]\nuid = \"another-project\"\nname = \"Widget\"\n"), 0o644))
+	resolution, err = srv.resolveKataWorkspaceRepoResolution(t.Context(), metadata)
+	require.NoError(t, err)
+	require.Equal(t, "mapped", resolution.Status)
+	require.Equal(t, first, resolution.Target.BasePath)
+}
+
+func TestCreateKataWorkspaceMissingMappingNamesSettings(t *testing.T) {
+	setupKataWorkspaceReferenceDaemon(t, kataIssueReference{UID: "issue-missing", ProjectUID: "project-missing", ProjectName: "Widget"})
+	srv, _, _ := setupWorkspaceTestServerWithConfigContent(t, "sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n", &mockGH{})
+	response := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", map[string]any{"daemon_id": "desktop", "project_uid": "project-missing", "issue_uid": "issue-missing"})
+	require.Equal(t, http.StatusNotFound, response.Code)
+	require.Contains(t, response.Body.String(), "Link Widget to a repository in Settings, Kata mappings.")
+}
+
+func TestReadKataProjectTOMLRejectsNewerVersion(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte("version = 2\n[project]\nname = \"Widget\"\n"), 0o644))
+	_, ok := readKataProjectTOML(dir)
+	require.False(t, ok)
+	srv, database, _ := setupTestServerWithConfigContent(t, "sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n", &mockGH{})
+	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: dir})
+	require.NoError(t, err)
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "unmapped", resolution.Status)
+	providerDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(providerDir, ".kata.toml"), []byte("version = 2\n[project]\nname = \"Widget\"\n"), 0o644))
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: providerDir, RepoID: sql.NullInt64{Int64: repoID, Valid: true}})
+	require.NoError(t, err)
+	resolution, err = srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "unmapped", resolution.Status)
+}
+
+func TestKataProjectMappingsReportsLocalProjectPath(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/health" {
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.10.0"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"projects":[{"id":7,"uid":"project-widget","name":"Widget"}]}`))
+	}))
+	t.Cleanup(daemon.Close)
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	writeKataProxyCatalog(t, home, "[[daemon]]\nname = \"desktop\"\nurl = \""+daemon.URL+"\"\n")
+	srv, database, _ := setupTestServerWithConfig(t)
+	projectPath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: projectPath})
+	require.NoError(t, err)
+	response := doJSON(t, srv, http.MethodGet, "/api/v1/kata/project-mappings", nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var body kataProjectMappingsResponse
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&body))
+	require.Len(t, body.Projects, 1)
+	require.Equal(t, "local_project", body.Projects[0].Source)
+	require.Equal(t, projectPath, body.Projects[0].ProjectPath)
+	require.Nil(t, body.Projects[0].Repo)
+}
+
+func TestCreateKataWorkspaceNonGitProjectExplainsFailure(t *testing.T) {
+	setupKataWorkspaceReferenceDaemon(t, kataIssueReference{UID: "issue-local", ProjectUID: "project-local", ProjectName: "Widget", ShortID: "task-123"})
+	srv, database, _ := setupWorkspaceTestServerWithConfigContent(t, "sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n", &mockGH{})
+	projectPath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: projectPath})
+	require.NoError(t, err)
+	response := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", map[string]any{"daemon_id": "desktop", "project_uid": "project-local", "issue_uid": "issue-local"})
+	require.Equal(t, http.StatusInternalServerError, response.Code)
+	require.Contains(t, response.Body.String(), "check that "+projectPath+" is an accessible Git repository")
+}
+
+func TestKataWorkspaceCreateErrorStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{workspace.ErrWorkspaceDuplicate, http.StatusConflict},
+		{workspace.ErrWorkspaceNotFound, http.StatusNotFound},
+		{workspace.ErrInvalidBranchName, http.StatusBadRequest},
+	} {
+		err := kataWorkspaceCreateError(fmt.Errorf("create: %w", tc.err))
+		var problem huma.StatusError
+		require.ErrorAs(t, err, &problem)
+		require.Equal(t, tc.status, problem.GetStatus())
+	}
+}
+
+func TestKataWorkspaceTrackedRepoRejectsNewerProjectFile(t *testing.T) {
+	cloneDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cloneDir, ".kata.toml"), []byte("version = 2\n[project]\nname = \"Widget\"\n"), 0o644))
+	cfg := fmt.Sprintf("sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n[[repos]]\nowner = \"acme\"\nname = \"widget\"\nworktree_base_path = %q\n", cloneDir)
+	srv, database, _ := setupTestServerWithConfigContent(t, cfg, &mockGH{})
+	_, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "unmapped", resolution.Status)
+}
+
+func TestKataWorkspaceDoesNotMatchUnrelatedLocalProjectByName(t *testing.T) {
+	srv, database, _ := setupTestServerWithConfigContent(t, "sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n", &mockGH{})
+	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: t.TempDir()})
+	require.NoError(t, err)
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "unmapped", resolution.Status)
 }

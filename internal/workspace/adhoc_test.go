@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/platform"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestCreateAdHocGeneratesBranchWhenUnnamed(t *testing.T) {
@@ -728,6 +730,269 @@ func TestProjectWorkspaceFromLocalRepository(t *testing.T) {
 	_, err = os.Stat(local)
 	require.NoError(err)
 	require.NoError(d.DeleteProject(t.Context(), project.ID))
+}
+
+func TestKataLocalWorkspaceBindingSetup(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	const selected = "version = 1\n[project]\nname = \"Widget\"\n"
+	const other = "version = 1\n[project]\nname = \"Other\"\n"
+	for _, tc := range []struct {
+		name           string
+		committed      bool
+		afterSelection string
+		remove         bool
+		wantError      bool
+	}{
+		{name: "untracked"},
+		{name: "modified", committed: true},
+		{name: "changed after selection", committed: true, afterSelection: other, wantError: true},
+		{name: "case changed after selection", afterSelection: "version = 1\n[project]\nname = \"widget\"\n", wantError: true},
+		{name: "identifier changed after selection", afterSelection: "version = 1\n[project]\nuid = \"other\"\nname = \"Widget\"\n", wantError: true},
+		{name: "invalid after selection", afterSelection: "version = 2\n[project]\nname = \"Widget\"\n", wantError: true},
+		{name: "removed after selection", committed: true, remove: true, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local := gitfixture.ScratchDir(t)
+			initFingerprintRepo(t, local)
+			binding := filepath.Join(local, ".kata.toml")
+			if tc.committed {
+				require.NoError(t, os.WriteFile(binding, []byte(other), 0o644))
+				runWorkspaceTestGit(t, local, "add", ".kata.toml")
+				runWorkspaceTestGit(t, local, "commit", "-m", "binding")
+			}
+			require.NoError(t, os.WriteFile(binding, []byte(selected), 0o644))
+			database := openTestDB(t)
+			project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: local, DefaultBranch: "main"})
+			require.NoError(t, err)
+			manager := newTestManager(t, database, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+			require.NoError(t, err)
+			if tc.remove {
+				require.NoError(t, os.Remove(binding))
+			} else if tc.afterSelection != "" {
+				require.NoError(t, os.WriteFile(binding, []byte(tc.afterSelection), 0o644))
+			}
+			err = manager.Setup(t.Context(), ws)
+			if tc.wantError {
+				require.ErrorContains(t, err, "copy Kata project binding from "+local)
+				_, statErr := os.Stat(ws.WorktreePath)
+				require.True(t, os.IsNotExist(statErr))
+				stored, err := database.GetWorkspace(t.Context(), ws.ID)
+				require.NoError(t, err)
+				require.Equal(t, "error", stored.Status)
+				return
+			}
+			require.NoError(t, err)
+			actual, err := os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.toml"))
+			require.NoError(t, err)
+			require.Equal(t, selected, string(actual))
+			require.NoError(t, os.WriteFile(filepath.Join(ws.WorktreePath, ".kata.toml"), []byte("user edit"), 0o644))
+			require.NoError(t, os.WriteFile(binding, []byte(other), 0o644))
+			require.NoError(t, manager.Setup(t.Context(), ws))
+			actual, err = os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.toml"))
+			require.NoError(t, err)
+			require.Equal(t, "user edit", string(actual))
+		})
+	}
+}
+
+func TestKataLocalWorkspaceSelectedDaemon(t *testing.T) {
+	const catalog = "[[daemon]]\nname = \"local\"\nlocal = true\n\n[[daemon]]\nname = \"team\"\nurl = \"https://team.example.com\"\n"
+	const sourceLocal = "version = 1\n[project]\nname = \"Other\"\n[server]\nurl = \"https://other.example.com\"\n"
+	tokenFile := filepath.Join(t.TempDir(), "team.token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("team-secret\n"), 0o600))
+	for _, tc := range []struct {
+		name, config, daemon                        string
+		sourceLocal, tracked, wantError, wantRemote bool
+		wantPin                                     string
+	}{
+		{name: "remote ignores source overrides", config: catalog, daemon: "team", sourceLocal: true, wantPin: "team", wantRemote: true},
+		{name: "remote with token file", config: strings.Replace(catalog, "url = \"https://team.example.com\"\n", "url = \"https://team.example.com\"\ntoken_file = \""+tokenFile+"\"\n", 1), daemon: "team", wantPin: "team", wantRemote: true},
+		{name: "local without catalog", daemon: "local"},
+		{name: "local default", config: "active_daemon = \"local\"\n" + catalog, daemon: "local", wantPin: "local"},
+		{name: "local with no default", config: catalog, daemon: "local", wantPin: "local"},
+		{name: "local with remote default", config: "active_daemon = \"team\"\n" + catalog, daemon: "local", wantPin: "local"},
+		{name: "tracked local config", config: catalog, daemon: "team", sourceLocal: true, tracked: true, wantError: true},
+		{name: "unknown daemon", config: catalog, daemon: "missing", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			t.Setenv("KATA_SERVER", "")
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			local := gitfixture.ScratchDir(t)
+			initFingerprintRepo(t, local)
+			if tc.sourceLocal {
+				require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.local.toml"), []byte(sourceLocal), 0o644))
+				if tc.tracked {
+					runWorkspaceTestGit(t, local, "add", ".kata.local.toml")
+					runWorkspaceTestGit(t, local, "commit", "-m", "tracked local config")
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+			database := openTestDB(t)
+			project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: local, DefaultBranch: "main"})
+			require.NoError(t, err)
+			manager := newTestManager(t, database, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: tc.daemon, ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+			require.NoError(t, err)
+			err = manager.Setup(t.Context(), ws)
+			if tc.wantError {
+				require.Error(t, err)
+				if !tc.tracked {
+					require.ErrorContains(t, err, "daemon")
+				}
+				_, statErr := os.Stat(ws.WorktreePath)
+				require.True(t, os.IsNotExist(statErr))
+				require.Empty(t, strings.TrimSpace(string(runWorkspaceTestGit(t, local, "branch", "--list", ws.WorkspaceBranch))))
+			} else {
+				require.NoError(t, err)
+				path := filepath.Join(ws.WorktreePath, ".kata.local.toml")
+				data, readErr := os.ReadFile(path)
+				if tc.wantPin != "" {
+					require.NoError(t, readErr)
+					var got map[string]any
+					_, err := toml.Decode(string(data), &got)
+					require.NoError(t, err)
+					require.Equal(t, map[string]any{"version": int64(1), "server": map[string]any{"daemon": tc.wantPin}}, got)
+					if tc.wantRemote {
+						client, err := kataclient.Discover(t.Context(), kataclient.DiscoverOptions{Workspace: ws.WorktreePath})
+						require.NoError(t, err)
+						discovered, ok := client.Discovered()
+						require.True(t, ok)
+						require.True(t, discovered.Remote)
+					}
+				} else {
+					require.True(t, os.IsNotExist(readErr))
+				}
+			}
+			if tc.sourceLocal {
+				data, err := os.ReadFile(filepath.Join(local, ".kata.local.toml"))
+				require.NoError(t, err)
+				require.Equal(t, sourceLocal, string(data))
+			}
+		})
+	}
+}
+
+func TestGeneratedKataBindingsDoNotDirtyWorkspace(t *testing.T) {
+	for _, kind := range []string{"local", "provider"} {
+		t.Run(kind, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			t.Setenv("KATA_SERVER", "")
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname = \"work\"\nurl = \"https://work.example.com\"\n"), 0o600))
+			database := openTestDB(t)
+			manager := newTestManager(t, database, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			metadata := db.WorkspaceKataMetadata{DaemonID: "work", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"}
+			var ws *Workspace
+			var source string
+			var err error
+			if kind == "local" {
+				source = gitfixture.ScratchDir(t)
+				initFingerprintRepo(t, source)
+				require.NoError(t, os.WriteFile(filepath.Join(source, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+				var project *db.Project
+				project, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: source, DefaultBranch: "main"})
+				require.NoError(t, err)
+				ws, err = manager.CreateKataTaskFromProject(t.Context(), project, metadata)
+			} else {
+				var host string
+				source, _, host = setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/base")
+				seedRepo(t, database, host, "acme", "widget")
+				manager.SetWorktreeBasePathResolver(staticBaseResolver(source))
+				ws, err = manager.CreateKataTask(t.Context(), "github", host, "acme", "widget", metadata)
+			}
+			require.NoError(t, err)
+			before := runWorkspaceTestGit(t, source, "status", "--porcelain")
+			require.NoError(t, manager.Setup(t.Context(), ws))
+			assert.FileExists(t, filepath.Join(ws.WorktreePath, ".kata.local.toml"))
+			if kind == "local" {
+				assert.FileExists(t, filepath.Join(ws.WorktreePath, ".kata.toml"))
+			}
+			dirty, err := dirtyFiles(t.Context(), ws.WorktreePath, source)
+			require.NoError(t, err)
+			assert.Empty(t, dirty, "generated bindings must not block workspace actions")
+			if kind == "local" {
+				path := filepath.Join(ws.WorktreePath, ".kata.toml")
+				binding, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(path, append(binding, []byte("# user edit\n")...), 0o644))
+				dirty, err := dirtyFiles(t.Context(), ws.WorktreePath, source)
+				require.NoError(t, err)
+				assert.Contains(t, dirty, ".kata.toml", "changes to the binding must remain visible")
+				require.NoError(t, os.WriteFile(path, binding, 0o644))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(ws.WorktreePath, "notes.txt"), []byte("user work"), 0o644))
+			dirty, err = dirtyFiles(t.Context(), ws.WorktreePath, source)
+			require.NoError(t, err)
+			assert.Contains(t, dirty, "notes.txt")
+			require.NoError(t, os.Remove(filepath.Join(ws.WorktreePath, "notes.txt")))
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(t, err)
+			assert.Empty(t, dirty, "an untouched workspace must be removable without force")
+			assert.Equal(t, before, runWorkspaceTestGit(t, source, "status", "--porcelain"))
+		})
+	}
+}
+
+func TestKataWorkspaceFromLinkedCheckoutUsesItsOwnBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name, primaryBinding string
+	}{
+		{name: "primary has no binding"},
+		{name: "primary has another binding", primaryBinding: "version = 1\n[project]\nname = \"Other\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_HOME", t.TempDir())
+			t.Setenv("KATA_SERVER", "")
+			primary := gitfixture.ScratchDir(t)
+			initFingerprintRepo(t, primary)
+			linked := filepath.Join(t.TempDir(), "linked")
+			runWorkspaceTestGit(t, primary, "worktree", "add", "-b", "linked", linked, "HEAD")
+			if tc.primaryBinding != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(primary, ".kata.toml"), []byte(tc.primaryBinding), 0o644))
+			}
+			const binding = "version = 1\n[project]\nname = \"Widget\"\n"
+			require.NoError(t, os.WriteFile(filepath.Join(linked, ".kata.toml"), []byte(binding), 0o644))
+			database := openTestDB(t)
+			project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: linked, DefaultBranch: "main"})
+			require.NoError(t, err)
+			manager := newTestManager(t, database, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: "local", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+			require.NoError(t, err)
+			require.NoError(t, manager.Setup(t.Context(), ws))
+			copied := filepath.Join(ws.WorktreePath, ".kata.toml")
+			contents, err := os.ReadFile(copied)
+			require.NoError(t, err)
+			require.Equal(t, binding, string(contents))
+			err = manager.PullWorktreeBranch(t.Context(), ws.ID, "", "", "", "", "")
+			require.ErrorIs(t, err, ErrWorktreeNoUpstream, "the generated binding must not block branch sync")
+			require.NoError(t, os.WriteFile(copied, []byte(binding+"# user change\n"), 0o644))
+			err = manager.PullWorktreeBranch(t.Context(), ws.ID, "", "", "", "", "")
+			require.ErrorIs(t, err, ErrWorktreeDirty, "edits to the copied binding must remain visible")
+			dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(t, err)
+			assert.Contains(t, dirty, ".kata.toml")
+			require.NoError(t, os.WriteFile(copied, []byte(binding), 0o644))
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(t, err)
+			assert.Empty(t, dirty, "an unchanged copy must not block deletion")
+			contents, err = os.ReadFile(filepath.Join(linked, ".kata.toml"))
+			require.NoError(t, err)
+			assert.Equal(t, binding, string(contents))
+		})
+	}
 }
 
 func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {

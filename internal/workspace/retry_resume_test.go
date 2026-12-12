@@ -6,11 +6,116 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
+
+func TestReconstructedKataWorkspaceRestoresBindingAndDaemon(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_SERVER", "")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname = \"work\"\nurl = \"https://work.example.com\"\n"), 0o600))
+	local := gitfixture.ScratchDir(t)
+	initFingerprintRepo(t, local)
+	const binding = "version = 1\n[project]\nname = \"Widget\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.toml"), []byte(binding), 0o644))
+	database := openTestDB(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: local, DefaultBranch: "main"})
+	require.NoError(t, err)
+	manager := newTestManager(t, database, t.TempDir())
+	tmux, _ := writeRecorderScript(t)
+	manager.SetTmuxCommand([]string{tmux})
+	ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: "work", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+	require.NoError(t, err)
+	require.NoError(t, manager.Setup(t.Context(), ws))
+	require.NoError(t, os.WriteFile(filepath.Join(ws.WorktreePath, "tracked.txt"), []byte("staged work\n"), 0o644))
+	runWorkspaceTestGit(t, ws.WorktreePath, "add", "tracked.txt")
+	require.NoError(t, os.RemoveAll(ws.WorktreePath))
+	require.NoError(t, manager.Setup(t.Context(), ws))
+	staged, err := os.ReadFile(filepath.Join(ws.WorktreePath, "tracked.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "staged work\n", string(staged))
+	assert.Contains(t, string(runWorkspaceTestGit(t, ws.WorktreePath, "diff", "--cached", "--name-only")), "tracked.txt")
+	projectBinding, projectErr := os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.toml"))
+	if assert.NoError(t, projectErr) {
+		assert.Equal(t, binding, string(projectBinding))
+	}
+	daemonBinding, daemonErr := os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.local.toml"))
+	if assert.NoError(t, daemonErr) {
+		var doc struct {
+			Server struct {
+				Daemon string `toml:"daemon"`
+			} `toml:"server"`
+		}
+		_, err := toml.Decode(string(daemonBinding), &doc)
+		assert.NoError(t, err)
+		assert.Equal(t, "work", doc.Server.Daemon)
+	}
+}
+
+func TestReconstructedKataWorkspacePreservesStagedBinding(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_SERVER", "")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname = \"work\"\nurl = \"https://work.example.com\"\n"), 0o600))
+	local := gitfixture.ScratchDir(t)
+	initFingerprintRepo(t, local)
+	const binding = "version = 1\n[project]\nname = \"Widget\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.toml"), []byte(binding), 0o644))
+	database := openTestDB(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: local, DefaultBranch: "main"})
+	require.NoError(t, err)
+	manager := newTestManager(t, database, t.TempDir())
+	tmux, _ := writeRecorderScript(t)
+	manager.SetTmuxCommand([]string{tmux})
+	ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: "work", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+	require.NoError(t, err)
+	require.NoError(t, manager.Setup(t.Context(), ws))
+	const edited = binding + "# user note\n"
+	require.NoError(t, os.WriteFile(filepath.Join(ws.WorktreePath, ".kata.toml"), []byte(edited), 0o644))
+	runWorkspaceTestGit(t, ws.WorktreePath, "add", ".kata.toml")
+	require.NoError(t, os.RemoveAll(ws.WorktreePath))
+	require.NoError(t, manager.Setup(t.Context(), ws))
+	got, err := os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.toml"))
+	require.NoError(t, err)
+	assert.Equal(t, edited, string(got), "reconstruction must preserve the staged binding")
+	assert.Contains(t, string(runWorkspaceTestGit(t, ws.WorktreePath, "diff", "--cached", "--name-only")), ".kata.toml")
+	assert.FileExists(t, filepath.Join(ws.WorktreePath, ".kata.local.toml"))
+}
+
+func TestLocalKataWorkspaceDoesNotAdoptOrDeleteConcurrentBranch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	local := gitfixture.ScratchDir(t)
+	initFingerprintRepo(t, local)
+	require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+	database := openTestDB(t)
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: local, DefaultBranch: "main"})
+	require.NoError(t, err)
+	manager := newTestManager(t, database, t.TempDir())
+	tmux, _ := writeRecorderScript(t)
+	manager.SetTmuxCommand([]string{tmux})
+	ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: "local", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+	require.NoError(t, err)
+	branch := ws.WorkspaceBranch
+	runWorkspaceTestGit(t, local, "branch", branch)
+	before, exists, err := gitRefSHA(t.Context(), local, "refs/heads/"+branch)
+	require.NoError(t, err)
+	require.True(t, exists)
+	err = manager.Setup(t.Context(), ws)
+	require.Error(t, err, "setup must not adopt the branch created after workspace selection")
+	_, err = manager.Delete(t.Context(), ws.ID, true, nil)
+	require.NoError(t, err)
+	after, exists, err := gitRefSHA(t.Context(), local, "refs/heads/"+branch)
+	require.NoError(t, err)
+	if assert.True(t, exists, "deleting the workspace must preserve the other process's branch") {
+		assert.Equal(t, before, after)
+	}
+}
 
 func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
 	require := require.New(t)

@@ -85,7 +85,7 @@ func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
 	require.NoError(t, os.WriteFile(lock, nil, 0o644))
 	old := time.Now().Add(-time.Minute)
 	require.NoError(t, os.Chtimes(lock, old, old))
-	err := pullWorktreeBranch(t.Context(), mgr.branchSyncFetchRecovery(run, ws), work)
+	err := pullWorktreeBranch(t.Context(), mgr.branchSyncFetchRecovery(run, ws), work, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refs/remotes/origin/feature")
 	assert.True(t, strings.Contains(err.Error(), "File exists") || strings.Contains(err.Error(), "reference already exists"))
@@ -602,7 +602,7 @@ func TestDirtyFilesKeepsFullPaths(t *testing.T) {
 	runWorkspaceTestGit(t, work, "mv", "base.txt", "renamed.txt")
 	require.NoError(os.WriteFile(filepath.Join(work, "with space.md"), []byte("x\n"), 0o644))
 
-	files, err := dirtyFiles(t.Context(), work)
+	files, err := dirtyFiles(t.Context(), work, "")
 
 	require.NoError(err)
 	assert.New(t).ElementsMatch(

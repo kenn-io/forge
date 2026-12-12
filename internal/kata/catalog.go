@@ -122,6 +122,10 @@ func localFallbackCatalog() Catalog {
 	}
 }
 
+// Declared reports whether the catalog came from Kata's config file rather
+// than Forge's synthesized local fallback.
+func (c Catalog) Declared() bool { return c.Source == catalogSource }
+
 // TokenEnvNames returns the non-empty daemon token_env names in the
 // catalog; they name credentials the daemon may resolve and must be
 // stripped from terminal environments.

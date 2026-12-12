@@ -21,6 +21,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/gofrs/flock"
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
@@ -860,6 +861,86 @@ func TestCreateKataTaskDoesNotRequireProviderIssue(t *testing.T) {
 	assert.Equal(db.KataWorkspaceItemKey(metadata), got.ItemKey)
 	require.NotNil(got.KataMetadata)
 	assert.Equal("Fix widget", got.KataMetadata.Title)
+}
+
+func TestProviderKataWorkspacePinsSelectedDaemon(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_SERVER", "")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname = \"work\"\nurl = \"https://work.example.com\"\n"), 0o600))
+	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/base")
+	database := openTestDB(t)
+	seedRepo(t, database, platformHost, "acme", "widget")
+	manager := newTestManager(t, database, t.TempDir())
+	manager.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
+	tmux, _ := writeRecorderScript(t)
+	manager.SetTmuxCommand([]string{tmux})
+	metadata := db.WorkspaceKataMetadata{DaemonID: "work", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"}
+	ws, err := manager.CreateKataTask(t.Context(), "github", platformHost, "acme", "widget", metadata)
+	require.NoError(t, err)
+	require.Empty(t, ws.ProjectID)
+	require.NoError(t, manager.Setup(t.Context(), ws))
+	data, err := os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.local.toml"))
+	require.NoError(t, err)
+	var binding struct {
+		Version int `toml:"version"`
+		Server  struct {
+			Daemon string `toml:"daemon"`
+		} `toml:"server"`
+	}
+	_, err = toml.Decode(string(data), &binding)
+	require.NoError(t, err)
+	require.Equal(t, 1, binding.Version)
+	require.Equal(t, "work", binding.Server.Daemon)
+}
+
+// Kata ignores a git-tracked .kata.local.toml, so without a catalog nothing
+// needs pinning; with one, the pin can't be written and setup fails.
+func TestProviderKataWorkspaceWithTrackedLocalConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		wantError    bool
+	}{
+		{name: "with catalog", config: "[[daemon]]\nname = \"work\"\nurl = \"https://work.example.com\"\n", wantError: true},
+		{name: "without catalog"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			t.Setenv("KATA_SERVER", "")
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			localRepo, remote, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/base")
+			tracked := "version = 1\n[server]\nurl = \"https://other.example.com\"\n"
+			require.NoError(t, os.WriteFile(filepath.Join(localRepo, ".kata.local.toml"), []byte(tracked), 0o644))
+			runWorkspaceTestGit(t, localRepo, "add", ".kata.local.toml")
+			runWorkspaceTestGit(t, localRepo, "commit", "-m", "track local config")
+			runWorkspaceTestGit(t, localRepo, "push", remote, "HEAD:refs/heads/main")
+			runWorkspaceTestGit(t, remote, "update-server-info")
+			runWorkspaceTestGit(t, localRepo, "fetch", "--prune", "origin")
+			database := openTestDB(t)
+			seedRepo(t, database, platformHost, "acme", "widget")
+			manager := newTestManager(t, database, t.TempDir())
+			manager.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			metadata := db.WorkspaceKataMetadata{DaemonID: "work", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"}
+			ws, err := manager.CreateKataTask(t.Context(), "github", platformHost, "acme", "widget", metadata)
+			require.NoError(t, err)
+			err = manager.Setup(t.Context(), ws)
+			if tc.wantError {
+				require.Error(t, err)
+				_, statErr := os.Stat(ws.WorktreePath)
+				require.True(t, os.IsNotExist(statErr))
+				return
+			}
+			require.NoError(t, err)
+			data, err := os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.local.toml"))
+			require.NoError(t, err)
+			require.Equal(t, tracked, string(data))
+		})
+	}
 }
 
 func TestCreateKataTaskNormalizesRelativeWorktreeDir(t *testing.T) {

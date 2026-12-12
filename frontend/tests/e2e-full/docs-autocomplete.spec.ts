@@ -918,9 +918,7 @@ test.describe("docs markdown editor autocomplete", () => {
 
       await expect(page.getByLabel("Kata issue detail")).toBeVisible();
       await expect(page.getByText("Render this through the Kata-owned component.")).toBeVisible();
-      await expect(
-        page.getByText("No repository mapping matches this Kata project. Configure a mapping in Settings."),
-      ).toBeVisible();
+      await expect(page.getByText("Link External to a repository in Settings, Kata mappings.")).toBeVisible();
 
       const popupPromise = page.waitForEvent("popup");
       await page.getByRole("button", { name: "Open in Kata" }).click();

@@ -5225,6 +5225,8 @@ components:
           type: string
         project_name:
           type: string
+        project_path:
+          type: string
         project_uid:
           type: string
         repo:

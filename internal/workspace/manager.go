@@ -971,15 +971,27 @@ func (m *Manager) CreateAdHoc(
 	return ws, nil
 }
 
+// CreateKataTaskFromProject persists a Kata workspace rooted in a local project.
+func (m *Manager) CreateKataTaskFromProject(ctx context.Context, project *db.Project, metadata db.WorkspaceKataMetadata) (*Workspace, error) {
+	return m.createWorkspaceFromProject(ctx, project, kataWorkspaceBranch(kataTaskBranchID(metadata), metadata.Title), &metadata)
+}
+
 // CreateAdHocFromProject persists an ad-hoc workspace rooted in a local project.
 func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Project, opts CreateAdHocOptions) (*Workspace, error) {
+	return m.createWorkspaceFromProject(ctx, project, opts.BranchName, nil)
+}
+
+func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Project, branchName string, metadata *db.WorkspaceKataMetadata) (*Workspace, error) {
 	id, err := newWorkspaceID()
 	if err != nil {
 		return nil, err
 	}
-	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, opts.BranchName, id, false, true)
+	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, branchName, id, false, true)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, ErrInvalidBranchName) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("check that %s is an accessible Git repository: %w", project.LocalPath, err)
 	}
 	repoDir := filepath.Join(m.worktreeDir, "local", project.ID)
 	ws := &Workspace{
@@ -988,6 +1000,18 @@ func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Projec
 		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating",
 	}
 	setAdHocWorkspaceIdentity(ws, repoDir, branch, branch)
+	if metadata != nil {
+		ws.ItemType = db.WorkspaceItemTypeKataTask
+		ws.ItemKey = db.KataWorkspaceItemKey(*metadata)
+		ws.KataMetadata = metadata
+		if err := m.db.InsertWorkspace(ctx, ws); err != nil {
+			if isUniqueConstraintError(err) {
+				return nil, fmt.Errorf("%w: %w", ErrWorkspaceDuplicate, err)
+			}
+			return nil, fmt.Errorf("insert workspace: %w", err)
+		}
+		return ws, nil
+	}
 	if err := m.persistAdHocWorkspace(ctx, ws, repoDir, project.LocalPath, requested, attempt, nil); err != nil {
 		return nil, fmt.Errorf("insert workspace: %w", err)
 	}
@@ -1475,6 +1499,7 @@ func (m *Manager) SetupWithOptions(
 	// checkout of an adopted branch still rolls back; its empty returned
 	// managed branch separately prevents deleting the preexisting branch.
 	preserveWorktree := reusedWorktree
+	freshWorktree := !reusedWorktree
 	var gitDir string
 	commonDir, managedClone := reuse.commonDir, reuse.managedClone
 	remote := reuse.remote
@@ -1535,6 +1560,7 @@ func (m *Manager) SetupWithOptions(
 			)
 		}
 		preserveWorktree = preserveWorktree || restored
+		freshWorktree = !restored
 		commonDir = gitSetupDir.path
 		managedClone = !gitSetupDir.localBase
 		remote = gitSetupDir.remote
@@ -1542,6 +1568,18 @@ func (m *Manager) SetupWithOptions(
 	nextStage("finalize")
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+	}
+	if ws.ItemType == db.WorkspaceItemTypeKataTask {
+		if err := m.bindKataWorktree(ctx, ws, !freshWorktree); err != nil {
+			if freshWorktree {
+				rollbackBranch := branch
+				if preserveWorktree {
+					rollbackBranch = ""
+				}
+				m.rollbackWorktree(ctx, gitDir, ws, rollbackBranch)
+			}
+			return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+		}
 	}
 	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
 		branchErr := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {
@@ -3175,7 +3213,7 @@ func (m *Manager) addWorktreeLocked(
 		if err != nil {
 			return "", err
 		}
-		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 			if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: branch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 				return "", err
 			}
@@ -3400,7 +3438,7 @@ func (m *Manager) addIssueWorktree(
 	if err != nil {
 		return "", err
 	}
-	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 		if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 			return "", err
 		}
@@ -3595,7 +3633,7 @@ func (m *Manager) Delete(
 
 	// Deleting a workspace on an external worktree leaves its files in place.
 	if !force && !ws.ExternalWorktree {
-		files, checkErr := dirtyFiles(ctx, ws.WorktreePath)
+		files, checkErr := dirtyFiles(ctx, ws.WorktreePath, m.copiedKataSource(ctx, ws))
 		if checkErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
 			// Worktree may be missing/corrupt — surface as a
 			// dirty-state response so the UI can offer force-delete.
@@ -5874,8 +5912,19 @@ func runBuiltCmd(ctx context.Context, cmd *exec.Cmd) error {
 	return nil
 }
 
-// dirtyFiles returns the list of uncommitted files in a worktree.
+// dirtyFiles returns the list of uncommitted files in a worktree. kataSource
+// is the checkout setup copied .kata.toml from, or "".
 func dirtyFiles(
+	ctx context.Context, worktreePath, kataSource string,
+) ([]string, error) {
+	files, err := gitStatusFiles(ctx, worktreePath)
+	if err != nil {
+		return nil, err
+	}
+	return dropCopiedKataBinding(ctx, worktreePath, kataSource, files), nil
+}
+
+func gitStatusFiles(
 	ctx context.Context, worktreePath string,
 ) ([]string, error) {
 	cmd := workspaceGitCommand(

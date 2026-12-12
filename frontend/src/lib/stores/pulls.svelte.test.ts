@@ -870,6 +870,36 @@ describe("pulls store display order", () => {
     expect(localStorage.getItem(PULL_FILTERS_STORAGE_KEY)).toBeNull();
   });
 
+  it("retains pull preferences across store recreation when storage rejects writes", () => {
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls: vi.fn(async () => []) } });
+    localStorage.setItem(PULL_FILTERS_STORAGE_KEY, JSON.stringify({ state: "closed" }));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      const store = createPullsStore({ client });
+      store.setFilterState("open");
+      store.setStackTree(true);
+      store.setListLayout("table");
+      store.setTablePartShown("author", false);
+      const recreated = createPullsStore({ client });
+      expect(recreated.getFilterState()).toBe("open");
+      expect(recreated.getStackTree()).toBe(true);
+      expect(recreated.getListLayout()).toBe("table");
+      expect(recreated.isTablePartShown("author")).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      const cleanup = createPullsStore({ client });
+      cleanup.setFilterState("open");
+      cleanup.setStackTree(false);
+      cleanup.setListLayout("rows");
+      cleanup.setTablePartShown("author", true);
+    }
+  });
+
   it("restores display defaults from malformed saved settings", () => {
     localStorage.setItem("kenn-forge:pullStackTree", "invalid");
     localStorage.setItem("kenn-forge:pullListLayout", "invalid");

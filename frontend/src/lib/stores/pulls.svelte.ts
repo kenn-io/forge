@@ -1,6 +1,7 @@
 import { createListPaging } from "./list-paging.svelte.js";
 import { untrack } from "svelte";
-import { Setting } from "@kenn-io/kit-ui";
+import { sharedStoredText } from "../utils/stored-text.js";
+import type { SettingCodec } from "@kenn-io/kit-ui";
 import { Effect } from "effect";
 import { reuseUnchanged } from "../utils/reuse-unchanged.js";
 import { executeGeneratedApiRequest, GeneratedApi } from "../api/generated-api.js";
@@ -137,9 +138,28 @@ function normalizePersistedLabels(value: unknown): LabelFilters {
   return filters;
 }
 
+function visitSetting<T>(key: string, fallback: T, codec: SettingCodec<T>) {
+  const storage = sharedStoredText(key);
+  const text = storage.read();
+  let value = $state.raw<T>(text === null ? fallback : (codec.parse(text) ?? fallback));
+  return {
+    get value() {
+      return value;
+    },
+    set(next: T) {
+      value = next;
+      storage.write(codec.format?.(next) ?? String(next));
+    },
+    reset() {
+      value = fallback;
+      storage.write(null);
+    },
+  };
+}
+
 function createPullFiltersSetting() {
   const defaults: PersistedPullFilters = { state: "open", starred: false, attributes: [], labels: new Map() };
-  return new Setting<PersistedPullFilters>(PULL_FILTERS_STORAGE_KEY, defaults, {
+  return visitSetting<PersistedPullFilters>(PULL_FILTERS_STORAGE_KEY, defaults, {
     parse(text) {
       try {
         const raw: unknown = JSON.parse(text);
@@ -175,7 +195,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
   const getGroupByRepo = opts.getGroupByRepo ?? (() => false);
 
-  const stackTree = new Setting("kenn-forge:pullStackTree", false, {
+  const stackTree = visitSetting("kenn-forge:pullStackTree", false, {
     parse: (text) => text === "1",
     format: (value) => (value ? "1" : "0"),
   });
@@ -191,7 +211,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   // A per-browser display choice, like the theme: Settings > Appearance sets it.
-  const listLayout = new Setting<PullListLayout>("kenn-forge:pullListLayout", "rows", {
+  const listLayout = visitSetting<PullListLayout>("kenn-forge:pullListLayout", "rows", {
     parse: (text) => (text === "table" ? "table" : "rows"),
   });
 
@@ -204,7 +224,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   // The hidden parts are stored, so a part added later shows until someone hides it.
-  const tableHiddenParts = new Setting<PullTablePart[]>("kenn-forge:pullTableHiddenParts", [], {
+  const tableHiddenParts = visitSetting<PullTablePart[]>("kenn-forge:pullTableHiddenParts", [], {
     parse(text) {
       try {
         const stored: unknown = JSON.parse(text);

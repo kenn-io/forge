@@ -24,7 +24,7 @@ describe("renderMarkdownDiff", () => {
     const html = renderMarkdownDiff("<h2>Intro</h2>", "<h2>Intro</h2><p>Added note</p>");
 
     expect(html).toContain("<h2>Intro</h2>");
-    expect(html).toContain('<ins class="markdown-diff__block"><p>Added note</p></ins>');
+    expect(html).toContain('<ins class="kit-markdown-diff__block"><p>Added note</p></ins>');
   });
 
   it("renders link target-only changes visibly", () => {
@@ -99,8 +99,8 @@ describe("renderMarkdownDiff", () => {
   it("renders heading level changes visibly", () => {
     const html = renderMarkdownDiff("<h2>Release notes</h2>", "<h3>Release notes</h3>");
 
-    expect(html).toContain('<del class="markdown-diff__block"><h2>Release notes</h2></del>');
-    expect(html).toContain('<ins class="markdown-diff__block"><h3>Release notes</h3></ins>');
+    expect(html).toContain('<del class="kit-markdown-diff__block"><h2>Release notes</h2></del>');
+    expect(html).toContain('<ins class="kit-markdown-diff__block"><h3>Release notes</h3></ins>');
   });
 
   it("falls back to a coarse visible diff for large comparisons", () => {
@@ -127,9 +127,9 @@ describe("renderMarkdownDiff", () => {
 
     expect(split.beforeHtml).toContain("<h2>Intro</h2>");
     expect(split.beforeHtml).toContain(
-      '<ins class="markdown-diff__block markdown-diff__placeholder" aria-hidden="true"><p>Added note</p></ins>',
+      '<ins class="kit-markdown-diff__block kit-markdown-diff__placeholder" aria-hidden="true"><p>Added note</p></ins>',
     );
-    expect(split.afterHtml).toContain('<ins class="markdown-diff__block"><p>Added note</p></ins>');
+    expect(split.afterHtml).toContain('<ins class="kit-markdown-diff__block"><p>Added note</p></ins>');
   });
 
   it("projects split structural additions with same-structure placeholders", () => {
@@ -139,7 +139,8 @@ describe("renderMarkdownDiff", () => {
 
     expect(beforeFragment.querySelector("ul > ins")).toBeNull();
     expect(
-      beforeFragment.querySelector('ul > li.markdown-diff__placeholder[data-diff-kind="insert"] > ins')?.textContent,
+      beforeFragment.querySelector('ul > li.kit-markdown-diff__placeholder[data-diff-kind="insert"] > ins')
+        ?.textContent,
     ).toBe("Added");
     expect(afterFragment.querySelector('ul > li[data-diff-kind="insert"] > ins')?.textContent).toBe("Added");
   });

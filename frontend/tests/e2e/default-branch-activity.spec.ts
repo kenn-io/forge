@@ -310,7 +310,7 @@ async function mockDefaultBranchActivity(page: Page): Promise<void> {
 }
 
 async function pierreDiffCount(file: ReturnType<Page["locator"]>, selector: string): Promise<number> {
-  return await file.locator(".pierre-diff").evaluate((host, selector) => {
+  return await file.locator(".kit-pierre-diff__container").evaluate((host, selector) => {
     return host.shadowRoot?.querySelectorAll(selector).length ?? 0;
   }, selector);
 }
@@ -555,7 +555,7 @@ test.describe("default branch activity", () => {
     await expect(page.locator('.files-sidebar .diff-file-tree [data-item-path="src/direct-main.ts"]')).toHaveCount(1);
     const diffFile = page.locator('.diff-file[data-file-path="src/direct-main.ts"]');
     await expect(diffFile.locator(".file-header")).toContainText("src/direct-main.ts");
-    await expect(diffFile.locator(".pierre-diff-loading")).toBeHidden();
+    await expect(diffFile.locator(".kit-pierre-diff__loading")).toBeHidden();
     await expect.poll(() => pierreDiffCount(diffFile, '[data-content] [data-line-type="change-addition"]')).toBe(2);
     await expect.poll(() => pierreDiffCount(diffFile, '[data-separator="line-info"]')).toBeGreaterThanOrEqual(1);
     await expect.poll(() => pierreDiffCount(diffFile, "[data-expand-button]")).toBe(0);

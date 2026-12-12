@@ -394,7 +394,11 @@ describe("WorkflowDispatchForm", () => {
       await chooseDropdownOption("region", "us");
       await view.rerender({
         ...props,
-        workflow: { ...original, definition_sha: "definition-2", inputs: [{ ...original.inputs[0]!, options: ["eu"] }] },
+        workflow: {
+          ...original,
+          definition_sha: "definition-2",
+          inputs: [{ ...original.inputs[0]!, options: ["eu"] }],
+        },
       });
       await chooseDropdownOption("region", "Select an option");
       await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-3" } });

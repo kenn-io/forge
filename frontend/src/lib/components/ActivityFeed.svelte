@@ -533,8 +533,12 @@
   {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
     <ScrollBox label="Activity feed">
     <div class="table-container">
-      <EmptyState title="No repositories configured.">
-        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+      <EmptyState title="No code-host repositories tracked." description="Start a workspace from a local repository with New workspace in Workspaces.">
+        <div class="empty-links">
+          <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+          <span aria-hidden="true">&middot;</span>
+          <button class="settings-link" onclick={() => navigate("/workspaces")}>Open Workspaces</button>
+        </div>
       </EmptyState>
     </div>
     </ScrollBox>
@@ -1192,6 +1196,17 @@
     font-size: var(--font-size-md);
     margin-top: 4px;
     display: inline-block;
+  }
+
+  .empty-links {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    align-items: baseline;
+  }
+
+  .empty-links .settings-link {
+    margin-top: 0;
   }
 
   .settings-link:hover {

@@ -20,7 +20,7 @@
   import { observeIntersection } from "../browser/observers.js";
   import type { AppExecution } from "../app/runtime.js";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
-  import { getStores } from "../context.js";
+  import { getNavigate, getStores } from "../context.js";
   import {
     Button,
     Card,
@@ -64,6 +64,7 @@
   import { repositoryKeyFromWire } from "../api/repository-key.js";
 
   const { activity, settings, sync, grouping, issues } = getStores();
+  const navigate = getNavigate();
   const runtime = getAppRuntime();
 
   interface Props {
@@ -701,7 +702,11 @@
     {/if}
 
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <div class="mobile-activity-empty">No repositories configured.</div>
+      <div class="mobile-activity-empty">
+        No code-host repositories tracked.<br />
+        Start a workspace from a local repository with New workspace in Workspaces.<br />
+        <button class="settings-link" onclick={() => navigate("/m/workspaces")}>Open Workspaces</button>
+      </div>
     {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
       <div class="mobile-activity-empty">Loading activity…</div>
     {:else if visibleGroups.length === 0 && !activity.getActivityError()}
@@ -1114,6 +1119,14 @@
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     font-weight: 750;
+  }
+
+  .mobile-activity-empty .settings-link {
+    color: var(--accent-blue);
+    cursor: pointer;
+    font-size: var(--font-size-sm);
+    margin-top: var(--mobile-space-sm);
+    display: inline-block;
   }
 
   .mobile-activity-empty {

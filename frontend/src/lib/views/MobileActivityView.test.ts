@@ -136,7 +136,11 @@ function stubIntersectionObserver(): Map<Element, IntersectionObserverCallback> 
   return observed;
 }
 
+const navigate = vi.hoisted(() => vi.fn());
+const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
+
 vi.mock("../context.js", () => ({
+  getNavigate: () => navigate,
   getStores: () => ({
     activity: {
       initializeFromMount: vi.fn(),
@@ -265,7 +269,7 @@ vi.mock("../context.js", () => ({
         },
       ],
       isSettingsLoaded: () => true,
-      hasConfiguredRepos: () => true,
+      hasConfiguredRepos: () => hasConfiguredRepos.value,
     },
     sync: {
       subscribeSyncCompleteWithoutLiveUpdates: vi.fn(() => () => undefined),
@@ -280,6 +284,8 @@ vi.mock("../context.js", () => ({
 }));
 
 beforeEach(() => {
+  hasConfiguredRepos.value = true;
+  navigate.mockClear();
   scrollScope.set("scope", "initial");
   olderItemsAvailable.value = false;
   loadOlderItems.mockClear();
@@ -287,6 +293,22 @@ beforeEach(() => {
   involvesMe.value = undefined;
   unassigned.value = undefined;
   useWorkspaceActivityForRecency.value = false;
+});
+
+describe("MobileActivityView without code-host repositories", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("tells a local-only user that no code-host repositories are tracked and links to Workspaces", async () => {
+    hasConfiguredRepos.value = false;
+
+    render(MobileActivityView, { props: { onSelectItem: vi.fn() } });
+
+    expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+    expect(navigate).toHaveBeenCalledWith("/m/workspaces");
+  });
 });
 
 describe("MobileActivityView branch activity", () => {

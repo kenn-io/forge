@@ -47,9 +47,11 @@ const listStatus = vi.hoisted(() => ({
   hasPulls: false,
   hasIssues: false,
 }));
+const navigate = vi.hoisted(() => vi.fn());
+const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
 vi.mock("../context.js", () => ({
   getActions: () => ({ importItem: vi.fn() }),
-  getNavigate: () => vi.fn(),
+  getNavigate: () => navigate,
   getStores: () => ({
     collapsedRepos: { isCollapsed: () => false, toggle: vi.fn() },
     grouping: {
@@ -173,7 +175,7 @@ vi.mock("../context.js", () => ({
           ],
         },
       ],
-      hasConfiguredRepos: () => true,
+      hasConfiguredRepos: () => hasConfiguredRepos.value,
       isSettingsLoaded: () => true,
     },
     sync: {
@@ -201,6 +203,8 @@ describe("FocusListView search", () => {
     unsubscribeSync.mockClear();
     subscribeSyncComplete.mockClear();
     resetFocusListViewState();
+    hasConfiguredRepos.value = true;
+    navigate.mockClear();
     pullListCapped.state = new SvelteMap([["capped", false]]);
     issueListCapped.state = new SvelteMap([["capped", false]]);
     listStatus.pullError = null;
@@ -214,6 +218,16 @@ describe("FocusListView search", () => {
     cleanup();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("tells a local-only user that no code-host repositories are tracked and links to Workspaces", async () => {
+    hasConfiguredRepos.value = false;
+
+    render(FocusListView, { props: { listType: "mrs" } });
+
+    expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+    expect(navigate).toHaveBeenCalledWith("/workspaces");
   });
 
   it("cancels a pending search when the retained view changes identity", async () => {

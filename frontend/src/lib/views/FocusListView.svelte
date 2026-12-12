@@ -562,7 +562,9 @@
 
   <ScrollBox class="list-body" label="Focus list">
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message">No repositories configured.</p>
+      <p class="state-message">No code-host repositories tracked.<br />
+        Start a workspace from a local repository with New workspace in Workspaces.<br />
+        <button class="settings-link" onclick={() => navigate("/workspaces")}>Open Workspaces</button></p>
     {:else if listType === "mrs"}
       {#if prLoading && prLoaded.length === 0}
         <p class="state-message">Loading...</p>
@@ -706,6 +708,18 @@
     font-size: var(--font-size-md);
     color: var(--text-muted);
     text-align: center;
+  }
+
+  .settings-link {
+    color: var(--accent-blue);
+    cursor: pointer;
+    font-size: var(--font-size-md);
+    margin-top: 4px;
+    display: inline-block;
+  }
+
+  .settings-link:hover {
+    text-decoration: underline;
   }
 
   .state-retry {

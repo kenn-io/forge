@@ -143,6 +143,7 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 			writeJSON(w, `{}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/notes":
 			assert.Equal(http.MethodPost, r.Method)
+			assert.True(approved)
 			summaryCreated = true
 			var body struct {
 				Body string `json:"body"`
@@ -310,7 +311,7 @@ func TestGitLabPublishDiffReviewDraftReturnsPartialStaleErrorWhenApproveHeadMove
 	assert.False(result.SubmittedAt.IsZero())
 }
 
-func TestGitLabPublishDiffReviewDraftReportsSummaryPostedWhenApproveHeadMoves(t *testing.T) {
+func TestGitLabPublishDiffReviewDraftKeepsSummaryUnsentWhenApproveHeadMoves(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	var summaryCreated bool
@@ -349,14 +350,11 @@ func TestGitLabPublishDiffReviewDraftReportsSummaryPostedWhenApproveHeadMoves(t 
 	})
 
 	require.Error(err)
-	require.NotNil(result)
-	var partialErr *platform.DiffReviewPublishPartialError
-	require.ErrorAs(err, &partialErr)
+	require.Nil(result)
 	var platformErr *platform.Error
 	require.ErrorAs(err, &platformErr)
 	assert.Equal(platform.ErrCodeStaleState, platformErr.Code)
-	assert.Equal("the review summary was already posted; retrying will repeat it", platformErr.Hint)
-	assert.True(summaryCreated)
+	assert.False(summaryCreated)
 }
 
 func TestGitLabPublishDiffReviewDraftUsesHeadSHAForSummaryApproval(t *testing.T) {
@@ -398,6 +396,39 @@ func TestGitLabPublishDiffReviewDraftUsesHeadSHAForSummaryApproval(t *testing.T)
 
 	require.NoError(err)
 	require.NotNil(result)
+	assert.True(approved)
+}
+
+func TestGitLabPublishDiffReviewDraftReturnsPartialWhenSummaryFailsAfterApproval(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	var approved bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/approve":
+			approved = true
+			writeJSON(w, `{"approved": true}`)
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/notes":
+			assert.True(approved)
+			http.Error(w, "summary rejected", http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+	result, err := client.PublishDiffReviewDraft(t.Context(), platform.RepoRef{RepoPath: "group/project"}, 7, platform.PublishDiffReviewDraftInput{
+		Action:  platform.ReviewActionApprove,
+		Body:    "summary",
+		HeadSHA: "review-head",
+	})
+
+	require.Error(err)
+	require.NotNil(result)
+	var partialErr *platform.DiffReviewPublishPartialError
+	require.ErrorAs(err, &partialErr)
+	assert.Empty(partialErr.PublishedCommentIDs)
 	assert.True(approved)
 }
 

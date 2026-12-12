@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import { repositoryKeyFromWire } from "../../api/repository-key.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { reportPRViewed } from "../../app/telemetry.js";
   import { documentVisible } from "../../browser/document-visible.svelte.js";
@@ -157,6 +158,7 @@
       provider={pr.provider}
       platformHost={pr.platformHost}
       repoPath={pr.repoPath}
+      repositoryKey={repositoryKeyFromWire(detail?.repo)}
       diffHeadSHA={detail?.diff_head_sha}
       capabilities={detail?.repo?.capabilities ?? defaultProviderCapabilities}
       operations={detail?.repo?.operations}

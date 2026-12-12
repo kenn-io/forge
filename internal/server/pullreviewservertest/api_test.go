@@ -1492,7 +1492,7 @@ func TestAPIGitHubApprovePullRejectsSelfApprovalBeforeProvider(t *testing.T) {
 	assert.False(providerCalled.Load(), "self-approval must be rejected before the provider call")
 }
 
-func TestAPIGitLabPublishReviewDraftSendsSummaryThroughServer(t *testing.T) {
+func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
@@ -1593,7 +1593,7 @@ func TestAPIGitLabPublishReviewDraftSendsSummaryThroughServer(t *testing.T) {
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	assert.Equal("partially_published", publishStatus.Status)
-	assert.Equal([]string{"create-draft", "publish-draft", "summary-note", "approve"}, order)
+	assert.Equal([]string{"create-draft", "publish-draft", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
@@ -1612,6 +1612,49 @@ func TestAPIGitLabPublishReviewDraftSendsSummaryThroughServer(t *testing.T) {
 	require.NotNil(freshMR)
 	assert.Equal(providerUpdatedAt, freshMR.UpdatedAt)
 	assert.Equal(providerUpdatedAt, freshMR.LastActivityAt)
+}
+
+func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	var summaries []string
+	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/4242/merge_requests/7/notes":
+			assert.Equal(http.MethodPost, r.Method)
+			var body struct {
+				Body string `json:"body"`
+			}
+			if !assert.NoError(json.NewDecoder(r.Body).Decode(&body)) {
+				http.Error(w, "invalid request body", http.StatusBadRequest)
+				return
+			}
+			summaries = append(summaries, body.Body)
+			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
+		case "/api/v4/projects/4242/merge_requests/7/discussions":
+			writeRawJSONForTest(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gitlabServer.Close()
+
+	srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, now)
+	require.NoError(database.UpdateDiffSHAs(t.Context(), repoID, 7, "gitlab-head", "base", "merge-base"))
+	path := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft/publish"
+
+	empty := testutil.DoJSON(t, srv, http.MethodPost, path, map[string]string{"action": "comment", "body": "  "})
+	assert.Equal(http.StatusBadRequest, empty.Code, empty.Body.String())
+	assert.Empty(summaries)
+
+	response := testutil.DoJSON(t, srv, http.MethodPost, path, map[string]string{"action": "comment", "body": " unsent summary "})
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	var status pullapi.ActionStatusBody
+	require.NoError(json.NewDecoder(response.Body).Decode(&status))
+	assert.Equal("published", status.Status)
+	assert.Equal([]string{"unsent summary"}, summaries)
 }
 
 func setupActualGitLabReviewServer(

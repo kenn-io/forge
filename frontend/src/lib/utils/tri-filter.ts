@@ -15,11 +15,17 @@ export function triFilterRow(value: TriFilter): { active: boolean; excluded: boo
   return { active: value === "require", excluded: value === "exclude" };
 }
 
+const settings = new Map<string, Setting<TriFilter>>();
+
 function triFilterSetting(storageKey: string): Setting<TriFilter> {
-  return new Setting<TriFilter>(storageKey, undefined, {
+  const existing = settings.get(storageKey);
+  if (existing) return existing;
+  const setting = new Setting<TriFilter>(storageKey, undefined, {
     parse: (text) => (text === "1" ? "require" : text === "0" ? "exclude" : undefined),
     format: (value) => (value === "require" ? "1" : "0"),
   });
+  settings.set(storageKey, setting);
+  return setting;
 }
 
 /** Reads a browser-local filter; "1" is the value older versions wrote for an enabled filter. */

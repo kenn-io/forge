@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { cycleTriFilter, readTriFilter, triFilterRow, writeTriFilter } from "./tri-filter.js";
 
@@ -31,5 +31,20 @@ describe("tri-state filters", () => {
     writeTriFilter(key, undefined);
     expect(localStorage.getItem(key)).toBeNull();
     expect(readTriFilter(key)).toBeUndefined();
+  });
+
+  it("keeps a selection when storage blocks writes and the filter reopens", () => {
+    const blockedKey = "kenn-forge:test:blocked-tri-filter";
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      writeTriFilter(blockedKey, "exclude");
+      expect(readTriFilter(blockedKey)).toBe("exclude");
+      writeTriFilter(blockedKey, undefined);
+      expect(readTriFilter(blockedKey)).toBeUndefined();
+    } finally {
+      write.mockRestore();
+    }
   });
 });

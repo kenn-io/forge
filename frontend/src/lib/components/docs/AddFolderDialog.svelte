@@ -436,10 +436,18 @@
     font-size: var(--font-size-sm);
   }
 
-  /* A failed listing has no rows, so the list shrinks to its message line
-   * and leaves the dialog's actions in view on a phone. */
-  .docs-folder-picker :global(.picker-failed .kit-folder-browser__scroll) {
-    height: auto;
+  /* A phone's dialog is as tall as its screen, so a shorter list keeps the
+   * actions below it from scrolling out of view. */
+  @media (max-width: 480px) {
+    .docs-folder-picker :global(.kit-folder-browser__scroll) {
+      height: min(320px, 28vh);
+    }
+  }
+
+  /* A failed listing has no rows to show, so the empty frame goes and the
+   * error line sits under the path field. */
+  .docs-folder-picker :global(.picker-failed .kit-folder-browser__frame) {
+    display: none;
   }
 
   :global(.picker-use) {

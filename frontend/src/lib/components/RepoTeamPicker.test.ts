@@ -5,6 +5,7 @@ import type { RepoPresetCatalogEntry } from "../stores/repo-presets.js";
 import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workflow.js";
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
+import { ApiProblemError } from "../api/effect-errors.js";
 
 beforeAll(installOffsetParentStub);
 afterAll(removeOffsetParentStub);
@@ -14,18 +15,24 @@ const { listTeams, listTeamRepos } = vi.hoisted(() => ({
   listTeamRepos: vi.fn<(host: string, org: string, slug: string) => Promise<GitHubTeamRepository[]>>(),
 }));
 
+vi.mock("./accounts/CredentialNotice.svelte", async () => ({
+  default: (await import("./RepoTeamPickerCredentialNoticeTestDouble.svelte")).default,
+}));
+
 vi.mock("../stores/settings-workflow.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../stores/settings-workflow.js")>();
   const { ApiProblemError } = await import("../api/effect-errors.js");
   const failure = (operation: string, cause: unknown) =>
-    new ApiProblemError({
-      operation,
-      problem: {
-        code: "upstreamError",
-        detail: cause instanceof Error ? cause.message : String(cause),
-        type: "about:blank",
-      },
-    });
+    cause instanceof ApiProblemError
+      ? cause
+      : new ApiProblemError({
+          operation,
+          problem: {
+            code: "upstreamError",
+            detail: cause instanceof Error ? cause.message : String(cause),
+            type: "about:blank",
+          },
+        });
   return {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
@@ -155,6 +162,32 @@ describe("RepoTeamPicker", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("then restart Forge and reopen this picker");
     expect(screen.queryByText(/No teams in acme/)).toBeNull();
     expect((screen.getByRole("button", { name: "Use selection" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the sign-in notice for the credential host instead of the error and re-runs the lookup once ready", async () => {
+    listTeams
+      .mockRejectedValueOnce(
+        new ApiProblemError({
+          operation: "list teams",
+          problem: {
+            code: "missingCredential",
+            detail: "No GitHub user credential for github.com",
+            type: "about:blank",
+            details: { provider: "github", platformHost: "github.com" },
+          },
+        }),
+      )
+      .mockResolvedValueOnce([{ slug: "platform", name: "Platform" }]);
+    renderPicker();
+
+    expect(await screen.findByText("Team lookup needs your GitHub account.")).toBeTruthy();
+    expect((await screen.findByTestId("credential-host")).textContent).toBe("github.com");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Signed in" }));
+
+    await waitFor(() => expect(listTeams).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("Team lookup needs your GitHub account.")).toBeNull());
   });
 
   it("retries a failed team list", async () => {

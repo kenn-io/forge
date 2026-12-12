@@ -1,6 +1,8 @@
 import type { ComponentProps } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { Effect, Layer } from "effect";
 import { tick } from "svelte";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
@@ -11,6 +13,16 @@ vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn(),
   connectAccount: vi.fn(),
 }));
+
+vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
+  return {
+    ...actual,
+    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
+      restart: Effect.sync(() => makeStartupSnapshot()),
+    }),
+  };
+});
 
 vi.mock("../../utils/pageNavigation.js", () => ({ navigateToURL: vi.fn() }));
 
@@ -109,6 +121,10 @@ describe("AccountsSettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     await waitFor(() => expect(screen.queryByLabelText("Token")).toBeNull());
     expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
+    const readsBeforeRestart = vi.mocked(listAccounts).mock.calls.length;
+    await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(screen.queryByText("Restart Forge to use this token.")).toBeNull());
+    expect(vi.mocked(listAccounts).mock.calls.length).toBeGreaterThan(readsBeforeRestart);
   });
 
   it("leaves an occupied default host blank when adding another account", async () => {

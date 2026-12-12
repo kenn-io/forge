@@ -58,7 +58,8 @@
   import { buildPullRequestFilesRoute } from "../../routes.js";
   import { moveTaskListItem, toggleTaskListItem } from "../../utils/task-list.js";
   import type { ApplySuggestionRequest } from "../../utils/markdown-suggestions.js";
-  import { displayedCapabilities, firstUnavailableGate, operationGate } from "./operation-gates.js";
+  import { displayedCapabilities, firstUnavailableGate, operationGate, showsCredentialNotice } from "./operation-gates.js";
+  import CredentialNotice from "../accounts/CredentialNotice.svelte";
   import { bucketForCheck, parseCIChecks } from "../../utils/ci-buckets.js";
   import { autoMergeCancelTitle, autoMergeDetailNotice } from "../../utils/auto-merge.js";
   import {
@@ -1227,7 +1228,7 @@
     if (headPinMissing) {
       return "The reviewed head commit has not been synced yet; merging is disabled until the next sync records it";
     }
-    return gate.unavailable ? gate.reason : undefined;
+    return gate.unavailable && !showsCredentialNotice(repoOperations?.merge_pr, credentialHost) ? gate.reason : undefined;
   }
 
   function handleStateConflict(
@@ -1375,6 +1376,10 @@
   const repoOperations = $derived(
     detailStore.getDetail()?.repo?.operations ?? (repoSettingsValidated ? repoSettings?.operations : undefined),
   );
+  const credentialHost = $derived(
+    detailStore.getDetail()?.repo?.platform_host ?? detailStore.getDetail()?.platform_host ?? platformHost ?? "",
+  );
+  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some((op) => showsCredentialNotice(op, credentialHost)));
   const addCommentGate = $derived(operationGate(repoOperations?.add_comment));
   const editCommentGate = $derived(operationGate(repoOperations?.edit_comment));
   const deleteCommentGate = $derived(operationGate(repoOperations?.delete_comment));
@@ -1799,7 +1804,7 @@
   );
 
   function openWorkflowDialog(workflow: WorkflowDefinition): void {
-    if (stalePR || !workflowCatalogDemandEnabled || !workflow.available) return;
+    if (stalePR || !workflowCatalogDemandEnabled) return;
     workflowDialogWorkflowId = workflow.id;
     closeActionMenu();
   }
@@ -2766,6 +2771,13 @@
               </Button>
             {/snippet}
 
+      {#if credentialNotice}
+        <CredentialNotice
+          host={credentialHost}
+          message="Merging, reviewing, and commenting need your GitHub account."
+          onReady={retryDetailLoad}
+        />
+      {/if}
       <!-- Header -->
       <div class="detail-header">
         {#if editingTitle}
@@ -3476,7 +3488,6 @@
             <button
               type="button"
               class="workflow-actions-menu__item"
-              disabled={!workflow.available}
               title={!workflow.available ? workflow.unavailable_reason || "Unavailable" : undefined}
               onclick={() => openWorkflowDialog(workflow)}
             >
@@ -4126,7 +4137,7 @@
           repoPath={detail.repo.repo_path}
           disabled={stalePR || !capabilities.comment_mutation || addCommentGate.unavailable}
           editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable ? addCommentGate.reason : undefined}
+          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment, credentialHost) ? addCommentGate.reason : undefined}
         />
       </div>
 

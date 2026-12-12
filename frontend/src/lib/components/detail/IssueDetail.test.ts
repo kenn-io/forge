@@ -1,4 +1,5 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
 import type { ComponentProps } from "svelte";
@@ -639,6 +640,28 @@ describe("IssueDetail activity view", () => {
     renderIssueDetail(detail);
 
     expect(screen.queryByRole("button", { name: "Delete comment" })).toBeNull();
+  });
+
+  it("offers a GitHub token when github.com has no write credential", async () => {
+    const detail = issueDetail();
+    detail.repo.capabilities.comment_mutation = true;
+    detail.repo.operations = repoOperations({
+      add_comment: {
+        available: false,
+        code: "missing_write_credential",
+        unavailable_reason: "No user credential for writes on github.com",
+      },
+    });
+
+    renderIssueDetail(
+      detail,
+      undefined,
+      {},
+      { GET: vi.fn(async () => ({ data: makeStartupSnapshot() })), POST: vi.fn() },
+    );
+
+    expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
+    expect(screen.queryByText("No user credential for writes on github.com")).toBeNull();
   });
 });
 

@@ -578,7 +578,7 @@ describe("OnboardingFlow", () => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (new URL(request.url).pathname === "/api/v1/tooling-status") {
         refreshes++;
-        return respond(mocks.tooling.value);
+        return refreshes === 1 ? problem("internal", 500, "boom") : respond(mocks.tooling.value);
       }
       return fetch(input, init);
     });
@@ -590,13 +590,18 @@ describe("OnboardingFlow", () => {
       ),
     );
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Couldn't check GitHub status. Try again.")).toBeTruthy();
+    const retry = screen.getByRole("button", { name: "Check again" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    await fireEvent.click(retry);
     await waitFor(() =>
       expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
         provider: "github",
         platformHost: "github.com",
       }),
     );
-    expect(refreshes).toBe(1);
+    expect(refreshes).toBe(2);
+    expect(screen.queryByText("Couldn't check GitHub status. Try again.")).toBeNull();
     expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
   });
 

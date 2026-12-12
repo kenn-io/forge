@@ -546,7 +546,13 @@
     toolingRetrying = true;
     toolingRetryError = null;
     runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
-      operation: "refresh onboarding tooling", safeContext: {}, onFailure: () => {},
+      operation: "refresh onboarding tooling",
+      safeContext: {},
+      onFailure: () => {
+        if (componentDestroyed) return;
+        toolingRetrying = false;
+        toolingRetryError = "Couldn't check GitHub status. Try again.";
+      },
     });
   }
 

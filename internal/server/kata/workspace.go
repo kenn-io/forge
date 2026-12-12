@@ -568,7 +568,7 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 		case name != "" && ok && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name):
 			tier = 1
 		case name != "" && (!ok || !metadata.hasAnyProjectMetadata()):
-			if local && !ok {
+			if !ok {
 				if _, err := os.Lstat(filepath.Join(project.LocalPath, ".kata.toml")); !errors.Is(err, os.ErrNotExist) {
 					continue
 				}
@@ -740,6 +740,11 @@ func (h *Handler) kataTrackedRepoHasConfiguredProjectMetadata(repo db.Repo, conf
 		project, ok := readKataProjectTOML(raw.WorktreeBasePath)
 		if ok && project.hasAnyProjectMetadata() {
 			return true
+		}
+		if !ok {
+			if _, err := os.Lstat(filepath.Join(raw.WorktreeBasePath, ".kata.toml")); !errors.Is(err, os.ErrNotExist) {
+				return true
+			}
 		}
 	}
 	return false

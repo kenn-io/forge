@@ -1775,10 +1775,19 @@ func TestReadKataProjectTOMLRejectsNewerVersion(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte("version = 2\n[project]\nname = \"Widget\"\n"), 0o644))
 	_, ok := readKataProjectTOML(dir)
 	require.False(t, ok)
-	srv, database, _ := setupTestServerWithConfig(t)
+	srv, database, _ := setupTestServerWithConfigContent(t, "sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n", &mockGH{})
 	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: dir})
 	require.NoError(t, err)
 	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "unmapped", resolution.Status)
+	providerDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(providerDir, ".kata.toml"), []byte("version = 2\n[project]\nname = \"Widget\"\n"), 0o644))
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: providerDir, RepoID: sql.NullInt64{Int64: repoID, Valid: true}})
+	require.NoError(t, err)
+	resolution, err = srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})
 	require.NoError(t, err)
 	require.Equal(t, "unmapped", resolution.Status)
 }
@@ -1835,4 +1844,16 @@ func TestKataWorkspaceCreateErrorStatus(t *testing.T) {
 		require.ErrorAs(t, err, &problem)
 		require.Equal(t, tc.status, problem.GetStatus())
 	}
+}
+
+func TestKataWorkspaceTrackedRepoRejectsNewerProjectFile(t *testing.T) {
+	cloneDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cloneDir, ".kata.toml"), []byte("version = 2\n[project]\nname = \"Widget\"\n"), 0o644))
+	cfg := fmt.Sprintf("sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n[[repos]]\nowner = \"acme\"\nname = \"widget\"\nworktree_base_path = %q\n", cloneDir)
+	srv, database, _ := setupTestServerWithConfigContent(t, cfg, &mockGH{})
+	_, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "unmapped", resolution.Status)
 }

@@ -235,6 +235,27 @@ describe("WorkflowDispatchForm", () => {
     expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
   });
 
+  it("opens an optional choice that already declares a blank option", async () => {
+    const onsubmit = vi.fn();
+    render(WorkflowDispatchForm, {
+      workflow: workflow([
+        { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["", "eu", "us"] },
+      ]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit,
+    });
+
+    await fireEvent.click(dropdown("region"));
+    expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(3);
+    await fireEvent.click(within(screen.getByRole("listbox")).getAllByRole("option")[0]);
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+
+    expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+  });
+
   it("labels the blank option of an optional input with no workflow default as a plain prompt", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

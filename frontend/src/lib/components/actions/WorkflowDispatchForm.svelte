@@ -106,7 +106,7 @@
       ? draft.values[input.name] === "" ? prompt : undefined
       : input.has_default ? "Use workflow default" : prompt;
     return [
-      ...(placeholder === undefined ? [] : [{ value: "", label: placeholder }]),
+      ...(placeholder === undefined || values.includes("") ? [] : [{ value: "", label: placeholder }]),
       ...values.map((value) => ({ value, label: value })),
     ];
   }

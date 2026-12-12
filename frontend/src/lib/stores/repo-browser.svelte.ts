@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { visitSetting } from "./visit-setting.js";
 import { Effect } from "effect";
 import type { RepoBrowserBlob, RepoBrowserCommit, RepoBrowserRef, RepoBrowserTreeEntry } from "../api/types.js";
 import {
@@ -59,12 +59,10 @@ function createRepoBrowserOwner(): RepoBrowserOwner {
   return `repo-browser:${nextRepoBrowserOwner}`;
 }
 
-function viewModeSetting(): Setting<RepoBrowserViewMode> {
-  return new Setting<RepoBrowserViewMode>(viewModeStorageKey, "source", {
-    parse: (text) => (isRepoBrowserViewMode(text) ? text : undefined),
-    format: (value) => value,
-  });
-}
+const viewModeSetting = visitSetting<RepoBrowserViewMode>(viewModeStorageKey, "source", {
+  parse: (text) => (isRepoBrowserViewMode(text) ? text : undefined),
+  format: (value) => value,
+});
 
 function isRepoBrowserViewMode(value: string): value is RepoBrowserViewMode {
   return validViewModes.some((mode) => mode === value);
@@ -100,7 +98,7 @@ export function createRepoBrowserStore() {
   let selectedCommit = $state<RepoBrowserCommit | null>(null);
   let lastUsablePathState: RepoBrowserPathSnapshot | null = null;
   let fileCategoryFilter = $state<DiffFileCategoryFilter>("all");
-  let viewMode = $state<RepoBrowserViewMode>(viewModeSetting().value);
+  let viewMode = $state<RepoBrowserViewMode>(viewModeSetting.value);
   let loading = $state(false);
   let refsLoading = $state(false);
   let refsError = $state<string | null>(null);
@@ -726,7 +724,7 @@ export function createRepoBrowserStore() {
 
   function setViewMode(mode: RepoBrowserViewMode): void {
     viewMode = mode;
-    viewModeSetting().set(mode);
+    viewModeSetting.set(mode);
   }
 
   const view = {

@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { visitSetting } from "./visit-setting.js";
 
 export type DetailActivityViewMode = "normal" | "compact";
 export type DetailTimelineOrder = "grouped" | "chronological";
@@ -6,27 +6,31 @@ export type DetailTimelineOrder = "grouped" | "chronological";
 const STORAGE_KEY = "kenn-forge-detail-activity-view";
 const ORDER_STORAGE_KEY = "kenn-forge-detail-timeline-order";
 
-export function createDetailActivityViewStore() {
-  const mode = new Setting<DetailActivityViewMode>(STORAGE_KEY, "normal", {
-    parse: (text) => (text === "compact" ? "compact" : "normal"),
-  });
-  const order = new Setting<DetailTimelineOrder>(ORDER_STORAGE_KEY, "grouped", {
-    parse: (text) => (text === "chronological" ? "chronological" : "grouped"),
-  });
+const mode = visitSetting<DetailActivityViewMode>(STORAGE_KEY, "normal", {
+  parse: (text) => (text === "compact" ? "compact" : "normal"),
+});
+const order = visitSetting<DetailTimelineOrder>(ORDER_STORAGE_KEY, "grouped", {
+  parse: (text) => (text === "chronological" ? "chronological" : "grouped"),
+});
 
+export function createDetailActivityViewStore() {
+  let currentMode = $state(mode.value);
+  let currentOrder = $state(order.value);
   function getMode(): DetailActivityViewMode {
-    return mode.value;
+    return currentMode;
   }
 
   function setMode(value: DetailActivityViewMode): void {
+    currentMode = value;
     mode.set(value);
   }
 
   function getOrder(): DetailTimelineOrder {
-    return order.value;
+    return currentOrder;
   }
 
   function setOrder(value: DetailTimelineOrder): void {
+    currentOrder = value;
     order.set(value);
   }
 

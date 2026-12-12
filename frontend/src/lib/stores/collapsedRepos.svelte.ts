@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { visitSetting } from "./visit-setting.js";
 
 export type CollapseSurface = "pulls" | "issues";
 
@@ -7,8 +7,8 @@ const STORAGE_KEYS: Record<CollapseSurface, string> = {
   issues: "kenn-forge:collapsedRepos:issues",
 };
 
-function collapsedSetting(surface: CollapseSurface): Setting<Set<string>> {
-  return new Setting(STORAGE_KEYS[surface], new Set(), {
+function collapsedSetting(surface: CollapseSurface) {
+  return visitSetting<Set<string>>(STORAGE_KEYS[surface], new Set(), {
     parse(text) {
       try {
         const parsed: unknown = JSON.parse(text);
@@ -21,9 +21,11 @@ function collapsedSetting(surface: CollapseSurface): Setting<Set<string>> {
   });
 }
 
+const settings = { pulls: collapsedSetting("pulls"), issues: collapsedSetting("issues") };
+
 export function createCollapsedReposStore() {
-  let collapsedInPulls = $state<Set<string>>(collapsedSetting("pulls").value);
-  let collapsedInIssues = $state<Set<string>>(collapsedSetting("issues").value);
+  let collapsedInPulls = $state<Set<string>>(settings.pulls.value);
+  let collapsedInIssues = $state<Set<string>>(settings.issues.value);
 
   function isCollapsed(surface: CollapseSurface, repoKey: string): boolean {
     if (surface === "pulls") return collapsedInPulls.has(repoKey);
@@ -36,13 +38,13 @@ export function createCollapsedReposStore() {
       if (next.has(repoKey)) next.delete(repoKey);
       else next.add(repoKey);
       collapsedInPulls = next;
-      collapsedSetting("pulls").set(next);
+      settings.pulls.set(next);
     } else {
       const next = new Set(collapsedInIssues);
       if (next.has(repoKey)) next.delete(repoKey);
       else next.add(repoKey);
       collapsedInIssues = next;
-      collapsedSetting("issues").set(next);
+      settings.issues.set(next);
     }
   }
 

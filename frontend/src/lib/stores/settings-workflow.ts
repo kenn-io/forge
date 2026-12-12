@@ -1,5 +1,6 @@
 import { Context, Data, Deferred, Effect, Equal, Layer, Option, Ref, Schedule, Stream } from "effect";
 import type {
+  AddedRepo,
   AddRepoInputBody,
   Agent,
   BulkAddRepoRequest,
@@ -32,6 +33,8 @@ import { CommandQueueClosed, makeOrderedCommandQueue } from "../effect/ordered-c
 
 export type UpdateSettingsRequest = Parameters<typeof updateSettings>[0];
 export type SettingsSnapshot = SettingsResponse;
+/** A bulk add's snapshot plus the repositories it added, empty when the snapshot came from a re-read. */
+export type BulkAddResult = SettingsSnapshot & { readonly added: readonly AddedRepo[] };
 export type FleetSettingsUpdate = UpdateFleetSettingsInputBody;
 export type FleetSettingsSnapshot = FleetSettingsResponse;
 export type RepoRequestOptions = Pick<AddRepoInputBody, "provider" | "host">;
@@ -83,6 +86,7 @@ type SettingsCommand =
 type SettingsCommandResult =
   | { readonly _tag: "WritesFinished" }
   | { readonly _tag: "Settings"; readonly settings: SettingsSnapshot }
+  | { readonly _tag: "BulkAdded"; readonly result: BulkAddResult }
   | { readonly _tag: "Fleet"; readonly fleet: FleetSettingsSnapshot }
   | { readonly _tag: "RepoRemoved" };
 
@@ -199,7 +203,7 @@ export class SettingsWorkflow extends Context.Service<
       org: string,
       slug: string,
     ) => Effect.Effect<readonly GitHubTeamRepository[], SettingsReadError>;
-    readonly bulkAddRepos: (repos: readonly RepoInput[]) => Effect.Effect<SettingsSnapshot, SettingsError>;
+    readonly bulkAddRepos: (repos: readonly RepoInput[]) => Effect.Effect<BulkAddResult, SettingsError>;
     readonly promoteRepo: (
       repo: RepoPromotionInput,
       worktreeBasePath: string,
@@ -679,9 +683,9 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
               ),
               (snapshot) => command.repos.every((repo) => containsRepoInput(snapshot, repo)),
-              (snapshot) => snapshot,
+              (snapshot) => ({ ...snapshot, added: [], created: false }),
             );
-            return settingsCommandResult(settings);
+            return { _tag: "BulkAdded", result: settings } as const;
           }
           case "PromoteRepo": {
             const owner = command.repo.owner;
@@ -713,15 +717,16 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               });
             }
             if (!exactRepoAlreadyAdded) {
-              yield* runRecoverableSettingsMutation(
+              const added = yield* runRecoverableSettingsMutation(
                 "promotion repository add",
                 [repoMutationKey(owner, name, options)],
                 api.execute("POST /repos/bulk for promotion", (signal) =>
                   api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
                 ),
                 (settings) => containsExactRepo(settings, owner, name, options),
-                (settings) => settings,
+                (settings) => ({ ...settings, added: [], created: false }),
               );
+              exactRepoAlreadyAdded = !added.created;
             }
             const settings = yield* api
               .execute("PUT promoted repository worktree base", (signal) =>
@@ -895,7 +900,16 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
             { signal },
           ),
         ),
-      bulkAddRepos: (repos) => submitSettings({ _tag: "BulkAddRepos", repos }),
+      bulkAddRepos: (repos) =>
+        queue
+          .submit({ _tag: "BulkAddRepos", repos })
+          .pipe(
+            Effect.flatMap((result) =>
+              result._tag === "BulkAdded"
+                ? Effect.succeed(result.result)
+                : Effect.die(new Error(`Settings command BulkAddRepos returned ${result._tag}`)),
+            ),
+          ),
       promoteRepo: (repo, worktreeBasePath, exactRepoAlreadyAdded) =>
         submitSettings({ _tag: "PromoteRepo", repo, worktreeBasePath, exactRepoAlreadyAdded }),
     };

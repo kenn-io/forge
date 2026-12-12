@@ -583,31 +583,61 @@ describe("createDetailStore", () => {
     });
   });
 
-  it("explains how to recover when the repository is unavailable", async () => {
-    const store = createDetailStore({
-      client: mockClient({
-        GET: vi.fn().mockResolvedValue({
-          error: {
-            code: ProblemCodes.repoNotFound,
-            type: "about:blank",
-            title: "Not Found",
-            detail: "repo not found",
-          },
-        }),
-      }),
+  it("names an untracked repository and clears the error when a provider event installs the pull request", async () => {
+    const get = vi.fn().mockResolvedValue({
+      error: {
+        code: ProblemCodes.repoNotFound,
+        type: "about:blank",
+        title: "Not Found",
+        detail: "repo not found",
+      },
     });
-
-    await loadDetail(store, "acme", "widget", 7, {
-      provider: "github",
-      platformHost: "github.com",
-      repoPath: "acme/widget",
-      sync: "background",
-    });
-
+    const store = createDetailStore({ client: mockClient({ GET: get }) });
+    const identity = { provider: "github", platformHost: "github.com", repoPath: "acme/widget", sync: false };
+    await loadDetail(store, "acme", "widget", 7, identity);
     expect(store.getDetail()).toBeNull();
-    expect(store.getDetailError()).toBe(
-      "acme/widget is not tracked in Forge. Add it under Settings → Repositories, then retry.",
-    );
+    expect(store.getDetailError()).toBe("acme/widget isn't in Forge yet.");
+    expect(store.isDetailNotTracked()).toBe(true);
+
+    get.mockReset().mockResolvedValue({ data: pullDetail("head") });
+    await refreshDetail(store, "acme", "widget", 7, identity);
+
+    expect(store.getDetail()?.repo_name).toBe("widget");
+    expect(store.getDetailError()).toBeNull();
+    expect(store.isDetailNotTracked()).toBe(false);
+  });
+
+  it("drops another pull request while an added repository's pull request loads", async () => {
+    const release = Promise.withResolvers<unknown>();
+    let otherReads = 0;
+    const get = vi.fn((...args: unknown[]) => {
+      const init = args[1] as { params: { path: { name: string } } };
+      if (init.params.path.name === "widget") return Promise.resolve({ data: pullDetail("head") });
+      otherReads++;
+      return otherReads === 1
+        ? Promise.resolve({
+            error: {
+              code: ProblemCodes.repoNotFound,
+              type: "about:blank",
+              title: "Not Found",
+              detail: "repo not found",
+            },
+          })
+        : release.promise;
+    });
+    const store = createDetailStore({ client: mockClient({ GET: get }) });
+    const options = (repoPath: string) => ({ provider: "github", platformHost: "github.com", repoPath, sync: false });
+
+    await loadDetail(store, "acme", "widget", 7, options("acme/widget"));
+    await loadDetail(store, "acme", "other", 9, options("acme/other"));
+    expect(store.isDetailNotTracked()).toBe(true);
+    expect(store.getDetail()?.repo_name).toBe("widget");
+
+    store.loadDetail("acme", "other", 9, options("acme/other"));
+    expect(store.getDetail()).toBeNull();
+    release.resolve({ data: pullDetailFor("other", 9, "head") });
+    await vi.waitFor(() => expect(store.getDetail()?.repo_name).toBe("other"));
+    expect(store.isDetailNotTracked()).toBe(false);
   });
 
   it("keeps discussion available through incomplete background snapshots but resets for another PR", async () => {

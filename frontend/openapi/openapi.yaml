@@ -724,6 +724,26 @@ components:
         - owner
         - name
       type: object
+    AddedRepo:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        owner:
+          type: string
+        platform_host:
+          type: string
+        provider:
+          type: string
+        repo_path:
+          type: string
+      required:
+        - provider
+        - platform_host
+        - owner
+        - name
+        - repo_path
+      type: object
     Agent:
       additionalProperties: false
       properties:
@@ -1694,6 +1714,105 @@ components:
           type: array
       required:
         - repos
+      type: object
+    BulkAddReposResult:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/BulkAddReposResult.json
+          format: uri
+          readOnly: true
+          type: string
+        acp:
+          $ref: "#/components/schemas/ACP"
+        activity:
+          $ref: "#/components/schemas/Activity"
+        added:
+          description: Newly added repositories, or resolved repositories if none were added. Exact configured matches are skipped when the request also contains new entries. Names reflect the provider's current names.
+          items:
+            $ref: "#/components/schemas/AddedRepo"
+          type: array
+        agents:
+          items:
+            $ref: "#/components/schemas/Agent"
+          type: array
+        airplane_mode:
+          type: boolean
+        created:
+          description: Whether this request created at least one repository configuration entry.
+          type: boolean
+        detail:
+          $ref: "#/components/schemas/Detail"
+        fleet:
+          $ref: "#/components/schemas/FleetSettingsResponse"
+        issues:
+          $ref: "#/components/schemas/Issues"
+        kata_projects:
+          items:
+            $ref: "#/components/schemas/KataProjectRepoMapping"
+          type: array
+        launch_targets:
+          items:
+            $ref: "#/components/schemas/LaunchTarget"
+          type: array
+        mcp:
+          $ref: "#/components/schemas/McpSettingsResponse"
+        mobile:
+          $ref: "#/components/schemas/MobileConnectionResponse"
+        modes:
+          $ref: "#/components/schemas/ModeVisibility"
+        notifications:
+          $ref: "#/components/schemas/NotificationsSettingsResponse"
+        provider_settings_loaded:
+          description: Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
+          type: boolean
+        pull_requests:
+          $ref: "#/components/schemas/PullRequests"
+        quick_actions:
+          items:
+            $ref: "#/components/schemas/QuickAction"
+          type: array
+        repo_presets:
+          items:
+            $ref: "#/components/schemas/RepoPreset"
+          type: array
+        repos:
+          items:
+            $ref: "#/components/schemas/ConfiguredRepoStatus"
+          type: array
+        roborev:
+          $ref: "#/components/schemas/RoborevSettingsResponse"
+        sync:
+          $ref: "#/components/schemas/SyncSettingsResponse"
+        terminal:
+          $ref: "#/components/schemas/Terminal"
+        workspaces:
+          $ref: "#/components/schemas/WorkspaceSettingsResponse"
+      required:
+        - added
+        - created
+        - airplane_mode
+        - repos
+        - repo_presets
+        - activity
+        - detail
+        - sync
+        - pull_requests
+        - workspaces
+        - issues
+        - notifications
+        - terminal
+        - acp
+        - agents
+        - quick_actions
+        - kata_projects
+        - fleet
+        - mcp
+        - mobile
+        - roborev
+        - provider_settings_loaded
       type: object
     CICheck:
       additionalProperties: false
@@ -30231,7 +30350,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SettingsResponse"
+                $ref: "#/components/schemas/BulkAddReposResult"
           description: Created
         default:
           content:

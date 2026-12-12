@@ -53,6 +53,7 @@
     makeDocsOwner,
   } from "../../stores/docs-workflow.js";
   import { flattenTreePaths } from "./folderTreePaths";
+  import { getStores } from "../../context.js";
 
   interface Props {
     route: DocsRoute;
@@ -75,6 +76,7 @@
     searchReferences = searchKataReferences,
   }: Props = $props();
   const runtime = getAppRuntime();
+  const { settings } = getStores();
   const kataDaemons = createKataDaemonsStore();
   const docsOwner = makeDocsOwner("docs-workspace");
   const docsPresentationSurface = "docs-workspace";
@@ -1745,6 +1747,10 @@
                 index: folderIndex,
                 buildDocURL,
                 buildBlobURL,
+                providerContexts: settings.getConfiguredRepos().map((repo) => ({
+                  provider: repo.provider,
+                  platformHost: repo.platform_host,
+                })),
               }}
               onState={handleMarkdownState}
               onSelectDoc={selectDoc}

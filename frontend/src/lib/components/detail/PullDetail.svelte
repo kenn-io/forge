@@ -3,8 +3,9 @@
 </script>
 
 <script lang="ts">
+  import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
-  import { getCommentNavigation } from "../../stores/router.svelte.js";
+  import { buildItemRoute, getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, tick, untrack } from "svelte";
@@ -702,6 +703,17 @@
       repositoryKey,
       repoPath,
     });
+  }
+
+  // Opens the pull request once its repository is in Forge. A renamed
+  // repository resolves to its current route; an unchanged route has no
+  // effect to rerun, so the detail loads again directly.
+  function openAfterAdd(item: RoutableItemRef): void {
+    if (item.repoPath !== repoPath || item.itemType !== "pr") {
+      navigate(buildItemRoute(item));
+      return;
+    }
+    retryDetailLoad();
   }
 
   let lastDetailLoadIdentity: WorkspaceItemIdentity | null = null;
@@ -2620,8 +2632,23 @@
   <div class="state-center"><p class="state-msg">Loading…</p></div>
 {:else if detailStore.getDetailError() !== null && (detailStore.getDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center">
-    <p class="state-msg state-msg--error">Error: {detailStore.getDetailError()}</p>
-    <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    {#if detailStore.isDetailNotTracked()}
+      {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+        <!-- Muted, so only a failed add shows in red. -->
+        <div class="state-msg">
+          <AddRepositoryAction
+            ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
+            message={detailStore.getDetailError() ?? ""}
+            label={`Add ${repoPath}`}
+            onResolved={openAfterAdd}
+            centered
+          />
+        </div>
+      {/key}
+    {:else}
+      <p class="state-msg state-msg--error">Error: {detailStore.getDetailError()}</p>
+      <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    {/if}
   </div>
 {:else}
   {@const detail = detailStore.getDetail()}
@@ -2656,9 +2683,20 @@
     <div class="pull-detail-wrap">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
-          {detailStore.getDetailError()}
-          <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          {#if detailStore.isDetailNotTracked()}
+            {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+              <AddRepositoryAction
+                ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
+                message={`${detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"} ${detailStore.getDetailError()}`}
+                label={`Add ${repoPath}`}
+                onResolved={openAfterAdd}
+              />
+            {/key}
+          {:else}
+            {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
+            {detailStore.getDetailError()}
+            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          {/if}
         </div>
       {/if}
       {#if !hideTabs}

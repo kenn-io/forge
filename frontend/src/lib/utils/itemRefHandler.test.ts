@@ -48,6 +48,7 @@ async function clickItemRef(
   attributes: Record<string, string>,
   contexts: Array<{ provider: string; platformHost?: string }> = [],
   event: { type: string; init: MouseEventInit } = { type: "click", init: { button: 0 } },
+  onNotTracked?: (ref: unknown) => void,
 ): Promise<{ captured: boolean; href: string; target: string }> {
   const { initItemRefHandler } = await import("./itemRefHandler.js");
   const runtime = makeAppRuntime(
@@ -60,7 +61,7 @@ async function clickItemRef(
       },
     }),
   );
-  const cleanup = initItemRefHandler(runtime, undefined, document, () => contexts);
+  const cleanup = initItemRefHandler(runtime, undefined, document, () => contexts, onNotTracked);
   const anchor = document.createElement("a");
   anchor.className = "item-ref";
   anchor.href = attributes.href ?? "/issues/github/acme/widgets/12";
@@ -162,7 +163,6 @@ describe("itemRefHandler", () => {
   });
 
   it.each([
-    ["https://github.com/other/repo/pull/12", {}],
     ["https://github.com/acme/widgets/pull/12", { ctrlKey: true }],
     ["https://github.com/acme/widgets/issues/12", { metaKey: true }],
     ["https://example.com/acme/widgets/pull/12", {}],
@@ -269,27 +269,6 @@ describe("itemRefHandler", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/issues/bitbucket/acme/widgets/5");
   });
 
-  it("preserves native navigation for an untracked reference with an external fallback", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    const click = await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-      "data-external-url": "https://github.com/other/repo/issues/77",
-    });
-
-    expect(click).toEqual({ captured: false, href: "https://github.com/other/repo/issues/77", target: "_blank" });
-    expect(mocks.post).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(mocks.showFlash).not.toHaveBeenCalled();
-  });
-
   const untrackedReference = {
     "data-provider": "github",
     "data-platform-host": "github.com",
@@ -300,14 +279,28 @@ describe("itemRefHandler", () => {
     "data-external-url": "https://github.com/other/repo/issues/77",
   };
 
+  it("opens a hidden tracked repository missing from the repository list", async () => {
+    const onNotTracked = vi.fn();
+    mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "issue" });
+
+    await clickItemRef(untrackedReference, [], undefined, onNotTracked);
+
+    await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/issues/github/other/repo/77"));
+    expect(onNotTracked).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true],
-    ["cmd-click", "click", { button: 0, metaKey: true }, true],
-    ["shift-click", "click", { button: 0, shiftKey: true }, true],
-    ["middle click", "auxclick", { button: 1 }, true],
-    ["context menu", "contextmenu", { button: 2 }, false],
-  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records) => {
-    const click = await clickItemRef(untrackedReference, [], { type, init });
+    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true, false],
+    ["cmd-click", "click", { button: 0, metaKey: true }, true, false],
+    ["shift-click", "click", { button: 0, shiftKey: true }, true, false],
+    ["middle click", "auxclick", { button: 1 }, true, false],
+    ["context menu", "contextmenu", { button: 2 }, false, false],
+    ["ctrl-click with an unsafe URL", "click", { button: 0, ctrlKey: true }, false, true],
+  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records, unsafe) => {
+    const reference = unsafe
+      ? { ...untrackedReference, "data-external-url": "javascript:alert(1)" }
+      : untrackedReference;
+    const click = await clickItemRef(reference, [], { type, init });
 
     expect(mocks.recordOpen).toHaveBeenCalledTimes(records ? 1 : 0);
     if (records)
@@ -315,33 +308,93 @@ describe("itemRefHandler", () => {
         expect.objectContaining({ provider: "github", host: "github.com", owner: "other", name: "repo", number: 77 }),
         { signal: expect.anything(), keepalive: true },
       );
-    expect(click).toEqual({ captured: false, href: "https://github.com/other/repo/issues/77", target: "" });
+    expect(click).toEqual({
+      captured: false,
+      href: unsafe ? "http://localhost:3000/issues/github/acme/widgets/12" : "https://github.com/other/repo/issues/77",
+      target: "",
+    });
     expect(mocks.post).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
-  it("records a worklist click once when both handlers receive it", async () => {
+  it("offers Add and records modified clicks once when both handlers receive them", async () => {
     const { initItemRefHandler } = await import("./itemRefHandler.js");
     const runtime = makeAppRuntime(
       makeGeneratedClient({
-        RepositoriesService: { listRepos: mocks.repos, recordUntrackedRepoOpen: mocks.recordOpen },
+        RepositoriesService: {
+          listRepos: mocks.repos,
+          resolveRepoItem: mocks.post,
+          recordUntrackedRepoOpen: mocks.recordOpen,
+        },
       }),
     );
+    mocks.post.mockResolvedValue({ repo_tracked: false });
+    const appOffer = vi.fn();
+    const worklistOffer = vi.fn();
     const container = document.createElement("div");
     const anchor = document.createElement("a");
     anchor.className = "item-ref";
     for (const [name, value] of Object.entries(untrackedReference)) anchor.setAttribute(name, value);
     container.appendChild(anchor);
     document.body.appendChild(container);
-    const cleanupDocument = initItemRefHandler(runtime, undefined, document);
-    const cleanupContainer = initItemRefHandler(runtime, undefined, container);
+    const cleanupDocument = initItemRefHandler(runtime, undefined, document, undefined, appOffer);
+    const cleanupContainer = initItemRefHandler(runtime, undefined, container, undefined, worklistOffer);
     await vi.waitFor(() => expect(mocks.repos).toHaveBeenCalled());
     const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     anchor.dispatchEvent(event);
+    await vi.waitFor(() => expect(worklistOffer).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(worklistOffer).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+    expect(worklistOffer).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
+    expect(appOffer).not.toHaveBeenCalled();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.recordOpen).not.toHaveBeenCalled();
+    const modified = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
+    anchor.dispatchEvent(modified);
+    modified.preventDefault();
+    await vi.waitFor(() => expect(mocks.recordOpen).toHaveBeenCalledTimes(1));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.recordOpen).toHaveBeenCalledTimes(1);
     cleanupContainer();
     cleanupDocument();
+    await Effect.runPromise(runtime.disposeEffect);
+  });
+
+  it("restores the Forge route once the repository of a rewritten link is tracked", async () => {
+    const { initItemRefHandler } = await import("./itemRefHandler.js");
+    const { RepositoryReads } = await import("../api/repository-reads.js");
+    const runtime = makeAppRuntime(
+      makeGeneratedClient({
+        RepositoriesService: { listRepos: mocks.repos },
+      }),
+    );
+    const anchor = document.createElement("a");
+    anchor.className = "item-ref";
+    anchor.href = "/issues/github/other/repo/77";
+    for (const [name, value] of Object.entries(untrackedReference)) anchor.setAttribute(name, value);
+    document.body.appendChild(anchor);
+    const cleanup = initItemRefHandler(runtime, undefined, document);
+    await vi.waitFor(() => expect(mocks.repos).toHaveBeenCalled());
+    const [listed] = await mocks.repos.mock.results[0]!.value;
+    const ctrlClick = () => {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
+      anchor.dispatchEvent(event);
+      event.preventDefault();
+      return anchor.href;
+    };
+
+    expect(ctrlClick()).toBe("https://github.com/other/repo/issues/77");
+    mocks.repos.mockResolvedValue([{ ...listed, Owner: "other", Name: "repo" }]);
+    await runtime.runCommand(
+      Effect.gen(function* () {
+        yield* (yield* RepositoryReads).refresh;
+      }),
+      { operation: "refresh repositories", safeContext: {}, onFailure: () => {} },
+    ).exit;
+    expect(ctrlClick()).toBe("http://localhost:3000/issues/github/other/repo/77");
+
+    cleanup();
     await Effect.runPromise(runtime.disposeEffect);
   });
 
@@ -353,27 +406,6 @@ describe("itemRefHandler", () => {
     );
 
     expect(click).toEqual({ captured: false, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
-  });
-
-  it("rejects non-http external fallbacks for untracked references", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-      "data-external-url": "javascript:alert(1)",
-    });
-
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(mocks.showFlash).toHaveBeenCalledWith("other/repo is not tracked. Add it in Settings to navigate here.", {
-      tone: "danger",
-    });
   });
 
   it("keeps the not-tracked flash for references without an external fallback", async () => {

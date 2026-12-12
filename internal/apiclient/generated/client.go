@@ -66502,7 +66502,7 @@ type AddRepoResponse = SettingsResponse
 
 type AddRepoErrorResponse = ProblemError
 
-type BulkAddReposResponse = SettingsResponse
+type BulkAddReposResponse = BulkAddReposResult
 
 type BulkAddReposErrorResponse = ProblemError
 
@@ -71221,6 +71221,14 @@ type AddRepoInputBody struct {
 	Provider     string  `json:"provider"`
 }
 
+type AddedRepo struct {
+	Name         string `json:"name"`
+	Owner        string `json:"owner"`
+	PlatformHost string `json:"platform_host"`
+	Provider     string `json:"provider"`
+	RepoPath     string `json:"repo_path"`
+}
+
 type Agent struct {
 	Command           []string `json:"command,omitempty"`
 	DisableForgeTools *bool    `json:"disable_forge_tools,omitempty"`
@@ -71551,6 +71559,41 @@ type BulkAddReposRequest struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string              `json:"$schema,omitempty"`
 	Repos  []BulkAddRepoRequest `json:"repos"`
+}
+
+type BulkAddReposResult struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema   *string  `json:"$schema,omitempty"`
+	Acp      ACP      `json:"acp"`
+	Activity Activity `json:"activity"`
+
+	// Added Newly added repositories, or resolved repositories if none were added. Exact configured matches are skipped when the request also contains new entries. Names reflect the provider's current names.
+	Added        []AddedRepo `json:"added"`
+	Agents       []Agent     `json:"agents"`
+	AirplaneMode bool        `json:"airplane_mode"`
+
+	// Created Whether this request created at least one repository configuration entry.
+	Created       bool                          `json:"created"`
+	Detail        Detail                        `json:"detail"`
+	Fleet         FleetSettingsResponse         `json:"fleet"`
+	Issues        Issues                        `json:"issues"`
+	KataProjects  []KataProjectRepoMapping      `json:"kata_projects"`
+	LaunchTargets []LaunchTarget                `json:"launch_targets,omitempty"`
+	Mcp           McpSettingsResponse           `json:"mcp"`
+	Mobile        MobileConnectionResponse      `json:"mobile"`
+	Modes         *ModeVisibility               `json:"modes,omitempty"`
+	Notifications NotificationsSettingsResponse `json:"notifications"`
+
+	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
+	ProviderSettingsLoaded bool                      `json:"provider_settings_loaded"`
+	PullRequests           PullRequests              `json:"pull_requests"`
+	QuickActions           []QuickAction             `json:"quick_actions"`
+	RepoPresets            []RepoPreset              `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus    `json:"repos"`
+	Roborev                RoborevSettingsResponse   `json:"roborev"`
+	Sync                   SyncSettingsResponse      `json:"sync"`
+	Terminal               Terminal                  `json:"terminal"`
+	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type CICheck struct {

@@ -61,7 +61,47 @@ type bulkAddReposRequest struct {
 	Repos []bulkAddRepoRequest `json:"repos" nullable:"false"`
 }
 
-type BulkAddReposOutput = httpapi.CreatedOutput[spokeapi.SettingsResponse]
+type BulkAddReposOutput = httpapi.CreatedOutput[BulkAddReposResult]
+
+// BulkAddReposResult is the settings snapshot plus newly added repositories, or
+// resolved repositories when none were added. Exact configured matches are
+// filtered when the request also contains new entries. Names are current.
+type BulkAddReposResult struct {
+	spokeapi.SettingsResponse
+	Added   []AddedRepo `json:"added" nullable:"false" doc:"Newly added repositories, or resolved repositories if none were added. Exact configured matches are skipped when the request also contains new entries. Names reflect the provider's current names."`
+	Created bool        `json:"created" doc:"Whether this request created at least one repository configuration entry."`
+}
+
+// AddedRepo is one repository returned by a bulk add.
+type AddedRepo struct {
+	Provider     string `json:"provider"`
+	PlatformHost string `json:"platform_host"`
+	Owner        string `json:"owner"`
+	Name         string `json:"name"`
+	RepoPath     string `json:"repo_path"`
+}
+
+func ResolvedBulkRefs(resolved []ResolvedBulkRepo) []ghclient.RepoRef {
+	refs := make([]ghclient.RepoRef, 0, len(resolved))
+	for _, repo := range resolved {
+		refs = append(refs, repo.Ref)
+	}
+	return refs
+}
+
+func AddedRepos(refs []ghclient.RepoRef) []AddedRepo {
+	added := make([]AddedRepo, 0, len(refs))
+	for _, ref := range refs {
+		added = append(added, AddedRepo{
+			Provider:     spokeapi.RepoProvider(ref),
+			PlatformHost: ref.PlatformHost,
+			Owner:        ref.Owner,
+			Name:         ref.Name,
+			RepoPath:     spokeapi.TrackedRepoPath(ref),
+		})
+	}
+	return added
+}
 
 type bulkAddRepoRequest struct {
 	Provider     string `json:"provider"`
@@ -73,6 +113,7 @@ type bulkAddRepoRequest struct {
 }
 
 type ResolvedBulkRepo struct {
+	Input  config.Repo
 	Config config.Repo
 	Ref    ghclient.RepoRef
 }
@@ -493,6 +534,7 @@ func ValidateBulkExactRepos(
 		}
 		seenResolved[resolvedKey] = struct{}{}
 		resolved = append(resolved, ResolvedBulkRepo{
+			Input:  candidate,
 			Config: configFromResolvedRepo(candidate, ref),
 			Ref:    ref,
 		})

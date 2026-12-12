@@ -769,12 +769,14 @@ func (s *Handlers) ResolveItem(
 		diffErr *ghclient.DiffSyncError
 	)
 	switch providerKind {
-	case platform.KindForgejo, platform.KindGitea:
+	case platform.KindForgejo, platform.KindGitea, platform.KindBitbucket:
 		// Forgejo and Gitea share one number space across pull requests and
-		// issues, and their issue endpoint also returns pull requests. Try
-		// SyncMROnProvider first and fall back to SyncIssueOnProvider only when
-		// the pull-request lookup confirms absence or pull requests are disabled,
-		// so a later event/CI 404 cannot duplicate the saved PR as an issue.
+		// issues, and their issue endpoint also returns pull requests. Bitbucket
+		// numbers them separately, so without a hint the pull request wins, as
+		// it does for stored rows. Try SyncMROnProvider first and fall back to
+		// SyncIssueOnProvider only when the pull-request lookup confirms absence
+		// or pull requests are disabled, so a later event/CI 404 cannot
+		// duplicate a saved Forgejo or Gitea PR as an issue.
 		mrErr := (*s.Syncer).SyncMROnProvider(
 			ctx, providerKind, providerHost, repo.Owner, repo.Name, number,
 		)
@@ -783,7 +785,18 @@ func (s *Handlers) ResolveItem(
 			if errors.Is(mrErr, ghclient.ErrRepoNotTracked) {
 				return nil, httpapi.Forbidden(mrErr.Error(), nil)
 			}
-			canFallbackToIssue := errors.Is(mrErr, platform.ErrLookupNotPresent) ||
+			// Bitbucket reports an absent pull request as a plain not-found, as
+			// it does a 404 from a later events or checks call; a saved pull
+			// request row tells the two apart.
+			mrAbsent := errors.Is(mrErr, platform.ErrLookupNotPresent)
+			if !mrAbsent && providerKind == platform.KindBitbucket && errors.Is(mrErr, platform.ErrNotFound) {
+				_, prSaved, savedErr := s.Db.ResolveItemNumberOfType(ctx, repo.ID, number, "pr")
+				if savedErr != nil {
+					return nil, httpapi.Internal("resolve item: " + savedErr.Error())
+				}
+				mrAbsent = !prSaved
+			}
+			canFallbackToIssue := mrAbsent ||
 				errors.Is(mrErr, platform.ErrRepositoryFeatureDisabled) ||
 				errors.Is(mrErr, platform.ErrUnsupportedCapability)
 			if !canFallbackToIssue {
@@ -801,7 +814,7 @@ func (s *Handlers) ResolveItem(
 				}
 				if (errors.Is(issueErr, platform.ErrUnsupportedCapability) ||
 					errors.Is(issueErr, platform.ErrRepositoryFeatureDisabled)) &&
-					errors.Is(mrErr, platform.ErrLookupNotPresent) {
+					mrAbsent {
 					return nil, httpapi.NotFound(httpapi.CodeNotFound, "item not found", nil)
 				}
 				return nil, httpapi.ProviderCallProblemWithDetail(

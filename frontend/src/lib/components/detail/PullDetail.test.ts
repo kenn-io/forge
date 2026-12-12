@@ -11,6 +11,7 @@ import { NAVIGATE_KEY, STORES_KEY } from "../../context.js";
 import { createDetailActivityViewStore } from "../../stores/detail-activity-view.svelte.js";
 import { createDetailStore } from "../../stores/detail.svelte.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
+import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { createWorkflowActionsStore } from "../../stores/workflow-actions.svelte.js";
 import { dismissFlash, getFlashes, showFlash } from "../../stores/flash.svelte.js";
@@ -285,6 +286,7 @@ function renderPullDetail(
     actionsModeVisible?: boolean;
     store?: ReturnType<typeof createDetailStore>;
     detailProps?: Partial<ComponentProps<typeof PullDetailComponent>>;
+    sync?: { refreshSyncStatus: () => void; getProviderAvailable: () => boolean };
   } = {},
 ) {
   let envelopeTick = 0;
@@ -451,6 +453,7 @@ function renderPullDetail(
           detailActivityView: createDetailActivityViewStore(),
           events: { subscribeWorkspaceEvents: options.subscribeWorkspaceEvents ?? (() => () => undefined) },
           settings,
+          ...(options.sync === undefined ? {} : { sync: options.sync }),
           workflowActions,
         },
       ],
@@ -6431,5 +6434,86 @@ describe("PullDetail task body saves", () => {
       1,
       "- [x] ship the change",
     );
+  });
+});
+
+describe("PullDetail adding an untracked repository", () => {
+  function renderUntracked(
+    repoPath: string,
+    added: { name: string; repo_path: string },
+    showingDetail = false,
+    itemType: "pr" | "issue" = "pr",
+  ) {
+    const client = makeGeneratedClient({
+      RepositoriesService: {
+        bulkAddRepos: (async () => ({
+          repos: [],
+          added: [{ provider: "github", platform_host: "github.com", owner: "acme", ...added }],
+        })) as never,
+        resolveRepoItem: (async () => ({ number: 12, item_type: itemType, repo_tracked: true })) as never,
+      },
+    });
+    detailRuntime = makeTestAppRuntime(client);
+    const real = createDetailStore({ runtime: detailRuntime });
+    const store = {
+      ...real,
+      getDetail: () => (showingDetail ? pullDetail() : null),
+      getDetailError: () => "acme/old-name isn't in Forge yet.",
+      isDetailNotTracked: () => true,
+      isDetailLoading: () => false,
+      loadDetail: vi.fn(async () => undefined),
+    } as unknown as ReturnType<typeof createDetailStore>;
+    const [owner, name] = repoPath.split("/") as [string, string];
+    const rendered = renderPullDetail(pullDetail(), undefined, undefined, {
+      runtimeClient: client,
+      store,
+      sync: { refreshSyncStatus: vi.fn(), getProviderAvailable: () => true },
+      detailProps: { owner, name, repoPath, number: showingDetail ? 1 : 12 },
+    });
+    return { ...rendered, store };
+  }
+
+  it.each([
+    {
+      label: "renamed repository",
+      path: "acme/old-name",
+      name: "new-name",
+      resolvedPath: "acme/new-name",
+      itemType: "pr",
+      route: "/pulls/github/acme/new-name/12",
+    },
+    {
+      label: "issue",
+      path: "acme/widget",
+      name: "widget",
+      resolvedPath: "acme/widget",
+      itemType: "issue",
+      route: "/issues/github/acme/widget/12",
+    },
+  ] as const)("opens the $label after Add", async ({ path, name, resolvedPath, itemType, route }) => {
+    const { navigate, store } = renderUntracked(path, { name, repo_path: resolvedPath }, false, itemType);
+    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+
+    await fireEvent.click(await screen.findByRole("button", { name: `Add ${path}` }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(route));
+    expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
+  });
+
+  it("offers Add above a pull request that is still showing when its refresh finds the repository untracked", async () => {
+    renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true);
+
+    expect(await screen.findByText(/Couldn't refresh this pull request/)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add acme/widget" })).toBeTruthy();
+  });
+
+  it("loads the pull request again when the name is unchanged", async () => {
+    const { navigate, store } = renderUntracked("acme/old-name", { name: "old-name", repo_path: "acme/old-name" });
+    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/old-name" }));
+
+    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

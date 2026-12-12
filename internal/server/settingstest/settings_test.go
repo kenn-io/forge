@@ -1,18 +1,15 @@
 package settingstest
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	gh "github.com/google/go-github/v93/github"
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -468,43 +465,6 @@ func TestHandlePreviewReposRejectsInvalidPattern(t *testing.T) {
 
 	require.Equal(http.StatusBadRequest, rr.Code, rr.Body.String())
 	assert.Contains(rr.Body.String(), "invalid glob pattern")
-}
-
-func TestHandleBulkAddReposReturnsAlreadyConfiguredWhenAllSkippedBeforeValidation(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
-	require := require.New(t)
-	var apiCalls atomic.Int32
-	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			if repo == "api" {
-				apiCalls.Add(1)
-			}
-			return &gh.Repository{
-				Name:     new(repo),
-				Owner:    &gh.User{Login: new(owner)},
-				Archived: new(false),
-			}, nil
-		},
-	}
-	srv, _, _ := setupTestServerWithConfigContent(t, `
-sync_interval = "5m"
-github_token_env = "KENN_FORGE_GITHUB_TOKEN"
-host = "127.0.0.1"
-port = 8091
-
-[[repos]]
-owner = "acme"
-name = "api"
-`, mock)
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
-		"repos": []map[string]string{
-			{"provider": "github", "host": "github.com", "owner": "acme", "name": "api", "repo_path": "acme/api"},
-		},
-	})
-
-	require.Equal(http.StatusBadRequest, rr.Code, rr.Body.String())
-	assert.Contains(rr.Body.String(), "all selected repositories are already configured")
 }
 
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients

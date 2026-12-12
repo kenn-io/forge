@@ -255,6 +255,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
   let loading = $state(false);
   let syncing = $state(false);
   let storeError = $state<string | null>(null);
+  // The read error naming an untracked repository; any later error replaces it.
+  let notTrackedError: string | null = null;
   let detailLoaded = $state(false);
   let discussionLoaded = $state(false);
   let syncGeneration = 0;
@@ -337,6 +339,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
 
   function getDetailError(): string | null {
     return storeError;
+  }
+
+  function isDetailNotTracked(): boolean {
+    return storeError !== null && storeError === notTrackedError;
   }
 
   function getDetailLoaded(): boolean {
@@ -1300,6 +1306,9 @@ export function createDetailStore(opts: DetailStoreOptions) {
     // sidebar updates from one PR to another. Consumers that need
     // a "first load" empty state should check `detail === null`
     // alongside `loading`.
+    // A repository just added has nothing to show yet; drop the other item
+    // still on screen so the page shows loading instead.
+    if (isDetailNotTracked() && !isDetailShowingRef(requestRef)) detail = null;
     loading = true;
     syncing = false;
     storeError = null;
@@ -1389,6 +1398,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       onFailure: (failure) => {
         if (gen !== syncGeneration) return;
         storeError = detailReadErrorMessage(failure, owner, name);
+        notTrackedError =
+          failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.repoNotFound ? storeError : null;
       },
     });
     currentLoad.execution = execution;
@@ -1552,11 +1563,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
           onSuccess: (data) =>
             Effect.gen(function* () {
               const status = ownership();
-              const observed = {
-                applied: false,
-                ...(data.detail_fetched_at != null && { fetchedAt: data.detail_fetched_at }),
-              };
-              if (status === "irrelevant" || (status === "superseded" && observeStaleSuccess)) return observed;
+              const fetched = data.detail_fetched_at != null && { fetchedAt: data.detail_fetched_at };
+              if (status === "irrelevant" || (status === "superseded" && observeStaleSuccess)) {
+                return { applied: false, ...fetched };
+              }
               if (status === "superseded") return yield* Effect.fail(superseded());
               latestSuccessfulDetailRequestSequenceBySelection.set(key, requestSequence);
               const next: PullDetail = { ...data, events: data.events ?? [] };
@@ -1569,16 +1579,14 @@ export function createDetailStore(opts: DetailStoreOptions) {
                   return false;
                 }
                 const didApply = applyEnvelopeAt(envelopeTick, () => {
+                  storeError = null;
                   applyRefreshedDetail(withPreservedLocalBody(next));
                 });
                 if (didApply) noteObservedFetchedAt(data.detail_fetched_at);
                 return didApply;
               });
               if (supersededWhileInstalling) return yield* Effect.fail(superseded());
-              return {
-                applied,
-                ...(data.detail_fetched_at != null && { fetchedAt: data.detail_fetched_at }),
-              };
+              return { applied, ...fetched };
             }),
         }),
         Effect.ensuring(
@@ -3029,6 +3037,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     isDetailLoading,
     isDetailSyncing,
     getDetailError,
+    isDetailNotTracked,
     getDetailLoaded,
     getDiscussionLoaded,
     clearDetail,

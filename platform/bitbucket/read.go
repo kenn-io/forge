@@ -131,34 +131,44 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 // exposing them to workspace and diff consumers, which compare full object IDs.
 func (c *Client) normalizePull(ctx context.Context, ref platform.RepoRef, p pull) (platform.MergeRequest, error) {
 	for _, b := range []*branch{&p.Source, &p.Destination} {
-		if b.Commit.Hash == "" || len(b.Commit.Hash) == 40 {
-			continue
-		}
-		commitRef := ref
-		if owner, name, ok := strings.Cut(b.Repository.FullName, "/"); ok {
-			commitRef.Owner, commitRef.Name = owner, name
-			if b.Repository.UUID != "" {
-				id, err := uuid.Parse(b.Repository.UUID)
-				if err != nil || id == uuid.Nil() {
-					return platform.MergeRequest{}, missing("repository identity")
-				}
-				commitRef.Key = platform.RepositoryUUIDKey(id)
-			}
-		}
-		target, err := repoURL(commitRef)
-		if err != nil {
+		if err := c.expandBranchCommit(ctx, ref, b); err != nil {
 			return platform.MergeRequest{}, err
 		}
-		resolved, err := request[commit](ctx, c, http.MethodGet, target+"/commit/"+url.PathEscape(b.Commit.Hash)+"?fields=hash", nil)
-		if err != nil {
-			return platform.MergeRequest{}, err
-		}
-		if len(resolved.Hash) != 40 {
-			return platform.MergeRequest{}, missing("full commit hash")
-		}
-		b.Commit = resolved
 	}
 	return p.normalize(ref)
+}
+
+func (c *Client) expandBranchCommit(ctx context.Context, ref platform.RepoRef, b *branch) error {
+	if b.Commit.Hash == "" || len(b.Commit.Hash) == 40 {
+		return nil
+	}
+	commitRef := ref
+	if owner, name, ok := strings.Cut(b.Repository.FullName, "/"); ok {
+		commitRef.Owner, commitRef.Name = owner, name
+		if b.Repository.UUID != "" {
+			id, err := uuid.Parse(b.Repository.UUID)
+			if err != nil || id == uuid.Nil() {
+				return missing("repository identity")
+			}
+			commitRef.Key = platform.RepositoryUUIDKey(id)
+		}
+	}
+	target, err := repoURL(commitRef)
+	if err != nil {
+		return err
+	}
+	resolved, err := request[commit](ctx, c, http.MethodGet, target+"/commit/"+url.PathEscape(b.Commit.Hash)+"?fields=hash", nil)
+	if err != nil {
+		if errors.Is(err, platform.ErrNotFound) {
+			return missing("commit hash")
+		}
+		return err
+	}
+	if len(resolved.Hash) != 40 {
+		return missing("full commit hash")
+	}
+	b.Commit = resolved
+	return nil
 }
 
 func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRef, number int) ([]platform.MergeRequestEvent, error) {

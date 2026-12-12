@@ -3,6 +3,7 @@
  */
 import type {
   BulkAddReposRequest,
+  BulkAddReposResult,
   CommentAutocompleteResponse,
   DiffResponse,
   GetCommentAutocompleteOnHostParams,
@@ -89,7 +90,6 @@ import type {
   ResolveRepoItemOnHostPathParameters,
   ResolveRepoItemParams,
   ResolveRepoItemPathParameters,
-  SettingsResponse,
   UntrackedOpenInputBody,
   UntrackedRepoOpen,
 } from "../models";
@@ -1198,7 +1198,7 @@ export const getBulkAddReposUrl = () => {
 export const bulkAddRepos = async (
   bulkAddReposRequest: NonReadonly<BulkAddReposRequest>,
   options?: Parameters<typeof orvalFetch>[1],
-): Promise<SettingsResponse> => {
+): Promise<BulkAddReposResult> => {
   const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
     if (!h) return {};
     if (h instanceof Headers) return Object.fromEntries(h.entries());
@@ -1213,7 +1213,7 @@ export const bulkAddRepos = async (
     }
     return headers;
   };
-  return orvalFetch<SettingsResponse>(getBulkAddReposUrl(), {
+  return orvalFetch<BulkAddReposResult>(getBulkAddReposUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },

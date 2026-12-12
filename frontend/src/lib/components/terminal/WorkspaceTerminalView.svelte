@@ -22,6 +22,7 @@
   import { getRoute, getURLChangeCount, navigate } from "../../stores/router.svelte.ts";
   import { resolvedPlatformHost } from "../../api/provider-routes.js";
   import { initItemRefHandler } from "../../utils/itemRefHandler.js";
+  import { offerAddRepository } from "../detail/AddRepositoryDialog.svelte";
   import { navigateToURL } from "../../utils/pageNavigation.js";
   import { isNarrow } from "../../stores/container.svelte.js";
   import WorkspaceListSidebar from "./WorkspaceListSidebar.svelte";
@@ -2583,7 +2584,7 @@
     return initItemRefHandler(appRuntime, undefined, node, () => settingsStore.getConfiguredRepos().map(repo => ({
       provider: repo.provider,
       platformHost: repo.platform_host,
-    })), (reference) => {
+    })), undefined, (reference) => {
       if (!workspace || actionsBlocked) return;
       const id = workspaceId;
       const hostKey = workspaceHostKey;
@@ -2602,6 +2603,14 @@
         // A parked view keeps its workspace, so also require an unchanged URL.
         if (getURLChangeCount() !== urlChangesAtClick) return;
         if (resolution.kind === "providerPage") navigateToURL(resolution.url);
+        // The queue saved no target for an untracked item, so the added one saves its own.
+        else if (resolution.reason === "not-tracked") {
+          offerAddRepository(reference, (item) => {
+            // The dialog is global: skip the open once the user has left this workspace or picked another item.
+            if (selectionGeneration !== itemSelectionGeneration || !isCurrentWorkspace(id, hostKey)) return;
+            selectWorkspaceItem(item.itemType, { ...item, platformHost: resolvedPlatformHost(item.provider, item.platformHost) });
+          });
+        }
         else showFlash(resolution.message, { tone: "danger" });
       }).pipe(Effect.tap(() => Effect.sync(() => {
         if (isCurrentWorkspace(id, hostKey)) targetsRefreshToken += 1;

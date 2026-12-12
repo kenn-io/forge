@@ -11,19 +11,21 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/repoapi"
 	"go.kenn.io/forge/internal/server/settingsapi"
-	"go.kenn.io/forge/internal/server/spokeapi"
 )
 
 func (s *Server) applyBulkExactRepos(
 	ctx context.Context,
 	resolved []repoapi.ResolvedBulkRepo,
-) (spokeapi.SettingsResponse, error) {
+) (repoapi.BulkAddReposResult, error) {
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
 	addConfigs := make([]config.Repo, 0, len(resolved))
 	addRefs := make([]ghclient.RepoRef, 0, len(resolved))
 	for _, repo := range resolved {
+		if _, ok := existing[repoapi.ConfiguredRepoImportKey(repo.Input)]; ok {
+			continue
+		}
 		key := repoapi.ConfiguredRepoImportKey(repo.Config)
 		if _, ok := existing[key]; ok {
 			continue
@@ -33,13 +35,17 @@ func (s *Server) applyBulkExactRepos(
 		addRefs = append(addRefs, repo.Ref)
 	}
 	if len(addConfigs) == 0 {
+		refs := repoapi.ResolvedBulkRefs(resolved)
+		err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), refs)
+		if err == nil {
+			s.settingsapi.MergeTrackedRepos(refs)
+		}
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)}
+		if err != nil {
+			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
+		}
+		return s.bulkAddedBody(ctx, refs, false)
 	}
 
 	prev := slices.Clone(s.cfg.Repos)
@@ -48,7 +54,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
 			httpapi.CodeBadRequest, err.Error(), nil,
 		)}
 	}
@@ -56,28 +62,37 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
 			"save config: " + err.Error(),
 		)}
 	}
-	if err := s.settingsapi.PersistResolvedRepos(ctx, addRefs); err != nil {
+	if err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), addRefs); err != nil {
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
 	}
 	s.settingsapi.MergeTrackedRepos(addRefs)
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
+	return s.bulkAddedBody(ctx, addRefs, true)
+}
 
+// bulkAddedBody answers a bulk add with the settings snapshot and the
+// repositories the request resolved to.
+func (s *Server) bulkAddedBody(
+	ctx context.Context,
+	refs []ghclient.RepoRef,
+	created bool,
+) (repoapi.BulkAddReposResult, error) {
 	body, err := s.buildLocalSettingsResponse(ctx)
 	if err != nil {
-		return spokeapi.SettingsResponse{}, &repoapi.BulkApplyError{
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	return body, nil
+	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(refs), Created: created}, nil
 }
 
 func (s *Server) bulkAddRepos(
@@ -93,6 +108,7 @@ func (s *Server) bulkAddRepos(
 	}
 
 	candidates := make([]config.Repo, 0, len(input.Body.Repos))
+	configured := make([]config.Repo, 0, len(input.Body.Repos))
 	s.cfgMu.Lock()
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
 	s.cfgMu.Unlock()
@@ -103,16 +119,13 @@ func (s *Server) bulkAddRepos(
 		}
 		key := repoapi.ConfiguredRepoImportKey(repo)
 		if _, ok := existing[key]; ok {
+			configured = append(configured, repo)
 			continue
 		}
 		candidates = append(candidates, repo)
 	}
 	if len(candidates) == 0 {
-		return nil, httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)
+		candidates = configured
 	}
 
 	resolved, err := repoapi.ValidateBulkExactRepos(ctx, s.syncer, candidates)

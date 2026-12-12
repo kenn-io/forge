@@ -197,6 +197,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   let detailLoading = $state(false);
   let detailSyncing = $state(false);
   let detailError = $state<string | null>(null);
+  // The read error naming an untracked repository; any later error replaces it.
+  let notTrackedError: string | null = null;
   let issueDetailLoaded = $state(false);
   // Tracks the issue (if any) whose local body has been edited since
   // the last server confirmation. While set, background sync paths
@@ -370,10 +372,11 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   // would let pre-creation "no workspace" data masquerade as authoritative.
   // Rejecting it keeps last-started-wins consistent across every
   // detail-producing path, including sync and PATCH responses.
-  function applyEnvelopeAt(envelopeTick: number, assign: () => void): void {
-    if (envelopeTick < issueDetailEnvelopeTick) return;
+  function applyEnvelopeAt(envelopeTick: number, assign: () => void): boolean {
+    if (envelopeTick < issueDetailEnvelopeTick) return false;
     assign();
     issueDetailEnvelopeTick = envelopeTick;
+    return true;
   }
   function isIssueDetailLoading(): boolean {
     return detailLoading;
@@ -387,6 +390,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   }
   function getIssueDetailError(): string | null {
     return detailError;
+  }
+
+  function isIssueDetailNotTracked(): boolean {
+    return detailError !== null && detailError === notTrackedError;
   }
 
   function getIssueDetailLoaded(): boolean {
@@ -1097,6 +1104,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     const syncMode = options.sync ?? true;
     const generation = ++issueSyncGeneration;
     const envelopeTick = nextWorkspaceLifecycleTick();
+    // A repository just added has nothing to show yet; drop the other issue
+    // still on screen so the page shows loading instead.
+    if (isIssueDetailNotTracked() && !isIssueDetailShowingRef(ref)) issueDetail = null;
     detailLoading = true;
     detailSyncing = false;
     detailError = null;
@@ -1131,6 +1141,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       onFailure: (failure) => {
         if (generation !== issueSyncGeneration) return;
         detailError = issueDetailReadErrorMessage(failure, owner, name);
+        notTrackedError =
+          failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.repoNotFound ? detailError : null;
         detailLoading = false;
       },
     });
@@ -1334,13 +1346,11 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
                   supersededWhileInstalling = true;
                   return false;
                 }
-                let applied = false;
-                applyEnvelopeAt(envelopeTick, () => {
+                return applyEnvelopeAt(envelopeTick, () => {
                   issueDetail = withPreservedLocalBody(next);
                   issueDetailLoaded = data.detail_loaded ?? issueDetailLoaded;
-                  applied = true;
+                  detailError = null;
                 });
-                return applied;
               });
               if (supersededWhileInstalling) return yield* Effect.fail(superseded());
             }),
@@ -2310,6 +2320,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     isIssueDetailFromCache,
     isIssueDetailSyncing,
     getIssueDetailError,
+    isIssueDetailNotTracked,
     getIssueDetailLoaded,
     isIssueStaleRefreshing,
     loadIssueDetail,

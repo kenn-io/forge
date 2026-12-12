@@ -62,6 +62,7 @@ vi.mock("@kenn-io/kit-ui", async (importOriginal) => {
 import IssueDetailComponent from "./IssueDetail.svelte";
 import IssueDetailTestHarness from "./IssueDetailTestHarness.svelte";
 import { getCommentDraftKey, setCommentDraft } from "./comment-drafts.svelte.js";
+import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import { providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 
@@ -183,6 +184,7 @@ function renderIssueDetail(
     runtimeClient?: GeneratedClient;
     quickActions?: QuickAction[];
     detailProps?: Partial<ComponentProps<typeof IssueDetailComponent>>;
+    notTracked?: boolean;
   } = {},
   apiClient: { GET: ReturnType<typeof vi.fn>; POST: ReturnType<typeof vi.fn> } = {
     GET: vi.fn(),
@@ -196,11 +198,12 @@ function renderIssueDetail(
     endIssueVisit: vi.fn(),
     startIssueDetailPolling: vi.fn(),
     stopIssueDetailPolling: vi.fn(),
-    getIssueDetail: () => (options.detailMissing ? null : detail),
+    getIssueDetail: () => (options.notTracked || options.detailMissing ? null : detail),
+    isIssueDetailNotTracked: () => options.notTracked ?? false,
     getIssueDetailEnvelopeTick: () => envelopeTick,
     isIssueDetailFromCache: () => options.detailFromCache ?? false,
     isIssueDetailLoading: () => options.detailLoading ?? false,
-    getIssueDetailError: () => options.detailError ?? null,
+    getIssueDetailError: () => (options.notTracked ? "acme/widget isn't in Forge yet." : (options.detailError ?? null)),
     isIssueStaleRefreshing: () => options.staleRefreshing ?? false,
     isIssueDetailSyncing: () => options.detailSyncing ?? false,
     getIssueDetailLoaded: () => true,
@@ -256,7 +259,9 @@ function renderIssueDetail(
           activity: { loadActivity: vi.fn() },
           detailActivityView: createDetailActivityViewStore(),
           events: { subscribeWorkspaceEvents: () => () => undefined },
+          sync: { refreshSyncStatus: vi.fn() },
           settings: {
+            setConfiguredRepos: vi.fn(),
             getWorkspaceSettings: () => ({ default_execution_target: options.defaultExecutionTarget ?? "" }),
             getLaunchTargets: () => launchTargets,
             getQuickActions: () => options.quickActions ?? [],
@@ -295,6 +300,43 @@ function renderIssueDetail(
 }
 
 describe("IssueDetail activity view", () => {
+  it.each(["issue", "pr"] as const)("opens the resolved %s after Add", async (itemType) => {
+    const added = {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widget",
+      repo_path: "acme/widget",
+    };
+    const client = makeGeneratedClient({
+      RepositoriesService: {
+        bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,
+        resolveRepoItem: (async () => ({ number: 7, item_type: itemType, repo_tracked: true })) as never,
+      },
+    });
+    const { issuesStore, navigate } = renderIssueDetail(issueDetail(), undefined, {
+      notTracked: true,
+      runtimeClient: client,
+    });
+    const loadsBefore = issuesStore.loadIssueDetail.mock.calls.length;
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
+
+    if (itemType === "issue") {
+      await waitFor(() => expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore + 1));
+      expect(issuesStore.loadIssueDetail).toHaveBeenLastCalledWith(
+        "acme",
+        "widget",
+        7,
+        expect.objectContaining({ provider: "github", repoPath: "acme/widget" }),
+      );
+      expect(navigate).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith("/pulls/github/acme/widget/7"));
+      expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore);
+    }
+  });
+
   it.each([false, true])("allows a cached issue draft only for the selected item (mismatch=%s)", async (mismatch) => {
     const detail = issueDetail();
     detail.repo.capabilities = { ...detail.repo.capabilities, comment_mutation: true };

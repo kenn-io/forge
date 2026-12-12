@@ -75,6 +75,7 @@
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
   import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
   import ItemReferencePopover from "./lib/components/shared/ItemReferencePopover.svelte";
+  import AddRepositoryDialog, { offerAddRepository } from "./lib/components/detail/AddRepositoryDialog.svelte";
   import { initMarkdownVideoFallback } from "./lib/utils/markdown-video-fallback.js";
   import { initMarkdownVideoToggle } from "./lib/utils/markdown-video-toggle.js";
   import { isPhoneLikeViewport as isPhoneLikePresentation } from "./lib/utils/phone-presentation.js";
@@ -484,11 +485,16 @@
     initSidebar();
     const appEl = document.getElementById("app")!;
     const cleanupContainer = initContainerObserver(runtime, appEl);
-    const cleanupItemRefs = initItemRefHandler(appRuntime, handleItemReference, document, () =>
-      startupStores.settings.getConfiguredRepos().map(repo => ({
-        provider: repo.provider,
-        platformHost: repo.platform_host,
-      }))
+    const cleanupItemRefs = initItemRefHandler(
+      appRuntime,
+      handleItemReference,
+      document,
+      () =>
+        startupStores.settings.getConfiguredRepos().map(repo => ({
+          provider: repo.provider,
+          platformHost: repo.platform_host,
+        })),
+      (ref) => offerAddRepository(ref, handleItemReference),
     );
     const cleanupVideoFallback = initMarkdownVideoFallback(document);
     const cleanupVideoToggle = initMarkdownVideoToggle(document);
@@ -1748,6 +1754,7 @@
   {/if}
 
     {#if !onboardingActive}
+      <AddRepositoryDialog />
       <ItemReferencePopover
         getConfiguredRepos={() => stores?.settings.getConfiguredRepos() ?? []}
         getCurrentItem={() => {

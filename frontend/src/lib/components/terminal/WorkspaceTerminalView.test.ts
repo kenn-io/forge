@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   }>,
   mockUpdateSettings: vi.fn(),
   navigateToURL: vi.fn(),
+  offerAddRepository: vi.fn(),
   renameWorkspaceSession: vi.fn(),
   runtime: undefined as unknown as OwnedAppRuntime,
   selectWorkspace: vi.fn(),
@@ -292,6 +293,11 @@ vi.mock("../../stores/flash.svelte.js", async (importOriginal) => {
 vi.mock("../../utils/pageNavigation.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../utils/pageNavigation.js")>();
   return { ...actual, navigateToURL: mocks.navigateToURL };
+});
+
+vi.mock("../detail/AddRepositoryDialog.svelte", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../detail/AddRepositoryDialog.svelte")>();
+  return { ...actual, offerAddRepository: mocks.offerAddRepository };
 });
 
 vi.mock("../detail/PullDetail.svelte", async () => ({
@@ -1512,6 +1518,82 @@ describe("WorkspaceTerminalView", () => {
       await waitFor(() => expect(mocks.showFlash).toHaveBeenCalledWith(message, { tone: "danger" }));
     expect(mocks.showFlash.mock.calls.map(([text]) => text)).toEqual(current && message ? [message] : []);
   });
+
+  it.each(["workspace switch", "no superseding action"] as const)(
+    "opens an added repository's item only in the workspace that offered it: %s",
+    async (laterAction) => {
+      const previousPath = window.location.pathname + window.location.search + window.location.hash;
+      onTestFinished(() => navigate(previousPath));
+      navigate("/terminal/ws-1");
+      mocks.getWorkspaceRuntime.mockResolvedValue(runtimeWithLaunchTargetsOnly());
+      mocks.offerAddRepository.mockReset();
+      const repo = { ...workspaceResponse.repo, platform_repo_id: 101 };
+      const saves: string[] = [];
+      const loaded: string[] = [];
+      const originalFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", async (input: Request | URL | string, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        const path = new URL(request.url).pathname;
+        if (path === "/api/v1/workspaces/ws-1" || path === "/api/v1/workspaces/ws-2") {
+          loaded.push(path.split("/").at(-1)!);
+          return Response.json({
+            ...workspaceResponse,
+            id: path.split("/").at(-1),
+            git_head_ref: path.endsWith("ws-2") ? "feature/second-workspace" : workspaceResponse.git_head_ref,
+            repo,
+          });
+        }
+        if (path === "/api/v1/repo/github/acme/other/resolve/7")
+          return Response.json({ item_type: "issue", repo_tracked: false, number: 7 });
+        if (path === "/api/v1/repo/github/acme/other") return Response.json({ PlatformRepoID: 202 });
+        if (/^\/api\/v1\/workspaces\/ws-\d\/targets$/.test(path) && request.method === "PUT") {
+          saves.push(path);
+          return new Response(null, { status: 204 });
+        }
+        return originalFetch(input, init);
+      });
+      const view = render(WorkspaceTerminalView, { props: { workspaceId: "ws-1", hideWorkspaceList: true } });
+      await screen.findByRole("button", { name: "Search PRs and issues" });
+      const link = document.createElement("a");
+      link.className = "item-ref";
+      link.textContent = "Untracked issue";
+      Object.assign(link.dataset, {
+        provider: "github",
+        platformHost: "github.com",
+        owner: "acme",
+        name: "other",
+        repoPath: "acme/other",
+        number: "7",
+      });
+      view.container.querySelector(".terminal-view")!.append(link);
+      await fireEvent.click(link);
+      await waitFor(() => expect(mocks.offerAddRepository).toHaveBeenCalledTimes(1));
+      if (laterAction === "workspace switch") {
+        await view.rerender({ workspaceId: "ws-2", hideWorkspaceList: true });
+        await waitFor(() => expect(loaded).toContain("ws-2"));
+      }
+      const onNavigate = mocks.offerAddRepository.mock.calls[0]![1];
+      onNavigate({
+        itemType: "issue",
+        provider: "github",
+        platformHost: "github.com",
+        owner: "acme",
+        name: "other",
+        repoPath: "acme/other",
+        number: 7,
+      });
+      if (laterAction === "workspace switch") {
+        await waitFor(() =>
+          expect(document.querySelector(".header-branch")?.textContent).toBe("feature/second-workspace"),
+        );
+        expect(saves).toEqual([]);
+        expect(screen.queryByText("Issue acme/other#7")).toBeNull();
+      } else {
+        expect(await screen.findByText("Issue acme/other#7")).toBeTruthy();
+        await waitFor(() => expect(saves).toEqual(["/api/v1/workspaces/ws-1/targets"]));
+      }
+    },
+  );
 
   it.each(["another link", "unmount"])("reports an accepted target save failure after %s", async (laterAction) => {
     const previousPath = window.location.pathname + window.location.search + window.location.hash;

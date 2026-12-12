@@ -1,3 +1,5 @@
+import { sharedStoredText } from "../utils/stored-text.js";
+
 const STORAGE_KEY = "kenn-forge-filter-repo";
 const PRESET_STORAGE_KEY = "kenn-forge-filter-repo-preset";
 
@@ -14,33 +16,20 @@ export function serializeRepoFilterValue(repos: string[]): string | undefined {
 }
 
 function loadPersistedRepo(): string | undefined {
-  try {
-    return serializeRepoFilterValue(parseRepoFilterValue(localStorage.getItem(STORAGE_KEY) || undefined));
-  } catch {
-    return undefined;
-  }
+  return serializeRepoFilterValue(parseRepoFilterValue(sharedStoredText(STORAGE_KEY).read() || undefined));
 }
 
 let filterRepo = $state<string | undefined>(loadPersistedRepo());
 let filterRepoPresetAffinity = $state<string | undefined>(loadPersistedPresetAffinity());
 
 function loadPersistedPresetAffinity(): string | undefined {
-  try {
-    return localStorage.getItem(PRESET_STORAGE_KEY)?.trim() || undefined;
-  } catch {
-    return undefined;
-  }
+  return sharedStoredText(PRESET_STORAGE_KEY).read()?.trim() || undefined;
 }
 
 function setPresetAffinity(name: string | undefined): void {
   const normalized = name?.trim() || undefined;
   filterRepoPresetAffinity = normalized;
-  try {
-    if (normalized) localStorage.setItem(PRESET_STORAGE_KEY, normalized);
-    else localStorage.removeItem(PRESET_STORAGE_KEY);
-  } catch {
-    // Storage blocked — affinity still works for this session.
-  }
+  sharedStoredText(PRESET_STORAGE_KEY).write(normalized ?? null);
 }
 
 export function getGlobalRepo(): string | undefined {
@@ -50,15 +39,7 @@ export function getGlobalRepo(): string | undefined {
 export function setGlobalRepo(repo: string | undefined): void {
   const normalized = serializeRepoFilterValue(parseRepoFilterValue(repo));
   filterRepo = normalized;
-  try {
-    if (normalized !== undefined) {
-      localStorage.setItem(STORAGE_KEY, normalized);
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-  } catch {
-    // Storage blocked — filter still works for this session
-  }
+  sharedStoredText(STORAGE_KEY).write(normalized ?? null);
 }
 
 export function getGlobalRepoPresetAffinity(): string | undefined {

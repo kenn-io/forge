@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharedStoredText } from "../utils/stored-text.js";
   import { untrack, type Snippet } from "svelte";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { providerItemKey } from "../stores/provider-key.js";
@@ -83,7 +84,7 @@
 
   function loadActivityPaneWidth(): number {
     try {
-      const raw = localStorage.getItem(ACTIVITY_PANE_WIDTH_KEY);
+      const raw = sharedStoredText(ACTIVITY_PANE_WIDTH_KEY).read();
       if (raw) {
         const parsed = Number(raw);
         if (Number.isFinite(parsed) && parsed > 0) {
@@ -98,7 +99,7 @@
 
   function persistActivityPaneWidth(value: number): void {
     try {
-      localStorage.setItem(ACTIVITY_PANE_WIDTH_KEY, String(Math.round(value)));
+      sharedStoredText(ACTIVITY_PANE_WIDTH_KEY).write(String(Math.round(value)));
     } catch {
       // Storage blocked; the rail width just won't survive a reload.
     }

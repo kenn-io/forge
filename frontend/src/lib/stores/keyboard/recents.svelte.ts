@@ -1,3 +1,5 @@
+import { visitSetting } from "../visit-setting.js";
+
 import type { RoutedItemRef } from "../../routes.js";
 
 import type { RecentsState } from "./types.js";
@@ -14,20 +16,30 @@ function emptyState(): RecentsState {
   return { version: 1, items: [] };
 }
 
-function safeGet(): string | null {
-  try {
-    return localStorage.getItem(RECENTS_KEY);
-  } catch {
-    return null;
-  }
-}
+let invalidRecents = false;
+const recents = visitSetting<RecentsState | null>(RECENTS_KEY, null, {
+  parse(text) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        (parsed as { version?: unknown }).version === 1 &&
+        Array.isArray((parsed as { items?: unknown }).items)
+      ) {
+        return { version: 1, items: normalizeItems((parsed as { items: unknown[] }).items) };
+      }
+    } catch {
+      // Replace corrupt data with an empty state, as before.
+    }
+    invalidRecents = true;
+    return undefined;
+  },
+  format: (value) => JSON.stringify(value),
+});
 
 function safeSet(value: RecentsState): void {
-  try {
-    localStorage.setItem(RECENTS_KEY, JSON.stringify(value));
-  } catch {
-    // localStorage unavailable; nothing else to do.
-  }
+  recents.set(value);
 }
 
 function isPersistedItem(value: unknown): value is { kind: unknown; ref: unknown; lastSelectedAt: unknown } {
@@ -77,30 +89,10 @@ function normalizeItems(rawItems: unknown[]): RecentItem[] {
 }
 
 export function readRecents(): RecentsState {
-  const raw = safeGet();
-  if (!raw) return emptyState();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    const empty = emptyState();
-    safeSet(empty);
-    return empty;
-  }
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    (parsed as { version?: unknown }).version !== 1 ||
-    !Array.isArray((parsed as { items?: unknown }).items)
-  ) {
-    const empty = emptyState();
-    safeSet(empty);
-    return empty;
-  }
-  return {
-    version: 1,
-    items: normalizeItems((parsed as { items: unknown[] }).items),
-  };
+  invalidRecents = false;
+  const state = recents.value;
+  if (invalidRecents) safeSet(emptyState());
+  return state ? { version: 1, items: normalizeItems(state.items) } : emptyState();
 }
 
 function dedupeKey(kind: "pr" | "issue", ref: RoutedItemRef): string {

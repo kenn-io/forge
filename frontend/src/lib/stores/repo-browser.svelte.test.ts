@@ -468,6 +468,18 @@ describe("createRepoBrowserStore", () => {
     expect(localStorage.getItem("repo-browser-view-mode")).toBe("preview");
   });
 
+  it("restores view mode after a rejected write when reopened", () => {
+    const store = createTestRepoBrowserStore(testClient());
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    store.setViewMode("preview");
+    const reopened = createRepoBrowserStore().mount();
+    expect(reopened.getViewMode()).toBe("preview");
+    spy.mockRestore();
+    reopened.setViewMode("source");
+  });
+
   it("ignores stale blob and history responses after selecting another path", async () => {
     const base = testClient();
     const readmeBlob = deferredResponse();

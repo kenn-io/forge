@@ -1,3 +1,4 @@
+import { sharedStoredText } from "../utils/stored-text.js";
 import { Effect, Exit, Result } from "effect";
 import type { CommitInfo, DiffFile, DiffHunk, DiffLine, DiffResult, FilePreview, FilesResult } from "../api/types.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
@@ -255,19 +256,11 @@ function withVisibleFiles<T extends DiffResult | FilesResult>(result: T, files: 
 }
 
 function safeGetItem(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  return sharedStoredText(key).read();
 }
 
 function safeSetItem(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* ignore */
-  }
+  sharedStoredText(key).write(value);
 }
 
 const VALID_TAB_WIDTHS = [1, 2, 4, 8];
@@ -276,7 +269,7 @@ const workspaceDiffRetryInitialDelay = 1_000;
 const workspaceDiffRetryMaxDelay = 30_000;
 
 function loadTabWidth(): number {
-  const raw = parseInt(safeGetItem("diff-tab-width") ?? "4", 10);
+  const raw = Number(safeGetItem("diff-tab-width") ?? "4");
   return VALID_TAB_WIDTHS.includes(raw) ? raw : 4;
 }
 

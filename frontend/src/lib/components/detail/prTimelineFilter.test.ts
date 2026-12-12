@@ -65,7 +65,7 @@ describe("prTimelineFilter", () => {
     expect(loadPRTimelineFilter()).toEqual(DEFAULT_PR_TIMELINE_FILTER);
   });
 
-  it("uses defaults for invalid persisted fields while preserving booleans", () => {
+  it("uses all defaults when a persisted field has an invalid type", () => {
     localStorage.setItem(
       "kenn-forge-pr-timeline-filter",
       JSON.stringify({
@@ -78,14 +78,12 @@ describe("prTimelineFilter", () => {
       }),
     );
 
-    expect(loadPRTimelineFilter()).toEqual({
-      showMessages: true,
-      showReplies: false,
-      showCommitDetails: false,
-      showEvents: true,
-      showForcePushes: true,
-      hideBots: false,
-    });
+    expect(loadPRTimelineFilter()).toEqual(DEFAULT_PR_TIMELINE_FILTER);
+  });
+
+  it("preserves older filters with missing fields", () => {
+    localStorage.setItem("kenn-forge-pr-timeline-filter", JSON.stringify({ showMessages: false }));
+    expect(loadPRTimelineFilter()).toEqual({ ...DEFAULT_PR_TIMELINE_FILTER, showMessages: false });
   });
 
   it("returns defaults when persisted JSON is not an object", () => {

@@ -1,3 +1,4 @@
+import { visitSetting } from "../../stores/visit-setting.js";
 import type { PREvent } from "../../api/types.js";
 
 export interface PRTimelineFilterState {
@@ -63,40 +64,39 @@ export function timelineEventBucket(event: PREvent): PRTimelineEventBucket {
   }
 }
 
-function booleanOrDefault(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
-}
-
 function normalizeFilter(value: unknown): PRTimelineFilterState {
-  const persisted =
-    value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-
-  return {
-    showMessages: booleanOrDefault(persisted.showMessages, DEFAULT_PR_TIMELINE_FILTER.showMessages),
-    showCommitDetails: booleanOrDefault(persisted.showCommitDetails, DEFAULT_PR_TIMELINE_FILTER.showCommitDetails),
-    showReplies: booleanOrDefault(persisted.showReplies, DEFAULT_PR_TIMELINE_FILTER.showReplies),
-    showEvents: booleanOrDefault(persisted.showEvents, DEFAULT_PR_TIMELINE_FILTER.showEvents),
-    showForcePushes: booleanOrDefault(persisted.showForcePushes, DEFAULT_PR_TIMELINE_FILTER.showForcePushes),
-    hideBots: booleanOrDefault(persisted.hideBots, DEFAULT_PR_TIMELINE_FILTER.hideBots),
-  };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return DEFAULT_PR_TIMELINE_FILTER;
+  const result = { ...DEFAULT_PR_TIMELINE_FILTER };
+  for (const key of Object.keys(result) as (keyof PRTimelineFilterState)[]) {
+    const field = (value as Record<string, unknown>)[key];
+    if (field === undefined) continue;
+    if (typeof field !== "boolean") return DEFAULT_PR_TIMELINE_FILTER;
+    result[key] = field;
+  }
+  return result;
 }
+
+const timelineFilterSetting = visitSetting<PRTimelineFilterState>(
+  PR_TIMELINE_FILTER_STORAGE_KEY,
+  DEFAULT_PR_TIMELINE_FILTER,
+  {
+    parse(text) {
+      try {
+        return normalizeFilter(JSON.parse(text));
+      } catch {
+        return undefined;
+      }
+    },
+    format: (value) => JSON.stringify(value),
+  },
+);
 
 export function loadPRTimelineFilter(): PRTimelineFilterState {
-  try {
-    const raw = localStorage.getItem(PR_TIMELINE_FILTER_STORAGE_KEY);
-    if (!raw) return DEFAULT_PR_TIMELINE_FILTER;
-    return normalizeFilter(JSON.parse(raw) as unknown);
-  } catch {
-    return DEFAULT_PR_TIMELINE_FILTER;
-  }
+  return timelineFilterSetting.value;
 }
 
 export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
-  try {
-    localStorage.setItem(PR_TIMELINE_FILTER_STORAGE_KEY, JSON.stringify(filter));
-  } catch {
-    // localStorage can be unavailable in private browsing or embedded contexts.
-  }
+  timelineFilterSetting.set(filter);
 }
 
 export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState): PREvent[] {

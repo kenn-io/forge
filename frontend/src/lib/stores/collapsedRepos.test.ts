@@ -91,6 +91,14 @@ describe("createCollapsedReposStore — persistence", () => {
 });
 
 describe("createCollapsedReposStore — error handling", () => {
+  it("rejects mixed collapse lists on both surfaces", () => {
+    localStorage.setItem(PULLS_KEY, JSON.stringify(["acme/widgets", 17]));
+    localStorage.setItem(ISSUES_KEY, JSON.stringify(["acme/widgets", null]));
+    const store = createCollapsedReposStore();
+    expect(store.isCollapsed("pulls", "acme/widgets")).toBe(false);
+    expect(store.isCollapsed("issues", "acme/widgets")).toBe(false);
+  });
+
   it("falls back to an empty set on malformed JSON", () => {
     localStorage.setItem(PULLS_KEY, "{not json");
     const store = createCollapsedReposStore();
@@ -114,6 +122,23 @@ describe("createCollapsedReposStore — error handling", () => {
     store.toggle("pulls", "acme/widgets");
     expect(store.isCollapsed("pulls", "acme/widgets")).toBe(false);
     spy.mockRestore();
+    store.toggle("pulls", "acme/widgets");
+  });
+
+  it("restores rejected collapse and expansion writes when reopening", () => {
+    localStorage.setItem(ISSUES_KEY, JSON.stringify(["acme/tools"]));
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    const first = createCollapsedReposStore();
+    first.toggle("pulls", "acme/widgets");
+    first.toggle("issues", "acme/tools");
+    const reopened = createCollapsedReposStore();
+    expect(reopened.isCollapsed("pulls", "acme/widgets")).toBe(true);
+    expect(reopened.isCollapsed("issues", "acme/tools")).toBe(false);
+    spy.mockRestore();
+    reopened.toggle("pulls", "acme/widgets");
+    reopened.toggle("issues", "acme/tools");
   });
 
   it("keeps in-memory toggle working when getItem throws at construction", () => {

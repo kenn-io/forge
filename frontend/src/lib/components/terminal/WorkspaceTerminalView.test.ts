@@ -7031,6 +7031,62 @@ describe("WorkspaceTerminalView", () => {
     launchA.resolve(runningSession);
   });
 
+  it("finishes applying a workflow preset when a terminal launch overlaps its final refresh", async () => {
+    localStorage.setItem(
+      "kenn-forge-workspace-layout-presets",
+      JSON.stringify([
+        {
+          id: "preset-1",
+          name: "Pair",
+          createdAt: "2026-04-29T00:00:00Z",
+          updatedAt: "2026-04-29T00:00:00Z",
+          sessions: [{ sourceKey: "s1", targetKey: "helper", region: "workflow", label: "Helper" }],
+          layout: JSON.parse(persistedSplitWorkflowLayout("s1")),
+        },
+      ]),
+    );
+    const presetLaunch = deferred<typeof runningSession>();
+    const shellLaunch = deferred<typeof relaunchedShellSession>();
+    let presetCreated = false;
+    mocks.launchWorkspaceSession.mockImplementation(async (_id, targetKey) => {
+      if (targetKey === "helper") {
+        const session = await presetLaunch.promise;
+        presetCreated = true;
+        return session;
+      }
+      return shellLaunch.promise;
+    });
+    mocks.getWorkspaceRuntime.mockImplementation(async () =>
+      runtimeWithLaunchTargetsOnly(presetCreated ? [runningShellSession, runningSession] : [runningShellSession]),
+    );
+
+    render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+
+    const presetTrigger = () => screen.getByRole("button", { name: "Workflow presets" });
+    await waitFor(() => expect(presetTrigger()).toBeTruthy());
+    await fireEvent.click(presetTrigger());
+    await fireEvent.click(screen.getAllByRole("button", { name: /Pair/ })[0]!);
+    await waitFor(() => expect(presetTrigger().hasAttribute("disabled")).toBe(true));
+
+    // Overlap a standalone terminal launch with the preset's final refresh.
+    await fireEvent.click(screen.getAllByRole("button", { name: "New terminal" })[0]!);
+    await waitFor(() =>
+      expect(mocks.launchWorkspaceSession.mock.calls.some(([, targetKey]) => targetKey === "plain_shell")).toBe(true),
+    );
+
+    // Preset finishes while the terminal launch is still pending.
+    presetLaunch.resolve(runningSession);
+
+    await waitFor(() => expect(presetTrigger().hasAttribute("disabled")).toBe(false));
+    await waitFor(() => expect(screen.getAllByRole("tablist", { name: "Workflow group tabs" })).toHaveLength(2));
+    expect(screen.getByRole("tab", { name: /Helper/ })).toBeTruthy();
+
+    shellLaunch.resolve({ ...relaunchedShellSession, label: "Shell 2" });
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "New terminal" })[0]!.hasAttribute("disabled")).toBe(false),
+    );
+  });
+
   it("leaves workflow presets out of an embedded workspace's controls", async () => {
     claimForPrs();
 

@@ -2758,9 +2758,11 @@
         });
         if (!isCurrentWorkspace(id, hostKey)) return null;
         // A launch owns placing and activating its new session; applying a
-        // mid-launch runtime poll first would expose the session in a default
-        // group before the launch handler switches the active leaf or splits it.
-        if (runtimeLive && runtimeLaunchInFlight() && admission === undefined) return null;
+        // mid-launch background poll first would expose the session in a
+        // default group before the launch handler switches the active leaf or
+        // splits it. Explicit forced refreshes (such as preset finalization or
+        // session stop) still apply.
+        if (options.force !== true && runtimeLive && runtimeLaunchInFlight() && admission === undefined) return null;
         const fingerprint = JSON.stringify(data);
         const acceptedLaunch = pendingWorkspaceLaunch(id, hostKey);
         if (

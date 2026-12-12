@@ -109,7 +109,7 @@ func loadMCPQuickstart(
 	configPath string,
 	timeout time.Duration,
 ) (mcpQuickstartInfo, error) {
-	cfg, err := config.Load(configPath)
+	cfg, err := config.LoadPending(configPath)
 	if errors.Is(err, fs.ErrNotExist) && configPath == config.DefaultConfigPath() {
 		return stoppedMCPQuickstart(true, configPath), nil
 	}
@@ -191,8 +191,8 @@ func stoppedMCPQuickstart(enabled bool, configPath string) mcpQuickstartInfo {
 		info.NextSteps = []string{startStep}
 	} else {
 		info.NextSteps = []string{
-			"Enable the MCP companion in Forge Settings or set `[mcp].enabled = true`.",
 			startStep,
+			"Enable the MCP companion in Forge Settings or set `[mcp].enabled = true`, then restart the Forge daemon.",
 		}
 	}
 	return info

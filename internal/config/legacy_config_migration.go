@@ -77,58 +77,121 @@ func migrateLegacyConfig(configPath string) error {
 	}
 
 	destination, err := os.ReadFile(configPath)
-	switch {
-	case markerVersion == "v1\n":
-		if err != nil {
-			return fmt.Errorf("complete legacy config migration to %s: %w", configPath, err)
-		}
-	case errors.Is(err, os.ErrNotExist):
+	action, err := decideLegacyDestination(markerVersion, destination, err, transformed, configPath)
+	if err != nil {
+		return err
+	}
+	switch action {
+	case legacyKeepDestination:
+		// The existing config stays as is; only the marker is written.
+	case legacyPublishMigrated:
 		if err := atomicfile.Replace(tmpPath, configPath); err != nil {
 			return fmt.Errorf("publish migrated config %s: %w", configPath, err)
 		}
-	case err != nil:
-		return fmt.Errorf("inspect Kenn Forge config %s: %w", configPath, err)
-	case bytes.Equal(destination, transformed):
-	case bytes.Equal(destination, []byte(defaultConfigContents())):
-		if err := atomicfile.Replace(tmpPath, configPath); err != nil {
-			return fmt.Errorf("replace generated config %s: %w", configPath, err)
-		}
-	default:
+	case legacyConflictingDestination:
 		return fmt.Errorf("legacy config %s conflicts with existing Kenn Forge config %s", sourcePath, configPath)
 	}
 
 	return writeLegacyConfigMigrationMarker(markerPath)
 }
 
-// LoadPending loads path, or for a missing default config the one the first
-// daemon start would create, without writing anything beside it.
+type legacyDestinationAction int
+
+const (
+	legacyKeepDestination legacyDestinationAction = iota
+	legacyPublishMigrated
+	legacyConflictingDestination
+)
+
+// decideLegacyDestination says what a daemon start does with the config at
+// configPath once a legacy config is pending. destination and readErr are the
+// result of reading configPath.
+func decideLegacyDestination(
+	markerVersion string,
+	destination []byte,
+	readErr error,
+	transformed []byte,
+	configPath string,
+) (legacyDestinationAction, error) {
+	switch {
+	case markerVersion == "v1\n":
+		if readErr != nil {
+			return 0, fmt.Errorf("complete legacy config migration to %s: %w", configPath, readErr)
+		}
+		return legacyKeepDestination, nil
+	case errors.Is(readErr, os.ErrNotExist):
+		return legacyPublishMigrated, nil
+	case readErr != nil:
+		return 0, fmt.Errorf("inspect Kenn Forge config %s: %w", configPath, readErr)
+	case bytes.Equal(destination, transformed):
+		return legacyKeepDestination, nil
+	case bytes.Equal(destination, []byte(defaultConfigContents())):
+		return legacyPublishMigrated, nil
+	default:
+		return legacyConflictingDestination, nil
+	}
+}
+
+// LoadPending loads path as the first daemon start would leave it, without
+// writing anything beside it: a missing or untouched generated default config
+// reads as the pending legacy config, or the generated default.
 func LoadPending(path string) (*Config, error) {
-	cfg, err := Load(path)
-	if err == nil {
-		return cfg, nil
+	cfg, loadErr := Load(path)
+	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
+		return cfg, loadErr
 	}
-	if !errors.Is(err, os.ErrNotExist) || filepath.Clean(path) != filepath.Clean(DefaultConfigPath()) {
-		return cfg, err
+	if filepath.Clean(path) != filepath.Clean(DefaultConfigPath()) {
+		return cfg, loadErr
 	}
-	body := []byte(defaultConfigContents())
-	if os.Getenv("KENN_FORGE_HOME") == "" {
-		oldHome := legacyDefaultHome()
-		source, marker, err := readLegacyConfigSource(oldHome, DefaultDataDir())
-		if err != nil {
-			return nil, err
-		}
-		if marker == "v1\n" {
-			return nil, fmt.Errorf("complete legacy config migration to %s: %w", path, os.ErrNotExist)
-		}
-		if source != nil {
-			body, _ = transformLegacyConfig(source, oldHome, DefaultDataDir())
-		}
+	body, err := pendingDefaultConfigBody(path, loadErr == nil)
+	if err != nil || body == nil {
+		return reloadPublished(path, cfg, err)
 	}
 	cfg, err = decodeConfig(path, body, Overrides{})
 	if err != nil {
 		return cfg, err
 	}
 	return cfg, cfg.validate()
+}
+
+// reloadPublished reads path again when LoadPending found it missing and
+// another process published it before the pending body was computed.
+func reloadPublished(path string, cfg *Config, err error) (*Config, error) {
+	if cfg == nil && err == nil {
+		return Load(path)
+	}
+	return cfg, err
+}
+
+// pendingDefaultConfigBody returns the config body the first daemon start
+// would publish at the default path, or nil when it leaves an existing config
+// alone.
+func pendingDefaultConfigBody(path string, exists bool) ([]byte, error) {
+	var source []byte
+	var marker string
+	oldHome, newHome := legacyDefaultHome(), DefaultDataDir()
+	if os.Getenv("KENN_FORGE_HOME") == "" {
+		var err error
+		if source, marker, err = readLegacyConfigSource(oldHome, newHome); err != nil {
+			return nil, err
+		}
+	}
+	body := []byte(defaultConfigContents())
+	if source != nil {
+		body, _ = transformLegacyConfig(source, oldHome, newHome)
+	}
+	if source == nil {
+		if exists {
+			return nil, nil
+		}
+		return body, nil
+	}
+	destination, readErr := os.ReadFile(path)
+	action, err := decideLegacyDestination(marker, destination, readErr, body, path)
+	if err != nil || action != legacyPublishMigrated {
+		return nil, err
+	}
+	return body, nil
 }
 
 // readLegacyConfigSource returns the legacy config a daemon start would

@@ -1,4 +1,4 @@
-import { storedText } from "../../utils/stored-text.js";
+import { storedText, visitStoredText } from "../../utils/stored-text.js";
 import { Schema } from "effect";
 import type { WorkspaceListItem } from "./workspace-list-schema.js";
 
@@ -56,6 +56,8 @@ const displayOptionsSchema = Schema.Struct({
 });
 const pinsStorageKey = "kenn-forge:pinnedWorkspaces";
 const orderStorageKey = "kenn-forge:workspaceOrder";
+const pinsSetting = visitStoredText(pinsStorageKey);
+const orderSetting = visitStoredText(orderStorageKey);
 
 const validSorts = new Set<WorkspaceListSort>(workspaceListSortOptions.map((option) => option.value));
 
@@ -118,7 +120,7 @@ export function workspaceAgentStateSortTime(workspace: WorkspaceListItem): strin
 
 export function loadPinnedWorkspaces(): readonly string[] {
   try {
-    const raw = storedText(pinsStorageKey).value;
+    const raw = pinsSetting.read();
     return raw ? Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(raw)) : [];
   } catch {
     return [];
@@ -127,7 +129,7 @@ export function loadPinnedWorkspaces(): readonly string[] {
 
 export function savePinnedWorkspaces(keys: readonly string[]): void {
   try {
-    storedText(pinsStorageKey).set(JSON.stringify(keys));
+    pinsSetting.write(JSON.stringify(keys));
   } catch {
     // Storage blocked - pins still apply for the current page instance.
   }
@@ -138,7 +140,7 @@ export function savePinnedWorkspaces(keys: readonly string[]): void {
 // need their own (mutable owner/name) storage key.
 export function loadWorkspaceOrder(): readonly string[] {
   try {
-    const raw = storedText(orderStorageKey).value;
+    const raw = orderSetting.read();
     return raw ? Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(raw)) : [];
   } catch {
     return [];
@@ -147,7 +149,7 @@ export function loadWorkspaceOrder(): readonly string[] {
 
 export function saveWorkspaceOrder(keys: readonly string[]): void {
   try {
-    storedText(orderStorageKey).set(JSON.stringify(keys));
+    orderSetting.write(JSON.stringify(keys));
   } catch {
     // Storage blocked - the order still applies for the current page instance.
   }

@@ -3,3 +3,26 @@ import { Setting } from "@kenn-io/kit-ui";
 export function storedText(key: string): Setting<string | null> {
   return new Setting<string | null>(key, null, { parse: (text) => text });
 }
+
+export function visitStoredText(key: string) {
+  let pending: string | null | undefined;
+  return {
+    read: () => pending === undefined ? storedText(key).value : pending,
+    write(value: string | null) {
+      let saved = false;
+      if (value === null) {
+        try {
+          if (globalThis.localStorage) {
+            globalThis.localStorage.removeItem(key);
+            saved = true;
+          }
+        } catch {
+          // Keep the choice for this visit.
+        }
+      } else {
+        saved = storedText(key).set(value);
+      }
+      pending = saved ? undefined : value;
+    },
+  };
+}

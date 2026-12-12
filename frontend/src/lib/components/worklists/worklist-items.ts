@@ -1,4 +1,4 @@
-import { storedText } from "../../utils/stored-text.js";
+import { storedText, visitStoredText } from "../../utils/stored-text.js";
 import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
 import { repositoryKeyFromWire, repositoryKeyString, sameRepositoryKey } from "../../api/repository-key.js";
 import type { WorklistItem, WorklistItemMark, WorklistSummary } from "../../api/worklists.js";
@@ -197,11 +197,12 @@ export function writeWorklistOrder(order: WorklistOrder): void {
 }
 
 const NOTES_COLLAPSED_STORAGE_KEY = "kenn-forge:worklists:notes-collapsed";
+const notesSetting = visitStoredText(NOTES_COLLAPSED_STORAGE_KEY);
 
 /** Whether the open item's context strip shows only its header line. */
 export function readWorklistNotesCollapsed(): boolean {
   try {
-    return storedText(NOTES_COLLAPSED_STORAGE_KEY).value === "1";
+    return notesSetting.read() === "1";
   } catch {
     return false;
   }
@@ -209,8 +210,7 @@ export function readWorklistNotesCollapsed(): boolean {
 
 export function writeWorklistNotesCollapsed(collapsed: boolean): void {
   try {
-    if (collapsed) storedText(NOTES_COLLAPSED_STORAGE_KEY).set("1");
-    else storedText(NOTES_COLLAPSED_STORAGE_KEY).reset();
+    notesSetting.write(collapsed ? "1" : null);
   } catch {
     // localStorage can be unavailable in restricted browser contexts.
   }
@@ -249,10 +249,11 @@ export function worklistPickerOptions(summaries: readonly WorklistSummary[]): Wo
 export type WorklistStateFilter = "open" | "closed" | "all";
 
 const STATE_FILTER_STORAGE_KEY = "kenn-forge:worklists:state";
+const stateSetting = visitStoredText(STATE_FILTER_STORAGE_KEY);
 
 export function readWorklistStateFilter(): WorklistStateFilter {
   try {
-    const stored = storedText(STATE_FILTER_STORAGE_KEY).value;
+    const stored = stateSetting.read();
     return stored === "closed" || stored === "all" ? stored : "open";
   } catch {
     return "open";
@@ -261,8 +262,7 @@ export function readWorklistStateFilter(): WorklistStateFilter {
 
 export function writeWorklistStateFilter(filter: WorklistStateFilter): void {
   try {
-    if (filter === "open") storedText(STATE_FILTER_STORAGE_KEY).reset();
-    else storedText(STATE_FILTER_STORAGE_KEY).set(filter);
+    stateSetting.write(filter === "open" ? null : filter);
   } catch {
     // localStorage can be unavailable in restricted browser contexts.
   }

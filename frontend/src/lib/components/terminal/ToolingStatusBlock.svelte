@@ -129,7 +129,7 @@
           <div class="tooling-row__main">
             <StatusDot
               animated
-              status={status === "missing" ? "stale" : semanticStatuses[status]}
+              status={status === "missing" ? "quiet" : semanticStatuses[status]}
               label={providerStatusLabel(providerToolName, status)}
               size={8}
             />

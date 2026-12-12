@@ -146,7 +146,7 @@
     const values = input.type === "choice"
       ? (input.options ?? [])
       : environments.map((environment) => environment.name);
-    const placeholder = !input.required && input.has_default
+    const placeholder = !input.required && input.has_default && draft.values[input.name] !== undefined
       ? "Use workflow default"
       : input.type === "environment"
         ? "Select an environment"

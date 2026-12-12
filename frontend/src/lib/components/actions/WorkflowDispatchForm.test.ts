@@ -388,7 +388,7 @@ describe("WorkflowDispatchForm", () => {
           inputs: [{ ...original.inputs[0]!, options: ["staging"] }],
         },
       });
-      expect(dropdown("target").textContent).toContain("Use workflow default");
+      expect(dropdown("target").textContent).toContain("Select an option");
       await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
       expect(screen.getByRole("alert").textContent).toBe(
         "Choose a value or leave it blank to use the workflow's default.",
@@ -399,9 +399,11 @@ describe("WorkflowDispatchForm", () => {
         ...props,
         workflow: { ...original, definition_sha: "definition-3" },
       });
-      expect(dropdown("target").textContent).toContain("Use workflow default");
+      expect(dropdown("target").textContent).toContain("Select an option");
       // Choosing the blank option is a deliberate choice; it survives a reload and submits without the input.
-      await chooseDropdownOption("target", "Use workflow default");
+      await fireEvent.click(dropdown("target"));
+      await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Select an option" }));
+      expect(dropdown("target").textContent).toContain("Use workflow default");
       await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-4" } });
       await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
       expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
@@ -439,7 +441,7 @@ describe("WorkflowDispatchForm", () => {
       ]);
       const view = render(WorkflowDispatchForm, { ...props, workflow: original });
       await view.rerender({ ...props, workflow: original, environments: [{ name: "production" }] });
-      expect(dropdown("target").textContent).toContain("Use workflow default");
+      expect(dropdown("target").textContent).toContain("Select an environment");
       await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
       expect(props.onsubmit).not.toHaveBeenCalled();
       await chooseDropdownOption("target", "production");
@@ -470,7 +472,7 @@ describe("WorkflowDispatchForm", () => {
         ...props,
         workflow: { ...original, inputs: [{ ...original.inputs![0]!, options: ["us"] }] },
       });
-      expect(dropdown("region").textContent).toContain("Use workflow default");
+      expect(dropdown("region").textContent).toContain("Select an option");
       await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
       expect(props.onsubmit).not.toHaveBeenCalled();
       await view.rerender({
@@ -481,7 +483,7 @@ describe("WorkflowDispatchForm", () => {
           inputs: [{ ...original.inputs![0]!, options: ["us", "ap"] }],
         },
       });
-      expect(dropdown("region").textContent).toContain("Use workflow default");
+      expect(dropdown("region").textContent).toContain("Select an option");
       await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
       expect(props.onsubmit).not.toHaveBeenCalled();
       view.unmount();

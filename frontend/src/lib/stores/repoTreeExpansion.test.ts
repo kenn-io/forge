@@ -13,6 +13,26 @@ afterEach(() => {
 });
 
 describe("createRepoTreeExpansionStore", () => {
+  it("rejects a mixed collapse list", () => {
+    localStorage.setItem(KEY, JSON.stringify(["github.com/acme", 17]));
+    expect(createRepoTreeExpansionStore().isCollapsed("github.com/acme")).toBe(false);
+  });
+
+  it("retains multiple choices after a failed write and remount", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    const first = createRepoTreeExpansionStore();
+    first.toggle("github.com/acme");
+    first.toggle("github.com/tools");
+    const reopened = createRepoTreeExpansionStore();
+    expect(reopened.isCollapsed("github.com/acme")).toBe(true);
+    expect(reopened.isCollapsed("github.com/tools")).toBe(true);
+    spy.mockRestore();
+    reopened.toggle("github.com/acme");
+    reopened.toggle("github.com/tools");
+  });
+
   it("reports every node expanded on a fresh store", () => {
     const store = createRepoTreeExpansionStore();
     expect(store.isCollapsed("github.com/acme")).toBe(false);

@@ -12,7 +12,7 @@ function collapsedSetting(surface: CollapseSurface) {
     parse(text) {
       try {
         const parsed: unknown = JSON.parse(text);
-        return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === "string")) : undefined;
+        return Array.isArray(parsed) && parsed.every((v) => typeof v === "string") ? new Set(parsed) : undefined;
       } catch {
         return undefined;
       }

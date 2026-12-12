@@ -91,6 +91,14 @@ describe("createCollapsedReposStore — persistence", () => {
 });
 
 describe("createCollapsedReposStore — error handling", () => {
+  it("rejects mixed collapse lists on both surfaces", () => {
+    localStorage.setItem(PULLS_KEY, JSON.stringify(["acme/widgets", 17]));
+    localStorage.setItem(ISSUES_KEY, JSON.stringify(["acme/widgets", null]));
+    const store = createCollapsedReposStore();
+    expect(store.isCollapsed("pulls", "acme/widgets")).toBe(false);
+    expect(store.isCollapsed("issues", "acme/widgets")).toBe(false);
+  });
+
   it("falls back to an empty set on malformed JSON", () => {
     localStorage.setItem(PULLS_KEY, "{not json");
     const store = createCollapsedReposStore();

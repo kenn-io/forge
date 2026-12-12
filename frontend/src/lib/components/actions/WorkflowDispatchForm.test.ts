@@ -274,6 +274,31 @@ describe("WorkflowDispatchForm", () => {
     expect(dropdown("target").textContent).toContain("staging");
   });
 
+  it("keeps an explicit choice equal to the old default when a reload changes the default", async () => {
+    const original = workflow([
+      { name: "target", type: "choice", required: false, has_default: true, default: "production", options: ["production", "staging"] },
+    ]);
+    const props = {
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const view = render(WorkflowDispatchForm, { ...props, workflow: original });
+    await chooseDropdownOption("target", "staging");
+    await chooseDropdownOption("target", "production");
+    await view.rerender({
+      ...props,
+      workflow: {
+        ...original,
+        definition_sha: "definition-2",
+        inputs: [{ ...original.inputs[0]!, default: "staging" }],
+      },
+    });
+    expect(dropdown("target").textContent).toContain("production");
+  });
+
   it("uses collision-free declared-index IDs for labels and described errors", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

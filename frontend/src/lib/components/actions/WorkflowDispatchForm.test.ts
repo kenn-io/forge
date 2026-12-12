@@ -235,6 +235,30 @@ describe("WorkflowDispatchForm", () => {
     expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
   });
 
+  it("labels the blank option of an optional input with no workflow default as a plain prompt", async () => {
+    render(WorkflowDispatchForm, {
+      workflow: workflow([
+        { name: "channel", type: "choice", required: false, has_default: false, options: ["stable", "beta"] },
+        { name: "target", type: "environment", required: false, has_default: false },
+      ]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit: vi.fn(),
+    });
+
+    expect(dropdown("channel").textContent).toContain("Select an option");
+    expect(dropdown("target").textContent).toContain("Select an environment");
+    await chooseDropdownOption("channel", "stable");
+    await fireEvent.click(dropdown("channel"));
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((option) => option.textContent?.trim()),
+    ).toEqual(["Select an option", "stable", "beta"]);
+  });
+
   it("keeps a required choice from offering a blank option once chosen", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

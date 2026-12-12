@@ -12,6 +12,7 @@ import type { ParsedQuery } from "./palette-search.svelte.js";
 export type PaletteSearchMode = "text" | "meaning";
 
 export const SEARCH_MODE_KEY = "kenn-forge-palette-search-mode";
+let unsavedMode: Setting<PaletteSearchMode> | undefined;
 
 // Shorter queries carry too little meaning to rank; they keep title matching.
 export const SEMANTIC_MIN_QUERY_LENGTH = 3;
@@ -32,10 +33,11 @@ function searchModeSetting(): Setting<PaletteSearchMode> {
 }
 
 export function readSearchMode(): PaletteSearchMode {
-  return searchModeSetting().value;
+  return (unsavedMode ?? searchModeSetting()).value;
 }
 export function writeSearchMode(mode: PaletteSearchMode): void {
-  searchModeSetting().set(mode);
+  const setting = searchModeSetting();
+  unsavedMode = setting.set(mode) ? undefined : setting;
 }
 
 // semanticQueryFor returns the query to rank by meaning, or null when the

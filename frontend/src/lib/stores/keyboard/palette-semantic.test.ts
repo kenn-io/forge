@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { parsePaletteQuery } from "./palette-search.svelte.js";
-import { readSearchMode, SEARCH_MODE_KEY, semanticQueryFor } from "./palette-semantic.js";
+import { readSearchMode, SEARCH_MODE_KEY, semanticQueryFor, writeSearchMode } from "./palette-semantic.js";
 
 describe("palette semantic search", () => {
   afterEach(() => {
@@ -19,5 +19,16 @@ describe("palette semantic search", () => {
   it("falls back to title matching for an unknown stored mode", () => {
     localStorage.setItem(SEARCH_MODE_KEY, "telepathy");
     expect(readSearchMode()).toBe("text");
+  });
+
+  it("keeps the selected mode when reopening after a rejected write, then reads storage after recovery", () => {
+    localStorage.setItem(SEARCH_MODE_KEY, "text");
+    const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    writeSearchMode("meaning");
+    expect(readSearchMode()).toBe("meaning");
+    blocked.mockRestore();
+    writeSearchMode("text");
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    expect(readSearchMode()).toBe("meaning");
   });
 });

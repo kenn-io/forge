@@ -172,10 +172,11 @@ export type WorklistOrder = "agent" | "score";
 
 
 const ORDER_STORAGE_KEY = "kenn-forge:worklists:order";
+let unsavedOrder: WorklistOrder | undefined;
 
 export function readWorklistOrder(): WorklistOrder {
   try {
-    return storedText(ORDER_STORAGE_KEY).value === "score" ? "score" : "agent";
+    return unsavedOrder ?? (storedText(ORDER_STORAGE_KEY).value === "score" ? "score" : "agent");
   } catch {
     return "agent";
   }
@@ -183,10 +184,15 @@ export function readWorklistOrder(): WorklistOrder {
 
 export function writeWorklistOrder(order: WorklistOrder): void {
   try {
-    if (order === "score") storedText(ORDER_STORAGE_KEY).set("score");
-    else storedText(ORDER_STORAGE_KEY).reset();
+    if (order === "score") {
+      unsavedOrder = storedText(ORDER_STORAGE_KEY).set("score") ? undefined : order;
+    } else {
+      if (!globalThis.localStorage) throw new Error("Storage unavailable");
+      globalThis.localStorage.removeItem(ORDER_STORAGE_KEY);
+      unsavedOrder = undefined;
+    }
   } catch {
-    // localStorage can be unavailable in restricted browser contexts.
+    unsavedOrder = order;
   }
 }
 

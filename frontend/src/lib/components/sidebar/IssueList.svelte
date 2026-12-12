@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../../utils/workspace-guidance.js";
+  import NoCodeHostRepos from "./NoCodeHostRepos.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
@@ -373,11 +373,7 @@
   {/if}
   <ScrollBox class="list-body" label="Issues" bind:viewport={listViewport}>
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message"><span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
-        <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
-        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
-        &middot;
-        <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button></p>
+      <NoCodeHostRepos />
     {:else if issues.isIssuesLoading() && issues.getIssues().length === 0}
       <p class="state-message">Loading…</p>
     {:else if issues.getIssuesError() !== null && issues.getIssues().length === 0}
@@ -546,26 +542,6 @@
     text-align: center;
   }
 
-  .state-title,
-  .state-guidance {
-    display: block;
-    max-width: 380px;
-    margin: 0 auto;
-    line-height: 1.45;
-    text-wrap: balance;
-  }
-
-  .state-title {
-    color: var(--text-primary);
-    font-weight: var(--font-weight-semibold, 600);
-  }
-
-  .state-guidance {
-    margin-top: 4px;
-    margin-bottom: 8px;
-    font-size: var(--font-size-sm);
-  }
-
   .state-retry {
     display: inline-block;
     margin-top: 8px;
@@ -573,18 +549,6 @@
 
   .state-message--error {
     color: var(--accent-red);
-  }
-
-  .settings-link {
-    color: var(--accent-blue);
-    cursor: pointer;
-    font-size: var(--font-size-md);
-    margin-top: 4px;
-    display: inline-block;
-  }
-
-  .settings-link:hover {
-    text-decoration: underline;
   }
 
   .sync-message {

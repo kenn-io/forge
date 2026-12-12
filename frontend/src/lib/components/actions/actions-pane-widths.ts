@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
 
 export interface ActionsPaneWidths {
@@ -63,26 +64,31 @@ export function fitPaneWidths(
   return fitted;
 }
 
-export function loadPaneWidths(): ActionsPaneWidths {
-  const widths = defaultPaneWidths();
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    if (stored && typeof stored === "object") {
-      for (const pane of shrinkOrder) {
-        const value = (stored as Record<string, unknown>)[pane];
-        if (typeof value === "number" && Number.isFinite(value)) widths[pane] = clampPaneWidth(pane, value);
+function paneWidthsSetting(): Setting<ActionsPaneWidths> {
+  return new Setting(storageKey, defaultPaneWidths(), {
+    parse(text) {
+      try {
+        const stored: unknown = JSON.parse(text);
+        const widths = defaultPaneWidths();
+        if (stored && typeof stored === "object") {
+          for (const pane of shrinkOrder) {
+            const value = (stored as Record<string, unknown>)[pane];
+            if (typeof value === "number" && Number.isFinite(value)) widths[pane] = clampPaneWidth(pane, value);
+          }
+        }
+        return widths;
+      } catch {
+        return undefined;
       }
-    }
-  } catch {
-    // Unreadable or blocked storage falls back to the defaults.
-  }
-  return widths;
+    },
+    format: (value) => JSON.stringify(value),
+  });
+}
+
+export function loadPaneWidths(): ActionsPaneWidths {
+  return paneWidthsSetting().value;
 }
 
 export function savePaneWidths(widths: ActionsPaneWidths): void {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(widths));
-  } catch {
-    // Persistence is best effort.
-  }
+  paneWidthsSetting().set(widths);
 }

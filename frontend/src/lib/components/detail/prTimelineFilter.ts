@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 import type { PREvent } from "../../api/types.js";
 
 export interface PRTimelineFilterState {
@@ -81,22 +82,25 @@ function normalizeFilter(value: unknown): PRTimelineFilterState {
   };
 }
 
+function timelineFilterSetting(): Setting<PRTimelineFilterState> {
+  return new Setting(PR_TIMELINE_FILTER_STORAGE_KEY, DEFAULT_PR_TIMELINE_FILTER, {
+    parse(text) {
+      try {
+        return normalizeFilter(JSON.parse(text));
+      } catch {
+        return undefined;
+      }
+    },
+    format: (value) => JSON.stringify(value),
+  });
+}
+
 export function loadPRTimelineFilter(): PRTimelineFilterState {
-  try {
-    const raw = localStorage.getItem(PR_TIMELINE_FILTER_STORAGE_KEY);
-    if (!raw) return DEFAULT_PR_TIMELINE_FILTER;
-    return normalizeFilter(JSON.parse(raw) as unknown);
-  } catch {
-    return DEFAULT_PR_TIMELINE_FILTER;
-  }
+  return timelineFilterSetting().value;
 }
 
 export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
-  try {
-    localStorage.setItem(PR_TIMELINE_FILTER_STORAGE_KEY, JSON.stringify(filter));
-  } catch {
-    // localStorage can be unavailable in private browsing or embedded contexts.
-  }
+  timelineFilterSetting().set(filter);
 }
 
 export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState): PREvent[] {

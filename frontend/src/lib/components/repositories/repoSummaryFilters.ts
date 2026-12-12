@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 import { ALL_SECURITY_SEVERITIES, type RepoFilter, type RepoSort, type SecuritySeverity } from "./repoSummary.js";
 
 const storageKey = "kenn-forge:repoSummaryFilters";
@@ -25,14 +26,6 @@ export const defaultRepoSummaryFilters: RepoSummaryFilters = {
   fixAvailable: false,
   severities: [],
 };
-
-function getStorage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 
 function normalizeSeverities(value: unknown): SecuritySeverity[] {
   if (!Array.isArray(value)) return [];
@@ -68,24 +61,27 @@ function normalizeFilters(value: unknown): RepoSummaryFilters {
   };
 }
 
-export function loadRepoSummaryFilters(): RepoSummaryFilters {
-  const storage = getStorage();
-  if (!storage) return { ...defaultRepoSummaryFilters, severities: [] };
+function repoSummaryFiltersSetting(): Setting<RepoSummaryFilters> {
+  return new Setting(
+    storageKey,
+    { ...defaultRepoSummaryFilters, severities: [] },
+    {
+      parse(text) {
+        try {
+          return normalizeFilters(JSON.parse(text));
+        } catch {
+          return undefined;
+        }
+      },
+      format: (value) => JSON.stringify(normalizeFilters(value)),
+    },
+  );
+}
 
-  try {
-    return normalizeFilters(JSON.parse(storage.getItem(storageKey) ?? "null"));
-  } catch {
-    return { ...defaultRepoSummaryFilters, severities: [] };
-  }
+export function loadRepoSummaryFilters(): RepoSummaryFilters {
+  return repoSummaryFiltersSetting().value;
 }
 
 export function saveRepoSummaryFilters(filters: RepoSummaryFilters): void {
-  const storage = getStorage();
-  if (!storage) return;
-
-  try {
-    storage.setItem(storageKey, JSON.stringify(normalizeFilters(filters)));
-  } catch {
-    // Storage blocked - filters still work for the current page instance.
-  }
+  repoSummaryFiltersSetting().set(filters);
 }

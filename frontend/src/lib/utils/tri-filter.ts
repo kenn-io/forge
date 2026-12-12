@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 import type { LabelFilterMode } from "./label-filter.js";
 
 /** A filter that requires its condition, excludes it, or is off (undefined). */
@@ -15,21 +16,19 @@ export function triFilterRow(value: TriFilter): { active: boolean; excluded: boo
 }
 
 /** Reads a browser-local filter; "1" is the value older versions wrote for an enabled filter. */
+function triFilterSetting(storageKey: string): Setting<TriFilter> {
+  return new Setting<TriFilter>(storageKey, undefined, {
+    parse: (text) => (text === "1" ? "require" : text === "0" ? "exclude" : undefined),
+    format: (value) => (value === "require" ? "1" : "0"),
+  });
+}
+
 export function readTriFilter(storageKey: string): TriFilter {
-  try {
-    const stored = globalThis.localStorage?.getItem(storageKey);
-    if (stored === "1") return "require";
-    return stored === "0" ? "exclude" : undefined;
-  } catch {
-    return undefined;
-  }
+  return triFilterSetting(storageKey).value;
 }
 
 export function writeTriFilter(storageKey: string, value: TriFilter): void {
-  try {
-    if (value === undefined) globalThis.localStorage?.removeItem(storageKey);
-    else globalThis.localStorage?.setItem(storageKey, value === "require" ? "1" : "0");
-  } catch {
-    // localStorage can be unavailable in restricted browser contexts.
-  }
+  const setting = triFilterSetting(storageKey);
+  if (value === undefined) setting.reset();
+  else setting.set(value);
 }

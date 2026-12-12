@@ -65,6 +65,18 @@
     };
   });
   const draft = $derived(drafts[draftKey] ?? defaultDraft);
+  $effect(() => {
+    const values = { ...draft.values };
+    let changed = false;
+    for (const input of workflow.inputs ?? []) {
+      const value = values[input.name];
+      if (input.type === "environment" && value && !environments.some((environment) => environment.name === value)) {
+        values[input.name] = "";
+        changed = true;
+      }
+    }
+    if (changed) drafts[draftKey] = { ...draft, values };
+  });
   const submitted = $derived(submittedKeys[draftKey] === true);
   const admitted = $derived(admissions[draftKey]?.blocked === true);
   const pending = $derived(presentation.kind === "pending");

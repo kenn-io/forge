@@ -413,7 +413,13 @@ describe("WorkflowDispatchForm", () => {
 
   it("does not submit an untouched choice default that is missing from the options", async () => {
     const onsubmit = vi.fn();
-    const props = { environments, initialRef: "main", operation: available, state: { kind: "idle" } as const, onsubmit };
+    const props = {
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit,
+    };
     const original = workflow([
       { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["eu", "us"] },
     ]);
@@ -427,7 +433,11 @@ describe("WorkflowDispatchForm", () => {
     // A reload that keeps the default missing behaves the same.
     await view.rerender({
       ...props,
-      workflow: { ...original, definition_sha: "definition-2", inputs: [{ ...original.inputs![0]!, options: ["us", "ap"] }] },
+      workflow: {
+        ...original,
+        definition_sha: "definition-2",
+        inputs: [{ ...original.inputs![0]!, options: ["us", "ap"] }],
+      },
     });
     expect(dropdown("region").textContent).toContain("Select an option");
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));

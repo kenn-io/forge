@@ -92,6 +92,36 @@ describe("AddFolderDialog", () => {
     expect(input.value).toBe("/Users/mock");
   });
 
+  test("a click on a folder opens it and the path field shows it", async () => {
+    const api = createMockDocsBackend();
+    const browse = vi.spyOn(api, "browseDirectories");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+
+    await fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+
+    await waitFor(() => expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal)));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Folder to browse") as HTMLInputElement).value).toBe("/Users/mock/Documents"),
+    );
+    expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("");
+  });
+
+  test("Enter in the browser's path field browses the typed folder without submitting", async () => {
+    const api = createMockDocsBackend();
+    const browse = vi.spyOn(api, "browseDirectories");
+    const addSpy = vi.spyOn(api, "addFolder");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    const field = screen.getByLabelText("Folder to browse");
+
+    await fireEvent.input(field, { target: { value: "/Users/mock/Documents" } });
+    await fireEvent.keyDown(field, { key: "Enter" });
+
+    await waitFor(() => expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal)));
+    expect(addSpy).not.toHaveBeenCalled();
+  });
+
   test("submit calls api.addFolder and fires onAdded with the result", async () => {
     const api = createMockDocsBackend();
     const addSpy = vi.spyOn(api, "addFolder");

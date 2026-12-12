@@ -1259,10 +1259,10 @@ test("keeps remaining GitLab draft state visible after a partial publish", async
   await page.getByRole("button", { name: "Add comment", exact: true }).click();
 
   const summary = page.getByPlaceholder("Review summary");
-  await summary.fill("Summary should not stay in the composer.");
+  await summary.fill("Review summary to keep.");
   await page.getByRole("button", { name: "Publish review" }).click();
 
-  await expect(summary).toHaveValue("");
+  await expect(summary).toHaveValue("Review summary to keep.");
   await expect(page.locator(".review-warning")).toContainText("Review was partially published");
   await expect(page.getByText("1 draft comment")).toBeVisible();
   await expect(page.locator(".inline-draft-comment")).toContainText("Still needs follow-up.");

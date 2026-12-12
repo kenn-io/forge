@@ -976,8 +976,7 @@
     detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
       onSuccess: () => {
         clearPRDraft(key, submitted);
-        const sameTarget = key ? prDraftKey(mutationRef, number, "title") === key : requestGeneration === mutationRouteGeneration;
-        if (componentDestroyed || !sameTarget || titleDraft !== submitted) return;
+        if (componentDestroyed || (key ? prDraftKey(mutationRef, number, "title") !== key : requestGeneration !== mutationRouteGeneration) || titleDraft !== submitted) return;
         editingTitle = false;
         titleDraft = "";
       },
@@ -1032,8 +1031,7 @@
     detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
       onSuccess: () => {
         clearPRDraft(key, submitted);
-        const sameTarget = key ? prDraftKey(mutationRef, number, "body") === key : requestGeneration === mutationRouteGeneration;
-        if (componentDestroyed || !sameTarget || bodyDraft !== submitted) return;
+        if (componentDestroyed || (key ? prDraftKey(mutationRef, number, "body") !== key : requestGeneration !== mutationRouteGeneration) || bodyDraft !== submitted) return;
         editingBody = false;
         bodyDraft = "";
       },

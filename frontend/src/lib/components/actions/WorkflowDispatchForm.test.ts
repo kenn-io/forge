@@ -313,9 +313,23 @@ describe("WorkflowDispatchForm", () => {
           inputs: [{ ...original.inputs[0]!, options: ["staging"] }],
         },
       });
-      expect(dropdown("target").textContent).toContain("staging");
-      await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-3" } });
-      expect(dropdown("target").textContent).toContain("staging");
+      expect(dropdown("target").textContent).toContain("Select an option");
+      await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+      expect(screen.getByRole("alert").textContent).toBe("Choose a value or leave it blank.");
+      expect(props.onsubmit).not.toHaveBeenCalled();
+      // The dropped value stays unselected when its option returns on a later reload.
+      await view.rerender({
+        ...props,
+        workflow: { ...original, definition_sha: "definition-3" },
+      });
+      expect(dropdown("target").textContent).toContain("Select an option");
+      await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-4" } });
+      expect(dropdown("target").textContent).toContain("Select an option");
+      // Choosing the blank option is a deliberate choice and submits without the input.
+      await chooseDropdownOption("target", "Select an option");
+      await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+      expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+      props.onsubmit.mockClear();
       view.unmount();
     }
     {

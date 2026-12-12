@@ -63,16 +63,21 @@
     return input.has_default ? input.default : input.type === "boolean" ? false : "";
   }
 
-  // A previous value carries over only when the user set it and it still fits the new input.
-  function carriesOver(before: DeclaredInput, input: DeclaredInput, value: unknown, touched: boolean): boolean {
-    if (!touched || before.type !== input.type) return false;
-    if (input.type === "choice") return typeof value === "string" && (input.options ?? []).includes(value);
-    if (input.type === "environment") return typeof value === "string" && environments.some((environment) => environment.name === value);
-    return true;
+  // A value the user set carries over while it still fits the new input. One that no longer fits
+  // becomes undefined, so the user must choose again and the old value can't return on a later reload.
+  function carriedValue(before: DeclaredInput, input: DeclaredInput, value: unknown, touched: boolean): { carried: boolean; value: unknown } {
+    if (!touched || before.type !== input.type) return { carried: false, value: defaultValue(input) };
+    if (value === undefined) return { carried: true, value };
+    const fits = input.type === "choice"
+      ? typeof value === "string" && (input.options ?? []).includes(value)
+      : input.type === "environment"
+        ? typeof value === "string" && environments.some((environment) => environment.name === value)
+        : true;
+    return { carried: true, value: fits ? value : undefined };
   }
 
   // A reloaded definition of the same workflow keeps the ref and every input the user
-  // edited that still fits; other inputs take the new definition's defaults.
+  // edited; other inputs take the new definition's defaults.
   const defaultDraft = $derived.by<Draft>(() => {
     const declared = workflow.inputs ?? [];
     const previous = drafts[draftFamily];
@@ -80,10 +85,11 @@
     const values = Object.fromEntries(
       declared.map((input) => {
         const before = previous?.inputs.find((candidate) => candidate.name === input.name);
-        const carried = before !== undefined
-          && carriesOver(before, input, previous?.values[input.name], previous?.touched.includes(input.name) === true);
-        if (carried) carriedNames.push(input.name);
-        return [input.name, carried ? previous?.values[input.name] : defaultValue(input)];
+        const next = before === undefined
+          ? { carried: false, value: defaultValue(input) }
+          : carriedValue(before, input, previous?.values[input.name], previous?.touched.includes(input.name) === true);
+        if (next.carried) carriedNames.push(input.name);
+        return [input.name, next.value];
       }),
     );
     return { definitionKey: draftKey, ref: previous?.ref ?? initialRef, values, inputs: declared, touched: carriedNames };
@@ -133,7 +139,7 @@
       : environments.map((environment) => environment.name);
     const placeholder = input.type === "environment"
       ? "Select an environment"
-      : draft.values[input.name] === ""
+      : draft.values[input.name] === "" || draft.values[input.name] === undefined
         ? "Select an option"
         : undefined;
     return [
@@ -189,6 +195,8 @@
       const missing = value === undefined || value === null || value === "" || (input.type === "string" && String(value).trim() === "");
       if (input.required && missing) {
         next[input.name] = `${input.name} is required.`;
+      } else if (value === undefined) {
+        next[input.name] = "Choose a value or leave it blank.";
       } else if (!missing && input.type === "number" && (typeof value !== "number" || !Number.isFinite(value))) {
         next[input.name] = `${input.name} must be a finite number.`;
       }

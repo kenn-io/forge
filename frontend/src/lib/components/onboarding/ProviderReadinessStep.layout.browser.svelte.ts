@@ -107,4 +107,23 @@ describe("ProviderReadinessStep layout", () => {
     const connect = document.querySelector<HTMLElement>(".connect")!;
     expect(connect.scrollWidth).toBeLessThanOrEqual(connect.clientWidth);
   });
+
+  it("runs the GitHub token hint under the token field and both buttons rather than a narrow column", async () => {
+    await page.viewport(1280, 900);
+    await render(ProviderConnect, {
+      props: {
+        provider: "github",
+        initialHost: "github.com",
+        fixedHost: true,
+        onConnected: () => {},
+        onCancel: () => {},
+      },
+    });
+    const hint = document.querySelector<HTMLElement>(".hint")!.getBoundingClientRect();
+    const buttons = [...document.querySelectorAll<HTMLElement>(".fields button")];
+    const cancel = buttons[buttons.length - 1]!.getBoundingClientRect();
+    expect(Math.abs(hint.right - cancel.right)).toBeLessThan(1);
+    const lineHeight = parseFloat(getComputedStyle(document.querySelector(".hint")!).lineHeight) || 20;
+    expect(hint.height).toBeLessThan(lineHeight * 3);
+  });
 });

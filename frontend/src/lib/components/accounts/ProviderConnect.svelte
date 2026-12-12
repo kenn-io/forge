@@ -74,7 +74,7 @@
 <style>
   .connect { display: grid; justify-items: start; gap: var(--space-3); }
   .fields { display: grid; grid-template-columns: auto minmax(0, max-content) auto auto; gap: var(--space-3); align-items: end; }
-  .fields > .hint { grid-column: 2; grid-row: 2; }
+  .fields > .hint { grid-column: 2 / -1; grid-row: 2; }
   .fields:has(> .hint) { margin-bottom: var(--space-4); }
   label, .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); min-width: 0; }
   .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); white-space: nowrap; }

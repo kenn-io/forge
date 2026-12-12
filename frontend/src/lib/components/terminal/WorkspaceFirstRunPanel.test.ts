@@ -49,9 +49,10 @@ function project(id = "prj_1") {
 interface SetupArgs {
   ghAuthed: boolean;
   ghAvailable?: boolean;
+  glabAvailable?: boolean;
 }
 
-function setupTooling({ ghAuthed, ghAvailable = true }: SetupArgs): void {
+function setupTooling({ ghAuthed, ghAvailable = true, glabAvailable = true }: SetupArgs): void {
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -60,7 +61,7 @@ function setupTooling({ ghAuthed, ghAvailable = true }: SetupArgs): void {
           JSON.stringify({
             git: { available: true, version: "2.45.0" },
             gh: { available: ghAvailable, authenticated: ghAuthed },
-            glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
+            glab: { available: glabAvailable, authenticated: glabAvailable, user: "octocat", host: "gitlab.com" },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -393,8 +394,8 @@ describe("WorkspaceFirstRunPanel", () => {
     });
   });
 
-  it("shows GitLab CLI status for a selected GitLab workspace host", async () => {
-    setupTooling({ ghAuthed: true });
+  it("shows both CLI statuses for a Linux workspace host", async () => {
+    setupTooling({ ghAuthed: true, glabAvailable: false });
     mocks.loadSnapshotHosts.mockReturnValue(
       Effect.succeed([
         {
@@ -404,7 +405,7 @@ describe("WorkspaceFirstRunPanel", () => {
           kind: "self",
           name: "Local",
           operationAvailability: {},
-          platform: "gitlab",
+          platform: "linux",
           preferredTransport: "local",
           reachable: true,
           tmuxSessions: [],
@@ -414,7 +415,7 @@ describe("WorkspaceFirstRunPanel", () => {
 
     await renderPanel();
 
-    expect(screen.getByText("glab")).toBeTruthy();
-    expect(screen.queryByText("gh")).toBeNull();
+    expect(screen.getByLabelText("gh authenticated")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Install glab" }).getAttribute("href")).toBe("https://docs.gitlab.com/cli/");
   });
 });

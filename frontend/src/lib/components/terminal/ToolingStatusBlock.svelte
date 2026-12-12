@@ -36,14 +36,10 @@
   };
   type ProviderTooling = NonNullable<ToolingStatusValue[ProviderToolName]>;
 
-  const providerToolName = $derived<ProviderToolName>(
-    provider?.toLowerCase() === "gitlab" ? "glab" : "gh",
+  const providerToolNames = $derived<ProviderToolName[]>(
+    provider ? [provider.toLowerCase() === "gitlab" ? "glab" : "gh"] : ["gh", "glab"],
   );
-  const providerTool = $derived<ProviderTooling | undefined>(
-    tooling?.[providerToolName],
-  );
-  const installURL = $derived(providerToolName === "glab" ? "https://docs.gitlab.com/cli/" : "https://github.com/cli/cli#installation");
-  const authCommand = $derived(`${providerToolName} auth login`);
+
 
   const gitStatus = $derived<ToolStatus>(
     tooling?.git
@@ -51,13 +47,11 @@
       : "unknown",
   );
 
-  const providerCliStatus = $derived<ToolStatus>(
-    providerTool
-      ? (!providerTool.available
-          ? "missing"
-          : (providerTool.authenticated ? "ok" : "unauthed"))
-      : "unknown",
-  );
+  function providerCliStatus(tool: ProviderTooling | undefined): ToolStatus {
+    if (!tool) return "unknown";
+    if (!tool.available) return "missing";
+    return tool.authenticated ? "ok" : "unauthed";
+  }
 
   const gitDetail = $derived.by(() => {
     if (!tooling?.git) return "";
@@ -69,20 +63,19 @@
     return "Not found on PATH";
   });
 
-  const providerCliDetail = $derived.by(() => {
-    if (!providerTool) return "";
-    if (!providerTool.available) return "Not installed";
-    if (!providerTool.authenticated) return "Not authenticated";
-    const userPart = providerTool.user ? `as ${providerTool.user}` : "";
-    const hostPart = providerTool.host ? `on ${providerTool.host}` : "";
+  function providerCliDetail(tool: ProviderTooling | undefined): string {
+    if (!tool) return "";
+    if (!tool.available) return "Not installed";
+    if (!tool.authenticated) return "Not authenticated";
+    const userPart = tool.user ? `as ${tool.user}` : "";
+    const hostPart = tool.host ? `on ${tool.host}` : "";
     const tail = [userPart, hostPart].filter(Boolean).join(" ");
     return tail ? `Authenticated ${tail}` : "Authenticated";
-  });
+  }
 
   const showBlock = $derived(
-    !hideWhenUnknown ||
-      gitStatus !== "unknown" ||
-      providerCliStatus !== "unknown",
+    !hideWhenUnknown || gitStatus !== "unknown" ||
+      providerToolNames.some((name) => providerCliStatus(tooling?.[name]) !== "unknown"),
   );
 
   function gitStatusLabel(status: ToolStatus): string {
@@ -96,7 +89,7 @@
     }
   }
 
-  function providerStatusLabel(status: ToolStatus): string {
+  function providerStatusLabel(providerToolName: ProviderToolName, status: ToolStatus): string {
     switch (status) {
       case "ok":
         return `${providerToolName} authenticated`;
@@ -132,29 +125,33 @@
         {/if}
       </li>
 
-      <li class="tooling-row" data-status={providerCliStatus}>
+      {#each providerToolNames as providerToolName}
+      {@const providerTool = tooling?.[providerToolName]}
+      {@const status = providerCliStatus(providerTool)}
+      <li class="tooling-row" data-status={status}>
         <div class="tooling-row__main">
           <StatusDot
             animated
-            status={semanticStatuses[providerCliStatus]}
-            label={providerStatusLabel(providerCliStatus)}
+            status={semanticStatuses[status]}
+            label={providerStatusLabel(providerToolName, status)}
             size={8}
           />
           <span class="tooling-row__name">{providerToolName}</span>
-          <span class="tooling-row__detail">{providerCliDetail}</span>
+          <span class="tooling-row__detail">{providerCliDetail(providerTool)}</span>
         </div>
-        {#if providerCliStatus === "missing"}
+        {#if status === "missing"}
           <div class="tooling-row__recovery">
-            <a href={installURL} target="_blank" rel="noopener noreferrer">Install {providerToolName}</a>
+<a href={providerToolName === "glab" ? "https://docs.gitlab.com/cli/" : "https://github.com/cli/cli#installation"} target="_blank" rel="noopener noreferrer">Install {providerToolName}</a>
           </div>
         {/if}
-        {#if providerCliStatus === "unauthed"}
+        {#if status === "unauthed"}
           <div class="tooling-row__recovery">
             Authenticate with:
-            <CopyCommand command={authCommand} label={`${providerToolName} auth command`} />
+            <CopyCommand command={`${providerToolName} auth login`} label={`${providerToolName} auth command`} />
           </div>
         {/if}
       </li>
+      {/each}
     </ul>
   </section>
 {/if}

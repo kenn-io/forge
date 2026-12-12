@@ -99,7 +99,6 @@
         return {
           isSelf: host.kind === "self",
           label: host.name || host.configKey,
-          platform: host.platform,
         };
       }
     }
@@ -132,9 +131,6 @@
       ? selectedHost?.label ?? scopedHostKey
       : null,
   );
-  const provider = $derived.by(() => {
-    return selectedHost?.platform;
-  });
   const ghAuthed = $derived(
     tooling?.gh?.available === true &&
       tooling.gh.authenticated === true,
@@ -603,7 +599,7 @@
   {/if}
 
   {#if !scopedHostKey || selectedHost?.isSelf}
-    <ToolingStatusBlock {tooling} {provider} />
+    <ToolingStatusBlock {tooling} />
   {/if}
 </section>
 

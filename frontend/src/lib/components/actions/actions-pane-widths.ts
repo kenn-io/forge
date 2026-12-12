@@ -64,6 +64,8 @@ export function fitPaneWidths(
   return fitted;
 }
 
+let unsavedSetting: Setting<ActionsPaneWidths> | undefined;
+
 function paneWidthsSetting(): Setting<ActionsPaneWidths> {
   return new Setting(storageKey, defaultPaneWidths(), {
     parse(text) {
@@ -86,9 +88,10 @@ function paneWidthsSetting(): Setting<ActionsPaneWidths> {
 }
 
 export function loadPaneWidths(): ActionsPaneWidths {
-  return paneWidthsSetting().value;
+  return (unsavedSetting ?? paneWidthsSetting()).value;
 }
 
 export function savePaneWidths(widths: ActionsPaneWidths): void {
-  paneWidthsSetting().set(widths);
+  const setting = paneWidthsSetting();
+  unsavedSetting = setting.set(widths) ? undefined : setting;
 }

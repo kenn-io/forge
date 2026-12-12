@@ -82,6 +82,8 @@ function normalizeFilter(value: unknown): PRTimelineFilterState {
   };
 }
 
+let unsavedSetting: Setting<PRTimelineFilterState> | undefined;
+
 function timelineFilterSetting(): Setting<PRTimelineFilterState> {
   return new Setting(PR_TIMELINE_FILTER_STORAGE_KEY, DEFAULT_PR_TIMELINE_FILTER, {
     parse(text) {
@@ -96,11 +98,12 @@ function timelineFilterSetting(): Setting<PRTimelineFilterState> {
 }
 
 export function loadPRTimelineFilter(): PRTimelineFilterState {
-  return timelineFilterSetting().value;
+  return (unsavedSetting ?? timelineFilterSetting()).value;
 }
 
 export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
-  timelineFilterSetting().set(filter);
+  const setting = timelineFilterSetting();
+  unsavedSetting = setting.set(filter) ? undefined : setting;
 }
 
 export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState): PREvent[] {

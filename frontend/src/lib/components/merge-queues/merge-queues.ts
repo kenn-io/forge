@@ -157,6 +157,8 @@ function labelFilters(value: unknown): LabelFilters {
   return filters;
 }
 
+let unsavedSetting: Setting<MergeQueueFilters> | undefined;
+
 function mergeQueueFiltersSetting(): Setting<MergeQueueFilters> {
   return new Setting(storageKey, emptyMergeQueueFilters, {
     parse(text) {
@@ -180,8 +182,9 @@ function mergeQueueFiltersSetting(): Setting<MergeQueueFilters> {
 
 /** The filters the Queues page last used, or none. */
 export function loadMergeQueueFilters(): MergeQueueFilters {
-  return mergeQueueFiltersSetting().value;
+  return (unsavedSetting ?? mergeQueueFiltersSetting()).value;
 }
 export function saveMergeQueueFilters(filters: MergeQueueFilters): void {
-  mergeQueueFiltersSetting().set(filters);
+  const setting = mergeQueueFiltersSetting();
+  unsavedSetting = setting.set(filters) ? undefined : setting;
 }

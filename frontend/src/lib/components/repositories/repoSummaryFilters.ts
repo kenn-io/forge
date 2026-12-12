@@ -61,6 +61,8 @@ function normalizeFilters(value: unknown): RepoSummaryFilters {
   };
 }
 
+let unsavedSetting: Setting<RepoSummaryFilters> | undefined;
+
 function repoSummaryFiltersSetting(): Setting<RepoSummaryFilters> {
   return new Setting(
     storageKey,
@@ -79,9 +81,10 @@ function repoSummaryFiltersSetting(): Setting<RepoSummaryFilters> {
 }
 
 export function loadRepoSummaryFilters(): RepoSummaryFilters {
-  return repoSummaryFiltersSetting().value;
+  return (unsavedSetting ?? repoSummaryFiltersSetting()).value;
 }
 
 export function saveRepoSummaryFilters(filters: RepoSummaryFilters): void {
-  repoSummaryFiltersSetting().set(filters);
+  const setting = repoSummaryFiltersSetting();
+  unsavedSetting = setting.set(filters) ? undefined : setting;
 }

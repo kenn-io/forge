@@ -106,12 +106,9 @@
     <ul class="tooling-block__list">
       <li class="tooling-row" data-status={gitStatus}>
         <div class="tooling-row__main">
-          <StatusDot
-            animated
-            status={semanticStatuses[gitStatus]}
-            label={gitStatusLabel(gitStatus)}
-            size={8}
-          />
+          <span class="tooling-row__status">
+            <StatusDot animated status={semanticStatuses[gitStatus]} label={gitStatusLabel(gitStatus)} size={8} />
+          </span>
           <span class="tooling-row__name">git</span>
           <span class="tooling-row__detail">{gitDetail}</span>
         </div>
@@ -127,12 +124,9 @@
         {@const status = providerCliStatus(providerTool)}
         <li class="tooling-row" data-status={status}>
           <div class="tooling-row__main">
-            <StatusDot
-              animated
-              status={status === "missing" ? "quiet" : semanticStatuses[status]}
-              label={providerStatusLabel(providerToolName, status)}
-              size={8}
-            />
+            <span class="tooling-row__status">
+              <StatusDot animated status={status === "missing" ? "quiet" : semanticStatuses[status]} label={providerStatusLabel(providerToolName, status)} size={8} />
+            </span>
             <span class="tooling-row__name">{providerToolName}</span>
             <span class="tooling-row__detail">{providerCliDetail(providerTool)}</span>
           </div>
@@ -193,6 +187,13 @@
     align-items: center;
     gap: 8px;
     font-size: var(--font-size-md);
+  }
+
+  .tooling-row__status {
+    width: 10px;
+    display: flex;
+    justify-content: center;
+    flex-shrink: 0;
   }
 
   .tooling-row__name {

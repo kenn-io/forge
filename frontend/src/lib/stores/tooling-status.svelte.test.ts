@@ -50,6 +50,19 @@ describe("resolveToolingStatus", () => {
     expect(url(fetcher.mock.calls[0]!).searchParams.has("refresh")).toBe(false);
     expect(url(fetcher.mock.calls[1]!).searchParams.get("refresh")).toBe("true");
   });
+  it("keeps the last status and reports the failure when a refresh fails", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(toolingResponse(serverStatus))
+      .mockResolvedValue(new Response("{}", { status: 500, headers: { "Content-Type": "application/problem+json" } }));
+    vi.stubGlobal("fetch", fetcher);
+    resolveToolingStatus(runtime);
+    await vi.waitFor(() => expect(resolveToolingStatus(runtime)).toEqual(serverStatus));
+    const onFailure = vi.fn();
+    await runtime.runCommand(refreshToolingStatus, { operation: "refresh tooling", safeContext: {}, onFailure }).exit;
+    expect(onFailure).toHaveBeenCalled();
+    expect(resolveToolingStatus(runtime)).toEqual(serverStatus);
+  });
   it("fetches the server probe once in standalone mode", async () => {
     const fetcher = vi.fn(async () => toolingResponse(serverStatus));
     vi.stubGlobal("fetch", fetcher);

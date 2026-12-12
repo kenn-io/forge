@@ -244,7 +244,11 @@
     checkingTooling = true;
     toolingExecution = runtime.runCommand(
       refreshToolingStatus.pipe(Effect.ensuring(Effect.sync(() => { checkingTooling = false; }))),
-      { operation: "refresh first-run tooling", safeContext: {}, onFailure: () => {} },
+      {
+        operation: "refresh first-run tooling",
+        safeContext: {},
+        onFailure: () => showFlash("Couldn't check GitHub status. Try again.", { tone: "danger" }),
+      },
     );
   }
 

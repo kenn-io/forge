@@ -106,4 +106,14 @@ describe("CredentialNotice", () => {
     expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add a GitHub token" })).toBeNull();
   });
+
+  it("offers Retry after a failed settings read and restores hub routing once it recovers", async () => {
+    readLocal.mockRejectedValueOnce(new Error("settings unavailable")).mockResolvedValue(spoke);
+    renderNotice();
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
 });

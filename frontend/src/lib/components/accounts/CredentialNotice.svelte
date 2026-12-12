@@ -18,19 +18,26 @@
   const runtime = getAppRuntime();
   // Stays unset until the load succeeds, so a failed read never offers a local sign-in.
   let loaded = $state<{ hub?: FleetHub | undefined } | undefined>();
+  let failed = $state(false);
   let connecting = $state(false);
   let restartRequired = $state(false);
   let execution: { interrupt: () => void } | undefined;
 
-  onMount(() => {
+  function load(): void {
+    failed = false;
+    execution?.interrupt();
     execution = runtime.runCommand(
       Effect.gen(function* () {
         const settings = yield* (yield* SettingsWorkflow).readLocal;
         const fleet = settings.fleet;
         loaded = { hub: fleet?.role === "spoke" ? fleet.hub : undefined };
       }),
-      { operation: "read credential notice fleet", safeContext: {}, onFailure: () => {} },
+      { operation: "read credential notice fleet", safeContext: {}, onFailure: () => { failed = true; } },
     );
+  }
+
+  onMount(() => {
+    load();
     return () => execution?.interrupt();
   });
 
@@ -47,7 +54,9 @@
   <div class="credential-notice" role="status">
     <div class="row">
       <span class="message">{message}</span>
-      {#if loaded?.hub}
+      {#if failed}
+        <Button size="sm" onclick={load}>Retry</Button>
+      {:else if loaded?.hub}
         <HubAccountsLink hub={loaded.hub} />
       {:else if loaded && !connecting}
         <Button size="sm" onclick={() => { connecting = true; }}>Add a GitHub token</Button>

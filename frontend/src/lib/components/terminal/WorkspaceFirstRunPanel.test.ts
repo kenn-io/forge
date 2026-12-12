@@ -156,6 +156,30 @@ describe("WorkspaceFirstRunPanel", () => {
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 
+  it("tells the user when Check again fails and keeps the button", async () => {
+    const fetchStatus = vi.fn(async (input: RequestInfo | URL) =>
+      requestedRefresh(input)
+        ? new Response("{}", { status: 500, headers: { "Content-Type": "application/problem+json" } })
+        : new Response(
+            JSON.stringify({
+              git: { available: true, version: "2.45.0" },
+              gh: { available: true, authenticated: false },
+              glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+    );
+    vi.stubGlobal("fetch", fetchStatus);
+    await renderPanel();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    await waitFor(() =>
+      expect(mocks.showFlash).toHaveBeenCalledWith("Couldn't check GitHub status. Try again.", { tone: "danger" }),
+    );
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  });
+
   it("uses an install-gh recovery hint when gh is unavailable", async () => {
     setupTooling({ ghAuthed: false, ghAvailable: false });
     await renderPanel();

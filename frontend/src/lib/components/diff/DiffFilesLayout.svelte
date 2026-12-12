@@ -13,9 +13,12 @@
   import type { ReviewThread } from "./review-thread-context.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
 
+  import type { RepositoryKey } from "../../api/repository-key.js";
+
   interface Props {
     reportErrors?: boolean;
     provider: string;
+    repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
     owner: string;
     name: string;
@@ -39,6 +42,7 @@
 
   const {
     provider,
+    repositoryKey,
     platformHost,
     reportErrors = false,
     owner,
@@ -218,6 +222,7 @@
       <DiffView
         {reportErrors}
         {provider}
+        {repositoryKey}
         {platformHost}
         {owner}
         {name}

@@ -7,14 +7,19 @@
     import { SelectDropdown } from "@kenn-io/kit-ui";
   import DiffReviewDraftTrayItem from "./DiffReviewDraftTrayItem.svelte";
 
+  import { readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "../../stores/pr-drafts.svelte.js";
+
   interface Props {
+    draftKey?: string | undefined;
     onjump?: ((comment: DiffReviewDraftComment) => void) | undefined;
   }
 
-  const { onjump }: Props = $props();
+  const { onjump, draftKey }: Props = $props();
   const { diffReviewDraft } = getStores();
 
-  let body = $state("");
+  let localBody = $state<string | undefined>(undefined);
+  const stored = $derived(draftKey ? readPRDraft(draftKey) : localBody);
+  const body = $derived(stored ?? "");
   let action = $state("comment");
   const comments = $derived(diffReviewDraft.getComments());
   const draft = $derived(diffReviewDraft.getDraft());
@@ -37,9 +42,23 @@
 
   function publish(): void {
     if (pendingCommentEdits) return;
-    diffReviewDraft.publish(selectedAction, body, {
-      onSuccess: () => {
-        body = "";
+    const key = draftKey;
+    const submitted = key ? takePRDraft(key) : localBody;
+    if (!key) localBody = undefined;
+    let acknowledged = false;
+    diffReviewDraft.publish(selectedAction, submitted ?? "", {
+      onSuccess: (partial) => {
+        acknowledged = true;
+        if (partial) {
+          if (key) restorePRDraft(key, submitted);
+          else localBody = submitted;
+        }
+      },
+      onSettled: () => {
+        if (!acknowledged) {
+          if (key) restorePRDraft(key, submitted);
+          else localBody = submitted;
+        }
       },
     });
   }
@@ -58,15 +77,35 @@
   }
 </script>
 
-{#if comments.length > 0}
+{#if comments.length > 0 || stored !== undefined}
   <section class="draft-tray" aria-label="Draft review comments">
     <div class="tray-header">
-      <strong>{comments.length} draft {comments.length === 1 ? "comment" : "comments"}</strong>
+      <strong>
+        {#if comments.length > 0}
+          {comments.length} draft {comments.length === 1 ? "comment" : "comments"}
+        {:else}
+          Unsent review summary
+        {/if}
+      </strong>
       <IconButton
         size="sm"
         tone="danger"
         ariaLabel="Discard review draft"
-        onclick={() => diffReviewDraft.discard()}
+        onclick={() => {
+          const key = draftKey;
+          const discarded = key ? takePRDraft(key) : localBody;
+          if (!key) localBody = undefined;
+          let acknowledged = false;
+          diffReviewDraft.discard({
+            onSuccess: () => { acknowledged = true; },
+            onSettled: () => {
+              if (!acknowledged) {
+                if (key) restorePRDraft(key, discarded);
+                else localBody = discarded;
+              }
+            },
+          });
+        }}
         disabled={draftActionDisabled}
       >
         <TrashIcon size={14} />
@@ -87,7 +126,11 @@
       {/each}
     </div>
     <textarea
-      bind:value={body}
+      value={body}
+      oninput={(event) => {
+        if (draftKey) writePRDraft(draftKey, event.currentTarget.value);
+        else localBody = event.currentTarget.value;
+      }}
       placeholder="Review summary"
       rows="2"
       disabled={submitting}

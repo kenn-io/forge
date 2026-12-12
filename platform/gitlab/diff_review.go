@@ -76,19 +76,6 @@ func (c *Client) PublishDiffReviewDraft(
 		}
 	}
 	publishedAny := publishedAnyDraft
-	publishedSummary := false
-	if body := strings.TrimSpace(input.Body); body != "" {
-		if _, _, err := c.api.Notes.CreateMergeRequestNote(
-			pid,
-			int64(number),
-			&gitlab.CreateMergeRequestNoteOptions{Body: &body},
-			gitlab.WithContext(ctx),
-		); err != nil {
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, c.mapGitLabError("create_merge_request_note", err))
-		}
-		publishedAny = true
-		publishedSummary = true
-	}
 	if input.Action == platform.ReviewActionApprove {
 		sha := reviewHeadSHA(input)
 		if sha == "" {
@@ -101,14 +88,18 @@ func (c *Client) PublishDiffReviewDraft(
 			gitlab.WithContext(ctx),
 		)
 		if err != nil {
-			mappedErr := mapGitLabMutationError(c.host, "approve_merge_request", sha, err)
-			if publishedSummary {
-				if platformErr, ok := errors.AsType[*platform.Error](mappedErr); ok &&
-					platformErr.Code == platform.ErrCodeStaleState {
-					platformErr.Hint = "the review summary was already posted; retrying will repeat it"
-				}
-			}
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, mappedErr)
+			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, mapGitLabMutationError(c.host, "approve_merge_request", sha, err))
+		}
+		publishedAny = true
+	}
+	if body := strings.TrimSpace(input.Body); body != "" {
+		if _, _, err := c.api.Notes.CreateMergeRequestNote(
+			pid,
+			int64(number),
+			&gitlab.CreateMergeRequestNoteOptions{Body: &body},
+			gitlab.WithContext(ctx),
+		); err != nil {
+			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, c.mapGitLabError("create_merge_request_note", err))
 		}
 	}
 	return &platform.PublishedDiffReview{SubmittedAt: submittedAt}, nil

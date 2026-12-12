@@ -78,7 +78,11 @@ test("workflow form errors render in the danger color", async ({ page }) => {
     route.fulfill({ json: { repo, items: [], exhausted: true } }),
   );
   await page.route("**/api/v1/actions/github/org-a/project-a/workflows/deploy.yml/dispatch", async (route) =>
-    route.fulfill({ status: 422, contentType: "application/problem+json", json: { title: "Unprocessable", status: 422 } }),
+    route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      json: { title: "Unprocessable", status: 422 },
+    }),
   );
   const color = (locator: ReturnType<Page["getByText"]>, token: string) =>
     locator.evaluate((node, name) => {

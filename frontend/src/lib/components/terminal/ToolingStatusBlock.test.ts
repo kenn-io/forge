@@ -32,10 +32,9 @@ describe("ToolingStatusBlock", () => {
     expect(screen.getByLabelText("gh authenticated").classList.contains("kit-status-dot--idle")).toBe(true);
   });
 
-  it("renders the GitLab CLI row for GitLab providers", () => {
+  it("renders the GitLab CLI row", () => {
     render(ToolingStatusBlock, {
       props: {
-        provider: "gitlab",
         tooling: {
           git: { available: true, version: "2.45.0" },
           gh: {
@@ -56,14 +55,13 @@ describe("ToolingStatusBlock", () => {
 
     expect(screen.getByText("git")).toBeTruthy();
     expect(screen.getByText("glab")).toBeTruthy();
-    expect(screen.queryByText("gh")).toBeNull();
+    expect(screen.getByText("gh")).toBeTruthy();
     expect(screen.getByText("Authenticated as wesm on gitlab.com")).toBeTruthy();
   });
 
-  it("links to GitLab CLI installation for GitLab providers", () => {
+  it("links to GitLab CLI installation", () => {
     render(ToolingStatusBlock, {
       props: {
-        provider: "gitlab",
         tooling: {
           git: { available: true },
           glab: { available: false, authenticated: false },
@@ -75,6 +73,14 @@ describe("ToolingStatusBlock", () => {
     expect(screen.getByRole("link", { name: "Install glab" }).getAttribute("href")).toBe(
       "https://docs.gitlab.com/cli/",
     );
+  });
+
+  it("identifies the host needing GitLab authentication", () => {
+    render(ToolingStatusBlock, {
+      props: { tooling: { git: { available: true }, glab: { available: true, authenticated: false, host: "gitlab.example.com" } } },
+    });
+    expect(screen.getByText("Not authenticated on gitlab.example.com")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy glab auth command: glab auth login" })).toBeTruthy();
   });
 
   it("surfaces a recovery command when gh is not authenticated", () => {

@@ -15,7 +15,6 @@
 
   interface Props {
     tooling: ToolingStatusValue | undefined;
-    provider?: string | undefined;
     // When the daemon cannot detect tooling state at all (the
     // /api/tooling endpoint failed, or the host has not pushed yet),
     // hide the block entirely. The parent decides whether to fall
@@ -23,7 +22,7 @@
     hideWhenUnknown?: boolean;
   }
 
-  let { tooling, provider, hideWhenUnknown = false }: Props = $props();
+  let { tooling, hideWhenUnknown = false }: Props = $props();
 
   type ToolStatus = "ok" | "missing" | "unauthed" | "unknown";
   type ProviderToolName = "gh" | "glab";
@@ -36,9 +35,7 @@
   };
   type ProviderTooling = NonNullable<ToolingStatusValue[ProviderToolName]>;
 
-  const providerToolNames = $derived<ProviderToolName[]>(
-    provider ? [provider.toLowerCase() === "gitlab" ? "glab" : "gh"] : ["gh", "glab"],
-  );
+  const providerToolNames: ProviderToolName[] = ["gh", "glab"];
 
 
   const gitStatus = $derived<ToolStatus>(
@@ -66,7 +63,7 @@
   function providerCliDetail(tool: ProviderTooling | undefined): string {
     if (!tool) return "";
     if (!tool.available) return "Not installed";
-    if (!tool.authenticated) return "Not authenticated";
+    if (!tool.authenticated) return tool.host ? `Not authenticated on ${tool.host}` : "Not authenticated";
     const userPart = tool.user ? `as ${tool.user}` : "";
     const hostPart = tool.host ? `on ${tool.host}` : "";
     const tail = [userPart, hostPart].filter(Boolean).join(" ");

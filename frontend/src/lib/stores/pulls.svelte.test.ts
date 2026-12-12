@@ -870,6 +870,20 @@ describe("pulls store display order", () => {
     expect(localStorage.getItem(PULL_FILTERS_STORAGE_KEY)).toBeNull();
   });
 
+  it("restores display defaults from malformed saved settings", () => {
+    localStorage.setItem("kenn-forge:pullStackTree", "invalid");
+    localStorage.setItem("kenn-forge:pullListLayout", "invalid");
+    localStorage.setItem("kenn-forge:pullTableHiddenParts", "{invalid");
+    const store = createPullsStore({
+      client: makeGeneratedClient({ PullRequestsService: { listPulls: vi.fn(async () => []) } }),
+    });
+    expect(store.getStackTree()).toBe(false);
+    expect(store.getListLayout()).toBe("rows");
+    expect(store.isTablePartShown("author")).toBe(true);
+    store.setTablePartShown("author", false);
+    expect(localStorage.getItem("kenn-forge:pullTableHiddenParts")).toBe('["author"]');
+  });
+
   it("normalizes corrupt or conflicting stored pull filters", () => {
     const get = vi.fn(async () => []);
 

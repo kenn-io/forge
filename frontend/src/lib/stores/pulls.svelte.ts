@@ -1,5 +1,6 @@
 import { createListPaging } from "./list-paging.svelte.js";
 import { untrack } from "svelte";
+import { Setting } from "@kenn-io/kit-ui";
 import { Effect } from "effect";
 import { reuseUnchanged } from "../utils/reuse-unchanged.js";
 import { executeGeneratedApiRequest, GeneratedApi } from "../api/generated-api.js";
@@ -136,50 +137,37 @@ function normalizePersistedLabels(value: unknown): LabelFilters {
   return filters;
 }
 
-function readPullFilters(): PersistedPullFilters {
-  const defaults: PersistedPullFilters = {
-    state: "open",
-    starred: false,
-    attributes: [],
-    labels: new Map(),
-  };
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(PULL_FILTERS_STORAGE_KEY) ?? "null");
-    if (typeof raw !== "object" || raw === null) return defaults;
-    const candidate = raw as Record<string, unknown>;
-    return {
-      state:
-        typeof candidate.state === "string" && VALID_PULL_STATES.has(candidate.state)
-          ? candidate.state
-          : defaults.state,
-      starred: candidate.starred === true,
-      attributes: normalizePersistedAttributes(candidate.attributes),
-      labels: normalizePersistedLabels(candidate.labels),
-    };
-  } catch {
-    return defaults;
-  }
-}
-
-function writePullFilters(filters: PersistedPullFilters): void {
-  try {
-    const hasCustomState = filters.state !== "open" && VALID_PULL_STATES.has(filters.state);
-    if (!hasCustomState && !filters.starred && filters.attributes.length === 0 && filters.labels.size === 0) {
-      localStorage.removeItem(PULL_FILTERS_STORAGE_KEY);
-      return;
-    }
-    localStorage.setItem(
-      PULL_FILTERS_STORAGE_KEY,
-      JSON.stringify({
+function createPullFiltersSetting() {
+  const defaults: PersistedPullFilters = { state: "open", starred: false, attributes: [], labels: new Map() };
+  return new Setting<PersistedPullFilters>(PULL_FILTERS_STORAGE_KEY, defaults, {
+    parse(text) {
+      try {
+        const raw: unknown = JSON.parse(text);
+        if (typeof raw !== "object" || raw === null) return undefined;
+        const candidate = raw as Record<string, unknown>;
+        return {
+          state:
+            typeof candidate.state === "string" && VALID_PULL_STATES.has(candidate.state)
+              ? candidate.state
+              : defaults.state,
+          starred: candidate.starred === true,
+          attributes: normalizePersistedAttributes(candidate.attributes),
+          labels: normalizePersistedLabels(candidate.labels),
+        };
+      } catch {
+        return undefined;
+      }
+    },
+    format(filters) {
+      const hasCustomState = filters.state !== "open" && VALID_PULL_STATES.has(filters.state);
+      return JSON.stringify({
         ...(hasCustomState && { state: filters.state }),
         ...(filters.starred && { starred: true }),
         ...(filters.attributes.length > 0 && { attributes: filters.attributes }),
         ...(filters.labels.size > 0 && { labels: [...filters.labels.values()] }),
-      }),
-    );
-  } catch {
-    // Keep the view usable when browser storage is unavailable.
-  }
+      });
+    },
+  });
 }
 
 export function createPullsStore(opts: PullsStoreOptions) {
@@ -187,83 +175,57 @@ export function createPullsStore(opts: PullsStoreOptions) {
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
   const getGroupByRepo = opts.getGroupByRepo ?? (() => false);
 
-  const STACK_TREE_KEY = "kenn-forge:pullStackTree";
-  let stackTree = $state(readStackTree());
+  const stackTree = new Setting("kenn-forge:pullStackTree", false, {
+    parse: (text) => text === "1",
+    format: (value) => (value ? "1" : "0"),
+  });
   let selectionVersion = $state(0);
   let stackExpansion = $state<Record<string, { expanded: boolean; selectionVersion: number }>>({});
 
-  function readStackTree(): boolean {
-    try {
-      return localStorage.getItem(STACK_TREE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  }
-
   function getStackTree(): boolean {
-    return stackTree;
+    return stackTree.value;
   }
 
   function setStackTree(value: boolean): void {
-    stackTree = value;
-    try {
-      localStorage.setItem(STACK_TREE_KEY, value ? "1" : "0");
-    } catch {
-      // Keep the view usable when browser storage is unavailable.
-    }
+    stackTree.set(value);
   }
 
   // A per-browser display choice, like the theme: Settings > Appearance sets it.
-  const LIST_LAYOUT_KEY = "kenn-forge:pullListLayout";
-  let listLayout = $state<PullListLayout>(readListLayout());
-
-  function readListLayout(): PullListLayout {
-    try {
-      return localStorage.getItem(LIST_LAYOUT_KEY) === "table" ? "table" : "rows";
-    } catch {
-      return "rows";
-    }
-  }
+  const listLayout = new Setting<PullListLayout>("kenn-forge:pullListLayout", "rows", {
+    parse: (text) => (text === "table" ? "table" : "rows"),
+  });
 
   function getListLayout(): PullListLayout {
-    return listLayout;
+    return listLayout.value;
   }
 
   function setListLayout(value: PullListLayout): void {
-    listLayout = value;
-    try {
-      localStorage.setItem(LIST_LAYOUT_KEY, value);
-    } catch {
-      // Keep the view usable when browser storage is unavailable.
-    }
+    listLayout.set(value);
   }
 
   // The hidden parts are stored, so a part added later shows until someone hides it.
-  const TABLE_HIDDEN_PARTS_KEY = "kenn-forge:pullTableHiddenParts";
-  let tableHiddenParts = $state<PullTablePart[]>(readTableHiddenParts());
-
-  function readTableHiddenParts(): PullTablePart[] {
-    try {
-      const stored: unknown = JSON.parse(localStorage.getItem(TABLE_HIDDEN_PARTS_KEY) ?? "[]");
-      return Array.isArray(stored) ? PULL_TABLE_PARTS.filter((part) => stored.includes(part)) : [];
-    } catch {
-      return [];
-    }
-  }
+  const tableHiddenParts = new Setting<PullTablePart[]>("kenn-forge:pullTableHiddenParts", [], {
+    parse(text) {
+      try {
+        const stored: unknown = JSON.parse(text);
+        return Array.isArray(stored) ? PULL_TABLE_PARTS.filter((part) => stored.includes(part)) : [];
+      } catch {
+        return undefined;
+      }
+    },
+    format: (value) => JSON.stringify(value),
+  });
 
   function isTablePartShown(part: PullTablePart): boolean {
-    return !tableHiddenParts.includes(part);
+    return !tableHiddenParts.value.includes(part);
   }
 
   function setTablePartShown(part: PullTablePart, shown: boolean): void {
-    tableHiddenParts = PULL_TABLE_PARTS.filter((candidate) =>
-      candidate === part ? !shown : tableHiddenParts.includes(candidate),
+    tableHiddenParts.set(
+      PULL_TABLE_PARTS.filter((candidate) =>
+        candidate === part ? !shown : tableHiddenParts.value.includes(candidate),
+      ),
     );
-    try {
-      localStorage.setItem(TABLE_HIDDEN_PARTS_KEY, JSON.stringify(tableHiddenParts));
-    } catch {
-      // Keep the view usable when browser storage is unavailable.
-    }
   }
 
   function toggleStack(key: string, expanded: boolean): void {
@@ -271,7 +233,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function getSidebarRows(items: PullRequest[]): PullSidebarRow[] {
-    if (!stackTree) return items.map((pr) => ({ pr, depth: 0, stackKey: "", memberCount: 0, expanded: false }));
+    if (!stackTree.value) return items.map((pr) => ({ pr, depth: 0, stackKey: "", memberCount: 0, expanded: false }));
     return groupPullStacks(items).flatMap(({ key, members }) => {
       const override = stackExpansion[key];
       const selection = selectedPR;
@@ -290,7 +252,8 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   // --- state ---
 
-  const persistedFilters = readPullFilters();
+  const filtersSetting = createPullFiltersSetting();
+  const persistedFilters = filtersSetting.value;
 
   // List responses are only ever replaced, never mutated, so skip deep proxies.
   let listRows = $state.raw<PullRequest[]>([]);
@@ -326,12 +289,13 @@ export function createPullsStore(opts: PullsStoreOptions) {
   const paging = createListPaging(true);
 
   function persistFilters(): void {
-    writePullFilters({
-      state: filterState,
-      starred: filterStarred,
-      attributes: attributeFilters,
-      labels: labelFilters,
-    });
+    const filters = { state: filterState, starred: filterStarred, attributes: attributeFilters, labels: labelFilters };
+    const hasCustomState = filterState !== "open" && VALID_PULL_STATES.has(filterState);
+    if (!hasCustomState && !filterStarred && attributeFilters.length === 0 && labelFilters.size === 0) {
+      filtersSetting.reset();
+    } else {
+      filtersSetting.set(filters);
+    }
   }
 
   // --- reads ---
@@ -487,7 +451,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function getNavigationIndex(list: PullRequest[], selection: PullSelection): number {
     const index = list.findIndex((pr) => pullMatchesSelection(pr, selection));
-    if (index >= 0 || !stackTree) return index;
+    if (index >= 0 || !stackTree.value) return index;
     // A manually hidden child keeps its detail open; use its visible root as the cursor.
     const group = getDisplayGroups().find((items) => items.some((pr) => pullMatchesSelection(pr, selection)));
     const stack =

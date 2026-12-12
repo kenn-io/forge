@@ -1456,7 +1456,9 @@ func TestBrokerPersonalUserInstallation(t *testing.T) {
 
 func TestBrokerMultiInstallationForks(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
-	keyPath := writeAppKey(t)
+	keyOrgAPath, keyOrgA := writeAppKeyWithPair(t)
+	keyOrgBPath, keyOrgB := writeAppKeyWithPair(t)
+	keyUserPath, keyUser := writeAppKeyWithPair(t)
 
 	var orgALookupMints, orgBLookupMints atomic.Int32
 	var orgAMints, orgBMints, userMints atomic.Int32
@@ -1467,13 +1469,17 @@ func TestBrokerMultiInstallationForks(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch strings.ToLower(r.URL.Path) {
 		case "/app/installations/23":
+			assert.NoError(verifyAppJWT(r.Header.Get("Authorization"), 17, &keyOrgA.PublicKey))
 			_, _ = fmt.Fprint(w, `{"id":23,"app_id":17,"app_slug":"org-a-app","target_type":"Organization","account":{"id":99,"login":"org-a","type":"Organization"},"permissions":{}}`)
 		case "/app/installations/24":
+			assert.NoError(verifyAppJWT(r.Header.Get("Authorization"), 18, &keyOrgB.PublicKey))
 			_, _ = fmt.Fprint(w, `{"id":24,"app_id":18,"app_slug":"org-b-app","target_type":"Organization","account":{"id":199,"login":"org-b","type":"Organization"},"permissions":{}}`)
 		case "/app/installations/25":
+			assert.NoError(verifyAppJWT(r.Header.Get("Authorization"), 19, &keyUser.PublicKey))
 			userInstallLookups.Add(1)
 			_, _ = fmt.Fprint(w, `{"id":25,"app_id":19,"app_slug":"user-a-app","target_type":"User","account":{"id":1234,"login":"developer-a","type":"User"},"permissions":{}}`)
 		case "/app/installations/23/access_tokens":
+			assert.NoError(verifyAppJWT(r.Header.Get("Authorization"), 17, &keyOrgA.PublicKey))
 			var req githubapp.InstallationTokenRequest
 			if !assert.NoError(json.UnmarshalRead(r.Body, &req)) {
 				return
@@ -1493,6 +1499,7 @@ func TestBrokerMultiInstallationForks(t *testing.T) {
 				Permissions:  req.Permissions,
 			}))
 		case "/app/installations/24/access_tokens":
+			assert.NoError(verifyAppJWT(r.Header.Get("Authorization"), 18, &keyOrgB.PublicKey))
 			var req githubapp.InstallationTokenRequest
 			if !assert.NoError(json.UnmarshalRead(r.Body, &req)) {
 				return
@@ -1516,6 +1523,7 @@ func TestBrokerMultiInstallationForks(t *testing.T) {
 				Permissions:  req.Permissions,
 			}))
 		case "/app/installations/25/access_tokens":
+			assert.NoError(verifyAppJWT(r.Header.Get("Authorization"), 19, &keyUser.PublicKey))
 			var req githubapp.InstallationTokenRequest
 			if !assert.NoError(json.UnmarshalRead(r.Body, &req)) {
 				return
@@ -1571,15 +1579,15 @@ func TestBrokerMultiInstallationForks(t *testing.T) {
 		Installations: []Installation{
 			{
 				AppID: 17, InstallationID: 23, Account: "org-a", AccountID: 99,
-				AccountType: AccountTypeOrganization, PrivateKeyFile: keyPath,
+				AccountType: AccountTypeOrganization, PrivateKeyFile: keyOrgAPath,
 			},
 			{
 				AppID: 18, InstallationID: 24, Account: "org-b", AccountID: 199,
-				AccountType: AccountTypeOrganization, PrivateKeyFile: keyPath,
+				AccountType: AccountTypeOrganization, PrivateKeyFile: keyOrgBPath,
 			},
 			{
 				AppID: 19, InstallationID: 25, Account: "developer-a", AccountID: 1234,
-				AccountType: AccountTypeUser, PrivateKeyFile: keyPath,
+				AccountType: AccountTypeUser, PrivateKeyFile: keyUserPath,
 			},
 		},
 		Accounts: []Account{{UID: 1001, GitHubUserID: 1234, Login: "developer-a"}},
@@ -1656,7 +1664,7 @@ func TestBrokerMultiInstallationForks(t *testing.T) {
 		Socket: filepath.Join(t.TempDir(), "broker.sock"),
 		Installations: []Installation{{
 			AppID: 19, InstallationID: 25, Account: "developer-a", AccountID: 1234,
-			AccountType: AccountTypeUser, PrivateKeyFile: keyPath,
+			AccountType: AccountTypeUser, PrivateKeyFile: keyUserPath,
 		}},
 		Accounts: []Account{{UID: 1001, GitHubUserID: 1234}},
 	})

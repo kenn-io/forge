@@ -536,6 +536,7 @@
     <div class="table-container">
       <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
         <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+        <span class="settings-link-separator" aria-hidden="true">&middot;</span>
         <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </EmptyState>
     </div>
@@ -1198,6 +1199,13 @@
 
   .settings-link:hover {
     text-decoration: underline;
+  }
+
+  .settings-link-separator {
+    color: var(--text-muted);
+    font-size: var(--font-size-md);
+    margin: 4px 8px 0;
+    display: inline-block;
   }
 
   .error-banner {

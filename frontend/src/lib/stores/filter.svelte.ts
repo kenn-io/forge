@@ -1,3 +1,5 @@
+import { Setting } from "@kenn-io/kit-ui";
+
 const STORAGE_KEY = "kenn-forge-filter-repo";
 const PRESET_STORAGE_KEY = "kenn-forge-filter-repo-preset";
 
@@ -13,34 +15,27 @@ export function serializeRepoFilterValue(repos: string[]): string | undefined {
   return unique.length > 0 ? unique.join(",") : undefined;
 }
 
+function storedText(key: string): Setting<string | undefined> {
+  return new Setting<string | undefined>(key, undefined, { parse: (text) => text });
+}
+
 function loadPersistedRepo(): string | undefined {
-  try {
-    return serializeRepoFilterValue(parseRepoFilterValue(localStorage.getItem(STORAGE_KEY) || undefined));
-  } catch {
-    return undefined;
-  }
+  return serializeRepoFilterValue(parseRepoFilterValue(storedText(STORAGE_KEY).value || undefined));
 }
 
 let filterRepo = $state<string | undefined>(loadPersistedRepo());
 let filterRepoPresetAffinity = $state<string | undefined>(loadPersistedPresetAffinity());
 
 function loadPersistedPresetAffinity(): string | undefined {
-  try {
-    return localStorage.getItem(PRESET_STORAGE_KEY)?.trim() || undefined;
-  } catch {
-    return undefined;
-  }
+  return storedText(PRESET_STORAGE_KEY).value?.trim() || undefined;
 }
 
 function setPresetAffinity(name: string | undefined): void {
   const normalized = name?.trim() || undefined;
   filterRepoPresetAffinity = normalized;
-  try {
-    if (normalized) localStorage.setItem(PRESET_STORAGE_KEY, normalized);
-    else localStorage.removeItem(PRESET_STORAGE_KEY);
-  } catch {
-    // Storage blocked — affinity still works for this session.
-  }
+  const setting = storedText(PRESET_STORAGE_KEY);
+  if (normalized) setting.set(normalized);
+  else setting.reset();
 }
 
 export function getGlobalRepo(): string | undefined {
@@ -50,15 +45,9 @@ export function getGlobalRepo(): string | undefined {
 export function setGlobalRepo(repo: string | undefined): void {
   const normalized = serializeRepoFilterValue(parseRepoFilterValue(repo));
   filterRepo = normalized;
-  try {
-    if (normalized !== undefined) {
-      localStorage.setItem(STORAGE_KEY, normalized);
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-  } catch {
-    // Storage blocked — filter still works for this session
-  }
+  const setting = storedText(STORAGE_KEY);
+  if (normalized !== undefined) setting.set(normalized);
+  else setting.reset();
 }
 
 export function getGlobalRepoPresetAffinity(): string | undefined {

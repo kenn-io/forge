@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars, SplitResizeHandle } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, Setting, SplitResizeHandle } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -77,20 +77,16 @@
   const resizeHandleWidth = SPLIT_HANDLE_SIZE;
   let fileTreeResizeStartWidth = 0;
 
+  function storedText(key: string): Setting<string | null> {
+    return new Setting<string | null>(key, null, { parse: (text) => text });
+  }
+
   function safeGetItem(key: string): string | null {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
+    return storedText(key).value;
   }
 
   function safeSetItem(key: string, value: string): void {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      /* ignore */
-    }
+    storedText(key).set(value);
   }
 
   function layoutMaxFileTreeWidth(): number {

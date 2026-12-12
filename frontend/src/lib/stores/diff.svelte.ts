@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 import { Effect, Exit, Result } from "effect";
 import type { CommitInfo, DiffFile, DiffHunk, DiffLine, DiffResult, FilePreview, FilesResult } from "../api/types.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
@@ -254,20 +255,16 @@ function withVisibleFiles<T extends DiffResult | FilesResult>(result: T, files: 
   };
 }
 
+function storedText(key: string): Setting<string | null> {
+  return new Setting<string | null>(key, null, { parse: (text) => text });
+}
+
 function safeGetItem(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  return storedText(key).value;
 }
 
 function safeSetItem(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* ignore */
-  }
+  storedText(key).set(value);
 }
 
 const VALID_TAB_WIDTHS = [1, 2, 4, 8];

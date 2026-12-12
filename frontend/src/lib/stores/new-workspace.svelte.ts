@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 // Open state for the "new workspace" dialog. The dialog is mounted once at the
 // app shell so both entry points — the Workspaces sidebar button and the
 // command palette, which can fire from any page — drive the same instance.
@@ -55,21 +56,18 @@ export function getNewWorkspaceSource(): NewWorkspaceSource {
 // Stable repository identity key of the last created workspace, or an empty
 // string when nothing was created on this machine yet. Route-only saved values
 // cannot restore a selection; the dialog requires a new choice.
+function lastRepoSetting(): Setting<string> {
+  return new Setting(LAST_REPO_STORAGE_KEY, "", { parse: (text) => text });
+}
+
 export function getLastUsedNewWorkspaceRepoKey(): string {
-  try {
-    return localStorage.getItem(LAST_REPO_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
+  return lastRepoSetting().value;
 }
 
 export function rememberNewWorkspaceRepoKey(key: string): void {
-  try {
-    if (key) localStorage.setItem(LAST_REPO_STORAGE_KEY, key);
-    else localStorage.removeItem(LAST_REPO_STORAGE_KEY);
-  } catch {
-    // Storage can be disabled; the next open just falls back to the first repo.
-  }
+  const setting = lastRepoSetting();
+  if (key) setting.set(key);
+  else setting.reset();
 }
 
 export function resetNewWorkspaceDialogState(): void {

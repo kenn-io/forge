@@ -322,20 +322,11 @@ func (b *Broker) credential(ctx context.Context, uid uint32, request CredentialR
 		return nil, errors.New("unsupported GitHub credential profile")
 	}
 	inst := b.installationForOwner(owner)
-	contributorFork := inst == nil
-	if contributorFork && account.Service {
-		return nil, errors.New("repository is not admitted for this service account")
-	}
-	if inst != nil && inst.AccountType == AccountTypeUser {
+	var fork *gh.Repository
+	if inst == nil {
 		if account.Service {
 			return nil, errors.New("repository is not admitted for this service account")
 		}
-		if account.GitHubUserID != inst.AccountID {
-			return nil, errors.New("developer does not own this personal GitHub account")
-		}
-	}
-	var fork *gh.Repository
-	if contributorFork {
 		if request.Profile != "git" {
 			return nil, errors.New("repository is not admitted for devbox GitHub access")
 		}
@@ -346,6 +337,14 @@ func (b *Broker) credential(ctx context.Context, uid uint32, request CredentialR
 		}
 		owner, name = inst.Account, upstream.GetName()
 	} else {
+		if inst.AccountType == AccountTypeUser {
+			if account.Service {
+				return nil, errors.New("repository is not admitted for this service account")
+			}
+			if account.GitHubUserID != inst.AccountID {
+				return nil, errors.New("developer does not own this personal GitHub account")
+			}
+		}
 		owner = inst.Account
 	}
 	appJWT, err := githubapp.SignAppJWT(inst.AppID, inst.key, time.Now())

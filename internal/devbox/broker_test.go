@@ -1309,9 +1309,20 @@ func TestBrokerPersonalUserInstallation(t *testing.T) {
 			assert.NotContains(req.Permissions, "members")
 			userMinted.Add(1)
 			lastPerms.Store(req.Permissions)
-			token := "personal-token"
-			if tokenRepoID.Load() == 243 {
-				token = "personal-replacement-token"
+			var token string
+			switch {
+			case req.Permissions["pull_requests"] == "write":
+				token = "personal-pr-token"
+			case req.Permissions["contents"] == "write":
+				token = "personal-write-token"
+				if tokenRepoID.Load() == 243 {
+					token = "personal-replacement-write-token"
+				}
+			default:
+				token = "personal-admission-token"
+				if tokenRepoID.Load() == 243 {
+					token = "personal-replacement-admission-token"
+				}
 			}
 			assert.NoError(json.MarshalWrite(w, githubapp.InstallationToken{
 				Token: token, ExpiresAt: time.Now().Add(time.Hour),
@@ -1319,6 +1330,7 @@ func TestBrokerPersonalUserInstallation(t *testing.T) {
 				Permissions:  req.Permissions,
 			}))
 		case "/repos/developer-a/project":
+			assert.Contains([]string{"Bearer personal-admission-token", "Bearer personal-replacement-admission-token"}, r.Header.Get("Authorization"))
 			_, _ = fmt.Fprintf(w, `{"id":%d,"name":"project","owner":{"id":%d},"default_branch":"main"}`, repoID.Load(), repoOwnerID.Load())
 		default:
 			assert.Fail("unexpected API request", r.URL.Path)
@@ -1350,14 +1362,19 @@ func TestBrokerPersonalUserInstallation(t *testing.T) {
 	require.NoError(err)
 	broker.apps = githubapp.NewClientWithBase(api.URL)
 
-	// Owner gets git, push, and pr credentials on personal repositories.
-	for _, profile := range []string{"git", "push", "pr"} {
-		cred, err := broker.Credential(t.Context(), 1001, CredentialRequest{Repository: "developer-a/project", Profile: profile})
-		require.NoError(err, profile)
-		assert.True(cred.Writable, profile)
-		assert.Equal("user-a-app", cred.AppSlug, profile)
-		assert.Equal(int64(1234), cred.GitHubUserID, profile)
-		assert.Equal(int64(242), cred.RepositoryID, profile)
+	// Owner gets git, push, and pr credentials on personal repositories, each with its profile token (never the internal admission token).
+	for _, tc := range []struct{ profile, wantToken string }{
+		{"git", "personal-write-token"},
+		{"push", "personal-write-token"},
+		{"pr", "personal-pr-token"},
+	} {
+		cred, err := broker.Credential(t.Context(), 1001, CredentialRequest{Repository: "developer-a/project", Profile: tc.profile})
+		require.NoError(err, tc.profile)
+		assert.Equal(tc.wantToken, cred.Token, tc.profile)
+		assert.True(cred.Writable, tc.profile)
+		assert.Equal("user-a-app", cred.AppSlug, tc.profile)
+		assert.Equal(int64(1234), cred.GitHubUserID, tc.profile)
+		assert.Equal(int64(242), cred.RepositoryID, tc.profile)
 	}
 	perms, ok := lastPerms.Load().(map[string]string)
 	require.True(ok)
@@ -1397,7 +1414,7 @@ func TestBrokerPersonalUserInstallation(t *testing.T) {
 	cred, err := broker.Credential(t.Context(), 1001, CredentialRequest{Repository: "developer-a/project", Profile: "git"})
 	require.NoError(err)
 	assert.Equal(int64(243), cred.RepositoryID)
-	assert.Equal("personal-replacement-token", cred.Token)
+	assert.Equal("personal-replacement-write-token", cred.Token)
 	repoID.Store(242)
 	tokenRepoID.Store(242)
 	require.NoError(broker.Erase(t.Context(), 1001, "developer-a/project"))

@@ -323,19 +323,18 @@ gh api /orgs/example-org --jq '{id, login, type}'
 gh api /users/user-a --jq '{id, login, type}'
 ```
 
-For a personal user installation, list your user installations from the same
-workstation:
+For a personal user installation, open your personal **Settings → Applications →
+Installed GitHub Apps**, select **Configure** beside the App, and copy the
+numeric `installation_id` from the page URL
+(`https://github.com/settings/installations/<installation_id>`). Pair it with
+the `app_id` from the App's **General** page and the `id`, `login`, and `type`
+(`User`) returned by `gh api /users/user-a --jq '{id, login, type}'`.
 
-```sh
-gh api --paginate /user/installations \
-  --jq '.installations[] | select(.account.type == "User") | {app_slug, app_id, installation_id: .id, account: .account.login, account_id: .account.id, account_type: .account.type, repository_selection}'
-```
-
-Find each installation whose `app_slug` matches the App you created, and copy
-its `app_id`, `installation_id`, `account`, `account_id`, and `account_type`
-(`Organization` or `User`) into an `[[installations]]` block in the broker TOML
-below. Use each user's numeric `id` for `github_user_id`, and use that
-developer's Linux account ID for `uid`. None of these IDs are secrets.
+For each installation, copy its `app_id`, `installation_id`, `account`,
+`account_id`, and `account_type` (`Organization` or `User`) into an
+`[[installations]]` block in the broker TOML below. Use each user's numeric `id`
+for `github_user_id`, and use that developer's Linux account ID for `uid`. None
+of these IDs are secrets.
 
 Have your deployment tooling install each PEM at its `private_key_file`,
 readable only by the broker service account and never by development accounts.

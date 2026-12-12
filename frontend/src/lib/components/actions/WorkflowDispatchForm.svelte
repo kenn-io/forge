@@ -48,15 +48,12 @@
     readonly ref: string;
     readonly definitionKey: string;
     readonly values: Readonly<Record<string, unknown>>;
-    // Set on edited drafts so a reloaded definition can carry them over.
-    readonly family?: string;
-    readonly inputs?: readonly DeclaredInput[];
-    readonly edit?: number;
-    // Names of inputs the user set, whatever value they chose.
-    readonly touched?: readonly string[];
+    // The definition's inputs and the names the user set, so a reload can carry them over.
+    readonly inputs: readonly DeclaredInput[];
+    readonly touched: readonly string[];
   }
+  // One draft per workflow and ref; its definitionKey says which definition it was edited against.
   let drafts = $state<Record<string, Draft>>({});
-  let editCount = 0;
   let submittedKeys = $state<Record<string, boolean>>({});
   let admissions = $state<Record<string, { blocked: boolean; ownerObserved: boolean }>>({});
   const draftKey = $derived(`${workflow.id}\u0000${workflow.definition_sha}\u0000${initialRef}`);
@@ -76,36 +73,25 @@
   // edited that still fits; other inputs take the new definition's defaults.
   const defaultDraft = $derived.by<Draft>(() => {
     const declared = workflow.inputs ?? [];
-    let previous: Draft | undefined;
-    for (const candidate of Object.values(drafts)) {
-      if (candidate.family !== draftFamily || candidate.definitionKey === draftKey) continue;
-      if (previous === undefined || (candidate.edit ?? 0) > (previous.edit ?? 0)) previous = candidate;
-    }
+    const previous = drafts[draftFamily];
     const carriedNames: string[] = [];
     const values = Object.fromEntries(
       declared.map((input) => {
-        const before = previous?.inputs?.find((candidate) => candidate.name === input.name);
+        const before = previous?.inputs.find((candidate) => candidate.name === input.name);
         const carried = before !== undefined
-          && input.name in (previous?.values ?? {})
-          && carriesOver(before, input, previous?.values[input.name], previous?.touched?.includes(input.name) === true);
+          && carriesOver(before, input, previous?.values[input.name], previous?.touched.includes(input.name) === true);
         if (carried) carriedNames.push(input.name);
         return [input.name, carried ? previous?.values[input.name] : defaultValue(input)];
       }),
     );
-    return { definitionKey: draftKey, ref: previous?.ref ?? initialRef, values, touched: carriedNames };
+    return { definitionKey: draftKey, ref: previous?.ref ?? initialRef, values, inputs: declared, touched: carriedNames };
   });
 
   function edited(next: Draft, input?: string): Draft {
-    const touched = input === undefined || next.touched?.includes(input) ? next.touched : [...(next.touched ?? []), input];
-    return {
-      ...next,
-      family: draftFamily,
-      inputs: workflow.inputs ?? [],
-      edit: ++editCount,
-      ...(touched === undefined ? {} : { touched }),
-    };
+    return input === undefined || next.touched.includes(input) ? next : { ...next, touched: [...next.touched, input] };
   }
-  const draft = $derived(drafts[draftKey] ?? defaultDraft);
+  const stored = $derived(drafts[draftFamily]);
+  const draft = $derived(stored?.definitionKey === draftKey ? stored : defaultDraft);
   const submitted = $derived(submittedKeys[draftKey] === true);
   const admitted = $derived(admissions[draftKey]?.blocked === true);
   const pending = $derived(presentation.kind === "pending");
@@ -125,13 +111,9 @@
     operation?.available === false || workflow.available === false || unavailableInputReason !== "",
   );
   const unavailableReason = $derived.by(() => {
-    const reason = operation?.available === false
-      ? operation.unavailable_reason?.trim() || "Workflow dispatch is unavailable."
-      : workflow.available === false
-        ? workflow.unavailable_reason?.trim() || "This workflow is unavailable."
-        : unavailableInputReason;
-    // A failed Reload workflows says why beside the reason that offered it.
-    return presentation.kind === "idle" && presentation.reloadError && reason ? `${reason} ${presentation.reloadError}` : reason;
+    if (operation?.available === false) return operation.unavailable_reason?.trim() || "Workflow dispatch is unavailable.";
+    if (workflow.available === false) return workflow.unavailable_reason?.trim() || "This workflow is unavailable.";
+    return unavailableInputReason;
   });
   const errors = $derived(submitted ? validationErrors() : {});
 
@@ -278,7 +260,7 @@
         <input
           aria-label="Git ref"
           value={draft.ref}
-          oninput={(event) => { drafts[draftKey] = edited({ ...draft, ref: event.currentTarget.value }); }}
+          oninput={(event) => { drafts[draftFamily] = edited({ ...draft, ref: event.currentTarget.value }); }}
           disabled={controlsDisabled}
           required
           aria-required="true"
@@ -296,7 +278,7 @@
               checked={draft.values[input.name] === true}
               disabled={controlsDisabled}
               {...(input.required ? { ariaDescribedby: requiredDescriptionId } : {})}
-              onchange={(checked) => { drafts[draftKey] = edited({ ...draft, values: { ...draft.values, [input.name]: checked } }, input.name); }}
+              onchange={(checked) => { drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: checked } }, input.name); }}
             >
               {input.name}{#if input.required} <span aria-hidden="true">*</span>{/if}
             </Checkbox>
@@ -322,7 +304,7 @@
                   options={dropdownOptions(input)}
                   disabled={controlsDisabled}
                   onchange={(value) => {
-                    drafts[draftKey] = edited({
+                    drafts[draftFamily] = edited({
                       ...draft,
                       values: { ...draft.values, [input.name]: value },
                     }, input.name);
@@ -338,7 +320,7 @@
                 required={input.required}
                 aria-required={input.required ? "true" : undefined}
                 value={String(draft.values[input.name] ?? "")}
-                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftKey] = edited({ ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }, input.name); }}
+                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }, input.name); }}
                 aria-invalid={errors[input.name] ? "true" : undefined}
                 aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
               />
@@ -349,7 +331,7 @@
         </div>
       {/each}
 
-      {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}</p>{/if}
+      {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}{#if presentation.kind === "idle" && presentation.reloadError}{" "}{presentation.reloadError}{/if}</p>{/if}
       <div class="form-actions">
         <Button type="submit" size="sm" tone="workflow" surface="solid" disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}>{pending || admitted ? "Running workflow…" : "Run workflow"}</Button>
         {#if onreload && (unavailableInputReason || workflow.available === false)}<Button type="button" size="sm" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}

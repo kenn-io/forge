@@ -424,14 +424,14 @@
           </div>
 
           {#if !effectiveWorkspace && selected.workspace && !selected.workspace.available && selected.workspace.unavailable_reason}
-            <div class="workspace-unavailable">
-              <p class="detail-message">{selected.workspace.unavailable_reason}</p>
+            <p class="detail-message">
+              {selected.workspace.unavailable_reason}
               {#if selected.workspace.resolution_status === "error"}
                 <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Retry</Button>
               {:else}
                 <Button size="sm" onclick={() => navigate("/settings?section=settings-kata-projects")}>Open Kata mappings</Button>
               {/if}
-            </div>
+            </p>
           {/if}
 
           {#if selected.unavailable_reason}
@@ -595,17 +595,6 @@
   .detail-actions {
     justify-content: flex-end;
     margin-bottom: var(--space-5);
-  }
-
-  .workspace-unavailable {
-    display: grid;
-    justify-items: start;
-    gap: var(--space-3);
-    margin-bottom: var(--space-6);
-  }
-
-  .workspace-unavailable .detail-message {
-    margin: 0;
   }
 
   .detail-message,

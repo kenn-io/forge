@@ -269,7 +269,7 @@ const workspaceDiffRetryInitialDelay = 1_000;
 const workspaceDiffRetryMaxDelay = 30_000;
 
 function loadTabWidth(): number {
-  const raw = parseInt(safeGetItem("diff-tab-width") ?? "4", 10);
+  const raw = Number(safeGetItem("diff-tab-width") ?? "4");
   return VALID_TAB_WIDTHS.includes(raw) ? raw : 4;
 }
 

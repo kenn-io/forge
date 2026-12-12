@@ -11,7 +11,7 @@ const LEGACY_KEY = "kenn-forge:groupByRepo";
 function readFromStorage(): GroupingMode {
   const raw = sharedStoredText(STORAGE_KEY).read();
   if (raw === "flat" || raw === "byRepo") return raw;
-  return sharedStoredText(LEGACY_KEY).read() === "false" ? "flat" : "byRepo";
+  return raw === null && sharedStoredText(LEGACY_KEY).read() === "false" ? "flat" : "byRepo";
 }
 
 function readHideOrgNameFromStorage(): boolean {

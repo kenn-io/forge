@@ -2288,3 +2288,8 @@ describe("createDiffStore loadDiff", () => {
     expect(store.getVisibleFileList()?.files.map((file) => file.path)).toEqual(["src/App.test.ts"]);
   });
 });
+
+it("defaults the tab width when the stored value has trailing text", () => {
+  localStorage.setItem("diff-tab-width", "2garbage");
+  expect(createDiffStore({ client: testClient() }).getTabWidth()).toBe(4);
+});

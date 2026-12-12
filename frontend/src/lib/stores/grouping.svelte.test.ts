@@ -22,3 +22,9 @@ it("retains grouping choices after blocked writes and reopening", () => {
   reopened.setGroupingMode("byRepo");
   reopened.setHideOrgName(false);
 });
+
+it("defaults to repository grouping when the current setting is malformed", () => {
+  localStorage.setItem("kenn-forge:groupingMode", "invalid");
+  localStorage.setItem("kenn-forge:groupByRepo", "false");
+  expect(createGroupingStore().getGroupingMode()).toBe("byRepo");
+});

@@ -1,7 +1,6 @@
 import { createListPaging } from "./list-paging.svelte.js";
 import { untrack } from "svelte";
-import { sharedStoredText } from "../utils/stored-text.js";
-import type { SettingCodec } from "@kenn-io/kit-ui";
+import { visitSetting } from "./visit-setting.js";
 import { Effect } from "effect";
 import { reuseUnchanged } from "../utils/reuse-unchanged.js";
 import { executeGeneratedApiRequest, GeneratedApi } from "../api/generated-api.js";
@@ -138,25 +137,6 @@ function normalizePersistedLabels(value: unknown): LabelFilters {
   return filters;
 }
 
-function visitSetting<T>(key: string, fallback: T, codec: SettingCodec<T>) {
-  const storage = sharedStoredText(key);
-  const text = storage.read();
-  let value = $state.raw<T>(text === null ? fallback : (codec.parse(text) ?? fallback));
-  return {
-    get value() {
-      return value;
-    },
-    set(next: T) {
-      value = next;
-      storage.write(codec.format?.(next) ?? String(next));
-    },
-    reset() {
-      value = fallback;
-      storage.write(null);
-    },
-  };
-}
-
 function createPullFiltersSetting() {
   const defaults: PersistedPullFilters = { state: "open", starred: false, attributes: [], labels: new Map() };
   return visitSetting<PersistedPullFilters>(PULL_FILTERS_STORAGE_KEY, defaults, {
@@ -190,62 +170,67 @@ function createPullFiltersSetting() {
   });
 }
 
+const filtersSetting = createPullFiltersSetting();
+
+const stackTreeSetting = visitSetting("kenn-forge:pullStackTree", false, {
+  parse: (text) => text === "1",
+  format: (value) => (value ? "1" : "0"),
+});
+const listLayoutSetting = visitSetting<PullListLayout>("kenn-forge:pullListLayout", "rows", {
+  parse: (text) => (text === "table" ? "table" : "rows"),
+});
+
+const tableHiddenPartsSetting = visitSetting<PullTablePart[]>("kenn-forge:pullTableHiddenParts", [], {
+  parse(text) {
+    try {
+      const stored: unknown = JSON.parse(text);
+      return Array.isArray(stored) ? PULL_TABLE_PARTS.filter((part) => stored.includes(part)) : [];
+    } catch {
+      return undefined;
+    }
+  },
+  format: (value) => JSON.stringify(value),
+});
+
 export function createPullsStore(opts: PullsStoreOptions) {
   const runtime = opts.runtime;
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
   const getGroupByRepo = opts.getGroupByRepo ?? (() => false);
-
-  const stackTree = visitSetting("kenn-forge:pullStackTree", false, {
-    parse: (text) => text === "1",
-    format: (value) => (value ? "1" : "0"),
-  });
+  let stackTree = $state.raw(stackTreeSetting.value);
   let selectionVersion = $state(0);
   let stackExpansion = $state<Record<string, { expanded: boolean; selectionVersion: number }>>({});
 
   function getStackTree(): boolean {
-    return stackTree.value;
+    return stackTree;
   }
 
   function setStackTree(value: boolean): void {
-    stackTree.set(value);
+    stackTree = value;
+    stackTreeSetting.set(value);
   }
 
-  // A per-browser display choice, like the theme: Settings > Appearance sets it.
-  const listLayout = visitSetting<PullListLayout>("kenn-forge:pullListLayout", "rows", {
-    parse: (text) => (text === "table" ? "table" : "rows"),
-  });
+  let listLayout = $state.raw(listLayoutSetting.value);
 
   function getListLayout(): PullListLayout {
-    return listLayout.value;
+    return listLayout;
   }
 
   function setListLayout(value: PullListLayout): void {
-    listLayout.set(value);
+    listLayout = value;
+    listLayoutSetting.set(value);
   }
 
-  // The hidden parts are stored, so a part added later shows until someone hides it.
-  const tableHiddenParts = visitSetting<PullTablePart[]>("kenn-forge:pullTableHiddenParts", [], {
-    parse(text) {
-      try {
-        const stored: unknown = JSON.parse(text);
-        return Array.isArray(stored) ? PULL_TABLE_PARTS.filter((part) => stored.includes(part)) : [];
-      } catch {
-        return undefined;
-      }
-    },
-    format: (value) => JSON.stringify(value),
-  });
+  let tableHiddenParts = $state.raw(tableHiddenPartsSetting.value);
 
   function isTablePartShown(part: PullTablePart): boolean {
-    return !tableHiddenParts.value.includes(part);
+    return !tableHiddenParts.includes(part);
   }
 
   function setTablePartShown(part: PullTablePart, shown: boolean): void {
-    tableHiddenParts.set(
-      PULL_TABLE_PARTS.filter((candidate) =>
-        candidate === part ? !shown : tableHiddenParts.value.includes(candidate),
-      ),
+    tableHiddenParts = PULL_TABLE_PARTS.filter((candidate) =>
+      candidate === part ? !shown : tableHiddenParts.includes(candidate),
     );
+    tableHiddenPartsSetting.set(tableHiddenParts);
   }
 
   function toggleStack(key: string, expanded: boolean): void {
@@ -253,7 +238,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   }
 
   function getSidebarRows(items: PullRequest[]): PullSidebarRow[] {
-    if (!stackTree.value) return items.map((pr) => ({ pr, depth: 0, stackKey: "", memberCount: 0, expanded: false }));
+    if (!stackTree) return items.map((pr) => ({ pr, depth: 0, stackKey: "", memberCount: 0, expanded: false }));
     return groupPullStacks(items).flatMap(({ key, members }) => {
       const override = stackExpansion[key];
       const selection = selectedPR;
@@ -272,7 +257,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   // --- state ---
 
-  const filtersSetting = createPullFiltersSetting();
   const persistedFilters = filtersSetting.value;
 
   // List responses are only ever replaced, never mutated, so skip deep proxies.
@@ -312,7 +296,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     const filters = { state: filterState, starred: filterStarred, attributes: attributeFilters, labels: labelFilters };
     const hasCustomState = filterState !== "open" && VALID_PULL_STATES.has(filterState);
     if (!hasCustomState && !filterStarred && attributeFilters.length === 0 && labelFilters.size === 0) {
-      filtersSetting.reset();
+      filtersSetting.remove();
     } else {
       filtersSetting.set(filters);
     }
@@ -471,7 +455,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function getNavigationIndex(list: PullRequest[], selection: PullSelection): number {
     const index = list.findIndex((pr) => pullMatchesSelection(pr, selection));
-    if (index >= 0 || !stackTree.value) return index;
+    if (index >= 0 || !stackTree) return index;
     // A manually hidden child keeps its detail open; use its visible root as the cursor.
     const group = getDisplayGroups().find((items) => items.some((pr) => pullMatchesSelection(pr, selection)));
     const stack =

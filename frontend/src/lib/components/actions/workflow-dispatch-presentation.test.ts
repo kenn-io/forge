@@ -115,6 +115,15 @@ describe("workflow dispatch presentation", () => {
     });
   });
 
+  it("carries a failed catalog reload on the idle state", () => {
+    const failed: WorkflowActionsSnapshot = { ...snapshot(), catalogRefreshErrors: { "deploy.yml": reloadFailure } };
+    expect(workflowDispatchPresentation(failed, "deploy.yml")).toEqual({
+      kind: "idle",
+      reloadError: "Catalog transport failed.",
+    });
+    expect(workflowDispatchPresentation(failed, "other.yml")).toEqual({ kind: "idle" });
+  });
+
   it("uses the shared reload fallback and cycle-specific conflict error", () => {
     expect(workflowDispatchPresentation(snapshot({ kind: "failed", error: conflict }), "deploy.yml")).toEqual({
       kind: "conflict",

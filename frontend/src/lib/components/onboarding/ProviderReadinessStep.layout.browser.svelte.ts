@@ -86,4 +86,34 @@ describe("ProviderReadinessStep layout", () => {
     expect(Math.abs(host.top - token.top)).toBeLessThan(1);
     expect(host.width).toBeLessThan(token.width);
   });
+
+  it("keeps the GitHub host and token hint within a narrow dialog", async () => {
+    await page.viewport(1280, 900);
+    await render(ProviderConnect, {
+      props: {
+        provider: "github",
+        initialHost: "github.com",
+        fixedHost: true,
+        onConnected: () => {},
+        onCancel: () => {},
+      },
+      target: Object.assign(document.body.appendChild(document.createElement("div")), {
+        style: "width: 400px",
+      }),
+    });
+    const host = document.querySelector<HTMLElement>(".host")!;
+    host.style.lineHeight = "24px";
+    const lineHeight = parseFloat(getComputedStyle(host).lineHeight);
+    expect(host.getBoundingClientRect().height).toBeLessThan(lineHeight * 2);
+    const connect = document.querySelector<HTMLElement>(".connect")!;
+    expect(connect.scrollWidth).toBeLessThanOrEqual(connect.clientWidth);
+    const hintElement = document.querySelector<HTMLElement>(".hint")!;
+    hintElement.style.lineHeight = "20px";
+    const hint = hintElement.getBoundingClientRect();
+    const buttons = [...document.querySelectorAll<HTMLElement>(".fields button")];
+    const cancel = buttons[buttons.length - 1]!.getBoundingClientRect();
+    expect(Math.abs(hint.right - cancel.right)).toBeLessThan(1);
+    const hintLineHeight = parseFloat(getComputedStyle(hintElement).lineHeight);
+    expect(hint.height).toBeLessThan(hintLineHeight * 3);
+  });
 });

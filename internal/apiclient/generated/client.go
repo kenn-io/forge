@@ -12123,6 +12123,31 @@ func (o *StoreTerminalPasteImageRequestOptions) GetHeader() (map[string]string, 
 	return runtime.AsMap[string](o.Header)
 }
 
+// GetToolingStatusRequestOptions is the options needed to make a request to GetToolingStatus.
+type GetToolingStatusRequestOptions struct {
+	Query *GetToolingStatusQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetToolingStatusRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetToolingStatusRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetToolingStatusRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetToolingStatusRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // SetActiveWorktreeRequestOptions is the options needed to make a request to SetActiveWorktree.
 type SetActiveWorktreeRequestOptions struct {
 	Body *SetActiveWorktreeBody
@@ -14142,7 +14167,7 @@ type ClientInterface interface {
 	ExportBrowserTracesWithResponse(ctx context.Context, options *ExportBrowserTracesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExportBrowserTracesResp, error)
 	WriteTerminalClipboardWithResponse(ctx context.Context, options *WriteTerminalClipboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*WriteTerminalClipboardResp, error)
 	StoreTerminalPasteImageWithResponse(ctx context.Context, options *StoreTerminalPasteImageRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StoreTerminalPasteImageResp, error)
-	GetToolingStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error)
+	GetToolingStatusWithResponse(ctx context.Context, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error)
 	SetActiveWorktreeWithResponse(ctx context.Context, options *SetActiveWorktreeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SetActiveWorktreeResp, error)
 	GetVersionWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetVersionResp, error)
 	GetExecutionWorkerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetExecutionWorkerResp, error)
@@ -41402,12 +41427,17 @@ func (c *Client) StoreTerminalPasteImageWithResponse(ctx context.Context, option
 }
 
 // GetToolingStatus Report git/gh/glab availability, CLI auth, and active GitHub token readiness
-func (c *Client) GetToolingStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error) {
+func (c *Client) GetToolingStatusWithResponse(ctx context.Context, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error) {
 	var err error
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"refresh": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/tooling-status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/tooling-status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -51748,11 +51778,16 @@ func (c *Client) StoreTerminalPasteImageRaw(ctx context.Context, httpClient *htt
 }
 
 // GetToolingStatusRaw returns an unread response. The caller must close its body.
-func (c *Client) GetToolingStatusRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+func (c *Client) GetToolingStatusRaw(ctx context.Context, httpClient *http.Client, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"refresh": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/tooling-status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/tooling-status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -59918,16 +59953,21 @@ func NewStoreTerminalPasteImageRequest(ctx context.Context, baseURL string, opti
 }
 
 // NewGetToolingStatusRequest constructs a typed request for a caller-owned transport.
-func NewGetToolingStatusRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+func NewGetToolingStatusRequest(ctx context.Context, baseURL string, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
 	if err != nil {
 		return nil, err
 	}
 	c := NewClient(apiClient)
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"refresh": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/tooling-status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/tooling-status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -65063,6 +65103,11 @@ type TriggerSyncQuery struct {
 
 	// OnlyRepo Optional repository filters to sync exclusively. Accepts repeated provider|platform_host/repo_path values or comma-separated values.
 	OnlyRepo []string `json:"only_repo,omitempty"`
+}
+
+type GetToolingStatusQuery struct {
+	// Refresh Probe again instead of serving a status cached in the last 30 seconds
+	Refresh *bool `json:"refresh,omitempty"`
 }
 
 type ListWorklistsQuery struct {

@@ -75,3 +75,12 @@ export function firstUnavailableGate(...ops: (OperationAvailability | undefined)
   }
   return availableGate;
 }
+
+/**
+ * Whether a missing-credential gate is answered by the sign-in notice, which
+ * says why the writes are off, so the control's own reason stays hidden.
+ * Only github.com has an account sign-in.
+ */
+export function showsCredentialNotice(op: OperationAvailability | undefined, host: string): boolean {
+  return op?.code === "missing_write_credential" && host.toLowerCase() === "github.com";
+}

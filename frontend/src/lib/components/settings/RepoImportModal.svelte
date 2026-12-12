@@ -18,6 +18,7 @@
   } from "../../stores/settings-workflow.js";
   import Modal from "../shared/Modal.svelte";
   import RepoPreviewTable from "./RepoPreviewTable.svelte";
+  import RestartSetting from "./RestartSetting.svelte";
   import { defaultRepoImportProvider, repoImportProvider, repoImportProviders } from "./repoImportProviders.js";
   import {
     applyRangeSelection,
@@ -64,6 +65,7 @@
   let error = $state<string | null>(null);
   let missingCredential = $state<{ provider: string; host: string } | undefined>();
   let connecting = $state(false);
+  let restartRequired = $state(false);
   let previewExecution: AppExecution<void, never> | null = null;
 
   const sortedRows = $derived(sortRows(rows, sort));
@@ -110,6 +112,7 @@
     error = null;
     missingCredential = undefined;
     connecting = false;
+    restartRequired = false;
     submitting = false;
   }
 
@@ -297,8 +300,11 @@
       {#if error}
         <div class="error-msg" role="alert">{error}{#if missingCredential && hub}{" "}<HubAccountsLink {hub} />{:else if missingCredential && !connecting}<Button class="error-action" onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
         {#if missingCredential && connecting && !hub}
-          <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) error = "Token saved. Restart Forge to use it."; else handlePreview(); }} />
+          <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) { error = null; restartRequired = true; } else handlePreview(); }} />
         {/if}
+      {/if}
+      {#if restartRequired}
+        <RestartSetting onRestarted={() => { restartRequired = false; handlePreview(); }}>Restart Forge to use this token.</RestartSetting>
       {/if}
 
       {#if rows.length > 0}

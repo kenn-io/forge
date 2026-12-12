@@ -243,10 +243,10 @@ test.describe("missing write credential gates non-merge mutations", () => {
     await expect(closeButton).toHaveAttribute("title", MISSING_CREDENTIAL_REASON);
     await closeButton.click({ force: true });
 
-    // The comment composer surfaces the reason and refuses to submit.
+    // The comment composer refuses to submit and the notice explains why.
     const commentSubmit = page.locator(".comment-box .submit-btn");
     await expect(commentSubmit).toBeDisabled();
-    await expect(page.locator(".comment-box .error-msg")).toContainText(MISSING_CREDENTIAL_REASON);
+    await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toBeVisible();
 
     // The label editor cannot open.
     const labelButton = page.locator(".btn--labels").first();
@@ -285,6 +285,67 @@ test.describe("missing write credential gates non-merge mutations", () => {
     await expect(reviewerChip).toHaveAttribute("title", MISSING_CREDENTIAL_REASON);
 
     expect(mutationCalls).toEqual([]);
+  });
+
+  test("signing in from the notice enables Merge", async ({ page }) => {
+    await mockApi(page);
+    const openPR = { ...draftPR, IsDraft: false, Title: "Open PR on an app-only host" };
+    let signedIn = false;
+    const currentOps = () =>
+      signedIn ? Object.fromEntries(Object.keys(operations).map((name) => [name, { available: true }])) : operations;
+
+    await page.route("**/api/v1/accounts", async (route) => {
+      if (route.request().method() === "POST") {
+        signedIn = true;
+        await route.fulfill({
+          json: { kind: "github", host: "github.com", login: "user", ready: true, restartRequired: false },
+        });
+        return;
+      }
+      await route.fulfill({ json: { accounts: [] } });
+    });
+    await page.route(`**/api/v1/pulls/github/acme/widgets/${openPR.Number}`, async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.fallback();
+        return;
+      }
+      const envelope = detailEnvelopePR(openPR) as { repo: Record<string, unknown> };
+      envelope.repo = { ...envelope.repo, platform_repo_id: 4242, operations: currentOps() };
+      await route.fulfill({ json: envelope });
+    });
+    await page.route("**/api/v1/repo/github/acme/widgets", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        json: {
+          ID: openPR.RepoID,
+          Owner: "acme",
+          Name: "widgets",
+          AllowSquashMerge: true,
+          AllowMergeCommit: true,
+          AllowRebaseMerge: true,
+          ViewerCanMerge: true,
+          LastSyncStartedAt: "2026-04-01T12:00:00Z",
+          LastSyncCompletedAt: "2026-04-01T12:00:30Z",
+          LastSyncError: "",
+          CreatedAt: "2026-03-01T00:00:00Z",
+          operations: currentOps(),
+        },
+      });
+    });
+    await page.goto(`/pulls/github/acme/widgets/${openPR.Number}`);
+    await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toBeVisible();
+    await expect(page.locator(".btn--merge").first()).toBeDisabled();
+    await expect(page.getByText(/Merge unavailable/)).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Add a GitHub token" }).click();
+    await page.getByLabel("Token").fill("example-token");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+
+    await expect(page.locator(".btn--merge").first()).toBeEnabled();
+    await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toHaveCount(0);
   });
 
   test("a REST rate limit on update_content disables content edits with the retry reason", async ({ page }) => {
@@ -482,7 +543,7 @@ test.describe("missing write credential gates non-merge mutations", () => {
 
     const commentSubmit = page.locator(".comment-box .submit-btn");
     await expect(commentSubmit).toBeDisabled();
-    await expect(page.locator(".comment-box .error-msg")).toContainText(MISSING_CREDENTIAL_REASON);
+    await expect(page.getByText("Commenting and editing this issue need your GitHub account.")).toBeVisible();
 
     const labelButton = page.locator(".btn--labels").first();
     await expect(labelButton).toBeDisabled();

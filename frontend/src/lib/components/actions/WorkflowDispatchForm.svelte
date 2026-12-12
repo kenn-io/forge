@@ -43,28 +43,76 @@
     onreload,
     onnewcycle,
   }: Props = $props();
+  type DeclaredInput = NonNullable<Workflow["inputs"]>[number];
   interface Draft {
     readonly ref: string;
     readonly definitionKey: string;
     readonly values: Readonly<Record<string, unknown>>;
+    // The definition's inputs and the names the user set, so a reload can carry them over.
+    readonly inputs: readonly DeclaredInput[];
+    readonly touched: readonly string[];
   }
+  // One draft per workflow and ref; its definitionKey says which definition it was edited against.
   let drafts = $state<Record<string, Draft>>({});
   let submittedKeys = $state<Record<string, boolean>>({});
   let admissions = $state<Record<string, { blocked: boolean; ownerObserved: boolean }>>({});
   const draftKey = $derived(`${workflow.id}\u0000${workflow.definition_sha}\u0000${initialRef}`);
+  const draftFamily = $derived(`${workflow.id}\u0000${initialRef}`);
+  // A draft is current only for the definition and environment list it was checked against.
+  const draftSourceKey = $derived(`${draftKey}\u0000${environments.map((environment) => environment.name).join("\u0000")}`);
+
+  // A choice or environment value fits while the live options still list it; blank always fits.
+  function fits(input: DeclaredInput, value: unknown): boolean {
+    if (input.type !== "choice" && input.type !== "environment") return true;
+    if (typeof value !== "string") return false;
+    if (value === "") return true;
+    return input.type === "choice"
+      ? (input.options ?? []).includes(value)
+      : environments.some((environment) => environment.name === value);
+  }
+
+  // A choice or environment default the provider no longer lists is undefined, so the user must choose again.
+  function defaultValue(input: DeclaredInput): unknown {
+    if (!input.has_default) return input.type === "boolean" ? false : "";
+    return fits(input, input.default) ? input.default : undefined;
+  }
+
+  // A value the user set carries over while it still fits the new input. One that no longer fits
+  // becomes undefined, so the user must choose again and the old value can't return on a later reload.
+  function carriedValue(before: DeclaredInput, input: DeclaredInput, value: unknown, touched: boolean): { carried: boolean; value: unknown } {
+    if (!touched || before.type !== input.type) return { carried: false, value: defaultValue(input) };
+    if (value === undefined) return { carried: true, value };
+    return { carried: true, value: fits(input, value) ? value : undefined };
+  }
+
+  // A reloaded definition of the same workflow keeps the ref and every input the user
+  // edited; other inputs take the new definition's defaults.
   const defaultDraft = $derived.by<Draft>(() => {
-    return {
-      definitionKey: draftKey,
-      ref: initialRef,
-      values: Object.fromEntries(
-        (workflow.inputs ?? []).map((input) => [
-          input.name,
-          input.has_default ? input.default : input.type === "boolean" ? false : "",
-        ]),
-      ),
-    };
+    const declared = workflow.inputs ?? [];
+    const previous = drafts[draftFamily];
+    const carriedNames: string[] = [];
+    const values = Object.fromEntries(
+      declared.map((input) => {
+        const before = previous?.inputs.find((candidate) => candidate.name === input.name);
+        const next = before === undefined
+          ? { carried: false, value: defaultValue(input) }
+          : carriedValue(before, input, previous?.values[input.name], previous?.touched.includes(input.name) === true);
+        if (next.carried) carriedNames.push(input.name);
+        return [input.name, next.value];
+      }),
+    );
+    return { definitionKey: draftSourceKey, ref: previous?.ref ?? initialRef, values, inputs: declared, touched: carriedNames };
   });
-  const draft = $derived(drafts[draftKey] ?? defaultDraft);
+
+  function edited(next: Draft, input?: string): Draft {
+    return input === undefined || next.touched.includes(input) ? next : { ...next, touched: [...next.touched, input] };
+  }
+  const stored = $derived(drafts[draftFamily]);
+  const draft = $derived(stored?.definitionKey === draftSourceKey ? stored : defaultDraft);
+  // Store the carried-over draft once the definition changes, so a later reload starts from what was shown.
+  $effect.pre(() => {
+    if (stored !== undefined && stored.definitionKey !== draftSourceKey) drafts[draftFamily] = defaultDraft;
+  });
   const submitted = $derived(submittedKeys[draftKey] === true);
   const admitted = $derived(admissions[draftKey]?.blocked === true);
   const pending = $derived(presentation.kind === "pending");
@@ -100,7 +148,7 @@
       : environments.map((environment) => environment.name);
     const placeholder = input.type === "environment"
       ? "Select an environment"
-      : draft.values[input.name] === ""
+      : draft.values[input.name] === "" || draft.values[input.name] === undefined
         ? "Select an option"
         : undefined;
     return [
@@ -156,6 +204,8 @@
       const missing = value === undefined || value === null || value === "" || (input.type === "string" && String(value).trim() === "");
       if (input.required && missing) {
         next[input.name] = `${input.name} is required.`;
+      } else if (value === undefined) {
+        next[input.name] = "Choose a value or leave it blank to use the workflow's default.";
       } else if (!missing && input.type === "number" && (typeof value !== "number" || !Number.isFinite(value))) {
         next[input.name] = `${input.name} must be a finite number.`;
       }
@@ -233,7 +283,7 @@
         <input
           aria-label="Git ref"
           value={draft.ref}
-          oninput={(event) => { drafts[draftKey] = { ...draft, ref: event.currentTarget.value }; }}
+          oninput={(event) => { drafts[draftFamily] = edited({ ...draft, ref: event.currentTarget.value }); }}
           disabled={controlsDisabled}
           required
           aria-required="true"
@@ -251,7 +301,7 @@
               checked={draft.values[input.name] === true}
               disabled={controlsDisabled}
               {...(input.required ? { ariaDescribedby: requiredDescriptionId } : {})}
-              onchange={(checked) => { drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: checked } }; }}
+              onchange={(checked) => { drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: checked } }, input.name); }}
             >
               {input.name}{#if input.required} <span aria-hidden="true">*</span>{/if}
             </Checkbox>
@@ -277,10 +327,10 @@
                   options={dropdownOptions(input)}
                   disabled={controlsDisabled}
                   onchange={(value) => {
-                    drafts[draftKey] = {
+                    drafts[draftFamily] = edited({
                       ...draft,
                       values: { ...draft.values, [input.name]: value },
-                    };
+                    }, input.name);
                   }}
                 />
               </div>
@@ -293,7 +343,7 @@
                 required={input.required}
                 aria-required={input.required ? "true" : undefined}
                 value={String(draft.values[input.name] ?? "")}
-                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }; }}
+                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }, input.name); }}
                 aria-invalid={errors[input.name] ? "true" : undefined}
                 aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
               />
@@ -304,8 +354,11 @@
         </div>
       {/each}
 
-      {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}</p>{/if}
-      <Button type="submit" size="sm" tone="workflow" surface="solid" disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}>{pending || admitted ? "Running workflow…" : "Run workflow"}</Button>
+      {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}{#if presentation.kind === "idle" && presentation.reloadError}{" "}{presentation.reloadError}{/if}</p>{/if}
+      <div class="form-actions">
+        <Button type="submit" size="sm" tone="workflow" surface="solid" disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}>{pending || admitted ? "Running workflow…" : "Run workflow"}</Button>
+        {#if onreload && (unavailableInputReason || workflow.available === false)}<Button type="button" size="sm" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
+      </div>
     </form>
   {/if}
 </div>
@@ -315,6 +368,7 @@
   .dispatch-form, .field, .dispatch-outcome { display: grid; gap: var(--space-2); }
   .dispatch-form, .dispatch-outcome { gap: var(--space-5); justify-items: start; }
   .dispatch-form > :global(*), .dispatch-outcome > :global(*) { max-width: 100%; }
+  .form-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
   .field, .notice, .run-details { justify-self: stretch; min-width: 0; }
   h2, .notice, .run-details { margin: 0; }
   h2 { font-size: var(--font-size-md); font-weight: 650; color: var(--text-primary); overflow-wrap: anywhere; }

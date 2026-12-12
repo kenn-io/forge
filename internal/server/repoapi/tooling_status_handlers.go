@@ -82,23 +82,28 @@ func (c *ToolingStatusCache) Invalidate() {
 	c.body = nil
 }
 
+type toolingStatusInput struct {
+	Refresh bool `query:"refresh" doc:"Probe again instead of serving a status cached in the last 30 seconds"`
+}
+
 func (s *Handlers) GetToolingStatus(
-	ctx context.Context, _ *struct{},
+	ctx context.Context, input *toolingStatusInput,
 ) (*toolingStatusOutput, error) {
 	out := &toolingStatusOutput{}
-	out.Body = s.toolingStatusCached(ctx)
+	out.Body = s.toolingStatusCached(ctx, input.Refresh)
 	return out, nil
 }
 
 // toolingStatusCached returns the cached status when fresh, probing
-// otherwise. The probe runs under the cache lock: concurrent first
-// requests coalesce into one subprocess sweep instead of racing.
-func (s *Handlers) toolingStatusCached(ctx context.Context) ToolingStatusBody {
+// otherwise or when force is set, since the server can't see a terminal
+// `gh auth login`. The probe runs under the cache lock: concurrent
+// unforced requests coalesce into one subprocess sweep instead of racing.
+func (s *Handlers) toolingStatusCached(ctx context.Context, force bool) ToolingStatusBody {
 	c := s.ToolingStatus
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := (*s.Now)()
-	if c.body != nil && now.Sub(c.probedA) < toolingStatusCacheTTL {
+	if !force && c.body != nil && now.Sub(c.probedA) < toolingStatusCacheTTL {
 		return *c.body
 	}
 	body := s.probeToolingStatus(ctx)

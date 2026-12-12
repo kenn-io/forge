@@ -14,6 +14,7 @@
     settingsErrorMessage,
     type GitHubTeam,
     type GitHubTeamRepository,
+    type SettingsReadError,
   } from "../stores/settings-workflow.js";
   import {
     selectionForTeamRepositories,
@@ -21,6 +22,8 @@
     type RepoTeamOrg,
   } from "../stores/repo-presets.js";
   import { parseRepoFilterValue } from "../stores/filter.svelte.js";
+  import { problemMissingCredential } from "../api/problems.js";
+  import CredentialNotice from "./accounts/CredentialNotice.svelte";
   import DialogButton from "./shared/DialogButton.svelte";
   import Modal from "./shared/Modal.svelte";
 
@@ -43,7 +46,7 @@
   type Load<T> =
     | { status: "idle" }
     | { status: "loading" }
-    | { status: "failed"; message: string }
+    | { status: "failed"; message: string; credentialHost?: string | undefined }
     | { status: "loaded"; value: T };
 
   const orgKey = (org: RepoTeamOrg) => `${org.platform_host}/${org.owner}`;
@@ -105,6 +108,12 @@
   );
   const selection = $derived(complete ? matched : undefined);
 
+  // A missing GitHub sign-in shows the sign-in notice beside the message.
+  function failedRead(failure: SettingsReadError) {
+    const credential = failure._tag === "ApiProblemError" ? problemMissingCredential(failure.problem) : undefined;
+    return { status: "failed" as const, message: settingsErrorMessage(failure), credentialHost: credential?.host };
+  }
+
   // Each read interrupts the one before it so a replaced reply never lands.
   function loadTeams(org: RepoTeamOrg): void {
     teamsExecution?.interrupt();
@@ -119,7 +128,7 @@
       }).pipe(
         Effect.match({
           onFailure: (failure) => {
-            teams = { status: "failed", message: settingsErrorMessage(failure) };
+            teams = failedRead(failure);
           },
           onSuccess: (value) => {
             teams = { status: "loaded", value };
@@ -144,7 +153,7 @@
       }).pipe(
         Effect.match({
           onFailure: (failure) => {
-            teamRepos = { status: "failed", message: settingsErrorMessage(failure) };
+            teamRepos = failedRead(failure);
           },
           onSuccess: (value) => {
             teamRepos = { status: "loaded", value };
@@ -183,6 +192,10 @@
     if (onRetry && teamRepos.status === "loaded" && catalogReady && !complete) return onRetry;
     return undefined;
   });
+
+  const credentialHost = $derived(
+    teams.status === "failed" ? teams.credentialHost : teamRepos.status === "failed" ? teamRepos.credentialHost : undefined,
+  );
 
   function apply(): void {
     if (selection === undefined) return;
@@ -227,7 +240,9 @@
       />
     </div>
 
-    {#if teams.status === "failed"}
+    {#if credentialHost !== undefined}
+      <CredentialNotice host={credentialHost} message="Team lookup needs your GitHub account." onReady={() => retry?.()} />
+    {:else if teams.status === "failed"}
       <p class="team-picker-error" role="alert">{teams.message}</p>
     {:else if teams.status === "loaded" && teams.value.length === 0}
       <p class="team-picker-note" role="status">
@@ -271,6 +286,7 @@
 <style>
   .team-picker-content {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
 

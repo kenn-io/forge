@@ -1,4 +1,5 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick, type ComponentProps } from "svelte";
@@ -626,7 +627,7 @@ function enableWorkflowActions(detail: PullDetail): void {
   });
 }
 
-function workflowClient(detail: PullDetail) {
+function workflowClient(detail: PullDetail, workflows: readonly object[] = [releaseWorkflow]) {
   const repoSettings = {
     AllowSquashMerge: true,
     AllowMergeCommit: false,
@@ -640,7 +641,7 @@ function workflowClient(detail: PullDetail) {
         data: {
           repo: detail.repo,
           environments: [],
-          workflows: [releaseWorkflow],
+          workflows,
         },
       };
     }
@@ -724,6 +725,20 @@ describe("PullDetail provider workflow actions", () => {
       expect(screen.queryByText("GitHub Actions")).toBeNull();
     },
   );
+
+  it("opens a workflow GitHub rejected so Reload workflows can recover it", async () => {
+    const detail = pullDetail();
+    enableWorkflowActions(detail);
+    const rejected = { ...releaseWorkflow, available: false, unavailable_reason: "Invalid workflow file: line 3." };
+    const api = workflowClient(detail, [rejected]);
+    renderPullDetail(detail, api.repoSettings, api.client, { actionsModeVisible: true, runtimeClient: api.client });
+    await waitFor(() => {
+      expect(api.GET.mock.calls.some(([path]) => String(path).endsWith("/workflows"))).toBe(true);
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Run workflow" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Release" }));
+    expect(await screen.findByRole("button", { name: "Reload workflows" })).toBeTruthy();
+  });
 
   it("demands the exact provider repository and labels its workflow section from provider metadata", async () => {
     const detail = pullDetail();
@@ -2916,6 +2931,42 @@ describe("PullDetail approvals", () => {
     });
     expect(button.disabled).toBe(true);
     expect(button.title).toBe("No user credential for writes on github.com");
+  });
+
+  it("keeps the credential reason off the comment box while the sign-in notice shows", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.comment_mutation = true;
+
+    const repoSettings = {
+      AllowSquashMerge: true,
+      AllowMergeCommit: false,
+      AllowRebaseMerge: false,
+      ViewerCanMerge: true,
+      operations: repoOperations({
+        add_comment: {
+          available: false,
+          code: "missing_write_credential",
+          unavailable_reason: "No user credential for writes on github.com",
+        },
+      }),
+    };
+    renderPullDetail(detail, repoSettings, undefined, {
+      runtimeClient: {
+        GET: vi.fn(async (path: string) => ({
+          data:
+            path === "/settings/local"
+              ? makeStartupSnapshot()
+              : path === "/snapshot"
+                ? { hosts: [], workspaces: [] }
+                : repoSettings,
+        })),
+        POST: vi.fn(),
+      },
+    });
+
+    expect(await screen.findByText("Merging, reviewing, and commenting need your GitHub account.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
+    expect(screen.queryByText("No user credential for writes on github.com")).toBeNull();
   });
 
   describe("Convert to draft action", () => {

@@ -15,9 +15,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/server/operationapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -72,6 +74,17 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 	t.Run("github", testGitHubAccountStartsHostDuringReload)
 }
 
+type accountConnectProbeClient struct {
+	*serverfake.MockGH
+	err   error
+	calls int
+}
+
+func (c *accountConnectProbeClient) ProbeWriteCredential(context.Context) error {
+	c.calls++
+	return c.err
+}
+
 func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bound=%t", bound), func(t *testing.T) {
@@ -97,6 +110,33 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 			require.Contains(t, res.Body.String(), fmt.Sprintf(`"restartRequired":%t`, !bound))
 		})
 	}
+}
+
+func TestConnectGitHubAccountClearsCachedWriteCredential(t *testing.T) {
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
+	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
+	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
+	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
+	client := &accountConnectProbeClient{MockGH: &serverfake.MockGH{}, err: tokenauth.ErrMissingToken}
+	route := &ghclient.Route{Key: ghclient.RouteKey{Host: "github.com"}, Client: client, WriteIdentity: ghclient.IdentityKey{Host: "github.com", Principal: "user:123"}}
+	router, err := ghclient.NewHostRouter("github.com", route)
+	require.NoError(t, err)
+	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(context.Context, *config.Config, string, string) error { return nil })
+	repo := db.Repo{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget"}
+	require.Equal(t, operationapi.AvailabilityCodeMissingWriteCredential, srv.WriteCredentialGateForRepo(repo).Code)
+	require.Equal(t, operationapi.AvailabilityCodeMissingWriteCredential, srv.WriteCredentialGateForRepo(repo).Code)
+	require.Equal(t, 1, client.calls)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","token":"example-token"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1:8091"
+	res := httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	client.err = nil
+	require.Empty(t, srv.WriteCredentialGateForRepo(repo).Code)
+	require.Equal(t, 2, client.calls)
 }
 
 func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {

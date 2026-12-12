@@ -561,9 +561,9 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 		metadata, ok := readKataProjectTOML(project.LocalPath)
 		tier := -1
 		switch {
-		case ok && metadata.matchesProjectUID(projectUID):
+		case ok && (!local || metadata.Version == 1) && metadata.matchesProjectUID(projectUID):
 			tier = 0
-		case name != "" && ok && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name):
+		case name != "" && ok && (!local || metadata.Version == 1) && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name):
 			tier = 1
 		case !local && name != "" && (!ok || !metadata.hasAnyProjectMetadata()):
 			if !ok {
@@ -756,8 +756,9 @@ func kataTrackedRepoPath(repo db.Repo) string {
 }
 
 type kataProjectTOML struct {
-	UID  string
-	Name string
+	Version int
+	UID     string
+	Name    string
 }
 
 func (project kataProjectTOML) matchesProjectUID(projectUID string) bool {
@@ -821,7 +822,7 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 		identity := strings.TrimSpace(doc.Project.Identity)
 		name = identity[strings.LastIndexAny(identity, "/:")+1:]
 	}
-	return kataProjectTOML{UID: strings.TrimSpace(doc.Project.UID), Name: name}, true
+	return kataProjectTOML{Version: doc.Version, UID: strings.TrimSpace(doc.Project.UID), Name: name}, true
 }
 
 func kataResolvedRepoFromConfig(repo config.Repo) kataResolvedWorkspaceRepo {

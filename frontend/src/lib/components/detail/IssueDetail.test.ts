@@ -665,6 +665,7 @@ describe("IssueDetail activity view", () => {
     );
 
     expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
+    expect(screen.queryByText("No user credential for writes on github.com")).toBeNull();
   });
 });
 

@@ -2811,6 +2811,28 @@ describe("PullDetail approvals", () => {
     expect(button.title).toBe("No user credential for writes on github.com");
   });
 
+  it("shows the credential reason once under the sign-in notice, not again below the comment box", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.comment_mutation = true;
+
+    renderPullDetail(detail, {
+      AllowSquashMerge: true,
+      AllowMergeCommit: false,
+      AllowRebaseMerge: false,
+      ViewerCanMerge: true,
+      operations: repoOperations({
+        add_comment: {
+          available: false,
+          code: "missing_write_credential",
+          unavailable_reason: "No user credential for writes on github.com",
+        },
+      }),
+    });
+
+    expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
+    expect(screen.queryByText("No user credential for writes on github.com")).toBeNull();
+  });
+
   describe("Convert to draft action", () => {
     function draftableDetail(): PullDetail {
       const detail = pullDetail();

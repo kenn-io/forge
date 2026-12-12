@@ -174,9 +174,7 @@ describe("WorkspaceFirstRunPanel", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
 
-    await waitFor(() =>
-      expect(mocks.showFlash).toHaveBeenCalledWith("Couldn't check GitHub status. Try again.", { tone: "danger" }),
-    );
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't check GitHub status. Try again.");
     expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
   });
 

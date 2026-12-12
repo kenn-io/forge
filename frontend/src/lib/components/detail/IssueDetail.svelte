@@ -1833,7 +1833,7 @@
           repoPath={detail.repo.repo_path}
           disabled={staleIssue || !capabilities.comment_mutation || addCommentGate.unavailable}
           editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable ? addCommentGate.reason : undefined}
+          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment, credentialHost) ? addCommentGate.reason : undefined}
         />
       </div>
 

@@ -237,17 +237,19 @@
   });
 
   let checkingTooling = $state(false);
+  let toolingCheckFailed = $state(false);
   let toolingExecution: { interrupt: () => void } | undefined;
 
   // gh installs and sign-ins happen in a terminal, so this asks the server to look again.
   function checkToolingAgain(): void {
     checkingTooling = true;
+    toolingCheckFailed = false;
     toolingExecution = runtime.runCommand(
       refreshToolingStatus.pipe(Effect.ensuring(Effect.sync(() => { checkingTooling = false; }))),
       {
         operation: "refresh first-run tooling",
         safeContext: {},
-        onFailure: () => showFlash("Couldn't check GitHub status. Try again.", { tone: "danger" }),
+        onFailure: () => { toolingCheckFailed = true; },
       },
     );
   }
@@ -446,6 +448,7 @@
             {#if ghReasonShown(action)}
               <div class="first-run-action__check">
                 <Button size="sm" disabled={checkingTooling} onclick={checkToolingAgain}>{checkingTooling ? "Checking…" : "Check again"}</Button>
+                {#if toolingCheckFailed}<p class="first-run-action__check-error" role="alert">Couldn't check GitHub status. Try again.</p>{/if}
               </div>
             {/if}
           {/if}
@@ -729,6 +732,12 @@
   /* Lines up with the reason text above it. */
   .first-run-action__check {
     margin: var(--space-3) 0 0 2px;
+  }
+
+  .first-run-action__check-error {
+    margin: var(--space-2) 0 0;
+    color: var(--accent-red);
+    font-size: var(--font-size-sm);
   }
 
   .first-run-form {

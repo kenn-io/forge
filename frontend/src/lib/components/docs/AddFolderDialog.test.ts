@@ -140,6 +140,33 @@ describe("AddFolderDialog", () => {
     expect(field.value).toBe("/Users/mock/Pro");
   });
 
+  test("Refresh and Up don't act on the old folder while a clicked folder is loading", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    const browse = vi.spyOn(api, "browseDirectories");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    let release: (() => void) | undefined;
+    browse.mockImplementation(
+      (path, signal) =>
+        new Promise((resolve, reject) => {
+          release = () => originalBrowse(path, signal).then(resolve, reject);
+        }),
+    );
+
+    await fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+    await waitFor(() => expect(release).toBeDefined());
+    expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal));
+    expect(screen.getByRole("button", { name: "Up" }).hasAttribute("disabled")).toBe(true);
+    const calls = browse.mock.calls.length;
+    await fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(browse.mock.calls.length).toBe(calls + 1);
+    expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal));
+    release!();
+    await waitFor(() => expect((screen.getByLabelText("Folder to browse") as HTMLInputElement).value).toBe("/Users/mock/Documents"));
+  });
+
   test("a path typed during the first listing can't be swapped for the folder that loads", async () => {
     const api = createMockDocsBackend();
     const originalBrowse = api.browseDirectories.bind(api);

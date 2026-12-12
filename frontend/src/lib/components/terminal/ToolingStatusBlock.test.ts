@@ -111,8 +111,8 @@ describe("ToolingStatusBlock", () => {
       },
     });
 
-    expect(screen.getAllByText("Not installed")).toHaveLength(2);
-    expect(screen.getByLabelText("gh CLI missing").classList.contains("kit-status-dot--unclean")).toBe(true);
+    expect(screen.getAllByText("Not installed (optional)")).toHaveLength(2);
+    expect(screen.getByLabelText("gh CLI missing").classList.contains("kit-status-dot--stale")).toBe(true);
     expect(screen.getByRole("link", { name: "Install gh" }).getAttribute("href")).toBe(
       "https://github.com/cli/cli#installation",
     );

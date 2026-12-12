@@ -36,7 +36,7 @@
   type ProviderTooling = NonNullable<ToolingStatusValue[ProviderToolName]>;
 
   const providerToolNames: ProviderToolName[] = ["gh", "glab"];
-
+  const installURLs: Record<ProviderToolName, string> = { gh: "https://github.com/cli/cli#installation", glab: "https://docs.gitlab.com/cli/" };
 
   const gitStatus = $derived<ToolStatus>(
     tooling?.git
@@ -62,7 +62,7 @@
 
   function providerCliDetail(tool: ProviderTooling | undefined): string {
     if (!tool) return "";
-    if (!tool.available) return "Not installed";
+    if (!tool.available) return "Not installed (optional)";
     if (!tool.authenticated) return tool.host ? `Not authenticated on ${tool.host}` : "Not authenticated";
     const userPart = tool.user ? `as ${tool.user}` : "";
     const hostPart = tool.host ? `on ${tool.host}` : "";
@@ -122,32 +122,32 @@
         {/if}
       </li>
 
-      {#each providerToolNames as providerToolName}
-      {@const providerTool = tooling?.[providerToolName]}
-      {@const status = providerCliStatus(providerTool)}
-      <li class="tooling-row" data-status={status}>
-        <div class="tooling-row__main">
-          <StatusDot
-            animated
-            status={semanticStatuses[status]}
-            label={providerStatusLabel(providerToolName, status)}
-            size={8}
-          />
-          <span class="tooling-row__name">{providerToolName}</span>
-          <span class="tooling-row__detail">{providerCliDetail(providerTool)}</span>
-        </div>
-        {#if status === "missing"}
-          <div class="tooling-row__recovery">
-<a href={providerToolName === "glab" ? "https://docs.gitlab.com/cli/" : "https://github.com/cli/cli#installation"} target="_blank" rel="noopener noreferrer">Install {providerToolName}</a>
+      {#each providerToolNames as providerToolName (providerToolName)}
+        {@const providerTool = tooling?.[providerToolName]}
+        {@const status = providerCliStatus(providerTool)}
+        <li class="tooling-row" data-status={status}>
+          <div class="tooling-row__main">
+            <StatusDot
+              animated
+              status={status === "missing" ? "stale" : semanticStatuses[status]}
+              label={providerStatusLabel(providerToolName, status)}
+              size={8}
+            />
+            <span class="tooling-row__name">{providerToolName}</span>
+            <span class="tooling-row__detail">{providerCliDetail(providerTool)}</span>
           </div>
-        {/if}
-        {#if status === "unauthed"}
-          <div class="tooling-row__recovery">
-            Authenticate with:
-            <CopyCommand command={`${providerToolName} auth login`} label={`${providerToolName} auth command`} />
-          </div>
-        {/if}
-      </li>
+          {#if status === "missing"}
+            <div class="tooling-row__recovery">
+              <a href={installURLs[providerToolName]} target="_blank" rel="noopener noreferrer">Install {providerToolName}</a>
+            </div>
+          {/if}
+          {#if status === "unauthed"}
+            <div class="tooling-row__recovery">
+              Authenticate with:
+              <CopyCommand command={`${providerToolName} auth login`} label={`${providerToolName} auth command`} />
+            </div>
+          {/if}
+        </li>
       {/each}
     </ul>
   </section>

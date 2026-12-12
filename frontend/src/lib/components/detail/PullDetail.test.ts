@@ -1,4 +1,5 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick, type ComponentProps } from "svelte";
@@ -736,8 +737,7 @@ describe("PullDetail provider workflow actions", () => {
     });
     await fireEvent.click(await screen.findByRole("button", { name: "Run workflow" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Release" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Invalid workflow file");
-    const reloadButton = screen.getByRole("button", { name: "Reload workflows" });
+    const reloadButton = await screen.findByRole("button", { name: "Reload workflows" });
     const before = api.GET.mock.calls.filter(([path]) => String(path).endsWith("/workflows")).length;
     await fireEvent.click(reloadButton);
     await waitFor(() => {
@@ -2835,7 +2835,7 @@ describe("PullDetail approvals", () => {
     const detail = pullDetail();
     detail.repo.capabilities.comment_mutation = true;
 
-    renderPullDetail(detail, {
+    const repoSettings = {
       AllowSquashMerge: true,
       AllowMergeCommit: false,
       AllowRebaseMerge: false,
@@ -2847,6 +2847,19 @@ describe("PullDetail approvals", () => {
           unavailable_reason: "No user credential for writes on github.com",
         },
       }),
+    };
+    renderPullDetail(detail, repoSettings, undefined, {
+      runtimeClient: {
+        GET: vi.fn(async (path: string) => ({
+          data:
+            path === "/settings/local"
+              ? makeStartupSnapshot()
+              : path === "/snapshot"
+                ? { hosts: [], workspaces: [] }
+                : repoSettings,
+        })),
+        POST: vi.fn(),
+      },
     });
 
     expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();

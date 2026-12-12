@@ -1871,11 +1871,10 @@ describe("PullDetail pending mutations across selections", () => {
     await fireEvent.click(edit());
     expect(editor().value).not.toBe("Unsent edit");
     await view.rerender({ number: 1 });
-    await screen.findByRole("heading", { name: "Pull request 1" });
-    await waitFor(() => expect(edit()).toBeTruthy());
-    await fireEvent.click(edit());
+    await waitFor(() => expect(editor()).not.toBeNull());
     expect(editor().value).toBe("Unsent edit");
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(editor()).toBeNull();
   });
 
   it.each([

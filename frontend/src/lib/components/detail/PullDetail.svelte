@@ -874,6 +874,25 @@
     labelCatalog = [];
   });
 
+  // Reopen the editors for unsent title and body edits when a PR is selected
+  // or its repository key resolves after load.
+  $effect(() => {
+    const titleKey = prDraftKey(mutationRef, number, "title");
+    const bodyKey = prDraftKey(mutationRef, number, "body");
+    untrack(() => {
+      const storedTitle = editingTitle ? undefined : readPRDraft(titleKey);
+      if (storedTitle !== undefined) {
+        titleDraft = storedTitle;
+        editingTitle = true;
+      }
+      const storedBody = editingBody ? undefined : readPRDraft(bodyKey);
+      if (storedBody !== undefined) {
+        bodyDraft = storedBody;
+        editingBody = true;
+      }
+    });
+  });
+
 
   let copiedBranch = $state<string | null>(null);
   let branchCopyExecution: AppExecution<void, never> | undefined;

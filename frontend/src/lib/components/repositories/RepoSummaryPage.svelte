@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../../utils/workspace-guidance.js";
   import { onMount, untrack } from "svelte";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
@@ -728,9 +729,9 @@
       />
     {:else if hasLocalProjects}
       <RepoPageState
-        title="No code-host repositories tracked"
-        message="Repos summarizes repositories tracked on a code host such as GitHub. Start a workspace from a local repository with New workspace in Workspaces."
-        actionLabel="Open Workspaces"
+        title={NO_CODE_HOST_REPOS_TITLE}
+        message={`Repos summarizes repositories tracked on a code host such as GitHub. ${START_WORKSPACE_GUIDANCE}`}
+        actionLabel={OPEN_WORKSPACES_LABEL}
         onaction={() => navigate("/workspaces")}
       />
     {:else}

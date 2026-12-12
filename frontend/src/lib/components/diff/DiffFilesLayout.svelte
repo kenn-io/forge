@@ -112,9 +112,8 @@
   }
 
   function loadFileTreeWidth(): number {
-    const raw = Number.parseInt(safeGetItem(storageKey) ?? "", 10);
-    if (!Number.isFinite(raw)) return defaultFileTreeWidth;
-    return clampFileTreeWidth(raw);
+    const raw = safeGetItem(storageKey) ?? "";
+    return /^\d+$/.test(raw) ? clampFileTreeWidth(Number(raw)) : defaultFileTreeWidth;
   }
 
   let filesLayout: HTMLDivElement | undefined = $state();

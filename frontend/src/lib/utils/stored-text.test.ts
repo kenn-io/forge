@@ -19,3 +19,16 @@ it("retains blocked writes across reopening and reads storage after a successful
   localStorage.setItem(key, "other tab");
   expect(sharedStoredText(key).read()).toBe("other tab");
 });
+
+it("uses a later shared value after a blocked write", () => {
+  const key = "stored-text-other-tab";
+  localStorage.setItem(key, "old");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  sharedStoredText(key).write("pending");
+  expect(sharedStoredText(key).read()).toBe("pending");
+  write.mockRestore();
+  localStorage.setItem(key, "other tab");
+  expect(sharedStoredText(key).read()).toBe("other tab");
+});

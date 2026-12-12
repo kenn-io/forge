@@ -6,10 +6,16 @@ export function storedText(key: string): Setting<string | null> {
 
 export function visitStoredText(key: string) {
   let pending: string | null | undefined;
+  let base: string | null = null;
   return {
-    read: () => (pending === undefined ? storedText(key).value : pending),
+    read() {
+      const stored = storedText(key).value;
+      if (stored !== base) pending = undefined;
+      return pending === undefined ? stored : pending;
+    },
     write(value: string | null) {
       let saved = false;
+      base = storedText(key).value;
       if (value === null) {
         try {
           if (globalThis.localStorage) {

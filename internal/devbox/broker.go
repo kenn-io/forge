@@ -104,17 +104,19 @@ func NewBroker(cfg BrokerConfig) (*Broker, error) {
 	seenAccounts := make(map[string]bool, len(cfg.Installations))
 	seenAccountIDs := make(map[int64]bool, len(cfg.Installations))
 	seenInstallationIDs := make(map[int64]bool, len(cfg.Installations))
-	loadedKeys := make(map[string]*rsa.PrivateKey, len(cfg.Installations))
 	installations := make([]brokerInstallation, 0, len(cfg.Installations))
-	normalizedInstallations := make([]Installation, 0, len(cfg.Installations))
 	for _, inst := range cfg.Installations {
 		if inst.AppID <= 0 || inst.InstallationID <= 0 || inst.AccountID <= 0 ||
 			!validRouteSegment(inst.Account) || inst.PrivateKeyFile == "" {
 			return nil, errors.New("broker installation requires positive App, installation, and account IDs, account login, and private_key_file")
 		}
-		accountType, err := normalizeAccountType(inst.AccountType)
-		if err != nil {
-			return nil, err
+		switch {
+		case strings.EqualFold(inst.AccountType, AccountTypeOrganization):
+			inst.AccountType = AccountTypeOrganization
+		case strings.EqualFold(inst.AccountType, AccountTypeUser):
+			inst.AccountType = AccountTypeUser
+		default:
+			return nil, errors.New("broker installation account_type must be Organization or User")
 		}
 		lowerAccount := strings.ToLower(inst.Account)
 		if seenAccounts[lowerAccount] || seenAccountIDs[inst.AccountID] || seenInstallationIDs[inst.InstallationID] {
@@ -123,20 +125,14 @@ func NewBroker(cfg BrokerConfig) (*Broker, error) {
 		seenAccounts[lowerAccount] = true
 		seenAccountIDs[inst.AccountID] = true
 		seenInstallationIDs[inst.InstallationID] = true
-		key, ok := loadedKeys[inst.PrivateKeyFile]
-		if !ok {
-			pem, err := os.ReadFile(inst.PrivateKeyFile)
-			if err != nil {
-				return nil, fmt.Errorf("read App private key: %w", err)
-			}
-			key, err = githubapp.ParsePrivateKey(pem)
-			if err != nil {
-				return nil, err
-			}
-			loadedKeys[inst.PrivateKeyFile] = key
+		pem, err := os.ReadFile(inst.PrivateKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("read App private key: %w", err)
 		}
-		inst.AccountType = accountType
-		normalizedInstallations = append(normalizedInstallations, inst)
+		key, err := githubapp.ParsePrivateKey(pem)
+		if err != nil {
+			return nil, err
+		}
 		installations = append(installations, brokerInstallation{Installation: inst, key: key})
 	}
 	uids := make(map[uint32]bool, len(cfg.Accounts))
@@ -154,7 +150,6 @@ func NewBroker(cfg BrokerConfig) (*Broker, error) {
 		account.ReadRepositoryIDs = slices.Clone(account.ReadRepositoryIDs)
 		accounts = append(accounts, account)
 	}
-	cfg.Installations = normalizedInstallations
 	cfg.Accounts = accounts
 	base, _ := url.Parse("https://api.github.com/")
 	return &Broker{
@@ -165,17 +160,6 @@ func NewBroker(cfg BrokerConfig) (*Broker, error) {
 		client:        &http.Client{Timeout: 30 * time.Second, Transport: tracing.HTTPTransport(nil), CheckRedirect: refuseRedirect},
 		cache:         make(map[brokerCacheKey]*githubapp.InstallationToken),
 	}, nil
-}
-
-func normalizeAccountType(value string) (string, error) {
-	switch {
-	case strings.EqualFold(value, AccountTypeOrganization):
-		return AccountTypeOrganization, nil
-	case strings.EqualFold(value, AccountTypeUser):
-		return AccountTypeUser, nil
-	default:
-		return "", errors.New("broker installation account_type must be Organization or User")
-	}
 }
 
 // validateRepositoryGrants requires each service account to name at least one
@@ -237,18 +221,6 @@ func (b *Broker) installationForOwner(owner string) *brokerInstallation {
 	return nil
 }
 
-func (b *Broker) organizationByID(id int64) *brokerInstallation {
-	if id <= 0 {
-		return nil
-	}
-	for i := range b.installations {
-		if b.installations[i].AccountType == AccountTypeOrganization && b.installations[i].AccountID == id {
-			return &b.installations[i]
-		}
-	}
-	return nil
-}
-
 func (b *Broker) forkUpstream(ctx context.Context, owner, name string) (*brokerInstallation, *gh.Repository, *gh.Repository, error) {
 	var firstErr error
 	for i := range b.installations {
@@ -258,10 +230,7 @@ func (b *Broker) forkUpstream(ctx context.Context, owner, name string) (*brokerI
 		}
 		jwt, err := githubapp.SignAppJWT(inst.AppID, inst.key, time.Now())
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
+			return nil, nil, nil, err
 		}
 		token, err := b.token(ctx, inst, jwt, "", "lookup", map[string]string{"metadata": "read"})
 		if err != nil {
@@ -272,10 +241,7 @@ func (b *Broker) forkUpstream(ctx context.Context, owner, name string) (*brokerI
 		}
 		api, err := b.api(token.Token)
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
+			return nil, nil, nil, err
 		}
 		fork, response, err := api.Repositories.Get(ctx, owner, name)
 		if err != nil {
@@ -290,8 +256,11 @@ func (b *Broker) forkUpstream(ctx context.Context, owner, name string) (*brokerI
 			continue
 		}
 		if parent := fork.GetParent(); parent != nil && validRouteSegment(parent.GetName()) {
-			if parentInst := b.organizationByID(parent.GetOwner().GetID()); parentInst != nil {
-				return parentInst, fork, parent, nil
+			parentOwnerID := parent.GetOwner().GetID()
+			if idx := slices.IndexFunc(b.installations, func(candidate brokerInstallation) bool {
+				return candidate.AccountType == AccountTypeOrganization && candidate.AccountID == parentOwnerID
+			}); idx >= 0 {
+				return &b.installations[idx], fork, parent, nil
 			}
 		}
 		// GitHub returned the repository and its immediate parent is not any

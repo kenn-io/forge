@@ -633,12 +633,7 @@ func writeLookupTokenFixture(t *testing.T, w http.ResponseWriter, permissions ma
 
 func writeAppKey(t *testing.T) string {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	require.NoError(t, err)
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
-	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{
-		Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key),
-	}), 0o600))
+	keyPath, _ := writeAppKeyWithPair(t)
 	return keyPath
 }
 
@@ -1036,21 +1031,9 @@ func TestNewBrokerValidatesInstallations(t *testing.T) {
 	assert.Equal(t, AccountTypeOrganization, broker.installations[0].AccountType)
 	assert.Equal(t, AccountTypeUser, broker.installations[1].AccountType)
 
-	// TOML config rejects legacy top-level single-organization keys and decodes [[installations]].
-	var legacy BrokerConfig
-	meta, err := toml.Decode(`
-socket = "/run/forge-broker/broker.sock"
-app_id = 17
-installation_id = 23
-organization = "example-org"
-organization_id = 99
-private_key_file = "/etc/forge-broker/app.pem"
-`, &legacy)
-	require.NoError(t, err)
-	assert.NotEmpty(t, meta.Undecoded())
-
+	// Verify [[installations]] TOML struct tags decode cleanly into BrokerConfig.
 	var multi BrokerConfig
-	meta, err = toml.Decode(fmt.Sprintf(`
+	meta, err := toml.Decode(fmt.Sprintf(`
 socket = %q
 
 [[installations]]

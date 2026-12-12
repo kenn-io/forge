@@ -41,10 +41,10 @@
 
   function publish(): void {
     if (pendingCommentEdits) return;
-    const key = draftKey;
-    const submitted = body;
+    const [key, submitted] = [draftKey, body];
     diffReviewDraft.publish(selectedAction, body, {
       onSuccess: () => {
+        if (diffReviewDraft.getWarning()) return;
         clearPRDraft(key, submitted);
         if (key === draftKey && body === submitted) body = "";
       },

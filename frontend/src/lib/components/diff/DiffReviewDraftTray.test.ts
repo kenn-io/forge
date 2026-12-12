@@ -11,7 +11,7 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineCommentRuntimeHarness.svelte";
 import DiffReviewDraftTray from "./DiffReviewDraftTrayRuntimeHarness.svelte";
 import { itemAt } from "../../testing/arrays.js";
-import { readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+import { prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
 const runtimes = new Set<OwnedAppRuntime>();
 
@@ -188,6 +188,44 @@ describe("DiffReviewDraftTray", () => {
       expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("Newer summary"),
     );
     expect(readPRDraft("publish-newer")).toBe("Newer summary");
+  });
+
+  it("keeps an unsent GitLab summary when an inline comment only partially publishes", async () => {
+    const client = {
+      GET: vi.fn(async () => ({
+        data: { comments: [draftComment()], supported_actions: ["comment"], native_multiline_ranges: true },
+        response: { ok: true, status: 200 },
+      })),
+      POST: vi.fn(async () => ({ data: { status: "partially_published" }, response: { ok: true, status: 200 } })),
+    } as unknown as GeneratedClient;
+    const runtime = makeTestAppRuntime(client);
+    runtimes.add(runtime);
+    const diffReviewDraft = createDiffReviewDraftStore({ runtime });
+    const ref: ProviderRouteRef = {
+      provider: "gitlab",
+      platformHost: "gitlab.com",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+      repositoryKey: { kind: "id", id: 4321 },
+    };
+    const key = prDraftKey(ref, 42, "summary");
+    diffReviewDraft.setContext(ref, 42, true, "head-sha");
+    await waitFor(() => expect(diffReviewDraft.getComments()).toHaveLength(1));
+    render(DiffReviewDraftTray, {
+      props: { runtime, draftKey: key },
+      context: new Map([[STORES_KEY, { diffReviewDraft }]]),
+    });
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), {
+      target: { value: "Summary still to post" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
+    await waitFor(() => expect(diffReviewDraft.getWarning()).toContain("partially published"));
+    await waitFor(() => expect(diffReviewDraft.getComments()).toHaveLength(1));
+    expect
+      .soft((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value)
+      .toBe("Summary still to post");
+    expect.soft(readPRDraft(key)).toBe("Summary still to post");
   });
 
   it("keeps review summary text when publishing fails", async () => {

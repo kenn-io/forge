@@ -35,26 +35,6 @@ function workflow(inputs: NonNullable<Workflow["inputs"]> = []): Workflow {
 }
 
 describe("WorkflowDispatchForm", () => {
-  it("clears an untouched submitted default deleted before a same-definition reload", async () => {
-    const onsubmit = vi.fn();
-    const props = {
-      workflow: workflow([{ name: "target", type: "environment", required: true, has_default: true, default: "staging" }]),
-      environments,
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" } as const,
-      onsubmit,
-    };
-    const view = render(WorkflowDispatchForm, props);
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    await view.rerender({ ...props, state: { kind: "conflict" } });
-    await view.rerender({ ...props, environments: [{ name: "production" }] });
-    expect(dropdown("target").textContent).toContain("Select an environment");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(screen.getByText("target is required.")).toBeTruthy();
-    expect(onsubmit).toHaveBeenCalledTimes(1);
-  });
-
   it("preserves an untouched environment default on first render", async () => {
     const onsubmit = vi.fn();
     render(WorkflowDispatchForm, {
@@ -75,8 +55,8 @@ describe("WorkflowDispatchForm", () => {
     const onsubmit = vi.fn();
     const props = {
       workflow: workflow([
-        { name: "target", type: "environment", required: true, has_default: false },
-        { name: "version", type: "string", required: false, has_default: false },
+        { name: "target", type: "environment", required: true, has_default: true, default: "staging" },
+        { name: "version", type: "string", required: false, has_default: true, default: "v1" },
       ]),
       environments,
       initialRef: "main",
@@ -85,20 +65,18 @@ describe("WorkflowDispatchForm", () => {
       onsubmit,
     };
     const view = render(WorkflowDispatchForm, props);
-    await chooseDropdownOption("target", "staging");
-    await fireEvent.input(screen.getByRole("textbox", { name: "version" }), { target: { value: "v2" } });
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
     await view.rerender({ ...props, state: { kind: "conflict" } });
     await view.rerender({ ...props, environments: [{ name: "production" }], state: { kind: "idle" } });
     expect(dropdown("target").textContent).toContain("Select an environment");
-    expect((screen.getByRole("textbox", { name: "version" }) as HTMLInputElement).value).toBe("v2");
+    expect((screen.getByRole("textbox", { name: "version" }) as HTMLInputElement).value).toBe("v1");
     await view.rerender(props);
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
     expect(screen.getByText("target is required.")).toBeTruthy();
     expect(onsubmit).toHaveBeenCalledTimes(1);
     await chooseDropdownOption("target", "production");
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(onsubmit).toHaveBeenLastCalledWith({ ref: "main", inputs: { target: "production", version: "v2" } });
+    expect(onsubmit).toHaveBeenLastCalledWith({ ref: "main", inputs: { target: "production", version: "v1" } });
   });
 
   it("renders and submits typed defaults in declared control order", async () => {

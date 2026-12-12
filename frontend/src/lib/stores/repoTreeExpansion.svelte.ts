@@ -1,39 +1,29 @@
+import { Setting } from "@kenn-io/kit-ui";
+
 const STORAGE_KEY = "kenn-forge:repoTreeCollapsed";
 
-function readFromStorage(): Set<string> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((v): v is string => typeof v === "string"));
-  } catch {
-    // localStorage unavailable or corrupt JSON.
-    return new Set();
-  }
-}
-
-function writeToStorage(value: Set<string>): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...value]));
-  } catch {
-    // localStorage unavailable (e.g. private browsing quota).
-  }
-}
-
 export function createRepoTreeExpansionStore() {
-  let collapsed = $state<Set<string>>(readFromStorage());
+  const collapsed = new Setting<Set<string>>(STORAGE_KEY, new Set(), {
+    parse(text) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === "string")) : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    format: (value) => JSON.stringify([...value]),
+  });
 
   function isCollapsed(id: string): boolean {
-    return collapsed.has(id);
+    return collapsed.value.has(id);
   }
 
   function toggle(id: string): void {
-    const next = new Set(collapsed);
+    const next = new Set(collapsed.value);
     if (next.has(id)) next.delete(id);
     else next.add(id);
-    collapsed = next;
-    writeToStorage(next);
+    collapsed.set(next);
   }
 
   return { isCollapsed, toggle };

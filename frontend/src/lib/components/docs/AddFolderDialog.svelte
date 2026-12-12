@@ -158,8 +158,13 @@
     browseExecution = execution;
   }
 
+  // The listing and the path field agree. While a person's typed path hasn't
+  // been listed yet, or a listing is loading, "Use this folder" would pick a
+  // folder other than the one the field names.
+  let browseShowsText = $derived(!loadingBrowse && browsePath !== "" && browseText === browsePath);
+
   function useCurrentFolder() {
-    path = browsePath;
+    if (browseShowsText) path = browsePath;
   }
 
   function submit(): void {
@@ -302,6 +307,7 @@
         path={browsePath}
         {parent}
         folders={entries}
+        class={browseError ? "picker-failed" : ""}
         pathLabel="Folder to browse"
         emptyLabel={loadingBrowse ? "Loading…" : browseError ? "" : "No subfolders here."}
         bind:text={
@@ -324,7 +330,7 @@
         class="picker-use"
         size="sm"
         onclick={useCurrentFolder}
-        disabled={loadingBrowse || !browsePath}
+        disabled={!browseShowsText}
       >
         Use this folder
       </Button>
@@ -428,6 +434,12 @@
     margin: 0;
     color: var(--accent-red);
     font-size: var(--font-size-sm);
+  }
+
+  /* A failed listing has no rows, so the list shrinks to its message line
+   * and leaves the dialog's actions in view on a phone. */
+  .docs-folder-picker :global(.picker-failed .kit-folder-browser__scroll) {
+    height: auto;
   }
 
   :global(.picker-use) {

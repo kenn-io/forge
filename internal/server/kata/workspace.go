@@ -197,12 +197,9 @@ func unavailableKataWorkspaceTarget(status, source, projectName string) KataWork
 	case "unmapped":
 		reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings.", cmp.Or(strings.TrimSpace(projectName), "this project"))
 	case "ambiguous":
-		reason = "Multiple repositories match this Kata project. Choose one in Settings, Kata mappings."
-		if source == "local_project" {
-			reason = "Multiple local projects match this Kata project. Remove the extra ones."
-		}
+		reason = "Multiple repositories match this Kata project. Configure an explicit mapping in Settings."
 	case "invalid":
-		reason = "The configured Kata project mapping is invalid. Update it in Settings, Kata mappings."
+		reason = "The configured Kata project mapping is invalid. Update it in Settings."
 	case "error":
 		reason = "Forge could not resolve the workspace repository. Retry, then check the server logs if it continues."
 	}
@@ -552,51 +549,61 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 	projectName string,
 	local bool,
 ) (kataResolvedWorkspaceRepo, int) {
-	name := strings.TrimSpace(projectName)
-	matched := [3]map[string]kataResolvedWorkspaceRepo{{}, {}, {}}
-	for _, project := range projects {
-		if project.IsStale || (project.PlatformIdentity == nil) != local {
-			continue
-		}
+	if target, matches := kataRegisteredProjectRepoMatches(projects, local, func(project db.Project) bool {
 		metadata, ok := readKataProjectTOML(project.LocalPath)
-		tier := -1
-		switch {
-		case ok && (!local || metadata.Version == 1 && name != "" && metadata.Name == name) && metadata.matchesProjectUID(projectUID):
-			tier = 0
-		case name != "" && ok && (!local || metadata.Version == 1) && !metadata.hasIdentifier() && (metadata.Name == name || !local && strings.EqualFold(metadata.Name, name)):
-			tier = 1
-		case !local && name != "" && (!ok || !metadata.hasAnyProjectMetadata()):
-			if !ok {
-				if _, err := os.Lstat(filepath.Join(project.LocalPath, ".kata.toml")); !errors.Is(err, os.ErrNotExist) {
-					continue
-				}
-			}
-			identity := project.PlatformIdentity
-			if strings.EqualFold(project.DisplayName, name) || (identity != nil &&
-				(strings.EqualFold(identity.Name, name) || strings.EqualFold(identity.Owner+"/"+identity.Name, name))) {
-				tier = 2
-			}
+		return ok && metadata.matchesProjectUID(projectUID)
+	}); matches != 0 {
+		return target, matches
+	}
+
+	name := strings.TrimSpace(projectName)
+	if name == "" {
+		return kataResolvedWorkspaceRepo{}, 0
+	}
+	if target, matches := kataRegisteredProjectRepoMatches(projects, local, func(project db.Project) bool {
+		metadata, ok := readKataProjectTOML(project.LocalPath)
+		return ok && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name)
+	}); matches != 0 {
+		return target, matches
+	}
+
+	if local {
+		return kataResolvedWorkspaceRepo{}, 0
+	}
+	return kataRegisteredProjectRepoMatches(projects, local, func(project db.Project) bool {
+		if metadata, ok := readKataProjectTOML(project.LocalPath); ok && metadata.hasAnyProjectMetadata() {
+			return false
 		}
-		if tier < 0 {
+		identity := project.PlatformIdentity
+		return strings.EqualFold(project.DisplayName, name) ||
+			strings.EqualFold(identity.Name, name) ||
+			strings.EqualFold(identity.Owner+"/"+identity.Name, name)
+	})
+}
+
+func kataRegisteredProjectRepoMatches(
+	projects []db.Project,
+	local bool,
+	matches func(db.Project) bool,
+) (kataResolvedWorkspaceRepo, int) {
+	matched := make(map[string]kataResolvedWorkspaceRepo)
+	for _, project := range projects {
+		if project.IsStale || (project.PlatformIdentity == nil) != local || !matches(project) {
 			continue
 		}
-		var target kataResolvedWorkspaceRepo
+		target := kataResolvedWorkspaceRepo{Project: &project, BasePath: project.LocalPath}
 		key := filepath.Clean(project.LocalPath)
-		if local {
-			target = kataResolvedWorkspaceRepo{Project: &project, BasePath: project.LocalPath}
-		} else {
+		if !local {
 			target = kataResolvedRepoFromProject(project)
 			key = kataResolvedRepoKey(target) + "\x00" + key
 		}
-		matched[tier][key] = target
+		matched[key] = target
 	}
-	for _, candidates := range matched {
-		if len(candidates) > 1 {
-			return kataResolvedWorkspaceRepo{}, len(candidates)
-		}
-		for _, target := range candidates {
-			return target, 1
-		}
+	if len(matched) != 1 {
+		return kataResolvedWorkspaceRepo{}, len(matched)
+	}
+	for _, target := range matched {
+		return target, 1
 	}
 	return kataResolvedWorkspaceRepo{}, 0
 }
@@ -739,11 +746,6 @@ func (h *Handler) kataTrackedRepoHasConfiguredProjectMetadata(repo db.Repo, conf
 		if ok && project.hasAnyProjectMetadata() {
 			return true
 		}
-		if !ok {
-			if _, err := os.Lstat(filepath.Join(raw.WorktreeBasePath, ".kata.toml")); !errors.Is(err, os.ErrNotExist) {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -756,9 +758,9 @@ func kataTrackedRepoPath(repo db.Repo) string {
 }
 
 type kataProjectTOML struct {
-	Version int
-	UID     string
-	Name    string
+	UID      string
+	Identity string
+	Name     string
 }
 
 func (project kataProjectTOML) matchesProjectUID(projectUID string) bool {
@@ -766,11 +768,13 @@ func (project kataProjectTOML) matchesProjectUID(projectUID string) bool {
 	if projectUID == "" {
 		return false
 	}
-	return strings.TrimSpace(project.UID) == projectUID
+	return strings.TrimSpace(project.UID) == projectUID ||
+		strings.TrimSpace(project.Identity) == projectUID
 }
 
 func (project kataProjectTOML) hasIdentifier() bool {
-	return strings.TrimSpace(project.UID) != ""
+	return strings.TrimSpace(project.UID) != "" ||
+		strings.TrimSpace(project.Identity) != ""
 }
 
 func (project kataProjectTOML) hasAnyProjectMetadata() bool {
@@ -804,7 +808,6 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 		return kataProjectTOML{}, false
 	}
 	var doc struct {
-		Version int `toml:"version"`
 		Project struct {
 			UID      string `toml:"uid"`
 			Identity string `toml:"identity"`
@@ -814,15 +817,11 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 	if _, err := toml.Decode(string(raw), &doc); err != nil {
 		return kataProjectTOML{}, false
 	}
-	if doc.Version > 1 {
-		return kataProjectTOML{}, false
-	}
-	name := strings.TrimSpace(doc.Project.Name)
-	if name == "" {
-		identity := strings.TrimSpace(doc.Project.Identity)
-		name = identity[strings.LastIndexAny(identity, "/:")+1:]
-	}
-	return kataProjectTOML{Version: doc.Version, UID: strings.TrimSpace(doc.Project.UID), Name: name}, true
+	return kataProjectTOML{
+		UID:      strings.TrimSpace(doc.Project.UID),
+		Identity: strings.TrimSpace(doc.Project.Identity),
+		Name:     strings.TrimSpace(doc.Project.Name),
+	}, true
 }
 
 func kataResolvedRepoFromConfig(repo config.Repo) kataResolvedWorkspaceRepo {

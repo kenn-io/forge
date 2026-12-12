@@ -1499,7 +1499,6 @@ func (m *Manager) SetupWithOptions(
 	// checkout of an adopted branch still rolls back; its empty returned
 	// managed branch separately prevents deleting the preexisting branch.
 	preserveWorktree := reusedWorktree
-	freshWorktree := !reusedWorktree
 	var gitDir string
 	commonDir, managedClone := reuse.commonDir, reuse.managedClone
 	remote := reuse.remote
@@ -1560,7 +1559,6 @@ func (m *Manager) SetupWithOptions(
 			)
 		}
 		preserveWorktree = preserveWorktree || restored
-		freshWorktree = !restored
 		commonDir = gitSetupDir.path
 		managedClone = !gitSetupDir.localBase
 		remote = gitSetupDir.remote
@@ -1568,18 +1566,6 @@ func (m *Manager) SetupWithOptions(
 	nextStage("finalize")
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
-	}
-	if ws.ItemType == db.WorkspaceItemTypeKataTask {
-		if err := m.bindKataWorktree(ctx, ws, !freshWorktree); err != nil {
-			if freshWorktree {
-				rollbackBranch := branch
-				if preserveWorktree {
-					rollbackBranch = ""
-				}
-				m.rollbackWorktree(ctx, gitDir, ws, rollbackBranch)
-			}
-			return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
-		}
 	}
 	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
 		branchErr := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {
@@ -3633,7 +3619,7 @@ func (m *Manager) Delete(
 
 	// Deleting a workspace on an external worktree leaves its files in place.
 	if !force && !ws.ExternalWorktree {
-		files, checkErr := dirtyFiles(ctx, ws.WorktreePath, m.copiedKataSource(ctx, ws))
+		files, checkErr := dirtyFiles(ctx, ws.WorktreePath)
 		if checkErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
 			// Worktree may be missing/corrupt — surface as a
 			// dirty-state response so the UI can offer force-delete.
@@ -5912,19 +5898,8 @@ func runBuiltCmd(ctx context.Context, cmd *exec.Cmd) error {
 	return nil
 }
 
-// dirtyFiles returns the list of uncommitted files in a worktree. kataSource
-// is the checkout setup copied .kata.toml from, or "".
+// dirtyFiles returns the list of uncommitted files in a worktree.
 func dirtyFiles(
-	ctx context.Context, worktreePath, kataSource string,
-) ([]string, error) {
-	files, err := gitStatusFiles(ctx, worktreePath)
-	if err != nil {
-		return nil, err
-	}
-	return dropCopiedKataBinding(ctx, worktreePath, kataSource, files), nil
-}
-
-func gitStatusFiles(
 	ctx context.Context, worktreePath string,
 ) ([]string, error) {
 	cmd := workspaceGitCommand(

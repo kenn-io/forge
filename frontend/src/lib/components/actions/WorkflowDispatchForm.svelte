@@ -98,10 +98,13 @@
     const values = input.type === "choice"
       ? (input.options ?? [])
       : environments.map((environment) => environment.name);
-    const placeholder = input.type === "environment"
-      ? "Select an environment"
+    // An optional input can always be dropped: the blank option omits it, and
+    // the provider then applies the workflow's own default. A required input
+    // only shows its prompt until a value is picked.
+    const placeholder = !input.required
+      ? "Use workflow default"
       : draft.values[input.name] === ""
-        ? "Select an option"
+        ? input.type === "environment" ? "Select an environment" : "Select an option"
         : undefined;
     return [
       ...(placeholder === undefined ? [] : [{ value: "", label: placeholder }]),

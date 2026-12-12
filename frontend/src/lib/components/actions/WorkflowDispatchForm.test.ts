@@ -65,14 +65,14 @@ describe("WorkflowDispatchForm", () => {
       within(screen.getByRole("listbox"))
         .getAllByRole("option")
         .map((option) => option.textContent?.trim()),
-    ).toEqual(["eu", "us"]);
+    ).toEqual(["Use workflow default", "eu", "us"]);
     await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "eu" }));
     await fireEvent.click(dropdown("target"));
     expect(
       within(screen.getByRole("listbox"))
         .getAllByRole("option")
         .map((option) => option.textContent?.trim()),
-    ).toEqual(["Select an environment", "staging", "production"]);
+    ).toEqual(["Use workflow default", "staging", "production"]);
     await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "staging" }));
     expect(container.querySelector("select")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
@@ -210,6 +210,56 @@ describe("WorkflowDispatchForm", () => {
     expect(screen.queryByRole("textbox", { name: "version" })).toBeNull();
     expect(dropdown("channel").getAttribute("aria-label")).toBe("channel");
     expect(dropdown("channel").textContent).toContain("beta");
+  });
+
+  it("lets an optional choice or environment with a default be dropped, omitting it from the dispatch", async () => {
+    const onsubmit = vi.fn();
+    render(WorkflowDispatchForm, {
+      workflow: workflow([
+        { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["eu", "us"] },
+        { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
+      ]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit,
+    });
+
+    expect(dropdown("region").textContent).toContain("eu");
+    await chooseDropdownOption("region", "Use workflow default");
+    await chooseDropdownOption("target", "production");
+    await chooseDropdownOption("target", "Use workflow default");
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+
+    expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+  });
+
+  it("keeps a required choice from offering a blank option once chosen", async () => {
+    render(WorkflowDispatchForm, {
+      workflow: workflow([
+        { name: "channel", type: "choice", required: true, has_default: false, options: ["stable", "beta"] },
+      ]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit: vi.fn(),
+    });
+
+    await fireEvent.click(dropdown("channel"));
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((option) => option.textContent?.trim()),
+    ).toEqual(["Select an option", "stable", "beta"]);
+    await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "stable" }));
+    await fireEvent.click(dropdown("channel"));
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((option) => option.textContent?.trim()),
+    ).toEqual(["stable", "beta"]);
   });
 
   it("uses collision-free declared-index IDs for labels and described errors", async () => {

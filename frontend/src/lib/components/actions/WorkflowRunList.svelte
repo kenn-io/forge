@@ -259,7 +259,7 @@
 
   .jobs { min-width: 0; max-width: 760px; font-size: var(--font-size-sm); color: var(--text-secondary); }
   .jobs p { margin: 0 0 var(--space-2); }
-  .jobs-error { color: var(--status-danger-text, var(--text-danger)); }
+  .jobs-error { color: var(--accent-red); }
   .job + .job { border-block-start: 1px solid var(--border-muted); }
   .job-row, .steps li {
     box-sizing: border-box;

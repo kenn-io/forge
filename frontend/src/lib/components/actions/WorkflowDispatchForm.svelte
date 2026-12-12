@@ -328,8 +328,8 @@
   .workflow-input-dropdown :global(.kit-select-dropdown__trigger) { width: 100%; min-width: 0; }
   .field-error, .notice, .run-details { font-size: var(--font-size-sm); }
   .field-error { margin: 0; }
-  .field-error, .notice--error { color: var(--status-danger-text, var(--text-danger)); }
-  .notice--success { color: var(--status-success-text, var(--text-success)); }
+  .field-error, .notice--error { color: var(--accent-red); }
+  .notice--success { color: var(--accent-green); }
   /* Provider failure text is long and unbroken; box it so it reads as one
    * message instead of spilling across the pane. */
   .notice--boxed {

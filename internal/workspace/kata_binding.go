@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,7 +28,7 @@ func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKa
 		return err
 	}
 	if len(data) > maxSize {
-		return fmt.Errorf("Kata project binding is too large")
+		return errors.New("kata project binding is too large")
 	}
 	var doc struct {
 		Version int `toml:"version"`
@@ -47,7 +48,7 @@ func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKa
 	}
 	if metadata == nil || doc.Version != 1 || name == "" || name != strings.TrimSpace(metadata.ProjectName) ||
 		(strings.TrimSpace(doc.Project.UID) != "" && strings.TrimSpace(doc.Project.UID) != strings.TrimSpace(metadata.ProjectUID)) {
-		return fmt.Errorf("Kata project binding no longer matches the selected project")
+		return errors.New("kata project binding no longer matches the selected project")
 	}
 	if err := atomicfile.WriteFile(filepath.Join(destination, ".kata.toml"), data, atomicfile.WithCreatePerm(0o644)); err != nil {
 		return err
@@ -60,7 +61,7 @@ func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKa
 // selected daemon pinned.
 func (m *Manager) bindKataWorktree(ctx context.Context, ws *db.Workspace) error {
 	if ws.KataMetadata == nil {
-		return fmt.Errorf("Kata workspace has no Kata metadata")
+		return errors.New("kata workspace has no Kata metadata")
 	}
 	if ws.ProjectID != "" {
 		project, err := m.workspaceProject(ctx, ws)
@@ -99,7 +100,7 @@ func pinKataDaemon(destination, daemonID string) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("Kata daemon %q is not in the Kata daemon catalog", daemonID)
+		return fmt.Errorf("kata daemon %q is not in the Kata daemon catalog", daemonID)
 	}
 	type server struct {
 		Daemon string `toml:"daemon"`

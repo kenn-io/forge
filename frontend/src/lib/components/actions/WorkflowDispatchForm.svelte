@@ -323,7 +323,7 @@
   input { box-sizing: border-box; width: 100%; min-height: 28px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text-primary); padding: 0 var(--space-3); font: inherit; font-size: var(--font-size-sm); font-weight: 400; }
   input:focus { outline: 0; border-color: var(--accent-blue); }
   input[aria-invalid="true"] { border-color: var(--accent-red); }
-  .workflow-input-dropdown { min-width: 0; }
+  .workflow-input-dropdown { min-width: 0; --kit-select-dropdown-max-width: none; }
   .workflow-input-dropdown :global(.kit-select-dropdown),
   .workflow-input-dropdown :global(.kit-select-dropdown__trigger) { width: 100%; min-width: 0; }
   .field-error, .notice, .run-details { font-size: var(--font-size-sm); }

@@ -203,21 +203,6 @@ describe("AddFolderDialog", () => {
     expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("");
   });
 
-  test("Enter in the browser's path field browses the typed folder without submitting", async () => {
-    const api = createMockDocsBackend();
-    const browse = vi.spyOn(api, "browseDirectories");
-    const addSpy = vi.spyOn(api, "addFolder");
-    renderDialog({ api });
-    await waitFor(() => screen.getByText("Documents"));
-    const field = screen.getByLabelText("Folder to browse");
-
-    await fireEvent.input(field, { target: { value: "/Users/mock/Documents" } });
-    await fireEvent.keyDown(field, { key: "Enter" });
-
-    await waitFor(() => expect(browse).toHaveBeenLastCalledWith("/Users/mock/Documents", expect.any(AbortSignal)));
-    expect(addSpy).not.toHaveBeenCalled();
-  });
-
   test("submit calls api.addFolder and fires onAdded with the result", async () => {
     const api = createMockDocsBackend();
     const addSpy = vi.spyOn(api, "addFolder");

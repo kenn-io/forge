@@ -373,7 +373,7 @@
   {/if}
   <ScrollBox class="list-body" label="Issues" bind:viewport={listViewport}>
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message">{NO_CODE_HOST_REPOS_TITLE}.<br />
+      <p class="state-message"><span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
         <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
         <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
         &middot;
@@ -546,9 +546,24 @@
     text-align: center;
   }
 
+  .state-title,
   .state-guidance {
     display: block;
+    max-width: 380px;
+    margin: 0 auto;
+    line-height: 1.45;
     text-wrap: balance;
+  }
+
+  .state-title {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold, 600);
+  }
+
+  .state-guidance {
+    margin-top: 4px;
+    margin-bottom: 8px;
+    font-size: var(--font-size-sm);
   }
 
   .state-retry {

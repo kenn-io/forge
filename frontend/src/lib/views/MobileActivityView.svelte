@@ -704,7 +704,7 @@
 
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <div class="mobile-activity-empty">
-        {NO_CODE_HOST_REPOS_TITLE}.<br />
+        <span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
         <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
         <button class="settings-link" onclick={() => navigate("/m/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </div>
@@ -1140,9 +1140,20 @@
     text-align: center;
   }
 
+  .state-title,
   .state-guidance {
     display: block;
+    line-height: 1.45;
     text-wrap: balance;
+  }
+
+  .state-title {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold, 600);
+  }
+
+  .state-guidance {
+    margin-top: var(--mobile-space-xs, 4px);
   }
 
   .mobile-activity-error {

@@ -42,7 +42,7 @@
   const providerTool = $derived<ProviderTooling | undefined>(
     tooling?.[providerToolName],
   );
-  const installCommand = $derived(`brew install ${providerToolName}`);
+  const installURL = $derived(providerToolName === "glab" ? "https://docs.gitlab.com/cli/" : "https://github.com/cli/cli#installation");
   const authCommand = $derived(`${providerToolName} auth login`);
 
   const gitStatus = $derived<ToolStatus>(
@@ -127,8 +127,7 @@
         </div>
         {#if gitStatus === "missing"}
           <p class="tooling-row__recovery">
-            Install Xcode Command Line Tools:
-            <code>xcode-select --install</code>
+            <a href="https://git-scm.com/install/" target="_blank" rel="noopener noreferrer">Install git</a>
           </p>
         {/if}
       </li>
@@ -146,8 +145,7 @@
         </div>
         {#if providerCliStatus === "missing"}
           <div class="tooling-row__recovery">
-            Install with:
-            <CopyCommand command={installCommand} label={`${providerToolName} install command`} />
+            <a href={installURL} target="_blank" rel="noopener noreferrer">Install {providerToolName}</a>
           </div>
         {/if}
         {#if providerCliStatus === "unauthed"}
@@ -222,14 +220,5 @@
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
-  }
-
-  .tooling-row__recovery code {
-    padding: 2px 5px;
-    border-radius: 4px;
-    background: var(--bg-inset);
-    color: var(--text-primary);
-    font-family: var(--font-mono, monospace);
-    font-size: var(--font-size-xs);
   }
 </style>

@@ -60,7 +60,7 @@ describe("ToolingStatusBlock", () => {
     expect(screen.getByText("Authenticated as wesm on gitlab.com")).toBeTruthy();
   });
 
-  it("surfaces GitLab CLI recovery commands for GitLab providers", () => {
+  it("links to GitLab CLI installation for GitLab providers", () => {
     render(ToolingStatusBlock, {
       props: {
         provider: "gitlab",
@@ -72,7 +72,9 @@ describe("ToolingStatusBlock", () => {
       },
     });
 
-    expect(screen.getByRole("button", { name: "Copy glab install command: brew install glab" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Install glab" }).getAttribute("href")).toBe(
+      "https://docs.gitlab.com/cli/",
+    );
   });
 
   it("surfaces a recovery command when gh is not authenticated", () => {
@@ -92,7 +94,7 @@ describe("ToolingStatusBlock", () => {
     expect(code).toBeTruthy();
   });
 
-  it("surfaces a brew install command when gh is missing", () => {
+  it("links to gh installation when gh is missing", () => {
     render(ToolingStatusBlock, {
       props: {
         tooling: {
@@ -105,7 +107,9 @@ describe("ToolingStatusBlock", () => {
 
     expect(screen.getByText("Not installed")).toBeTruthy();
     expect(screen.getByLabelText("gh CLI missing").classList.contains("kit-status-dot--unclean")).toBe(true);
-    expect(screen.getByRole("button", { name: "Copy gh install command: brew install gh" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Install gh" }).getAttribute("href")).toBe(
+      "https://github.com/cli/cli#installation",
+    );
   });
 
   it("surfaces git recovery when git is missing", () => {
@@ -120,7 +124,7 @@ describe("ToolingStatusBlock", () => {
     });
 
     expect(screen.getByText("Not found on PATH")).toBeTruthy();
-    expect(screen.getByText("xcode-select --install")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Install git" }).getAttribute("href")).toBe("https://git-scm.com/install/");
   });
 
   it("renders nothing when tooling is undefined and hideWhenUnknown is set", () => {

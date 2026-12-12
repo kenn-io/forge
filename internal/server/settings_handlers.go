@@ -205,29 +205,33 @@ func (s *Server) mutateRepoPresets(
 }
 
 // SetProviderAccountConnector supplies validation and late host startup.
-func (s *Server) SetProviderAccountConnector(validate func(context.Context, *config.Config, string, string, string) (string, error), start func(context.Context, *config.Config, string, string) error) {
+func (s *Server) SetProviderAccountConnector(validate func(ctx context.Context, cfg *config.Config, kind, host, owner, token string) (string, error), start func(context.Context, *config.Config, string, string) error) {
 	s.providerAccountValidate = validate
 	s.configreload.StartProviderHost = start
 }
 
-func (s *Server) validateProviderAccount(ctx context.Context, kind, host, token string) (string, error) {
+func (s *Server) validateProviderAccount(ctx context.Context, kind, host, owner, token string) (string, error) {
 	if s.providerAccountValidate == nil {
 		return "", httpapi.ServiceUnavailable("provider connection is unavailable")
 	}
 	s.cfgMu.Lock()
 	cfg := configreload.CloneReloadedConfig(s.cfg)
 	s.cfgMu.Unlock()
-	return s.providerAccountValidate(ctx, &cfg, kind, host, token)
+	return s.providerAccountValidate(ctx, &cfg, kind, host, owner, token)
 }
 
-func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPath string) (bool, error) {
+func (s *Server) connectProviderAccount(ctx context.Context, kind, host, owner, tokenPath string) (bool, error) {
 	if s.cfgPath == "" || s.configreload.StartProviderHost == nil {
 		return false, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
 	s.cfgMu.Lock()
 	previous := configreload.CloneReloadedConfig(s.cfg)
 	candidate := configreload.CloneReloadedConfig(s.cfg)
-	candidate.SetPlatformTokenFile(kind, host, tokenPath)
+	if owner == "" {
+		candidate.SetPlatformTokenFile(kind, host, tokenPath)
+	} else {
+		candidate.SetGitHubOwnerTokenFile(owner, tokenPath)
+	}
 	err := candidate.Validate()
 	if err == nil {
 		err = candidate.Save(s.cfgPath)
@@ -245,6 +249,11 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	}
 	s.toolingStatus.Invalidate()
 	s.authapi.InvalidateAuthenticatedViewerLogins(platform.Kind(kind), host)
+	if owner != "" {
+		// A running route is bound to its startup GitHub user, and this
+		// token may belong to another one.
+		return true, nil
+	}
 	// Other pending restarts (event.RestartRequired) do not stop this host's
 	// token from taking effect, so scope the answer to the host's own wiring.
 	restartRequired := s.ProviderHostRestartRequired(&candidate, kind, host)

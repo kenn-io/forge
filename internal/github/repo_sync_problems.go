@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 // RepoSyncProblem reports a tracked repository whose last attempted sync
@@ -17,6 +21,11 @@ type RepoSyncProblem struct {
 	Host       string    `json:"host"`
 	Error      string    `json:"error"`
 	Since      time.Time `json:"since"`
+	// TokenOwner names the github.com organization whose token could fix the
+	// failure.
+	TokenOwner string `json:"token_owner,omitempty"`
+
+	tokenFixable bool
 }
 
 // recordRepoSync updates the repository's sync health from the result of a
@@ -61,10 +70,11 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 		}
 		delete(s.repoSync, routeKey)
 		s.repoSync[key] = RepoSyncProblem{
-			Repository: repo.Owner + "/" + repo.Name,
-			Host:       repoHost(repo),
-			Error:      message,
-			Since:      since,
+			Repository:   repo.Owner + "/" + repo.Name,
+			Host:         repoHost(repo),
+			Error:        message,
+			Since:        since,
+			tokenFixable: tokenFixable(err),
 		}
 		changed = true
 	}
@@ -80,6 +90,47 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 	status := *s.Status()
 	s.publishStatusLocked(&status)
 	s.statusMu.Unlock()
+}
+
+// tokenFixable reports whether the organization's own token may clear err: a
+// missing route, a 401 (an expired token the user can replace), a 403, or a
+// 404 (GitHub's answer for a private repository the token cannot read) may.
+// The recorded error stays visible, so a 404 for a deleted repository still
+// reads as one beside the link.
+func tokenFixable(err error) bool {
+	_, missingRoute := errors.AsType[*MissingRouteError](err)
+	status := platformgithub.StatusCode(err)
+	return missingRoute || errors.Is(err, platform.ErrPermissionDenied) ||
+		status == http.StatusForbidden || status == http.StatusUnauthorized ||
+		status == http.StatusNotFound
+}
+
+// organizationTokenCanServe reports whether an organization token would be
+// the credential that reads repo. A repository's own token and a GitHub App
+// both come before an organization token, so adding one changes nothing. A
+// repository reached through a transfer alias takes its credential from the
+// previous owner's route, so a token for the new owner is never picked.
+func (s *Syncer) organizationTokenCanServe(repo RepoRef) bool {
+	router := s.hosts().routers[repoHost(repo)]
+	if router == nil {
+		return true
+	}
+	target, aliased := router.repoCredentialAliasTarget(repo.Owner, repo.Name)
+	if aliased && !strings.EqualFold(target.Owner, repo.Owner) {
+		return false
+	}
+	route, err := router.RouteForRepo(repo.Owner, repo.Name)
+	if err != nil {
+		return true
+	}
+	if strings.HasPrefix(route.ReadIdentity.Principal, "installation:") {
+		return false
+	}
+	if route.Key.Name != "" {
+		ownerRoute, err := router.RouteForOwner(repo.Owner)
+		return err == nil && ownerRoute != nil && route.CredentialKey == ownerRoute.CredentialKey
+	}
+	return true
 }
 
 // moveRepoSyncProblem keeps a failure recorded under the previous route or
@@ -123,6 +174,11 @@ func (s *Syncer) repoSyncProblems() []RepoSyncProblem {
 		}
 		problem.Repository = repo.Owner + "/" + repo.Name
 		problem.Host = repoHost(repo)
+		problem.TokenOwner = ""
+		if problem.tokenFixable && repoPlatform(repo) == platform.KindGitHub &&
+			strings.EqualFold(problem.Host, "github.com") && s.organizationTokenCanServe(repo) {
+			problem.TokenOwner = repo.Owner
+		}
 		current[key] = problem
 		problems = append(problems, problem)
 	}

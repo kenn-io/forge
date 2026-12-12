@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -155,40 +156,119 @@ func TestConcurrentSyncProgressEndsInTheDetailPhase(t *testing.T) {
 	}
 }
 
-func TestRepoSyncFailureFollowsARenameResolvedDuringThePass(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	configured := RepoRef{Owner: "acme", Name: "old", PlatformHost: "github.com"}
-	var renamed atomic.Bool
-	client := &mockClient{
-		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-			if !renamed.Load() {
-				return nil, errors.New("connection reset by peer")
+func TestRepoSyncFailureFollowsRepositoryChangesDuringThePass(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner, repo, nextOwner, nextRepo, wantTokenOwner string
+		initialLookupFails                                     bool
+	}{
+		{name: "rename", owner: "acme", repo: "old", nextOwner: "acme", nextRepo: "new", initialLookupFails: true},
+		{name: "transfer", owner: "org-a", repo: "widget", nextOwner: "org-b", nextRepo: "widget", wantTokenOwner: "org-b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var moved atomic.Bool
+			id := int64(4242)
+			client := &mockClient{
+				getRepositoryFn: func(_ context.Context, _, _ string) (*gh.Repository, error) {
+					owner, name := tc.owner, tc.repo
+					if moved.Load() {
+						owner, name = tc.nextOwner, tc.nextRepo
+					} else if tc.initialLookupFails {
+						return nil, errors.New("connection reset by peer")
+					}
+					return &gh.Repository{ID: &id, Name: &name, Owner: &gh.User{Login: &owner}}, nil
+				},
+				listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+					return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "pull request listing unavailable"}
+				},
 			}
-			id := testRepoID(owner, "new")
-			current := "new"
-			return &gh.Repository{ID: &id, Name: &current, Owner: &gh.User{Login: &owner}}, nil
-		},
-		listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
-			return nil, errors.New("pull request listing unavailable")
-		},
+			syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil,
+				[]RepoRef{{Owner: tc.owner, Name: tc.repo, PlatformHost: "github.com"}}, time.Minute, nil, nil)
+			syncer.RunOnce(t.Context())
+			require.Len(t, syncer.Status().RepoErrors, 1)
+			since := syncer.Status().RepoErrors[0].Since
+			moved.Store(true)
+			syncer.RunOnce(t.Context())
+			problems := syncer.Status().RepoErrors
+			require.Len(t, problems, 1)
+			assert.Equal(t, tc.nextOwner+"/"+tc.nextRepo, problems[0].Repository)
+			assert.Contains(t, problems[0].Error, "pull request listing unavailable")
+			assert.Equal(t, since, problems[0].Since, "the failure keeps the time it started")
+			if tc.wantTokenOwner != "" {
+				assert.Equal(t, tc.wantTokenOwner, problems[0].TokenOwner)
+			}
+		})
 	}
-	syncer := NewSyncer(
-		map[string]Client{"github.com": client}, openTestDB(t), nil,
-		[]RepoRef{configured}, time.Minute, nil, nil,
-	)
+}
 
-	syncer.RunOnce(t.Context())
-	require.Len(syncer.Status().RepoErrors, 1)
-	since := syncer.Status().RepoErrors[0].Since
-
-	// The provider now reports the configured route under a new name, and
-	// the pass still fails after adopting it.
-	renamed.Store(true)
-	syncer.RunOnce(t.Context())
-	problems := syncer.Status().RepoErrors
-	require.Len(problems, 1)
-	assert.Equal("acme/new", problems[0].Repository)
-	assert.Contains(problems[0].Error, "pull request listing unavailable")
-	assert.Equal(since, problems[0].Since, "the failure keeps the time it started")
+func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *testing.T) {
+	status := func(code int) error {
+		return fmt.Errorf("get repository: %w", &gh.ErrorResponse{Response: &http.Response{StatusCode: code}, Message: http.StatusText(code)})
+	}
+	github := RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "github.com"}
+	ownerRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}, CredentialKey: "owner-token"}
+	repoRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}}
+	sharedRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, CredentialKey: "owner-token"}
+	archiveOverride := &Route{
+		Key:           RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
+		ArchiveKey:    RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
+		CredentialKey: "repository-token",
+	}
+	appRoute := &Route{
+		Key:          RouteKey{Host: "github.com", Owner: "org-a"},
+		ReadIdentity: IdentityKey{Host: "github.com", Principal: "installation:7"},
+	}
+	// A repository transferred from org-a to org-b still takes its
+	// credential from org-a's route, so an org-b token would never be picked.
+	transferred := RepoRef{Owner: "org-b", Name: "widget", PlatformHost: "github.com"}
+	registerAlias := func(router *HostRouter) {
+		router.RegisterRepoCredentialAlias("org-b", "widget",
+			RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, platform.RepositoryIDKey(4242))
+	}
+	renameAlias := func(router *HostRouter) {
+		router.RegisterRepoCredentialAlias("org-a", "widget",
+			RouteKey{Host: "github.com", Owner: "ORG-A", Name: "old"}, platform.RepositoryIDKey(4242))
+	}
+	for _, tc := range []struct {
+		name   string
+		repo   RepoRef
+		err    error
+		routes []*Route
+		setup  func(*HostRouter)
+		want   string
+	}{
+		{"forbidden", github, status(http.StatusForbidden), nil, nil, "org-a"},
+		{"permission denied", github, &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, nil, nil, "org-a"},
+		{"missing route", github, &MissingRouteError{Host: "github.com", Owner: "org-a"}, nil, nil, "org-a"},
+		{"expired token", github, status(http.StatusUnauthorized), nil, nil, "org-a"},
+		{"private repository without access", github, status(http.StatusNotFound), nil, nil, "org-a"},
+		{"network error", github, errors.New("connection reset"), nil, nil, ""},
+		{"enterprise host", RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "ghe.example.com"}, status(http.StatusForbidden), nil, nil, ""},
+		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, nil, "org-a"},
+		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, nil, ""},
+		{"repository token without fallback", github, status(http.StatusNotFound), []*Route{repoRoute}, nil, ""},
+		{"repository route sharing owner credential", github, status(http.StatusNotFound), []*Route{ownerRoute, sharedRoute}, nil, "org-a"},
+		{"archive selected repository with own token", github, status(http.StatusNotFound), []*Route{ownerRoute, archiveOverride}, nil, ""},
+		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, nil, ""},
+		{"rename alias", github, status(http.StatusNotFound), []*Route{ownerRoute}, renameAlias, "org-a"},
+		{"transfer alias", transferred, status(http.StatusNotFound), []*Route{ownerRoute}, registerAlias, ""},
+		{"transfer alias without route", transferred, status(http.StatusNotFound), []*Route{}, registerAlias, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			syncer := NewSyncer(nil, openTestDB(t), nil, []RepoRef{tc.repo}, time.Minute, nil, nil)
+			if tc.routes != nil {
+				router, err := NewHostRouter("github.com", tc.routes...)
+				require.NoError(t, err)
+				if tc.setup != nil {
+					tc.setup(router)
+				}
+				syncer.updateHosts(func(state *providerHostState) {
+					state.routers = map[string]*HostRouter{"github.com": router}
+				})
+			}
+			syncer.recordRepoSync(tc.repo, tc.err)
+			problems := syncer.Status().RepoErrors
+			require.Len(t, problems, 1)
+			assert.Equal(t, tc.want, problems[0].TokenOwner)
+		})
+	}
 }

@@ -1,7 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../../api/types.js";
 import { type LabelFilters } from "../../utils/label-filter.js";
+import { accountsPath } from "../accounts/organizationToken.js";
 
 const activityState = vi.hoisted(() => ({
   page: "activity",
@@ -18,7 +20,7 @@ const activityState = vi.hoisted(() => ({
   providerAvailable: true,
   overdue: 0,
   progress: undefined as string | undefined,
-  repoErrors: [] as { repository: string; host: string; error: string; since: string }[],
+  repoErrors: [] as { repository: string; host: string; error: string; since: string; token_owner?: string }[],
   lastError: undefined as string | undefined,
   triggerSync: vi.fn(),
 }));
@@ -285,5 +287,42 @@ describe("StatusBar Activity counts", () => {
     expect(screen.getByText("syncing (refreshing details)")).toBeTruthy();
     indicator.click();
     expect(navigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
+    expect(screen.queryByRole("button", { name: /add token/ })).toBeNull();
+  });
+
+  it("links one organization a token could fix directly", async () => {
+    const { navigate } = await import("../../stores/router.svelte.ts");
+    const since = "2026-10-28T12:00:00Z";
+    activityState.repoErrors = [
+      { repository: "org-a/api", host: "github.com", error: "403 Forbidden", since, token_owner: "org-a" },
+      { repository: "org-a/web", host: "github.com", error: "403 Forbidden", since, token_owner: "org-a" },
+    ];
+
+    render(StatusBar);
+
+    expect(screen.getByRole("button", { name: "2 repos failing" })).toBeTruthy();
+    screen.getByRole("button", { name: "add token for org-a" }).click();
+    expect(navigate).toHaveBeenCalledWith(accountsPath("org-a"));
+  });
+
+  it("lists every organization a token could fix in one menu", async () => {
+    const { navigate } = await import("../../stores/router.svelte.ts");
+    const since = "2026-10-28T12:00:00Z";
+    activityState.repoErrors = [
+      { repository: "acme/gone", host: "github.com", error: "network unreachable", since },
+      { repository: "org-a/api", host: "github.com", error: "403 Forbidden", since, token_owner: "org-a" },
+      { repository: "org-b/web", host: "github.com", error: "403 Forbidden", since, token_owner: "org-b" },
+      { repository: "org-b/app", host: "github.com", error: "403 Forbidden", since, token_owner: "org-b" },
+    ];
+
+    render(StatusBar);
+
+    expect(screen.getByRole("button", { name: "4 repos failing" })).toBeTruthy();
+    screen.getByRole("button", { name: "add tokens for 2 organizations" }).click();
+    await tick();
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent?.trim())).toEqual(["add token for org-a", "add token for org-b"]);
+    items[1]!.click();
+    expect(navigate).toHaveBeenCalledWith(accountsPath("org-b"));
   });
 });

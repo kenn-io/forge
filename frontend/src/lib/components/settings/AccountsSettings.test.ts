@@ -1,11 +1,17 @@
 import type { ComponentProps } from "svelte";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
 import { navigateToURL } from "../../utils/pageNavigation.js";
-import AccountsSettings from "./AccountsSettings.svelte";
-import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
+import { accountsPath } from "../accounts/organizationToken.js";
+import type AccountsSettingsType from "./AccountsSettings.svelte";
+import type { renderWithAppRuntime as RenderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
+
+let AccountsSettings: typeof AccountsSettingsType;
+let renderWithAppRuntime: typeof RenderWithAppRuntime;
+let cleanup: typeof import("@testing-library/svelte").cleanup;
+let navigate: typeof import("../../stores/router.svelte.js").navigate;
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn(),
@@ -14,8 +20,17 @@ vi.mock("../../api/generated/accounts/accounts.js", () => ({
 
 vi.mock("../../utils/pageNavigation.js", () => ({ navigateToURL: vi.fn() }));
 
+const restartedSettings = vi.hoisted(() => ({ mcp: { enabled: false } }));
+vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
+  const { Effect, Layer } = await import("effect");
+  return {
+    ...actual,
+    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({ restart: Effect.succeed(restartedSettings as never) }),
+  };
+});
+
 const hub = { node_id: "hub-node", base_url: "https://hub.example" };
-const hubAccounts = "https://hub.example/settings?section=settings-accounts";
 
 function stubBrowserLogin(response: () => Response): { path: string; body: unknown }[] {
   const requests: { path: string; body: unknown }[] = [];
@@ -32,7 +47,17 @@ function renderAccounts(componentProps: ComponentProps<typeof AccountsSettings> 
 }
 
 describe("AccountsSettings", () => {
+  beforeEach(async () => {
+    vi.resetModules();
+    AccountsSettings = (await import("./AccountsSettings.svelte")).default;
+    renderWithAppRuntime = (await import("../../../test/renderWithAppRuntime.js")).renderWithAppRuntime;
+    cleanup = (await import("@testing-library/svelte")).cleanup;
+    navigate = (await import("../../stores/router.svelte.js")).navigate;
+  });
+
   afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
     vi.mocked(navigateToURL).mockReset();
     vi.mocked(connectAccount).mockReset();
@@ -54,7 +79,10 @@ describe("AccountsSettings", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("lists hub accounts on a spoke and signs in to the hub to connect", async () => {
+  it.each([undefined, "org-a"])("lists hub accounts and connects on the hub for %s", async (organization) => {
+    const path = accountsPath(organization);
+    const hubAccounts = `https://hub.example${path}`;
+    window.history.replaceState(null, "", path);
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [
         { kind: "forgejo", host: "code.example.org", ready: false, credential: false },
@@ -73,9 +101,7 @@ describe("AccountsSettings", () => {
     expect(link.getAttribute("href")).toBe(hubAccounts);
     await fireEvent.click(link);
     await waitFor(() => expect(navigateToURL).toHaveBeenCalledWith(`${hubAccounts}&login_ticket=ticket-1`));
-    expect(requests).toEqual([
-      { path: "/api/v1/fleet/hosts/hub-node/browser-login", body: { path: "/settings?section=settings-accounts" } },
-    ]);
+    expect(requests).toEqual([{ path: "/api/v1/fleet/hosts/hub-node/browser-login", body: { path } }]);
   });
 
   it("offers Connect for App access and shows restart guidance", async () => {
@@ -186,5 +212,46 @@ describe("AccountsSettings", () => {
     await tick();
     expect(screen.getByRole("button", { name: "Replace token" })).toBeTruthy();
     expect(screen.getByText("Ready")).toBeTruthy();
+  });
+
+  it("keeps the restart line across visits until restarting", async () => {
+    vi.mocked(listAccounts).mockResolvedValue({ accounts: [] });
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "other-user",
+      ready: true,
+      restartRequired: true,
+    });
+    const first = renderWithAppRuntime(AccountsSettings, {});
+    await fireEvent.click(await screen.findByRole("button", { name: "Add organization token" }));
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
+    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: "org-a" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    await waitFor(() => expect(screen.queryByLabelText("Organization")).toBeNull());
+    first.unmount();
+    const onRestarted = vi.fn();
+    renderWithAppRuntime(AccountsSettings, { onRestarted });
+    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+    vi.mocked(listAccounts).mockClear();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(onRestarted).toHaveBeenCalledWith(restartedSettings));
+    expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
+    expect(listAccounts).toHaveBeenCalled();
+  });
+
+  it("opens the organization form from a link, and again for the next link", async () => {
+    window.history.replaceState(null, "", accountsPath("org-a"));
+    vi.mocked(listAccounts).mockResolvedValue({
+      accounts: [{ kind: "github", host: "github.com", ready: true, credential: true }],
+    });
+    renderAccounts();
+    expect((await screen.findByLabelText<HTMLInputElement>("Organization")).value).toBe("org-a");
+    expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
+    // A reload after saving shows Accounts, not the form again.
+    expect(window.location.search).toBe("?section=settings-accounts");
+
+    navigate("/settings?section=settings-accounts&organization=org-b");
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>("Organization").value).toBe("org-b"));
   });
 });

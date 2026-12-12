@@ -21,6 +21,8 @@
     type RepoTeamOrg,
   } from "../stores/repo-presets.js";
   import { parseRepoFilterValue } from "../stores/filter.svelte.js";
+  import { navigate } from "../stores/router.svelte.js";
+  import { accountsPath } from "./accounts/organizationToken.js";
   import DialogButton from "./shared/DialogButton.svelte";
   import Modal from "./shared/Modal.svelte";
 
@@ -255,6 +257,12 @@
         {/if}
       </p>
     {/if}
+    {#if selectedOrg && selectedOrg.platform_host.toLowerCase() === "github.com" && (teams.status === "failed" || (teams.status === "loaded" && teams.value.length === 0) || teamRepos.status === "failed")}
+      {@const org = selectedOrg}
+      <button type="button" class="team-picker-link" onclick={() => { onClose(); navigate(accountsPath(org.owner)); }}>
+        Add a token for {org.owner}
+      </button>
+    {/if}
   </div>
 
   {#snippet footer()}
@@ -309,5 +317,20 @@
 
   .team-picker-error {
     color: var(--accent-red);
+  }
+
+  .team-picker-link {
+    justify-self: start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-blue);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    cursor: pointer;
+  }
+
+  .team-picker-link:hover {
+    text-decoration: underline;
   }
 </style>

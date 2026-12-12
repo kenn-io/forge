@@ -86,4 +86,34 @@ describe("ProviderReadinessStep layout", () => {
     expect(Math.abs(host.top - token.top)).toBeLessThan(1);
     expect(host.width).toBeLessThan(token.width);
   });
+
+  it("lays out the organization token form on desktop and phone", async () => {
+    await page.viewport(1280, 900);
+    await render(ProviderConnect, {
+      props: {
+        provider: "github",
+        initialHost: "github.com",
+        fixedHost: true,
+        organization: "org-a",
+        submitLabel: "Save token",
+        onConnected: () => {},
+        onCancel: () => {},
+      },
+    });
+    const labels = [...document.querySelectorAll<HTMLElement>(".fields label")].map((l) => l.getBoundingClientRect());
+    const buttons = [...document.querySelectorAll<HTMLElement>(".fields button")].map((b) => b.getBoundingClientRect());
+    const [organization, token] = labels;
+    const hint = document.querySelector<HTMLElement>(".hint")!.getBoundingClientRect();
+    expect(Math.abs(organization!.top - token!.top)).toBeLessThan(1);
+    for (const button of buttons) expect(button.bottom).toBeLessThanOrEqual(token!.bottom + 1);
+    expect(Math.abs(hint.left - token!.left)).toBeLessThan(1);
+
+    await page.viewport(390, 800);
+    const connect = document.querySelector<HTMLElement>(".connect")!.getBoundingClientRect();
+    const fields = document.querySelector<HTMLElement>(".fields")!.getBoundingClientRect();
+    expect(Math.abs(fields.width - connect.width)).toBeLessThan(1);
+    for (const control of document.querySelectorAll<HTMLElement>(".fields label, .fields button")) {
+      expect(Math.abs(control.getBoundingClientRect().width - fields.width)).toBeLessThan(1);
+    }
+  });
 });

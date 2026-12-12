@@ -16,7 +16,7 @@ category.
 | --- | --- |
 | Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
 | Visible modes | Choose which pages appear in the app header. |
-| Accounts | Connect GitHub, GitLab, Forgejo, and Gitea accounts with a token, inspect account readiness, or replace a saved token. On a fleet spoke, this panel links to the hub's Accounts page. |
+| Accounts | Connect GitHub, GitLab, Forgejo, and Gitea accounts with a token, add a token for one github.com organization, inspect account readiness, or replace a saved token. On a fleet spoke, this panel links to the hub's Accounts page. |
 | Repositories | Import repositories, review untracked repositories you opened by link with one-click Add, refresh tracking globs, choose local clones, and hide repositories from the app. |
 | Sync | Choose how often Forge syncs and how much default-branch history it keeps, pause automatic background sync with airplane mode, and adjust the hourly sync budget. |
 | Pull requests | Choose whether Forge may merge a pull request from the middle of a detected stack. |
@@ -84,8 +84,9 @@ font_size = 16
 
 **Settings → Accounts** connects GitHub, GitLab, Forgejo, and Gitea accounts
 by writing validated tokens into private token files in Forge's data directory
-rather than into `config.toml`. For Bitbucket credentials, scoped GitHub owner
-tokens (`[[github_owner_tokens]]`), GitHub Apps, environment-variable
-credentials, and options without an app control such as the Roborev endpoint,
-tmux command, and Docs folders, edit the configuration file as described in
-[Configuration](configuration.md).
+rather than into `config.toml`. **Add organization token** does the same for
+one github.com organization and applies after Forge restarts. Adding the same
+organization again replaces its token. For Bitbucket credentials, GitHub Apps,
+environment-variable credentials, and options without an app control such as
+the Roborev endpoint, tmux command, and Docs folders, edit the configuration
+file as described in [Configuration](configuration.md).

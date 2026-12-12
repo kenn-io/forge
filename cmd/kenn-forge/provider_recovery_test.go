@@ -460,11 +460,13 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		principal string
+		owner     string
 		wantError bool
 	}{
 		{name: "no running identity"},
 		{name: "same account", principal: "user:7"},
 		{name: "different account", principal: "user:8", wantError: true},
+		{name: "different account, organization token", principal: "user:8", owner: "org-a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			identity := github.IdentityKey{}
@@ -473,7 +475,7 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 			}
 			routes.githubRoutes[key] = gitCredentialRoute{identityBound: true, writeIdentity: identity}
 			calls.Store(0)
-			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "example-token")
+			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", tc.owner, "example-token")
 			require.Equal(t, int32(1), calls.Load())
 			require.Equal(t, "example-token", token)
 			if tc.wantError {

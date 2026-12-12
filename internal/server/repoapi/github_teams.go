@@ -116,7 +116,10 @@ func teamProblem(err error, host string) error {
 			nil,
 		)
 	}
-	if _, ok := errors.AsType[*ghclient.MissingRouteError](err); ok {
+	if missing, ok := errors.AsType[*ghclient.MissingRouteError](err); ok {
+		if strings.EqualFold(missing.Host, "github.com") && strings.TrimSpace(missing.Owner) != "" {
+			return httpapi.BadRequest(httpapi.CodeBadRequest, "Team lookup needs a GitHub user credential for this organization. Add a token for this organization in Settings > Accounts, restart Forge, then try again. Repository-only tokens are not used.", nil)
+		}
 		return httpapi.BadRequest(httpapi.CodeBadRequest, "Team lookup needs a GitHub user credential for this organization. In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used.", nil)
 	}
 	if errors.Is(err, ghclient.ErrMissingWriteIdentity) {

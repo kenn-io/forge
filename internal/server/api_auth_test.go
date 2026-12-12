@@ -1002,8 +1002,8 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 		FederationCredentials: credentials, FederationEnrollments: enrollments, FederationSpokeID: hubID,
 	})
 	srv.accountsAPI.List = func(string, string) ([]accountsapi.Account, string) { return nil, dir }
-	srv.accountsAPI.Validate = func(context.Context, string, string, string) (string, error) { return "user", nil }
-	srv.accountsAPI.Connect = func(context.Context, string, string, string) (bool, error) { return false, nil }
+	srv.accountsAPI.Validate = func(context.Context, string, string, string, string) (string, error) { return "user", nil }
+	srv.accountsAPI.Connect = func(context.Context, string, string, string, string) (bool, error) { return false, nil }
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })

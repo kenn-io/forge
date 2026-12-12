@@ -177,6 +177,7 @@ export class SyncStatusEvent extends Schema.Class<SyncStatusEvent>("SyncStatusEv
           host: Schema.String,
           error: Schema.String,
           since: Schema.String,
+          token_owner: Schema.optionalKey(Schema.String),
         }),
       ),
     ),

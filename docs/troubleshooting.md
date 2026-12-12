@@ -48,6 +48,8 @@ Walk through these checks in order:
 
 Forge can also use existing provider CLI credentials when no token is configured. The GitHub CLI fallback is scoped to its host; Forge skips expired Forgejo and Gitea CLI credentials until they are refreshed.
 
+If a github.com organization accepts only its own token, the status bar shows **add token for** that organization next to the failing repository count, or a menu with one entry per organization when several need one, and the team picker shows **Add a token for** it. Either opens **Settings → Accounts** with the organization filled in; save the token and restart Forge.
+
 If you use `[[github_owner_tokens]]`, confirm that the entered owner matches the mapping exactly after case folding, and restart Forge after switching to a PAT issued by a different GitHub user. When an owner route is missing, Forge reports the GitHub host and owner without exposing token material.
 
 ## Local sync ceiling reached

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { StatusBar as KitStatusBar, StatusDot } from "@kenn-io/kit-ui";
+  import { Menu, MenuContent, MenuItem, MenuTrigger, StatusBar as KitStatusBar, StatusDot } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -14,6 +14,7 @@
   import { formatCompact } from "./budget-utils";
   import { getPage, isWorkspacePage, navigate } from "../../stores/router.svelte.ts";
   import { repositoryKeyFromWire } from "../../api/repository-key.js";
+  import { accountsPath } from "../accounts/organizationToken.js";
 
   const { activity, pulls, issues, workspaceItemSearch, sync, events, settings } = getStores();
   const runtime = getAppRuntime();
@@ -256,6 +257,15 @@
   });
 
   const repoErrors = $derived(sync.getSyncState()?.repo_errors ?? []);
+  // Organizations whose failures their own token could fix. Several share one
+  // menu so each stays one click away without widening the bar.
+  const tokenOwners = $derived.by(() => {
+    const owners = new Map<string, string>();
+    for (const { host, token_owner: owner } of repoErrors) {
+      if (owner) owners.set(`${host}/${owner.toLowerCase()}`, owner);
+    }
+    return [...owners.values()];
+  });
 
   function repoErrorsTitle(): string {
     const lines = repoErrors.map((problem) => `${problem.host}/${problem.repository}: ${problem.error}`);
@@ -284,11 +294,15 @@
      truncation is off). -->
 <KitStatusBar overflow="visible">
   {#snippet left()}
-    <span class="status-item">{counts.pullRequests} PRs</span>
-    <span class="status-sep">&middot;</span>
-    <span class="status-item">{counts.issues} issues</span>
-    <span class="status-sep">&middot;</span>
-    <span class="status-item">{counts.repos} repos</span>
+    <!-- A phone fits the meters, the failing count, and the token link only
+         without the counts, the sync time, and the version. -->
+    <span class="status-group" class:status-group--yield={tokenOwners.length > 0}>
+      <span class="status-item">{counts.pullRequests} PRs</span>
+      <span class="status-sep">&middot;</span>
+      <span class="status-item">{counts.issues} issues</span>
+      <span class="status-sep">&middot;</span>
+      <span class="status-item">{counts.repos} repos</span>
+    </span>
   {/snippet}
   {#snippet right()}
     {#if settings.getAirplaneMode()}
@@ -342,6 +356,35 @@
         onclick={() => navigate("/settings?section=settings-repositories")}
       >{repoErrors.length} {repoErrors.length === 1 ? "repo" : "repos"} failing</button>
       <span class="status-sep">&middot;</span>
+      {#if tokenOwners.length === 1 && tokenOwners[0]}
+        {@const owner = tokenOwners[0]}
+        <button
+          type="button"
+          class="status-item status-item--error status-button status-token"
+          title="add token for {owner}"
+          onclick={() => navigate(accountsPath(owner))}
+        >add token for {owner}</button>
+        <span class="status-group status-group--yield"><span class="status-sep">&middot;</span></span>
+      {:else if tokenOwners.length > 1}
+        <Menu align="end" class="status-token-menu">
+          <MenuTrigger>
+            {#snippet child({ attachment })}
+              <button
+                class="status-item status-item--error status-button status-token"
+                title="add tokens for {tokenOwners.length} organizations"
+                aria-label="add tokens for {tokenOwners.length} organizations"
+                {@attach attachment}
+              >add {tokenOwners.length} org tokens</button>
+            {/snippet}
+          </MenuTrigger>
+          <MenuContent ariaLabel="Organizations that need a token">
+            {#each tokenOwners as owner (owner)}
+              <MenuItem onselect={() => navigate(accountsPath(owner))}>add token for {owner}</MenuItem>
+            {/each}
+          </MenuContent>
+        </Menu>
+        <span class="status-group status-group--yield"><span class="status-sep">&middot;</span></span>
+      {/if}
     {:else if sync.getSyncState()?.last_error}
       <button
         type="button"
@@ -375,23 +418,27 @@
     {/if}
     {#if sync.getProviderAvailable()}
       {@const overdue = sync.getSyncState()?.detail_refresh_overdue ?? 0}
-      {#if overdue > 0}
-        <span
-          class="status-item status-item--overdue"
-          title="Open PRs/issues not checked in 24 hours or never checked. Background refresh stays within the API budget."
-        >{overdue} overdue checks</span>
-        <span class="status-sep">&middot;</span>
-      {/if}
-      <span class="status-item" class:status-item--active={sync.getSyncState()?.running}>
-        {#if sync.getSyncState()?.running}
-          <StatusDot status="working" label="Syncing" size={5} animated />
+      <span class="status-group" class:status-group--yield={tokenOwners.length > 0}>
+        {#if overdue > 0}
+          <span
+            class="status-item status-item--overdue"
+            title="Open PRs/issues not checked in 24 hours or never checked. Background refresh stays within the API budget."
+          >{overdue} overdue checks</span>
+          <span class="status-sep">&middot;</span>
         {/if}
-        {syncText()}
+        <span class="status-item" class:status-item--active={sync.getSyncState()?.running}>
+          {#if sync.getSyncState()?.running}
+            <StatusDot status="working" label="Syncing" size={5} animated />
+          {/if}
+          {syncText()}
+        </span>
       </span>
     {/if}
     {#if appVersion}
-      <span class="status-sep">&middot;</span>
-      <span class="status-item status-item--version">{appVersion}</span>
+      <span class="status-group" class:status-group--yield={tokenOwners.length > 0}>
+        <span class="status-sep">&middot;</span>
+        <span class="status-item status-item--version">{appVersion}</span>
+      </span>
     {/if}
   {/snippet}
 </KitStatusBar>
@@ -402,6 +449,30 @@
   }
   .status-item--error {
     color: var(--accent-red);
+  }
+  .status-group {
+    display: contents;
+  }
+  @media (max-width: 640px) {
+    .status-group--yield {
+      display: none;
+    }
+    /* The hidden counts give their half of the bar to the token link. */
+    :global(.kit-status-bar__section--left:has(.status-group--yield)) {
+      flex: 0 0 0;
+    }
+  }
+  /* A long organization name shortens with an ellipsis before the rate
+     meters leave the screen; the full text stays in the title. */
+  .status-token {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* The menu's wrapper must shrink too, or its trigger never reaches the ellipsis. */
+  :global(.status-token-menu) {
+    min-width: 0;
   }
   .status-item--airplane {
     color: var(--accent-amber);

@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { RepoPresetCatalogEntry } from "../stores/repo-presets.js";
 import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workflow.js";
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
+import { accountsPath } from "./accounts/organizationToken.js";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
 
 beforeAll(installOffsetParentStub);
@@ -12,6 +13,11 @@ afterAll(removeOffsetParentStub);
 const { listTeams, listTeamRepos } = vi.hoisted(() => ({
   listTeams: vi.fn<(host: string, org: string) => Promise<GitHubTeam[]>>(),
   listTeamRepos: vi.fn<(host: string, org: string, slug: string) => Promise<GitHubTeamRepository[]>>(),
+}));
+
+vi.mock("../stores/router.svelte.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../stores/router.svelte.js")>()),
+  navigate: vi.fn(),
 }));
 
 vi.mock("../stores/settings-workflow.js", async (importOriginal) => {
@@ -169,6 +175,38 @@ describe("RepoTeamPicker", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(listTeams).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it.each([
+    ["the team lookup fails", () => listTeams.mockRejectedValue(new Error("GitHub denied access to acme.")), false],
+    ["the organization has no visible teams", () => listTeams.mockResolvedValue([]), false],
+    [
+      "a team's repository lookup fails",
+      () => {
+        listTeams.mockResolvedValue([{ slug: "payments", name: "Payments" }]);
+        listTeamRepos.mockRejectedValue(new Error("GitHub denied access to acme's payments team."));
+      },
+      true,
+    ],
+  ])("links to the organization token form when %s", async (_name, arrange, choosesTeam) => {
+    const { navigate } = await import("../stores/router.svelte.js");
+    vi.mocked(navigate).mockClear();
+    arrange();
+    const { onClose } = renderPicker();
+
+    if (choosesTeam) await chooseTeam("Payments");
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a token for acme" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(accountsPath("acme"));
+  });
+
+  it("keeps GitHub Enterprise organizations on config.toml", async () => {
+    listTeams.mockRejectedValue(new Error("GitHub denied access to acme."));
+    renderPicker([{ platform_host: "ghe.example.com", owner: "acme" }]);
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add a token for acme" })).toBeNull();
   });
 
   it("says so when the organization returns no visible teams", async () => {

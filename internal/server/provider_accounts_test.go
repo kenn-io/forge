@@ -38,7 +38,7 @@ func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 		require.Same(t, &srv.configReloadMu, srv.accountsAPI.Lock)
 		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindForgejo, Host: "code.example.org", Owner: "group", Name: "project", Key: platform.RepositoryIDKey(123)}}
 		starts := 0
-		srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) {
+		srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string, string) (string, error) {
 			require.True(t, srv.cfgMu.TryLock())
 			srv.cfgMu.Unlock()
 			return "user", nil
@@ -87,7 +87,9 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 			router, err := ghclient.NewHostRouter("github.com", route)
 			require.NoError(t, err)
 			syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
-			srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(context.Context, *config.Config, string, string) error { return nil })
+			srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string, string) (string, error) {
+				return "user", nil
+			}, func(context.Context, *config.Config, string, string) error { return nil })
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","token":"example-token"}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Host = "127.0.0.1:8091"
@@ -113,7 +115,9 @@ func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {
 	router, err := ghclient.NewHostRouter("github.com", route)
 	require.NoError(t, err)
 	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(context.Context, *config.Config, string, string) error { return nil })
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string, string) (string, error) {
+		return "user", nil
+	}, func(context.Context, *config.Config, string, string) error { return nil })
 	srv.cfgMu.Lock()
 	srv.cfg.SyncInterval = "37m"
 	srv.cfgMu.Unlock()
@@ -133,7 +137,9 @@ func TestConnectGitHubAccountReportsRestartWithoutRouter(t *testing.T) {
 	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
 	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{})
 	srv.SetProviderAccountConnector(
-		func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil },
+		func(context.Context, *config.Config, string, string, string, string) (string, error) {
+			return "user", nil
+		},
 		func(context.Context, *config.Config, string, string) error { return nil },
 	)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","token":"example-token"}`))
@@ -150,7 +156,9 @@ func TestConnectAccountReportsRestartWhenHostFailsToStart(t *testing.T) {
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
 	srv, _, _, _ := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
 	srv.SetProviderAccountConnector(
-		func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil },
+		func(context.Context, *config.Config, string, string, string, string) (string, error) {
+			return "user", nil
+		},
 		func(context.Context, *config.Config, string, string) error { return errors.New("start failed") },
 	)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"forgejo","host":"code.example.org","token":"example-token"}`))
@@ -202,7 +210,9 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	}
 	srv := NewWithConfig(database, syncer, nil, nil, cfg, path, ServerOptions{HostCheckAllowLoopbackAnyPort: true, TokenSources: sources})
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string, string) (string, error) {
+		return "user", nil
+	}, func(_ context.Context, _ *config.Config, kind, host string) error {
 		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 	})
 	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil)
@@ -232,7 +242,9 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	for _, plan := range srv.cfg.ProviderTokenSources() {
 		sources.Upsert(plan.Descriptor)
 	}
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(_ context.Context, _ *config.Config, kind, host string) error {
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string, string) (string, error) {
+		return "user", nil
+	}, func(_ context.Context, _ *config.Config, kind, host string) error {
 		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.Kind(kind), Host: host}}
 		return syncer.AddProviderHost(platform.Kind(kind), host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}})
 	})
@@ -289,4 +301,32 @@ func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {
 	accounts, _ = srv.providerAccounts("", "")
 	require.False(t, accounts[0].Credential)
 	require.True(t, accounts[0].Ready)
+}
+
+func TestConnectOrganizationTokenReachesReloadedConfig(t *testing.T) {
+	dir := t.TempDir()
+	content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
+	srv, _, _, _ := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
+	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
+	var owners []string
+	srv.SetProviderAccountConnector(
+		func(_ context.Context, _ *config.Config, _, _, owner, _ string) (string, error) {
+			owners = append(owners, owner)
+			return "user", nil
+		},
+		func(context.Context, *config.Config, string, string) error { return nil },
+	)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/accounts", strings.NewReader(`{"kind":"github","host":"github.com","owner":"org-a","token":"org-token"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Host = "127.0.0.1:8091"
+	res := httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Contains(t, res.Body.String(), `"restartRequired":true`)
+	require.Equal(t, []string{"org-a"}, owners)
+
+	loaded, err := config.Load(srv.cfgPath)
+	require.NoError(t, err)
+	_, ok := loaded.GitHubOwnerTokenFor("github.com", "org-a")
+	require.True(t, ok)
 }

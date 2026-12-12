@@ -756,9 +756,8 @@ func kataTrackedRepoPath(repo db.Repo) string {
 }
 
 type kataProjectTOML struct {
-	UID      string
-	Identity string
-	Name     string
+	UID  string
+	Name string
 }
 
 func (project kataProjectTOML) matchesProjectUID(projectUID string) bool {
@@ -766,13 +765,11 @@ func (project kataProjectTOML) matchesProjectUID(projectUID string) bool {
 	if projectUID == "" {
 		return false
 	}
-	return strings.TrimSpace(project.UID) == projectUID ||
-		strings.TrimSpace(project.Identity) == projectUID
+	return strings.TrimSpace(project.UID) == projectUID
 }
 
 func (project kataProjectTOML) hasIdentifier() bool {
-	return strings.TrimSpace(project.UID) != "" ||
-		strings.TrimSpace(project.Identity) != ""
+	return strings.TrimSpace(project.UID) != ""
 }
 
 func (project kataProjectTOML) hasAnyProjectMetadata() bool {
@@ -819,11 +816,12 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 	if doc.Version > 1 {
 		return kataProjectTOML{}, false
 	}
-	return kataProjectTOML{
-		UID:      strings.TrimSpace(doc.Project.UID),
-		Identity: strings.TrimSpace(doc.Project.Identity),
-		Name:     strings.TrimSpace(doc.Project.Name),
-	}, true
+	name := strings.TrimSpace(doc.Project.Name)
+	if name == "" {
+		identity := strings.TrimSpace(doc.Project.Identity)
+		name = identity[strings.LastIndexAny(identity, "/:")+1:]
+	}
+	return kataProjectTOML{UID: strings.TrimSpace(doc.Project.UID), Name: name}, true
 }
 
 func kataResolvedRepoFromConfig(repo config.Repo) kataResolvedWorkspaceRepo {

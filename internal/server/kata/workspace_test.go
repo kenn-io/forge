@@ -167,7 +167,7 @@ worktree_base_path = %q
 	assert.Equal("widget", resp.Repo.Name)
 }
 
-func TestKataWorkspaceTargetAutomaticMappingFromProjectIdentityWhenUIDPresent(t *testing.T) {
+func TestKataWorkspaceTargetIdentityDoesNotOverrideUID(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -199,10 +199,8 @@ worktree_base_path = %q
 		IssueUID:    "issue-kata-1",
 	})
 	require.NoError(err)
-	assert.True(resp.Available)
-	require.NotNil(resp.Repo)
-	assert.Equal("acme", resp.Repo.Owner)
-	assert.Equal("widget", resp.Repo.Name)
+	assert.False(resp.Available)
+	assert.Nil(resp.Repo)
 }
 
 func TestKataWorkspaceTargetAutomaticMappingFromProjectName(t *testing.T) {
@@ -908,8 +906,20 @@ func TestReadKataProjectTOMLReadsRegularFile(t *testing.T) {
 	project, ok := readKataProjectTOML(dir)
 	require.True(ok)
 	assert.Equal("project-kata", project.UID)
-	assert.Equal("github.com/acme/widget", project.Identity)
 	assert.Equal("Widget", project.Name)
+}
+
+func TestReadKataProjectTOMLLegacyIdentity(t *testing.T) {
+	for _, identity := range []string{"acme/Widget", "acme:Widget", "Widget"} {
+		t.Run(identity, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte("[project]\nidentity = \""+identity+"\"\n"), 0o644))
+			project, ok := readKataProjectTOML(dir)
+			require.True(t, ok)
+			assert.Equal(t, "Widget", project.Name)
+			assert.False(t, project.hasIdentifier())
+		})
+	}
 }
 
 func TestKataWorkspaceTargetUnavailableWhenAutomaticMappingAmbiguous(t *testing.T) {
@@ -1693,6 +1703,18 @@ func TestKataWorkspaceTargetLocalProject(t *testing.T) {
 	require.True(t, target.Available)
 	require.Nil(t, target.Repo)
 	require.Equal(t, db.KataWorkspaceItemKey(metadata), target.ItemKey)
+}
+
+func TestKataWorkspaceTargetLocalProjectLegacyIdentity(t *testing.T) {
+	srv, database, _ := setupTestServerWithConfig(t)
+	projectPath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("[project]\nidentity = \"acme/Widget\"\n"), 0o644))
+	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Unrelated", LocalPath: projectPath})
+	require.NoError(t, err)
+	resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget"})
+	require.NoError(t, err)
+	require.Equal(t, "mapped", resolution.Status)
+	require.Equal(t, project.LocalPath, resolution.Target.BasePath)
 }
 
 func TestCreateKataWorkspaceFromLocalProject(t *testing.T) {

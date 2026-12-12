@@ -35,6 +35,28 @@ function workflow(inputs: NonNullable<Workflow["inputs"]> = []): Workflow {
 }
 
 describe("WorkflowDispatchForm", () => {
+  it("requires a replacement for a deleted optional environment default", async () => {
+    const onsubmit = vi.fn();
+    const props = {
+      workflow: workflow([{ name: "target", type: "environment", required: false, has_default: true, default: "staging" }]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit,
+    };
+    const view = render(WorkflowDispatchForm, props);
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    await view.rerender({ ...props, state: { kind: "conflict" } });
+    await view.rerender({ ...props, environments: [{ name: "production" }] });
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    expect(screen.getByText("target requires an environment because the workflow has a default.")).toBeTruthy();
+    expect(onsubmit).toHaveBeenCalledTimes(1);
+    await chooseDropdownOption("target", "production");
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    expect(onsubmit).toHaveBeenLastCalledWith({ ref: "main", inputs: { target: "production" } });
+  });
+
   it("clears a deleted environment after reloading the same definition", async () => {
     const onsubmit = vi.fn();
     const props = {

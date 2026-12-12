@@ -971,6 +971,32 @@ func (m *Manager) CreateAdHoc(
 	return ws, nil
 }
 
+// CreateKataTaskFromProject persists a Kata workspace rooted in a local project.
+func (m *Manager) CreateKataTaskFromProject(ctx context.Context, project *db.Project, metadata db.WorkspaceKataMetadata) (*Workspace, error) {
+	id, err := newWorkspaceID()
+	if err != nil {
+		return nil, err
+	}
+	branch, _, _, _, err := m.pickAdHocBranch(ctx, project.LocalPath, kataWorkspaceBranch(kataTaskBranchID(metadata), metadata.Title), id, false, true)
+	if err != nil {
+		return nil, err
+	}
+	ws := &Workspace{
+		ID: id, ProjectID: project.ID, RepoName: project.DisplayName,
+		ItemType: db.WorkspaceItemTypeKataTask, TmuxSession: "forge-" + id,
+		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating", KataMetadata: &metadata,
+	}
+	setAdHocWorkspaceIdentity(ws, filepath.Join(m.worktreeDir, "local", project.ID), branch, branch)
+	ws.ItemKey = db.KataWorkspaceItemKey(metadata)
+	if err := m.db.InsertWorkspace(ctx, ws); err != nil {
+		if isUniqueConstraintError(err) {
+			return nil, fmt.Errorf("%w: %w", ErrWorkspaceDuplicate, err)
+		}
+		return nil, fmt.Errorf("insert workspace: %w", err)
+	}
+	return ws, nil
+}
+
 // CreateAdHocFromProject persists an ad-hoc workspace rooted in a local project.
 func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Project, opts CreateAdHocOptions) (*Workspace, error) {
 	id, err := newWorkspaceID()

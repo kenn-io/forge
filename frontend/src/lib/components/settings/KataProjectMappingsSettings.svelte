@@ -321,6 +321,7 @@
       manual_global: "Manual, all daemons",
       configured_clone: "Watched clone metadata",
       registered_project: "Registered project",
+      local_project: "Local project",
       tracked_repo: "Tracked repository name",
     } as Record<string, string>)[source ?? ""] ?? "No matching repository";
   }
@@ -451,6 +452,8 @@
               {:else if project.repo}
                 <span class="mapping-empty">No selectable repository</span>
                 <span class="mapping-meta">Inferred repository: {project.repo.repo_path}</span>
+              {:else if project.source === "local_project" && project.status === "mapped"}
+                <span>Local project</span>
               {:else}
                 <span class="mapping-empty">No inferred project</span>
               {/if}

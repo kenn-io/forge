@@ -74,7 +74,7 @@
     if (!touched || before.type !== input.type) return { carried: false, value: defaultValue(input) };
     if (value === undefined) return { carried: true, value };
     const fits = input.type === "choice"
-      ? typeof value === "string" && (input.options ?? []).includes(value)
+      ? typeof value === "string" && (value === "" || (input.options ?? []).includes(value))
       : input.type === "environment"
         ? typeof value === "string" && (value === "" || environments.some((environment) => environment.name === value))
         : true;

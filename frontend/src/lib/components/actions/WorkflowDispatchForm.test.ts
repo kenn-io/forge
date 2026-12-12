@@ -409,6 +409,23 @@ describe("WorkflowDispatchForm", () => {
     expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
   });
 
+  it("keeps an explicitly blank choice when the definition reloads", async () => {
+    const props = {
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const definition = workflow([
+      { name: "region", type: "choice", required: false, has_default: false, options: ["eu", "us"] },
+    ]);
+    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
+    await chooseDropdownOption("region", "Select an option");
+    await view.rerender({ ...props, workflow: { ...definition, definition_sha: "definition-2" }, environments });
+    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+  });
+
   it("uses collision-free declared-index IDs for labels and described errors", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

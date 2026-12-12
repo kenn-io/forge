@@ -1149,11 +1149,11 @@
 
   .state-title {
     color: var(--text-primary);
-    font-weight: var(--font-weight-semibold, 600);
+    font-weight: var(--font-weight-semibold);
   }
 
   .state-guidance {
-    margin-top: var(--mobile-space-xs, 4px);
+    margin-top: var(--mobile-space-xs);
   }
 
   .mobile-activity-error {

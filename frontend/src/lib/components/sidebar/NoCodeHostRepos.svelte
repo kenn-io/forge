@@ -37,7 +37,7 @@
 
   .state-title {
     color: var(--text-primary);
-    font-weight: var(--font-weight-semibold, 600);
+    font-weight: var(--font-weight-semibold);
   }
 
   .state-guidance {

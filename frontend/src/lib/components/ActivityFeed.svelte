@@ -535,11 +535,8 @@
     <ScrollBox label="Activity feed">
     <div class="table-container">
       <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
-        <div class="empty-links">
-          <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
-          <span aria-hidden="true">&middot;</span>
-          <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
-        </div>
+        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+        <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </EmptyState>
     </div>
     </ScrollBox>
@@ -1197,17 +1194,6 @@
     font-size: var(--font-size-md);
     margin-top: 4px;
     display: inline-block;
-  }
-
-  .empty-links {
-    display: flex;
-    gap: 8px;
-    justify-content: center;
-    align-items: baseline;
-  }
-
-  .empty-links .settings-link {
-    margin-top: 0;
   }
 
   .settings-link:hover {

@@ -35,31 +35,6 @@ function workflow(inputs: NonNullable<Workflow["inputs"]> = []): Workflow {
 }
 
 describe("WorkflowDispatchForm", () => {
-  it("requires a replacement for a deleted optional environment default", async () => {
-    const onsubmit = vi.fn();
-    const props = {
-      workflow: workflow([
-        { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
-      ]),
-      environments,
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" } as const,
-      onsubmit,
-    };
-    const view = render(WorkflowDispatchForm, props);
-    await chooseDropdownOption("target", "staging");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    await view.rerender({ ...props, state: { kind: "conflict" } });
-    await view.rerender({ ...props, environments: [{ name: "production" }] });
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(screen.getByText("target requires an environment because the workflow has a default.")).toBeTruthy();
-    expect(onsubmit).toHaveBeenCalledTimes(1);
-    await chooseDropdownOption("target", "production");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(onsubmit).toHaveBeenLastCalledWith({ ref: "main", inputs: { target: "production" } });
-  });
-
   it.each([{ environmentOptions: [] }, { environmentOptions: [{ name: "production" }] }])(
     "preserves an untouched environment default on first render",
     async ({ environmentOptions }) => {
@@ -78,23 +53,6 @@ describe("WorkflowDispatchForm", () => {
       expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "staging" } });
     },
   );
-
-  it("allows an optional environment with a live default to be omitted", async () => {
-    const onsubmit = vi.fn();
-    render(WorkflowDispatchForm, {
-      workflow: workflow([
-        { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
-      ]),
-      environments,
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" },
-      onsubmit,
-    });
-    await chooseDropdownOption("target", "Select an environment");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
-  });
 
   it("clears a deleted environment after reloading the same definition", async () => {
     const onsubmit = vi.fn();

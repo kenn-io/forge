@@ -170,8 +170,6 @@
       const missing = value === undefined || value === null || value === "" || (input.type === "string" && String(value).trim() === "");
       if (input.required && missing) {
         next[input.name] = `${input.name} is required.`;
-      } else if (missing && input.type === "environment" && input.has_default && input.default && !environments.some((environment) => environment.name === input.default)) {
-        next[input.name] = `${input.name} requires an environment because the workflow has a default.`;
       } else if (!missing && input.type === "number" && (typeof value !== "number" || !Number.isFinite(value))) {
         next[input.name] = `${input.name} must be a finite number.`;
       }

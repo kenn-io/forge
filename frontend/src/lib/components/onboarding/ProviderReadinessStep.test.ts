@@ -101,7 +101,6 @@ describe("ProviderReadinessStep", () => {
   it("restarts a GitHub sign-in from the restart bar, reads the accounts, and checks again", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],
-      githubSignIn: false,
     });
     vi.mocked(connectAccount).mockResolvedValueOnce({
       kind: "github",

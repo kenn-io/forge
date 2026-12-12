@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
+import { connectAccount } from "../../api/generated/accounts/accounts.js";
 import type { SettingsSnapshot } from "../../stores/settings-workflow.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 
@@ -11,10 +11,7 @@ const { readLocal, restart } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn(),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
@@ -65,15 +62,13 @@ async function signInWithToken(restartRequired: boolean): Promise<void> {
     ready: true,
     restartRequired,
   });
-  await fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-  await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+  await fireEvent.click(await screen.findByRole("button", { name: "Add a GitHub token" }));
   await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
   await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 }
 
 describe("CredentialNotice", () => {
   beforeEach(() => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
     readLocal.mockResolvedValue(makeStartupSnapshot());
   });
 
@@ -109,16 +104,6 @@ describe("CredentialNotice", () => {
     renderNotice();
 
     expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
-  });
-
-  it("offers a token instead of a browser sign-in when browser sign-in is unavailable", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: false });
-    renderNotice();
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Add a GitHub token" }));
-
-    expect(screen.getByLabelText("Token")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sign in with GitHub" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a GitHub token" })).toBeNull();
   });
 });

@@ -1,6 +1,5 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
-import { listAccounts } from "../../api/generated/accounts/accounts.js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
 import type { ComponentProps } from "svelte";
@@ -54,10 +53,7 @@ const clipboardMockState = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn(),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 vi.mock("@kenn-io/kit-ui", async (importOriginal) => {
@@ -650,8 +646,7 @@ describe("IssueDetail activity view", () => {
     expect(screen.queryByRole("button", { name: "Delete comment" })).toBeNull();
   });
 
-  it("offers GitHub sign-in when github.com has no write credential", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
+  it("offers a GitHub token when github.com has no write credential", async () => {
     const detail = issueDetail();
     detail.repo.capabilities.comment_mutation = true;
     detail.repo.operations = repoOperations({
@@ -670,7 +665,7 @@ describe("IssueDetail activity view", () => {
     );
 
     expect(await screen.findByText("Commenting and editing this issue need your GitHub account.")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
   });
 });
 

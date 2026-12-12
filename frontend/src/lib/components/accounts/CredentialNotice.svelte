@@ -2,7 +2,6 @@
   import { Button } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onMount } from "svelte";
-  import { listAccounts } from "../../api/generated/accounts/accounts.js";
   import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { SettingsWorkflow } from "../../stores/settings-workflow.js";
@@ -17,8 +16,8 @@
   }
   let { host, message, onReady }: Props = $props();
   const runtime = getAppRuntime();
-  // Both stay unset until the load succeeds, so a failed read never offers a local sign-in.
-  let loaded = $state<{ githubSignIn: boolean; hub?: FleetHub | undefined } | undefined>();
+  // Stays unset until the load succeeds, so a failed read never offers a local sign-in.
+  let loaded = $state<{ hub?: FleetHub | undefined } | undefined>();
   let connecting = $state(false);
   let restartRequired = $state(false);
   let execution: { interrupt: () => void } | undefined;
@@ -26,12 +25,11 @@
   onMount(() => {
     execution = runtime.runCommand(
       Effect.gen(function* () {
-        const accounts = yield* Effect.tryPromise(() => listAccounts());
         const settings = yield* (yield* SettingsWorkflow).readLocal;
         const fleet = settings.fleet;
-        loaded = { githubSignIn: accounts.githubSignIn, hub: fleet?.role === "spoke" ? fleet.hub : undefined };
+        loaded = { hub: fleet?.role === "spoke" ? fleet.hub : undefined };
       }),
-      { operation: "read credential notice accounts and fleet", safeContext: {}, onFailure: () => {} },
+      { operation: "read credential notice fleet", safeContext: {}, onFailure: () => {} },
     );
     return () => execution?.interrupt();
   });
@@ -52,11 +50,11 @@
       {#if loaded?.hub}
         <HubAccountsLink hub={loaded.hub} />
       {:else if loaded && !connecting}
-        <Button size="sm" onclick={() => { connecting = true; }}>{loaded.githubSignIn ? "Sign in with GitHub" : "Add a GitHub token"}</Button>
+        <Button size="sm" onclick={() => { connecting = true; }}>Add a GitHub token</Button>
       {/if}
     </div>
     {#if loaded && !loaded.hub && connecting}
-      <ProviderConnect provider="github" initialHost={host} fixedHost githubSignIn={loaded.githubSignIn} onCancel={() => { connecting = false; }} onConnected={connected} />
+      <ProviderConnect provider="github" initialHost={host} fixedHost onCancel={() => { connecting = false; }} onConnected={connected} />
     {/if}
   </div>
 {/if}

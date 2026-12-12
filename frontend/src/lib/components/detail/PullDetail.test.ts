@@ -1,6 +1,6 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
-import { connectAccount, listAccounts } from "../../api/generated/accounts/accounts.js";
+import { connectAccount } from "../../api/generated/accounts/accounts.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick, type ComponentProps } from "svelte";
@@ -83,10 +83,7 @@ const clipboardMockState = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn(),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 vi.mock("@kenn-io/kit-ui", async (importOriginal) => {
@@ -3198,8 +3195,7 @@ describe("PullDetail approvals", () => {
         onAccepted();
         return { kind: "github", host: "github.com", login: "user", ready: true, restartRequired: false };
       });
-      await fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-      await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Add a GitHub token" }));
       await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
       await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     }
@@ -3212,10 +3208,6 @@ describe("PullDetail approvals", () => {
         }),
       );
     }
-
-    beforeEach(() => {
-      vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
-    });
 
     it("signs in with a token, reloads the pull request, and submits the merge", async () => {
       const page = renderMissingCredential();

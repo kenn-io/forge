@@ -6,7 +6,7 @@ import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workfl
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
 import { makeStartupSnapshot } from "../../test/startupSnapshot.js";
-import { connectAccount, listAccounts } from "../api/generated/accounts/accounts.js";
+import { connectAccount } from "../api/generated/accounts/accounts.js";
 import { ApiProblemError } from "../api/effect-errors.js";
 
 beforeAll(installOffsetParentStub);
@@ -18,10 +18,7 @@ const { listTeams, listTeamRepos } = vi.hoisted(() => ({
 }));
 
 vi.mock("../api/generated/accounts/accounts.js", () => ({
-  listAccounts: vi.fn(),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 
 vi.mock("../stores/settings-workflow.js", async (importOriginal) => {
@@ -170,8 +167,7 @@ describe("RepoTeamPicker", () => {
     expect((screen.getByRole("button", { name: "Use selection" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("offers GitHub sign-in when the team lookup needs an account and re-runs the lookup once signed in", async () => {
-    vi.mocked(listAccounts).mockResolvedValue({ accounts: [], githubSignIn: true });
+  it("offers a GitHub token when the team lookup needs an account and re-runs the lookup once signed in", async () => {
     listTeams
       .mockRejectedValueOnce(
         new ApiProblemError({
@@ -188,7 +184,7 @@ describe("RepoTeamPicker", () => {
     renderPicker();
 
     expect(await screen.findByText("Team lookup needs your GitHub account.")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
 
     vi.mocked(connectAccount).mockResolvedValue({
@@ -198,8 +194,7 @@ describe("RepoTeamPicker", () => {
       ready: true,
       restartRequired: false,
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Add a GitHub token" }));
     await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 

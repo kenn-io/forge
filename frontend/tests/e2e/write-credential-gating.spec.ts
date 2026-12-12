@@ -302,7 +302,7 @@ test.describe("missing write credential gates non-merge mutations", () => {
         });
         return;
       }
-      await route.fulfill({ json: { accounts: [], githubSignIn: false } });
+      await route.fulfill({ json: { accounts: [] } });
     });
     await page.route(`**/api/v1/pulls/github/acme/widgets/${openPR.Number}`, async (route) => {
       if (route.request().method() !== "GET") {
@@ -576,11 +576,6 @@ const missingCredential = {
 
 test("team picker sign-in form fits inside the dialog", async ({ page }) => {
   await mockApi(page);
-  await page.route("**/api/v1/accounts", (route) =>
-    route.request().method() === "GET"
-      ? route.fulfill({ json: { accounts: [], githubSignIn: false } })
-      : route.fallback(),
-  );
   await page.route("**/api/v1/repos/github-teams*", (route) =>
     route.fulfill({ status: 400, contentType: "application/problem+json", body: JSON.stringify(missingCredential) }),
   );

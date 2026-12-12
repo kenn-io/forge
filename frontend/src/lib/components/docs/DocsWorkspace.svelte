@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Setting } from "@kenn-io/kit-ui";
   import Download from "@lucide/svelte/icons/download";
   import FileText from "@lucide/svelte/icons/file-text";
   import MoreHorizontal from "@lucide/svelte/icons/more-horizontal";
@@ -175,9 +176,8 @@
   // fresh user discovers the outline.
   const OUTLINE_COLLAPSED_KEY = "kenn-forge:docs:outline-collapsed";
   function readOutlineCollapsed(): boolean {
-    if (typeof localStorage === "undefined") return false;
     try {
-      return localStorage.getItem(OUTLINE_COLLAPSED_KEY) === "1";
+      return new Setting<string | null>(OUTLINE_COLLAPSED_KEY, null, { parse: (text) => text }).value === "1";
     } catch {
       return false;
     }
@@ -185,9 +185,8 @@
   let outlineCollapsed = $state(readOutlineCollapsed());
   function toggleOutline() {
     outlineCollapsed = !outlineCollapsed;
-    if (typeof localStorage === "undefined") return;
     try {
-      localStorage.setItem(OUTLINE_COLLAPSED_KEY, outlineCollapsed ? "1" : "0");
+      new Setting<string | null>(OUTLINE_COLLAPSED_KEY, null, { parse: (text) => text }).set(outlineCollapsed ? "1" : "0");
     } catch {
       // Storage write blocked — outline still toggles in memory.
     }

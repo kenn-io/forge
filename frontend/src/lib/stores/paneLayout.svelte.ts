@@ -1,3 +1,4 @@
+import { Setting } from "@kenn-io/kit-ui";
 import {
   activateTabbedPanelTab,
   adjacentTabbedPanelLeaf,
@@ -168,7 +169,7 @@ function storageKey(surface: PaneSurfaceKey): string {
 
 function readStored(surface: PaneSurfaceKey): string | null {
   try {
-    return localStorage.getItem(storageKey(surface));
+    return new Setting<string | null>(storageKey(surface), null, { parse: (text) => text }).value;
   } catch {
     // Storage blocked (private mode, embedded host).
     return null;
@@ -177,7 +178,9 @@ function readStored(surface: PaneSurfaceKey): string | null {
 
 function writeStored(surface: PaneSurfaceKey, state: TabbedPanelLayoutState): void {
   try {
-    localStorage.setItem(storageKey(surface), serializeTabbedPanelLayout(state));
+    new Setting<string | null>(storageKey(surface), null, { parse: (text) => text }).set(
+      serializeTabbedPanelLayout(state),
+    );
   } catch {
     // Storage blocked; the layout just won't survive a reload.
   }
@@ -522,7 +525,7 @@ export function resetPaneLayoutStoresForTest(): void {
   // hidden pane across tests under shuffled ordering.
   for (const surface of Object.keys(PANE_SURFACES) as PaneSurfaceKey[]) {
     try {
-      localStorage.removeItem(storageKey(surface));
+      new Setting<string | null>(storageKey(surface), null, { parse: (text) => text }).reset();
     } catch {
       // Storage blocked; nothing was persisted to clear.
     }

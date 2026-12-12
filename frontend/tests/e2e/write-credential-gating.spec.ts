@@ -243,11 +243,10 @@ test.describe("missing write credential gates non-merge mutations", () => {
     await expect(closeButton).toHaveAttribute("title", MISSING_CREDENTIAL_REASON);
     await closeButton.click({ force: true });
 
-    // The comment composer surfaces the reason and refuses to submit.
+    // The comment composer refuses to submit and the notice explains why.
     const commentSubmit = page.locator(".comment-box .submit-btn");
     await expect(commentSubmit).toBeDisabled();
-    // The page-level sign-in notice carries the explanation, so the box shows no duplicate error.
-    await expect(page.locator(".comment-box .error-msg")).toHaveCount(0);
+    await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toBeVisible();
 
     // The label editor cannot open.
     const labelButton = page.locator(".btn--labels").first();
@@ -544,8 +543,7 @@ test.describe("missing write credential gates non-merge mutations", () => {
 
     const commentSubmit = page.locator(".comment-box .submit-btn");
     await expect(commentSubmit).toBeDisabled();
-    // The page-level sign-in notice carries the explanation, so the box shows no duplicate error.
-    await expect(page.locator(".comment-box .error-msg")).toHaveCount(0);
+    await expect(page.getByText("Commenting and editing this issue need your GitHub account.")).toBeVisible();
 
     const labelButton = page.locator(".btn--labels").first();
     await expect(labelButton).toBeDisabled();

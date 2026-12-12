@@ -74,11 +74,8 @@ describe("displayedCapabilities", () => {
 describe("showsCredentialNotice", () => {
   const missing: OperationAvailability = { available: false, code: "missing_write_credential" };
 
-  it("answers a missing credential on github.com", () => {
+  it("shows the notice only for a missing credential on github.com", () => {
     expect(showsCredentialNotice(missing, "github.com")).toBe(true);
-  });
-
-  it("leaves a GitHub Enterprise host and other gates to the control's own reason", () => {
     expect(showsCredentialNotice(missing, "github.example.com")).toBe(false);
     expect(showsCredentialNotice({ available: false, code: "rate_limited" }, "github.com")).toBe(false);
   });

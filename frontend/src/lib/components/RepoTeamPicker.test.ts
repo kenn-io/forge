@@ -6,7 +6,6 @@ import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workfl
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
 import { makeStartupSnapshot } from "../../test/startupSnapshot.js";
-import { connectAccount } from "../api/generated/accounts/accounts.js";
 import { ApiProblemError } from "../api/effect-errors.js";
 
 beforeAll(installOffsetParentStub);
@@ -17,8 +16,8 @@ const { listTeams, listTeamRepos } = vi.hoisted(() => ({
   listTeamRepos: vi.fn<(host: string, org: string, slug: string) => Promise<GitHubTeamRepository[]>>(),
 }));
 
-vi.mock("../api/generated/accounts/accounts.js", () => ({
-  connectAccount: vi.fn(),
+vi.mock("./accounts/CredentialNotice.svelte", async () => ({
+  default: (await import("./RepoTeamPickerCredentialNoticeTestDouble.svelte")).default,
 }));
 
 vi.mock("../stores/settings-workflow.js", async (importOriginal) => {
@@ -184,19 +183,10 @@ describe("RepoTeamPicker", () => {
     renderPicker();
 
     expect(await screen.findByText("Team lookup needs your GitHub account.")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Signed in" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
 
-    vi.mocked(connectAccount).mockResolvedValue({
-      kind: "github",
-      host: "github.com",
-      login: "user",
-      ready: true,
-      restartRequired: false,
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Add a GitHub token" }));
-    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Signed in" }));
 
     await waitFor(() => expect(listTeams).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText("Team lookup needs your GitHub account.")).toBeNull());

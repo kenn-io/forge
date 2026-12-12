@@ -102,15 +102,18 @@ describe("ProviderReadinessStep layout", () => {
       }),
     });
     const host = document.querySelector<HTMLElement>(".host")!;
-    const lineHeight = parseFloat(getComputedStyle(host).lineHeight) || 24;
+    host.style.lineHeight = "24px";
+    const lineHeight = parseFloat(getComputedStyle(host).lineHeight);
     expect(host.getBoundingClientRect().height).toBeLessThan(lineHeight * 2);
     const connect = document.querySelector<HTMLElement>(".connect")!;
     expect(connect.scrollWidth).toBeLessThanOrEqual(connect.clientWidth);
-    const hint = document.querySelector<HTMLElement>(".hint")!.getBoundingClientRect();
+    const hintElement = document.querySelector<HTMLElement>(".hint")!;
+    hintElement.style.lineHeight = "20px";
+    const hint = hintElement.getBoundingClientRect();
     const buttons = [...document.querySelectorAll<HTMLElement>(".fields button")];
     const cancel = buttons[buttons.length - 1]!.getBoundingClientRect();
     expect(Math.abs(hint.right - cancel.right)).toBeLessThan(1);
-    const hintLineHeight = parseFloat(getComputedStyle(document.querySelector(".hint")!).lineHeight) || 20;
+    const hintLineHeight = parseFloat(getComputedStyle(hintElement).lineHeight);
     expect(hint.height).toBeLessThan(hintLineHeight * 3);
   });
 });

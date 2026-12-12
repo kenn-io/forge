@@ -92,6 +92,10 @@
   }
   const stored = $derived(drafts[draftFamily]);
   const draft = $derived(stored?.definitionKey === draftKey ? stored : defaultDraft);
+  // Store the carried-over draft once the definition changes, so a later reload starts from what was shown.
+  $effect.pre(() => {
+    if (stored !== undefined && stored.definitionKey !== draftKey) drafts[draftFamily] = defaultDraft;
+  });
   const submitted = $derived(submittedKeys[draftKey] === true);
   const admitted = $derived(admissions[draftKey]?.blocked === true);
   const pending = $derived(presentation.kind === "pending");

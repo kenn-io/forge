@@ -293,6 +293,44 @@ describe("WorkflowDispatchForm", () => {
     }
   });
 
+  it("does not restore a discarded choice when its option returns on a later reload", async () => {
+    const props = {
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const original = workflow([
+      {
+        name: "target",
+        type: "choice",
+        required: false,
+        has_default: true,
+        default: "staging",
+        options: ["staging", "production"],
+      },
+    ]);
+    const view = render(WorkflowDispatchForm, { ...props, workflow: original });
+    await chooseDropdownOption("target", "production");
+
+    await view.rerender({
+      ...props,
+      workflow: {
+        ...original,
+        definition_sha: "definition-2",
+        inputs: [{ ...original.inputs[0]!, options: ["staging"] }],
+      },
+    });
+    expect(dropdown("target").textContent).toContain("staging");
+
+    await view.rerender({
+      ...props,
+      workflow: { ...original, definition_sha: "definition-3" },
+    });
+    expect(dropdown("target").textContent).toContain("staging");
+  });
+
   it("uses collision-free declared-index IDs for labels and described errors", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

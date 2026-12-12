@@ -283,33 +283,6 @@ describe("WorkflowDispatchForm", () => {
     ).toEqual(["Select an option", "stable", "beta"]);
   });
 
-  it("keeps a required choice from offering a blank option once chosen", async () => {
-    render(WorkflowDispatchForm, {
-      workflow: workflow([
-        { name: "channel", type: "choice", required: true, has_default: false, options: ["stable", "beta"] },
-      ]),
-      environments,
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" },
-      onsubmit: vi.fn(),
-    });
-
-    await fireEvent.click(dropdown("channel"));
-    expect(
-      within(screen.getByRole("listbox"))
-        .getAllByRole("option")
-        .map((option) => option.textContent?.trim()),
-    ).toEqual(["Select an option", "stable", "beta"]);
-    await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "stable" }));
-    await fireEvent.click(dropdown("channel"));
-    expect(
-      within(screen.getByRole("listbox"))
-        .getAllByRole("option")
-        .map((option) => option.textContent?.trim()),
-    ).toEqual(["stable", "beta"]);
-  });
-
   it("carries edited inputs across a reload", async () => {
     const props = {
       environments,

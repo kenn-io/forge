@@ -11,6 +11,7 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineCommentRuntimeHarness.svelte";
 import DiffReviewDraftTray from "./DiffReviewDraftTrayRuntimeHarness.svelte";
 import { itemAt } from "../../testing/arrays.js";
+import { readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
 const runtimes = new Set<OwnedAppRuntime>();
 
@@ -39,7 +40,12 @@ function draftComment() {
   };
 }
 
-async function renderTray(publishResult: boolean, draftKey?: string) {
+async function renderTray(
+  publishResult: boolean,
+  draftKey?: string,
+  discardResult = true,
+  publishWait?: Promise<void>,
+) {
   const publish = vi.fn((_action?: string, _body?: string) => Promise.resolve(publishResult));
   const discard = vi.fn(() => Promise.resolve(true));
   const editComment = vi.fn((_comment: unknown, _body?: string) => Promise.resolve(true));
@@ -55,18 +61,11 @@ async function renderTray(publishResult: boolean, draftKey?: string) {
         response: { ok: true, status: 200 },
       }),
     ),
-    POST: vi.fn((_path: string, opts: { body?: { action?: string; body?: string } }) => {
+    POST: vi.fn(async (_path: string, opts: { body?: { action?: string; body?: string } }) => {
       publish(opts.body?.action, opts.body?.body);
-      if (publishResult) {
-        return Promise.resolve({
-          data: { status: "published" },
-          response: { ok: true, status: 200 },
-        });
-      }
-      return Promise.resolve({
-        error: { title: "publish failed" },
-        response: { ok: false, status: 500 },
-      });
+      await publishWait;
+      if (publishResult) return { data: { status: "published" }, response: { ok: true, status: 200 } };
+      return { error: { title: "publish failed" }, response: { ok: false, status: 500 } };
     }),
     PATCH: vi.fn((_path: string, opts: { body?: { body?: string } }) => {
       editComment(comment, opts.body?.body);
@@ -77,10 +76,11 @@ async function renderTray(publishResult: boolean, draftKey?: string) {
     }),
     DELETE: vi.fn(() => {
       discard();
-      return Promise.resolve({
-        data: undefined,
-        response: { ok: true, status: 200 },
-      });
+      return Promise.resolve(
+        discardResult
+          ? { data: undefined, response: { ok: true, status: 200 } }
+          : { error: { title: "discard failed" }, response: { ok: false, status: 500 } },
+      );
     }),
   } as unknown as GeneratedClient;
   const runtime = makeTestAppRuntime(client);
@@ -117,6 +117,50 @@ describe("DiffReviewDraftTray", () => {
     await waitFor(() =>
       expect((screen.queryByPlaceholderText("Review summary") as HTMLTextAreaElement | null)?.value ?? "").toBe(""),
     );
+  });
+
+  it("clears the discarded summary after confirmation without affecting another PR", async () => {
+    const other = await renderTray(true, "discard-other");
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Another review" } });
+    other.unmount();
+    const current = await renderTray(true, "discard-current");
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Discard this summary" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Discard review draft" }));
+    await waitFor(() => expect(current.diffReviewDraft.getComments()).toHaveLength(0));
+    current.unmount();
+    const reopened = await renderTray(true, "discard-current");
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("");
+    reopened.unmount();
+    await renderTray(true, "discard-other");
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("Another review");
+  });
+
+  it("keeps the summary after a failed discard and remount", async () => {
+    const current = await renderTray(true, "discard-failure", false);
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Keep this summary" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Discard review draft" }));
+    await waitFor(() => expect(current.discard).toHaveBeenCalled());
+    await waitFor(() => expect(current.diffReviewDraft.isSubmitting()).toBe(false));
+    current.unmount();
+    await renderTray(true, "discard-failure");
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("Keep this summary");
+  });
+
+  it("keeps a newer summary written while a publish is pending", async () => {
+    const gate = Promise.withResolvers<void>();
+    const current = await renderTray(true, "publish-newer", true, gate.promise);
+    const summary = screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement;
+    await fireEvent.input(summary, { target: { value: "First summary" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
+    await waitFor(() => expect(current.diffReviewDraft.isSubmitting()).toBe(true));
+    writePRDraft("publish-newer", "Newer summary");
+    await waitFor(() => expect(summary.value).toBe("Newer summary"));
+    gate.resolve();
+    await waitFor(() => expect(current.diffReviewDraft.isSubmitting()).toBe(false));
+    await waitFor(() =>
+      expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("Newer summary"),
+    );
+    expect(readPRDraft("publish-newer")).toBe("Newer summary");
   });
 
   it("keeps review summary text when publishing fails", async () => {

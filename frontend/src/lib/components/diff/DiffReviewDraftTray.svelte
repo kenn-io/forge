@@ -46,7 +46,7 @@
     diffReviewDraft.publish(selectedAction, body, {
       onSuccess: () => {
         clearPRDraft(key, submitted);
-        if (key === draftKey) body = "";
+        if (key === draftKey && body === submitted) body = "";
       },
     });
   }
@@ -73,7 +73,15 @@
         size="sm"
         tone="danger"
         ariaLabel="Discard review draft"
-        onclick={() => diffReviewDraft.discard()}
+        onclick={() => {
+          const key = draftKey;
+          diffReviewDraft.discard({
+            onSuccess: () => {
+              clearPRDraft(key);
+              if (key === draftKey) body = "";
+            },
+          });
+        }}
         disabled={draftActionDisabled}
       >
         <TrashIcon size={14} />

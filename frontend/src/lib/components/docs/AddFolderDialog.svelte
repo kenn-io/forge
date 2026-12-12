@@ -164,7 +164,7 @@
   let browseShowsText = $derived(!loadingBrowse && browsePath !== "" && browseText === browsePath);
 
   function useCurrentFolder() {
-    if (browseShowsText) path = browsePath;
+    path = browsePath;
   }
 
   function submit(): void {
@@ -306,7 +306,7 @@
       <FolderBrowser
         path={loadingBrowse ? "" : browsePath}
         parent={loadingBrowse ? "" : parent}
-        folders={entries}
+        folders={loadingBrowse ? [] : entries}
         class={browseError ? "picker-failed" : ""}
         pathLabel="Folder to browse"
         emptyLabel={loadingBrowse ? "Loading…" : browseError ? "" : "No subfolders here."}

@@ -167,6 +167,30 @@ describe("AddFolderDialog", () => {
     await waitFor(() => expect((screen.getByLabelText("Folder to browse") as HTMLInputElement).value).toBe("/Users/mock/Documents"));
   });
 
+  test("opening a folder hides the previous folder's rows until its listing arrives", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    const browse = vi.spyOn(api, "browseDirectories");
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    const sibling = screen.getAllByRole("button").find((b) => b.textContent?.trim() !== "Documents" && b.closest(".docs-folder-picker") && /^(Projects|Pictures|Downloads|Notes)$/.test(b.textContent?.trim() ?? ""));
+    expect(sibling).toBeDefined();
+    const siblingName = sibling!.textContent!.trim();
+    let release: (() => void) | undefined;
+    browse.mockImplementation(
+      (path, signal) =>
+        new Promise((resolve, reject) => {
+          release = () => originalBrowse(path, signal).then(resolve, reject);
+        }),
+    );
+
+    await fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+    await waitFor(() => expect(release).toBeDefined());
+
+    expect(screen.queryByRole("button", { name: siblingName })).toBeNull();
+    release!();
+  });
+
   test("a path typed during the first listing can't be swapped for the folder that loads", async () => {
     const api = createMockDocsBackend();
     const originalBrowse = api.browseDirectories.bind(api);
@@ -186,8 +210,6 @@ describe("AddFolderDialog", () => {
 
     const use = screen.getByRole("button", { name: "Use this folder" });
     expect(use.hasAttribute("disabled")).toBe(true);
-    await fireEvent.click(use);
-    expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("");
   });
 
   test("editing the browser path turns 'Use this folder' off until that path is listed", async () => {

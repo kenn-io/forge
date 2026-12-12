@@ -164,7 +164,7 @@ describe("RepoTeamPicker", () => {
     expect((screen.getByRole("button", { name: "Use selection" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("offers a GitHub token when the team lookup needs an account and re-runs the lookup once signed in", async () => {
+  it("shows the sign-in notice for the credential host instead of the error and re-runs the lookup once ready", async () => {
     listTeams
       .mockRejectedValueOnce(
         new ApiProblemError({
@@ -181,7 +181,7 @@ describe("RepoTeamPicker", () => {
     renderPicker();
 
     expect(await screen.findByText("Team lookup needs your GitHub account.")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Signed in" })).toBeTruthy();
+    expect((await screen.findByTestId("credential-host")).textContent).toBe("github.com");
     expect(screen.queryByRole("alert")).toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Signed in" }));

@@ -269,23 +269,24 @@ describe("KataLinksPanel", () => {
     expect(screen.queryByRole("button", { name: "Create workspace" })).toBeNull();
   });
 
-  it.each(["unmapped", "ambiguous", "invalid"] as const)(
-    "links a %s workspace to the Kata mapping settings",
-    async (status) => {
-      const unavailableWorkspace: NonNullable<Link["workspace"]> = {
-        available: false,
-        resolution_status: status,
-        unavailable_reason: "No repository is mapped to this Kata project.",
-      };
-      const { client } = listAndDetailClient([link({ workspace: unavailableWorkspace })]);
-      const panel = renderPanel(client);
+  it.each([
+    ["unmapped", "No repository mapping matches this Kata project. Configure a mapping in Settings."],
+    ["ambiguous", "Multiple repositories match this Kata project. Configure an explicit mapping in Settings."],
+    ["invalid", "The configured Kata project mapping is invalid. Update it in Settings."],
+  ] as const)("links a %s workspace to the Kata mapping settings", async (status, reason) => {
+    const unavailableWorkspace: NonNullable<Link["workspace"]> = {
+      available: false,
+      resolution_status: status,
+      unavailable_reason: reason,
+    };
+    const { client } = listAndDetailClient([link({ workspace: unavailableWorkspace })]);
+    const panel = renderPanel(client);
 
-      await fireEvent.click(await screen.findByRole("button", { name: "Open Kata mappings" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Open Kata mappings" }));
 
-      expect(panel.navigate).toHaveBeenCalledWith("/settings?section=settings-kata-projects");
-      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    },
-  );
+    expect(panel.navigate).toHaveBeenCalledWith("/settings?section=settings-kata-projects");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
 
   it("retries a workspace that could not be resolved", async () => {
     const failed: NonNullable<Link["workspace"]> = {

@@ -333,97 +333,76 @@ describe("WorkflowDispatchForm", () => {
       view.unmount();
     }
     {
-      const original = workflow([{ name: "target", type: "environment", required: true, has_default: false }]);
+      // A chosen environment is rechecked when only the environment list changes.
+      const original = workflow([
+        { name: "target", type: "environment", required: true, has_default: false },
+        { name: "second", type: "environment", required: true, has_default: false },
+      ]);
       const view = render(WorkflowDispatchForm, { ...props, workflow: original });
       await chooseDropdownOption("target", "staging");
-      await view.rerender({
-        ...props,
-        workflow: { ...original, definition_sha: "definition-2" },
-        environments: [{ name: "production" }],
+      await chooseDropdownOption("second", "production");
+      await view.rerender({ ...props, workflow: original, environments: [{ name: "production" }] });
+      expect(screen.getByRole("combobox", { name: /^target/ }).textContent).toContain("Select an environment");
+      expect(dropdown("second").textContent).toContain("production");
+      await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+      expect(props.onsubmit).not.toHaveBeenCalled();
+      await fireEvent.click(screen.getByRole("combobox", { name: /^target/ }));
+      await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "production" }));
+      await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+      expect(props.onsubmit).toHaveBeenCalledWith({
+        ref: "main",
+        inputs: { target: "production", second: "production" },
       });
+      props.onsubmit.mockClear();
+      view.unmount();
+    }
+    {
+      // An untouched default environment that a reload removed is not submitted.
+      const original = workflow([
+        { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
+      ]);
+      const view = render(WorkflowDispatchForm, { ...props, workflow: original });
+      await view.rerender({ ...props, workflow: original, environments: [{ name: "production" }] });
       expect(dropdown("target").textContent).toContain("Select an environment");
       await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
       expect(props.onsubmit).not.toHaveBeenCalled();
+      await chooseDropdownOption("target", "production");
+      await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+      expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "production" } });
+      props.onsubmit.mockClear();
+      view.unmount();
     }
-  });
-
-  it("rechecks a chosen environment when only the environment list changes", async () => {
-    const props = {
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" } as const,
-      onsubmit: vi.fn(),
-    };
-    const definition = workflow([
-      { name: "target", type: "environment", required: true, has_default: false },
-      { name: "second", type: "environment", required: true, has_default: false },
-    ]);
-    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
-    await chooseDropdownOption("target", "staging");
-    await chooseDropdownOption("second", "production");
-    await view.rerender({ ...props, workflow: definition, environments: [{ name: "production" }] });
-    expect(screen.getByRole("combobox", { name: /^target/ }).textContent).toContain("Select an environment");
-    expect(dropdown("second").textContent).toContain("production");
-    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
-    expect(props.onsubmit).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole("combobox", { name: /^target/ }));
-    await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "production" }));
-    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
-    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "production", second: "production" } });
-  });
-
-  it("does not submit an untouched default environment that a reload removed", async () => {
-    const props = {
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" } as const,
-      onsubmit: vi.fn(),
-    };
-    const definition = workflow([
-      { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
-    ]);
-    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
-    await view.rerender({ ...props, workflow: definition, environments: [{ name: "production" }] });
-    expect(dropdown("target").textContent).toContain("Select an environment");
-    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
-    expect(props.onsubmit).not.toHaveBeenCalled();
-    await chooseDropdownOption("target", "production");
-    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
-    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "production" } });
-  });
-
-  it("keeps an explicitly blank environment when the environment list changes", async () => {
-    const props = {
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" } as const,
-      onsubmit: vi.fn(),
-    };
-    const definition = workflow([
-      { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
-    ]);
-    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
-    await chooseDropdownOption("target", "Select an environment");
-    await view.rerender({ ...props, workflow: definition, environments: [{ name: "production" }] });
-    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
-    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
-  });
-
-  it("keeps an explicitly blank choice when the definition reloads", async () => {
-    const props = {
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" } as const,
-      onsubmit: vi.fn(),
-    };
-    const definition = workflow([
-      { name: "region", type: "choice", required: false, has_default: false, options: ["eu", "us"] },
-    ]);
-    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
-    await chooseDropdownOption("region", "Select an option");
-    await view.rerender({ ...props, workflow: { ...definition, definition_sha: "definition-2" }, environments });
-    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
-    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+    {
+      // An explicitly blank environment stays blank when the environment list changes.
+      const original = workflow([
+        { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
+      ]);
+      const view = render(WorkflowDispatchForm, { ...props, workflow: original });
+      await chooseDropdownOption("target", "Select an environment");
+      await view.rerender({ ...props, workflow: original, environments: [{ name: "production" }] });
+      await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+      expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+      props.onsubmit.mockClear();
+      view.unmount();
+    }
+    {
+      // An explicitly blank choice stays blank when the definition reloads, rather than reverting to its default.
+      const original = workflow([
+        { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["eu", "us"] },
+      ]);
+      const view = render(WorkflowDispatchForm, { ...props, workflow: original });
+      await chooseDropdownOption("region", "us");
+      await view.rerender({
+        ...props,
+        workflow: { ...original, definition_sha: "definition-2", inputs: [{ ...original.inputs[0]!, options: ["eu"] }] },
+      });
+      await chooseDropdownOption("region", "Select an option");
+      await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-3" } });
+      await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+      expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+      props.onsubmit.mockClear();
+      view.unmount();
+    }
   });
 
   it("uses collision-free declared-index IDs for labels and described errors", async () => {

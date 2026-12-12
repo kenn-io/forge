@@ -304,8 +304,8 @@
 
     <div class="docs-folder-picker">
       <FolderBrowser
-        path={browsePath}
-        {parent}
+        path={loadingBrowse ? "" : browsePath}
+        parent={loadingBrowse ? "" : parent}
         folders={entries}
         class={browseError ? "picker-failed" : ""}
         pathLabel="Folder to browse"

@@ -2826,7 +2826,7 @@ describe("PullDetail approvals", () => {
     expect(button.title).toBe("No user credential for writes on github.com");
   });
 
-  it("shows the credential reason once under the sign-in notice, not again below the comment box", async () => {
+  it("keeps the credential reason off the comment box while the sign-in notice shows", async () => {
     const detail = pullDetail();
     detail.repo.capabilities.comment_mutation = true;
 
@@ -2857,6 +2857,7 @@ describe("PullDetail approvals", () => {
       },
     });
 
+    expect(await screen.findByText("Merging, reviewing, and commenting need your GitHub account.")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
     expect(screen.queryByText("No user credential for writes on github.com")).toBeNull();
   });

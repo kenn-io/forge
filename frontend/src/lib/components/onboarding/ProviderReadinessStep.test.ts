@@ -98,6 +98,7 @@ describe("ProviderReadinessStep", () => {
       ),
     ).toBeNull();
   });
+
   it("restarts provider sign-ins and checks GitHub repositories only for GitHub", async () => {
     vi.mocked(listAccounts).mockResolvedValue({
       accounts: [{ kind: "github", host: "github.com", ready: true, credential: false }],

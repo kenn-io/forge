@@ -45,6 +45,7 @@ async function renderTray(
   draftKey?: string,
   discardResult = true,
   publishWait?: Promise<void>,
+  discardWait?: Promise<void>,
 ) {
   const publish = vi.fn((_action?: string, _body?: string) => Promise.resolve(publishResult));
   const discard = vi.fn(() => Promise.resolve(true));
@@ -74,13 +75,12 @@ async function renderTray(
         response: { ok: true, status: 200 },
       });
     }),
-    DELETE: vi.fn(() => {
+    DELETE: vi.fn(async () => {
       discard();
-      return Promise.resolve(
-        discardResult
-          ? { data: undefined, response: { ok: true, status: 200 } }
-          : { error: { title: "discard failed" }, response: { ok: false, status: 500 } },
-      );
+      await discardWait;
+      return discardResult
+        ? { data: undefined, response: { ok: true, status: 200 } }
+        : { error: { title: "discard failed" }, response: { ok: false, status: 500 } };
     }),
   } as unknown as GeneratedClient;
   const runtime = makeTestAppRuntime(client);
@@ -95,7 +95,7 @@ async function renderTray(
     props: { runtime, draftKey },
     context,
   });
-  return { ...rendered, context, diffReviewDraft, discard, editComment, publish };
+  return { ...rendered, context, diffReviewDraft, discard, editComment, publish, runtime };
 }
 
 describe("DiffReviewDraftTray", () => {
@@ -133,6 +133,33 @@ describe("DiffReviewDraftTray", () => {
     reopened.unmount();
     await renderTray(true, "discard-other");
     expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("Another review");
+  });
+
+  it("keeps a newer summary after returning while a discard is pending", async () => {
+    const gate = Promise.withResolvers<void>();
+    const current = await renderTray(true, "discard-pending-12", true, undefined, gate.promise);
+    const commands = vi.spyOn(current.runtime, "runCommand");
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Original summary" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Discard review draft" }));
+    await waitFor(() => expect(current.discard).toHaveBeenCalled());
+    const commandIndex = commands.mock.calls.findIndex(
+      ([, options]) => options.operation === "discard pull request review draft",
+    );
+    expect(commandIndex).toBeGreaterThanOrEqual(0);
+    const execution = commands.mock.results[commandIndex];
+    if (execution?.type !== "return") throw new Error("discard did not start");
+    current.diffReviewDraft.setContext(providerRef(), 13, true, "head-sha");
+    await current.rerender({ runtime: current.runtime, draftKey: "discard-pending-13" });
+    current.diffReviewDraft.setContext(providerRef(), 12, true, "head-sha");
+    await current.rerender({ runtime: current.runtime, draftKey: "discard-pending-12" });
+    await waitFor(() => expect(current.diffReviewDraft.getComments()).toHaveLength(1));
+    const summary = screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement;
+    expect(summary.disabled).toBe(false);
+    await fireEvent.input(summary, { target: { value: "Newer summary" } });
+    gate.resolve();
+    expect((await execution.value.exit)._tag).toBe("Success");
+    await waitFor(() => expect(summary.value).toBe("Newer summary"));
+    expect(readPRDraft("discard-pending-12")).toBe("Newer summary");
   });
 
   it("keeps the summary after a failed discard and remount", async () => {

@@ -75,10 +75,11 @@
         ariaLabel="Discard review draft"
         onclick={() => {
           const key = draftKey;
+          const discarded = body;
           diffReviewDraft.discard({
             onSuccess: () => {
-              clearPRDraft(key);
-              if (key === draftKey) body = "";
+              clearPRDraft(key, discarded);
+              if (key === draftKey && body === discarded) body = "";
             },
           });
         }}

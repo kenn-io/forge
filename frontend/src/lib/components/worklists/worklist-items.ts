@@ -1,4 +1,5 @@
-import { storedText, visitStoredText } from "../../utils/stored-text.js";
+import { visitStoredText } from "../../utils/stored-text.js";
+import { visitSetting } from "../../stores/visit-setting.js";
 import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
 import { repositoryKeyFromWire, repositoryKeyString, sameRepositoryKey } from "../../api/repository-key.js";
 import type { WorklistItem, WorklistItemMark, WorklistSummary } from "../../api/worklists.js";
@@ -171,28 +172,17 @@ export function worklistSections(items: readonly WorklistItem[]): { section: str
 export type WorklistOrder = "agent" | "score";
 
 const ORDER_STORAGE_KEY = "kenn-forge:worklists:order";
-let unsavedOrder: WorklistOrder | undefined;
+const orderSetting = visitSetting<WorklistOrder>(ORDER_STORAGE_KEY, "agent", {
+  parse: (text) => (text === "score" ? "score" : "agent"),
+});
 
 export function readWorklistOrder(): WorklistOrder {
-  try {
-    return unsavedOrder ?? (storedText(ORDER_STORAGE_KEY).value === "score" ? "score" : "agent");
-  } catch {
-    return "agent";
-  }
+  return orderSetting.value;
 }
 
 export function writeWorklistOrder(order: WorklistOrder): void {
-  try {
-    if (order === "score") {
-      unsavedOrder = storedText(ORDER_STORAGE_KEY).set("score") ? undefined : order;
-    } else {
-      if (!globalThis.localStorage) throw new Error("Storage unavailable");
-      globalThis.localStorage.removeItem(ORDER_STORAGE_KEY);
-      unsavedOrder = undefined;
-    }
-  } catch {
-    unsavedOrder = order;
-  }
+  if (order === "score") orderSetting.set(order);
+  else orderSetting.remove();
 }
 
 const NOTES_COLLAPSED_STORAGE_KEY = "kenn-forge:worklists:notes-collapsed";

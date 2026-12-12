@@ -22,3 +22,28 @@ it("keeps the order on reopening when writes or removals are blocked, and resume
   expect(readWorklistOrder()).toBe("score");
   localStorage.removeItem(key);
 });
+
+it("accepts external writes and clears after a blocked choice", () => {
+  const key = "kenn-forge:worklists:order";
+  localStorage.setItem(key, "score");
+  const blockedRemove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  writeWorklistOrder("agent");
+  expect(readWorklistOrder()).toBe("agent");
+  blockedRemove.mockRestore();
+  localStorage.removeItem(key);
+  window.dispatchEvent(new StorageEvent("storage", { key, oldValue: "score", newValue: null, storageArea: localStorage }));
+  localStorage.setItem(key, "score");
+  window.dispatchEvent(new StorageEvent("storage", { key, oldValue: null, newValue: "score", storageArea: localStorage }));
+  expect(readWorklistOrder()).toBe("score");
+
+  const blockedWrite = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  writeWorklistOrder("score");
+  blockedWrite.mockRestore();
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
+  expect(readWorklistOrder()).toBe("agent");
+});

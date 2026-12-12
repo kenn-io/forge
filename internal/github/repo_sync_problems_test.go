@@ -247,6 +247,7 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		{"enterprise host", RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "ghe.example.com"}, status(http.StatusForbidden), nil, nil, ""},
 		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, nil, "org-a"},
 		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, nil, ""},
+		{"repository token without fallback", github, status(http.StatusNotFound), []*Route{repoRoute}, nil, ""},
 		{"archive selected repository", github, status(http.StatusNotFound), []*Route{ownerRoute, archiveRoute}, nil, "org-a"},
 		{"archive selected repository with own token", github, status(http.StatusNotFound), []*Route{ownerRoute, &archiveOverride}, nil, ""},
 		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, nil, ""},

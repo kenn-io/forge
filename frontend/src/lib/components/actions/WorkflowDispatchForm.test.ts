@@ -331,6 +331,27 @@ describe("WorkflowDispatchForm", () => {
     expect(dropdown("target").textContent).toContain("staging");
   });
 
+  it("drops a chosen environment that a reload no longer lists", async () => {
+    const props = {
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const original = workflow([{ name: "target", type: "environment", required: true, has_default: false }]);
+    const view = render(WorkflowDispatchForm, { ...props, workflow: original, environments });
+    await chooseDropdownOption("target", "staging");
+
+    await view.rerender({
+      ...props,
+      workflow: { ...original, definition_sha: "definition-2" },
+      environments: [{ name: "production" }],
+    });
+    expect(dropdown("target").textContent).toContain("Select an environment");
+    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+    expect(props.onsubmit).not.toHaveBeenCalled();
+  });
+
   it("uses collision-free declared-index IDs for labels and described errors", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

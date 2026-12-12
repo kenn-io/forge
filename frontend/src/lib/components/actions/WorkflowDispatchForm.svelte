@@ -66,7 +66,9 @@
   // A previous value carries over only when the user set it and it still fits the new input.
   function carriesOver(before: DeclaredInput, input: DeclaredInput, value: unknown, touched: boolean): boolean {
     if (!touched || before.type !== input.type) return false;
-    return input.type !== "choice" || (typeof value === "string" && (input.options ?? []).includes(value));
+    if (input.type === "choice") return typeof value === "string" && (input.options ?? []).includes(value);
+    if (input.type === "environment") return typeof value === "string" && environments.some((environment) => environment.name === value);
+    return true;
   }
 
   // A reloaded definition of the same workflow keeps the ref and every input the user

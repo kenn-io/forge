@@ -372,6 +372,43 @@ describe("WorkflowDispatchForm", () => {
     expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "production", second: "production" } });
   });
 
+  it("does not submit an untouched default environment that a reload removed", async () => {
+    const props = {
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const definition = workflow([
+      { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
+    ]);
+    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
+    await view.rerender({ ...props, workflow: definition, environments: [{ name: "production" }] });
+    expect(dropdown("target").textContent).toContain("Select an environment");
+    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+    expect(props.onsubmit).not.toHaveBeenCalled();
+    await chooseDropdownOption("target", "production");
+    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "production" } });
+  });
+
+  it("keeps an explicitly blank environment when the environment list changes", async () => {
+    const props = {
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const definition = workflow([
+      { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
+    ]);
+    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
+    await chooseDropdownOption("target", "Select an environment");
+    await view.rerender({ ...props, workflow: definition, environments: [{ name: "production" }] });
+    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
+  });
+
   it("uses collision-free declared-index IDs for labels and described errors", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

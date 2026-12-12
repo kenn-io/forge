@@ -1,10 +1,10 @@
 import { Effect } from "effect";
-import { Setting } from "@kenn-io/kit-ui";
 
 import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 import type { ParsedQuery } from "./palette-search.svelte.js";
+import { visitSetting } from "../visit-setting.js";
 
 // "text" matches loaded titles locally and searches the server when the pull
 // list is partial; "meaning" ranks pull requests and issues by how closely
@@ -12,7 +12,10 @@ import type { ParsedQuery } from "./palette-search.svelte.js";
 export type PaletteSearchMode = "text" | "meaning";
 
 export const SEARCH_MODE_KEY = "kenn-forge-palette-search-mode";
-let unsavedMode: Setting<PaletteSearchMode> | undefined;
+const searchMode = visitSetting<PaletteSearchMode>(SEARCH_MODE_KEY, "text", {
+  parse: (text) => (text === "meaning" ? "meaning" : "text"),
+  format: (value) => value,
+});
 
 // Shorter queries carry too little meaning to rank; they keep title matching.
 export const SEMANTIC_MIN_QUERY_LENGTH = 3;
@@ -25,19 +28,11 @@ export interface SemanticMatches {
   issues: Issue[];
 }
 
-function searchModeSetting(): Setting<PaletteSearchMode> {
-  return new Setting<PaletteSearchMode>(SEARCH_MODE_KEY, "text", {
-    parse: (text) => (text === "meaning" ? "meaning" : "text"),
-    format: (value) => value,
-  });
-}
-
 export function readSearchMode(): PaletteSearchMode {
-  return (unsavedMode ?? searchModeSetting()).value;
+  return searchMode.value;
 }
 export function writeSearchMode(mode: PaletteSearchMode): void {
-  const setting = searchModeSetting();
-  unsavedMode = setting.set(mode) ? undefined : setting;
+  searchMode.set(mode);
 }
 
 // semanticQueryFor returns the query to rank by meaning, or null when the

@@ -33,4 +33,34 @@ describe("palette semantic search", () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     expect(readSearchMode()).toBe("meaning");
   });
+
+  it("uses another tab's latest mode after a rejected write", () => {
+    localStorage.setItem(SEARCH_MODE_KEY, "text");
+    const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    writeSearchMode("meaning");
+    expect(readSearchMode()).toBe("meaning");
+    blocked.mockRestore();
+
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: SEARCH_MODE_KEY,
+        oldValue: "text",
+        newValue: "meaning",
+        storageArea: localStorage,
+      }),
+    );
+    localStorage.setItem(SEARCH_MODE_KEY, "text");
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: SEARCH_MODE_KEY,
+        oldValue: "meaning",
+        newValue: "text",
+        storageArea: localStorage,
+      }),
+    );
+    expect(readSearchMode()).toBe("text");
+  });
 });

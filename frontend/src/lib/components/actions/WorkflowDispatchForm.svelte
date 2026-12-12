@@ -311,7 +311,7 @@
       {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}</p>{/if}
       <div class="form-actions">
         <Button type="submit" size="sm" tone="workflow" surface="solid" disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}>{pending || admitted ? "Running workflow…" : "Run workflow"}</Button>
-        {#if onreload && unavailableInputReason}<Button type="button" size="sm" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
+        {#if onreload && (unavailableInputReason || workflow.available === false)}<Button type="button" size="sm" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
       </div>
     </form>
   {/if}

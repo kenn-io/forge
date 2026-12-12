@@ -124,6 +124,49 @@ describe("ProviderReadinessStep", () => {
     expect(vi.mocked(listAccounts).mock.calls.length).toBeGreaterThan(readsBeforeRestart);
   });
 
+  it("keeps the GitHub row open after a token sign-in so a failed check can be retried", async () => {
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: false,
+    });
+    const onCheckAgain = vi.fn();
+    renderStep({ ...callbacks, onCheckAgain, tooling, retryError: "Could not check GitHub." });
+    const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
+    expect(within(row).getByRole("alert").textContent).toContain("Could not check GitHub.");
+    expect(within(row).getByRole("button", { name: "Check again" })).toBeTruthy();
+  });
+
+  it("restarts a GitLab sign-in without checking GitHub repositories", async () => {
+    vi.mocked(connectAccount).mockResolvedValueOnce({
+      kind: "gitlab",
+      host: "gitlab.example.org",
+      login: "user",
+      ready: false,
+      restartRequired: true,
+    });
+    const onCheckAgain = vi.fn();
+    renderStep({ ...callbacks, onCheckAgain, tooling });
+    await fireEvent.click(
+      screen.getByText("GitLab, Forgejo, or Gitea").closest<HTMLElement>('[role="listitem"]')!.querySelector("button")!,
+    );
+    const row = screen.getByText("GitLab", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    await fireEvent.input(within(row).getByLabelText("Host"), { target: { value: "gitlab.example.org" } });
+    await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
+    const readsBeforeRestart = vi.mocked(listAccounts).mock.calls.length;
+    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(vi.mocked(listAccounts).mock.calls.length).toBeGreaterThan(readsBeforeRestart));
+    expect(onCheckAgain).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("keeps readiness %s and restart guidance across hosts", async (ready) => {
     vi.mocked(listAccounts).mockResolvedValueOnce({
       accounts: [{ kind: "github", host: "github.com", ready, credential: false }],

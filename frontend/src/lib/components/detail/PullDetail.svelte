@@ -1769,7 +1769,7 @@
   );
 
   function openWorkflowDialog(workflow: WorkflowDefinition): void {
-    if (stalePR || !workflowCatalogDemandEnabled || !workflow.available) return;
+    if (stalePR || !workflowCatalogDemandEnabled) return;
     workflowDialogWorkflowId = workflow.id;
     closeActionMenu();
   }
@@ -3451,7 +3451,6 @@
             <button
               type="button"
               class="workflow-actions-menu__item"
-              disabled={!workflow.available}
               title={!workflow.available ? workflow.unavailable_reason || "Unavailable" : undefined}
               onclick={() => openWorkflowDialog(workflow)}
             >

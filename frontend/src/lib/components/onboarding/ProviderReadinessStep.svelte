@@ -33,6 +33,7 @@
   let accountsLoaded = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
   let restartRequired = $state(false);
+  let restartGitHub = $state(false);
   let accountsVersion = 0;
   const ghReady = $derived(githubAccount(tooling).ready);
   const tokenFailed = $derived(Boolean(tooling?.github_token?.source) && tooling?.github_token?.ready === false);
@@ -103,7 +104,8 @@
                 accountsVersion++;
                 connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
                 restartRequired ||= restart;
-                if (!restart) expanded = "";
+                restartGitHub ||= restart && provider.id === "github";
+                if (!restart && provider.id !== "github") expanded = "";
                 if (provider.id === "github" && !restart) onCheckAgain();
               }} />{/if}
               {#if retryError}<p role="alert">{retryError}</p>{/if}
@@ -118,7 +120,7 @@
       {/if}
     {/each}
   </div>
-  {#if restartRequired}<RestartSetting onRestarted={() => { restartRequired = false; refreshAccounts(); onCheckAgain(); }}>Restart Forge to use this token.</RestartSetting>{/if}
+  {#if restartRequired}<RestartSetting onRestarted={() => { const github = restartGitHub; restartRequired = false; restartGitHub = false; refreshAccounts(); if (github) onCheckAgain(); }}>Restart Forge to use this token.</RestartSetting>{/if}
   {@render children?.()}
   {#if tooling && accountsLoaded && hubResolved && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>

@@ -626,7 +626,7 @@ function enableWorkflowActions(detail: PullDetail): void {
   });
 }
 
-function workflowClient(detail: PullDetail) {
+function workflowClient(detail: PullDetail, workflows: readonly object[] = [releaseWorkflow]) {
   const repoSettings = {
     AllowSquashMerge: true,
     AllowMergeCommit: false,
@@ -640,7 +640,7 @@ function workflowClient(detail: PullDetail) {
         data: {
           repo: detail.repo,
           environments: [],
-          workflows: [releaseWorkflow],
+          workflows,
         },
       };
     }
@@ -724,6 +724,26 @@ describe("PullDetail provider workflow actions", () => {
       expect(screen.queryByText("GitHub Actions")).toBeNull();
     },
   );
+
+  it("opens a workflow GitHub rejected so Reload workflows can recover it", async () => {
+    const detail = pullDetail();
+    enableWorkflowActions(detail);
+    const rejected = { ...releaseWorkflow, available: false, unavailable_reason: "Invalid workflow file: line 3." };
+    const api = workflowClient(detail, [rejected]);
+    renderPullDetail(detail, api.repoSettings, api.client, { actionsModeVisible: true, runtimeClient: api.client });
+    await waitFor(() => {
+      expect(api.GET.mock.calls.some(([path]) => String(path).endsWith("/workflows"))).toBe(true);
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Run workflow" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Release" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Invalid workflow file");
+    const reloadButton = screen.getByRole("button", { name: "Reload workflows" });
+    const before = api.GET.mock.calls.filter(([path]) => String(path).endsWith("/workflows")).length;
+    await fireEvent.click(reloadButton);
+    await waitFor(() => {
+      expect(api.GET.mock.calls.filter(([path]) => String(path).endsWith("/workflows")).length).toBeGreaterThan(before);
+    });
+  });
 
   it("demands the exact provider repository and labels its workflow section from provider metadata", async () => {
     const detail = pullDetail();

@@ -562,6 +562,21 @@ describe("WorkflowDispatchForm", () => {
       expect(screen.getByRole("alert").textContent).toContain("Catalog transport failed.");
     });
 
+    it("offers Reload workflows for a workflow GitHub rejected, which has a reason and no inputs", async () => {
+      const onreload = vi.fn();
+      render(
+        WorkflowDispatchForm,
+        base({
+          workflow: { ...workflow(), available: false, unavailable_reason: "Invalid workflow file: line 3." },
+          onreload,
+        }),
+      );
+      expect(screen.getByRole("alert").textContent).toContain("Invalid workflow file");
+      expect((screen.getByRole("button", { name: "Run workflow" }) as HTMLButtonElement).disabled).toBe(true);
+      await fireEvent.click(screen.getByRole("button", { name: "Reload workflows" }));
+      expect(onreload).toHaveBeenCalledOnce();
+    });
+
     it("shows no Reload workflows when every choice has options", () => {
       render(WorkflowDispatchForm, base({ workflow: workflow([channel(["beta"])]), onreload: vi.fn() }));
       expect(screen.queryByRole("button", { name: "Reload workflows" })).toBeNull();

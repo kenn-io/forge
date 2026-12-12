@@ -45,6 +45,20 @@ function renderStep(retryError: string | null) {
 }
 
 describe("ProviderReadinessStep layout", () => {
+  it("preserves lines in the GitHub CLI retry error", async () => {
+    await page.viewport(390, 844);
+    const step = await renderStep("Signed out.\nRun gh auth login.");
+    await step.getByRole("button", { name: "Connect with a token" }).click();
+    const alert = step.getByRole("alert").element() as HTMLElement;
+    const range = document.createRange();
+    range.setStart(alert.firstChild!, 0);
+    range.setEnd(alert.firstChild!, 10);
+    const firstLine = range.getBoundingClientRect();
+    range.setStart(alert.firstChild!, 12);
+    range.setEnd(alert.firstChild!, 16);
+    expect(range.getBoundingClientRect().top).toBeGreaterThan(firstLine.top);
+  });
+
   it("spaces GitHub's retry error below its token hint, and Forgejo's Check again snug under its form", async () => {
     await page.viewport(1280, 900);
 

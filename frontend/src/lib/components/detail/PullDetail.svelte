@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { prDraftKey, readPRDraft, writePRDraft, clearPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation } from "../../stores/router.svelte.js";
   import { Effect } from "effect";
@@ -923,11 +924,12 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    titleDraft = mr.Title;
+    titleDraft = readPRDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
     editingTitle = true;
   }
 
   function cancelEditTitle(): void {
+    clearPRDraft(prDraftKey(mutationRef, number, "title"));
     editingTitle = false;
     titleDraft = "";
   }
@@ -949,9 +951,12 @@
       return;
     }
     const requestGeneration = mutationRouteGeneration;
+    const key = prDraftKey(mutationRef, number, "title");
+    const submitted = titleDraft;
     savingTitle = true;
     detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
       onSuccess: () => {
+        clearPRDraft(key, submitted);
         if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
         editingTitle = false;
         titleDraft = "";
@@ -982,11 +987,12 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    bodyDraft = mr.Body;
+    bodyDraft = readPRDraft(prDraftKey(mutationRef, number, "body")) ?? mr.Body;
     editingBody = true;
   }
 
   function cancelEditBody(): void {
+    clearPRDraft(prDraftKey(mutationRef, number, "body"));
     editingBody = false;
     bodyDraft = "";
   }
@@ -1000,9 +1006,12 @@
       return;
     }
     const requestGeneration = mutationRouteGeneration;
+    const key = prDraftKey(mutationRef, number, "body");
+    const submitted = bodyDraft;
     savingBody = true;
     detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
       onSuccess: () => {
+        clearPRDraft(key, submitted);
         if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
         editingBody = false;
         bodyDraft = "";
@@ -2691,6 +2700,7 @@
           {name}
           {repoPath}
           {number}
+          repositoryKey={detailRepositoryKey}
           diffHeadSHA={detail.diff_head_sha}
           {capabilities}
           operations={repoOperations}
@@ -2739,6 +2749,7 @@
               type="text"
               class="title-edit-input"
               bind:value={titleDraft}
+              oninput={(event) => writePRDraft(prDraftKey(mutationRef, number, "title"), event.currentTarget.value)}
               onkeydown={onTitleKeydown}
               disabled={savingTitle}
               autofocus
@@ -3985,6 +3996,7 @@
             <textarea
               class="body-edit-textarea"
               bind:value={bodyDraft}
+              oninput={(event) => writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value)}
               onkeydown={onBodyKeydown}
               disabled={savingBody}
               autofocus

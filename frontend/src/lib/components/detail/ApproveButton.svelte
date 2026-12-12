@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { prDraftKey, readPRDraft, writePRDraft, clearPRDraft } from "../../stores/pr-drafts.svelte.js";
   import { Button, Card, autoReposition, dismissable, floatingPopoverStyle } from "@kenn-io/kit-ui";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -110,7 +111,7 @@
     untrack(() => {
       expanded = false;
       reviewMenuOpen = false;
-      body = "";
+      body = readPRDraft(prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) ?? "";
       pinAtOpen = "";
       generationAtOpen = routeGeneration;
     });
@@ -183,13 +184,17 @@
     submitting = true;
     submittingAction = "approve";
     let handledHeadConflict = false;
+    const key = prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review");
+    const submitted = body;
     runApprovePR(
       buildInput(withComment, {
         onHandledHeadConflict: () => {
           handledHeadConflict = true;
         },
         onCompleted: () => {
-          body = "";
+          if (withComment && canComment) clearPRDraft(key, submitted);
+          if (key !== prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) return;
+          if (withComment && canComment) body = "";
           expanded = false;
           oncompleted?.();
         },
@@ -223,6 +228,8 @@
     submittingAction = "request_changes";
     let handledHeadConflict = false;
     const ref = { provider, platformHost, repositoryKey, owner, name, repoPath };
+    const key = prDraftKey(ref, number, "review");
+    const submitted = body;
     detail.requestPullChanges(
       ref,
       number,
@@ -245,6 +252,8 @@
           }
         },
         onSuccess: () => {
+          clearPRDraft(key, submitted);
+          if (key !== prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) return;
           body = "";
           expanded = false;
           oncompleted?.();
@@ -426,6 +435,7 @@
         aria-label={requestChangesForm ? "Requested changes" : "Review comment"}
         placeholder={requestChangesForm ? "Explain the changes you are requesting…" : "Leave an optional comment…"}
         bind:value={body}
+        oninput={(event) => writePRDraft(prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review"), event.currentTarget.value)}
         rows={3}
       ></textarea>
     {/if}

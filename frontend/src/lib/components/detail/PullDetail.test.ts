@@ -1858,6 +1858,26 @@ describe("PullDetail pending mutations across selections", () => {
     expect(picker.queryByRole("alert")).toBeNull();
   });
 
+  it.each(["title", "body"] as const)("restores an unsent %s edit after switching PRs", async (field) => {
+    const view = renderPendingMutations();
+    const editorSelector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(editorSelector)!;
+    const edit = () => view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(edit());
+    await fireEvent.input(editor(), { target: { value: "Unsent edit" } });
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await fireEvent.click(edit());
+    expect(editor().value).not.toBe("Unsent edit");
+    await view.rerender({ number: 1 });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await waitFor(() => expect(edit()).toBeTruthy());
+    await fireEvent.click(edit());
+    expect(editor().value).toBe("Unsent edit");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  });
+
   it.each([
     ["title", false],
     ["title", true],

@@ -45,6 +45,37 @@ describe("ApproveButton", () => {
     showFlash.mockReset();
   });
 
+  it("restores a review across PR switches and remounts, then clears it after submission", async () => {
+    const post = vi.fn<PostAction>().mockResolvedValue({});
+    const props = {
+      owner: "acme",
+      name: "widget",
+      number: 91,
+      provider: "github",
+      repoPath: "acme/widget",
+      repositoryKey: { kind: "id" as const, id: 991 },
+      supportedReviewActions: ["comment", "request_changes"],
+    };
+    const context = new Map<symbol, unknown>([
+      [STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }],
+    ]);
+    const view = render(ApproveButton, { props, context });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Please revise" } });
+    await view.rerender({ ...props, number: 92 });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    view.unmount();
+    render(ApproveButton, { props, context });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Please revise");
+    await fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  });
+
   it.each([
     { provider: "bitbucket", host: "bitbucket.example.com", actions: ["approve"], comment: "" },
     { provider: "github", host: "github.com", actions: ["comment", "approve"], comment: "Looks good." },

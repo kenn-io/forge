@@ -7,14 +7,18 @@
     import { SelectDropdown } from "@kenn-io/kit-ui";
   import DiffReviewDraftTrayItem from "./DiffReviewDraftTrayItem.svelte";
 
+  import { readPRDraft, writePRDraft, clearPRDraft } from "../../stores/pr-drafts.svelte.js";
+
   interface Props {
+    draftKey?: string | undefined;
     onjump?: ((comment: DiffReviewDraftComment) => void) | undefined;
   }
 
-  const { onjump }: Props = $props();
+  const { onjump, draftKey }: Props = $props();
   const { diffReviewDraft } = getStores();
 
   let body = $state("");
+  $effect(() => { body = readPRDraft(draftKey) ?? ""; });
   let action = $state("comment");
   const comments = $derived(diffReviewDraft.getComments());
   const draft = $derived(diffReviewDraft.getDraft());
@@ -37,9 +41,12 @@
 
   function publish(): void {
     if (pendingCommentEdits) return;
+    const key = draftKey;
+    const submitted = body;
     diffReviewDraft.publish(selectedAction, body, {
       onSuccess: () => {
-        body = "";
+        clearPRDraft(key, submitted);
+        if (key === draftKey) body = "";
       },
     });
   }
@@ -88,6 +95,7 @@
     </div>
     <textarea
       bind:value={body}
+      oninput={(event) => writePRDraft(draftKey, event.currentTarget.value)}
       placeholder="Review summary"
       rows="2"
       disabled={submitting}

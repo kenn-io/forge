@@ -39,7 +39,7 @@ function draftComment() {
   };
 }
 
-async function renderTray(publishResult: boolean) {
+async function renderTray(publishResult: boolean, draftKey?: string) {
   const publish = vi.fn((_action?: string, _body?: string) => Promise.resolve(publishResult));
   const discard = vi.fn(() => Promise.resolve(true));
   const editComment = vi.fn((_comment: unknown, _body?: string) => Promise.resolve(true));
@@ -92,7 +92,7 @@ async function renderTray(publishResult: boolean) {
   });
   const context = new Map([[STORES_KEY, { diffReviewDraft }]]);
   const rendered = render(DiffReviewDraftTray, {
-    props: { runtime },
+    props: { runtime, draftKey },
     context,
   });
   return { ...rendered, context, diffReviewDraft, discard, editComment, publish };
@@ -104,6 +104,19 @@ describe("DiffReviewDraftTray", () => {
     vi.unstubAllGlobals();
     await Promise.all(Array.from(runtimes, (runtime) => Effect.runPromise(runtime.disposeEffect)));
     runtimes.clear();
+  });
+
+  it("restores a summary after remount and clears it after publishing", async () => {
+    const first = await renderTray(true, "summary-test");
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "A summary" } });
+    first.unmount();
+    const next = await renderTray(true, "summary-test");
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("A summary");
+    await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
+    await waitFor(() => expect(next.publish).toHaveBeenCalledWith("comment", "A summary"));
+    await waitFor(() =>
+      expect((screen.queryByPlaceholderText("Review summary") as HTMLTextAreaElement | null)?.value ?? "").toBe(""),
+    );
   });
 
   it("keeps review summary text when publishing fails", async () => {

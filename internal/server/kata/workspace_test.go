@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
@@ -1704,7 +1705,7 @@ sync_interval = "5m"
 host = "127.0.0.1"
 port = 8091
 `, &mockGH{})
-	projectPath := t.TempDir()
+	projectPath := gitfixture.ScratchDir(t)
 	runGit(t, projectPath, "init", "--initial-branch=main")
 	runGit(t, projectPath, "config", "user.email", "test@example.com")
 	runGit(t, projectPath, "config", "user.name", "Test")

@@ -296,10 +296,6 @@ beforeEach(() => {
 });
 
 describe("MobileActivityView without code-host repositories", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
   it("tells a local-only user that no code-host repositories are tracked and links to Workspaces", async () => {
     hasConfiguredRepos.value = false;
 

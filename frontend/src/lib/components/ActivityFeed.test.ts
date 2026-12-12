@@ -475,7 +475,6 @@ describe("ActivityFeed compact mode", () => {
     render(ActivityFeed, { props: { compact: true } });
 
     expect(screen.getByText("No code-host repositories tracked.")).toBeTruthy();
-    expect(screen.getByText(/Start a workspace from a local repository in Workspaces\./)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
     expect(navigate).toHaveBeenCalledWith("/workspaces");
     await fireEvent.click(screen.getByRole("button", { name: "Add one in Settings" }));

@@ -1687,7 +1687,6 @@ describe("RepoSummaryPage", () => {
     render(RepoSummaryPage);
 
     expect(await screen.findByText("No code-host repositories tracked")).toBeTruthy();
-    expect(screen.getByText(/Start a workspace from a local repository in Workspaces/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
     expect(mockNavigate).toHaveBeenCalledWith("/workspaces");

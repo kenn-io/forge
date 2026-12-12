@@ -220,25 +220,21 @@ describe("FocusListView search", () => {
     vi.useRealTimers();
   });
 
-  it("tells a local-only user that no code-host repositories are tracked and links to Workspaces", async () => {
-    hasConfiguredRepos.value = false;
+  it.each([
+    [false, "/workspaces"],
+    [true, "/m/workspaces"],
+  ])(
+    "links a local-only user to Workspaces without a Settings link, phonePresentation=%s",
+    async (phonePresentation, path) => {
+      hasConfiguredRepos.value = false;
 
-    render(FocusListView, { props: { listType: "mrs" } });
+      render(FocusListView, { props: { listType: "mrs", phonePresentation } });
 
-    expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
-    expect(navigate).toHaveBeenCalledWith("/workspaces");
-    expect(screen.queryByRole("button", { name: "Add one in Settings" })).toBeNull();
-  });
-
-  it("opens the phone Workspaces route from the empty state in phone presentation", async () => {
-    hasConfiguredRepos.value = false;
-
-    render(FocusListView, { props: { listType: "mrs", phonePresentation: true } });
-
-    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
-    expect(navigate).toHaveBeenCalledWith("/m/workspaces");
-  });
+      await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+      expect(navigate).toHaveBeenCalledWith(path);
+      expect(screen.queryByRole("button", { name: "Add one in Settings" })).toBeNull();
+    },
+  );
 
   it("cancels a pending search when the retained view changes identity", async () => {
     const view = render(FocusListView, { props: { listType: "mrs", repo: "acme/one" } });

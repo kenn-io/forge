@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { storedText } from "../utils/stored-text.js";
 
 export type GroupingMode = "flat" | "byRepo";
 
@@ -8,9 +8,6 @@ const HIDE_ORG_KEY = "kenn-forge:hideOrgName";
 // Legacy key for backward-compat reads.
 const LEGACY_KEY = "kenn-forge:groupByRepo";
 
-function storedText(key: string): Setting<string | null> {
-  return new Setting<string | null>(key, null, { parse: (text) => text });
-}
 
 function readFromStorage(): GroupingMode {
   const raw = storedText(STORAGE_KEY).value;

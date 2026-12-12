@@ -19,7 +19,7 @@ function clampWidth(value: number): number {
 }
 
 function collapsedSetting(): Setting<boolean> {
-  return new Setting(STORAGE_KEY, false, { parse: (text) => text === "collapsed", format: () => "collapsed" });
+  return new Setting(STORAGE_KEY, false, { parse: (text) => text === "collapsed", format: (value) => (value ? "collapsed" : "") });
 }
 
 function widthSetting(): Setting<number> {

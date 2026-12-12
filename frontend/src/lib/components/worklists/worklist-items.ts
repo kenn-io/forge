@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { storedText } from "../../utils/stored-text.js";
 import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
 import { repositoryKeyFromWire, repositoryKeyString, sameRepositoryKey } from "../../api/repository-key.js";
 import type { WorklistItem, WorklistItemMark, WorklistSummary } from "../../api/worklists.js";
@@ -170,9 +170,6 @@ export function worklistSections(items: readonly WorklistItem[]): { section: str
 /** Rail row order: the agent's rank grouped by section, or a flat list by score. */
 export type WorklistOrder = "agent" | "score";
 
-function storedText(key: string): Setting<string | null> {
-  return new Setting<string | null>(key, null, { parse: (text) => text });
-}
 
 const ORDER_STORAGE_KEY = "kenn-forge:worklists:order";
 

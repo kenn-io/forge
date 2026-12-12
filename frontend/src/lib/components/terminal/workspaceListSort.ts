@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { storedText } from "../../utils/stored-text.js";
 import { Schema } from "effect";
 import type { WorkspaceListItem } from "./workspace-list-schema.js";
 
@@ -111,9 +111,6 @@ export function workspaceAgentStateSortTime(workspace: WorkspaceListItem): strin
   return workspaceAgentStateTimestamp(workspace).at;
 }
 
-function storedText(key: string): Setting<string | null> {
-  return new Setting<string | null>(key, null, { parse: (text) => text });
-}
 
 export function loadPinnedWorkspaces(): readonly string[] {
   try {

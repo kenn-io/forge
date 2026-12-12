@@ -15,7 +15,6 @@ export function triFilterRow(value: TriFilter): { active: boolean; excluded: boo
   return { active: value === "require", excluded: value === "exclude" };
 }
 
-/** Reads a browser-local filter; "1" is the value older versions wrote for an enabled filter. */
 function triFilterSetting(storageKey: string): Setting<TriFilter> {
   return new Setting<TriFilter>(storageKey, undefined, {
     parse: (text) => (text === "1" ? "require" : text === "0" ? "exclude" : undefined),
@@ -23,6 +22,7 @@ function triFilterSetting(storageKey: string): Setting<TriFilter> {
   });
 }
 
+/** Reads a browser-local filter; "1" is the value older versions wrote for an enabled filter. */
 export function readTriFilter(storageKey: string): TriFilter {
   return triFilterSetting(storageKey).value;
 }

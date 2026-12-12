@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { storedText } from "../utils/stored-text.js";
 import { Effect, Exit, Result } from "effect";
 import type { CommitInfo, DiffFile, DiffHunk, DiffLine, DiffResult, FilePreview, FilesResult } from "../api/types.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
@@ -255,9 +255,6 @@ function withVisibleFiles<T extends DiffResult | FilesResult>(result: T, files: 
   };
 }
 
-function storedText(key: string): Setting<string | null> {
-  return new Setting<string | null>(key, null, { parse: (text) => text });
-}
 
 function safeGetItem(key: string): string | null {
   return storedText(key).value;

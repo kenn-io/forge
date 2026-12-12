@@ -154,8 +154,8 @@
           ? "Select an option"
           : undefined;
     return [
-      ...(placeholder === undefined || values.includes("") ? [] : [{ value: "", label: placeholder }]),
-      ...values.map((value) => ({ value, label: value })),
+      ...(placeholder === undefined ? [] : [{ value: "", label: placeholder }]),
+      ...values.filter((value) => value !== "").map((value) => ({ value, label: value })),
     ];
   }
 

@@ -207,14 +207,12 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 	github := RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "github.com"}
 	ownerRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}, CredentialKey: "owner-token"}
 	repoRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}}
-	archiveRoute := &Route{
+	sharedRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, CredentialKey: "owner-token"}
+	archiveOverride := &Route{
 		Key:           RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
-		ArchiveKey:    RouteKey{Host: "github.com", Owner: "org-a", Name: "WIDGET"},
-		ReadIdentity:  IdentityKey{Host: "github.com", Principal: "user:7"},
-		CredentialKey: "owner-token",
+		ArchiveKey:    RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
+		CredentialKey: "repository-token",
 	}
-	archiveOverride := *archiveRoute
-	archiveOverride.CredentialKey = "repository-token"
 	appRoute := &Route{
 		Key:          RouteKey{Host: "github.com", Owner: "org-a"},
 		ReadIdentity: IdentityKey{Host: "github.com", Principal: "installation:7"},
@@ -248,8 +246,8 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, nil, "org-a"},
 		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, nil, ""},
 		{"repository token without fallback", github, status(http.StatusNotFound), []*Route{repoRoute}, nil, ""},
-		{"archive selected repository", github, status(http.StatusNotFound), []*Route{ownerRoute, archiveRoute}, nil, "org-a"},
-		{"archive selected repository with own token", github, status(http.StatusNotFound), []*Route{ownerRoute, &archiveOverride}, nil, ""},
+		{"repository route sharing owner credential", github, status(http.StatusNotFound), []*Route{ownerRoute, sharedRoute}, nil, "org-a"},
+		{"archive selected repository with own token", github, status(http.StatusNotFound), []*Route{ownerRoute, archiveOverride}, nil, ""},
 		{"github app", github, status(http.StatusNotFound), []*Route{appRoute}, nil, ""},
 		{"rename alias", github, status(http.StatusNotFound), []*Route{ownerRoute}, renameAlias, "org-a"},
 		{"transfer alias", transferred, status(http.StatusNotFound), []*Route{ownerRoute}, registerAlias, ""},

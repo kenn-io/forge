@@ -131,6 +131,12 @@
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => {
             if (!isCurrent()) return;
+            // The rows and path of the folder before this request no longer
+            // describe what the person asked for, so they can't be listed or
+            // picked while the error shows.
+            browsePath = "";
+            parent = "";
+            entries = [];
             browseError = describeError(failure, "Could not list folder");
           }),
           onSuccess: (result) => Effect.sync(() => {
@@ -297,7 +303,7 @@
         {parent}
         folders={entries}
         pathLabel="Folder to browse"
-        emptyLabel={loadingBrowse ? "Loading…" : "No subfolders here."}
+        emptyLabel={loadingBrowse ? "Loading…" : browseError ? "" : "No subfolders here."}
         bind:text={
           () => browseText,
           (value) => {
@@ -306,7 +312,7 @@
           }
         }
         bind:showHidden
-        onnavigate={loadBrowse}
+        onnavigate={(target) => loadBrowse(target || browseTarget)}
       />
       {#if browseError}
         <p class="picker-error">
@@ -428,8 +434,11 @@
     align-self: flex-start;
   }
 
+  /* Sets the unrelated advanced toggle further from the picker's Use button
+   * than the picker's own rows sit from each other. */
   :global(.advanced-toggle) {
     align-self: flex-start;
+    margin-top: var(--space-4);
   }
 
   .modal-hint {

@@ -2931,6 +2931,108 @@ describe("WorkspaceTerminalView", () => {
     setIntervalSpy.mockRestore();
   });
 
+  it("waits for an in-flight terminal launch to place its shell before applying a runtime poll", async () => {
+    localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "home");
+    const intervalCallbacks: Array<{ callback: () => void; delay: number | undefined }> = [];
+    const setIntervalSpy = capturePollingIntervals(intervalCallbacks);
+    const midLaunchPoll = deferred<ReturnType<typeof runtimeWithTwoTerminalSessions>>();
+    const pendingLaunch = deferred<typeof relaunchedShellSession>();
+    const secondShell = { ...relaunchedShellSession, label: "Shell 2" };
+    mocks.getWorkspaceRuntime
+      .mockResolvedValueOnce(runtimeWithTerminalSession())
+      .mockReturnValueOnce(midLaunchPoll.promise)
+      .mockResolvedValueOnce(runtimeWithTerminalSession())
+      .mockResolvedValue(runtimeWithTwoTerminalSessions());
+    mocks.launchWorkspaceSession.mockReturnValue(pendingLaunch.promise);
+
+    render(WorkspaceTerminalView, {
+      props: {
+        workspaceId: "ws-1",
+      },
+    });
+
+    await screen.findByRole("button", { name: "Workspace info" });
+    await fireEvent.click(screen.getByRole("button", { name: "Open terminal panel" }));
+    await waitFor(() => expect(sockets.some((socket) => socket.url.includes("ws-1_shell_a"))).toBe(true));
+
+    const runtimePoll = intervalCallbacks.find((interval) => interval.delay === 3000);
+    expect(runtimePoll).toBeTruthy();
+
+    // Start a poll before clicking New terminal so it is already in flight when
+    // the launch starts, and resolves with the newly recorded second shell
+    // before the launch response settles.
+    runtimePoll!.callback();
+    await Promise.resolve();
+    expect(mocks.getWorkspaceRuntime).toHaveBeenCalledTimes(2);
+
+    await fireEvent.click(screen.getAllByRole("button", { name: "New terminal" })[0]!);
+    await waitFor(() => expect(mocks.launchWorkspaceSession).toHaveBeenCalledTimes(1));
+
+    midLaunchPoll.resolve(runtimeWithTwoTerminalSessions());
+    // Also fire the periodic poll again while the launch is still in flight.
+    runtimePoll!.callback();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Neither poll may expose the first shell's leaf header before the launch
+    // settles and switches the dock leaf to Shell 2.
+    expect(screen.queryByRole("button", { name: /^Move (?!terminal panel).+ to workflow$/ })).toBeNull();
+    expect(mocks.getWorkspaceRuntime).toHaveBeenCalledTimes(3);
+
+    pendingLaunch.resolve(secondShell);
+    await screen.findByRole("button", { name: "Move Shell 2 to workflow" });
+    await waitFor(() =>
+      expect(document.querySelector(".terminal-leaf [data-session-host]")?.getAttribute("data-session-host")).toContain(
+        "ws-1_shell_b",
+      ),
+    );
+    setIntervalSpy.mockRestore();
+  });
+
+  it("does not duplicate a split shell across terminal groups when a runtime poll races the launch", async () => {
+    localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "home");
+    const intervalCallbacks: Array<{ callback: () => void; delay: number | undefined }> = [];
+    const setIntervalSpy = capturePollingIntervals(intervalCallbacks);
+    const midLaunchPoll = deferred<ReturnType<typeof runtimeWithTwoTerminalSessions>>();
+    const pendingLaunch = deferred<typeof relaunchedShellSession>();
+    const secondShell = { ...relaunchedShellSession, label: "Shell 2" };
+    mocks.getWorkspaceRuntime
+      .mockResolvedValueOnce(runtimeWithTerminalSession())
+      .mockReturnValueOnce(midLaunchPoll.promise)
+      .mockResolvedValueOnce(runtimeWithTerminalSession())
+      .mockResolvedValue(runtimeWithTwoTerminalSessions());
+    mocks.launchWorkspaceSession.mockReturnValue(pendingLaunch.promise);
+
+    render(WorkspaceTerminalView, {
+      props: {
+        workspaceId: "ws-1",
+      },
+    });
+
+    await screen.findByRole("button", { name: "Workspace info" });
+    await fireEvent.click(screen.getByRole("button", { name: "Open terminal panel" }));
+    await waitFor(() => expect(sockets.some((socket) => socket.url.includes("ws-1_shell_a"))).toBe(true));
+
+    const runtimePoll = intervalCallbacks.find((interval) => interval.delay === 3000);
+    expect(runtimePoll).toBeTruthy();
+    runtimePoll!.callback();
+    await Promise.resolve();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Split terminal right" }));
+    await waitFor(() => expect(mocks.launchWorkspaceSession).toHaveBeenCalledTimes(1));
+
+    midLaunchPoll.resolve(runtimeWithTwoTerminalSessions());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    pendingLaunch.resolve(secondShell);
+    await waitFor(() => expect(document.querySelectorAll(".terminal-leaf")).toHaveLength(2));
+
+    const stored = JSON.parse(localStorage.getItem("kenn-forge-workspace-terminal-layout:ws-1") ?? "{}") as {
+      terminalGroups?: Array<{ id: string }>;
+    };
+    expect(stored.terminalGroups).toHaveLength(1);
+    setIntervalSpy.mockRestore();
+  });
+
   it("collapses a dock persisted open when no terminal session is left in it", async () => {
     // The last docked session exiting leaves open=true behind; an open dock with
     // nothing in it is a saved-height hole in the stage.
@@ -6927,6 +7029,62 @@ describe("WorkspaceTerminalView", () => {
     await waitFor(() => expect(presetTrigger().hasAttribute("disabled")).toBe(true));
 
     launchA.resolve(runningSession);
+  });
+
+  it("finishes applying a workflow preset when a terminal launch overlaps its final refresh", async () => {
+    localStorage.setItem(
+      "kenn-forge-workspace-layout-presets",
+      JSON.stringify([
+        {
+          id: "preset-1",
+          name: "Pair",
+          createdAt: "2026-04-29T00:00:00Z",
+          updatedAt: "2026-04-29T00:00:00Z",
+          sessions: [{ sourceKey: "s1", targetKey: "helper", region: "workflow", label: "Helper" }],
+          layout: JSON.parse(persistedSplitWorkflowLayout("s1")),
+        },
+      ]),
+    );
+    const presetLaunch = deferred<typeof runningSession>();
+    const shellLaunch = deferred<typeof relaunchedShellSession>();
+    let presetCreated = false;
+    mocks.launchWorkspaceSession.mockImplementation(async (_id, targetKey) => {
+      if (targetKey === "helper") {
+        const session = await presetLaunch.promise;
+        presetCreated = true;
+        return session;
+      }
+      return shellLaunch.promise;
+    });
+    mocks.getWorkspaceRuntime.mockImplementation(async () =>
+      runtimeWithLaunchTargetsOnly(presetCreated ? [runningShellSession, runningSession] : [runningShellSession]),
+    );
+
+    render(WorkspaceTerminalView, { props: { workspaceId: "ws-1" } });
+
+    const presetTrigger = () => screen.getByRole("button", { name: "Workflow presets" });
+    await waitFor(() => expect(presetTrigger()).toBeTruthy());
+    await fireEvent.click(presetTrigger());
+    await fireEvent.click(screen.getAllByRole("button", { name: /Pair/ })[0]!);
+    await waitFor(() => expect(presetTrigger().hasAttribute("disabled")).toBe(true));
+
+    // Overlap a standalone terminal launch with the preset's final refresh.
+    await fireEvent.click(screen.getAllByRole("button", { name: "New terminal" })[0]!);
+    await waitFor(() =>
+      expect(mocks.launchWorkspaceSession.mock.calls.some(([, targetKey]) => targetKey === "plain_shell")).toBe(true),
+    );
+
+    // Preset finishes while the terminal launch is still pending.
+    presetLaunch.resolve(runningSession);
+
+    await waitFor(() => expect(presetTrigger().hasAttribute("disabled")).toBe(false));
+    await waitFor(() => expect(screen.getAllByRole("tablist", { name: "Workflow group tabs" })).toHaveLength(2));
+    expect(screen.getByRole("tab", { name: /Helper/ })).toBeTruthy();
+
+    shellLaunch.resolve({ ...relaunchedShellSession, label: "Shell 2" });
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "New terminal" })[0]!.hasAttribute("disabled")).toBe(false),
+    );
   });
 
   it("leaves workflow presets out of an embedded workspace's controls", async () => {

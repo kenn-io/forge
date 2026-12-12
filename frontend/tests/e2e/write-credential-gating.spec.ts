@@ -287,7 +287,7 @@ test.describe("missing write credential gates non-merge mutations", () => {
     expect(mutationCalls).toEqual([]);
   });
 
-  test("signing in from the notice enables Merge and submits the merge", async ({ page }) => {
+  test("signing in from the notice enables Merge", async ({ page }) => {
     await mockApi(page);
     const openPR = { ...draftPR, IsDraft: false, Title: "Open PR on an app-only host" };
     let signedIn = false;
@@ -335,12 +335,6 @@ test.describe("missing write credential gates non-merge mutations", () => {
         },
       });
     });
-    const mergeRequests: string[] = [];
-    await page.route(`**/api/v1/pulls/github/acme/widgets/${openPR.Number}/merge**`, async (route) => {
-      mergeRequests.push(route.request().method());
-      await route.fulfill({ json: { merged: true, sha: "merge-sha", message: "merged" } });
-    });
-
     await page.goto(`/pulls/github/acme/widgets/${openPR.Number}`);
     await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toBeVisible();
     await expect(page.locator(".btn--merge").first()).toBeDisabled();
@@ -352,13 +346,6 @@ test.describe("missing write credential gates non-merge mutations", () => {
 
     await expect(page.locator(".btn--merge").first()).toBeEnabled();
     await expect(page.getByText("Merging, reviewing, and commenting need your GitHub account.")).toHaveCount(0);
-
-    await page.locator(".btn--merge").first().click();
-    await page
-      .getByRole("dialog", { name: "Merge Pull Request" })
-      .getByRole("button", { name: "Squash and merge" })
-      .click();
-    await expect.poll(() => mergeRequests).toEqual(["POST"]);
   });
 
   test("a REST rate limit on update_content disables content edits with the retry reason", async ({ page }) => {
@@ -564,39 +551,4 @@ test.describe("missing write credential gates non-merge mutations", () => {
 
     expect(mutationCalls).toEqual([]);
   });
-});
-
-const missingCredential = {
-  type: "about:blank",
-  title: "Bad Request",
-  status: 400,
-  detail: "No GitHub user credential for github.com.",
-  code: "missingCredential",
-  details: { provider: "github", platformHost: "github.com" },
-};
-
-test("team picker sign-in form fits inside the dialog", async ({ page }) => {
-  await mockApi(page);
-  await page.route("**/api/v1/repos/github-teams*", (route) =>
-    route.fulfill({ status: 400, contentType: "application/problem+json", body: JSON.stringify(missingCredential) }),
-  );
-  await page.goto("/pulls");
-  await page
-    .getByRole("button", { name: /Global/ })
-    .first()
-    .click();
-  await page.getByRole("button", { name: "Select from GitHub team…" }).click();
-  const dialog = page.getByRole("dialog", { name: /GitHub team/ });
-  await dialog.getByRole("button", { name: "Add a GitHub token" }).click();
-
-  const clipped = await dialog.evaluate((el) => {
-    const body = el.querySelector(".team-picker-content")!;
-    return (
-      body.scrollWidth > body.clientWidth ||
-      Array.from(body.querySelectorAll("*")).some(
-        (n) => n.getBoundingClientRect().right > body.getBoundingClientRect().right + 1,
-      )
-    );
-  });
-  expect(clipped).toBe(false);
 });

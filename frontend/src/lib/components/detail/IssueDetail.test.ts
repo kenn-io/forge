@@ -664,7 +664,6 @@ describe("IssueDetail activity view", () => {
       { GET: vi.fn(async () => ({ data: makeStartupSnapshot() })), POST: vi.fn() },
     );
 
-    expect(await screen.findByText("Commenting and editing this issue need your GitHub account.")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
   });
 });

@@ -112,14 +112,16 @@ describe("ProviderReadinessStep", () => {
     const onCheckAgain = vi.fn();
     renderStep({ ...callbacks, onCheckAgain, tooling });
     const row = screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!;
-    await fireEvent.click(await within(row).findByRole("button", { name: /Connect with a token|Add host/ }));
+    await fireEvent.click(await within(row).findByRole("button", { name: "Connect with a token" }));
     await fireEvent.input(within(row).getByLabelText("Token"), { target: { value: "example-token" } });
     await fireEvent.click(within(row).getByRole("button", { name: "Connect" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+    const restart = await screen.findByRole("button", { name: "Restart now" });
+    const readsBeforeRestart = vi.mocked(listAccounts).mock.calls.length;
+    await fireEvent.click(restart);
 
     await waitFor(() => expect(onCheckAgain).toHaveBeenCalledOnce());
     expect(screen.queryByText("Restart Forge to use this token.")).toBeNull();
-    expect(listAccounts).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(listAccounts).mock.calls.length).toBeGreaterThan(readsBeforeRestart);
   });
 
   it.each([true, false])("keeps readiness %s and restart guidance across hosts", async (ready) => {

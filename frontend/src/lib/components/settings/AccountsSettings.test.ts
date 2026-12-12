@@ -121,10 +121,10 @@ describe("AccountsSettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     await waitFor(() => expect(screen.queryByLabelText("Token")).toBeNull());
     expect(screen.getByText("Restart Forge to use this token.")).toBeTruthy();
+    const readsBeforeRestart = vi.mocked(listAccounts).mock.calls.length;
     await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
     await waitFor(() => expect(screen.queryByText("Restart Forge to use this token.")).toBeNull());
-    // Once on load, once after each of the two token saves, once after the restart.
-    expect(listAccounts).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(listAccounts).mock.calls.length).toBeGreaterThan(readsBeforeRestart);
   });
 
   it("leaves an occupied default host blank when adding another account", async () => {

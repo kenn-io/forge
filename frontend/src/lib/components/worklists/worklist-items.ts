@@ -1,3 +1,5 @@
+import { sharedStoredText } from "../../utils/stored-text.js";
+import { visitSetting } from "../../stores/visit-setting.js";
 import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
 import { repositoryKeyFromWire, repositoryKeyString, sameRepositoryKey } from "../../api/repository-key.js";
 import type { WorklistItem, WorklistItemMark, WorklistSummary } from "../../api/worklists.js";
@@ -170,42 +172,29 @@ export function worklistSections(items: readonly WorklistItem[]): { section: str
 export type WorklistOrder = "agent" | "score";
 
 const ORDER_STORAGE_KEY = "kenn-forge:worklists:order";
+const orderSetting = visitSetting<WorklistOrder>(ORDER_STORAGE_KEY, "agent", {
+  parse: (text) => (text === "score" ? "score" : "agent"),
+});
 
 export function readWorklistOrder(): WorklistOrder {
-  try {
-    return globalThis.localStorage?.getItem(ORDER_STORAGE_KEY) === "score" ? "score" : "agent";
-  } catch {
-    return "agent";
-  }
+  return orderSetting.value;
 }
 
 export function writeWorklistOrder(order: WorklistOrder): void {
-  try {
-    if (order === "score") globalThis.localStorage?.setItem(ORDER_STORAGE_KEY, "score");
-    else globalThis.localStorage?.removeItem(ORDER_STORAGE_KEY);
-  } catch {
-    // localStorage can be unavailable in restricted browser contexts.
-  }
+  if (order === "score") orderSetting.set(order);
+  else orderSetting.remove();
 }
 
 const NOTES_COLLAPSED_STORAGE_KEY = "kenn-forge:worklists:notes-collapsed";
+const notesSetting = sharedStoredText(NOTES_COLLAPSED_STORAGE_KEY);
 
 /** Whether the open item's context strip shows only its header line. */
 export function readWorklistNotesCollapsed(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(NOTES_COLLAPSED_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return notesSetting.read() === "1";
 }
 
 export function writeWorklistNotesCollapsed(collapsed: boolean): void {
-  try {
-    if (collapsed) globalThis.localStorage?.setItem(NOTES_COLLAPSED_STORAGE_KEY, "1");
-    else globalThis.localStorage?.removeItem(NOTES_COLLAPSED_STORAGE_KEY);
-  } catch {
-    // localStorage can be unavailable in restricted browser contexts.
-  }
+  notesSetting.write(collapsed ? "1" : null);
 }
 
 /** Highest score first, ties by agent rank, unscored items last. */
@@ -241,23 +230,15 @@ export function worklistPickerOptions(summaries: readonly WorklistSummary[]): Wo
 export type WorklistStateFilter = "open" | "closed" | "all";
 
 const STATE_FILTER_STORAGE_KEY = "kenn-forge:worklists:state";
+const stateSetting = sharedStoredText(STATE_FILTER_STORAGE_KEY);
 
 export function readWorklistStateFilter(): WorklistStateFilter {
-  try {
-    const stored = globalThis.localStorage?.getItem(STATE_FILTER_STORAGE_KEY);
-    return stored === "closed" || stored === "all" ? stored : "open";
-  } catch {
-    return "open";
-  }
+  const stored = stateSetting.read();
+  return stored === "closed" || stored === "all" ? stored : "open";
 }
 
 export function writeWorklistStateFilter(filter: WorklistStateFilter): void {
-  try {
-    if (filter === "open") globalThis.localStorage?.removeItem(STATE_FILTER_STORAGE_KEY);
-    else globalThis.localStorage?.setItem(STATE_FILTER_STORAGE_KEY, filter);
-  } catch {
-    // localStorage can be unavailable in restricted browser contexts.
-  }
+  stateSetting.write(filter === "open" ? null : filter);
 }
 
 export function worklistItemsInState(items: readonly WorklistItem[], filter: WorklistStateFilter): WorklistItem[] {

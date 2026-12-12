@@ -224,6 +224,33 @@ func TestWorkflowCatalogRoutesUseStableRepositoryIdentity(t *testing.T) {
 	}
 }
 
+func TestWorkflowCatalogPreservesEmptyDefaults(t *testing.T) {
+	definition := workflowDefinitionFixture()
+	definition.Inputs = []platform.WorkflowInput{
+		{Name: "target", Type: platform.WorkflowInputEnvironment, Default: "", HasDefault: true},
+		{Name: "dry_run", Type: platform.WorkflowInputBoolean, Default: false, HasDefault: true},
+		{Name: "retries", Type: platform.WorkflowInputNumber, Default: 0, HasDefault: true},
+		{Name: "version", Type: platform.WorkflowInputString},
+	}
+	provider := &workflowTestProvider{caps: platform.Capabilities{ReadWorkflows: true, WorkflowDispatch: true}, catalog: []platform.WorkflowDefinition{definition}}
+	mux, _ := workflowFixture(t, provider, httpapi.OperationAvailability{Available: true})
+	for _, path := range []string{
+		"/actions/github/acme/widget/workflows",
+		"/host/github.com/actions/github/acme/widget/workflows",
+	} {
+		t.Run(path, func(t *testing.T) {
+			status, body := workflowRequest(t, mux, http.MethodGet, path, nil)
+			require.Equal(t, http.StatusOK, status)
+			inputs := body["workflows"].([]any)[0].(map[string]any)["inputs"].([]any)
+			assert.IsType(t, "", inputs[0].(map[string]any)["default"])
+			assert.Empty(t, inputs[0].(map[string]any)["default"])
+			assert.Equal(t, false, inputs[1].(map[string]any)["default"])
+			assert.InDelta(t, float64(0), inputs[2].(map[string]any)["default"], 0)
+			assert.NotContains(t, inputs[3].(map[string]any), "default")
+		})
+	}
+}
+
 func TestWorkflowRoutesLoadEnvironmentsOnlyForDefinitionsThatNeedThem(t *testing.T) {
 	tests := []struct {
 		name             string

@@ -6,6 +6,7 @@ import type {
   FilesystemCompleteOutputBody,
   FilesystemRepositoriesOutputBody,
   FilesystemValidateRepoOutputBody,
+  GetToolingStatusParams,
   ListUserRepositoriesOutputBody,
   ListUserRepositoriesParams,
   ProblemError,
@@ -270,15 +271,28 @@ export const storeTerminalPasteImage = async (
   });
 };
 
-export const getGetToolingStatusUrl = () => {
-  return `/tooling-status`;
+export const getGetToolingStatusUrl = (params?: GetToolingStatusParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/tooling-status?${stringifiedParams}` : `/tooling-status`;
 };
 
 /**
  * @summary Report git/gh/glab availability, CLI auth, and active GitHub token readiness
  */
-export const getToolingStatus = async (options?: Parameters<typeof orvalFetch>[1]): Promise<ToolingStatusBody> => {
-  return orvalFetch<ToolingStatusBody>(getGetToolingStatusUrl(), {
+export const getToolingStatus = async (
+  params?: GetToolingStatusParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ToolingStatusBody> => {
+  return orvalFetch<ToolingStatusBody>(getGetToolingStatusUrl(params), {
     ...options,
     method: "GET",
   });

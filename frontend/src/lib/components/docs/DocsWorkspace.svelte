@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sharedStoredText } from "../../utils/stored-text.js";
   import Download from "@lucide/svelte/icons/download";
   import FileText from "@lucide/svelte/icons/file-text";
   import MoreHorizontal from "@lucide/svelte/icons/more-horizontal";
@@ -175,22 +176,12 @@
   // fresh user discovers the outline.
   const OUTLINE_COLLAPSED_KEY = "kenn-forge:docs:outline-collapsed";
   function readOutlineCollapsed(): boolean {
-    if (typeof localStorage === "undefined") return false;
-    try {
-      return localStorage.getItem(OUTLINE_COLLAPSED_KEY) === "1";
-    } catch {
-      return false;
-    }
+    return sharedStoredText(OUTLINE_COLLAPSED_KEY).read() === "1";
   }
   let outlineCollapsed = $state(readOutlineCollapsed());
   function toggleOutline() {
     outlineCollapsed = !outlineCollapsed;
-    if (typeof localStorage === "undefined") return;
-    try {
-      localStorage.setItem(OUTLINE_COLLAPSED_KEY, outlineCollapsed ? "1" : "0");
-    } catch {
-      // Storage write blocked — outline still toggles in memory.
-    }
+    sharedStoredText(OUTLINE_COLLAPSED_KEY).write(outlineCollapsed ? "1" : "0");
   }
 
   let editing = $state(false);

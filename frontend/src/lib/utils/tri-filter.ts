@@ -1,3 +1,4 @@
+import { sharedStoredText } from "./stored-text.js";
 import type { LabelFilterMode } from "./label-filter.js";
 
 /** A filter that requires its condition, excludes it, or is off (undefined). */
@@ -16,20 +17,10 @@ export function triFilterRow(value: TriFilter): { active: boolean; excluded: boo
 
 /** Reads a browser-local filter; "1" is the value older versions wrote for an enabled filter. */
 export function readTriFilter(storageKey: string): TriFilter {
-  try {
-    const stored = globalThis.localStorage?.getItem(storageKey);
-    if (stored === "1") return "require";
-    return stored === "0" ? "exclude" : undefined;
-  } catch {
-    return undefined;
-  }
+  const text = sharedStoredText(storageKey).read();
+  return text === "1" ? "require" : text === "0" ? "exclude" : undefined;
 }
 
 export function writeTriFilter(storageKey: string, value: TriFilter): void {
-  try {
-    if (value === undefined) globalThis.localStorage?.removeItem(storageKey);
-    else globalThis.localStorage?.setItem(storageKey, value === "require" ? "1" : "0");
-  } catch {
-    // localStorage can be unavailable in restricted browser contexts.
-  }
+  sharedStoredText(storageKey).write(value === undefined ? null : value === "require" ? "1" : "0");
 }

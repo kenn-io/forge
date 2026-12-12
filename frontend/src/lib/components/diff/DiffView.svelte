@@ -22,6 +22,9 @@
   import { DiffContextPrefetch } from "./diff-context-prefetch.js";
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
+  import type { RepositoryKey } from "../../api/repository-key.js";
+  import { prDraftKey } from "../../stores/pr-drafts.svelte.js";
+
   interface Props {
     reportErrors?: boolean;
     owner: string;
@@ -33,6 +36,7 @@
     richPreviewEnabled?: boolean;
     contextExpansionEnabled?: boolean;
     provider: string;
+    repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
@@ -61,6 +65,7 @@
     richPreviewEnabled = true,
     contextExpansionEnabled = true,
     provider,
+    repositoryKey,
     platformHost,
     repoPath,
     reviewMode = "enabled",
@@ -694,7 +699,7 @@
               {#if reviewWarning}
                 <div class="review-warning">{reviewWarning}</div>
               {/if}
-              <DiffReviewDraftTray onjump={jumpToDraftComment} />
+              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} onjump={jumpToDraftComment} />
             {:else if reviewUnavailableReason}
               <div class="review-warning">{reviewUnavailableReason}</div>
             {/if}

@@ -1,4 +1,5 @@
 import { parsePatchFiles, processFile } from "@pierre/diffs";
+import { Setting } from "@kenn-io/kit-ui";
 import type { FileContents, FileDiffMetadata, ThemeTypes } from "@pierre/diffs";
 import type { DiffFile } from "../../api/types.js";
 import { fileLanguage } from "./file-language.js";
@@ -91,7 +92,7 @@ export function pierreDiffDebugEnabled(): boolean {
   if (typeof window === "undefined") return false;
   try {
     if (new URLSearchParams(window.location.search).get("debugDiff") === "1") return true;
-    return window.localStorage?.getItem(debugDiffStorageKey) === "1";
+    return new Setting<string | null>(debugDiffStorageKey, null, { parse: (text) => text }).value === "1";
   } catch {
     return false;
   }

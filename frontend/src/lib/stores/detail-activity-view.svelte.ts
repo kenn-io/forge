@@ -1,55 +1,37 @@
+import { visitSetting } from "./visit-setting.js";
+
 export type DetailActivityViewMode = "normal" | "compact";
 export type DetailTimelineOrder = "grouped" | "chronological";
 
 const STORAGE_KEY = "kenn-forge-detail-activity-view";
 const ORDER_STORAGE_KEY = "kenn-forge-detail-timeline-order";
 
-function readFromStorage(): DetailActivityViewMode {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw === "compact" ? "compact" : "normal";
-  } catch {
-    return "normal";
-  }
-}
-
-function readOrderFromStorage(): DetailTimelineOrder {
-  try {
-    const raw = localStorage.getItem(ORDER_STORAGE_KEY);
-    return raw === "chronological" ? "chronological" : "grouped";
-  } catch {
-    return "grouped";
-  }
-}
+const mode = visitSetting<DetailActivityViewMode>(STORAGE_KEY, "normal", {
+  parse: (text) => (text === "compact" ? "compact" : "normal"),
+});
+const order = visitSetting<DetailTimelineOrder>(ORDER_STORAGE_KEY, "grouped", {
+  parse: (text) => (text === "chronological" ? "chronological" : "grouped"),
+});
 
 export function createDetailActivityViewStore() {
-  let mode = $state<DetailActivityViewMode>(readFromStorage());
-  let order = $state<DetailTimelineOrder>(readOrderFromStorage());
-
+  let currentMode = $state(mode.value);
+  let currentOrder = $state(order.value);
   function getMode(): DetailActivityViewMode {
-    return mode;
+    return currentMode;
   }
 
   function setMode(value: DetailActivityViewMode): void {
-    mode = value;
-    try {
-      localStorage.setItem(STORAGE_KEY, value);
-    } catch {
-      // localStorage unavailable.
-    }
+    currentMode = value;
+    mode.set(value);
   }
 
   function getOrder(): DetailTimelineOrder {
-    return order;
+    return currentOrder;
   }
 
   function setOrder(value: DetailTimelineOrder): void {
-    order = value;
-    try {
-      localStorage.setItem(ORDER_STORAGE_KEY, value);
-    } catch {
-      // localStorage unavailable.
-    }
+    currentOrder = value;
+    order.set(value);
   }
 
   return {

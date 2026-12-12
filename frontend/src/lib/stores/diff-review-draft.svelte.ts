@@ -496,9 +496,13 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     });
   }
 
-  function publish(action: string, body = "", callbacks: MutationCallbacks = {}): void {
+  function publish(
+    action: string,
+    body = "",
+    callbacks: Omit<MutationCallbacks, "onSuccess"> & { onSuccess?: (partial: boolean) => void } = {},
+  ): void {
     if (!enabled || !ref || !number || hasPendingCommentEdits()) {
-      settleRejectedMutation(callbacks);
+      settleRejectedMutation(callbacks.onSettled ? { onSettled: callbacks.onSettled } : {});
       return;
     }
     const publishedRef = ref;
@@ -575,10 +579,10 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         draft = null;
         if (partial) {
           storeWarning =
-            "Review was partially published. Some inline comments or the selected review action may not have been submitted.";
+            "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.";
         }
       });
-      yield* invokeMutationCallback(callbacks.onSuccess);
+      yield* invokeMutationCallback(() => callbacks.onSuccess?.(partial));
       yield* invokeMutationCallback(callbacks.onSettled);
       const timelineRefresh =
         opts.onPublished === undefined

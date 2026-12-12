@@ -1,0 +1,98 @@
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
+import { Effect, Layer } from "effect";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { connectAccount } from "../../api/generated/accounts/accounts.js";
+import type { SettingsSnapshot } from "../../stores/settings-workflow.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
+
+const { readLocal, restart } = vi.hoisted(() => ({
+  readLocal: vi.fn<() => Promise<SettingsSnapshot>>(),
+  restart: vi.fn<() => Promise<SettingsSnapshot>>(),
+}));
+
+vi.mock("../../api/generated/accounts/accounts.js", () => ({
+  connectAccount: vi.fn(),
+}));
+
+vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../stores/settings-workflow.js")>();
+  const { ApiProblemError } = await import("../../api/effect-errors.js");
+  const failure = (operation: string, cause: unknown) =>
+    new ApiProblemError({
+      operation,
+      problem: {
+        code: "upstreamError",
+        detail: cause instanceof Error ? cause.message : String(cause),
+        type: "about:blank",
+      },
+    });
+  return {
+    ...actual,
+    SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
+      readLocal: Effect.tryPromise({ try: () => readLocal(), catch: (cause) => failure("read settings", cause) }),
+      restart: Effect.tryPromise({ try: () => restart(), catch: (cause) => failure("restart", cause) }),
+    }),
+  };
+});
+
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
+import CredentialNotice from "./CredentialNotice.svelte";
+
+const message = "Merging needs your GitHub account.";
+const spoke = {
+  ...makeStartupSnapshot(),
+  fleet: {
+    ...makeStartupSnapshot().fleet,
+    role: "spoke",
+    hub: { node_id: "hub-node", base_url: "https://hub.example" },
+  },
+} as SettingsSnapshot;
+
+function renderNotice() {
+  const onReady = vi.fn();
+  renderWithAppRuntime(CredentialNotice, { host: "github.com", message, onReady });
+  return { onReady };
+}
+
+describe("CredentialNotice", () => {
+  beforeEach(() => {
+    readLocal.mockResolvedValue(makeStartupSnapshot());
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.resetAllMocks();
+  });
+
+  it("shows the restart bar first when the sign-in needs a restart, then runs onReady", async () => {
+    restart.mockResolvedValue(makeStartupSnapshot());
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "user",
+      ready: true,
+      restartRequired: true,
+    });
+    const { onReady } = renderNotice();
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a GitHub token" }));
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "example-token" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
+    expect(onReady).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+  });
+
+  it("offers Retry after a failed settings read, then links a spoke to its hub and offers no local sign-in", async () => {
+    readLocal.mockRejectedValueOnce(new Error("settings unavailable")).mockResolvedValue(spoke);
+    renderNotice();
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("link", { name: "Connect on hub" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a GitHub token" })).toBeNull();
+  });
+});

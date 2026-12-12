@@ -155,3 +155,12 @@ describe("DiffFilesLayout operation gates", () => {
     expect(screen.getByRole("complementary", { name: "Changed files" })).toBeTruthy();
   });
 });
+
+it("defaults the file tree width when the stored value has trailing text", () => {
+  localStorage.setItem("diff-file-tree-width", "350garbage");
+  renderLayout(operations({}));
+  const width = screen.getByRole("separator", { name: "Resize file tree" }).getAttribute("aria-valuenow");
+  cleanup();
+  localStorage.removeItem("diff-file-tree-width");
+  expect(width).toBe("280");
+});

@@ -54,6 +54,23 @@ describe("createDetailActivityViewStore", () => {
     expect(() => store.setMode("compact")).not.toThrow();
 
     expect(store.getMode()).toBe("compact");
+    expect(createDetailActivityViewStore().getMode()).toBe("compact");
+    vi.restoreAllMocks();
+    store.setMode("normal");
+  });
+
+  it("uses a cross-tab update on reopening after a rejected write", () => {
+    const store = createDetailActivityViewStore();
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    store.setMode("compact");
+    spy.mockRestore();
+    localStorage.setItem(STORAGE_KEY, "normal");
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: STORAGE_KEY, storageArea: localStorage, newValue: "normal" }),
+    );
+    expect(createDetailActivityViewStore().getMode()).toBe("normal");
   });
 
   it("falls back to normal when localStorage reads fail", () => {
@@ -105,5 +122,8 @@ describe("createDetailActivityViewStore", () => {
     expect(() => store.setOrder("chronological")).not.toThrow();
 
     expect(store.getOrder()).toBe("chronological");
+    expect(createDetailActivityViewStore().getOrder()).toBe("chronological");
+    vi.restoreAllMocks();
+    store.setOrder("grouped");
   });
 });

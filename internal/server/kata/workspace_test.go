@@ -1717,6 +1717,22 @@ func TestKataWorkspaceTargetLocalProjectLegacyIdentity(t *testing.T) {
 	require.Equal(t, project.LocalPath, resolution.Target.BasePath)
 }
 
+func TestKataWorkspaceLocalProjectNameUsesExactCase(t *testing.T) {
+	upper := t.TempDir()
+	lower := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(upper, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Foo\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(lower, ".kata.toml"), []byte("version = 1\n[project]\nname = \"foo\"\n"), 0o644))
+	projects := []db.Project{{LocalPath: upper}, {LocalPath: lower}}
+	_, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects[:1], "project-foo", "foo", true)
+	require.Zero(t, matches)
+	target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects, "project-foo", "foo", true)
+	require.Equal(t, 1, matches)
+	require.Equal(t, lower, target.BasePath)
+	projects[0].PlatformIdentity = &db.PlatformIdentity{Platform: "github", Host: "github.com", Owner: "acme", Name: "repository"}
+	_, matches = kataAutomaticWorkspaceRepoByRegisteredProjects(projects[:1], "project-foo", "foo", false)
+	require.Equal(t, 1, matches)
+}
+
 func TestKataWorkspaceTargetLocalProjectRequiresVersionOne(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, binding, status string

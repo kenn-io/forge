@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/platform"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestCreateAdHocGeneratesBranchWhenUnnamed(t *testing.T) {
@@ -800,6 +802,83 @@ func TestKataLocalWorkspaceBindingSetup(t *testing.T) {
 			actual, err = os.ReadFile(filepath.Join(ws.WorktreePath, ".kata.toml"))
 			require.NoError(t, err)
 			require.Equal(t, "user edit", string(actual))
+		})
+	}
+}
+
+func TestKataLocalWorkspaceSelectedDaemon(t *testing.T) {
+	const catalog = "[[daemon]]\nname = \"local\"\nlocal = true\n\n[[daemon]]\nname = \"team\"\nurl = \"https://team.example.com\"\n"
+	const sourceLocal = "version = 1\n[project]\nname = \"Other\"\n[server]\nurl = \"https://other.example.com\"\n"
+	for _, tc := range []struct {
+		name, config, daemon                        string
+		sourceLocal, tracked, wantError, wantRemote bool
+	}{
+		{name: "remote ignores source overrides", config: catalog, daemon: "team", sourceLocal: true, wantRemote: true},
+		{name: "local without catalog", daemon: "local"},
+		{name: "local default", config: "active_daemon = \"local\"\n" + catalog, daemon: "local"},
+		{name: "local with no default", config: catalog, daemon: "local"},
+		{name: "local with remote default", config: "active_daemon = \"team\"\n" + catalog, daemon: "local", wantError: true},
+		{name: "tracked local config", config: catalog, daemon: "team", sourceLocal: true, tracked: true, wantError: true},
+		{name: "unknown daemon", config: catalog, daemon: "missing", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			t.Setenv("KATA_SERVER", "")
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			local := gitfixture.ScratchDir(t)
+			initFingerprintRepo(t, local)
+			if tc.sourceLocal {
+				require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.local.toml"), []byte(sourceLocal), 0o644))
+				if tc.tracked {
+					runWorkspaceTestGit(t, local, "add", ".kata.local.toml")
+					runWorkspaceTestGit(t, local, "commit", "-m", "tracked local config")
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+			database := openTestDB(t)
+			project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: local, DefaultBranch: "main"})
+			require.NoError(t, err)
+			manager := newTestManager(t, database, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: tc.daemon, ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
+			require.NoError(t, err)
+			err = manager.Setup(t.Context(), ws)
+			if tc.wantError {
+				require.Error(t, err)
+				if !tc.tracked {
+					require.ErrorContains(t, err, "daemon")
+				}
+				_, statErr := os.Stat(ws.WorktreePath)
+				require.True(t, os.IsNotExist(statErr))
+				require.Empty(t, strings.TrimSpace(string(runWorkspaceTestGit(t, local, "branch", "--list", ws.WorkspaceBranch))))
+			} else {
+				require.NoError(t, err)
+				path := filepath.Join(ws.WorktreePath, ".kata.local.toml")
+				data, readErr := os.ReadFile(path)
+				if tc.wantRemote {
+					require.NoError(t, readErr)
+					var got map[string]any
+					_, err := toml.Decode(string(data), &got)
+					require.NoError(t, err)
+					require.Equal(t, map[string]any{"version": int64(1), "server": map[string]any{"daemon": "team"}}, got)
+					client, err := kataclient.Discover(t.Context(), kataclient.DiscoverOptions{Workspace: ws.WorktreePath})
+					require.NoError(t, err)
+					discovered, ok := client.Discovered()
+					require.True(t, ok)
+					require.True(t, discovered.Remote)
+				} else {
+					require.True(t, os.IsNotExist(readErr))
+				}
+			}
+			if tc.sourceLocal {
+				data, err := os.ReadFile(filepath.Join(local, ".kata.local.toml"))
+				require.NoError(t, err)
+				require.Equal(t, sourceLocal, string(data))
+			}
 		})
 	}
 }

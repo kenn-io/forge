@@ -563,7 +563,7 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 		switch {
 		case ok && (!local || metadata.Version == 1) && metadata.matchesProjectUID(projectUID):
 			tier = 0
-		case name != "" && ok && (!local || metadata.Version == 1) && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name):
+		case name != "" && ok && (!local || metadata.Version == 1) && !metadata.hasIdentifier() && (metadata.Name == name || !local && strings.EqualFold(metadata.Name, name)):
 			tier = 1
 		case !local && name != "" && (!ok || !metadata.hasAnyProjectMetadata()):
 			if !ok {

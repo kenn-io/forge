@@ -416,6 +416,8 @@ describe("WorkspaceFirstRunPanel", () => {
     await renderPanel();
 
     expect(screen.getByLabelText("gh authenticated")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Install glab" }).getAttribute("href")).toBe("https://docs.gitlab.com/cli/");
+    expect(screen.getByRole("link", { name: "Install glab" }).getAttribute("href")).toBe(
+      "https://docs.gitlab.com/cli/",
+    );
   });
 });

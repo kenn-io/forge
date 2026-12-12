@@ -77,7 +77,13 @@ describe("ToolingStatusBlock", () => {
 
   it("identifies the host needing GitLab authentication", () => {
     render(ToolingStatusBlock, {
-      props: { tooling: { git: { available: true }, glab: { available: true, authenticated: false, host: "gitlab.example.com" } } },
+      props: {
+        tooling: {
+          git: { available: true },
+          gh: { available: true, authenticated: true },
+          glab: { available: true, authenticated: false, host: "gitlab.example.com" },
+        },
+      },
     });
     expect(screen.getByText("Not authenticated on gitlab.example.com")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy glab auth command: glab auth login" })).toBeTruthy();

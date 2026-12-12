@@ -1,4 +1,4 @@
-import { storedText, visitStoredText } from "../../utils/stored-text.js";
+import { sharedStoredText, visitStoredText } from "../../utils/stored-text.js";
 import { Schema } from "effect";
 import type { WorkspaceListItem } from "./workspace-list-schema.js";
 
@@ -117,7 +117,6 @@ export function workspaceAgentStateSortTime(workspace: WorkspaceListItem): strin
   return workspaceAgentStateTimestamp(workspace).at;
 }
 
-
 export function loadPinnedWorkspaces(): readonly string[] {
   try {
     const raw = pinsSetting.read();
@@ -190,7 +189,7 @@ export function moveOrderKey(
 
 export function loadWorkspaceListSort(): WorkspaceListSort {
   try {
-    const value = storedText(sortStorageKey).value as WorkspaceListSort | null;
+    const value = sharedStoredText(sortStorageKey).read() as WorkspaceListSort | null;
     return value && validSorts.has(value) ? value : defaultWorkspaceListSort;
   } catch {
     return defaultWorkspaceListSort;
@@ -199,7 +198,7 @@ export function loadWorkspaceListSort(): WorkspaceListSort {
 
 export function saveWorkspaceListSort(sort: WorkspaceListSort): void {
   try {
-    storedText(sortStorageKey).set(sort);
+    sharedStoredText(sortStorageKey).write(sort);
   } catch {
     // Storage blocked - the sort still applies for the current page instance.
   }
@@ -207,7 +206,7 @@ export function saveWorkspaceListSort(sort: WorkspaceListSort): void {
 
 export function loadWorkspaceListDisplayOptions(): WorkspaceListDisplayOptions {
   try {
-    const raw = storedText(displayStorageKey).value;
+    const raw = sharedStoredText(displayStorageKey).read();
     if (!raw) return { ...defaultWorkspaceListDisplayOptions };
 
     const value = Schema.decodeUnknownSync(displayOptionsSchema)(JSON.parse(raw));
@@ -219,7 +218,7 @@ export function loadWorkspaceListDisplayOptions(): WorkspaceListDisplayOptions {
 
 export function saveWorkspaceListDisplayOptions(options: WorkspaceListDisplayOptions): void {
   try {
-    storedText(displayStorageKey).set(JSON.stringify(options));
+    sharedStoredText(displayStorageKey).write(JSON.stringify(options));
   } catch {
     // Storage blocked - the display options still apply for this page instance.
   }

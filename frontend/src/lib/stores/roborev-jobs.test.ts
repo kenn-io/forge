@@ -1,3 +1,4 @@
+import { sharedStoredText } from "../utils/stored-text.js";
 import { makeRouteMockFetch, type RouteMockClient } from "../testing/test/route-mock-client.js";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -173,6 +174,8 @@ describe("createJobsStore filter preferences", () => {
     } finally {
       getItem.mockRestore();
       setItem.mockRestore();
+      sharedStoredText("kenn-forge:roborev:hideClosed").write(null);
+      sharedStoredText("kenn-forge:roborev:showAutoDesign").write(null);
     }
   });
 });

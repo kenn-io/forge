@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { sharedStoredText } from "../utils/stored-text.js";
 
 const STORAGE_KEY = "kenn-forge-sidebar";
 const WIDTH_STORAGE_KEY = "kenn-forge-sidebar-width";
@@ -18,24 +18,11 @@ function clampWidth(value: number): number {
   return Math.max(MIN_WIDTH, Math.round(value));
 }
 
-function collapsedSetting(): Setting<boolean> {
-  return new Setting(STORAGE_KEY, false, { parse: (text) => text === "collapsed", format: (value) => (value ? "collapsed" : "") });
-}
-
-function widthSetting(): Setting<number> {
-  return new Setting(WIDTH_STORAGE_KEY, DEFAULT_WIDTH, {
-    parse(text) {
-      if (!text) return undefined;
-      const parsed = Number(text);
-      return Number.isFinite(parsed) ? clampWidth(parsed) : undefined;
-    },
-    format: (value) => String(clampWidth(value)),
-  });
-}
-
 export function initSidebar(): void {
-  collapsed = collapsedSetting().value;
-  width = widthSetting().value;
+  collapsed = sharedStoredText(STORAGE_KEY).read() === "collapsed";
+  const raw = sharedStoredText(WIDTH_STORAGE_KEY).read();
+  const parsed = raw ? Number(raw) : NaN;
+  width = Number.isFinite(parsed) ? clampWidth(parsed) : DEFAULT_WIDTH;
 }
 
 export function isSidebarCollapsed(): boolean {
@@ -54,8 +41,7 @@ export function toggleSidebar(): void {
     return;
   }
   collapsed = !collapsed;
-  if (collapsed) collapsedSetting().set(true);
-  else collapsedSetting().reset();
+  sharedStoredText(STORAGE_KEY).write(collapsed ? "collapsed" : null);
 }
 
 export function setSidebarCollapsed(value: boolean): void {
@@ -68,7 +54,7 @@ export function getSidebarWidth(): number {
 
 export function setSidebarWidth(value: number): void {
   width = clampWidth(value);
-  widthSetting().set(width);
+  sharedStoredText(WIDTH_STORAGE_KEY).write(String(width));
 }
 
 export function setNarrowOverride(narrow: boolean): void {

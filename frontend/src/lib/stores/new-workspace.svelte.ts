@@ -1,4 +1,4 @@
-import { Setting } from "@kenn-io/kit-ui";
+import { sharedStoredText } from "../utils/stored-text.js";
 // Open state for the "new workspace" dialog. The dialog is mounted once at the
 // app shell so both entry points — the Workspaces sidebar button and the
 // command palette, which can fire from any page — drive the same instance.
@@ -56,18 +56,12 @@ export function getNewWorkspaceSource(): NewWorkspaceSource {
 // Stable repository identity key of the last created workspace, or an empty
 // string when nothing was created on this machine yet. Route-only saved values
 // cannot restore a selection; the dialog requires a new choice.
-function lastRepoSetting(): Setting<string> {
-  return new Setting(LAST_REPO_STORAGE_KEY, "", { parse: (text) => text });
-}
-
 export function getLastUsedNewWorkspaceRepoKey(): string {
-  return lastRepoSetting().value;
+  return sharedStoredText(LAST_REPO_STORAGE_KEY).read() ?? "";
 }
 
 export function rememberNewWorkspaceRepoKey(key: string): void {
-  const setting = lastRepoSetting();
-  if (key) setting.set(key);
-  else setting.reset();
+  sharedStoredText(LAST_REPO_STORAGE_KEY).write(key || null);
 }
 
 export function resetNewWorkspaceDialogState(): void {

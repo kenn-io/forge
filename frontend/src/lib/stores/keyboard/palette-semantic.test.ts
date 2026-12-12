@@ -23,7 +23,9 @@ describe("palette semantic search", () => {
 
   it("keeps the selected mode when reopening after a rejected write, then reads storage after recovery", () => {
     localStorage.setItem(SEARCH_MODE_KEY, "text");
-    const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
     writeSearchMode("meaning");
     expect(readSearchMode()).toBe("meaning");
     blocked.mockRestore();

@@ -1,8 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { loadPaneWidths, savePaneWidths, defaultPaneWidths } from "../components/actions/actions-pane-widths.js";
-import { loadMergeQueueFilters, saveMergeQueueFilters, emptyMergeQueueFilters } from "../components/merge-queues/merge-queues.js";
-import { loadRepoSummaryFilters, saveRepoSummaryFilters, defaultRepoSummaryFilters } from "../components/repositories/repoSummaryFilters.js";
-import { loadPRTimelineFilter, savePRTimelineFilter, DEFAULT_PR_TIMELINE_FILTER } from "../components/detail/prTimelineFilter.js";
+import {
+  loadMergeQueueFilters,
+  saveMergeQueueFilters,
+  emptyMergeQueueFilters,
+} from "../components/merge-queues/merge-queues.js";
+import {
+  loadRepoSummaryFilters,
+  saveRepoSummaryFilters,
+  defaultRepoSummaryFilters,
+} from "../components/repositories/repoSummaryFilters.js";
+import {
+  loadPRTimelineFilter,
+  savePRTimelineFilter,
+  DEFAULT_PR_TIMELINE_FILTER,
+} from "../components/detail/prTimelineFilter.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -14,7 +26,9 @@ afterEach(() => {
 });
 
 it("retains choices after failed writes and reads storage after recovery", () => {
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
   savePaneWidths({ rail: 250, catalog: 230, dispatch: 300 });
   saveMergeQueueFilters({ ...emptyMergeQueueFilters, query: "mine" });
   saveRepoSummaryFilters({ ...defaultRepoSummaryFilters, hasCVE: true });

@@ -1,9 +1,21 @@
 import { expect, it, vi } from "vite-plus/test";
-import { readWorklistNotesCollapsed, readWorklistStateFilter, writeWorklistNotesCollapsed, writeWorklistStateFilter } from "./worklist-items.js";
-import { loadPinnedWorkspaces, loadWorkspaceOrder, savePinnedWorkspaces, saveWorkspaceOrder } from "../terminal/workspaceListSort.js";
+import {
+  readWorklistNotesCollapsed,
+  readWorklistStateFilter,
+  writeWorklistNotesCollapsed,
+  writeWorklistStateFilter,
+} from "./worklist-items.js";
+import {
+  loadPinnedWorkspaces,
+  loadWorkspaceOrder,
+  savePinnedWorkspaces,
+  saveWorkspaceOrder,
+} from "../terminal/workspaceListSort.js";
 
 it("retains choices after blocked writes and resumes reading storage after a successful save", () => {
-  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
   writeWorklistNotesCollapsed(true);
   writeWorklistStateFilter("closed");
   savePinnedWorkspaces(["pin"]);
@@ -17,7 +29,9 @@ it("retains choices after blocked writes and resumes reading storage after a suc
   writeWorklistStateFilter("closed");
   savePinnedWorkspaces(["pin"]);
   saveWorkspaceOrder(["second", "first"]);
-  const blockedRemove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("blocked"); });
+  const blockedRemove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
   writeWorklistNotesCollapsed(false);
   writeWorklistStateFilter("open");
   expect(readWorklistNotesCollapsed()).toBe(false);

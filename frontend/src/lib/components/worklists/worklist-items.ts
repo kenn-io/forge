@@ -170,7 +170,6 @@ export function worklistSections(items: readonly WorklistItem[]): { section: str
 /** Rail row order: the agent's rank grouped by section, or a flat list by score. */
 export type WorklistOrder = "agent" | "score";
 
-
 const ORDER_STORAGE_KEY = "kenn-forge:worklists:order";
 let unsavedOrder: WorklistOrder | undefined;
 

@@ -33,6 +33,12 @@ describe("tri-state filters", () => {
     expect(readTriFilter(key)).toBeUndefined();
   });
 
+  it("reads changes made directly to browser storage", () => {
+    writeTriFilter(key, "exclude");
+    localStorage.clear();
+    expect(readTriFilter(key)).toBeUndefined();
+  });
+
   it("keeps a selection when storage blocks writes and the filter reopens", () => {
     const blockedKey = "kenn-forge:test:blocked-tri-filter";
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

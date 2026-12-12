@@ -38,7 +38,9 @@ describe("WorkflowDispatchForm", () => {
   it("requires a replacement for a deleted optional environment default", async () => {
     const onsubmit = vi.fn();
     const props = {
-      workflow: workflow([{ name: "target", type: "environment", required: false, has_default: true, default: "staging" }]),
+      workflow: workflow([
+        { name: "target", type: "environment", required: false, has_default: true, default: "staging" },
+      ]),
       environments,
       initialRef: "main",
       operation: available,

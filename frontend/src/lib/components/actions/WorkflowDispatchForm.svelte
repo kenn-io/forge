@@ -64,12 +64,14 @@
     return input.has_default ? input.default : input.type === "boolean" ? false : "";
   }
 
-  function sameInput(a: DeclaredInput, b: DeclaredInput): boolean {
-    return a.type === b.type && (a.options ?? []).join("\u0000") === (b.options ?? []).join("\u0000");
+  // A previous value carries over only when the user changed it from the old default and it still fits the new input.
+  function carriesOver(before: DeclaredInput, input: DeclaredInput, value: unknown): boolean {
+    if (before.type !== input.type || value === defaultValue(before)) return false;
+    return input.type !== "choice" || (typeof value === "string" && (input.options ?? []).includes(value));
   }
 
-  // A reloaded definition of the same workflow keeps the ref and every input whose
-  // name, type, and choices still match; new or changed inputs start from defaults.
+  // A reloaded definition of the same workflow keeps the ref and every input the user
+  // edited that still fits; other inputs take the new definition's defaults.
   const defaultDraft = $derived.by<Draft>(() => {
     const declared = workflow.inputs ?? [];
     let previous: Draft | undefined;
@@ -83,7 +85,7 @@
       values: Object.fromEntries(
         declared.map((input) => {
           const before = previous?.inputs?.find((candidate) => candidate.name === input.name);
-          const carried = before !== undefined && sameInput(before, input) && input.name in (previous?.values ?? {});
+          const carried = before !== undefined && input.name in (previous?.values ?? {}) && carriesOver(before, input, previous?.values[input.name]);
           return [input.name, carried ? previous?.values[input.name] : defaultValue(input)];
         }),
       ),

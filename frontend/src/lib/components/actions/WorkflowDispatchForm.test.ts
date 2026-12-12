@@ -245,8 +245,33 @@ describe("WorkflowDispatchForm", () => {
     });
     expect((screen.getByRole("textbox", { name: "Git ref" }) as HTMLInputElement).value).toBe("release/1");
     expect((screen.getByRole("textbox", { name: "version" }) as HTMLInputElement).value).toBe("v9");
-    expect(dropdown("region").textContent).toContain("eu");
+    expect(dropdown("region").textContent).toContain("us");
     expect((screen.getByRole("textbox", { name: "note" }) as HTMLInputElement).value).toBe("n");
+  });
+
+  it("uses the new defaults for untouched inputs after a ref-only edit and reload", async () => {
+    const original = workflow([
+      { name: "target", type: "choice", required: false, has_default: true, default: "production", options: ["production", "staging"] },
+    ]);
+    const props = {
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const view = render(WorkflowDispatchForm, { ...props, workflow: original });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Git ref" }), { target: { value: "release/1" } });
+    await view.rerender({
+      ...props,
+      workflow: {
+        ...original,
+        definition_sha: "definition-2",
+        inputs: [{ ...original.inputs[0]!, default: "staging" }],
+      },
+    });
+    expect((screen.getByRole("textbox", { name: "Git ref" }) as HTMLInputElement).value).toBe("release/1");
+    expect(dropdown("target").textContent).toContain("staging");
   });
 
   it("uses collision-free declared-index IDs for labels and described errors", async () => {

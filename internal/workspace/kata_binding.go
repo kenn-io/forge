@@ -1,12 +1,14 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -16,7 +18,12 @@ import (
 	"go.kenn.io/kit/fslink"
 )
 
-func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKataMetadata) error {
+func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKataMetadata, keep bool) error {
+	if keep {
+		if _, err := os.Lstat(filepath.Join(destination, ".kata.toml")); err == nil {
+			return nil
+		}
+	}
 	file, err := fslink.OpenRegular(filepath.Join(source, ".kata.toml"))
 	if err != nil {
 		return err
@@ -56,17 +63,18 @@ func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKa
 	return nil
 }
 
-// bindKataWorktree prepares a fresh Kata task worktree: local-project
-// workspaces get the project's .kata.toml, and every Kata workspace gets the
-// selected daemon pinned.
-func (m *Manager) bindKataWorktree(ctx context.Context, ws *db.Workspace) error {
+// bindKataWorktree prepares a Kata task worktree: local-project workspaces
+// get the project's .kata.toml, and every Kata workspace gets the selected
+// daemon pinned. With keep set, a binding already in the worktree stays, so
+// a recovered worktree keeps its staged and working files.
+func (m *Manager) bindKataWorktree(ctx context.Context, ws *db.Workspace, keep bool) error {
 	if ws.KataMetadata == nil {
 		return errors.New("kata workspace has no Kata metadata")
 	}
 	if ws.ProjectID != "" {
 		project, err := m.workspaceProject(ctx, ws)
 		if err == nil {
-			err = copyKataProjectBinding(project.LocalPath, ws.WorktreePath, ws.KataMetadata)
+			err = copyKataProjectBinding(project.LocalPath, ws.WorktreePath, ws.KataMetadata, keep)
 			if err != nil {
 				err = fmt.Errorf("copy Kata project binding from %s: %w", project.LocalPath, err)
 			}
@@ -75,7 +83,7 @@ func (m *Manager) bindKataWorktree(ctx context.Context, ws *db.Workspace) error 
 			return err
 		}
 	}
-	return pinKataDaemon(ws.WorktreePath, ws.KataMetadata.DaemonID)
+	return pinKataDaemon(ctx, ws.WorktreePath, ws.KataMetadata.DaemonID, keep)
 }
 
 // pinKataDaemon records the daemon selected in Forge in the workspace's
@@ -83,7 +91,7 @@ func (m *Manager) bindKataWorktree(ctx context.Context, ws *db.Workspace) error 
 // The file names the catalog entry only; Kata reads credentials from the
 // user's own catalog at run time. With no catalog, Kata uses its local daemon
 // and nothing is written.
-func pinKataDaemon(destination, daemonID string) error {
+func pinKataDaemon(ctx context.Context, destination, daemonID string, keep bool) error {
 	catalog, err := kata.LoadCatalog()
 	if err != nil {
 		return fmt.Errorf("load Kata daemon catalog: %w", err)
@@ -109,7 +117,13 @@ func pinKataDaemon(destination, daemonID string) error {
 		Version int    `toml:"version"`
 		Server  server `toml:"server"`
 	}{Version: 1, Server: server{Daemon: daemonID}}
+	if err := EnsureGeneratedContextFilesIgnored(ctx, destination, []string{".kata.local.toml"}); err != nil {
+		return err
+	}
 	file, err := os.OpenFile(filepath.Join(destination, ".kata.local.toml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if keep && errors.Is(err, os.ErrExist) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("pin Kata daemon %q: %w", daemonID, err)
 	}
@@ -118,4 +132,24 @@ func pinKataDaemon(destination, daemonID string) error {
 		return err
 	}
 	return file.Close()
+}
+
+// dropCopiedKataBinding hides an untracked .kata.toml that matches the one in
+// the project checkout the worktree was made from. Setup copies it there, so
+// it isn't the user's work; once the user edits it, it shows again.
+func dropCopiedKataBinding(ctx context.Context, worktreePath string, files []string) []string {
+	if !slices.Contains(files, ".kata.toml") {
+		return files
+	}
+	untracked, err := gitOutput(ctx, worktreePath, "ls-files", "--others", "--exclude-standard", "--", ".kata.toml")
+	commonDir, dirErr := worktreeCommonGitDir(ctx, worktreePath)
+	if err != nil || dirErr != nil || strings.TrimSpace(untracked) == "" || filepath.Base(commonDir) != ".git" {
+		return files
+	}
+	copied, err := os.ReadFile(filepath.Join(worktreePath, ".kata.toml"))
+	source, srcErr := os.ReadFile(filepath.Join(filepath.Dir(commonDir), ".kata.toml"))
+	if err != nil || srcErr != nil || !bytes.Equal(copied, source) {
+		return files
+	}
+	return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return f == ".kata.toml" })
 }

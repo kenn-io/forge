@@ -1733,6 +1733,31 @@ func TestKataWorkspaceLocalProjectNameUsesExactCase(t *testing.T) {
 	require.Equal(t, 1, matches)
 }
 
+func TestKataWorkspaceLocalProjectUIDRequiresSelectedName(t *testing.T) {
+	for _, tc := range []struct {
+		name, binding string
+		want          string
+	}{
+		{name: "missing name", binding: "", want: "unmapped"},
+		{name: "different name", binding: "name = \"Other\"\n", want: "unmapped"},
+		{name: "different case", binding: "name = \"widget\"\n", want: "unmapped"},
+		{name: "matching name", binding: "name = \"Widget\"\n", want: "mapped"},
+		{name: "legacy matching name", binding: "identity = \"acme/Widget\"\n", want: "mapped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, database, _ := setupTestServerWithConfig(t)
+			path := t.TempDir()
+			content := "version = 1\n[project]\nuid = \"project-widget\"\n" + tc.binding
+			require.NoError(t, os.WriteFile(filepath.Join(path, ".kata.toml"), []byte(content), 0o644))
+			_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Unrelated", LocalPath: path})
+			require.NoError(t, err)
+			resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget"})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, resolution.Status)
+		})
+	}
+}
+
 func TestKataWorkspaceTargetLocalProjectRequiresVersionOne(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, binding, status string
@@ -1742,7 +1767,7 @@ func TestKataWorkspaceTargetLocalProjectRequiresVersionOne(t *testing.T) {
 		{"one name", "version = 1\n", "name = \"Widget\"", "mapped"},
 		{"missing uid", "", "uid = \"project-widget\"", "unmapped"},
 		{"zero uid", "version = 0\n", "uid = \"project-widget\"", "unmapped"},
-		{"one uid", "version = 1\n", "uid = \"project-widget\"", "mapped"},
+		{"one uid", "version = 1\n", "uid = \"project-widget\"\nname = \"Widget\"", "mapped"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, database, _ := setupTestServerWithConfig(t)

@@ -561,7 +561,7 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 		metadata, ok := readKataProjectTOML(project.LocalPath)
 		tier := -1
 		switch {
-		case ok && (!local || metadata.Version == 1) && metadata.matchesProjectUID(projectUID):
+		case ok && (!local || metadata.Version == 1 && name != "" && metadata.Name == name) && metadata.matchesProjectUID(projectUID):
 			tier = 0
 		case name != "" && ok && (!local || metadata.Version == 1) && !metadata.hasIdentifier() && (metadata.Name == name || !local && strings.EqualFold(metadata.Name, name)):
 			tier = 1

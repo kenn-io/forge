@@ -733,20 +733,18 @@ func TestProjectWorkspaceFromLocalRepository(t *testing.T) {
 }
 
 func TestKataLocalWorkspaceBindingSetup(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
 	const selected = "version = 1\n[project]\nname = \"Widget\"\n"
 	const other = "version = 1\n[project]\nname = \"Other\"\n"
 	for _, tc := range []struct {
 		name           string
 		committed      bool
-		existingBranch bool
 		afterSelection string
 		remove         bool
 		wantError      bool
 	}{
 		{name: "untracked"},
 		{name: "modified", committed: true},
-		{name: "existing branch", committed: true, existingBranch: true},
-		{name: "existing branch changed binding", committed: true, existingBranch: true, afterSelection: other, wantError: true},
 		{name: "changed after selection", committed: true, afterSelection: other, wantError: true},
 		{name: "case changed after selection", afterSelection: "version = 1\n[project]\nname = \"widget\"\n", wantError: true},
 		{name: "identifier changed after selection", afterSelection: "version = 1\n[project]\nuid = \"other\"\nname = \"Widget\"\n", wantError: true},
@@ -771,9 +769,6 @@ func TestKataLocalWorkspaceBindingSetup(t *testing.T) {
 			manager.SetTmuxCommand([]string{tmux})
 			ws, err := manager.CreateKataTaskFromProject(t.Context(), project, db.WorkspaceKataMetadata{DaemonID: "desktop", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"})
 			require.NoError(t, err)
-			if tc.existingBranch {
-				runWorkspaceTestGit(t, local, "branch", ws.WorkspaceBranch)
-			}
 			if tc.remove {
 				require.NoError(t, os.Remove(binding))
 			} else if tc.afterSelection != "" {
@@ -787,9 +782,6 @@ func TestKataLocalWorkspaceBindingSetup(t *testing.T) {
 				stored, err := database.GetWorkspace(t.Context(), ws.ID)
 				require.NoError(t, err)
 				require.Equal(t, "error", stored.Status)
-				if tc.existingBranch {
-					runWorkspaceTestGit(t, local, "rev-parse", "--verify", "refs/heads/"+ws.WorkspaceBranch)
-				}
 				return
 			}
 			require.NoError(t, err)
@@ -885,6 +877,69 @@ func TestKataLocalWorkspaceSelectedDaemon(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, sourceLocal, string(data))
 			}
+		})
+	}
+}
+
+func TestGeneratedKataBindingsDoNotDirtyWorkspace(t *testing.T) {
+	for _, kind := range []string{"local", "provider"} {
+		t.Run(kind, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			t.Setenv("KATA_SERVER", "")
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname = \"work\"\nurl = \"https://work.example.com\"\n"), 0o600))
+			database := openTestDB(t)
+			manager := newTestManager(t, database, t.TempDir())
+			tmux, _ := writeRecorderScript(t)
+			manager.SetTmuxCommand([]string{tmux})
+			metadata := db.WorkspaceKataMetadata{DaemonID: "work", ProjectUID: "project-widget", ProjectName: "Widget", IssueUID: "issue-widget", ShortID: "widget-1", Title: "Fix"}
+			var ws *Workspace
+			var source string
+			var err error
+			if kind == "local" {
+				source = gitfixture.ScratchDir(t)
+				initFingerprintRepo(t, source)
+				require.NoError(t, os.WriteFile(filepath.Join(source, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
+				var project *db.Project
+				project, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: source, DefaultBranch: "main"})
+				require.NoError(t, err)
+				ws, err = manager.CreateKataTaskFromProject(t.Context(), project, metadata)
+			} else {
+				var host string
+				source, _, host = setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/base")
+				seedRepo(t, database, host, "acme", "widget")
+				manager.SetWorktreeBasePathResolver(staticBaseResolver(source))
+				ws, err = manager.CreateKataTask(t.Context(), "github", host, "acme", "widget", metadata)
+			}
+			require.NoError(t, err)
+			before := runWorkspaceTestGit(t, source, "status", "--porcelain")
+			require.NoError(t, manager.Setup(t.Context(), ws))
+			assert.FileExists(t, filepath.Join(ws.WorktreePath, ".kata.local.toml"))
+			if kind == "local" {
+				assert.FileExists(t, filepath.Join(ws.WorktreePath, ".kata.toml"))
+			}
+			dirty, err := dirtyFiles(t.Context(), ws.WorktreePath)
+			require.NoError(t, err)
+			assert.Empty(t, dirty, "generated bindings must not block workspace actions")
+			if kind == "local" {
+				path := filepath.Join(ws.WorktreePath, ".kata.toml")
+				binding, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(path, append(binding, []byte("# user edit\n")...), 0o644))
+				dirty, err := dirtyFiles(t.Context(), ws.WorktreePath)
+				require.NoError(t, err)
+				assert.Contains(t, dirty, ".kata.toml", "changes to the binding must remain visible")
+				require.NoError(t, os.WriteFile(path, binding, 0o644))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(ws.WorktreePath, "notes.txt"), []byte("user work"), 0o644))
+			dirty, err = dirtyFiles(t.Context(), ws.WorktreePath)
+			require.NoError(t, err)
+			assert.Contains(t, dirty, "notes.txt")
+			require.NoError(t, os.Remove(filepath.Join(ws.WorktreePath, "notes.txt")))
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(t, err)
+			assert.Empty(t, dirty, "an untouched workspace must be removable without force")
+			assert.Equal(t, before, runWorkspaceTestGit(t, source, "status", "--porcelain"))
 		})
 	}
 }

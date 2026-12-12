@@ -1569,13 +1569,15 @@ func (m *Manager) SetupWithOptions(
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
 	}
-	if ws.ItemType == db.WorkspaceItemTypeKataTask && freshWorktree {
-		if err := m.bindKataWorktree(ctx, ws); err != nil {
-			rollbackBranch := branch
-			if preserveWorktree {
-				rollbackBranch = ""
+	if ws.ItemType == db.WorkspaceItemTypeKataTask {
+		if err := m.bindKataWorktree(ctx, ws, !freshWorktree); err != nil {
+			if freshWorktree {
+				rollbackBranch := branch
+				if preserveWorktree {
+					rollbackBranch = ""
+				}
+				m.rollbackWorktree(ctx, gitDir, ws, rollbackBranch)
 			}
-			m.rollbackWorktree(ctx, gitDir, ws, rollbackBranch)
 			return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
 		}
 	}
@@ -3211,7 +3213,7 @@ func (m *Manager) addWorktreeLocked(
 		if err != nil {
 			return "", err
 		}
-		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 			if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: branch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 				return "", err
 			}
@@ -3436,7 +3438,7 @@ func (m *Manager) addIssueWorktree(
 	if err != nil {
 		return "", err
 	}
-	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 		if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 			return "", err
 		}
@@ -5912,6 +5914,16 @@ func runBuiltCmd(ctx context.Context, cmd *exec.Cmd) error {
 
 // dirtyFiles returns the list of uncommitted files in a worktree.
 func dirtyFiles(
+	ctx context.Context, worktreePath string,
+) ([]string, error) {
+	files, err := gitStatusFiles(ctx, worktreePath)
+	if err != nil {
+		return nil, err
+	}
+	return dropCopiedKataBinding(ctx, worktreePath, files), nil
+}
+
+func gitStatusFiles(
 	ctx context.Context, worktreePath string,
 ) ([]string, error) {
 	cmd := workspaceGitCommand(

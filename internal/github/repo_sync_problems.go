@@ -123,7 +123,7 @@ func (s *Syncer) organizationTokenCanServe(repo RepoRef) bool {
 	if err != nil {
 		return true
 	}
-	if route == nil || strings.HasPrefix(route.ReadIdentity.Principal, "installation:") {
+	if strings.HasPrefix(route.ReadIdentity.Principal, "installation:") {
 		return false
 	}
 	if route.Key.Name != "" {

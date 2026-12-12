@@ -67,8 +67,8 @@ describe("AddFolderDialog in dark mode", () => {
     expect(cancel.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
   });
 
-  it("fits a loaded folder list and the dialog's actions on a phone screen", async () => {
-    await page.viewport(390, 664);
+  it.each([390, 600])("fits a loaded folder list and the dialog's actions on a %ipx-wide screen", async (width) => {
+    await page.viewport(width, 664);
     const api = createMockDocsBackend();
     await render(AddFolderDialogTestHarness, {
       props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn(), daemonRoster: ["home", "work"] },

@@ -347,6 +347,31 @@ describe("WorkflowDispatchForm", () => {
     }
   });
 
+  it("rechecks a chosen environment when only the environment list changes", async () => {
+    const props = {
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" } as const,
+      onsubmit: vi.fn(),
+    };
+    const definition = workflow([
+      { name: "target", type: "environment", required: true, has_default: false },
+      { name: "second", type: "environment", required: true, has_default: false },
+    ]);
+    const view = render(WorkflowDispatchForm, { ...props, workflow: definition, environments });
+    await chooseDropdownOption("target", "staging");
+    await chooseDropdownOption("second", "production");
+    await view.rerender({ ...props, workflow: definition, environments: [{ name: "production" }] });
+    expect(screen.getByRole("combobox", { name: /^target/ }).textContent).toContain("Select an environment");
+    expect(dropdown("second").textContent).toContain("production");
+    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+    expect(props.onsubmit).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("combobox", { name: /^target/ }));
+    await fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "production" }));
+    await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
+    expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "production", second: "production" } });
+  });
+
   it("uses collision-free declared-index IDs for labels and described errors", async () => {
     render(WorkflowDispatchForm, {
       workflow: workflow([

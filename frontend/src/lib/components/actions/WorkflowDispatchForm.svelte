@@ -58,6 +58,8 @@
   let admissions = $state<Record<string, { blocked: boolean; ownerObserved: boolean }>>({});
   const draftKey = $derived(`${workflow.id}\u0000${workflow.definition_sha}\u0000${initialRef}`);
   const draftFamily = $derived(`${workflow.id}\u0000${initialRef}`);
+  // A draft is current only for the definition and environment list it was checked against.
+  const draftSourceKey = $derived(`${draftKey}\u0000${environments.map((environment) => environment.name).join("\u0000")}`);
 
   function defaultValue(input: DeclaredInput): unknown {
     return input.has_default ? input.default : input.type === "boolean" ? false : "";
@@ -92,17 +94,17 @@
         return [input.name, next.value];
       }),
     );
-    return { definitionKey: draftKey, ref: previous?.ref ?? initialRef, values, inputs: declared, touched: carriedNames };
+    return { definitionKey: draftSourceKey, ref: previous?.ref ?? initialRef, values, inputs: declared, touched: carriedNames };
   });
 
   function edited(next: Draft, input?: string): Draft {
     return input === undefined || next.touched.includes(input) ? next : { ...next, touched: [...next.touched, input] };
   }
   const stored = $derived(drafts[draftFamily]);
-  const draft = $derived(stored?.definitionKey === draftKey ? stored : defaultDraft);
+  const draft = $derived(stored?.definitionKey === draftSourceKey ? stored : defaultDraft);
   // Store the carried-over draft once the definition changes, so a later reload starts from what was shown.
   $effect.pre(() => {
-    if (stored !== undefined && stored.definitionKey !== draftKey) drafts[draftFamily] = defaultDraft;
+    if (stored !== undefined && stored.definitionKey !== draftSourceKey) drafts[draftFamily] = defaultDraft;
   });
   const submitted = $derived(submittedKeys[draftKey] === true);
   const admitted = $derived(admissions[draftKey]?.blocked === true);

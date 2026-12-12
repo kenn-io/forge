@@ -128,7 +128,7 @@ func (s *Syncer) organizationTokenCanServe(repo RepoRef) bool {
 	}
 	if route.Key.Name != "" {
 		ownerRoute, err := router.RouteForOwner(repo.Owner)
-		return err != nil || (ownerRoute != nil && route.CredentialKey == ownerRoute.CredentialKey)
+		return err == nil && ownerRoute != nil && route.CredentialKey == ownerRoute.CredentialKey
 	}
 	return true
 }

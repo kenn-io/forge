@@ -562,14 +562,14 @@ describe("PierreFileDiff", () => {
     render(PierreFileDiff, { props: { file: makeFile(), loadFileContext } });
     const expandButton = await waitFor(() => {
       const button = document
-        .querySelector(".pierre-diff")
+        .querySelector(".kit-pierre-diff__container")
         ?.shadowRoot?.querySelector<HTMLElement>("[data-expand-button]");
       expect(button).toBeTruthy();
       return button!;
     });
     await fireEvent.click(expandButton);
     const alert = await waitFor(() => {
-      const node = document.querySelector<HTMLElement>(".context-error");
+      const node = document.querySelector<HTMLElement>(".kit-pierre-diff__context-error");
       expect(node?.textContent).toContain("context unavailable");
       return node!;
     });
@@ -580,7 +580,7 @@ describe("PierreFileDiff", () => {
     await waitFor(() => expect(pierre.expandCount()).toBe(1));
     expect(loadFileContext).toHaveBeenCalledTimes(2);
     expect(pierre.lastExpansion()).toEqual({ direction: "down", expansionLineCount: undefined, hunkIndex: 0 });
-    expect(document.querySelector(".context-error")).toBeNull();
+    expect(document.querySelector(".kit-pierre-diff__context-error")).toBeNull();
   });
 
   it("shows the empty textual state for metadata-only patches", async () => {

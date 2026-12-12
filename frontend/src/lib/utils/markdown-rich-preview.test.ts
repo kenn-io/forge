@@ -246,9 +246,12 @@ describe("buildMarkdownRichPreview", () => {
 
     const preview = buildMarkdownRichPreview(markdownFile(lines), repo);
 
-    expect(preview.blocks.some((block) => block.oldStart != null && block.newStart != null)).toBe(false);
-    expect(preview.blocks.some((block) => block.oldStart != null)).toBe(true);
-    expect(preview.blocks.some((block) => block.newStart != null)).toBe(true);
+    // The equal leading block is preserved before the coarse fallback handles
+    // the remaining 159 x 159 (> 20,000) unmatched middle blocks.
+    expect(preview.blocks[0]?.hasChanges).toBe(false);
+    expect(preview.blocks.slice(1).some((block) => block.oldStart != null && block.newStart != null)).toBe(false);
+    expect(preview.blocks.slice(1).some((block) => block.oldStart != null)).toBe(true);
+    expect(preview.blocks.slice(1).some((block) => block.newStart != null)).toBe(true);
   });
 
   it("does not render synthetic hunk separators as preview content", () => {

@@ -1810,7 +1810,7 @@ func TestKataWorkspaceLocalProjectNameAmbiguityAndIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ambiguous", resolution.Status)
 	require.Equal(t, "Multiple local projects match this Kata project. Remove the extra ones.", unavailableKataWorkspaceTarget(resolution.Status, resolution.Source, "Widget").UnavailableReason)
-	require.NoError(t, os.WriteFile(filepath.Join(second, ".kata.toml"), []byte("[project]\nuid = \"another-project\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(second, ".kata.toml"), []byte("version = 1\n[project]\nuid = \"another-project\"\nname = \"Widget\"\n"), 0o644))
 	resolution, err = srv.resolveKataWorkspaceRepoResolution(t.Context(), metadata)
 	require.NoError(t, err)
 	require.Equal(t, "mapped", resolution.Status)

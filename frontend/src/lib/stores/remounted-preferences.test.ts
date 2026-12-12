@@ -48,3 +48,18 @@ it("retains choices after failed writes and reads storage after recovery", () =>
   expect(loadRepoSummaryFilters().hasCVE).toBe(false);
   expect(loadPRTimelineFilter().hideBots).toBe(false);
 });
+
+it("retains recent items and worklist selection when storage rejects writes", async () => {
+  const { readRecents, writeRecent } = await import("./keyboard/recents.svelte.js");
+  const { lastWorklistId, lastWorklistItemKey, rememberWorklist } =
+    await import("../components/worklists/worklist-memory.js");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  writeRecent("pr", { itemType: "pr", provider: "github", owner: "a", name: "b", repoPath: "a/b", number: 1 });
+  rememberWorklist(42, "item", null);
+  expect(readRecents().items[0]?.ref.number).toBe(1);
+  expect(lastWorklistId()).toBe(42);
+  expect(lastWorklistItemKey(42)).toBe("item");
+  window.dispatchEvent(new StorageEvent("storage", { key: null }));
+});

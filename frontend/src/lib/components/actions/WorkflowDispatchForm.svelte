@@ -43,27 +43,56 @@
     onreload,
     onnewcycle,
   }: Props = $props();
+  type DeclaredInput = NonNullable<Workflow["inputs"]>[number];
   interface Draft {
     readonly ref: string;
     readonly definitionKey: string;
     readonly values: Readonly<Record<string, unknown>>;
+    // Set on edited drafts so a reloaded definition can carry them over.
+    readonly family?: string;
+    readonly inputs?: readonly DeclaredInput[];
+    readonly edit?: number;
   }
   let drafts = $state<Record<string, Draft>>({});
+  let editCount = 0;
   let submittedKeys = $state<Record<string, boolean>>({});
   let admissions = $state<Record<string, { blocked: boolean; ownerObserved: boolean }>>({});
   const draftKey = $derived(`${workflow.id}\u0000${workflow.definition_sha}\u0000${initialRef}`);
+  const draftFamily = $derived(`${workflow.id}\u0000${initialRef}`);
+
+  function defaultValue(input: DeclaredInput): unknown {
+    return input.has_default ? input.default : input.type === "boolean" ? false : "";
+  }
+
+  function sameInput(a: DeclaredInput, b: DeclaredInput): boolean {
+    return a.type === b.type && (a.options ?? []).join("\u0000") === (b.options ?? []).join("\u0000");
+  }
+
+  // A reloaded definition of the same workflow keeps the ref and every input whose
+  // name, type, and choices still match; new or changed inputs start from defaults.
   const defaultDraft = $derived.by<Draft>(() => {
+    const declared = workflow.inputs ?? [];
+    let previous: Draft | undefined;
+    for (const candidate of Object.values(drafts)) {
+      if (candidate.family !== draftFamily || candidate.definitionKey === draftKey) continue;
+      if (previous === undefined || (candidate.edit ?? 0) > (previous.edit ?? 0)) previous = candidate;
+    }
     return {
       definitionKey: draftKey,
-      ref: initialRef,
+      ref: previous?.ref ?? initialRef,
       values: Object.fromEntries(
-        (workflow.inputs ?? []).map((input) => [
-          input.name,
-          input.has_default ? input.default : input.type === "boolean" ? false : "",
-        ]),
+        declared.map((input) => {
+          const before = previous?.inputs?.find((candidate) => candidate.name === input.name);
+          const carried = before !== undefined && sameInput(before, input) && input.name in (previous?.values ?? {});
+          return [input.name, carried ? previous?.values[input.name] : defaultValue(input)];
+        }),
       ),
     };
   });
+
+  function edited(next: Draft): Draft {
+    return { ...next, family: draftFamily, inputs: workflow.inputs ?? [], edit: ++editCount };
+  }
   const draft = $derived(drafts[draftKey] ?? defaultDraft);
   const submitted = $derived(submittedKeys[draftKey] === true);
   const admitted = $derived(admissions[draftKey]?.blocked === true);
@@ -237,7 +266,7 @@
         <input
           aria-label="Git ref"
           value={draft.ref}
-          oninput={(event) => { drafts[draftKey] = { ...draft, ref: event.currentTarget.value }; }}
+          oninput={(event) => { drafts[draftKey] = edited({ ...draft, ref: event.currentTarget.value }); }}
           disabled={controlsDisabled}
           required
           aria-required="true"
@@ -255,7 +284,7 @@
               checked={draft.values[input.name] === true}
               disabled={controlsDisabled}
               {...(input.required ? { ariaDescribedby: requiredDescriptionId } : {})}
-              onchange={(checked) => { drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: checked } }; }}
+              onchange={(checked) => { drafts[draftKey] = edited({ ...draft, values: { ...draft.values, [input.name]: checked } }); }}
             >
               {input.name}{#if input.required} <span aria-hidden="true">*</span>{/if}
             </Checkbox>
@@ -281,10 +310,10 @@
                   options={dropdownOptions(input)}
                   disabled={controlsDisabled}
                   onchange={(value) => {
-                    drafts[draftKey] = {
+                    drafts[draftKey] = edited({
                       ...draft,
                       values: { ...draft.values, [input.name]: value },
-                    };
+                    });
                   }}
                 />
               </div>
@@ -297,7 +326,7 @@
                 required={input.required}
                 aria-required={input.required ? "true" : undefined}
                 value={String(draft.values[input.name] ?? "")}
-                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftKey] = { ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }; }}
+                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftKey] = edited({ ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }); }}
                 aria-invalid={errors[input.name] ? "true" : undefined}
                 aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
               />

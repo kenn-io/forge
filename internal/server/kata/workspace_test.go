@@ -1765,8 +1765,8 @@ func TestKataWorkspaceTargetLocalProjectRequiresVersionOne(t *testing.T) {
 		{"missing name", "", "name = \"Widget\"", "unmapped"},
 		{"zero name", "version = 0\n", "name = \"Widget\"", "unmapped"},
 		{"one name", "version = 1\n", "name = \"Widget\"", "mapped"},
-		{"missing uid", "", "uid = \"project-widget\"", "unmapped"},
-		{"zero uid", "version = 0\n", "uid = \"project-widget\"", "unmapped"},
+		{"missing uid", "", "uid = \"project-widget\"\nname = \"Widget\"", "unmapped"},
+		{"zero uid", "version = 0\n", "uid = \"project-widget\"\nname = \"Widget\"", "unmapped"},
 		{"one uid", "version = 1\n", "uid = \"project-widget\"\nname = \"Widget\"", "mapped"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

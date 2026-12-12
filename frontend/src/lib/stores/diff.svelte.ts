@@ -1,4 +1,4 @@
-import { storedText } from "../utils/stored-text.js";
+import { sharedStoredText } from "../utils/stored-text.js";
 import { Effect, Exit, Result } from "effect";
 import type { CommitInfo, DiffFile, DiffHunk, DiffLine, DiffResult, FilePreview, FilesResult } from "../api/types.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
@@ -255,13 +255,12 @@ function withVisibleFiles<T extends DiffResult | FilesResult>(result: T, files: 
   };
 }
 
-
 function safeGetItem(key: string): string | null {
-  return storedText(key).value;
+  return sharedStoredText(key).read();
 }
 
 function safeSetItem(key: string, value: string): void {
-  storedText(key).set(value);
+  sharedStoredText(key).write(value);
 }
 
 const VALID_TAB_WIDTHS = [1, 2, 4, 8];

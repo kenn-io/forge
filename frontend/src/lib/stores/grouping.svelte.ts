@@ -1,4 +1,4 @@
-import { storedText } from "../utils/stored-text.js";
+import { sharedStoredText } from "../utils/stored-text.js";
 
 export type GroupingMode = "flat" | "byRepo";
 
@@ -8,15 +8,14 @@ const HIDE_ORG_KEY = "kenn-forge:hideOrgName";
 // Legacy key for backward-compat reads.
 const LEGACY_KEY = "kenn-forge:groupByRepo";
 
-
 function readFromStorage(): GroupingMode {
-  const raw = storedText(STORAGE_KEY).value;
+  const raw = sharedStoredText(STORAGE_KEY).read();
   if (raw === "flat" || raw === "byRepo") return raw;
-  return storedText(LEGACY_KEY).value === "false" ? "flat" : "byRepo";
+  return sharedStoredText(LEGACY_KEY).read() === "false" ? "flat" : "byRepo";
 }
 
 function readHideOrgNameFromStorage(): boolean {
-  return storedText(HIDE_ORG_KEY).value === "1";
+  return sharedStoredText(HIDE_ORG_KEY).read() === "1";
 }
 
 export function createGroupingStore() {
@@ -29,7 +28,7 @@ export function createGroupingStore() {
 
   function setGroupingMode(value: GroupingMode): void {
     mode = value;
-    storedText(STORAGE_KEY).set(value);
+    sharedStoredText(STORAGE_KEY).write(value);
   }
 
   /** Backward-compat: true when mode is "byRepo". */
@@ -48,7 +47,7 @@ export function createGroupingStore() {
 
   function setHideOrgName(value: boolean): void {
     hideOrgName = value;
-    storedText(HIDE_ORG_KEY).set(value ? "1" : "0");
+    sharedStoredText(HIDE_ORG_KEY).write(value ? "1" : "0");
   }
 
   return {

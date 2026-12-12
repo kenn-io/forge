@@ -7,7 +7,7 @@ export function storedText(key: string): Setting<string | null> {
 export function visitStoredText(key: string) {
   let pending: string | null | undefined;
   return {
-    read: () => pending === undefined ? storedText(key).value : pending,
+    read: () => (pending === undefined ? storedText(key).value : pending),
     write(value: string | null) {
       let saved = false;
       if (value === null) {
@@ -25,4 +25,15 @@ export function visitStoredText(key: string) {
       pending = saved ? undefined : value;
     },
   };
+}
+
+const visits = new Map<string, ReturnType<typeof visitStoredText>>();
+
+export function sharedStoredText(key: string) {
+  let visit = visits.get(key);
+  if (!visit) {
+    visit = visitStoredText(key);
+    visits.set(key, visit);
+  }
+  return visit;
 }

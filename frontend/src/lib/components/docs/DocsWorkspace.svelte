@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Setting } from "@kenn-io/kit-ui";
+  import { sharedStoredText } from "../../utils/stored-text.js";
   import Download from "@lucide/svelte/icons/download";
   import FileText from "@lucide/svelte/icons/file-text";
   import MoreHorizontal from "@lucide/svelte/icons/more-horizontal";
@@ -176,20 +176,12 @@
   // fresh user discovers the outline.
   const OUTLINE_COLLAPSED_KEY = "kenn-forge:docs:outline-collapsed";
   function readOutlineCollapsed(): boolean {
-    try {
-      return new Setting<string | null>(OUTLINE_COLLAPSED_KEY, null, { parse: (text) => text }).value === "1";
-    } catch {
-      return false;
-    }
+    return sharedStoredText(OUTLINE_COLLAPSED_KEY).read() === "1";
   }
   let outlineCollapsed = $state(readOutlineCollapsed());
   function toggleOutline() {
     outlineCollapsed = !outlineCollapsed;
-    try {
-      new Setting<string | null>(OUTLINE_COLLAPSED_KEY, null, { parse: (text) => text }).set(outlineCollapsed ? "1" : "0");
-    } catch {
-      // Storage write blocked — outline still toggles in memory.
-    }
+    sharedStoredText(OUTLINE_COLLAPSED_KEY).write(outlineCollapsed ? "1" : "0");
   }
 
   let editing = $state(false);

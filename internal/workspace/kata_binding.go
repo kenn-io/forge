@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -51,7 +52,29 @@ func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKa
 	if err := atomicfile.WriteFile(filepath.Join(destination, ".kata.toml"), data, atomicfile.WithCreatePerm(0o644)); err != nil {
 		return err
 	}
-	return pinKataDaemon(destination, metadata.DaemonID)
+	return nil
+}
+
+// bindKataWorktree prepares a fresh Kata task worktree: local-project
+// workspaces get the project's .kata.toml, and every Kata workspace gets the
+// selected daemon pinned.
+func (m *Manager) bindKataWorktree(ctx context.Context, ws *db.Workspace) error {
+	if ws.KataMetadata == nil {
+		return fmt.Errorf("Kata workspace has no Kata metadata")
+	}
+	if ws.ProjectID != "" {
+		project, err := m.workspaceProject(ctx, ws)
+		if err == nil {
+			err = copyKataProjectBinding(project.LocalPath, ws.WorktreePath, ws.KataMetadata)
+			if err != nil {
+				err = fmt.Errorf("copy Kata project binding from %s: %w", project.LocalPath, err)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return pinKataDaemon(ws.WorktreePath, ws.KataMetadata.DaemonID)
 }
 
 // pinKataDaemon records the daemon selected in Forge in the workspace's

@@ -1569,15 +1569,8 @@ func (m *Manager) SetupWithOptions(
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
 	}
-	if ws.ItemType == db.WorkspaceItemTypeKataTask && ws.ProjectID != "" && freshWorktree {
-		project, err := m.workspaceProject(ctx, ws)
-		if err == nil {
-			err = copyKataProjectBinding(project.LocalPath, ws.WorktreePath, ws.KataMetadata)
-			if err != nil {
-				err = fmt.Errorf("copy Kata project binding from %s: %w", project.LocalPath, err)
-			}
-		}
-		if err != nil {
+	if ws.ItemType == db.WorkspaceItemTypeKataTask && freshWorktree {
+		if err := m.bindKataWorktree(ctx, ws); err != nil {
 			rollbackBranch := branch
 			if preserveWorktree {
 				rollbackBranch = ""

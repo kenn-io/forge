@@ -30,5 +30,34 @@ it("uses a later shared value after a blocked write", () => {
   expect(sharedStoredText(key).read()).toBe("pending");
   write.mockRestore();
   localStorage.setItem(key, "other tab");
+  window.dispatchEvent(new StorageEvent("storage", { key, storageArea: localStorage }));
   expect(sharedStoredText(key).read()).toBe("other tab");
+});
+
+it("clears a blocked choice when another tab writes A to B to A", () => {
+  const key = "stored-text-aba";
+  localStorage.setItem(key, "A");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  sharedStoredText(key).write("pending");
+  write.mockRestore();
+  localStorage.setItem(key, "B");
+  localStorage.setItem(key, "A");
+  window.dispatchEvent(new StorageEvent("storage", { key, oldValue: "A", newValue: "B", storageArea: localStorage }));
+  window.dispatchEvent(new StorageEvent("storage", { key, oldValue: "B", newValue: "A", storageArea: localStorage }));
+  expect(sharedStoredText(key).read()).toBe("A");
+});
+
+it("clears blocked choices for all keys when storage is cleared", () => {
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  sharedStoredText("clear-one").write("one");
+  sharedStoredText("clear-two").write("two");
+  write.mockRestore();
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
+  expect(sharedStoredText("clear-one").read()).toBeNull();
+  expect(sharedStoredText("clear-two").read()).toBeNull();
 });

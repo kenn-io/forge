@@ -52,4 +52,18 @@ describe("AddFolderDialog in dark mode", () => {
     expect(backgroundLuminance(alert)).toBeLessThan(0.3);
     expect(textLuminance(alert)).toBeGreaterThan(0.4);
   });
+
+  it("collapses the folder list while a listing error shows, so the dialog's actions stay in view", async () => {
+    await page.viewport(390, 664);
+    const api = createMockDocsBackend();
+    vi.spyOn(api, "browseDirectories").mockRejectedValue(new Error("folder listing unavailable"));
+    await render(AddFolderDialogTestHarness, { props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn() } });
+
+    await vi.waitFor(() => expect(document.querySelector(".picker-error")).not.toBeNull());
+
+    const list = document.querySelector(".kit-folder-browser__scroll")!;
+    expect(list.getBoundingClientRect().height).toBeLessThan(120);
+    const cancel = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!;
+    expect(cancel.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
 });

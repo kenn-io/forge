@@ -140,6 +140,46 @@ describe("AddFolderDialog", () => {
     expect(field.value).toBe("/Users/mock/Pro");
   });
 
+  test("a path typed during the first listing can't be swapped for the folder that loads", async () => {
+    const api = createMockDocsBackend();
+    const originalBrowse = api.browseDirectories.bind(api);
+    let release: (() => void) | undefined;
+    vi.spyOn(api, "browseDirectories").mockImplementation(
+      (path, signal) =>
+        new Promise((resolve, reject) => {
+          release = () => originalBrowse(path, signal).then(resolve, reject);
+        }),
+    );
+    renderDialog({ api });
+    const field = screen.getByLabelText("Folder to browse") as HTMLInputElement;
+    await waitFor(() => expect(release).toBeDefined());
+    await fireEvent.input(field, { target: { value: "/work/notes" } });
+    release!();
+    await waitFor(() => screen.getByText("Documents"));
+
+    const use = screen.getByRole("button", { name: "Use this folder" });
+    expect(use.hasAttribute("disabled")).toBe(true);
+    await fireEvent.click(use);
+    expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("");
+  });
+
+  test("editing the browser path turns 'Use this folder' off until that path is listed", async () => {
+    const api = createMockDocsBackend();
+    renderDialog({ api });
+    await waitFor(() => screen.getByText("Documents"));
+    const field = screen.getByLabelText("Folder to browse") as HTMLInputElement;
+    const use = screen.getByRole("button", { name: "Use this folder" });
+    expect(use.hasAttribute("disabled")).toBe(false);
+
+    await fireEvent.input(field, { target: { value: "/Users/mock/Documents" } });
+    expect(use.hasAttribute("disabled")).toBe(true);
+
+    await fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(use.hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(use);
+    expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("/Users/mock/Documents");
+  });
+
   test("'Use this folder' copies the current browser path into the input", async () => {
     renderDialog();
     await waitFor(() => screen.getByText("Documents"));

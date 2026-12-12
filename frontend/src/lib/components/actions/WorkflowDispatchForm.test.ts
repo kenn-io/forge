@@ -257,7 +257,7 @@ describe("WorkflowDispatchForm", () => {
 
     await fireEvent.click(dropdown("region"));
     expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(3);
-    await fireEvent.click(within(screen.getByRole("listbox")).getAllByRole("option")[0]);
+    await fireEvent.click(within(screen.getByRole("listbox")).getAllByRole("option")[0]!);
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
 
     expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });

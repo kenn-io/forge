@@ -438,7 +438,7 @@
 
   /* A phone's dialog is as tall as its screen, so a shorter list keeps the
    * actions below it from scrolling out of view. */
-  @media (max-width: 480px) {
+  @media (max-width: 640px) {
     .docs-folder-picker :global(.kit-folder-browser__scroll) {
       height: min(320px, 28vh);
     }

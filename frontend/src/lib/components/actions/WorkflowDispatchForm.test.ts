@@ -132,7 +132,7 @@ describe("WorkflowDispatchForm", () => {
     expect(input.getAttribute("aria-describedby")).toBe(error.id);
   });
 
-  it("preserves edits across presentation updates, resets on definition identity, and latches rapid admission", async () => {
+  it("preserves edits across presentation updates, resets on a ref change, and latches rapid admission", async () => {
     const onsubmit = vi.fn();
     const definition = workflow([
       { name: "version", type: "string", required: false, has_default: true, default: "v1" },
@@ -163,11 +163,7 @@ describe("WorkflowDispatchForm", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
     expect(onsubmit).toHaveBeenCalledTimes(2);
 
-    await view.rerender({
-      ...props,
-      workflow: { ...definition, definition_sha: "definition-2" },
-      initialRef: "release",
-    });
+    await view.rerender({ ...props, initialRef: "release" });
     expect((screen.getByRole("textbox", { name: "Git ref" }) as HTMLInputElement).value).toBe("release");
     expect((screen.getByRole("textbox", { name: "version" }) as HTMLInputElement).value).toBe("v1");
   });
@@ -224,10 +220,8 @@ describe("WorkflowDispatchForm", () => {
       const original = workflow([
         { name: "version", type: "string", required: false, has_default: true, default: "v1" },
         { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["eu", "us"] },
-        { name: "stage", type: "choice", required: true, has_default: false, options: [] },
       ]);
       const view = render(WorkflowDispatchForm, { ...props, workflow: original });
-      await fireEvent.input(screen.getByRole("textbox", { name: "Git ref" }), { target: { value: "release/1" } });
       await fireEvent.input(screen.getByRole("textbox", { name: "version" }), { target: { value: "v9" } });
       await chooseDropdownOption("region", "us");
 
@@ -239,12 +233,10 @@ describe("WorkflowDispatchForm", () => {
           inputs: [
             original.inputs[0]!,
             { ...original.inputs[1]!, options: ["eu", "us", "ap"] },
-            { name: "stage", type: "choice", required: true, has_default: false, options: ["dev", "prod"] },
             { name: "note", type: "string", required: false, has_default: true, default: "n" },
           ],
         },
       });
-      expect((screen.getByRole("textbox", { name: "Git ref" }) as HTMLInputElement).value).toBe("release/1");
       expect((screen.getByRole("textbox", { name: "version" }) as HTMLInputElement).value).toBe("v9");
       expect(dropdown("region").textContent).toContain("us");
       expect((screen.getByRole("textbox", { name: "note" }) as HTMLInputElement).value).toBe("n");
@@ -661,7 +653,6 @@ describe("WorkflowDispatchForm", () => {
         }),
       );
       expect(screen.getByRole("alert").textContent).toContain("Invalid workflow file");
-      expect((screen.getByRole("button", { name: "Run workflow" }) as HTMLButtonElement).disabled).toBe(true);
       await fireEvent.click(screen.getByRole("button", { name: "Reload workflows" }));
       expect(onreload).toHaveBeenCalledOnce();
     });

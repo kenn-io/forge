@@ -46,6 +46,11 @@ describe("resolveToolingStatus", () => {
     }).exit;
     expect(resolveToolingStatus(runtime)).toEqual(serverStatus);
     expect(fetcher).toHaveBeenCalledTimes(2);
+    const refreshed = fetcher.mock.calls.map(([input]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return new URL(url, "http://localhost").searchParams.get("refresh");
+    });
+    expect(refreshed).toEqual([null, "true"]);
   });
   it("fetches the server probe once in standalone mode", async () => {
     const fetcher = vi.fn(async () => toolingResponse(serverStatus));

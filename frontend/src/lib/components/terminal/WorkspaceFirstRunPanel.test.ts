@@ -51,26 +51,23 @@ interface SetupArgs {
   ghAvailable?: boolean;
 }
 
-function setupTooling({ ghAuthed, ghAvailable = true }: SetupArgs): void {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            git: { available: true, version: "2.45.0" },
-            gh: { available: ghAvailable, authenticated: ghAuthed },
-            glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-    ),
+function toolingResponse({ ghAuthed, ghAvailable = true }: SetupArgs): Response {
+  return new Response(
+    JSON.stringify({
+      git: { available: true, version: "2.45.0" },
+      gh: { available: ghAvailable, authenticated: ghAuthed },
+      glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
   );
 }
 
-const requestedRefresh = (input: RequestInfo | URL): boolean =>
-  new URL(input instanceof Request ? input.url : String(input), "http://localhost").searchParams.get("refresh") ===
-  "true";
+function setupTooling(args: SetupArgs): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => toolingResponse(args)),
+  );
+}
 
 async function renderPanel(props: ComponentProps<typeof WorkspaceFirstRunPanel> = {}) {
   const view = render(WorkspaceFirstRunPanel, { props });
@@ -135,16 +132,10 @@ describe("WorkspaceFirstRunPanel", () => {
   });
 
   it("enables the GitHub action after Check again finds gh signed in", async () => {
-    const statuses = (authenticated: boolean) =>
-      new Response(
-        JSON.stringify({
-          git: { available: true, version: "2.45.0" },
-          gh: { available: true, authenticated },
-          glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    const fetchStatus = vi.fn(async (input: RequestInfo | URL) => statuses(requestedRefresh(input)));
+    const fetchStatus = vi
+      .fn()
+      .mockImplementationOnce(async () => toolingResponse({ ghAuthed: false }))
+      .mockImplementation(async () => toolingResponse({ ghAuthed: true }));
     vi.stubGlobal("fetch", fetchStatus);
     await renderPanel();
     const option = () => screen.getByRole("button", { name: /Connect a GitHub repository/i }) as HTMLButtonElement;
@@ -157,18 +148,12 @@ describe("WorkspaceFirstRunPanel", () => {
   });
 
   it("tells the user when Check again fails and keeps the button", async () => {
-    const fetchStatus = vi.fn(async (input: RequestInfo | URL) =>
-      requestedRefresh(input)
-        ? new Response("{}", { status: 500, headers: { "Content-Type": "application/problem+json" } })
-        : new Response(
-            JSON.stringify({
-              git: { available: true, version: "2.45.0" },
-              gh: { available: true, authenticated: false },
-              glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          ),
-    );
+    const fetchStatus = vi
+      .fn()
+      .mockImplementationOnce(async () => toolingResponse({ ghAuthed: false }))
+      .mockImplementation(
+        async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/problem+json" } }),
+      );
     vi.stubGlobal("fetch", fetchStatus);
     await renderPanel();
 

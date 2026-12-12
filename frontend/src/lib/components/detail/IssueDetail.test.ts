@@ -52,10 +52,6 @@ const clipboardMockState = vi.hoisted(() => ({
   resolvers: [] as Array<(ok: boolean) => void>,
 }));
 
-vi.mock("../../api/generated/accounts/accounts.js", () => ({
-  connectAccount: vi.fn(),
-}));
-
 vi.mock("@kenn-io/kit-ui", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@kenn-io/kit-ui")>();
   return {

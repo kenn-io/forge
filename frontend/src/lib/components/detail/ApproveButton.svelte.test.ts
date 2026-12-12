@@ -76,6 +76,35 @@ describe("ApproveButton", () => {
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
   });
 
+  it.each(["Approve", "Request changes"] as const)("keeps text typed while %s is sending", async (action) => {
+    const pending = Promise.withResolvers<PostResult>();
+    const post = vi.fn<PostAction>(() => pending.promise);
+    render(ApproveButton, {
+      props: {
+        owner: "acme",
+        name: "widget",
+        number: 91,
+        provider: "github",
+        repoPath: "acme/widget",
+        repositoryKey: { kind: "id", id: action === "Approve" ? 992 : 993 },
+        supportedReviewActions: ["comment", "request_changes"],
+      },
+      context: new Map<symbol, unknown>([[STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }]]),
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const dialog = screen.getByRole("dialog", { name: "Submit pull request review" });
+    const comment = within(dialog).getByRole("textbox") as HTMLTextAreaElement;
+    await fireEvent.input(comment, { target: { value: "First message" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: action }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(comment.disabled).toBe(false);
+    await fireEvent.input(comment, { target: { value: "Second message" } });
+    pending.resolve({});
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Second message");
+  });
+
   it.each([
     { provider: "bitbucket", host: "bitbucket.example.com", actions: ["approve"], comment: "" },
     { provider: "github", host: "github.com", actions: ["comment", "approve"], comment: "Looks good." },

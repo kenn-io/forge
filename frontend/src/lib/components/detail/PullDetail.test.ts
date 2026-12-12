@@ -1882,6 +1882,32 @@ describe("PullDetail pending mutations across selections", () => {
     ["title", true],
     ["body", false],
     ["body", true],
+  ] as const)("reconciles a sent %s after returning to its PR (newer text=%s)", async (field, newer) => {
+    const view = renderPendingMutations();
+    const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor()!, { target: { value: "Submitted text" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await waitFor(() => expect(editor()?.value).toBe("Submitted text"));
+    if (newer) await fireEvent.input(editor()!, { target: { value: "Newer text" } });
+    if (field === "title") view.pulls[0].merge_request.Title = "Submitted text";
+    else view.pulls[0].merge_request.Body = "Submitted text";
+    await view.finishMutation(1);
+    if (newer) expect(editor()?.value).toBe("Newer text");
+    else expect(editor()).toBeNull();
+  });
+
+  it.each([
+    ["title", false],
+    ["title", true],
+    ["body", false],
+    ["body", true],
   ] as const)("keeps a pending %s save scoped to its selection (next PR saving=%s)", async (field, savingNext) => {
     const view = renderPendingMutations();
     const editorSelector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";

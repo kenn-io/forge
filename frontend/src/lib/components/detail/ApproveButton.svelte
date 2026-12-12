@@ -194,7 +194,7 @@
         onCompleted: () => {
           if (withComment && canComment) clearPRDraft(key, submitted);
           if (key !== prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) return;
-          if (withComment && canComment) body = "";
+          if (withComment && canComment && body === submitted) body = "";
           expanded = false;
           oncompleted?.();
         },
@@ -254,7 +254,7 @@
         onSuccess: () => {
           clearPRDraft(key, submitted);
           if (key !== prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) return;
-          body = "";
+          if (body === submitted) body = "";
           expanded = false;
           oncompleted?.();
         },

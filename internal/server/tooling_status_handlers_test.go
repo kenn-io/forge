@@ -130,29 +130,9 @@ func TestToolingStatusMissingGh(t *testing.T) {
 }
 
 // TestToolingStatusCachesProbes verifies rapid repeat requests serve
-// the cached status instead of re-spawning probe subprocesses.
+// the cached status instead of re-spawning probe subprocesses, and that
+// refresh=true (Check again after a terminal `gh auth login`) skips it.
 func TestToolingStatusCachesProbes(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	assert := assert.New(t)
-
-	srv, _, _ := setupTestServer(t)
-	runner := &recordingToolingRunner{}
-	srv.toolingRun = runner.run
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-
-	decodeToolingStatus(t, ts)
-	probesAfterFirst := len(runner.calls)
-	decodeToolingStatus(t, ts)
-
-	assert.Positive(probesAfterFirst)
-	assert.Len(runner.calls, probesAfterFirst,
-		"second request within the TTL must not re-probe")
-}
-
-// A terminal `gh auth login` is invisible to the server, so Check again
-// asks for refresh=true and must skip the cached unauthenticated status.
-func TestToolingStatusRefreshSkipsCache(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
 
@@ -165,8 +145,13 @@ func TestToolingStatusRefreshSkipsCache(t *testing.T) {
 	defer ts.Close()
 
 	assert.False(decodeToolingStatus(t, ts).Gh.Authenticated)
+	probesAfterFirst := len(runner.calls)
 	delete(runner.errs, "gh auth token --hostname github.com")
 	assert.False(decodeToolingStatus(t, ts).Gh.Authenticated, "a plain read within the TTL serves the cache")
+
+	assert.Positive(probesAfterFirst)
+	assert.Len(runner.calls, probesAfterFirst,
+		"second request within the TTL must not re-probe")
 
 	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/tooling-status?refresh=true", nil)
 	defer resp.Body.Close()

@@ -131,10 +131,13 @@ describe("WorkspaceFirstRunPanel", () => {
     expect(screen.getByText("Run gh auth login to use this option.")).toBeTruthy();
   });
 
-  it("enables the GitHub action after Check again finds gh signed in", async () => {
+  it("keeps Check again after a failed check, then enables the GitHub action once gh is signed in", async () => {
     const fetchStatus = vi
       .fn()
       .mockImplementationOnce(async () => toolingResponse({ ghAuthed: false }))
+      .mockImplementationOnce(
+        async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/problem+json" } }),
+      )
       .mockImplementation(async () => toolingResponse({ ghAuthed: true }));
     vi.stubGlobal("fetch", fetchStatus);
     await renderPanel();
@@ -142,25 +145,13 @@ describe("WorkspaceFirstRunPanel", () => {
     expect(option().disabled).toBe(true);
 
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-
-    await waitFor(() => expect(option().disabled).toBe(false));
-    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
-  });
-
-  it("tells the user when Check again fails and keeps the button", async () => {
-    const fetchStatus = vi
-      .fn()
-      .mockImplementationOnce(async () => toolingResponse({ ghAuthed: false }))
-      .mockImplementation(
-        async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/problem+json" } }),
-      );
-    vi.stubGlobal("fetch", fetchStatus);
-    await renderPanel();
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't check GitHub status. Try again.");
+    expect(option().disabled).toBe(true);
 
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
 
-    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't check GitHub status. Try again.");
-    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+    await waitFor(() => expect(option().disabled).toBe(false));
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 
   it("uses an install-gh recovery hint when gh is unavailable", async () => {

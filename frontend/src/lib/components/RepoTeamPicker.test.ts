@@ -5,7 +5,6 @@ import type { RepoPresetCatalogEntry } from "../stores/repo-presets.js";
 import type { GitHubTeam, GitHubTeamRepository } from "../stores/settings-workflow.js";
 import RepoTeamPicker from "./RepoTeamPickerRuntimeHarness.svelte";
 import { installOffsetParentStub, removeOffsetParentStub } from "../../test/stubOffsetParent.js";
-import { makeStartupSnapshot } from "../../test/startupSnapshot.js";
 import { ApiProblemError } from "../api/effect-errors.js";
 
 beforeAll(installOffsetParentStub);
@@ -37,7 +36,6 @@ vi.mock("../stores/settings-workflow.js", async (importOriginal) => {
   return {
     ...actual,
     SettingsWorkflowLive: Layer.mock(actual.SettingsWorkflow)({
-      readLocal: Effect.sync(() => makeStartupSnapshot()),
       listGitHubTeams: (host, org) =>
         Effect.tryPromise({ try: () => listTeams(host, org), catch: (cause) => failure("list teams", cause) }),
       listGitHubTeamRepositories: (host, org, slug) =>

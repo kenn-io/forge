@@ -83,7 +83,7 @@
     value,
     disabled = false,
     autofocus = false,
-    placeholder = "Write a comment...",
+    placeholder = `Write a comment... (${kbdGlyph({ key: "Enter", ctrlOrMeta: true })} to submit)`,
     oninput,
     onsubmit,
   }: Props = $props();
@@ -486,7 +486,6 @@
   }
 
   onMount(() => {
-    const placeholderWithShortcut = `${placeholder} (${kbdGlyph({ key: "Enter", ctrlOrMeta: true })} to submit)`;
     const current = new Editor({
       extensions: [
         Document,
@@ -497,7 +496,7 @@
         createAutocompleteExtension("#", referenceSuggestionKey),
         createAutocompleteExtension("!", mergeRequestSuggestionKey),
         Placeholder.configure({
-          placeholder: placeholderWithShortcut,
+          placeholder,
           emptyEditorClass: "is-editor-empty",
         }),
       ],
@@ -507,9 +506,9 @@
         attributes: {
           class: "comment-editor-input",
           role: "textbox",
-          "aria-label": placeholderWithShortcut,
+          "aria-label": placeholder,
           "aria-multiline": "true",
-          "data-placeholder": placeholderWithShortcut,
+          "data-placeholder": placeholder,
           spellcheck: "true",
         },
         handleDOMEvents: {

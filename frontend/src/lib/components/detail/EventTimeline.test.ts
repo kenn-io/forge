@@ -1937,6 +1937,8 @@ describe("EventTimeline", () => {
 
     await fireEvent.click(container.querySelector<HTMLButtonElement>(".thread-reply-action--inline")!);
     expect(container.querySelectorAll(".thread-reply-panel")).toHaveLength(1);
+    expect(container.querySelector(".thread-reply-panel .comment-editor-input")?.getAttribute("data-placeholder"))
+      .toContain("Enter to submit");
 
     await rerender({ ...props, events: [rootComment, replyComment] });
 

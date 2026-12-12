@@ -61,11 +61,20 @@
   // A draft is current only for the definition and environment list it was checked against.
   const draftSourceKey = $derived(`${draftKey}\u0000${environments.map((environment) => environment.name).join("\u0000")}`);
 
-  // An environment default the provider no longer lists is undefined, so the user must choose again.
+  // A choice or environment value fits while the live options still list it; blank always fits.
+  function fits(input: DeclaredInput, value: unknown): boolean {
+    if (input.type !== "choice" && input.type !== "environment") return true;
+    if (typeof value !== "string") return false;
+    if (value === "") return true;
+    return input.type === "choice"
+      ? (input.options ?? []).includes(value)
+      : environments.some((environment) => environment.name === value);
+  }
+
+  // A choice or environment default the provider no longer lists is undefined, so the user must choose again.
   function defaultValue(input: DeclaredInput): unknown {
     if (!input.has_default) return input.type === "boolean" ? false : "";
-    if (input.type === "environment" && input.default !== "" && !environments.some((environment) => environment.name === input.default)) return undefined;
-    return input.default;
+    return fits(input, input.default) ? input.default : undefined;
   }
 
   // A value the user set carries over while it still fits the new input. One that no longer fits
@@ -73,12 +82,7 @@
   function carriedValue(before: DeclaredInput, input: DeclaredInput, value: unknown, touched: boolean): { carried: boolean; value: unknown } {
     if (!touched || before.type !== input.type) return { carried: false, value: defaultValue(input) };
     if (value === undefined) return { carried: true, value };
-    const fits = input.type === "choice"
-      ? typeof value === "string" && (value === "" || (input.options ?? []).includes(value))
-      : input.type === "environment"
-        ? typeof value === "string" && (value === "" || environments.some((environment) => environment.name === value))
-        : true;
-    return { carried: true, value: fits ? value : undefined };
+    return { carried: true, value: fits(input, value) ? value : undefined };
   }
 
   // A reloaded definition of the same workflow keeps the ref and every input the user

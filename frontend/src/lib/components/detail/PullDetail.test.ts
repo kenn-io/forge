@@ -1889,28 +1889,31 @@ describe("PullDetail pending mutations across selections", () => {
     expect(editor()).toBeNull();
   });
 
-  it.each(["title", "body"] as const)("hides a sending %s and blocks editing after returning to its PR", async (field) => {
-    const view = renderPendingMutations();
-    const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
-    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
-    const edit = () => view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`);
-    await screen.findByRole("heading", { name: "Pull request 1" });
-    await fireEvent.click(edit()!);
-    await fireEvent.input(editor()!, { target: { value: "Submitted text" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
-    await view.rerender({ number: 2 });
-    await screen.findByRole("heading", { name: "Pull request 2" });
-    await view.rerender({ number: 1 });
-    await waitFor(() => expect(edit()).toBeTruthy());
-    expect(editor()).toBeNull();
-    expect(edit()?.disabled).toBe(true);
-    if (field === "title") view.pulls[0].merge_request.Title = "Submitted text";
-    else view.pulls[0].merge_request.Body = "Submitted text";
-    await view.finishMutation(1);
-    expect(editor()).toBeNull();
-    expect(edit()?.disabled).toBe(false);
-  });
+  it.each(["title", "body"] as const)(
+    "hides a sending %s and blocks editing after returning to its PR",
+    async (field) => {
+      const view = renderPendingMutations();
+      const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+      const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+      const edit = () => view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`);
+      await screen.findByRole("heading", { name: "Pull request 1" });
+      await fireEvent.click(edit()!);
+      await fireEvent.input(editor()!, { target: { value: "Submitted text" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+      await view.rerender({ number: 2 });
+      await screen.findByRole("heading", { name: "Pull request 2" });
+      await view.rerender({ number: 1 });
+      await waitFor(() => expect(edit()).toBeTruthy());
+      expect(editor()).toBeNull();
+      expect(edit()?.disabled).toBe(true);
+      if (field === "title") view.pulls[0].merge_request.Title = "Submitted text";
+      else view.pulls[0].merge_request.Body = "Submitted text";
+      await view.finishMutation(1);
+      expect(editor()).toBeNull();
+      expect(edit()?.disabled).toBe(false);
+    },
+  );
 
   it("keeps an emptied body edit when switching PRs", async () => {
     const view = renderPendingMutations();
@@ -1955,7 +1958,9 @@ describe("PullDetail pending mutations across selections", () => {
     await view.rerender({ number: 2 });
     await screen.findByRole("heading", { name: "Pull request 2" });
     await view.rerender({ number: 1 });
-    await waitFor(() => expect(view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)?.disabled).toBe(true));
+    await waitFor(() =>
+      expect(view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)?.disabled).toBe(true),
+    );
     await view.finishMutation(1, { error: { code: "upstreamError", title: "Save failed" } });
     await waitFor(() => expect(editor()?.value).toBe("First edit"));
   });

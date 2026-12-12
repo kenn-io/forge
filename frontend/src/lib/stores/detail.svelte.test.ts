@@ -2441,8 +2441,16 @@ describe("createDetailStore", () => {
       response.merge_request.Body = body;
       return Promise.resolve({ data: response, error: undefined });
     });
-    const store = createDetailStore({ client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch }) });
-    const ref = { provider: "github", platformHost: "github.com", owner: "acme", name: "widget", repoPath: "acme/widget" };
+    const store = createDetailStore({
+      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch }),
+    });
+    const ref = {
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widget",
+      repoPath: "acme/widget",
+    };
     await loadDetail(store, "acme", "widget", 7, { ...ref, sync: false });
 
     const firstTask = "- [x] first task\n- [ ] second task";
@@ -2453,13 +2461,22 @@ describe("createDetailStore", () => {
     const key = "test-queued-body-draft";
     const settled = Promise.withResolvers<void>();
     writePRDraft(key, "My full body edit");
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
-      store.updatePRContent(ref, 7, { body: "My full body edit" }, {
-        onSuccess: resolve,
-        onFailure: () => reject(new Error("body save failed")),
-        onSettled: settled.resolve,
-      });
-    }));
+    void sendPRDraft(
+      key,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          store.updatePRContent(
+            ref,
+            7,
+            { body: "My full body edit" },
+            {
+              onSuccess: resolve,
+              onFailure: () => reject(new Error("body save failed")),
+              onSettled: settled.resolve,
+            },
+          );
+        }),
+    );
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const secondTask = "- [x] first task\n- [x] second task";
     store.setLocalPRBody("github", "github.com", "acme", "widget", 7, secondTask);

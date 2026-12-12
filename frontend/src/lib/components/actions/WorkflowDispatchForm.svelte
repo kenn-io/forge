@@ -188,6 +188,7 @@
       if (!input.required && value === "") continue;
       normalized[input.name] = input.type === "string" ? String(value).trim() : value;
     }
+    drafts[draftKey] = draft;
     admissions[draftKey] = { blocked: true, ownerObserved: false };
     onsubmit({ ref: draft.ref.trim(), inputs: normalized });
   }

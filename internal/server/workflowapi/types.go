@@ -88,7 +88,7 @@ type WorkflowInputResponse struct {
 	Description string                     `json:"description,omitempty"`
 	Required    bool                       `json:"required"`
 	Type        platform.WorkflowInputType `json:"type" enum:"string,number,boolean,choice,environment"`
-	Default     any                        `json:"default,omitempty"`
+	Default     any                        `json:"default,omitzero"`
 	HasDefault  bool                       `json:"has_default"`
 	Options     []string                   `json:"options,omitempty"`
 }

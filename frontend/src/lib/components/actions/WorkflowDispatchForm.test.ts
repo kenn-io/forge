@@ -686,6 +686,21 @@ describe("WorkflowDispatchForm", () => {
     expect(onsubmit).toHaveBeenCalledWith({ ref: "trunk", inputs: {} });
   });
 
+  it("submits an optional environment with an empty default", async () => {
+    const onsubmit = vi.fn();
+    render(WorkflowDispatchForm, {
+      workflow: workflow([{ name: "target", type: "environment", required: false, has_default: true, default: "" }]),
+      environments,
+      initialRef: "trunk",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit,
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    expect(onsubmit).toHaveBeenCalledWith({ ref: "trunk", inputs: {} });
+  });
+
   it.each(["succeeded", "timed_out"] as const)("renders %s with the known run and provider link", async (kind) => {
     const props = {
       workflow: workflow(),

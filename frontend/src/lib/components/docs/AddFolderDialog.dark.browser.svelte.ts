@@ -36,7 +36,7 @@ describe("AddFolderDialog in dark mode", () => {
     await render(AddFolderDialogTestHarness, { props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn() } });
 
     const listing = await vi.waitFor(() => {
-      const node = document.querySelector(".picker-msg.error");
+      const node = document.querySelector(".picker-error");
       expect(node?.textContent).toContain("folder listing unavailable");
       return node!;
     });

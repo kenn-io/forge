@@ -15,6 +15,7 @@
   import type { AppExecution } from "../app/runtime.js";
   import { getStores, getNavigate } from "../context.js";
   import PullRows from "../components/sidebar/PullRows.svelte";
+  import NoCodeHostRepos from "../components/sidebar/NoCodeHostRepos.svelte";
   import GroupedSidebarSection from "../components/shared/GroupedSidebarSection.svelte";
   import FilterSectionsPanel from "../components/shared/FilterSectionsPanel.svelte";
   import LabelFilterMenu from "../components/shared/LabelFilterMenu.svelte";
@@ -562,7 +563,7 @@
 
   <ScrollBox class="list-body" label="Focus list">
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message">No repositories configured.</p>
+      <NoCodeHostRepos workspacesPath={phonePresentation ? "/m/workspaces" : "/workspaces"} showSettingsLink={false} />
     {:else if listType === "mrs"}
       {#if prLoading && prLoaded.length === 0}
         <p class="state-message">Loading...</p>

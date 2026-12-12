@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
@@ -533,8 +534,10 @@
   {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
     <ScrollBox label="Activity feed">
     <div class="table-container">
-      <EmptyState title="No repositories configured.">
+      <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
         <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+        <span class="settings-link-separator" aria-hidden="true">&middot;</span>
+        <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </EmptyState>
     </div>
     </ScrollBox>
@@ -1196,6 +1199,13 @@
 
   .settings-link:hover {
     text-decoration: underline;
+  }
+
+  .settings-link-separator {
+    color: var(--text-muted);
+    font-size: var(--font-size-md);
+    margin: 4px 8px 0;
+    display: inline-block;
   }
 
   .error-banner {

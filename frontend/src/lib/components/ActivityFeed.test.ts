@@ -167,8 +167,11 @@ const setActivityAuthor = vi.hoisted(() =>
   }),
 );
 
+const navigate = vi.hoisted(() => vi.fn());
+const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
+
 vi.mock("../context.js", () => ({
-  getNavigate: () => vi.fn(),
+  getNavigate: () => navigate,
   getStores: () => ({
     activity: {
       initializeFromMount: vi.fn(),
@@ -292,7 +295,7 @@ vi.mock("../context.js", () => ({
     settings: {
       getWorkspaceSettings: () => ({ show_agent_status_in_lists: false }),
       isSettingsLoaded: () => true,
-      hasConfiguredRepos: () => true,
+      hasConfiguredRepos: () => hasConfiguredRepos.value,
     },
     sync: {
       subscribeSyncCompleteWithoutLiveUpdates: vi.fn(() => () => undefined),
@@ -323,6 +326,8 @@ describe("ActivityFeed compact mode", () => {
       },
     );
     viewMode.value = "flat";
+    hasConfiguredRepos.value = true;
+    navigate.mockClear();
     collapseThreads.value = false;
     rollUpCommits.value = false;
     hideDefaultBranchActivity.value = false;
@@ -462,6 +467,19 @@ describe("ActivityFeed compact mode", () => {
 
     expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
     expect(screen.queryByText("No activity found")).toBeNull();
+  });
+
+  it("tells a local-only user that no code-host repositories are tracked and links to Workspaces", async () => {
+    hasConfiguredRepos.value = false;
+
+    render(ActivityFeed, { props: { compact: true } });
+
+    expect(screen.getByText("No code-host repositories tracked.")).toBeTruthy();
+    expect(screen.getByText(/Start a workspace from a local repository in Workspaces\./)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+    expect(navigate).toHaveBeenCalledWith("/workspaces");
+    await fireEvent.click(screen.getByRole("button", { name: "Add one in Settings" }));
+    expect(navigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
   });
 
   it("offers to retry a failed thread history load", async () => {

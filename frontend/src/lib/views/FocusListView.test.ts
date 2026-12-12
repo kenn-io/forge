@@ -47,9 +47,11 @@ const listStatus = vi.hoisted(() => ({
   hasPulls: false,
   hasIssues: false,
 }));
+const navigate = vi.hoisted(() => vi.fn());
+const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
 vi.mock("../context.js", () => ({
   getActions: () => ({ importItem: vi.fn() }),
-  getNavigate: () => vi.fn(),
+  getNavigate: () => navigate,
   getStores: () => ({
     collapsedRepos: { isCollapsed: () => false, toggle: vi.fn() },
     grouping: {
@@ -173,7 +175,7 @@ vi.mock("../context.js", () => ({
           ],
         },
       ],
-      hasConfiguredRepos: () => true,
+      hasConfiguredRepos: () => hasConfiguredRepos.value,
       isSettingsLoaded: () => true,
     },
     sync: {
@@ -201,6 +203,8 @@ describe("FocusListView search", () => {
     unsubscribeSync.mockClear();
     subscribeSyncComplete.mockClear();
     resetFocusListViewState();
+    hasConfiguredRepos.value = true;
+    navigate.mockClear();
     pullListCapped.state = new SvelteMap([["capped", false]]);
     issueListCapped.state = new SvelteMap([["capped", false]]);
     listStatus.pullError = null;
@@ -215,6 +219,23 @@ describe("FocusListView search", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
+
+  it.each([
+    [false, "/workspaces"],
+    [true, "/m/workspaces"],
+  ])(
+    "links a local-only user to Workspaces without a Settings link, phonePresentation=%s",
+    async (phonePresentation, path) => {
+      hasConfiguredRepos.value = false;
+
+      render(FocusListView, { props: { listType: "mrs", phonePresentation } });
+
+      expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+      expect(navigate).toHaveBeenCalledWith(path);
+      expect(screen.queryByRole("button", { name: "Add one in Settings" })).toBeNull();
+    },
+  );
 
   it("cancels a pending search when the retained view changes identity", async () => {
     const view = render(FocusListView, { props: { listType: "mrs", repo: "acme/one" } });

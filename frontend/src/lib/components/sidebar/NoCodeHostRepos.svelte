@@ -2,14 +2,21 @@
   import { getNavigate } from "../../context.js";
   import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../../utils/workspace-guidance.js";
 
+  const {
+    workspacesPath = "/workspaces",
+    showSettingsLink = true,
+  }: { workspacesPath?: string; showSettingsLink?: boolean } = $props();
+
   const navigate = getNavigate();
 </script>
 
 <p class="state-message"><span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
   <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
-  <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
-  &middot;
-  <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button></p>
+  {#if showSettingsLink}
+    <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+    &middot;
+  {/if}
+  <button class="settings-link" onclick={() => navigate(workspacesPath)}>{OPEN_WORKSPACES_LABEL}</button></p>
 
 <style>
   .state-message {

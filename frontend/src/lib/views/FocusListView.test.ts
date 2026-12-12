@@ -228,6 +228,7 @@ describe("FocusListView search", () => {
     expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
     expect(navigate).toHaveBeenCalledWith("/workspaces");
+    expect(screen.queryByRole("button", { name: "Add one in Settings" })).toBeNull();
   });
 
   it("opens the phone Workspaces route from the empty state in phone presentation", async () => {

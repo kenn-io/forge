@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../effect/poll-while-visible.js";
   import { onDestroy, tick, untrack } from "svelte";
@@ -16,6 +15,7 @@
   import type { AppExecution } from "../app/runtime.js";
   import { getStores, getNavigate } from "../context.js";
   import PullRows from "../components/sidebar/PullRows.svelte";
+  import NoCodeHostRepos from "../components/sidebar/NoCodeHostRepos.svelte";
   import GroupedSidebarSection from "../components/shared/GroupedSidebarSection.svelte";
   import FilterSectionsPanel from "../components/shared/FilterSectionsPanel.svelte";
   import LabelFilterMenu from "../components/shared/LabelFilterMenu.svelte";
@@ -563,9 +563,7 @@
 
   <ScrollBox class="list-body" label="Focus list">
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message"><span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
-        <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
-        <button class="settings-link" onclick={() => navigate(phonePresentation ? "/m/workspaces" : "/workspaces")}>{OPEN_WORKSPACES_LABEL}</button></p>
+      <NoCodeHostRepos workspacesPath={phonePresentation ? "/m/workspaces" : "/workspaces"} showSettingsLink={false} />
     {:else if listType === "mrs"}
       {#if prLoading && prLoaded.length === 0}
         <p class="state-message">Loading...</p>
@@ -709,38 +707,6 @@
     font-size: var(--font-size-md);
     color: var(--text-muted);
     text-align: center;
-  }
-
-  .state-title,
-  .state-guidance {
-    display: block;
-    max-width: 380px;
-    margin: 0 auto;
-    line-height: 1.45;
-    text-wrap: balance;
-  }
-
-  .state-title {
-    color: var(--text-primary);
-    font-weight: var(--font-weight-semibold, 600);
-  }
-
-  .state-guidance {
-    margin-top: 4px;
-    margin-bottom: 8px;
-    font-size: var(--font-size-sm);
-  }
-
-  .settings-link {
-    color: var(--accent-blue);
-    cursor: pointer;
-    font-size: var(--font-size-md);
-    margin-top: 4px;
-    display: inline-block;
-  }
-
-  .settings-link:hover {
-    text-decoration: underline;
   }
 
   .state-retry {

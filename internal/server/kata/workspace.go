@@ -1,6 +1,7 @@
 package kata
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -134,10 +135,10 @@ func (h *Handler) kataWorkspaceTargetForMetadata(
 	}
 	resolution, err := h.resolveKataWorkspaceRepoResolution(ctx, metadata)
 	if err != nil {
-		return unavailableKataWorkspaceTarget("error", ""), err
+		return unavailableKataWorkspaceTarget("error", "", ""), err
 	}
 	if resolution.Status != "mapped" {
-		return unavailableKataWorkspaceTarget(resolution.Status, resolution.Source), nil
+		return unavailableKataWorkspaceTarget(resolution.Status, resolution.Source, metadata.ProjectName), nil
 	}
 	target := resolution.Target
 	if target.Project != nil {
@@ -190,11 +191,11 @@ func (h *Handler) kataExistingWorkspaceTargetForIssue(
 	return &target, nil
 }
 
-func unavailableKataWorkspaceTarget(status, source string) KataWorkspaceTargetResponse {
+func unavailableKataWorkspaceTarget(status, source, projectName string) KataWorkspaceTargetResponse {
 	reason := "Workspace creation is unavailable. Check the Kata project mapping in Settings."
 	switch status {
 	case "unmapped":
-		reason = "Link this project to a repository in Settings, Kata mappings."
+		reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings.", cmp.Or(strings.TrimSpace(projectName), "this project"))
 	case "ambiguous":
 		reason = "Multiple repositories match this Kata project. Choose one in Settings, Kata mappings."
 		if source == "local_project" {
@@ -273,10 +274,7 @@ func (h *Handler) createKataWorkspace(
 	}
 	target := resolution.Target
 	if resolution.Status != "mapped" {
-		reason := unavailableKataWorkspaceTarget(resolution.Status, resolution.Source).UnavailableReason
-		if resolution.Status == "unmapped" && metadata.ProjectName != "" {
-			reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings.", metadata.ProjectName)
-		}
+		reason := unavailableKataWorkspaceTarget(resolution.Status, resolution.Source, metadata.ProjectName).UnavailableReason
 		return nil, httpapi.NotFound(
 			httpapi.CodeNotFound,
 			reason,
@@ -567,7 +565,7 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 			tier = 0
 		case name != "" && ok && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name):
 			tier = 1
-		case name != "" && (!ok || !metadata.hasAnyProjectMetadata()):
+		case !local && name != "" && (!ok || !metadata.hasAnyProjectMetadata()):
 			if !ok {
 				if _, err := os.Lstat(filepath.Join(project.LocalPath, ".kata.toml")); !errors.Is(err, os.ErrNotExist) {
 					continue

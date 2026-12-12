@@ -68,7 +68,7 @@ func TestKataLinkRoutesUseStableProviderSubjects(t *testing.T) {
 					assert.False(link.Workspace.Available)
 					assert.Equal("unmapped", link.Workspace.ResolutionStatus)
 					assert.Equal(
-						"Link this project to a repository in Settings, Kata mappings.",
+						"Link Project A to a repository in Settings, Kata mappings.",
 						link.Workspace.UnavailableReason,
 					)
 

@@ -97,7 +97,13 @@
 
   function edited(next: Draft, input?: string): Draft {
     const touched = input === undefined || next.touched?.includes(input) ? next.touched : [...(next.touched ?? []), input];
-    return { ...next, family: draftFamily, inputs: workflow.inputs ?? [], edit: ++editCount, touched };
+    return {
+      ...next,
+      family: draftFamily,
+      inputs: workflow.inputs ?? [],
+      edit: ++editCount,
+      ...(touched === undefined ? {} : { touched }),
+    };
   }
   const draft = $derived(drafts[draftKey] ?? defaultDraft);
   const submitted = $derived(submittedKeys[draftKey] === true);

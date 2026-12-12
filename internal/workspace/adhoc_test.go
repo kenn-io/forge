@@ -809,15 +809,19 @@ func TestKataLocalWorkspaceBindingSetup(t *testing.T) {
 func TestKataLocalWorkspaceSelectedDaemon(t *testing.T) {
 	const catalog = "[[daemon]]\nname = \"local\"\nlocal = true\n\n[[daemon]]\nname = \"team\"\nurl = \"https://team.example.com\"\n"
 	const sourceLocal = "version = 1\n[project]\nname = \"Other\"\n[server]\nurl = \"https://other.example.com\"\n"
+	tokenFile := filepath.Join(t.TempDir(), "team.token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("team-secret\n"), 0o600))
 	for _, tc := range []struct {
 		name, config, daemon                        string
 		sourceLocal, tracked, wantError, wantRemote bool
+		wantPin                                     string
 	}{
-		{name: "remote ignores source overrides", config: catalog, daemon: "team", sourceLocal: true, wantRemote: true},
+		{name: "remote ignores source overrides", config: catalog, daemon: "team", sourceLocal: true, wantPin: "team", wantRemote: true},
+		{name: "remote with token file", config: strings.Replace(catalog, "url = \"https://team.example.com\"\n", "url = \"https://team.example.com\"\ntoken_file = \""+tokenFile+"\"\n", 1), daemon: "team", wantPin: "team", wantRemote: true},
 		{name: "local without catalog", daemon: "local"},
-		{name: "local default", config: "active_daemon = \"local\"\n" + catalog, daemon: "local"},
-		{name: "local with no default", config: catalog, daemon: "local"},
-		{name: "local with remote default", config: "active_daemon = \"team\"\n" + catalog, daemon: "local", wantError: true},
+		{name: "local default", config: "active_daemon = \"local\"\n" + catalog, daemon: "local", wantPin: "local"},
+		{name: "local with no default", config: catalog, daemon: "local", wantPin: "local"},
+		{name: "local with remote default", config: "active_daemon = \"team\"\n" + catalog, daemon: "local", wantPin: "local"},
 		{name: "tracked local config", config: catalog, daemon: "team", sourceLocal: true, tracked: true, wantError: true},
 		{name: "unknown daemon", config: catalog, daemon: "missing", wantError: true},
 	} {
@@ -859,17 +863,19 @@ func TestKataLocalWorkspaceSelectedDaemon(t *testing.T) {
 				require.NoError(t, err)
 				path := filepath.Join(ws.WorktreePath, ".kata.local.toml")
 				data, readErr := os.ReadFile(path)
-				if tc.wantRemote {
+				if tc.wantPin != "" {
 					require.NoError(t, readErr)
 					var got map[string]any
 					_, err := toml.Decode(string(data), &got)
 					require.NoError(t, err)
-					require.Equal(t, map[string]any{"version": int64(1), "server": map[string]any{"daemon": "team"}}, got)
-					client, err := kataclient.Discover(t.Context(), kataclient.DiscoverOptions{Workspace: ws.WorktreePath})
-					require.NoError(t, err)
-					discovered, ok := client.Discovered()
-					require.True(t, ok)
-					require.True(t, discovered.Remote)
+					require.Equal(t, map[string]any{"version": int64(1), "server": map[string]any{"daemon": tc.wantPin}}, got)
+					if tc.wantRemote {
+						client, err := kataclient.Discover(t.Context(), kataclient.DiscoverOptions{Workspace: ws.WorktreePath})
+						require.NoError(t, err)
+						discovered, ok := client.Discovered()
+						require.True(t, ok)
+						require.True(t, discovered.Remote)
+					}
 				} else {
 					require.True(t, os.IsNotExist(readErr))
 				}

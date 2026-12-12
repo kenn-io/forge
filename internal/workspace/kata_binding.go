@@ -3,11 +3,13 @@ package workspace
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/kata"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/fslink"
 )
@@ -46,5 +48,50 @@ func copyKataProjectBinding(source, destination string, metadata *db.WorkspaceKa
 		(strings.TrimSpace(doc.Project.UID) != "" && strings.TrimSpace(doc.Project.UID) != strings.TrimSpace(metadata.ProjectUID)) {
 		return fmt.Errorf("Kata project binding no longer matches the selected project")
 	}
-	return atomicfile.WriteFile(filepath.Join(destination, ".kata.toml"), data, atomicfile.WithCreatePerm(0o644))
+	if err := atomicfile.WriteFile(filepath.Join(destination, ".kata.toml"), data, atomicfile.WithCreatePerm(0o644)); err != nil {
+		return err
+	}
+	return pinKataDaemon(destination, metadata.DaemonID)
+}
+
+// pinKataDaemon records the daemon selected in Forge in the workspace's
+// .kata.local.toml so Kata commands in the worktree reach the same daemon.
+// The file names the catalog entry only; Kata reads credentials from the
+// user's own catalog at run time. With no catalog, Kata uses its local daemon
+// and nothing is written.
+func pinKataDaemon(destination, daemonID string) error {
+	catalog, err := kata.LoadCatalog()
+	if err != nil {
+		return fmt.Errorf("load Kata daemon catalog: %w", err)
+	}
+	if !catalog.Declared() {
+		return nil
+	}
+	daemonID = strings.TrimSpace(daemonID)
+	found := false
+	for _, daemon := range catalog.Daemons {
+		if daemon.ID == daemonID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("Kata daemon %q is not in the Kata daemon catalog", daemonID)
+	}
+	type server struct {
+		Daemon string `toml:"daemon"`
+	}
+	doc := struct {
+		Version int    `toml:"version"`
+		Server  server `toml:"server"`
+	}{Version: 1, Server: server{Daemon: daemonID}}
+	file, err := os.OpenFile(filepath.Join(destination, ".kata.local.toml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("pin Kata daemon %q: %w", daemonID, err)
+	}
+	if err := toml.NewEncoder(file).Encode(doc); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }

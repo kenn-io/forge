@@ -325,10 +325,9 @@ describe("WorkflowDispatchForm", () => {
         workflow: { ...original, definition_sha: "definition-3" },
       });
       expect(dropdown("target").textContent).toContain("Select an option");
-      await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-4" } });
-      expect(dropdown("target").textContent).toContain("Select an option");
-      // Choosing the blank option is a deliberate choice and submits without the input.
+      // Choosing the blank option is a deliberate choice; it survives a reload and submits without the input.
       await chooseDropdownOption("target", "Select an option");
+      await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-4" } });
       await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
       expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
       props.onsubmit.mockClear();
@@ -388,61 +387,30 @@ describe("WorkflowDispatchForm", () => {
       view.unmount();
     }
     {
-      // An explicitly blank choice stays blank when the definition reloads, rather than reverting to its default.
+      // An untouched choice default missing from the options is not submitted, on first render or after a reload.
       const original = workflow([
         { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["eu", "us"] },
       ]);
-      const view = render(WorkflowDispatchForm, { ...props, workflow: original });
-      await chooseDropdownOption("region", "us");
+      const view = render(WorkflowDispatchForm, {
+        ...props,
+        workflow: { ...original, inputs: [{ ...original.inputs![0]!, options: ["us"] }] },
+      });
+      expect(dropdown("region").textContent).toContain("Select an option");
+      await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+      expect(props.onsubmit).not.toHaveBeenCalled();
       await view.rerender({
         ...props,
         workflow: {
           ...original,
           definition_sha: "definition-2",
-          inputs: [{ ...original.inputs[0]!, options: ["eu"] }],
+          inputs: [{ ...original.inputs![0]!, options: ["us", "ap"] }],
         },
       });
-      await chooseDropdownOption("region", "Select an option");
-      await view.rerender({ ...props, workflow: { ...original, definition_sha: "definition-3" } });
-      await fireEvent.click(screen.getByRole("button", { name: /run workflow/i }));
-      expect(props.onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: {} });
-      props.onsubmit.mockClear();
+      expect(dropdown("region").textContent).toContain("Select an option");
+      await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+      expect(props.onsubmit).not.toHaveBeenCalled();
       view.unmount();
     }
-  });
-
-  it("does not submit an untouched choice default that is missing from the options", async () => {
-    const onsubmit = vi.fn();
-    const props = {
-      environments,
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" } as const,
-      onsubmit,
-    };
-    const original = workflow([
-      { name: "region", type: "choice", required: false, has_default: true, default: "eu", options: ["eu", "us"] },
-    ]);
-    const view = render(WorkflowDispatchForm, {
-      ...props,
-      workflow: { ...original, inputs: [{ ...original.inputs![0]!, options: ["us"] }] },
-    });
-    expect(dropdown("region").textContent).toContain("Select an option");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(onsubmit).not.toHaveBeenCalled();
-    // A reload that keeps the default missing behaves the same.
-    await view.rerender({
-      ...props,
-      workflow: {
-        ...original,
-        definition_sha: "definition-2",
-        inputs: [{ ...original.inputs![0]!, options: ["us", "ap"] }],
-      },
-    });
-    expect(dropdown("region").textContent).toContain("Select an option");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(onsubmit).not.toHaveBeenCalled();
-    view.unmount();
   });
 
   it("uses collision-free declared-index IDs for labels and described errors", async () => {

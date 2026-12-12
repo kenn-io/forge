@@ -12,6 +12,7 @@ import {
 import {
   createMockApiFetch,
   jsonResponse,
+  mockSettings,
   type MockApiHandle,
   type MockRouteOverride,
 } from "../../../test/mockApiFetch.js";
@@ -24,7 +25,7 @@ import type { PullRequest } from "../../api/types.js";
 import type { StoreInstances } from "../../types.js";
 
 const WAIT = 10_000;
-const REPOS = "code-host repos with open items";
+const REPOS = "code-host repos";
 
 let mounted: (MountedBrowserApp | MountedStatusBar) | null = null;
 
@@ -533,6 +534,50 @@ describe("status bar counts", () => {
     await vi.waitFor(() => {
       expect(statusItemTexts()).toEqual(["3 PRs", "2 issues", `3 ${REPOS}`]);
     }, WAIT);
+  });
+
+  it("keeps the repo count clear of the right-hand status indicators at 768px", async () => {
+    await page.viewport(768, 900);
+    mounted = await mountBrowserApp("/repos", {
+      overrides: [
+        (req) => {
+          if (req.method !== "GET" || !["/api/v1/pulls", "/api/v1/issues"].includes(req.url.pathname)) return null;
+          const make = req.url.pathname === "/api/v1/pulls" ? pr : issue;
+          return jsonResponse(Array.from({ length: 120 }, (_, i) => make(i + 1, "open", "acme", `repo-${i % 12}`)));
+        },
+        (req) =>
+          req.method === "GET" && req.url.pathname === "/api/v1/sync/status"
+            ? jsonResponse({
+                running: true,
+                progress: "github.com/kenn-io/agentsview",
+                last_run_at: "2026-03-30T14:00:30Z",
+                last_error: "",
+                relay: { connected: true, recent: [] },
+              })
+            : null,
+        (req) =>
+          req.method === "GET" && req.url.pathname === "/api/v1/settings"
+            ? jsonResponse({ ...mockSettings, airplane_mode: true })
+            : null,
+      ],
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector(".budget-bars")).not.toBeNull();
+      expect(document.querySelector(".kit-status-bar__section--right .status-item--active")).not.toBeNull();
+      expect(document.querySelector(".status-item--airplane")).not.toBeNull();
+      expect(document.querySelector('[aria-label="Show relay activity"]')).not.toBeNull();
+      expect(statusItemTexts().at(-1)).toBe(`12 ${REPOS}`);
+    }, WAIT);
+
+    const left = Array.from(document.querySelectorAll(".kit-status-bar__section--left .status-item"));
+    const leftEdge = Math.max(...left.map((item) => item.getBoundingClientRect().right));
+    const rightItems = Array.from(
+      document.querySelectorAll(".kit-status-bar__section--right > *:not(.status-sep)"),
+    ).filter((item) => item.getBoundingClientRect().width > 0);
+    const rightEdge = Math.min(...rightItems.map((item) => item.getBoundingClientRect().left));
+    expect(leftEdge).toBeLessThanOrEqual(rightEdge);
+    expect(left.at(-1)?.getAttribute("title")).toBe("Code-host repositories with open pull requests or issues");
   });
 
   it("uses notification subject state for activity-page counts", async () => {

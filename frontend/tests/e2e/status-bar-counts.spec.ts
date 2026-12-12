@@ -41,8 +41,8 @@ for (const kind of ["issues", "pulls"] as const) {
     await trigger.click();
     await expect(counts).toHaveText(
       kind === "issues"
-        ? ["0 PRs", "0+ issues", "0+ code-host repos with open items"]
-        : ["0+ PRs", "0 issues", "0+ code-host repos with open items"],
+        ? ["0 PRs", "0+ issues", "0+ code-host repos"]
+        : ["0+ PRs", "0 issues", "0+ code-host repos"],
     );
   });
 }

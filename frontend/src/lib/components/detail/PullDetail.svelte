@@ -3,7 +3,7 @@
 </script>
 
 <script lang="ts">
-  import { prDraftKey, readPRDraft, writePRDraft, clearPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation } from "../../stores/router.svelte.js";
   import { Effect } from "effect";
@@ -879,14 +879,14 @@
   $effect(() => {
     const titleKey = prDraftKey(mutationRef, number, "title");
     const bodyKey = prDraftKey(mutationRef, number, "body");
+    const storedTitle = readPRDraft(titleKey);
+    const storedBody = readPRDraft(bodyKey);
     untrack(() => {
-      const storedTitle = editingTitle ? undefined : readPRDraft(titleKey);
-      if (storedTitle !== undefined) {
+      if (!editingTitle && storedTitle !== undefined) {
         titleDraft = storedTitle;
         editingTitle = true;
       }
-      const storedBody = editingBody ? undefined : readPRDraft(bodyKey);
-      if (storedBody !== undefined) {
+      if (!editingBody && storedBody !== undefined) {
         bodyDraft = storedBody;
         editingBody = true;
       }
@@ -933,13 +933,15 @@
   let editingTitle = $state(false);
   let titleDraft = $state("");
   let savingTitle = $state(false);
+  const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
+  const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
 
   function currentPR() {
     return detailStore.getDetail()?.merge_request;
   }
 
   function startEditTitle(): void {
-    if (stalePR || contentGate.unavailable) return;
+    if (stalePR || contentGate.unavailable || titleSending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
@@ -948,7 +950,7 @@
   }
 
   function cancelEditTitle(): void {
-    clearPRDraft(prDraftKey(mutationRef, number, "title"));
+    takePRDraft(prDraftKey(mutationRef, number, "title"));
     editingTitle = false;
     titleDraft = "";
   }
@@ -965,26 +967,29 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     const trimmed = titleDraft.trim();
-    if (!trimmed || trimmed === mr?.Title) {
+    if (!trimmed) return;
+    if (trimmed === mr?.Title) {
       cancelEditTitle();
       return;
     }
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "title");
-    const submitted = titleDraft;
     savingTitle = true;
-    detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
-      onSuccess: () => {
-        clearPRDraft(key, submitted);
-        if (componentDestroyed || (key ? prDraftKey(mutationRef, number, "title") !== key : requestGeneration !== mutationRouteGeneration) || titleDraft !== submitted) return;
-        editingTitle = false;
-        titleDraft = "";
-      },
-      onSettled: () => {
-        if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
-        savingTitle = false;
-      },
-    });
+    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+      detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
+        onSuccess: () => {
+          resolve();
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          editingTitle = false;
+          titleDraft = "";
+        },
+        onFailure: () => reject(new Error("title save failed")),
+        onSettled: () => {
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          savingTitle = false;
+        },
+      });
+    }));
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
@@ -1002,7 +1007,7 @@
   let savingBody = $state(false);
 
   function startEditBody(): void {
-    if (stalePR || contentGate.unavailable) return;
+    if (stalePR || contentGate.unavailable || bodySending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
@@ -1011,7 +1016,7 @@
   }
 
   function cancelEditBody(): void {
-    clearPRDraft(prDraftKey(mutationRef, number, "body"));
+    takePRDraft(prDraftKey(mutationRef, number, "body"));
     editingBody = false;
     bodyDraft = "";
   }
@@ -1026,20 +1031,22 @@
     }
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
-    const submitted = bodyDraft;
     savingBody = true;
-    detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
-      onSuccess: () => {
-        clearPRDraft(key, submitted);
-        if (componentDestroyed || (key ? prDraftKey(mutationRef, number, "body") !== key : requestGeneration !== mutationRouteGeneration) || bodyDraft !== submitted) return;
-        editingBody = false;
-        bodyDraft = "";
-      },
-      onSettled: () => {
-        if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
-        savingBody = false;
-      },
-    });
+    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+      detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
+        onSuccess: () => {
+          resolve();
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          editingBody = false;
+          bodyDraft = "";
+        },
+        onFailure: () => reject(new Error("body save failed")),
+        onSettled: () => {
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          savingBody = false;
+        },
+      });
+    }));
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {
@@ -2796,7 +2803,7 @@
               <button
                 class="edit-title-btn"
                 onclick={startEditTitle}
-                disabled={contentGate.unavailable}
+                disabled={contentGate.unavailable || titleSending}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >Edit</button>
             {/if}
@@ -4050,7 +4057,7 @@
                   <button
                     class="edit-body-btn"
                     onclick={startEditBody}
-                    disabled={contentGate.unavailable}
+                    disabled={contentGate.unavailable || bodySending}
                     title={contentGate.unavailable ? contentGate.reason : undefined}
                   >
                     Edit
@@ -4087,7 +4094,7 @@
               <button
                 class="edit-body-btn"
                 onclick={startEditBody}
-                disabled={contentGate.unavailable}
+                disabled={contentGate.unavailable || bodySending}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
                 Edit

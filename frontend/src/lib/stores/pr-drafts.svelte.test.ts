@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { clearPRDraft, prDraftKey, readPRDraft, writePRDraft } from "./pr-drafts.svelte.js";
+import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "./pr-drafts.svelte.js";
 
 const ref = {
   provider: "gh",
@@ -24,13 +24,13 @@ describe("pull request drafts", () => {
     expect(prDraftKey({ ...ref, repositoryKey: undefined }, 12, "body")).toBeUndefined();
   });
 
-  it("does not clear newer text when an earlier save completes", () => {
+  it("restores a taken draft ahead of text typed during a failed send", () => {
     const key = prDraftKey(ref, 12, "title");
     writePRDraft(key, "first");
-    writePRDraft(key, "newer");
-    clearPRDraft(key, "first");
-    expect(readPRDraft(key)).toBe("newer");
-    clearPRDraft(key, "newer");
+    const sent = takePRDraft(key);
     expect(readPRDraft(key)).toBeUndefined();
+    writePRDraft(key, "newer");
+    restorePRDraft(key, sent);
+    expect(readPRDraft(key)).toBe("first\nnewer");
   });
 });

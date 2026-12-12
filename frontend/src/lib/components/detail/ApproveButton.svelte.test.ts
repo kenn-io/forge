@@ -45,6 +45,118 @@ describe("ApproveButton", () => {
     showFlash.mockReset();
   });
 
+  it("discards the review message when Cancel is selected", async () => {
+    const post = vi.fn<PostAction>().mockResolvedValue({});
+    render(ApproveButton, {
+      props: {
+        owner: "acme",
+        name: "widget",
+        number: 96,
+        provider: "github",
+        repoPath: "acme/widget",
+        repositoryKey: { kind: "id", id: 996 },
+        supportedReviewActions: ["comment", "approve"],
+      },
+      context: new Map<symbol, unknown>([[STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }]]),
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Discard this review" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("shows an empty review form after remounting during approval", async () => {
+    const pending = Promise.withResolvers<PostResult>();
+    const post = vi.fn<PostAction>(() => pending.promise);
+    const oncompleted = vi.fn();
+    const props = {
+      owner: "acme",
+      name: "widget",
+      number: 98,
+      provider: "github",
+      repoPath: "acme/widget",
+      repositoryKey: { kind: "id" as const, id: 998 },
+      supportedReviewActions: ["comment", "approve"],
+      oncompleted,
+    };
+    const context = new Map<symbol, unknown>([
+      [STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }],
+    ]);
+    const view = render(ApproveButton, { props, context });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Sending" } });
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    view.unmount();
+    render(ApproveButton, { props, context });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    pending.resolve({});
+    await waitFor(() => expect(oncompleted).toHaveBeenCalledTimes(1));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("restores a conflicted review before text entered while sending", async () => {
+    const pending = Promise.withResolvers<PostResult>();
+    const post = vi.fn<PostAction>(() => pending.promise);
+    const onheadconflict = vi.fn();
+    render(ApproveButton, {
+      props: {
+        owner: "acme",
+        name: "widget",
+        number: 99,
+        provider: "github",
+        repoPath: "acme/widget",
+        repositoryKey: { kind: "id", id: 999 },
+        supportedReviewActions: ["comment", "request_changes"],
+        onheadconflict,
+      },
+      context: new Map<symbol, unknown>([[STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }]]),
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const comment = screen.getByRole("textbox");
+    await fireEvent.input(comment, { target: { value: "First" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await fireEvent.input(comment, { target: { value: "Second" } });
+    pending.resolve({ error: { code: "conflict", detail: "head changed", details: { reason: "head_unknown" } } });
+    await waitFor(() => expect(onheadconflict).toHaveBeenCalledTimes(1));
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("First\nSecond");
+  });
+
+  it("clears an approval message even when the next provider cannot comment", async () => {
+    const pending = Promise.withResolvers<PostResult>();
+    const post = vi.fn<PostAction>(() => pending.promise);
+    const oncompleted = vi.fn();
+    const props = {
+      owner: "acme",
+      name: "widget",
+      number: 97,
+      provider: "github",
+      repoPath: "acme/widget",
+      repositoryKey: { kind: "id" as const, id: 997 },
+      supportedReviewActions: ["comment", "approve"],
+      oncompleted,
+    };
+    const context = new Map<symbol, unknown>([
+      [STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }],
+    ]);
+    const view = render(ApproveButton, { props, context });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Posted review" } });
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await view.rerender({ ...props, provider: "bitbucket", supportedReviewActions: ["approve"] });
+    pending.resolve({});
+    await waitFor(() => expect(oncompleted).toHaveBeenCalledTimes(1));
+    await view.rerender(props);
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  });
+
   it("restores a review across PR switches and remounts, then clears it after submission", async () => {
     const post = vi.fn<PostAction>().mockResolvedValue({});
     const props = {

@@ -31,6 +31,28 @@ export function writePRDraft(key: string | undefined, value: string): void {
   if (key) drafts.set(key, JSON.stringify(value));
 }
 
-export function clearPRDraft(key: string | undefined, expected?: string): void {
-  if (key && (expected === undefined || readPRDraft(key) === expected)) drafts.discard(key);
+export function takePRDraft(key: string | undefined): string | undefined {
+  const text = readPRDraft(key);
+  if (key) drafts.discard(key);
+  return text;
+}
+
+export function restorePRDraft(key: string | undefined, text: string | undefined): void {
+  if (!key || text === undefined) return;
+  const typed = readPRDraft(key);
+  writePRDraft(key, typed ? `${text}\n${typed}` : text);
+}
+
+export function isSendingPRDraft(key: string | undefined): boolean {
+  return key !== undefined && drafts.sending(key);
+}
+
+// Takes the draft while save runs and puts it back if save rejects.
+export async function sendPRDraft(key: string | undefined, save: () => Promise<unknown>): Promise<void> {
+  try {
+    if (key && readPRDraft(key) !== undefined) await drafts.send(key, save);
+    else await save();
+  } catch {
+    // The mutation reports its own failure.
+  }
 }

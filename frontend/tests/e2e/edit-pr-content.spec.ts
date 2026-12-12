@@ -74,6 +74,46 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page);
 });
 
+for (const field of ["title", "body"] as const) {
+  test(`restores an unsent ${field} edit after reload`, async ({ page }) => {
+    await page.goto("/pulls/github/acme/widgets/42");
+    await page.locator(`.edit-${field}-btn`).click();
+    const editor = page.locator(field === "title" ? ".title-edit-input" : ".body-edit-textarea");
+    const text = field === "title" ? "An unfinished title" : "";
+    await editor.fill(text);
+    await page.reload();
+    await expect(editor).toBeVisible();
+    await expect(editor).toHaveValue(text);
+  });
+}
+
+for (const action of ["approve", "request changes"] as const) {
+  test(`restores an unsent ${action} message after reload`, async ({ page }) => {
+    const api = await mockApi(page);
+    await page.route("**/api/v1/pulls/github/acme/widgets/42", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = api.handle({ method: "GET", url: new URL(route.request().url()), bodyText: "" });
+      const detail = (await response.json()) as { repo: { capabilities: { supported_review_actions: string[] } } };
+      detail.repo.capabilities.supported_review_actions = ["comment", "approve", "request_changes"];
+      await route.fulfill({ json: detail });
+    });
+    const openForm = async () => {
+      if (action === "approve") await page.getByRole("button", { name: "Approve", exact: true }).click();
+      else {
+        await page.getByRole("button", { name: "Review options" }).click();
+        await page.getByRole("menuitem", { name: "Request changes" }).click();
+      }
+    };
+    const label = action === "approve" ? "Review comment" : "Requested changes";
+    await page.goto("/pulls/github/acme/widgets/42");
+    await openForm();
+    await page.getByRole("textbox", { name: label }).fill("Unsent review message");
+    await page.reload();
+    await openForm();
+    await expect(page.getByRole("textbox", { name: label })).toHaveValue("Unsent review message");
+  });
+}
+
 test("edit title: click Edit, type, save", async ({ page }) => {
   await page.goto("/pulls/github/acme/widgets/42");
   await expect(page.locator(".detail-title")).toContainText("Add browser regression coverage");

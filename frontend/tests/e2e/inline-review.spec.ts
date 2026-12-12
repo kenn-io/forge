@@ -1234,6 +1234,34 @@ test("drags across line numbers to create a multiline draft", async ({ page }) =
   });
 });
 
+test("restores an unsent review summary after reload", async ({ page }) => {
+  await mockInlineReviewAPI(page, baseCapabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
+    initialDraftComments: [
+      {
+        id: "1",
+        body: "Draft comment",
+        path: "src/main.ts",
+        side: "right",
+        line: 2,
+        new_line: 2,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  });
+  await page.route("**/api/v1/pulls/gitlab/acme/widgets/42", async (route) => {
+    const detail = pullDetail(false, baseCapabilities, "gitlab", "gitlab.com");
+    await fulfillJson(route, { ...detail, repo: { ...detail.repo, platform_repo_id: 1001 } });
+  });
+  await page.goto("/pulls/gitlab/acme/widgets/42/files");
+  const summary = page.getByPlaceholder("Review summary");
+  await summary.fill("Unsent review summary");
+  await page.reload();
+  await expect(summary).toHaveValue("Unsent review summary");
+});
+
 test("keeps remaining GitLab draft state visible after a partial publish", async ({ page }) => {
   await mockInlineReviewAPI(page, baseCapabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
     publishStatus: "partially_published",

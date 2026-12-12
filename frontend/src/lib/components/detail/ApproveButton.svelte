@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { prDraftKey, readPRDraft, writePRDraft, clearPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "../../stores/pr-drafts.svelte.js";
   import { Button, Card, autoReposition, dismissable, floatingPopoverStyle } from "@kenn-io/kit-ui";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -86,7 +86,9 @@
   let menuTrigger = $state<HTMLButtonElement>();
   let menuEl = $state<HTMLUListElement>();
   let menuStyle = $state("");
-  let body = $state("");
+  let localBody = $state("");
+  const reviewKey = $derived(prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review"));
+  const body = $derived(reviewKey ? readPRDraft(reviewKey) ?? "" : localBody);
   let submitting = $state(false);
   let submittingAction = $state<"approve" | "request_changes" | null>(null);
   let sectionEl = $state<HTMLDivElement | undefined>();
@@ -111,7 +113,7 @@
     untrack(() => {
       expanded = false;
       reviewMenuOpen = false;
-      body = readPRDraft(prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) ?? "";
+      localBody = "";
       pinAtOpen = "";
       generationAtOpen = routeGeneration;
     });
@@ -133,7 +135,7 @@
     return execution.interrupt;
   });
 
-  function buildInput(withComment: boolean, callbacks: {
+  function buildInput(withComment: boolean, submitted: string, callbacks: {
     onHandledHeadConflict: () => void;
     onCompleted: () => void;
     onError: (message: string) => void;
@@ -154,7 +156,7 @@
       stale: disabled,
       requireHeadPin,
       stores: { detail },
-      approveCommentBody: withComment && canComment ? body : "",
+      approveCommentBody: withComment && canComment ? submitted : "",
       ...(pinAtOpen !== "" && { expectedHeadSha: pinAtOpen }),
       onHeadConflict: (...args) => {
         callbacks.onHandledHeadConflict();
@@ -184,17 +186,20 @@
     submitting = true;
     submittingAction = "approve";
     let handledHeadConflict = false;
-    const key = prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review");
+    const key = reviewKey;
+    const selection = resetKey;
     const submitted = body;
+    const sendsComment = withComment && canComment;
+    const taken = sendsComment && key ? takePRDraft(key) : undefined;
+    if (sendsComment && !key) localBody = "";
+    let acknowledged = false;
     runApprovePR(
-      buildInput(withComment, {
+      buildInput(withComment, submitted, {
         onHandledHeadConflict: () => {
           handledHeadConflict = true;
         },
         onCompleted: () => {
-          if (withComment && canComment) clearPRDraft(key, submitted);
-          if (key !== prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) return;
-          if (withComment && canComment && body === submitted) body = "";
+          acknowledged = true;
           expanded = false;
           oncompleted?.();
         },
@@ -202,6 +207,10 @@
           if (!handledHeadConflict) showFlash(message, { tone: "danger" });
         },
         onSettled: () => {
+          if (!acknowledged && sendsComment) {
+            if (key) restorePRDraft(key, taken);
+            else if (resetKey === selection) localBody = localBody ? `${submitted}\n${localBody}` : submitted;
+          }
           submitting = false;
           submittingAction = null;
         },
@@ -228,13 +237,17 @@
     submittingAction = "request_changes";
     let handledHeadConflict = false;
     const ref = { provider, platformHost, repositoryKey, owner, name, repoPath };
-    const key = prDraftKey(ref, number, "review");
+    const key = reviewKey;
+    const selection = resetKey;
     const submitted = body;
+    const taken = key ? takePRDraft(key) : undefined;
+    if (!key) localBody = "";
+    let acknowledged = false;
     detail.requestPullChanges(
       ref,
       number,
       {
-        body: body.trim(),
+        body: submitted.trim(),
         ...(pinAtOpen !== "" && { expected_head_sha: pinAtOpen }),
       },
       {
@@ -252,9 +265,7 @@
           }
         },
         onSuccess: () => {
-          clearPRDraft(key, submitted);
-          if (key !== prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review")) return;
-          if (body === submitted) body = "";
+          acknowledged = true;
           expanded = false;
           oncompleted?.();
         },
@@ -262,6 +273,10 @@
           if (!handledHeadConflict) showFlash(message, { tone: "danger" });
         },
         onSettled: () => {
+          if (!acknowledged) {
+            if (key) restorePRDraft(key, taken);
+            else if (resetKey === selection) localBody = localBody ? `${submitted}\n${localBody}` : submitted;
+          }
           submitting = false;
           submittingAction = null;
         },
@@ -434,8 +449,11 @@
         class="approve-comment"
         aria-label={requestChangesForm ? "Requested changes" : "Review comment"}
         placeholder={requestChangesForm ? "Explain the changes you are requesting…" : "Leave an optional comment…"}
-        bind:value={body}
-        oninput={(event) => writePRDraft(prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review"), event.currentTarget.value)}
+        value={body}
+        oninput={(event) => {
+          if (reviewKey) writePRDraft(reviewKey, event.currentTarget.value);
+          else localBody = event.currentTarget.value;
+        }}
         rows={3}
       ></textarea>
     {/if}
@@ -445,7 +463,7 @@
     <Button
       class="btn btn--secondary"
       {size}
-      onclick={() => { expanded = false; }}
+      onclick={() => { takePRDraft(reviewKey); localBody = ""; expanded = false; }}
       disabled={submitting}
       tone="neutral"
       surface="outline"

@@ -114,9 +114,42 @@ describe("DiffReviewDraftTray", () => {
     expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("A summary");
     await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
     await waitFor(() => expect(next.publish).toHaveBeenCalledWith("comment", "A summary"));
-    await waitFor(() =>
-      expect((screen.queryByPlaceholderText("Review summary") as HTMLTextAreaElement | null)?.value ?? "").toBe(""),
+    await waitFor(() => expect(screen.getByPlaceholderText("Review summary")).toBeTruthy());
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("");
+    expect(readPRDraft("summary-test")).toBeUndefined();
+  });
+
+  it("shows an empty summary after remounting during a successful publish", async () => {
+    const gate = Promise.withResolvers<void>();
+    const first = await renderTray(true, "summary-inflight", true, gate.promise);
+    const commands = vi.spyOn(first.runtime, "runCommand");
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Sending" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
+    await waitFor(() => expect(first.publish).toHaveBeenCalledTimes(1));
+    const index = commands.mock.calls.findIndex(
+      ([, options]) => options.operation === "publish pull request review draft",
     );
+    const execution = commands.mock.results[index];
+    if (execution?.type !== "return") throw new Error("publish did not start");
+    first.unmount();
+    await renderTray(true, "summary-inflight");
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("");
+    gate.resolve();
+    expect((await execution.value.exit)._tag).toBe("Success");
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("");
+    expect(readPRDraft("summary-inflight")).toBeUndefined();
+  });
+
+  it("restores a failed summary before text entered while sending", async () => {
+    const gate = Promise.withResolvers<void>();
+    const current = await renderTray(false, "summary-failure-newer", true, gate.promise);
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "First" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
+    await waitFor(() => expect(current.publish).toHaveBeenCalledTimes(1));
+    writePRDraft("summary-failure-newer", "Second");
+    gate.resolve();
+    await waitFor(() => expect(readPRDraft("summary-failure-newer")).toBe("First\nSecond"));
+    expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe("First\nSecond");
   });
 
   it("clears the discarded summary after confirmation without affecting another PR", async () => {
@@ -190,13 +223,101 @@ describe("DiffReviewDraftTray", () => {
     expect(readPRDraft("publish-newer")).toBe("Newer summary");
   });
 
-  it("keeps an unsent GitLab summary when an inline comment only partially publishes", async () => {
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const)(
+    "keeps an unsent GitLab summary after partial publication (navigate=%s, newer=%s)",
+    async (navigate, newer) => {
+      const gate = Promise.withResolvers<void>();
+      const post = vi.fn(async () => {
+        await gate.promise;
+        return { data: { status: "partially_published" }, response: { ok: true, status: 200 } };
+      });
+      const client = {
+        GET: vi.fn(async () => ({
+          data: { comments: [draftComment()], supported_actions: ["comment"], native_multiline_ranges: true },
+          response: { ok: true, status: 200 },
+        })),
+        POST: post,
+      } as unknown as GeneratedClient;
+      const runtime = makeTestAppRuntime(client);
+      runtimes.add(runtime);
+      const commands = vi.spyOn(runtime, "runCommand");
+      const diffReviewDraft = createDiffReviewDraftStore({ runtime });
+      const ref: ProviderRouteRef = {
+        provider: "gitlab",
+        platformHost: "gitlab.com",
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+        repositoryKey: { kind: "id", id: 4321 },
+      };
+      const key = prDraftKey(ref, 42, "summary");
+      diffReviewDraft.setContext(ref, 42, true, "head-sha");
+      await waitFor(() => expect(diffReviewDraft.getComments()).toHaveLength(1));
+      const view = render(DiffReviewDraftTray, {
+        props: { runtime, draftKey: key },
+        context: new Map([[STORES_KEY, { diffReviewDraft }]]),
+      });
+      await fireEvent.input(screen.getByPlaceholderText("Review summary"), {
+        target: { value: "Summary still to post" },
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      expect(readPRDraft(key)).toBeUndefined();
+      const index = commands.mock.calls.findIndex(
+        ([, options]) => options.operation === "publish pull request review draft",
+      );
+      expect(index).toBeGreaterThanOrEqual(0);
+      const execution = commands.mock.results[index];
+      if (execution?.type !== "return") throw new Error("publish did not start");
+      if (navigate) {
+        diffReviewDraft.setContext(ref, 43, true, "head-sha");
+        await view.rerender({ runtime, draftKey: prDraftKey(ref, 43, "summary") });
+      }
+      if (newer) {
+        diffReviewDraft.setContext(ref, 42, true, "head-sha");
+        await view.rerender({ runtime, draftKey: key });
+        await waitFor(() => expect(diffReviewDraft.getComments()).toHaveLength(1));
+        await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Newer summary" } });
+        diffReviewDraft.setContext(ref, 43, true, "head-sha");
+        await view.rerender({ runtime, draftKey: prDraftKey(ref, 43, "summary") });
+      }
+      gate.resolve();
+      expect((await execution.value.exit)._tag).toBe("Success");
+      const expected = newer ? "Summary still to post\nNewer summary" : "Summary still to post";
+      expect(readPRDraft(key)).toBe(expected);
+      if (navigate) {
+        diffReviewDraft.setContext(ref, 42, true, "head-sha");
+        await view.rerender({ runtime, draftKey: key });
+      } else {
+        expect(diffReviewDraft.getWarning()).toContain("partially published");
+      }
+      await waitFor(() =>
+        expect((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value).toBe(expected),
+      );
+    },
+  );
+
+  it("offers the unsent summary after all inline comments post", async () => {
+    let posted = false;
+    const post = vi.fn(async (_path: string, _opts: { body?: { action?: string; body?: string } }) => {
+      if (posted) return { data: { status: "published" }, response: { ok: true, status: 200 } };
+      posted = true;
+      return { data: { status: "partially_published" }, response: { ok: true, status: 200 } };
+    });
     const client = {
       GET: vi.fn(async () => ({
-        data: { comments: [draftComment()], supported_actions: ["comment"], native_multiline_ranges: true },
+        data: {
+          comments: posted ? [] : [draftComment()],
+          supported_actions: ["comment"],
+          native_multiline_ranges: true,
+        },
         response: { ok: true, status: 200 },
       })),
-      POST: vi.fn(async () => ({ data: { status: "partially_published" }, response: { ok: true, status: 200 } })),
+      POST: post,
     } as unknown as GeneratedClient;
     const runtime = makeTestAppRuntime(client);
     runtimes.add(runtime);
@@ -220,12 +341,20 @@ describe("DiffReviewDraftTray", () => {
       target: { value: "Summary still to post" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
-    await waitFor(() => expect(diffReviewDraft.getWarning()).toContain("partially published"));
-    await waitFor(() => expect(diffReviewDraft.getComments()).toHaveLength(1));
-    expect
-      .soft((screen.getByPlaceholderText("Review summary") as HTMLTextAreaElement).value)
-      .toBe("Summary still to post");
-    expect.soft(readPRDraft(key)).toBe("Summary still to post");
+    await waitFor(() => expect(diffReviewDraft.getComments()).toHaveLength(0));
+    const summary = (await screen.findByPlaceholderText("Review summary")) as HTMLTextAreaElement;
+    expect(summary.value).toBe("Summary still to post");
+    expect(screen.queryByText(/0 draft comments/)).toBeNull();
+    expect(screen.getByText("Unsent review summary")).toBeTruthy();
+
+    await fireEvent.input(summary, { target: { value: "" } });
+    expect(screen.queryByPlaceholderText("Review summary")).not.toBeNull();
+    await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Replacement summary" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1]?.[1].body).toEqual({ action: "comment", body: "Replacement summary" });
+    await waitFor(() => expect(readPRDraft(key)).toBeUndefined());
+    await waitFor(() => expect(screen.queryByPlaceholderText("Review summary")).toBeNull());
   });
 
   it("keeps review summary text when publishing fails", async () => {

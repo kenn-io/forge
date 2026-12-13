@@ -1,6 +1,7 @@
 package routepolicy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -128,14 +129,12 @@ func addFilesystemRepository(repositories *[]localRepository, seen map[string]in
 
 // repositoryMainCheckout maps a linked worktree to its main checkout or bare repository when that still exists.
 func repositoryMainCheckout(path string) string {
-	dirs, err := gitlayout.Resolve(path)
+	real, _ := pathidentity.CanonicalExisting(path) // a symlink would misplace a relative gitdir
+	dirs, err := gitlayout.Resolve(cmp.Or(real, path))
 	if err != nil || filepath.Dir(dirs.GitDir) != filepath.Join(dirs.CommonDir, "worktrees") {
 		return path
 	}
-	main := dirs.CommonDir
-	if filepath.Base(main) == ".git" {
-		main = filepath.Dir(main)
-	}
+	main := strings.TrimSuffix(dirs.CommonDir, string(filepath.Separator)+".git")
 	if !isRepositoryDir(main) {
 		return path
 	}

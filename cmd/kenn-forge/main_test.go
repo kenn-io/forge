@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -27,6 +28,7 @@ import (
 
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonruntime"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
@@ -1747,5 +1749,55 @@ func TestRestartShutdownResult(t *testing.T) {
 				assert.ErrorIs(t, restartShutdownResult(tc.result, errs), tc.want)
 			})
 		})
+	}
+}
+
+func TestReportFatalPrintsVersionMismatchPlainly(t *testing.T) {
+	assert := assert.New(t)
+	orig := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	mismatch := fmt.Errorf(
+		"daemon start: %w; run `kenn-forge daemon restart` to replace it",
+		&daemonruntime.VersionMismatchError{},
+	)
+	var stderr, logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	assert.Equal(1, reportFatal(&stderr, mismatch))
+	assert.Equal(mismatch.Error()+"\n", stderr.String())
+	assert.Empty(logs.String())
+
+	stderr.Reset()
+	assert.Equal(1, reportFatal(&stderr, errors.New("boom")))
+	assert.Empty(stderr.String())
+	assert.Contains(logs.String(), "level=ERROR msg=fatal err=boom")
+}
+
+func TestReportFatalLogsVersionMismatchToConfiguredFile(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	orig := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	logFile := filepath.Join(t.TempDir(), "forge.log")
+	t.Setenv("KENN_FORGE_LOG_FILE", logFile)
+	t.Setenv("KENN_FORGE_LOG_LEVEL", "info")
+	t.Setenv("KENN_FORGE_LOG_STDERR_LEVEL", "info")
+	var stderr bytes.Buffer
+	closeLog, err := configureLogging(&stderr)
+	require.NoError(err)
+
+	mismatch := fmt.Errorf("daemon start: %w", &daemonruntime.VersionMismatchError{Running: "ghp_example_secret", Expected: "new"})
+	assert.Equal(1, reportFatal(&stderr, mismatch))
+	assert.Equal(strings.ReplaceAll(mismatch.Error(), "ghp_example_secret", "[REDACTED]")+"\n", stderr.String())
+	assert.NotContains(stderr.String(), "level=ERROR")
+	require.NoError(closeLog())
+
+	fileOut, err := os.ReadFile(logFile)
+	require.NoError(err)
+	assert.Contains(string(fileOut), "level=ERROR msg=fatal")
+	for _, out := range []string{stderr.String(), string(fileOut)} {
+		assert.Contains(out, "[REDACTED]")
+		assert.NotContains(out, "ghp_example_secret")
 	}
 }

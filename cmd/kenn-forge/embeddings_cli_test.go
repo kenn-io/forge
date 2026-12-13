@@ -166,6 +166,7 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 			require.NoError(t, err)
 			cfg.LocalEmbeddings = mode
 			cfg.Embeddings = embedconfig.Embedder{Model: "nomic-embed-text", Dims: 768, DocumentPrefix: "custom: "}
+			cfg.SearchByMeaningOff = true
 			require.NoError(t, cfg.Save(path))
 			deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 				assert.True(t, opts.SkipOllama)
@@ -186,6 +187,7 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 				require.NoError(t, err)
 				assert.True(t, recorded)
 			}
+			assert.False(t, cfg.SearchByMeaningOff)
 			assert.Equal(t, "builtin", cfg.LocalEmbeddings)
 			assert.Equal(t, "custom: ", cfg.Embeddings.DocumentPrefix)
 			if mode == "auto" {
@@ -193,27 +195,6 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestLocalEmbeddingsSetupClearsTurnOff(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, config.EnsureDefault(path))
-	cfg, err := config.Load(path)
-	require.NoError(t, err)
-	cfg.SearchByMeaningOff = true
-	require.NoError(t, cfg.Save(path))
-	deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) {
-		return "http://127.0.0.1:1234/v1", nil
-	}}
-	cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, deps)
-	cmd.SetArgs([]string{"local", "--config", path})
-	require.NoError(t, cmd.ExecuteContext(t.Context()))
-	cfg, err = config.Load(path)
-	require.NoError(t, err)
-	assert.False(t, cfg.SearchByMeaningOff)
 }
 
 func TestLocalEmbeddingsCachedResolution(t *testing.T) {

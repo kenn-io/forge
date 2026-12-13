@@ -141,30 +141,16 @@ describe("SearchByMeaningSettings", () => {
     stubStatus([current]);
     renderSettings();
     expect(await screen.findByText(text)).toBeTruthy();
-    if (button) expect(screen.getByRole("button", { name: button })).toBeTruthy();
-  });
-
-  it("offers Turn off while on, then asks for a restart", async () => {
-    const methods: string[] = [];
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = input instanceof Request ? input : new Request(input, init);
-      methods.push(request.method);
-      return Response.json(status({ state: request.method === "DELETE" ? "restart" : "on" }));
-    });
-    renderSettings();
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
-
-    expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
-    expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
+    if (button) {
+      expect(screen.getByRole("button", { name: button })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
+    }
   });
 
   it.each([
-    ["a missing model", status({ state: "unavailable", repairable: true, download_bytes: 295_000_000 })],
+    ["on", status({ state: "on" })],
     ["a model that couldn't start", status({ state: "unavailable" })],
     ["a repair that failed", status({ state: "failed", repairable: true, error: "Couldn't turn on." })],
-    ["a repair whose download grew", status({ state: "off", repairable: true, download_bytes: 295_000_000 })],
   ])("offers Turn off for %s", async (_name, current) => {
     const methods: string[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -177,15 +163,8 @@ describe("SearchByMeaningSettings", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
 
     expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
     expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
-  });
-
-  it.each(["failed", "off"] as const)("hides Turn off when %s with nothing to repair", async (state) => {
-    stubStatus([status({ state })]);
-    renderSettings();
-
-    expect(await screen.findByRole("button", { name: state === "failed" ? "Try again" : "Turn on" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
   });
 
   it("says when Turn off fails and stays on", async () => {

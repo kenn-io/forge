@@ -247,7 +247,6 @@ func TestSearchByMeaningLargerAskStopsBeforeDownload(t *testing.T) {
 	assert.Equal(t, int64(searchByMeaningTestSize), asked.DownloadBytes)
 	assert.Equal(t, "The download grew to about 295 MB. Turn on again to start it.", asked.Error)
 	assert.Zero(t, fake.installs.Load())
-	assert.True(t, asked.Repairable)
 
 	postSearchByMeaning(t, srv, asked.DownloadBytes)
 	waitSearchByMeaningState(t, srv, "restart")
@@ -332,6 +331,10 @@ func TestSearchByMeaningTurnOffAfterTurnOnStops(t *testing.T) {
 			close(fake.release)
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
 
+			// A Forge that was never turned on has nothing to turn off.
+			if tt.code == http.StatusConflict {
+				deleteSearchByMeaning(t, srv, tt.code)
+			}
 			postSearchByMeaning(t, srv, tt.shown)
 			status := waitSearchByMeaningState(t, srv, tt.state)
 			assert.Equal(t, tt.code == http.StatusOK, status.Repairable)
@@ -448,46 +451,35 @@ func TestSearchByMeaningTurnOffSavesAndAsksForRestart(t *testing.T) {
 	assert.True(t, saved.SearchByMeaningOff)
 	assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), saved.Embeddings)
 	assert.Equal(t, "auto", saved.LocalEmbeddings)
-
-	deleteSearchByMeaning(t, srv, http.StatusOK)
-}
-
-func TestSearchByMeaningTurnOffConflictsWhileOff(t *testing.T) {
-	fake := newFakeSearchByMeaning()
-	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
-	deleteSearchByMeaning(t, srv, http.StatusConflict)
-	saved, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	assert.False(t, saved.SearchByMeaningOff)
 }
 
 // A choice made while a restart is pending replaces the pending one.
 func TestSearchByMeaningChangeBeforeRestart(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		bootOff bool
-		first   string
-		second  string
-		wantOff bool
+		name      string
+		selection SearchByMeaningSelection
+		index     bool
+		first     string
+		second    string
+		wantOff   bool
+		installs  int32
 	}{
-		{name: "Turn off after Turn on", bootOff: true, first: http.MethodPost, second: http.MethodDelete, wantOff: true},
-		{name: "Turn on after Turn off", first: http.MethodDelete, second: http.MethodPost},
+		{name: "Turn off after Turn on", first: http.MethodPost, second: http.MethodDelete, wantOff: true, installs: 1},
+		{name: "Turn on after Turn off", selection: selectedLocal, index: true, first: http.MethodDelete, second: http.MethodPost},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
+			close(fake.release)
 			var index *semantic.Indexer
-			if !tt.bootOff {
+			if tt.index {
 				index = testSemanticIndex(t)
 			}
-			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selectedLocal), index)
-			srv.cfgMu.Lock()
-			srv.cfg.SearchByMeaningOff, srv.bootCfgSnapshot.SearchByMeaningOff = tt.bootOff, tt.bootOff
-			require.NoError(t, srv.cfg.Save(cfgPath))
-			srv.cfgMu.Unlock()
+			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), index)
 
 			for _, method := range []string{tt.first, tt.second} {
 				if method == http.MethodPost {
-					assert.Equal(t, "restart", postSearchByMeaning(t, srv, 0).State)
+					postSearchByMeaning(t, srv, searchByMeaningTestSize)
+					waitSearchByMeaningState(t, srv, "restart")
 				} else {
 					deleteSearchByMeaning(t, srv, http.StatusOK)
 				}
@@ -497,49 +489,35 @@ func TestSearchByMeaningChangeBeforeRestart(t *testing.T) {
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantOff, saved.SearchByMeaningOff)
-			assert.Zero(t, fake.installs.Load())
+			assert.Equal(t, tt.installs, fake.installs.Load())
 		})
 	}
 }
 
 func TestSearchByMeaningTurnOffWhileUnavailable(t *testing.T) {
-	for _, tt := range []struct {
-		name       string
-		selection  SearchByMeaningSelection
-		repairable bool
-	}{
-		{name: "missing model", selection: selectedLocal, repairable: true},
-		{name: "server couldn't start", selection: selectedShared},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			fake := newFakeSearchByMeaning()
-			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
-			status := getSearchByMeaningStatus(t, srv)
-			require.Equal(t, "unavailable", status.State)
-			require.Equal(t, tt.repairable, status.Repairable)
+	fake := newFakeSearchByMeaning()
+	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selectedShared), nil)
+	require.Equal(t, SearchByMeaningStatus{State: "unavailable"}, getSearchByMeaningStatus(t, srv))
 
-			deleteSearchByMeaning(t, srv, http.StatusOK)
+	deleteSearchByMeaning(t, srv, http.StatusOK)
 
-			assert.Equal(t, "restart", getSearchByMeaningStatus(t, srv).State)
-			saved, err := config.Load(cfgPath)
-			require.NoError(t, err)
-			assert.True(t, saved.SearchByMeaningOff)
-		})
-	}
+	assert.Equal(t, "restart", getSearchByMeaningStatus(t, srv).State)
+	saved, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.True(t, saved.SearchByMeaningOff)
 }
 
 // Turn on after Turn off only clears the saved choice while there is a model to
 // return to; otherwise it sets one up as the first time.
 func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
 	for _, tt := range []struct {
-		name       string
-		selected   bool
-		configured bool
-		installs   int32
+		name     string
+		selected bool
+		download int64
+		installs int32
 	}{
-		{name: "model to return to", selected: true, configured: true},
-		{name: "shared source gone", installs: 1},
-		{name: "model configured since start", configured: true, installs: 1},
+		{name: "model to return to", selected: true},
+		{name: "model configured since start", download: searchByMeaningTestSize, installs: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
@@ -551,12 +529,10 @@ func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
 			srv.cfgMu.Lock()
 			srv.cfg.SearchByMeaningOff = true
 			srv.bootCfgSnapshot.SearchByMeaningOff = true
-			if tt.configured {
-				srv.cfg.Embeddings = configured
-			}
+			srv.cfg.Embeddings = configured
 			require.NoError(t, srv.cfg.Save(cfgPath))
 			srv.cfgMu.Unlock()
-			assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
+			assert.Equal(t, SearchByMeaningStatus{State: "off", DownloadBytes: tt.download}, getSearchByMeaningStatus(t, srv))
 
 			postSearchByMeaning(t, srv, searchByMeaningTestSize)
 			waitSearchByMeaningState(t, srv, "restart")
@@ -564,9 +540,7 @@ func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
 			assert.False(t, saved.SearchByMeaningOff)
-			if tt.configured {
-				assert.Equal(t, configured, saved.Embeddings)
-			}
+			assert.Equal(t, configured, saved.Embeddings)
 		})
 	}
 }

@@ -480,8 +480,7 @@ describe("ActivityFeed compact mode", () => {
     items.value = [];
     render(ActivityFeed);
 
-    const status = screen.getByRole("status");
-    expect(status.textContent).toContain("Can't load activity");
+    const status = screen.getByText("Can't load activity").closest('[role="status"]')!;
     expect(status.textContent).toContain("Error code: 500");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("No activity found")).toBeNull();

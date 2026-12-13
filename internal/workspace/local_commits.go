@@ -119,24 +119,18 @@ func localOnlyRepositoryCommits(
 		}
 		if ok {
 			tips = append(tips, sha)
-			excludes = append(excludes, "--exclude="+branch)
+			excludes = append(excludes, "--exclude=refs/heads/"+branch)
 		}
 	}
 	if len(tips) == 0 {
 		return nil, nil
 	}
 
-	// --exclude applies only to the next ref option, here --branches.
+	// --exclude applies only to the next ref option, here --glob.
 	args := append([]string{"rev-list"}, tips...)
 	args = append(args, "--not")
 	args = append(args, excludes...)
-	args = append(args,
-		"--branches", "--remotes", "--tags",
-		// Pull request heads fetched from the code host.
-		"--glob=refs/pull/*/head", "--glob=refs/merge-requests/*/head",
-		"--glob=refs/pull-requests/*/from",
-		"--glob=refs/forge/bitbucket/pull-requests/*/head",
-	)
+	args = append(args, "--glob=refs/*")
 	args = append(args, held...)
 	out, err := worktreeGitOutput(ctx, repository, args...)
 	if err != nil {

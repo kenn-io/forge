@@ -90,6 +90,8 @@ func TestLocalOnlyCommitsIgnoresCommitsHeldElsewhere(t *testing.T) {
 		{name: "pushed", hold: []string{"push", "origin", "agent"}},
 		{name: "another branch", hold: []string{"branch", "keep", "agent"}},
 		{name: "tag", hold: []string{"tag", "v0.1", "agent"}},
+		{name: "repository browser tag", hold: []string{"update-ref", "refs/kenn-forge/repo-browser/tags/v0.1", "agent"}},
+		{name: "stash", hold: []string{"update-ref", "refs/stash", "agent"}},
 		{name: "fork pull request head", hold: []string{"update-ref", "refs/pull/7/head", "agent"}},
 		{name: "merge request head", hold: []string{"update-ref", "refs/merge-requests/7/head", "agent"}},
 		{name: "Bitbucket pull request head", hold: []string{"update-ref", "refs/pull-requests/7/from", "agent"}},
@@ -109,6 +111,16 @@ func TestLocalOnlyCommitsIgnoresCommitsHeldElsewhere(t *testing.T) {
 			assert.Equal(t, 0, f.count(t, false, ws.ID))
 		})
 	}
+}
+
+func TestLocalOnlyCommitsCountsOnlyDescendantsOfBackup(t *testing.T) {
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	commitFiles(t, ws.WorktreePath, "one")
+	gitfixture.Run(t, f.repo, "update-ref", "refs/kenn-forge/base-backups/agent", "agent")
+	commitFiles(t, ws.WorktreePath, "two")
+
+	assert.Equal(t, 1, f.count(t, false, ws.ID))
 }
 
 func TestLocalOnlyCommitsCountsSharedCommitOnce(t *testing.T) {

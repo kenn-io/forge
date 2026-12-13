@@ -81,9 +81,11 @@ uv tool install kenn-forge   # or: pip install kenn-forge
 ```
 
 When upgrading on Windows, run `kenn-forge daemon stop` for each running daemon
-and wait for each command to finish successfully before replacing `kenn-forge.exe`.
-Then run `kenn-forge daemon start` for each daemon you stopped. For a custom
-configuration, pass its path with `--config` to both commands.
+and wait for each command to finish successfully. Rename `kenn-forge.exe` to an
+unused name, then move the new `kenn-forge.exe` into its place. Run
+`kenn-forge daemon start` for each daemon you stopped. For a custom configuration, pass its
+path with `--config` to both commands. Delete the renamed file once nothing is
+using it; if it is still in use at your next upgrade, choose another name.
 
 The Android APK installs a client app for phones and tablets that connects to a
 Forge server you already run. Install the APK, open the app, and enter the

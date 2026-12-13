@@ -432,22 +432,20 @@
       {/if}
 
       {#if workspaceLands}
-        <div class="workspace-choice">
-          <Checkbox
-            checked={deleteWorkspaceAfterMerge}
-            label="Delete workspace after merge"
-            onchange={(checked) => {
-              deleteChoice = checked;
-            }}
-          />
-          {#if commitsNotInPR}
-            <p class="workspace-commits-note" role="status">
-              {commitsNotInPR === 1
-                ? "1 commit in this workspace isn't"
-                : `${commitsNotInPR} commits in this workspace aren't`} in the pull request
-            </p>
-          {/if}
-        </div>
+        <Checkbox
+          checked={deleteWorkspaceAfterMerge}
+          label="Delete workspace after merge"
+          onchange={(checked) => {
+            deleteChoice = checked;
+          }}
+        />
+        {#if commitsNotInPR}
+          <p class="head-pin-note workspace-commits-note" role="status">
+            {commitsNotInPR === 1
+              ? "1 commit in this workspace isn't"
+              : `${commitsNotInPR} commits in this workspace aren't`} in the pull request
+          </p>
+        {/if}
       {/if}
 
       {#if targetDraft}
@@ -609,23 +607,15 @@
     line-height: 1.35;
   }
 
-  .workspace-choice {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  .workspace-commits-note {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-    text-wrap: balance;
-  }
-
   .head-pin-note {
     margin: 0 0 var(--space-3, 12px);
     color: var(--text-secondary, #888);
     font-size: var(--font-size-sm);
+  }
+
+  .workspace-commits-note {
+    margin: 0;
+    text-wrap: balance;
   }
 
   .merge-actions {

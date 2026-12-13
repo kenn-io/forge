@@ -13,11 +13,14 @@
     workspaceIds: string[];
     /** A delete of several workspaces, which keeps any with uncommitted changes. */
     bulk?: boolean;
+    /** Confirming also deletes remote workspaces, which are not checked. */
+    uncheckedRemote?: boolean;
   };
 
   let {
     workspaceIds,
     bulk = false,
+    uncheckedRemote = false,
     open,
     title,
     message,
@@ -32,6 +35,7 @@
   const idsKey = $derived(JSON.stringify(workspaceIds));
   let check = $state.raw<{ count: number } | "checking" | "failed">("checking");
   let secondAsk = $state(false);
+  let confirmDialog: ReturnType<typeof ConfirmDialog> | undefined = $state();
 
   $effect(() => {
     if (!open) return;
@@ -70,8 +74,13 @@
     const exist = count === 1 ? "exists" : "exist";
     return `${commits}${bulk ? "" : " on this branch"} ${exist} only in ${holder}.`;
   });
+  const remoteNote = $derived(
+    atRisk && uncheckedRemote && workspaceIds.length > 0
+      ? "The commit check covers only workspaces on this computer; remote workspaces were not checked."
+      : undefined,
+  );
   const firstHint = $derived(
-    check === "checking" ? warning : [warning, hint].filter(Boolean).join(" ") || undefined,
+    check === "checking" ? warning : [warning, remoteNote, hint].filter(Boolean).join(" ") || undefined,
   );
   const secondMessage = $derived.by(() => {
     const after = `can't be recovered after ${bulk ? "they're" : "it's"} deleted.`;
@@ -84,6 +93,8 @@
   function confirm(event: MouseEvent): void {
     if (atRisk && !secondAsk) {
       secondAsk = true;
+      // A held Enter key repeats on the focused button, so leave it on the safe one.
+      confirmDialog?.focusCancel();
       return;
     }
     // A double-click on the first button lands here and must not answer the second ask.
@@ -93,10 +104,11 @@
 </script>
 
 <ConfirmDialog
+  bind:this={confirmDialog}
   {...dialog}
   {open}
   title={secondAsk ? (check === "failed" ? "Delete without checking?" : `Delete ${commits}?`) : title}
-  message={secondAsk ? secondMessage : message}
+  message={secondAsk ? [secondMessage, remoteNote].filter(Boolean).join(" ") : message}
   hint={secondAsk ? undefined : firstHint}
   confirmLabel={secondAsk ? `Delete ${bulk ? "workspaces" : "workspace"} and commits` : confirmLabel}
   confirmDisabled={check === "checking"}

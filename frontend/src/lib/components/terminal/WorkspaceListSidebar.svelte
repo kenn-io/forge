@@ -2394,6 +2394,7 @@
 <WorkspaceDeleteDialog
   workspaceIds={(bulkDeleteConfirm ?? []).filter((ws) => !isRemoteWorkspace(ws)).map((ws) => ws.id)}
   bulk
+  uncheckedRemote={bulkDeleteConfirm?.some(isRemoteWorkspace) ?? false}
   open={bulkDeleteConfirm !== null && hostVisible}
   title={`Delete ${bulkDeleteConfirm?.length ?? 0} workspaces?`}
   message={bulkDeleteConfirm ? workspaceListMessage("Delete", bulkDeleteConfirm) : ""}

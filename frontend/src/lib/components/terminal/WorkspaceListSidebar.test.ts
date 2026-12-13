@@ -3862,6 +3862,48 @@ describe("WorkspaceListSidebar", () => {
     );
   });
 
+  it("says remote workspaces were not checked when bulk-deleting them with local ones", async () => {
+    const local = workspaceFixture({
+      id: "ws-local",
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widgets",
+      number: 42,
+      title: "Local workspace",
+    });
+    const remote = { ...local, id: "ws-remote", mr_title: "Remote workspace", fleet_host_key: "peer-a" };
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/workspaces/local-only-commits"
+          ? { data: { count: 1 } }
+          : {
+              data: {
+                workspaces: [local, remote],
+                hosts: [
+                  {
+                    configKey: "peer-a",
+                    kind: "remote",
+                    name: "peer-a",
+                    operationAvailability: { workspaceWrite: { available: true } },
+                  },
+                ],
+              },
+            },
+      ),
+    );
+    render(WorkspaceListSidebar, { props: { selectedId: "" } });
+    const row = async (title: string) => (await screen.findByText(title)).closest<HTMLElement>(".ws-row")!;
+
+    await fireEvent.click(await row("Local workspace"), { ctrlKey: true });
+    await fireEvent.click(await row("Remote workspace"), { ctrlKey: true });
+    await fireEvent.contextMenu(await row("Remote workspace"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2 workspaces..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete 2 workspaces?" });
+
+    await waitFor(() => expect(dialog.textContent).toContain("remote workspaces were not checked"));
+  });
+
   it("closes the bulk delete dialog while rows keep deleting in the background", async () => {
     mockGet.mockResolvedValue({ data: { workspaces: sortFixtures() } });
     const pending = new Map<string, () => void>();

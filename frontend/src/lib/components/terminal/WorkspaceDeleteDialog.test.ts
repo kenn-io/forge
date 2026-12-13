@@ -19,7 +19,7 @@ function stubCount(respond: () => Promise<Response>) {
   return fetchCount;
 }
 
-function renderDialog(overrides: { workspaceIds?: string[]; bulk?: boolean } = {}) {
+function renderDialog(overrides: { workspaceIds?: string[]; bulk?: boolean; uncheckedRemote?: boolean } = {}) {
   const props = {
     workspaceIds: ["ws-1"],
     open: true,
@@ -98,6 +98,32 @@ describe("WorkspaceDeleteDialog", () => {
 
     await fireEvent.click(button(tt.secondLabel), { detail: 1 });
     expect(props.onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it("moves focus to Cancel for the second ask", async () => {
+    stubCount(async () => Response.json({ count: 1 }));
+    renderDialog();
+
+    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
+    button("Delete workspace").focus();
+    await fireEvent.click(button("Delete workspace"));
+
+    expect(document.activeElement).toBe(button("Cancel"));
+  });
+
+  it("says remote workspaces were not checked in both asks of a mixed bulk delete", async () => {
+    stubCount(async () => Response.json({ count: 2 }));
+    renderDialog({ bulk: true, uncheckedRemote: true });
+    const note = "The commit check covers only workspaces on this computer; remote workspaces were not checked.";
+
+    expect(
+      await screen.findByText(`2 commits exist only in these workspaces. ${note} This removes its managed worktree.`),
+    ).toBeTruthy();
+    await fireEvent.click(button("Delete workspace"));
+
+    expect(
+      screen.getByText(`They exist only in these workspaces and can't be recovered after they're deleted. ${note}`),
+    ).toBeTruthy();
   });
 
   it("asks twice when the check fails", async () => {

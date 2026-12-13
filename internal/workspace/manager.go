@@ -31,7 +31,6 @@ import (
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
-	gitcmd "go.kenn.io/kit/git/cmd"
 	managed "go.kenn.io/kit/git/managed"
 	gitremote "go.kenn.io/kit/git/remote"
 	"go.kenn.io/kwt/worktree"
@@ -3858,7 +3857,7 @@ func quarantineOrphanedWorkspacePath(
 	}
 	moved, err := worktree.Quarantine(ctx, worktree.QuarantineOptions{
 		Path: worktreePath, Destination: recoveryPath,
-		Runner: gitcmd.New().WithConfig("core.hooksPath", "/dev/null"), RunGit: runRepositoryWorktreeGit,
+		Runner: procutil.GitRunner().WithConfig("core.hooksPath", "/dev/null"), RunGit: runRepositoryWorktreeGit,
 	})
 	if err != nil {
 		return fmt.Errorf("preserve orphaned workspace path: %w", err)
@@ -6270,7 +6269,7 @@ func workspaceGitCommand(
 	// kit's automation defaults: no inherited GIT_* hook state, no global or
 	// system config, and no terminal prompts. Callers remain responsible for
 	// wrapping commands in procutil when they need the shared capacity guard.
-	runner := gitcmd.New()
+	runner := procutil.GitRunner()
 	runner.Env = procutil.RemoveEnvironmentVariable(runner.Env, "KENN_FORGE_ROBOREV_AUTH_KEY")
 	return runner.Command(ctx, dir, args...)
 }

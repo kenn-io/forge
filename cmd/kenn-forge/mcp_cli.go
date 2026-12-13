@@ -109,7 +109,7 @@ func loadMCPQuickstart(
 	configPath string,
 	timeout time.Duration,
 ) (mcpQuickstartInfo, error) {
-	cfg, err := config.LoadPending(configPath)
+	cfg, err := loadAgentConfig(configPath)
 	if errors.Is(err, fs.ErrNotExist) && configPath == config.DefaultConfigPath() {
 		return stoppedMCPQuickstart(true, configPath), nil
 	}

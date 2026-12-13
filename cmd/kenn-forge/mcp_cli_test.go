@@ -160,3 +160,25 @@ func TestLoadMCPQuickstartLegacyMCPOff(t *testing.T) {
 	assert.Contains(t, info.NextSteps[1], "Forge Settings")
 	assert.Contains(t, info.NextSteps[1], "set `[mcp].enabled = true`")
 }
+
+func TestLoadMCPQuickstartRunningDaemonWithPendingLegacyConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KENN_FORGE_HOME", "")
+	t.Setenv("KENN_FORGE_DATA_DIR", "")
+	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+	path := config.DefaultConfigPath()
+	require.NoError(t, config.EnsureDefault(path))
+	serveAgentSetupDaemon(t, config.DefaultDataDir())
+	legacy := filepath.Join(home, ".config", "middleman")
+	require.NoError(t, os.MkdirAll(legacy, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), fmt.Appendf(nil, "data_dir = %q\n[mcp]\nenabled = false\n", filepath.Join(home, "old-data")), 0o600))
+
+	info, err := loadMCPQuickstart(t.Context(), path, time.Second)
+	require.NoError(t, err)
+	assert.True(t, info.Active)
+	assert.Equal(t, agentSetupTestMCPURL, info.Endpoint)
+	target, err := resolveAgentHookTarget(path, "forge")
+	require.NoError(t, err)
+	assert.Equal(t, config.DefaultDataDir(), target.home)
+}

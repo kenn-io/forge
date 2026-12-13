@@ -452,12 +452,18 @@ test("fleet and activity settings stay ordered and persist through the real serv
 
   await page.goto(`${isolatedServer!.info.base_url}/settings`);
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
-  await page.getByRole("button", { name: /^Fleet federation / }).click();
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: "Fleet federation", exact: true })
+    .click();
   await page.getByLabel("Member request timeout").fill("4s");
   await page.getByRole("button", { name: "Save fleet federation" }).click();
   await fleetCommitted;
 
-  await page.getByRole("button", { name: /^Activity / }).click();
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: "Activity", exact: true })
+    .click();
   const hideBots = page.getByRole("button", { name: "Toggle hide bots" });
   const previousHideBots = await hideBots.getAttribute("aria-pressed");
   await hideBots.click();
@@ -482,7 +488,10 @@ test("fleet and activity settings stay ordered and persist through the real serv
 
   await page.reload();
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 10_000 });
-  await page.getByRole("button", { name: /^Fleet federation / }).click();
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: "Fleet federation", exact: true })
+    .click();
   await expect(page.getByLabel("Member request timeout")).toHaveValue("4s");
 });
 

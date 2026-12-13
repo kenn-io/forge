@@ -188,7 +188,7 @@ test.describe("phone routes", () => {
     await expect(page.locator(".mobile-triage-search-bar")).toBeVisible();
     await expect(page.getByText("Readable threads first")).toHaveCount(0);
     const search = page.getByPlaceholder("Search activity");
-    const filters = page.getByRole("button", { name: /^Filters/ });
+    const filters = page.getByRole("button", { name: /^Filter\b/ });
     const activityFilters = page.locator("#mobile-activity-filters");
     await expect(filters).toHaveText("");
     await expect(filters).toHaveAttribute("aria-expanded", "false");
@@ -367,7 +367,7 @@ test.describe("phone routes", () => {
   test("mobile activity filters can narrow by type, range, and repository", async ({ page }) => {
     await page.goto("/m?range=30d&view=threaded");
     await expect(page.locator(".mobile-activity-inbox")).toBeVisible();
-    await page.getByRole("button", { name: /^Filters/ }).click();
+    await page.getByRole("button", { name: /^Filter\b/ }).click();
 
     await page.getByRole("switch", { name: "Issues", exact: true }).click();
     await expect(page.getByRole("switch", { name: "Issues", exact: true })).not.toBeChecked();
@@ -395,7 +395,7 @@ test.describe("phone routes", () => {
 
   test("mobile merge queued filter indicates its state, reloads, and persists", async ({ page }) => {
     await page.goto("/m?hide_merge_queued=1");
-    const filters = page.getByRole("button", { name: /^Filters/ });
+    const filters = page.getByRole("button", { name: /^Filter\b/ });
     await expect(filters).toHaveAttribute("aria-pressed", "true");
     await filters.click();
     const queued = page.getByRole("combobox", { name: /Merge queued/ });
@@ -433,7 +433,7 @@ test.describe("phone routes", () => {
     await page.goto("/m?range=30d&view=threaded");
     await expect(page.locator(".mobile-activity-inbox")).toBeVisible();
 
-    const filters = page.getByRole("button", { name: /^Filters/ });
+    const filters = page.getByRole("button", { name: /^Filter\b/ });
     await expect(filters).toHaveAttribute("aria-expanded", "false");
     await filters.click();
     await expect(filters).toHaveAttribute("aria-expanded", "true");
@@ -469,7 +469,7 @@ test.describe("phone routes", () => {
     ).toBe(true);
 
     await expect(page).toHaveURL(/author=carol/);
-    await expect(page.getByRole("button", { name: "Filters · carol" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filter · carol" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Clear author filter carol" })).toHaveCount(0);
 
     const summaryMetrics = await page.locator(".mobile-triage-search-bar__filter").evaluate((summary) => {
@@ -491,13 +491,13 @@ test.describe("phone routes", () => {
     });
     // Author is a row in the shared panel; its list offers Anyone to clear the filter.
     const filtersPanel = page.locator("#mobile-activity-filters");
-    if (!(await filtersPanel.isVisible())) await page.getByRole("button", { name: /^Filters/ }).click();
+    if (!(await filtersPanel.isVisible())) await page.getByRole("button", { name: /^Filter\b/ }).click();
     const anyone = page.locator(".filter-sections-panel__submenu .author-filter__row", { hasText: "Anyone" });
     if (!(await anyone.isVisible())) await page.getByRole("button", { name: /^Author/ }).click();
     await anyone.click();
     expect((await unfilteredResponse).status()).toBe(200);
 
-    const filtersButton = page.getByRole("button", { name: "Filters", exact: true });
+    const filtersButton = page.getByRole("button", { name: "Filter", exact: true });
     await expect(filtersButton).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.has("author")).toBe(false);
     // Cards load their events when they scroll into view, and the open panel covers them.
@@ -521,7 +521,7 @@ test.describe("phone routes", () => {
 
     await page.goto("/m?range=30d&view=threaded");
     await expect(page.locator(".mobile-activity-inbox")).toBeVisible();
-    await page.getByRole("button", { name: /^Filters/ }).click();
+    await page.getByRole("button", { name: /^Filter\b/ }).click();
 
     const card = page
       .locator(".mobile-activity-card", {
@@ -551,7 +551,7 @@ test.describe("phone routes", () => {
     await page.reload();
 
     await expect(card).toBeVisible({ timeout: 10_000 });
-    await page.getByRole("button", { name: /^Filters/ }).click();
+    await page.getByRole("button", { name: /^Filter\b/ }).click();
     await expect(hideOrgToggle).toBeChecked();
     await expect(repoLabel).toHaveText("widgets");
   });
@@ -733,7 +733,7 @@ test.describe("phone routes", () => {
     for (const route of ["pulls", "issues"]) {
       await page.goto(`/${route}`);
       await expectPathname(page, `/${route}`);
-      const trigger = page.getByRole("button", { name: "Filters", exact: true });
+      const trigger = page.getByRole("button", { name: "Filter", exact: true });
       await expect(trigger).toBeVisible();
       const bounds = await trigger.boundingBox();
       expect(bounds?.width ?? 0).toBeGreaterThanOrEqual(40);
@@ -757,7 +757,7 @@ test.describe("phone routes", () => {
     await expect(page.locator(".mobile-shell")).toBeVisible();
     await expect(page.locator(".focus-list")).toBeVisible();
     const pullSearch = page.getByRole("searchbox", { name: "Search PRs" });
-    const pullFilters = page.getByRole("button", { name: "Filters", exact: true });
+    const pullFilters = page.getByRole("button", { name: "Filter", exact: true });
     await expect(pullFilters).toHaveText("");
     await expect(pullFilters).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".filter-bar")).toBeHidden();
@@ -778,7 +778,7 @@ test.describe("phone routes", () => {
     await expect(phoneModes).toHaveCount(0);
     await expect(page.locator(".focus-list")).toBeVisible();
     const issueSearch = page.getByRole("searchbox", { name: "Search issues" });
-    const issueFilters = page.getByRole("button", { name: "Filters", exact: true });
+    const issueFilters = page.getByRole("button", { name: "Filter", exact: true });
     await expect(issueFilters).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".filter-bar")).toBeHidden();
     const [issueSearchBounds, issueFilterBounds] = await Promise.all([
@@ -818,7 +818,7 @@ test.describe("phone routes", () => {
       await expect(botIssue).toBeVisible();
       await expect(humanIssue).toBeVisible();
 
-      await page.getByRole("button", { name: "Filters", exact: true }).click();
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
       const hideBots = page.getByRole("switch", { name: "Hide bot-authored issues" });
       await expect(hideBots).not.toBeChecked();
       const settingsUpdate = page.waitForResponse(
@@ -837,7 +837,7 @@ test.describe("phone routes", () => {
 
       await page.reload();
       await expect(page.locator(".issue-item").first()).toBeVisible();
-      await page.getByRole("button", { name: "Filters", exact: true }).click();
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
       await expect(hideBots).toBeChecked();
       await expect(botIssue).toHaveCount(0);
       await expect(humanIssue).toBeVisible();
@@ -898,7 +898,7 @@ test.describe("high-density phone routes", () => {
 
     await expect(page.locator(".mobile-shell")).toBeVisible();
     await expect(page.locator(".mobile-activity-inbox")).toBeVisible();
-    await page.getByRole("button", { name: /^Filters/ }).click();
+    await page.getByRole("button", { name: /^Filter\b/ }).click();
     await expect(page.getByRole("switch", { name: "PRs" })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Issues", exact: true })).toBeVisible();
     await page.getByRole("combobox", { name: /Time range/ }).click();

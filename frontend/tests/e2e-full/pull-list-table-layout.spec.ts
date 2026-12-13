@@ -8,7 +8,7 @@ async function selectFlatList(page: Page): Promise<void> {
     await flatButton.click();
     return;
   }
-  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.locator(".kit-filter-dropdown__panel .kit-filter-dropdown__item", { hasText: "Flat list" }).click();
   await page.keyboard.press("Escape");
 }

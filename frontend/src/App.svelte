@@ -1422,8 +1422,7 @@
       <main class="mobile-main">
         {#if !appReady}
           <div class="loading-state">
-            <Spinner size={18} />
-            Loading
+            <Spinner label="Loading" />
           </div>
         {:else}
           {#if providerUnavailable()}
@@ -1486,7 +1485,7 @@
         {:else if getPage() === "mobile-worklists"}
           {@const route = getRoute()}
           {#await import("./lib/views/MobileWorklistView.svelte")}
-            <div class="loading-state" role="status"><Spinner size={18} />Loading worklists</div>
+            <div class="loading-state"><Spinner label="Loading worklists" /></div>
           {:then { default: MobileWorklistView }}
             {#if route.page === "mobile-worklists"}
               <MobileWorklistView worklistId={route.worklistId} />
@@ -1515,7 +1514,7 @@
     <main class="app-main">
       {#if getPage() === "design-system"}
         {#await import("./lib/components/design-system/DesignSystemPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading design system</div>
+          <div class="loading-state"><Spinner label="Loading design system" /></div>
         {:then { default: DesignSystemPage }}
           <DesignSystemPage />
         {:catch}
@@ -1526,8 +1525,7 @@
         {/await}
       {:else if !appReady}
         <div class="loading-state">
-          <Spinner size={18} />
-          Loading
+          <Spinner label="Loading" />
         </div>
       {:else}
         {#if providerUnavailable()}
@@ -1535,7 +1533,7 @@
         {/if}
         {#if getPage() === "settings"}
         {#await import("./lib/components/settings/SettingsPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading settings</div>
+          <div class="loading-state"><Spinner label="Loading settings" /></div>
         {:then { default: SettingsPage }}
           <SettingsPage />
         {:catch}
@@ -1564,7 +1562,7 @@
         {@const route = getRoute()}
         {#if route.page === "worklists" && route.importFragment !== undefined}
           {#await import("./lib/views/WorklistImportView.svelte")}
-            <div class="loading-state" role="status"><Spinner size={18} />Loading worklists</div>
+            <div class="loading-state"><Spinner label="Loading worklists" /></div>
           {:then { default: WorklistImportView }}
             <WorklistImportView fragment={route.importFragment} phone={useFocusLayoutClass() && !shouldUseDesktopOnPhone()} />
           {:catch}
@@ -1575,7 +1573,7 @@
           {/await}
         {:else if route.page === "worklists"}
           {#await import("./lib/views/WorklistView.svelte")}
-            <div class="loading-state" role="status"><Spinner size={18} />Loading worklists</div>
+            <div class="loading-state"><Spinner label="Loading worklists" /></div>
           {:then { default: WorklistView }}
             <WorklistView
               worklistId={route.worklistId}
@@ -1600,7 +1598,7 @@
       {:else if getPage() === "queues"}
         {@const queuesRoute = getRoute()}
         {#await import("./lib/components/merge-queues/MergeQueuesPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading merge queues</div>
+          <div class="loading-state"><Spinner label="Loading merge queues" /></div>
         {:then { default: MergeQueuesPage }}
           <MergeQueuesPage
             selectedPR={queuesRoute.page === "queues" ? (queuesRoute.selected ?? null) : null}
@@ -1622,7 +1620,7 @@
         && stores.settings.isSettingsLoaded()
         && stores.settings.isModeVisible("actions")}
         {#await import("./lib/components/actions/ActionsPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading Actions</div>
+          <div class="loading-state"><Spinner label="Loading Actions" /></div>
         {:then { default: ActionsPage }}
           <ActionsPage />
         {:catch}
@@ -1648,8 +1646,7 @@
           </div>
         {:else if !DocsFeature}
           <div class="loading-state">
-            <Spinner size={18} />
-            Loading Docs
+            <Spinner label="Loading Docs" />
           </div>
         {/if}
       {:else if getPage() === "pulls"}

@@ -21,7 +21,7 @@
     value = $bindable(""),
     placeholder,
     searchAriaLabel,
-    filterAriaLabel = "Filters",
+    filterAriaLabel = "Filter",
     filterControls,
     filtersExpanded,
     filtersActive = filtersExpanded,
@@ -49,7 +49,7 @@
       size="md"
       tone="info"
       ariaLabel={filterAriaLabel}
-      title="Filters"
+      title="Filter"
       ariaExpanded={filtersExpanded}
       ariaControls={filterControls}
       ariaPressed={filtersActive}

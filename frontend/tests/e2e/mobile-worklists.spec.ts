@@ -86,7 +86,7 @@ test("the phone Filters button opens the worklist filters beside the search", as
 
   const width = page.viewportSize()!.width;
   const search = page.getByRole("searchbox", { name: "Filter worklist items" });
-  const toggle = page.getByRole("button", { name: "Filters", exact: true });
+  const toggle = page.getByRole("button", { name: "Filter", exact: true });
   const searchBox = (await search.boundingBox())!;
   const toggleBox = (await toggle.boundingBox())!;
   // One row: the button sits right of the search, inside the phone width.
@@ -102,7 +102,7 @@ test("the phone Filters button opens the worklist filters beside the search", as
 
   await expect(items.getByRole("button", { name: "Theme toggle does not stick" })).toHaveCount(0);
   await expect(items.getByRole("button", { name: "Mirror host stub PR" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Filters (1 on)" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Filter (1 on)" })).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   const panelBox = (await panel.boundingBox())!;
   expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(width);
@@ -120,7 +120,7 @@ test("the open worklist filters scroll with the rows on a short phone", async ({
   await page.goto("/m/worklists/5");
   const items = page.getByRole("region", { name: "Review queue items" });
   await expect(items.getByRole("button", { name: "Theme toggle does not stick" })).toBeVisible();
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await items.getByRole("button", { name: /^Labels/ }).click();
 
   // Every label, Clear filters, and the rows below them are reached by scrolling the list.
@@ -213,7 +213,7 @@ test("Filters opens into view far down a list, and Back from an item keeps its r
   await target.scrollIntoViewIfNeeded();
   expect(await viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   const panel = page.getByLabel("Worklist filters");
   await expect(panel.getByRole("button", { name: /^Labels/ })).toBeInViewport();
 

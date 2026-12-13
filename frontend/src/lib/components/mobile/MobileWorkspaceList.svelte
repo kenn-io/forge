@@ -520,7 +520,7 @@
         aria-label="Workspace filters"
         onclick={() => (viewOpen = true)}
       >
-        Filters
+        Filter
         {#if viewBadgeCount > 0}<span>{viewBadgeCount}</span>{/if}
       </button>
       <button

@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { GeneratedClient } from "../api/generated-api.js";
+import { GeneratedProblemResponse, InvalidGeneratedErrorResponse } from "../api/runtime.js";
 import type { OwnedAppRuntime } from "../app/runtime.js";
 import type { ActivityItem, ActivitySettings, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
@@ -67,6 +68,42 @@ function settings(collapse: boolean, useWorkspaceActivityForRecency = false): Ac
 function makeStore() {
   return createActivityStore({ client: fakeClient });
 }
+
+describe("Activity load failures", () => {
+  it.each([
+    [
+      "a problem response",
+      new GeneratedProblemResponse(
+        { status: 500, title: "Internal Server Error", detail: "database is locked" } as never,
+        new Response(null, { status: 500 }),
+      ),
+      500,
+      "database is locked",
+    ],
+    [
+      "a plain-text error",
+      new InvalidGeneratedErrorResponse("upstream database failed", 502),
+      502,
+      "upstream database failed",
+    ],
+    ["a JSON error", new InvalidGeneratedErrorResponse({ error: "denied" }, 403), 403, '{"error":"denied"}'],
+    ["an empty error", new InvalidGeneratedErrorResponse(undefined, 502), 502, undefined],
+    ["no answer", new TypeError("Failed to fetch"), undefined, "Could not reach Kenn Forge"],
+  ])("reports the code and server text for %s", async (_name, rejection, code, serverText) => {
+    const store = createActivityStore({
+      client: makeGeneratedClient({
+        ActivityService: { listActivity: () => Promise.reject(rejection) },
+      }),
+    });
+
+    store.loadActivity();
+
+    await vi.waitFor(() => expect(store.getActivityLoadError()).not.toBeNull(), { timeout: 5000 });
+    expect(store.getActivityLoadError()).toMatchObject({ unreachable: code === undefined });
+    expect(store.getActivityLoadError()?.code).toBe(code);
+    expect(store.getActivityLoadError()?.serverText).toBe(serverText);
+  });
+});
 
 describe("configured Activity filters", () => {
   const defaults = () => ({

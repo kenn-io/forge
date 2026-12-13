@@ -943,7 +943,7 @@ describe("WorklistView", () => {
       },
     ]);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
-    const filters = screen.getByRole("button", { name: "Filters" });
+    const filters = screen.getByRole("button", { name: "Filter" });
     const menuItem = async (name: string): Promise<HTMLElement> => {
       if (!screen.queryByRole("button", { name })) await fireEvent.click(filters);
       return screen.getByRole("button", { name });
@@ -1104,7 +1104,7 @@ describe("WorklistView", () => {
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
     const search = () => screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement;
     await fireEvent.input(search(), { target: { value: "!theme" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Merge conflicts" }));
     await fireEvent.click(screen.getByRole("button", { name: /changed since$/ }));
     expect(rowTitles()).toEqual(["Mirror host stub PR"]);

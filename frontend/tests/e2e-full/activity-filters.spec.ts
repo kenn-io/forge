@@ -290,7 +290,7 @@ test.describe("activity feed filters", () => {
       return url.pathname === "/api/v1/activity" && url.searchParams.get("author") === "alice";
     });
 
-    await page.getByRole("button", { name: /^Filters/ }).click();
+    await page.getByRole("button", { name: /^Filter\b/ }).click();
     await page.getByRole("button", { name: /^Author/ }).click();
     await page.getByRole("dialog", { name: "Author" }).getByRole("button", { name: "alice", exact: true }).click();
     const response = await filteredResponse;

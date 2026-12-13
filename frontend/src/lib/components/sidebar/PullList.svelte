@@ -480,8 +480,8 @@
     </div>
     <div class="compact-filter-menu">
       <FilterDropdown
-        label="Filters"
-        title="Filters"
+        label="Filter"
+        title="Filter"
         active={filterMenu.changed}
         badgeCount={filterMenu.filterCount}
         sections={filterMenu.sections}
@@ -495,8 +495,8 @@
       class:local-filter-menu--icon-only={useIconOnlyLocalFilters}
     >
       <FilterDropdown
-        label="PR filters"
-        title="PR filters"
+        label="Filter"
+        title="Filter"
         active={filterMenu.filterCount > 0}
         badgeCount={filterMenu.filterCount}
         sections={filterMenu.filterSections}

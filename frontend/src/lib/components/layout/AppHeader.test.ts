@@ -328,6 +328,32 @@ describe("AppHeader", () => {
     view.unmount();
   });
 
+  it("shows the logo only outside a host app", () => {
+    initTheme();
+    const browser = render(AppHeader);
+    expect(browser.container.querySelector(".brand")).not.toBeNull();
+    cleanup();
+
+    const hostGlobal = globalThis as { __KIT_UI_HOST_THEME__?: string };
+    hostGlobal.__KIT_UI_HOST_THEME__ = "manila";
+    try {
+      initTheme();
+      expect(render(AppHeader).container.querySelector(".brand")).toBeNull();
+    } finally {
+      delete hostGlobal.__KIT_UI_HOST_THEME__;
+    }
+  });
+
+  it("adds no Settings tab while Settings is open", () => {
+    initTheme();
+    navigate("/settings");
+    render(AppHeader);
+
+    // Only the gear carries the name.
+    expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Settings" }).classList).not.toContain("kit-top-bar__tab");
+  });
+
   it("navigates to worklists from the Worklists tab", async () => {
     initTheme();
     render(AppHeader);

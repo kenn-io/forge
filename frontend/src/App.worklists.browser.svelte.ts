@@ -453,7 +453,7 @@ it("narrows the rail to items with the labels the Labels flyout requires", async
   const rows = () => rail.element().querySelectorAll(".worklist-row");
   await vi.waitFor(() => expect(rows().length).toBeGreaterThan(1), WAIT);
 
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("button", { name: "Labels Any" }).click();
   await page.getByRole("dialog", { name: "Labels" }).getByRole("button", { name: /^bug/ }).click();
 

@@ -380,6 +380,17 @@ describe("SettingsPage", () => {
     });
   });
 
+  it("labels each appearance control and leaves categories and cards without subtitles", async () => {
+    loadSettings.mockReturnValue(Effect.succeed(makeSettings()));
+
+    const { container } = renderWithAppRuntime(SettingsPage, {});
+
+    for (const label of ["Color theme", "PR list layout"]) {
+      expect(await screen.findByText(label, { selector: ".setting-label" })).toBeTruthy();
+    }
+    expect(container.querySelector(".kit-settings__nav-summary, .kit-settings-section__description")).toBeNull();
+  });
+
   it("keeps the declared settings groups on a fleet spoke", async () => {
     const settings = makeSettings();
     settings.fleet.role = "spoke";

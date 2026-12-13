@@ -72,20 +72,17 @@ include a `SHA256SUMS` file.
 | Windows | ARM64 | `forge_<version>_windows_arm64.zip` |
 | Android | Universal | `forge_<version>_android.apk` |
 
-On Linux, macOS, and Windows, extract the archive and move `kenn-forge` or
-`kenn-forge.exe` to a directory on your `PATH`. The binary is also on
-[PyPI](https://pypi.org/project/kenn-forge/):
+For Windows archive upgrades, follow the
+[upgrade steps](docs/quickstart.md#install-a-release). For a first installation
+from an archive on Windows, or an archive installation on Linux or macOS,
+extract the archive and move `kenn-forge` or `kenn-forge.exe` to a directory on
+your `PATH`.
+
+You can also install the binary from [PyPI](https://pypi.org/project/kenn-forge/).
 
 ```sh
 uv tool install kenn-forge   # or: pip install kenn-forge
 ```
-
-When upgrading on Windows, run `kenn-forge daemon stop` for each running daemon
-and wait for each command to finish successfully. Rename `kenn-forge.exe` to an
-unused name, then move the new `kenn-forge.exe` into its place. Run
-`kenn-forge daemon start` for each daemon you stopped. For a custom configuration, pass its
-path with `--config` to both commands. Delete the renamed file once nothing is
-using it; if it is still in use at your next upgrade, choose another name.
 
 The Android APK installs a client app for phones and tablets that connects to a
 Forge server you already run. Install the APK, open the app, and enter the

@@ -695,6 +695,7 @@
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     line-height: 1.35;
+    overflow-wrap: anywhere;
   }
 
   .mapping-empty {

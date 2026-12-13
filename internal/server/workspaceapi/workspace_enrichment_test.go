@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -55,6 +56,10 @@ func newEnrichmentTestHandler(t *testing.T, tmuxScript string) *Handler {
 	manager := workspacetest.NewManager(t, database, t.TempDir())
 	if tmuxScript != "" {
 		manager.SetTmuxCommand([]string{tmuxScript})
+	} else if tmuxPath, err := exec.LookPath("tmux"); err == nil && privateTmuxOwner != nil {
+		manager.SetTmuxCommand(privateTmuxOwner.Command(t, tmuxPath))
+	} else {
+		manager.SetTmuxCommand([]string{filepath.Join(t.TempDir(), "missing-tmux")})
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	handler := New(Deps{

@@ -16,6 +16,12 @@ vi.mock("../app/runtime-context.js", () => ({
   },
 }));
 
+vi.mock("../utils/render-budget.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/render-budget.js")>()),
+  INITIAL_RENDER_BUDGET: 2,
+  RENDER_BUDGET_STEP: 4,
+}));
+
 import ActivityFeed from "./ActivityFeed.svelte";
 
 beforeEach(() => {
@@ -158,6 +164,7 @@ const involvesMe = vi.hoisted(() => ({ value: undefined as "require" | "exclude"
 const unassigned = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
+const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
 const activitySearch = vi.hoisted(() => ({ value: "" }));
@@ -185,6 +192,7 @@ vi.mock("../context.js", () => ({
       getActivitySearch: () => activitySearch.value,
       getActivityAuthor: () => selectedAuthor.value,
       getActivityAuthors: () => ["Alice", "Bob"],
+      loadActivityAuthors,
       isActivityAuthorsLoading: () => false,
       getActivityAuthorsError: () => null,
       getEnabledEvents: () => enabledEvents.value,
@@ -362,6 +370,7 @@ describe("ActivityFeed compact mode", () => {
     setActivityAuthor.mockClear();
     setActivityFilterTypes.mockClear();
     loadActivity.mockClear();
+    loadActivityAuthors.mockClear();
     threadLoadError.value = null;
     activityError.value = null;
     activitySearch.value = "";
@@ -381,13 +390,18 @@ describe("ActivityFeed compact mode", () => {
     cleanup();
   });
 
-  it.each([80, 0])("restores a saved position when the threaded list shrinks to %i entries", async (count) => {
+  it.each([
+    [1, 2],
+    [0, 2],
+    [7, 7],
+  ])("restores a saved position in a threaded list of %i entries", async (count, mounted) => {
     viewMode.value = "threaded";
-    savedPosition.value = { scope: "scope", top: 600, mounted: 100 };
+    savedPosition.value = { scope: "scope", top: 600, mounted };
     items.value = Array.from({ length: count }, (_, i) => activityItem(String(i), { item_number: i + 1 }));
-    render(ActivityFeed, { props: { compact: false, onSelectItem: vi.fn() } });
+    const { container } = render(ActivityFeed, { props: { compact: false, onSelectItem: vi.fn() } });
     const viewport = await screen.findByRole("region", { name: "Threaded activity" });
     await vi.waitFor(() => expect(viewport.scrollTop).toBe(600));
+    expect(container.querySelectorAll(".item-row")).toHaveLength(count);
     viewport.scrollTop = 300;
     await fireEvent.scroll(viewport);
     expect(setScrollPosition).toHaveBeenLastCalledWith(300, count);
@@ -610,8 +624,10 @@ describe("ActivityFeed compact mode", () => {
 
   it("selects a single PR or issue author from the Author flyout", async () => {
     render(ActivityFeed, { props: { compact: false } });
+    expect(loadActivityAuthors).not.toHaveBeenCalled();
 
     await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
+    expect(loadActivityAuthors).toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
     const flyout = screen.getByRole("dialog", { name: "Author" });
     expect(within(flyout).getByRole("button", { name: "Anyone" }).getAttribute("aria-pressed")).toBe("true");

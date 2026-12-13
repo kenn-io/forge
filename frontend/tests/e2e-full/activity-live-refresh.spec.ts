@@ -341,20 +341,20 @@ test("accepted detail sync reconciles Activity after its selection closes", asyn
 test("SSE comment refresh does not promote the commenter to an Activity author candidate", async ({ page }) => {
   const server = await startIsolatedE2EServer();
   try {
-    const initialAuthors = page.waitForResponse((response) =>
-      new URL(response.url()).pathname.endsWith("/api/v1/activity/authors"),
-    );
     const streamRequested = page.waitForRequest((request) =>
       new URL(request.url()).pathname.endsWith("/api/v1/events"),
     );
     await page.goto(`${server.info.base_url}/`);
     await streamRequested;
-    expect((await initialAuthors).status()).toBe(200);
     await expect(page.locator(".activity-table .activity-row").first()).toBeVisible();
 
     const filtersTrigger = page.locator(".activity-feed .kit-filter-dropdown__btn");
     const filtersPanel = page.locator(".kit-filter-dropdown__panel");
+    const initialAuthors = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith("/api/v1/activity/authors"),
+    );
     await filtersTrigger.click();
+    expect((await initialAuthors).status()).toBe(200);
     const authorTrigger = filtersPanel.getByRole("button", { name: /^Author/ });
     const authors = page.getByRole("dialog", { name: "Author" });
     await authorTrigger.click();

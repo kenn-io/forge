@@ -2,45 +2,43 @@ package db
 
 import (
 	"context"
-	"database/sql"
-	"fmt"
+	"errors"
 	"slices"
+	"sync"
 )
 
-// ListCollapsedActivityProjection reads the hidden-event high-water mark,
-// directly rendered rows, and authoritative parents from one SQLite snapshot.
+// ListCollapsedActivityProjection reads the hidden-event high-water mark, then
+// the directly rendered rows and authoritative parents on separate read
+// connections. The cursor comes first so the next poll picks up newer events.
+// The reads share no snapshot: other changes that land between them can be
+// missing, or leave standalone rows and threads disagreeing (for example, on
+// whether a repository is private), until a full refresh.
 func (d *DB) ListCollapsedActivityProjection(
 	ctx context.Context,
 	opts ListActivityProjectionOpts,
 ) (ActivityProjection, error) {
-	tx, err := d.ro.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return ActivityProjection{}, fmt.Errorf("begin collapsed activity projection: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	eventCursor, err := activityEventCursorWithQueryer(ctx, tx, opts.ListActivityOpts)
+	eventCursor, err := activityEventCursorWithQueryer(ctx, d.roStmts, opts.ListActivityOpts)
 	if err != nil {
 		return ActivityProjection{}, err
 	}
 
-	directOpts := opts.ListActivityOpts
-	directOpts.DirectProjectionOnly = true
-	directRows, err := listActivityWithQueryer(ctx, tx, directOpts)
-	if err != nil {
-		return ActivityProjection{}, err
-	}
+	var directRows []ActivityItem
+	var directErr error
+	var direct sync.WaitGroup
+	direct.Go(func() {
+		directOpts := opts.ListActivityOpts
+		directOpts.DirectProjectionOnly = true
+		directRows, directErr = listActivityWithQueryer(ctx, d.roStmts, directOpts)
+	})
 
 	subjectLimit := opts.SubjectLimit
 	if subjectLimit <= 0 {
 		subjectLimit = opts.Limit
 	}
-	subjects, err := listActivitySubjectsWithQueryer(ctx, tx, ActivitySubjectsOpts(opts.ListActivityOpts, opts.SubjectBefore, subjectLimit))
-	if err != nil {
+	subjects, err := listActivitySubjectsWithQueryer(ctx, d.roStmts, ActivitySubjectsOpts(opts.ListActivityOpts, opts.SubjectBefore, subjectLimit))
+	direct.Wait()
+	if err := errors.Join(directErr, err); err != nil {
 		return ActivityProjection{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return ActivityProjection{}, fmt.Errorf("commit collapsed activity projection: %w", err)
 	}
 	return ActivityProjection{
 		DirectRows:  directRows,

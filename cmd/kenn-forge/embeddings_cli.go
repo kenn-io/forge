@@ -95,7 +95,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 				confirmed = true
 				return true, nil
 			}
-			if !stdinIsTerminal(stdin) {
+			if !isTerminal(stdin) {
 				return false, errors.New("non-interactive setup requires --yes")
 			}
 			ok, err := confirmFleetSetup(stdin, stderr)

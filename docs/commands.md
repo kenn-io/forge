@@ -32,7 +32,9 @@ kenn-forge daemon stop
 Both `daemon start` and `daemon stop` are idempotent. `daemon start` returns
 after the daemon publishes its ready identity. If a compatible process is
 already running, `daemon start` safely reuses it. After you change startup
-configuration or replace the binary, run `daemon restart`.
+configuration or replace the binary, run `daemon restart`. At a terminal, if
+the running daemon is from an older release, `daemon start` offers to replace
+it.
 
 On Unix, `daemon stop` sends SIGTERM once. If the daemon does not exit within
 2 minutes 16 seconds, which the CLI prints as `2m16s`, the command leaves it

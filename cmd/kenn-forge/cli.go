@@ -40,7 +40,15 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 		opts.RunServer = runServer
 	}
 	if opts.DaemonRunner == nil {
-		opts.DaemonRunner = newDaemonLifecycle(defaultDaemonLifecycleDeps())
+		deps := defaultDaemonLifecycleDeps()
+		// The question goes to stderr, so a redirected stderr would hide it
+		// while the command waits for an answer.
+		if isTerminal(opts.Stdin) && isTerminal(opts.Stderr) {
+			deps.confirm = func(question string) (bool, error) {
+				return confirmYesNo(opts.Stdin, opts.Stderr, question, "restart confirmation")
+			}
+		}
+		opts.DaemonRunner = newDaemonLifecycle(deps)
 	}
 	root := &cobra.Command{
 		Use:               "kenn-forge",
@@ -79,7 +87,7 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 			Runner:                opts.FleetRunner,
 			SetupRunner:           opts.FleetSetupRunner,
 			ReadInteractiveSecret: opts.ReadInteractiveSecret,
-			StdinIsTerminal:       stdinIsTerminal(opts.Stdin),
+			StdinIsTerminal:       isTerminal(opts.Stdin),
 		}),
 		newMCPCommand(opts.Stdout, loadMCPQuickstart),
 		newTerminalCommand(opts.Stdout),

@@ -1,0 +1,238 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
+	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/runtimelock"
+	"go.kenn.io/forge/internal/server"
+	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
+	"go.kenn.io/forge/internal/testutil/reposeed"
+	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
+	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/platform"
+)
+
+const gitCredentialTestToken = "synthetic-host-token"
+
+type fixedTokenSource struct{}
+
+func (fixedTokenSource) Token(context.Context) (string, error) { return gitCredentialTestToken, nil }
+func (fixedTokenSource) Invalidate(string)                     {}
+func (fixedTokenSource) Descriptor() tokenauth.Descriptor      { return tokenauth.Descriptor{} }
+
+// A real git push from a pull request workspace to a host that demands a
+// password, with no sign-in other than the token Forge holds.
+func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real git push against a running server")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	root := t.TempDir()
+	runner := gitsafe.Runner()
+	git := func(dir string, args ...string) string {
+		out, stderr, err := runner.Run(t.Context(), dir, nil, args...)
+		require.NoError(err, "git %v: %s%s", args, out, stderr)
+		return strings.TrimSpace(string(out))
+	}
+
+	projects := filepath.Join(root, "remote")
+	remote := filepath.Join(projects, "acme", "widget.git")
+	require.NoError(os.MkdirAll(remote, 0o755))
+	git(remote, "init", "--bare", "--initial-branch=main")
+	git(remote, "config", "http.receivepack", "true")
+	work := filepath.Join(root, "work")
+	git(root, "clone", remote, work)
+	git(work, "config", "user.email", "test@test.com")
+	git(work, "config", "user.name", "Test")
+	git(work, "commit", "--allow-empty", "-m", "base commit")
+	git(work, "push", "origin", "HEAD:main")
+	git(work, "commit", "--allow-empty", "-m", "feature commit")
+	git(work, "push", "origin", "HEAD:feature", "HEAD:refs/pull/1/head")
+
+	gitPath, err := exec.LookPath("git")
+	require.NoError(err)
+	backend := &cgi.Handler{
+		Path: gitPath, Args: []string{"http-backend"},
+		Env: []string{"GIT_PROJECT_ROOT=" + projects, "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=x", "GIT_CONFIG_NOSYSTEM=1"},
+	}
+	gitHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, password, ok := r.BasicAuth(); !ok || user != "x-access-token" || password != gitCredentialTestToken {
+			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(gitHost.Close)
+	host := strings.TrimPrefix(gitHost.URL, "http://")
+	cloneURL := gitHost.URL + "/acme/widget.git"
+
+	clones := gitclone.New(filepath.Join(root, "clones"), gitclone.HostSources{host: fixedTokenSource{}})
+	t.Cleanup(clones.Wait)
+	identity := serverfake.VerifiedGitHubRepoIdentity(host, "acme", "widget")
+	bare, err := clones.ClonePathForContext(
+		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: identity.Key}),
+		"github", host, "acme", "widget",
+	)
+	require.NoError(err)
+	require.NoError(os.MkdirAll(filepath.Dir(bare), 0o755))
+	git(root, "clone", "--bare", remote, bare)
+	git(bare, "remote", "set-url", "origin", cloneURL)
+
+	dataDir := filepath.Join(root, "data")
+	configPath := filepath.Join(root, "config.toml")
+	require.NoError(os.WriteFile(configPath, fmt.Appendf(nil, "data_dir = %q\n", filepath.ToSlash(dataDir)), 0o600))
+	require.NoError(os.MkdirAll(dataDir, 0o700))
+	daemonToken, err := runtimelock.EnsureAuthToken(dataDir)
+	require.NoError(err)
+
+	database := dbtest.Open(t)
+	syncer := ghclient.NewSyncer(
+		map[string]ghclient.Client{host: &serverfake.MockGH{}}, database, nil,
+		[]ghclient.RepoRef{{Owner: "acme", Name: "widget", PlatformHost: host}}, time.Minute, nil, nil,
+	)
+	t.Cleanup(syncer.Stop)
+	srv := server.NewWithConfig(
+		database, syncer, clones, nil,
+		&config.Config{BasePath: "/", Tmux: config.Tmux{Command: []string{filepath.Join(root, "missing-tmux")}}},
+		configPath,
+		server.ServerOptions{
+			WorktreeDir:                        filepath.Join(root, "worktrees"),
+			DisableWorkspaceBackgroundMonitors: true,
+			DisableWorkspaceEnrichment:         true,
+			PtyOwnerInProcess:                  true,
+			HostCheckAllowLoopbackAnyPort:      true,
+			HostCheck:                          authapi.HostCheckOptions{Bind: config.HostKey{Host: "127.0.0.1", Port: "8091"}},
+			DaemonAccess:                       authapi.DaemonAccessOptions{Token: daemonToken},
+		},
+	)
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	var asked atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/git-credential") {
+			asked.Add(1)
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	t.Cleanup(daemon.Close)
+	lock, err := runtimelock.Acquire(t.Context(), dataDir)
+	require.NoError(err)
+	t.Cleanup(func() { _ = lock.Release() })
+	require.NoError(lock.WriteMetadata(runtimelock.Metadata{
+		PID: os.Getpid(), ListenAddr: strings.TrimPrefix(daemon.URL, "http://"),
+		TokenPath: runtimelock.AuthTokenPath(dataDir),
+	}))
+
+	serverfake.SeedPROnHost(t, database, host, "acme", "widget", 1,
+		func(pr *db.MergeRequest) { pr.HeadRepoCloneURL = cloneURL })
+
+	call := func(method, path, token string, body any) (int, []byte) {
+		payload, err := json.Marshal(body)
+		require.NoError(err)
+		req, err := http.NewRequestWithContext(t.Context(), method, daemon.URL+"/api/v1"+path, bytes.NewReader(payload))
+		require.NoError(err)
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := daemon.Client().Do(req)
+		require.NoError(err)
+		defer resp.Body.Close()
+		out, err := io.ReadAll(resp.Body)
+		require.NoError(err)
+		return resp.StatusCode, out
+	}
+	status, body := call(http.MethodPost, "/workspaces", "", map[string]any{
+		"provider": "github", "platform_host": host, "platform_repo_id": reposeed.SyntheticID(identity),
+		"owner": "acme", "name": "widget", "mr_number": 1,
+	})
+	require.Equal(http.StatusAccepted, status, string(body))
+	var created struct {
+		ID string `json:"id"`
+	}
+	require.NoError(json.Unmarshal(body, &created))
+	var workspace struct {
+		Status       string `json:"status"`
+		WorktreePath string `json:"worktree_path"`
+		ErrorMessage string `json:"error_message"`
+	}
+	require.Eventually(func() bool {
+		_, body := call(http.MethodGet, "/workspaces/"+created.ID, "", nil)
+		require.NoError(json.Unmarshal(body, &workspace))
+		return workspace.Status == "ready" || workspace.Status == "error"
+	}, 30*time.Second, 50*time.Millisecond)
+	require.Equal("ready", workspace.Status, workspace.ErrorMessage)
+	worktree := workspace.WorktreePath
+
+	push := func() {
+		git(worktree, "commit", "--allow-empty", "-m", "agent commit")
+		git(worktree, "push")
+		assert.Equal(git(worktree, "rev-parse", "HEAD"), git(remote, "rev-parse", "feature"))
+	}
+	git(worktree, "config", "user.email", "test@test.com")
+	git(worktree, "config", "user.name", "Test")
+	push()
+	assert.Positive(asked.Load())
+	assert.NotContains(git(worktree, "config", "--list"), gitCredentialTestToken)
+
+	// Another repository on the same host never reaches Forge's helper.
+	before := asked.Load()
+	_, _, err = runner.Run(t.Context(), worktree, nil, "ls-remote", gitHost.URL+"/acme/other.git")
+	require.Error(err)
+	assert.Equal(before, asked.Load())
+
+	// A sign-in the user already has answers first.
+	signedIn := gitsafe.MutableRunner(t)
+	_, stderr, err := signedIn.Run(t.Context(), worktree, nil, "config", "--global", "credential.helper",
+		`!f() { test "$1" = get && echo username=x-access-token && echo password=`+gitCredentialTestToken+`; }; f`)
+	require.NoError(err, string(stderr))
+	runner = signedIn
+	push()
+	assert.Equal(before, asked.Load())
+
+	// The route demands the daemon token even with API authentication off.
+	request := map[string]any{"protocol": "http", "host": host}
+	path := "/workspaces/" + created.ID + "/git-credential"
+	status, _ = call(http.MethodPost, path, "", request)
+	assert.Equal(http.StatusUnauthorized, status)
+	status, _ = call(http.MethodPost, path, daemonToken, request)
+	assert.Equal(http.StatusOK, status)
+	status, _ = call(http.MethodPost, path, daemonToken, map[string]any{"protocol": "http", "host": "other.test"})
+	assert.Equal(http.StatusNotFound, status)
+}
+
+func TestGitCredentialHelperStaysSilentWithoutForge(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(configPath, fmt.Appendf(nil, "data_dir = %q\n", filepath.ToSlash(t.TempDir())), 0o600))
+	for _, action := range []string{"get", "store", "erase"} {
+		var out bytes.Buffer
+		cmd := newGitCredentialCommand(strings.NewReader("protocol=https\nhost=github.com\n\n"), &out)
+		cmd.SetArgs([]string{"--workspace", "ws-1", "--config", configPath, action})
+
+		require.NoError(t, cmd.ExecuteContext(t.Context()), action)
+		assert.Empty(t, out.String(), action)
+	}
+}

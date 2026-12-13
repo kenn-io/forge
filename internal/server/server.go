@@ -871,6 +871,12 @@ func newServer(
 				panic(fmt.Errorf("resolve worker executable: %w", err))
 			}
 			s.workspaces.SetExecutionWorker(cfg.ExecutionWorker, executable)
+		} else if cfgPath != "" {
+			executable, err := os.Executable()
+			if err != nil {
+				panic(fmt.Errorf("resolve executable: %w", err))
+			}
+			s.workspaces.SetGitCredentialHelper(executable, cfgPath)
 		}
 		s.workspaces.SetNow(workspaceNow)
 		s.workspaces.SetLaunchSpecResolver(launchSpecResolver)
@@ -995,6 +1001,7 @@ func newServer(
 	s.workspaceAPI = workspaceapi.New(workspaceapi.Deps{
 		RepositoryWorktrees: repositoryWorktrees,
 		ExecutionWorker:     executionWorker,
+		DaemonToken:         options.DaemonAccess.Token,
 		DB:                  database,
 		Resolver:            repoResolver,
 		Syncer:              syncer,

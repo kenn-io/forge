@@ -12821,6 +12821,40 @@ func (o *GetWorkspaceFilesRequestOptions) GetHeader() (map[string]string, error)
 	return nil, nil
 }
 
+// GetWorkspaceGitCredentialRequestOptions is the options needed to make a request to GetWorkspaceGitCredential.
+type GetWorkspaceGitCredentialRequestOptions struct {
+	PathParams *GetWorkspaceGitCredentialPath
+	Body       *GetWorkspaceGitCredentialBody
+	Header     *GetWorkspaceGitCredentialHeaders
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
+}
+
 // ListWorkspaceKataLinksRequestOptions is the options needed to make a request to ListWorkspaceKataLinks.
 type ListWorkspaceKataLinksRequestOptions struct {
 	PathParams *ListWorkspaceKataLinksPath
@@ -14222,6 +14256,7 @@ type ClientInterface interface {
 	WatchWorkspaceDiffWithResponse(ctx context.Context, options *WatchWorkspaceDiffRequestOptions, reqEditors ...runtime.RequestEditorFn) (*WatchWorkspaceDiffResp, error)
 	GetWorkspaceFilePreviewWithResponse(ctx context.Context, options *GetWorkspaceFilePreviewRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceFilePreviewResp, error)
 	GetWorkspaceFilesWithResponse(ctx context.Context, options *GetWorkspaceFilesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceFilesResp, error)
+	GetWorkspaceGitCredentialWithResponse(ctx context.Context, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceGitCredentialResp, error)
 	ListWorkspaceKataLinksWithResponse(ctx context.Context, options *ListWorkspaceKataLinksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkspaceKataLinksResp, error)
 	CreateWorkspaceKataLinkWithResponse(ctx context.Context, options *CreateWorkspaceKataLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateWorkspaceKataLinkResp, error)
 	DeleteWorkspaceKataLinkWithResponse(ctx context.Context, options *DeleteWorkspaceKataLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteWorkspaceKataLinkResp, error)
@@ -43366,6 +43401,75 @@ func (c *Client) GetWorkspaceFilesWithResponse(ctx context.Context, options *Get
 	}
 }
 
+// GetWorkspaceGitCredential Answer a Git credential request from a workspace
+func (c *Client) GetWorkspaceGitCredentialWithResponse(ctx context.Context, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceGitCredentialResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/workspaces/{id}/git-credential",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/workspaces/{id}/git-credential")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetWorkspaceGitCredentialResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetWorkspaceGitCredentialErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetWorkspaceGitCredentialResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceGitCredentialResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetWorkspaceGitCredentialErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceGitCredentialErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // ListWorkspaceKataLinks List effective Kata links
 func (c *Client) ListWorkspaceKataLinksWithResponse(ctx context.Context, options *ListWorkspaceKataLinksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkspaceKataLinksResp, error) {
 	var err error
@@ -52436,6 +52540,22 @@ func (c *Client) GetWorkspaceFilesRaw(ctx context.Context, httpClient *http.Clie
 	return httpClient.Do(req)
 }
 
+// GetWorkspaceGitCredentialRaw returns an unread response. The caller must close its body.
+func (c *Client) GetWorkspaceGitCredentialRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/workspaces/{id}/git-credential",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ListWorkspaceKataLinksRaw returns an unread response. The caller must close its body.
 func (c *Client) ListWorkspaceKataLinksRaw(ctx context.Context, httpClient *http.Client, options *ListWorkspaceKataLinksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -60680,6 +60800,23 @@ func NewGetWorkspaceFilesRequest(ctx context.Context, baseURL string, options *G
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewGetWorkspaceGitCredentialRequest constructs a typed request for a caller-owned transport.
+func NewGetWorkspaceGitCredentialRequest(ctx context.Context, baseURL string, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/workspaces/{id}/git-credential",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewListWorkspaceKataLinksRequest constructs a typed request for a caller-owned transport.
 func NewListWorkspaceKataLinksRequest(ctx context.Context, baseURL string, options *ListWorkspaceKataLinksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -61944,6 +62081,10 @@ type GetMarkdownMediaHeaders struct {
 
 type StoreTerminalPasteImageHeaders struct {
 	ContentType *string `json:"Content-Type,omitempty"`
+}
+
+type GetWorkspaceGitCredentialHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
 }
 
 type ListWorkflowRunsPath struct {
@@ -64012,6 +64153,10 @@ type GetWorkspaceFilesPath struct {
 	ID string `json:"id"`
 }
 
+type GetWorkspaceGitCredentialPath struct {
+	ID string `json:"id"`
+}
+
 type ListWorkspaceKataLinksPath struct {
 	ID string `json:"id"`
 }
@@ -64494,6 +64639,8 @@ type RefreshWorkerContextBody = WorkspaceLaunchSpec
 type UpdateWorkerWorkspaceTargetBody = WorkerWorkspaceTargetRequest
 
 type CreateWorkspaceBody = CreateWorkspaceInputBody
+
+type GetWorkspaceGitCredentialBody = GetWorkspaceGitCredentialInputBody
 
 type CreateWorkspaceKataLinkBody = KataCreateLinkRequest
 
@@ -67082,6 +67229,10 @@ type GetWorkspaceFilePreviewErrorResponse = ProblemError
 type GetWorkspaceFilesResponse = FilesResponse
 
 type GetWorkspaceFilesErrorResponse = ProblemError
+
+type GetWorkspaceGitCredentialResponse = GetWorkspaceGitCredentialOutputBody
+
+type GetWorkspaceGitCredentialErrorResponse = ProblemError
 
 type ListWorkspaceKataLinksResponse = KataEffectiveLinksResponse
 
@@ -71064,6 +71215,15 @@ type GetWorkspaceFilesResp struct {
 	ApplicationProblemPlusJSONDefault *GetWorkspaceFilesErrorResponse
 }
 
+type GetWorkspaceGitCredentialResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetWorkspaceGitCredentialErrorResponse
+	JSON200                           *GetWorkspaceGitCredentialResponse
+	ApplicationProblemPlusJSONDefault *GetWorkspaceGitCredentialErrorResponse
+}
+
 type ListWorkspaceKataLinksResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -72837,6 +72997,20 @@ type GetPullsInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string        `json:"$schema,omitempty"`
 	Items  []ItemIdentity `json:"items"`
+}
+
+type GetWorkspaceGitCredentialInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema   *string `json:"$schema,omitempty"`
+	Host     string  `json:"host"`
+	Protocol string  `json:"protocol"`
+}
+
+type GetWorkspaceGitCredentialOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema   *string `json:"$schema,omitempty"`
+	Password string  `json:"password"`
+	Username string  `json:"username"`
 }
 
 type GhShimResponse struct {

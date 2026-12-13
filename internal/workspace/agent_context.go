@@ -345,6 +345,10 @@ func (m *Manager) PrepareAgentLaunchContext(
 	if err := refreshManagedCloneExclude(ctx, summary.WorktreePath); err != nil {
 		slog.Warn("refresh workspace exclude file", "workspace_id", workspace.ID, "err", err)
 	}
+	// Workspaces set up before Forge added the helper get it here.
+	if err := m.configureGitCredentialHelper(ctx, workspace, summary.WorktreePath); err != nil {
+		slog.Warn("configure workspace git credential helper", "workspace_id", workspace.ID, "err", err)
+	}
 
 	relPath := agentContextRelPath(opts.TargetKey)
 	if relPath == "" {

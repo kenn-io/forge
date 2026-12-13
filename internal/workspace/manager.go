@@ -48,6 +48,7 @@ import (
 type Manager struct {
 	executionWorker           config.ExecutionWorker
 	credentialHelper          string
+	gitCredentialCommand      []string
 	db                        *db.DB
 	worktreeDir               string
 	clones                    *gitclone.Manager
@@ -1572,6 +1573,11 @@ func (m *Manager) SetupWithOptions(
 	nextStage("finalize")
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+	}
+	// Without the helper the workspace still works; only Git commands run in it
+	// lose Forge's token.
+	if err := m.configureGitCredentialHelper(ctx, ws, ws.WorktreePath); err != nil {
+		slog.Warn("configure workspace git credential helper", "workspace_id", ws.ID, "err", err)
 	}
 	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
 		branchErr := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {

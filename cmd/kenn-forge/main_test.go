@@ -48,6 +48,16 @@ func TestMain(m *testing.M) {
 	if code, ok := testtmux.CommandWrapperExitCode(); ok {
 		os.Exit(code)
 	}
+	// Workspace Git settings name the server's executable, which in these tests
+	// is this binary: answer Git as the real command would.
+	if len(os.Args) > 1 && os.Args[1] == "git-credential" {
+		cmd := newGitCredentialCommand(os.Stdin, os.Stdout)
+		cmd.SetArgs(os.Args[2:])
+		if err := cmd.Execute(); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if err := gitsafe.PinGoDirectories(); err != nil {
 		panic(err)
 	}

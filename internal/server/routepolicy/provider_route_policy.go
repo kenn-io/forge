@@ -43,6 +43,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "test-acp-agent", Owner: NodeLocal},
 	{OperationID: "probe-acp-options", Owner: NodeLocal},
 	{OperationID: "update-workspace-view-state", Owner: NodeLocal},
+	{OperationID: "get-workspace-git-credential", Owner: NodeLocal},
 	{OperationID: "get-workspace-view-state", Owner: NodeLocal},
 	{OperationID: "update-fleet-workspace-view-state", Owner: NodeLocal},
 	{OperationID: "get-fleet-workspace-view-state", Owner: NodeLocal},

@@ -4048,6 +4048,42 @@ components:
       required:
         - items
       type: object
+    GetWorkspaceGitCredentialInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/GetWorkspaceGitCredentialInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        host:
+          type: string
+        protocol:
+          type: string
+      required:
+        - protocol
+        - host
+      type: object
+    GetWorkspaceGitCredentialOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/GetWorkspaceGitCredentialOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        password:
+          type: string
+        username:
+          type: string
+      required:
+        - username
+        - password
+      type: object
     GhShimResponse:
       additionalProperties: false
       properties:
@@ -32167,6 +32203,41 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Get workspace files
+      tags:
+        - Workspaces
+  /workspaces/{id}/git-credential:
+    post:
+      operationId: get-workspace-git-credential
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: Authorization
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GetWorkspaceGitCredentialInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GetWorkspaceGitCredentialOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Answer a Git credential request from a workspace
       tags:
         - Workspaces
   /workspaces/{id}/kata-links:

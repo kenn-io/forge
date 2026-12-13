@@ -18,7 +18,7 @@ changed in the latest release, read the [Changelog](changelog.md).
   <a class="md-button" href="quickstart/">Quick start</a>
 </div>
 
-<p class="docs-download-meta"><span data-download-version></span>Linux, macOS, Windows, and Android. Also on <a href="https://pypi.org/project/kenn-forge/">PyPI</a>: <code>uv tool install kenn-forge</code></p>
+<p class="docs-download-meta"><span data-download-version></span>Linux, macOS, Windows, and Android</p>
 
 Forge helps you answer four daily questions:
 

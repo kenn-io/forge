@@ -58,14 +58,7 @@ Provider capabilities vary. kenn-forge shows unsupported actions as unavailable.
 
 ## Installation
 
-On Linux, macOS, or Windows, install from
-[PyPI](https://pypi.org/project/kenn-forge/):
-
-```sh
-uv tool install kenn-forge   # or: pip install kenn-forge
-```
-
-Or download the archive for your system from
+Download the archive for your system from
 [GitHub Releases](https://github.com/kenn-io/forge/releases). Releases
 include a `SHA256SUMS` file.
 
@@ -80,7 +73,12 @@ include a `SHA256SUMS` file.
 | Android | Universal | `forge_<version>_android.apk` |
 
 On Linux, macOS, and Windows, extract the archive and move `kenn-forge` or
-`kenn-forge.exe` to a directory on your `PATH`.
+`kenn-forge.exe` to a directory on your `PATH`. The binary is also on
+[PyPI](https://pypi.org/project/kenn-forge/):
+
+```sh
+uv tool install kenn-forge   # or: pip install kenn-forge
+```
 
 The Android APK installs a client app for phones and tablets that connects to a
 Forge server you already run. Install the APK, open the app, and enter the

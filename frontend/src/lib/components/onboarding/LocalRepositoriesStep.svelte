@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, Spinner, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, Disclosure, Spinner, TextInput } from "@kenn-io/kit-ui";
   import LaptopIcon from "@lucide/svelte/icons/laptop";
   import { normalizeRepositoryPath, type LocalRepositories } from "../../onboarding/local-repositories.svelte.js";
   let { local }: { local: LocalRepositories } = $props();
@@ -17,7 +17,16 @@
   <div class="heading"><LaptopIcon size={18} /><div><h2>On this computer</h2><span>Works without an account.</span></div></div>
   {#if local.loading}<p role="status"><Spinner size={16} /> Looking in your code folders…</p>{/if}
   {#if !local.loading && local.rows.length === 0}
-    <p>No repositories found.{#if local.searchedDirs.length}{" "}Looked in {local.searchedDirs.map(displayPath).join(", ")}. Add one under Other location.{/if}</p>
+    <div class="empty">
+      <p>No repositories found. Add one under Other location.</p>
+      {#if local.searchedDirs.length}
+        <Disclosure variant="plain" class="folders" title="Folders searched">
+          <ul>
+            {#each local.searchedDirs as dir (dir)}<li>{displayPath(dir)}</li>{/each}
+          </ul>
+        </Disclosure>
+      {/if}
+    </div>
   {/if}
   {#if local.error}<p role="alert">{local.error}</p>{/if}
   {#each local.rows as row (row.path)}
@@ -40,7 +49,10 @@
   .heading { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); background: var(--bg-inset); border-bottom: 1px solid var(--border-muted); }
   .heading :global(svg), .heading span { color: var(--text-muted); }
   .heading span { font-size: var(--font-size-sm); }
-  .local-list > p, .row, .path { padding: var(--space-4) var(--space-5); margin: 0; }
+  .local-list > p, .empty, .row, .path { padding: var(--space-4) var(--space-5); margin: 0; }
+  .empty p { margin: 0; }
+  .empty :global(.folders) { margin-top: var(--space-2); color: var(--text-muted); }
+  ul { margin: 0; padding: 0; list-style: none; color: var(--text-muted); columns: 16rem; column-gap: var(--space-5); font-family: var(--font-mono); overflow-wrap: anywhere; }
   .row { border-bottom: 1px solid var(--border-muted); }
   .row p { color: var(--text-danger); overflow-wrap: anywhere; }
   .row :global(.kit-checkbox) { align-items: flex-start; }

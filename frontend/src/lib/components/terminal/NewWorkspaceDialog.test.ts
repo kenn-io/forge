@@ -66,6 +66,7 @@ vi.mock("../../app/runtime-context.js", () => ({
 
 vi.mock("../../stores/router.svelte.js", () => ({
   navigate: (path: string) => mockNavigate(path),
+  withBasePath: (path: string) => path,
 }));
 
 function repoFixture(
@@ -1708,6 +1709,17 @@ describe("NewWorkspaceDialog", () => {
     await rerender({ open: true });
     await waitFor(() => expect(repoPicker().textContent).toContain("Loading repositories"));
     expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+  });
+
+  it("closes and opens Add project from the empty repository picker", async () => {
+    mockGet.mockResolvedValue({ data: [] });
+    const onClose = vi.fn();
+    await renderDialog({ onClose });
+
+    await fireEvent.click(await screen.findByRole("link", { name: "Add a local repository" }));
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(mockNavigate).toHaveBeenCalledWith("/project-intake");
   });
 
   it.each(["problem", "rejection"])(

@@ -35,24 +35,36 @@ function workflow(inputs: NonNullable<Workflow["inputs"]> = []): Workflow {
 }
 
 describe("WorkflowDispatchForm", () => {
-  it.each(["choice", "environment"] as const)("distinguishes the default action from a %s value with the same name", async (type) => {
-    const onsubmit = vi.fn();
-    render(WorkflowDispatchForm, {
-      workflow: workflow([{ name: "target", type, required: false, has_default: true, default: "", ...(type === "choice" ? { options: ["Use workflow default"] } : {}) }]),
-      environments: [{ name: "Use workflow default" }],
-      initialRef: "main",
-      operation: available,
-      state: { kind: "idle" },
-      onsubmit,
-    });
+  it.each(["choice", "environment"] as const)(
+    "distinguishes the default action from a %s value with the same name",
+    async (type) => {
+      const onsubmit = vi.fn();
+      render(WorkflowDispatchForm, {
+        workflow: workflow([
+          {
+            name: "target",
+            type,
+            required: false,
+            has_default: true,
+            default: "",
+            ...(type === "choice" ? { options: ["Use workflow default"] } : {}),
+          },
+        ]),
+        environments: [{ name: "Use workflow default" }],
+        initialRef: "main",
+        operation: available,
+        state: { kind: "idle" },
+        onsubmit,
+      });
 
-    expect(dropdown("target").textContent).toContain("Use workflow default");
-    await chooseDropdownOption("target", "Value: Use workflow default");
-    await chooseDropdownOption("target", "Use workflow default");
-    await chooseDropdownOption("target", "Value: Use workflow default");
-    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
-    expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "Use workflow default" } });
-  });
+      expect(dropdown("target").textContent).toContain("Use workflow default");
+      await chooseDropdownOption("target", "Value: Use workflow default");
+      await chooseDropdownOption("target", "Use workflow default");
+      await chooseDropdownOption("target", "Value: Use workflow default");
+      await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+      expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { target: "Use workflow default" } });
+    },
+  );
   it("renders and submits typed defaults in declared control order", async () => {
     const onsubmit = vi.fn();
     const { container } = render(WorkflowDispatchForm, {

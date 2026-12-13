@@ -24,6 +24,7 @@
   import { isSafeExternalHTTPURL } from "../../utils/safe-external-url.js";
   import KataIssueDetailView from "./KataIssueDetailView.svelte";
   import KataLinkDialog from "./KataLinkDialog.svelte";
+  import UnbrokenFlags from "./UnbrokenFlags.svelte";
 
   interface Props {
     subject: KataLinksSubject;
@@ -424,7 +425,7 @@
           </div>
 
           {#if !effectiveWorkspace && selected.workspace && !selected.workspace.available && selected.workspace.unavailable_reason}
-            <p class="detail-message">{selected.workspace.unavailable_reason}</p>
+            <p class="detail-message"><UnbrokenFlags text={selected.workspace.unavailable_reason} /></p>
           {/if}
 
           {#if selected.unavailable_reason}

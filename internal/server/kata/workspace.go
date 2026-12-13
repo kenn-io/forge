@@ -820,7 +820,7 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 	return kataProjectTOML{
 		UID:      strings.TrimSpace(doc.Project.UID),
 		Identity: strings.TrimSpace(doc.Project.Identity),
-		Name:     strings.TrimSpace(doc.Project.Name),
+		Name:     cmp.Or(strings.TrimSpace(doc.Project.Name), strings.TrimSpace(doc.Project.Identity[strings.LastIndexAny(doc.Project.Identity, "/:")+1:])),
 	}, true
 }
 

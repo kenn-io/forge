@@ -1795,7 +1795,7 @@ func TestKataWorkspaceLocalProjectBindingVersionAndLegacyIdentity(t *testing.T) 
 		t.Helper()
 		require.NoError(t, os.WriteFile(filepath.Join(path, ".kata.toml"), []byte(content), 0o644))
 	}
-	write(first, "version = 1\n[project]\nidentity = \"github.com/example/widget\"\nname = \"Widget\"\n")
+	write(first, "version = 1\n[project]\nidentity = \"github.com/example/widget\"\n")
 	write(second, "version = 999\n[project]\nname = \"Widget\"\n")
 	target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects, "project-widget", "Widget", true)
 	require.Equal(t, 1, matches)

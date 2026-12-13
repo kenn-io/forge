@@ -61,7 +61,7 @@ type scanner interface {
 // Open opens (or creates) a SQLite database at path, enables WAL mode, and
 // runs embedded schema migrations before returning database handles.
 func Open(path string) (*DB, error) {
-	return open(path, true)
+	return open(path, true, connectionDSN)
 }
 
 // OpenPreparedForTest opens a database file that was already initialized from
@@ -69,12 +69,26 @@ func Open(path string) (*DB, error) {
 // test suites can keep per-test DB isolation without paying migration setup on
 // every fixture.
 func OpenPreparedForTest(path string) (*DB, error) {
-	d, err := open(path, false)
+	d, err := open(path, false, connectionDSN)
 	if err != nil {
 		return nil, err
 	}
 	d.retirementGuard = &workspaceRetirementGuard{}
 	return d, nil
+}
+
+// OpenEphemeral opens (or creates) a disposable SQLite database at path with
+// PRAGMA synchronous=OFF, enables WAL mode, and runs embedded schema
+// migrations. Use only for throwaway temp-directory fixtures such as
+// cmd/e2e-server where power-loss durability is unnecessary.
+func OpenEphemeral(path string) (*DB, error) {
+	return open(path, true, ephemeralConnectionDSN)
+}
+
+// OpenPreparedEphemeral opens a disposable database file copied from a
+// migrated template with PRAGMA synchronous=OFF, skipping migration checks.
+func OpenPreparedEphemeral(path string) (*DB, error) {
+	return open(path, false, ephemeralConnectionDSN)
 }
 
 // Connection pool sizing. The writer is a single connection because SQLite
@@ -115,6 +129,11 @@ const connectionDSN = "?_pragma=busy_timeout(5000)" +
 	"&_pragma=mmap_size(268435456)" +
 	"&_pragma=temp_store(MEMORY)"
 
+// ephemeralConnectionDSN keeps every production pragma except synchronous=OFF,
+// avoiding hundreds of fsync calls during disposable fixture setup on slow CI
+// disks where power-loss durability has no value.
+const ephemeralConnectionDSN = connectionDSN + "&_pragma=synchronous(OFF)"
+
 // writerTxLock makes every transaction on the writer pool begin with BEGIN
 // IMMEDIATE. A deferred transaction that reads before it writes cannot wait
 // for the write lock: when another process holds it, SQLite fails the first
@@ -124,13 +143,13 @@ const connectionDSN = "?_pragma=busy_timeout(5000)" +
 // where busy_timeout applies.
 const writerTxLock = "&_txlock=immediate"
 
-func open(path string, initialize bool) (*DB, error) {
-	rw, err := openPool(path+connectionDSN+writerTxLock, writePoolSize)
+func open(path string, initialize bool, dsn string) (*DB, error) {
+	rw, err := openPool(path+dsn+writerTxLock, writePoolSize)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
 
-	ro, err := openPool(path+connectionDSN, readPoolSize)
+	ro, err := openPool(path+dsn, readPoolSize)
 	if err != nil {
 		rw.Close()
 		return nil, fmt.Errorf("open db read-only: %w", err)

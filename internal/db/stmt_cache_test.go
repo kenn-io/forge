@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -58,6 +59,76 @@ func TestOpenAppliesConnectionPragmasToEveryPooledConnection(t *testing.T) {
 	assert.Equal(readPoolSize, d.ReadDB().Stats().MaxOpenConnections)
 	assert.Equal(writePoolSize, d.WriteDB().Stats().MaxOpenConnections)
 	assert.Zero(d.ReadDB().Stats().MaxIdleClosed, "read pool must not close idle connections")
+}
+
+func TestOpenEphemeralDisablesSynchronousWritesOnEveryPooledConnection(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+
+	readPragmas := func(t *testing.T, conn *sql.Conn) map[string]int64 {
+		t.Helper()
+		got := map[string]int64{}
+		for _, name := range []string{"cache_size", "mmap_size", "temp_store", "foreign_keys", "synchronous"} {
+			var value int64
+			require.NoError(conn.QueryRowContext(ctx, "PRAGMA "+name).Scan(&value))
+			got[name] = value
+		}
+		return got
+	}
+	want := map[string]int64{
+		"cache_size":   -65536,
+		"mmap_size":    268435456,
+		"temp_store":   2, // MEMORY
+		"foreign_keys": 1,
+		"synchronous":  0, // OFF for disposable fixtures
+	}
+
+	templatePath := filepath.Join(t.TempDir(), "ephemeral.db")
+	ephemeral, err := OpenEphemeral(templatePath)
+	require.NoError(err)
+
+	var readConns []*sql.Conn
+	for range readPoolSize {
+		conn, connErr := ephemeral.ReadDB().Conn(ctx)
+		require.NoError(connErr)
+		readConns = append(readConns, conn)
+	}
+	for i, conn := range readConns {
+		assert.Equal(want, readPragmas(t, conn), "ephemeral read connection %d", i)
+		require.NoError(conn.Close())
+	}
+	writeConn, err := ephemeral.WriteDB().Conn(ctx)
+	require.NoError(err)
+	assert.Equal(want, readPragmas(t, writeConn), "ephemeral write connection")
+	require.NoError(writeConn.Close())
+
+	_, err = ephemeral.WriteDB().ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(err)
+	require.NoError(ephemeral.Close())
+
+	data, err := os.ReadFile(templatePath)
+	require.NoError(err)
+	copyPath := filepath.Join(t.TempDir(), "prepared.db")
+	require.NoError(os.WriteFile(copyPath, data, 0o600))
+
+	prepared, err := OpenPreparedEphemeral(copyPath)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(prepared.Close()) })
+
+	preparedWrite, err := prepared.WriteDB().Conn(ctx)
+	require.NoError(err)
+	assert.Equal(want, readPragmas(t, preparedWrite), "prepared ephemeral write connection")
+	require.NoError(preparedWrite.Close())
+
+	identity := verifiedTestRepoIdentity("github", "github.com", "acme", "ephemeral")
+	_, err = seedTestRepo(ctx, prepared, identity)
+	require.NoError(err)
+	got, err := prepared.GetRepoByIdentity(ctx, identity)
+	require.NoError(err)
+	require.NotNil(got)
 }
 
 func seedStatementCacheRepos(tb testing.TB, d *DB) RepoIdentity {

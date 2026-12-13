@@ -614,7 +614,6 @@
   }
 
   .workspace-commits-note {
-    margin: 0;
     text-wrap: balance;
   }
 

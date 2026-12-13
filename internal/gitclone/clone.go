@@ -1771,11 +1771,17 @@ func (m *Manager) PushCredential(
 	ctx context.Context, platform, host, owner, name string,
 ) (string, string, error) {
 	ctx = tokenauth.WithMutationAuth(ctx)
-	token, err := resolveGitToken(
-		ctx, m.sourceForRepo(platform, host, owner, name), host, true,
-	)
+	source := m.sourceForRepo(platform, host, owner, name)
+	token, err := resolveGitToken(ctx, source, host, true)
 	if err != nil {
 		return "", "", err
+	}
+	// Git reports a rejection to its helper, not to Forge, so drop any cached
+	// token and read it again in case it has rotated.
+	if invalidateTokenSource(source, token) {
+		if token, err = resolveGitToken(ctx, source, host, true); err != nil {
+			return "", "", err
+		}
 	}
 	username, password := basicAuthCredential(platform, host, token)
 	return username, password, nil

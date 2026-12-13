@@ -130,7 +130,7 @@ func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataD
 	// the account broken, so read it back first.
 	if _, readBackErr := secretfile.Read(path); readBackErr != nil {
 		err = httpapi.BadRequest(httpapi.CodeBadRequest,
-			"the saved token file is not safe to read; remove other users' write access to the data directory and its parents: "+
+			"the saved token file is not safe to read; remove other users' write access to the provider-tokens folder, the data directory, and its parents: "+
 				readBackErr.Error(), nil)
 	} else {
 		restartRequired, err = h.Connect(ctx, kind, host, path)

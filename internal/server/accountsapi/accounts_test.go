@@ -255,27 +255,35 @@ func TestConnectAccountRejectsUnreadableSavedToken(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX mode bits")
 	}
-	dir := privateTempDir(t)
-	tokens := filepath.Join(dir, "provider-tokens")
-	require.NoError(t, os.Mkdir(tokens, 0o700))
-	path := filepath.Join(tokens, "forgejo-code.example.org.token")
-	require.NoError(t, os.WriteFile(path, []byte("old-token"), 0o600))
-	require.NoError(t, os.Chmod(dir, 0o770))
-	connects := 0
-	h := &Handler{
-		List:     func(string, string) ([]Account, string) { return nil, dir },
-		Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
-		Connect:  func(context.Context, string, string, string) (bool, error) { connects++; return false, nil },
+	for _, tc := range []struct{ name, writable string }{
+		{"data directory", "."},
+		{"token folder", "provider-tokens"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := privateTempDir(t)
+			tokens := filepath.Join(dir, "provider-tokens")
+			require.NoError(t, os.Mkdir(tokens, 0o700))
+			path := filepath.Join(tokens, "forgejo-code.example.org.token")
+			require.NoError(t, os.WriteFile(path, []byte("old-token"), 0o600))
+			require.NoError(t, os.Chmod(filepath.Join(dir, tc.writable), 0o770))
+			connects := 0
+			h := &Handler{
+				List:     func(string, string) ([]Account, string) { return nil, dir },
+				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+				Connect:  func(context.Context, string, string, string) (bool, error) { connects++; return false, nil },
+			}
+
+			res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts",
+				`{"kind":"forgejo","host":"code.example.org","token":"new-token"}`)
+
+			require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
+			require.Contains(t, res.Body.String(), "token file")
+			require.Contains(t, res.Body.String(), "provider-tokens")
+			require.NotContains(t, res.Body.String(), dir)
+			require.Zero(t, connects)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "old-token", string(data))
+		})
 	}
-
-	res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts",
-		`{"kind":"forgejo","host":"code.example.org","token":"new-token"}`)
-
-	require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
-	require.Contains(t, res.Body.String(), "token file")
-	require.NotContains(t, res.Body.String(), dir)
-	require.Zero(t, connects)
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "old-token", string(data))
 }

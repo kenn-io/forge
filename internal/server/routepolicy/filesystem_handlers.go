@@ -82,20 +82,17 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: project.DisplayName, LocalPath: project.LocalPath, Added: true})
 		}
 	}
-	add := func(dir string) {
+	add := func(dir string) bool {
 		path, err := pathidentity.CanonicalExisting(dir)
 		if err != nil {
-			return
+			return false
 		}
 		if _, ok := seen[path]; ok {
-			return
-		}
-		// Git rejects leftovers such as a pruned worktree's .git file.
-		if !filesystemPathIsGitDir(ctx, path) {
-			return
+			return true
 		}
 		seen[path] = len(out.Body.Repositories)
 		out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: filepath.Base(dir), LocalPath: path})
+		return true
 	}
 	for _, folder := range []string{
 		"code", "src", "projects", "dev", "repos", "git", "Developer",
@@ -104,8 +101,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 		dir := filepath.Join(home, folder)
 		out.Body.SearchedDirs = append(out.Body.SearchedDirs, dir)
 		for _, child := range childDirs(dir) {
-			if isRepositoryDir(child) {
-				add(child)
+			if isRepositoryDir(child) && add(child) {
 				continue
 			}
 			// One level deeper finds owner folders such as code/org/name.

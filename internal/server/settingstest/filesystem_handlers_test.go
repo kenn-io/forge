@@ -216,11 +216,6 @@ func TestFilesystemRepositories(t *testing.T) {
 	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", ".worktrees", "wt"))
 	fixLogin, err := filepath.EvalSymlinks(filepath.Join(home, "code", "worktrees", "fix-login"))
 	require.NoError(t, err)
-	// A pruned worktree's .git file points nowhere, so it isn't listed.
-	pruned := filepath.Join(home, "code", "pruned")
-	require.NoError(t, os.MkdirAll(pruned, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(pruned, ".git"),
-		[]byte("gitdir: "+filepath.Join(home, "gone")+"\n"), 0o644))
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
 	require.NoError(t, err)
 	custom := filepath.Join(home, "custom")
@@ -256,4 +251,7 @@ func TestFilesystemRepositories(t *testing.T) {
 		delete(expected, repo.Name)
 	}
 	assert.Empty(t, expected)
+	// Discovery only reads files, so it works without git on PATH.
+	t.Setenv("PATH", "")
+	assert.Equal(t, found, list())
 }

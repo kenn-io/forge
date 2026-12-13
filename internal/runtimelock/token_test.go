@@ -108,6 +108,21 @@ func TestEnsureAuthTokenRestrictsExistingMode(t *testing.T) {
 	require.Equal(os.FileMode(0o600), info.Mode().Perm())
 }
 
+// TestEnsureAuthTokenRepairsMaxSizeToken pins that repairing a loose token at
+// the size limit leaves it readable.
+func TestEnsureAuthTokenRepairsMaxSizeToken(t *testing.T) {
+	require := require.New(t)
+	dir := secrettest.Dir(t)
+	want := string(bytes.Repeat([]byte("a"), maxAuthTokenBytes))
+	require.NoError(os.WriteFile(AuthTokenPath(dir), []byte(want), 0o644))
+
+	_, err := EnsureAuthToken(dir)
+	require.NoError(err)
+	got, err := ReadAuthToken(dir)
+	require.NoError(err)
+	require.Equal(want, got)
+}
+
 // TestEnsureAuthTokenReplacesEmptyFile pins that an empty token file
 // is replaced by a fresh mint with restricted mode.
 func TestEnsureAuthTokenReplacesEmptyFile(t *testing.T) {

@@ -71,8 +71,12 @@ func ensureAuthTokenLocked(dataDir string) (string, error) {
 		}
 		token = hex.EncodeToString(raw)
 	}
+	content := token
+	if len(content) < maxAuthTokenBytes {
+		content += "\n"
+	}
 	// ErrPublished means the token is in place and only a later step failed.
-	err = atomicfile.WriteFile(path, []byte(token+"\n"),
+	err = atomicfile.WriteFile(path, []byte(content),
 		atomicfile.WithPrivate(), atomicfile.WithFollowLink())
 	if err == nil || errors.Is(err, atomicfile.ErrPublished) {
 		return token, nil

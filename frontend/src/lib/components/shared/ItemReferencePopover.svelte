@@ -28,7 +28,7 @@
     type ItemPreviewOutcome,
   } from "../../stores/item-preview.js";
   import { isPullMerging } from "../../stores/pull-merges.svelte.js";
-  import { getRoute, getURLChangeCount, type RoutableItemRef } from "../../stores/router.svelte.js";
+  import { getRoute, getURLChangeCount, isPlainPrimaryClick, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { bucketCIChecks, parseCIChecks, safeDiagnosticText } from "../../utils/ci-buckets.js";
   import {
     buildItemReferenceHref,
@@ -567,9 +567,7 @@
   }
 
   function handleTitleClick(event: MouseEvent, preview: ItemPreview): void {
-    const plainClick =
-      event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-    if (!plainClick) return;
+    if (!isPlainPrimaryClick(event)) return;
     event.preventDefault();
     const anchor = activeAnchor;
     const item = routableItemForPreview(preview);

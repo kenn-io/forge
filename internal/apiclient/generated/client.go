@@ -655,6 +655,7 @@ func (o *DeleteDevboxWorkspaceRequestOptions) GetHeader() (map[string]string, er
 // GetDevboxWorkspaceRequestOptions is the options needed to make a request to GetDevboxWorkspace.
 type GetDevboxWorkspaceRequestOptions struct {
 	PathParams *GetDevboxWorkspacePath
+	Query      *GetDevboxWorkspaceQuery
 }
 
 // GetPathParams returns the path params as a map.
@@ -671,7 +672,7 @@ func (o *GetDevboxWorkspaceRequestOptions) GetPathParams() (map[string]any, erro
 
 // GetQuery returns the query params as a map.
 func (o *GetDevboxWorkspaceRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
+	return paramcodec.Map(o.Query)
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -12569,6 +12570,7 @@ func (o *DeleteWorkspaceRequestOptions) GetHeader() (map[string]string, error) {
 // GetWorkspaceRequestOptions is the options needed to make a request to GetWorkspace.
 type GetWorkspaceRequestOptions struct {
 	PathParams *GetWorkspacePath
+	Query      *GetWorkspaceQuery
 }
 
 // GetPathParams returns the path params as a map.
@@ -12585,7 +12587,7 @@ func (o *GetWorkspaceRequestOptions) GetPathParams() (map[string]any, error) {
 
 // GetQuery returns the query params as a map.
 func (o *GetWorkspaceRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
+	return paramcodec.Map(o.Query)
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -15983,10 +15985,14 @@ func (c *Client) DeleteDevboxWorkspaceWithResponse(ctx context.Context, options 
 func (c *Client) GetDevboxWorkspaceWithResponse(ctx context.Context, options *GetDevboxWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetDevboxWorkspaceResp, error) {
 	var err error
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -42753,10 +42759,14 @@ func (c *Client) DeleteWorkspaceWithResponse(ctx context.Context, options *Delet
 func (c *Client) GetWorkspaceWithResponse(ctx context.Context, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceResp, error) {
 	var err error
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -45404,10 +45414,14 @@ func (c *Client) DeleteDevboxWorkspaceRaw(ctx context.Context, httpClient *http.
 // GetDevboxWorkspaceRaw returns an unread response. The caller must close its body.
 func (c *Client) GetDevboxWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetDevboxWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -52166,10 +52180,14 @@ func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client
 // GetWorkspaceRaw returns an unread response. The caller must close its body.
 func (c *Client) GetWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -53206,10 +53224,14 @@ func NewGetDevboxWorkspaceRequest(ctx context.Context, baseURL string, options *
 	}
 	c := NewClient(apiClient)
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -60380,10 +60402,14 @@ func NewGetWorkspaceRequest(ctx context.Context, baseURL string, options *GetWor
 	}
 	c := NewClient(apiClient)
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -64534,6 +64560,11 @@ type DeleteDevboxWorkspaceQuery struct {
 	Force *bool `json:"force,omitempty"`
 }
 
+type GetDevboxWorkspaceQuery struct {
+	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
+	PrHead *string `json:"pr_head,omitempty"`
+}
+
 type GetDevboxDiffQuery struct {
 	// Base Diff base: head, pushed, or merge-target
 	Base *string `json:"base,omitempty"`
@@ -65219,6 +65250,11 @@ type GetWorklistQuery struct {
 
 type DeleteWorkspaceQuery struct {
 	Force *bool `json:"force,omitempty"`
+}
+
+type GetWorkspaceQuery struct {
+	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
+	PrHead *string `json:"pr_head,omitempty"`
 }
 
 type GetWorkspaceDiffQuery struct {
@@ -76469,6 +76505,9 @@ type WorkspaceResponse struct {
 	CommitAttribution     *Attribution `json:"commit_attribution,omitempty"`
 	CommitsAhead          *int64       `json:"commits_ahead,omitempty"`
 	CommitsBehind         *int64       `json:"commits_behind,omitempty"`
+
+	// CommitsNotInPrHead Commits on the worktree's HEAD or on a branch deleting the workspace removes that the requested pr_head lacks. Omitted unless pr_head was requested and git could count them.
+	CommitsNotInPrHead *int64 `json:"commits_not_in_pr_head,omitempty"`
 
 	// CommitsVsPrHead True when the current branch has no upstream and commits_ahead/commits_behind instead compare against the provider's locally fetched pull-request head ref, as for fork pull requests. The counts name no push or pull target, so clients must not offer branch sync for them.
 	CommitsVsPrHead *bool `json:"commits_vs_pr_head,omitempty"`

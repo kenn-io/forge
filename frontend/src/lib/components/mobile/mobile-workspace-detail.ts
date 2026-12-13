@@ -13,12 +13,14 @@ export function loadMobileWorkspaceDetail(
   if (hostKey) {
     return executeOpaqueGeneratedApiRequest<unknown>("load mobile Fleet workspace", (client, signal) =>
       hostKey.startsWith("devbox:")
-        ? client.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7), id: workspaceId }, { signal })
+        ? client.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7), id: workspaceId }, undefined, {
+            signal,
+          })
         : client.FleetService.getFleetWorkspace({ hostKey: hostKey, id: workspaceId }, { signal }),
     ).pipe(Effect.flatMap((payload) => decodeWorkspaceDetail(payload, hostKey)));
   }
   return executeGeneratedApiRequest("load mobile workspace", (client, signal) =>
-    client.WorkspacesService.getWorkspace({ id: workspaceId }, { signal }),
+    client.WorkspacesService.getWorkspace({ id: workspaceId }, undefined, { signal }),
   ).pipe(Effect.flatMap((payload) => decodeWorkspaceDetail(payload)));
 }
 

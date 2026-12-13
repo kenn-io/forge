@@ -1101,7 +1101,11 @@
   let repoSettingsAttempt = $state(0);
   let showMergeModal = $state(false);
   let confirmDequeue = $state(false);
-  let mergeModalSettings = $state<RepoSettings | null>(null);
+  // Snapshot taken when the merge dialog opens. The workspace is fixed here so a
+  // refresh cannot move the user's deletion choice to a replacement workspace.
+  let mergeModalSettings = $state<
+    (RepoSettings & { countHeadSha: string; workspaceId: string | undefined }) | null
+  >(null);
 
   // Head-pinning conflict state (context/provider-architecture.md
   // "Head binding"). Merge echoes the rendered reviewed head, while
@@ -1364,6 +1368,36 @@
     return execution.interrupt;
   });
 
+  // What deleting the workspace would lose, counted each time the merge
+  // dialog opens against the reviewed head, or else the latest synced one.
+  let mergeCommitsNotInPR = $state<number>();
+  const mergeModalWorkspaceId = $derived(
+    showMergeModal ? mergeModalSettings?.workspaceId : undefined,
+  );
+  $effect(() => {
+    const id = mergeModalWorkspaceId;
+    mergeCommitsNotInPR = undefined;
+    const headSha = untrack(() => mergeModalSettings?.countHeadSha);
+    if (!id || !headSha) return;
+    const execution = runtime.runCommand(
+      executeGeneratedApiRequest("GET workspace commits not in pull request", (client, signal) =>
+        client.WorkspacesService.getWorkspace({ id }, { pr_head: headSha }, { signal }),
+      ).pipe(
+        retryIdempotentRead,
+        Effect.tap((found) => Effect.sync(() => {
+          mergeCommitsNotInPR = found.commits_not_in_pr_head;
+        })),
+      ),
+      {
+        operation: "count workspace commits before merge",
+        safeContext: { workspaceId: id },
+        // The count stays unknown, which leaves the workspace kept.
+        onFailure: () => {},
+      },
+    );
+    return execution.interrupt;
+  });
+
   const workflowApproval = $derived(
     detailStore.getDetail()?.workflow_approval,
   );
@@ -1610,7 +1644,11 @@
         if (open) {
           if (repoSettings === null) return;
           if (enqueueWithoutDialog()) return;
-          mergeModalSettings = { ...repoSettings };
+          mergeModalSettings = {
+            ...repoSettings,
+            countHeadSha: detailHeadSha || latestPlatformHeadSha,
+            workspaceId: detailStore.getDetail()?.workspace?.id,
+          };
         }
         showMergeModal = open;
       },
@@ -4007,9 +4045,11 @@
           allowMerge={settings.allowMerge}
           allowRebase={settings.allowRebase}
           expectedHeadSha={detailHeadSha}
+          commitsNotInPR={mergeCommitsNotInPR}
           requireHeadPin={capabilities.mutation_head_binding}
           routeGeneration={mutationRouteGeneration}
           {...mergeDialogContent(d)}
+          workspaceId={settings.workspaceId}
           mergeQueue={d.merge_queue_target !== undefined}
           onstateconflict={handleStateConflict}
           onclose={() => { showMergeModal = false; }}

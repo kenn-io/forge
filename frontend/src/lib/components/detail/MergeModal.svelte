@@ -78,6 +78,11 @@
     alreadyQueued?: boolean;
     /** Exact workspace to delete after a successful merge. */
     workspaceId?: string | undefined;
+    /**
+     * Commits that deleting the workspace could take with it and the pinned
+     * head lacks. Undefined while unknown.
+     */
+    commitsNotInPR?: number | undefined;
     /** Stack context shown when merging a pull request. */
     stackNote?: string | undefined;
     /**
@@ -114,7 +119,7 @@
     isDraft = false,
     immediateMergeBlocked = false,
     canBypassRules = false,
-    alreadyQueued = false, workspaceId, stackNote, nativeStack, mergeQueue = false,
+    alreadyQueued = false, workspaceId, commitsNotInPR, stackNote, nativeStack, mergeQueue = false,
     onclose, onstateconflict,
   }: Props = $props();
 
@@ -236,7 +241,10 @@
   }));
   let commitTitle = $state(initialCommit.title);
   let commitMessage = $state(initialCommit.message);
-  let deleteWorkspaceAfterMerge = $state(true);
+  // Deletion starts ticked only once the workspace is known to hold nothing
+  // the pull request lacks; the user's own choice outlasts a late count.
+  let deleteChoice = $state<boolean>();
+  const deleteWorkspaceAfterMerge = $derived(deleteChoice ?? commitsNotInPR === 0);
 
   function ciIndicator(status: string): SelectDropdownOption["indicator"] {
     if (ciStatusHasFailed(status)) return { tone: "danger", title: "CI failed" };
@@ -428,9 +436,16 @@
           checked={deleteWorkspaceAfterMerge}
           label="Delete workspace after merge"
           onchange={(checked) => {
-            deleteWorkspaceAfterMerge = checked;
+            deleteChoice = checked;
           }}
         />
+        {#if commitsNotInPR}
+          <p class="head-pin-note workspace-commits-note" role="status">
+            {commitsNotInPR === 1
+              ? "1 commit in this workspace isn't"
+              : `${commitsNotInPR} commits in this workspace aren't`} in the pull request
+          </p>
+        {/if}
       {/if}
 
       {#if targetDraft}
@@ -596,6 +611,10 @@
     margin: 0 0 var(--space-3, 12px);
     color: var(--text-secondary, #888);
     font-size: var(--font-size-sm);
+  }
+
+  .workspace-commits-note {
+    text-wrap: balance;
   }
 
   .merge-actions {

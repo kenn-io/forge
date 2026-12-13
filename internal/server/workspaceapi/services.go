@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
@@ -88,6 +89,8 @@ type MergeRequestWorktreeSource interface {
 
 type WorkspaceResult struct {
 	Workspace WorkspaceResponse
+	// record is the stored workspace Workspace was built from.
+	record *workspace.Workspace
 }
 
 type WorkspaceRuntimeResult struct {

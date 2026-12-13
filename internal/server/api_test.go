@@ -7404,6 +7404,7 @@ func TestWorkspaceListPrunesMissingTmuxSessionsE2E(t *testing.T) {
 		`    printf 'forge-0000000000000001\nforge-0000000000000002-e81d3b0e9d82feaa\n'` + "\n" +
 		`    exit 0` + "\n" +
 		`  fi` + "\n" +
+		`  if [ "$a" = "has-session" ]; then echo "can't find session" >&2; exit 1; fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
 	require.NoError(os.WriteFile(script, []byte(body), 0o755))

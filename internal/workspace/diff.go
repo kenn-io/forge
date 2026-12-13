@@ -999,18 +999,14 @@ func worktreeForkPointBaseRef(
 	dir string,
 	projectPath string,
 ) (string, bool, error) {
-	out, err := worktreeGitOutput(
-		ctx, projectPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}",
-	)
-	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
-		return "", false, nil
-	}
+	projectHead, ok, err := gitRefSHA(ctx, projectPath, "HEAD")
 	if err != nil {
 		return "", false, fmt.Errorf("git rev-parse: %w", err)
 	}
-	out, err = worktreeGitOutput(
-		ctx, dir, "merge-base", strings.TrimSpace(string(out)), "HEAD",
-	)
+	if !ok {
+		return "", false, nil
+	}
+	out, err := worktreeGitOutput(ctx, dir, "merge-base", projectHead, "HEAD")
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
 		return "", false, nil
 	}

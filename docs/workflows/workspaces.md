@@ -90,9 +90,12 @@ remote fleet workspace has no **Workspace** tab and shows only tabs for its
 launched agent or shell sessions.
 The right-hand panel has buttons for:
 
-- **Diff.** The workspace's changes compared with **HEAD** or the pushed
-  **Branch**. Both are always available. The merge **Target** appears only when
-  the workspace has a linked pull request.
+- **Diff.** The workspace's changes compared with **HEAD** or **Branch**. Both
+  are always available. **Branch** compares with the pushed branch. For a
+  workspace on a local repository whose branch was never pushed, it compares
+  with the branch start instead: the merge base with the commit checked out in
+  the repository. The merge **Target** appears only when the workspace has a
+  linked pull request.
 - **PR** or **Issue.** The linked pull request or issue.
 - **Kata.** The linked Kata task (local workspaces only, not remote fleet
   workspaces).

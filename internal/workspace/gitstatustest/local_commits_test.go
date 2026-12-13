@@ -165,6 +165,18 @@ func TestLocalOnlyCommitsBranchCheckedOutElsewhere(t *testing.T) {
 	assert.Equal(t, 0, f.count(t, false, ws.ID), "Git keeps a branch another checkout has out")
 }
 
+func TestLocalOnlyCommitsBranchCheckedOutInPrunableWorktree(t *testing.T) {
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	commitFiles(t, ws.WorktreePath, "one")
+	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach", "main")
+	other := filepath.Join(t.TempDir(), "other")
+	gitfixture.Run(t, f.repo, "worktree", "add", other, "agent")
+	require.NoError(t, os.RemoveAll(other))
+
+	assert.Equal(t, 0, f.count(t, false, ws.ID), "Git keeps a branch a prunable checkout has out")
+}
+
 func TestLocalOnlyCommitsExternalCheckoutKeepsItsBranch(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	path := filepath.Join(t.TempDir(), "external")

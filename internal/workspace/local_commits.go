@@ -106,7 +106,7 @@ func localOnlyRepositoryCommits(
 		case checkouts[path]:
 			tips = append(tips, entry.Head)
 		// Git keeps a branch that another checkout has out.
-		case !entry.Prunable:
+		case !entry.Prunable || entry.Branch != "":
 			held = append(held, entry.Head)
 		}
 	}

@@ -32,7 +32,7 @@ describe("local repositories", () => {
     local.add("/code/manual");
     finish({
       home_dir: "/home/user",
-      searched_dirs: [],
+      searched_dirs: ["/home/user/code"],
       repositories: [{ name: "found", local_path: "/code/found", added: false }],
     });
     await scan;
@@ -43,7 +43,7 @@ describe("local repositories", () => {
     mocks.scan.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
-        searched_dirs: [],
+        searched_dirs: ["/home/user/code"],
         repositories: [
           { name: "new", local_path: "/code/new", added: false },
           { name: "saved", local_path: "/code/saved", added: true },

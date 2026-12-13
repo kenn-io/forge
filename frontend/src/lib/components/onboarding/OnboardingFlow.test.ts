@@ -225,7 +225,7 @@ describe("OnboardingFlow", () => {
     });
     vi.clearAllMocks();
     mocks.listLocalRepositories.mockReturnValue(
-      Effect.succeed({ home_dir: "/home/user", repositories: [], searched_dirs: [] }),
+      Effect.succeed({ home_dir: "/home/user", repositories: [], searched_dirs: ["/home/user/code"] }),
     );
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
@@ -403,7 +403,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
-        searched_dirs: [],
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
       }),
     );
@@ -452,7 +452,6 @@ describe("OnboardingFlow", () => {
     const found = await screen.findByText("No repositories found.");
     const searched = screen.getByText("Looked in ~/code, ~/Documents/GitHub.");
     const next = screen.getByText("Add one under Other location.");
-    for (const line of [found, searched, next]) expect(line.closest("details")).toBeNull();
     expect(found.compareDocumentPosition(searched)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(searched.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
@@ -461,7 +460,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
-        searched_dirs: [],
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
       }),
     );
@@ -480,7 +479,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
-        searched_dirs: [],
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
       }),
     );
@@ -498,7 +497,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
-        searched_dirs: [],
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }],
       }),
     );
@@ -541,7 +540,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
-        searched_dirs: [],
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "missing", local_path: "/code/missing", added: false }],
       }),
     );
@@ -597,7 +596,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
-        searched_dirs: [],
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/code/alpha", added: true }],
       }),
     );

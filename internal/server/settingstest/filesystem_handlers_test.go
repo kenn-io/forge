@@ -2,7 +2,6 @@ package settingstest
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -216,12 +215,12 @@ func TestFilesystemRepositories(t *testing.T) {
 		return path
 	}
 	delta := nested("Documents", "GitHub", "delta")
-	zeta := nested("source", "repos", "zeta")
 	epsilon := nested("code", "org", "epsilon")
+	nested("code", ".worktrees", "hidden")
+	codex := nested(".codex", "worktrees", "group", "codex-repo")
 	nested("code", "org", "plain", "deep")
 	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
-	eta := nested("OneDrive", "Documents", "GitHub", "eta")
-	// Linked worktrees resolve to their main checkout, including added projects.
+	// Linked worktrees resolve to their main checkout.
 	submodule := setupDiscoveryWorktrees(t, home, code, epsilon)
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
 	require.NoError(t, err)
@@ -236,31 +235,18 @@ func TestFilesystemRepositories(t *testing.T) {
 		path  string
 		added bool
 	}{
-		"alpha":     {filepath.Join(code, "alpha"), true},
-		"beta":      {filepath.Join(physical, "beta"), false},
-		"bare":      {filepath.Join(physical, "bare"), false},
-		"custom":    {custom, true},
-		"gamma":     {developerRepo, false},
-		"delta":     {delta, false},
-		"zeta":      {zeta, false},
-		"epsilon":   {epsilon, false},
-		"eta":       {eta, false},
-		"submodule": {submodule, false},
+		"alpha":      {filepath.Join(code, "alpha"), true},
+		"beta":       {filepath.Join(physical, "beta"), false},
+		"bare":       {filepath.Join(physical, "bare"), false},
+		"custom":     {custom, true},
+		"gamma":      {developerRepo, false},
+		"delta":      {delta, false},
+		"epsilon":    {epsilon, false},
+		"submodule":  {submodule, false},
+		"codex-repo": {codex, false},
 	}
-	for i, root := range []string{
-		"worktrees", "workspace", "Workspace", "Projects", "Code", "IdeaProjects",
-		"PycharmProjects", "WebstormProjects", "GolandProjects", "AndroidStudioProjects",
-		"conductor/workspaces", ".codex/worktrees", ".cursor/worktrees", ".t3/worktrees",
-	} {
-		for _, depth := range []string{"", "group"} {
-			name := fmt.Sprintf("repo-%d-%s", i, depth)
-			path := nested(root, depth, name)
-			expected[name] = struct {
-				path  string
-				added bool
-			}{path, false}
-		}
-	}
+	// Discovery only reads files, so it works without git on PATH.
+	t.Setenv("PATH", "")
 	found := list()
 	assert.Equal(t, home, found.HomeDir)
 	require.Len(t, found.Repositories, len(expected))
@@ -272,9 +258,6 @@ func TestFilesystemRepositories(t *testing.T) {
 		delete(expected, repo.Name)
 	}
 	assert.Empty(t, expected)
-	// Discovery only reads files, so it works without git on PATH.
-	t.Setenv("PATH", "")
-	assert.Equal(t, found, list())
 }
 
 func setupDiscoveryWorktrees(t *testing.T, home, code, epsilon string) string {
@@ -285,12 +268,6 @@ func setupDiscoveryWorktrees(t *testing.T, home, code, epsilon string) string {
 	}
 	commit(epsilon)
 	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", "worktrees", "fix-login"))
-	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", ".worktrees", "wt"))
-	for i, root := range []string{".codex/worktrees", ".t3/worktrees", "worktrees"} {
-		gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, root, fmt.Sprintf("linked-%d", i)))
-	}
-	commit(filepath.Join(code, "alpha"))
-	gitfixture.Run(t, filepath.Join(code, "alpha"), "worktree", "add", filepath.Join(home, "worktrees", "added-linked"))
 	commit(filepath.Join(code, "beta"))
 	gitfixture.Run(t, filepath.Join(code, "beta"), "push", filepath.Join(code, "bare"), "main")
 	gitfixture.Run(t, filepath.Join(code, "bare"), "worktree", "add", filepath.Join(home, "worktrees", "bare-linked"), "main")

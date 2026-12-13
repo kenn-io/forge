@@ -69,6 +69,7 @@ func TestCollectProviderTokensMintsGitHubAppToken(t *testing.T) {
 	require.NoError(err)
 
 	dir := t.TempDir()
+	require.NoError(os.Chmod(dir, 0o700))
 	keyPath := filepath.Join(dir, "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte(creds.PEM), 0o600))
 	configPath := filepath.Join(dir, "config.toml")

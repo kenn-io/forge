@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/kit/secretref"
 )
 
 const Protocol = 1
@@ -282,11 +282,11 @@ func ServeRegistry(ctx context.Context, c RegistryConfig) error {
 		if !assignment.Enabled {
 			continue
 		}
-		raw, err := os.ReadFile(assignment.TokenFile)
+		raw, err := secretref.Ref{File: assignment.TokenFile}.Resolve()
 		if err != nil {
 			return fmt.Errorf("read worker token: %w", err)
 		}
-		token := strings.TrimSpace(string(raw))
+		token := strings.TrimSpace(raw.Value)
 		if len(token) < 32 || strings.ContainsAny(token, " \r\n\t") {
 			return errors.New("worker token must have at least 32 non-whitespace characters")
 		}

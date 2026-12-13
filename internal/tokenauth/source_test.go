@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 func TestManagedSourceReadsTokenFileEachCall(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	path := filepath.Join(t.TempDir(), "token")
+	path := filepath.Join(secretDir(t), "token")
 	require.NoError(os.WriteFile(path, []byte("first\n"), 0o600))
 	src := NewManagedSource(Descriptor{
 		Key:        Key{Platform: "github", Host: "github.com"},
@@ -34,7 +35,7 @@ func TestManagedSourceReadsTokenFileEachCall(t *testing.T) {
 }
 
 func TestManagedSourceFallsThroughEmptyFileAndEnv(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "token")
+	path := filepath.Join(secretDir(t), "token")
 	require.NoError(t, os.WriteFile(path, []byte("\n"), 0o600))
 	t.Setenv("PRIMARY_TOKEN", "")
 	t.Setenv("SECONDARY_TOKEN", "from-env")
@@ -54,7 +55,7 @@ func TestManagedSourceFallsThroughEmptyFileAndEnv(t *testing.T) {
 }
 
 func TestManagedSourceUnreadableFileDoesNotExposeToken(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(secretDir(t), "missing")
 	src := NewManagedSource(Descriptor{
 		Key: Key{Platform: "github", Host: "github.com"},
 		Candidates: []Candidate{
@@ -259,4 +260,46 @@ func TestManagedSourceProviderCLIWithoutRunnerIsMissingToken(t *testing.T) {
 	_, err := src.Token(t.Context())
 	require.ErrorIs(t, err, ErrMissingToken)
 	assert.Contains(t, err.Error(), "gitlab_cli:gitlab.example.test")
+}
+
+func TestManagedSourceRejectsReadableTokenFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	path := filepath.Join(secretDir(t), "token")
+	require.NoError(os.WriteFile(path, []byte("ghp_sentinel_secret\n"), 0o600))
+	require.NoError(os.Chmod(path, 0o644))
+	src := NewManagedSource(Descriptor{
+		Key:        Key{Platform: "github", Host: "github.com"},
+		Candidates: []Candidate{{Kind: SourceKindFile, FilePath: path}},
+	}, Options{})
+
+	_, err := src.Token(t.Context())
+	require.ErrorContains(err, "read token file")
+	assert.NotContains(err.Error(), path)
+	assert.NotContains(err.Error(), "ghp_sentinel_secret")
+}
+
+func TestMissingTokenErrorOmitsFilePath(t *testing.T) {
+	require := require.New(t)
+	path := filepath.Join(secretDir(t), "token")
+	require.NoError(os.WriteFile(path, nil, 0o600))
+	src := NewManagedSource(Descriptor{
+		Key:        Key{Platform: "github", Host: "github.com"},
+		Candidates: []Candidate{{Kind: SourceKindFile, FilePath: path}},
+	}, Options{})
+
+	_, err := src.Token(t.Context())
+	require.ErrorIs(err, ErrMissingToken)
+	assert.NotContains(t, err.Error(), path)
+}
+
+// secretDir is a temp directory that passes the secret parent check under any umask.
+func secretDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	return dir
 }

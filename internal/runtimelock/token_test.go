@@ -2,6 +2,8 @@ package runtimelock
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -16,7 +18,7 @@ func TestEnsureAuthTokenConcurrentCallersReuseWinner(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	const callers = 32
-	dir := t.TempDir()
+	dir := secretDir(t)
 	gate := make(chan struct{})
 	tokens := make(chan string, callers)
 	errs := make(chan error, callers)
@@ -54,7 +56,7 @@ func TestEnsureAuthTokenConcurrentCallersReuseWinner(t *testing.T) {
 func TestEnsureAuthToken(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	dir := t.TempDir()
+	dir := secretDir(t)
 
 	token, err := EnsureAuthToken(dir)
 	require.NoError(err)
@@ -89,7 +91,7 @@ func TestReadAuthTokenAbsent(t *testing.T) {
 // back to 0600 on reuse.
 func TestEnsureAuthTokenRestrictsExistingMode(t *testing.T) {
 	require := require.New(t)
-	dir := t.TempDir()
+	dir := secretDir(t)
 	require.NoError(os.WriteFile(
 		AuthTokenPath(dir), []byte("tok\n"), 0o644,
 	))
@@ -106,7 +108,7 @@ func TestEnsureAuthTokenRestrictsExistingMode(t *testing.T) {
 // is replaced by a fresh mint with restricted mode.
 func TestEnsureAuthTokenReplacesEmptyFile(t *testing.T) {
 	require := require.New(t)
-	dir := t.TempDir()
+	dir := secretDir(t)
 	require.NoError(os.WriteFile(AuthTokenPath(dir), nil, 0o644))
 
 	token, err := EnsureAuthToken(dir)
@@ -115,4 +117,36 @@ func TestEnsureAuthTokenReplacesEmptyFile(t *testing.T) {
 	info, err := os.Stat(AuthTokenPath(dir))
 	require.NoError(err)
 	require.Equal(os.FileMode(0o600), info.Mode().Perm())
+}
+
+// TestEnsureAuthTokenKeepsLinkedFile pins that a token published through a
+// link keeps its value and the link, and only its target is rewritten.
+func TestEnsureAuthTokenKeepsLinkedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs elevation on Windows")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := secretDir(t)
+	target := filepath.Join(secretDir(t), "token")
+	require.NoError(os.WriteFile(target, []byte("tok\n"), 0o644))
+	require.NoError(os.Symlink(target, AuthTokenPath(dir)))
+
+	token, err := EnsureAuthToken(dir)
+	require.NoError(err)
+	assert.Equal("tok", token)
+	info, err := os.Lstat(AuthTokenPath(dir))
+	require.NoError(err)
+	assert.NotZero(info.Mode()&os.ModeSymlink, "the link must survive")
+	info, err = os.Stat(target)
+	require.NoError(err)
+	assert.Equal(os.FileMode(0o600), info.Mode().Perm())
+}
+
+// secretDir is a temp directory that passes the secret parent check under any umask.
+func secretDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	return dir
 }

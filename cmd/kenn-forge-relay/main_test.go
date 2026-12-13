@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 func TestShutdownEndsOpenSubscriptionsPromptly(t *testing.T) {
 	require := require.New(t)
 	t.Parallel()
-	dir := t.TempDir()
+	dir := secretDir(t)
 	secret := filepath.Join(dir, "team")
 	require.NoError(os.WriteFile(secret, []byte("fixture-secret"), 0o600))
 	config := filepath.Join(dir, "relay.toml")
@@ -58,4 +59,30 @@ func TestShutdownEndsOpenSubscriptionsPromptly(t *testing.T) {
 		require.FailNow("subscriber read did not end after shutdown")
 	}
 	require.NoError(stream.Close())
+}
+
+func TestRunRejectsReadableSecretFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	dir := secretDir(t)
+	secret := filepath.Join(dir, "team")
+	require.NoError(os.WriteFile(secret, []byte("fixture-secret"), 0o600))
+	require.NoError(os.Chmod(secret, 0o644))
+	config := filepath.Join(dir, "relay.toml")
+	require.NoError(os.WriteFile(config, fmt.Appendf(nil,
+		"[sources.team]\nsecret_file = %q\nrepository_ids = [1]\n", secret), 0o600))
+
+	err := run(t.Context(), config, io.Discard)
+	require.ErrorContains(err, "could not read source verification credential: secretref")
+	require.NotContains(err.Error(), secret)
+}
+
+// secretDir is a temp directory that passes the secret parent check under any umask.
+func secretDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	return dir
 }

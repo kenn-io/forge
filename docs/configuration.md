@@ -126,6 +126,20 @@ Setting `token_file` or `token_env` on an exact repository overrides broader
 credentials. Forge skips any empty file or variable. Because Forge reads token
 files on each request, replacing a file atomically rotates that credential.
 
+Forge reads a secret file only if other users cannot read or change it. This
+covers token files, GitHub App private keys, fleet enrollment secrets, devbox
+worker tokens, and activity relay credentials. The file must be 64 KiB or less
+and meet one of these rules:
+
+- **Linux and macOS.** You own it and its mode is `0600` or `0400`
+  (`chmod 600 <file>`), or root owns it and only root can write it. No folder
+  above it may be writable by other users.
+- **Windows.** Only your account has access:
+  `icacls <file> /inheritance:r /grant:r "%USERNAME%:F"`.
+
+A GitHub App key saved by an earlier `kenn-forge github-app create` on Windows
+needs that `icacls` command once.
+
 If you do not set a token source for a host, Forge reuses the credential the
 provider's CLI stores for that host:
 

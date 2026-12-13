@@ -157,7 +157,7 @@ func writeDeclaredSecret(t *testing.T, path, secret string) {
 
 func newDeclaredSecretFile(t *testing.T, secret string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "enrollment-secret")
+	path := filepath.Join(secretDir(t), "enrollment-secret")
 	require.NoError(t, os.WriteFile(path, []byte(secret+"\n"), 0o400))
 	return path
 }
@@ -804,6 +804,7 @@ func TestDeclaredSpokeRetriesUntilHubPublishesItsSecret(t *testing.T) {
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
 	hubSecretPath := filepath.Join(t.TempDir(), "not-yet-published")
+	require.NoError(os.Chmod(filepath.Dir(hubSecretPath), 0o700))
 	hub := startDeclaredHub(t, []config.FleetDeclaredSpoke{{
 		Name: declaredSpokeName, BaseURL: spokeListener.URL, EnrollmentSecretFile: hubSecretPath,
 	}}, nil, nil)
@@ -1338,4 +1339,12 @@ func TestDeclaredSpokeWithPersistedDeferredMergeBlocksActivation(t *testing.T) {
 	startup, err = spoke.boot(t, hub)
 	require.NoError(err)
 	assert.Equal(federationStartupActive, startup.State, startup.Reason)
+}
+
+// secretDir is a temp directory that passes the secret parent check under any umask.
+func secretDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	return dir
 }

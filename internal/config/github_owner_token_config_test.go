@@ -303,7 +303,7 @@ token_env = "KENN_FORGE_STANDALONE_OWNER_PAT"
 func TestConfiguredCredentialAvailableSeesStandaloneAppRoute(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	keyPath := filepath.Join(secretDir(t), "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	cfg, err := Load(writeConfig(t, `
 github_token_env = "KENN_FORGE_OWNER_ROUTE_TEST_ABSENT_DEFAULT"
@@ -333,7 +333,7 @@ selected_repos = ["acme/widgets"]
 // installation is authenticated.
 func TestConfiguredCredentialAvailableAcceptsAppPrivateKey(t *testing.T) {
 	assert := assert.New(t)
-	dir := t.TempDir()
+	dir := secretDir(t)
 	keyPath := filepath.Join(dir, "app.pem")
 	require.NoError(t, os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	cfg, err := Load(writeConfig(t, `
@@ -368,7 +368,7 @@ func TestOverriddenRepoReadsUseAppInstallationAndWritesUseRepoPAT(t *testing.T) 
 	require := require.New(t)
 	assert := assert.New(t)
 	t.Setenv("REPO_PAT", "repo-pat")
-	dir := t.TempDir()
+	dir := secretDir(t)
 	keyPath := filepath.Join(dir, "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	cfg, err := Load(writeConfig(t, `
@@ -419,7 +419,7 @@ token_env = "REPO_PAT"
 func TestProviderTokenSourcesMakeAppServedGlobRouteOptional(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	keyPath := filepath.Join(secretDir(t), "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	appConfig := `
 [[github_apps]]
@@ -472,4 +472,12 @@ selected_repos = ["acme/"]
 		"a selected entry with no repository name is not App coverage")
 	assert.NotContains(malformed, "repo:acme/",
 		"a selected entry with no repository name creates no exact route")
+}
+
+// secretDir is a temp directory that passes the secret parent check under any umask.
+func secretDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	return dir
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.kenn.io/kit/secretref"
 )
 
 var ErrMissingToken = errors.New("missing provider token")
@@ -305,11 +307,15 @@ func (s *ManagedSource) tokenFromCandidate(
 	case SourceKindEnv:
 		return strings.TrimSpace(os.Getenv(candidate.EnvName)), true, nil
 	case SourceKindFile:
-		data, err := os.ReadFile(candidate.FilePath)
+		secret, err := secretref.Ref{File: candidate.FilePath}.Resolve()
 		if err != nil {
-			return "", false, fmt.Errorf("read token file %s: %w", candidate.FilePath, err)
+			// An empty file means "not set yet": try the next source.
+			if source, ok := errors.AsType[*secretref.SourceError](err); ok && source.Reason == "file is empty" {
+				return "", true, nil
+			}
+			return "", false, fmt.Errorf("read token file: %w", err)
 		}
-		return strings.TrimSpace(string(data)), true, nil
+		return strings.TrimSpace(secret.Value), true, nil
 	case SourceKindGitHubCLI, SourceKindGitLabCLI, SourceKindForgejoCLI:
 		return s.cliToken(ctx, candidate)
 	case SourceKindGitHubApp:
@@ -443,7 +449,7 @@ func (s *ManagedSource) cliToken(
 func missingTokenError(desc Descriptor) error {
 	return fmt.Errorf(
 		"%w for %s host %s via %s",
-		ErrMissingToken, desc.Key.Platform, desc.Key.Host, desc.SafeString(),
+		ErrMissingToken, desc.Key.Platform, desc.Key.Host, desc.DisplayString(),
 	)
 }
 

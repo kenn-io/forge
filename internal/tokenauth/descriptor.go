@@ -94,6 +94,15 @@ func (c Candidate) SafeString() string {
 	}
 }
 
+// DisplayString is SafeString without local file paths, for errors and logs.
+// SafeString keeps the path because it also tells sources apart.
+func (c Candidate) DisplayString() string {
+	if c.Kind == SourceKindFile {
+		return string(SourceKindFile)
+	}
+	return c.SafeString()
+}
+
 type Descriptor struct {
 	Key        Key
 	Candidates []Candidate
@@ -108,7 +117,12 @@ func (d Descriptor) EqualSource(other Descriptor) bool {
 }
 
 func (d Descriptor) SafeString() string {
-	return joinCandidateStrings(d.Candidates)
+	return joinCandidateStrings(d.Candidates, Candidate.SafeString)
+}
+
+// DisplayString is SafeString without local file paths, for errors and logs.
+func (d Descriptor) DisplayString() string {
+	return joinCandidateStrings(d.Candidates, Candidate.DisplayString)
 }
 
 // HasActiveGitHubApp reports whether this chain resolves reads through
@@ -159,18 +173,18 @@ func (d Descriptor) HasActiveGitHubAppForOwner(owner string) bool {
 // validation compares this; SafeString keeps the raw chain for human-readable
 // error messages.
 func (d Descriptor) CanonicalSourceString() string {
-	return joinCandidateStrings(canonicalCandidates(d.Candidates))
+	return joinCandidateStrings(canonicalCandidates(d.Candidates), Candidate.SafeString)
 }
 
-func joinCandidateStrings(candidates []Candidate) string {
+func joinCandidateStrings(candidates []Candidate, format func(Candidate) string) string {
 	if len(candidates) == 0 {
 		return "none"
 	}
 	var out strings.Builder
-	out.WriteString(candidates[0].SafeString())
+	out.WriteString(format(candidates[0]))
 	for _, c := range candidates[1:] {
 		out.WriteString(" -> ")
-		out.WriteString(c.SafeString())
+		out.WriteString(format(c))
 	}
 	return out.String()
 }

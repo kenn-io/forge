@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -441,4 +444,23 @@ func TestBitbucketFactorySelectsCloudAndDataCenterAPI(t *testing.T) {
 			assert.Equal(host, repo.Ref.Host)
 		})
 	}
+}
+
+func TestProviderStartupRejectedTokenFileErrorOmitsPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	path := filepath.Join(secretDir(t), "token")
+	require.NoError(os.WriteFile(path, []byte("ghp_sentinel_secret\n"), 0o600))
+	require.NoError(os.Chmod(path, 0o644))
+	cfg := &config.Config{Repos: []config.Repo{{
+		Owner: "acme", Name: "private", TokenFile: path,
+	}}}
+
+	_, _, err := providerTokenSources(
+		t.Context(), cfg, tokenauth.NewSourceSet(tokenauth.Options{}), true, false, "",
+	)
+	require.ErrorContains(err, "read token file")
+	assert.NotContains(t, err.Error(), path)
 }

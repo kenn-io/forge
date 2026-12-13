@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/tracing"
+	"go.kenn.io/kit/secretref"
 )
 
 type Account struct {
@@ -125,11 +125,11 @@ func NewBroker(cfg BrokerConfig) (*Broker, error) {
 		seenAccounts[lowerAccount] = true
 		seenAccountIDs[inst.AccountID] = true
 		seenInstallationIDs[inst.InstallationID] = true
-		pem, err := os.ReadFile(inst.PrivateKeyFile)
+		pem, err := secretref.Ref{File: inst.PrivateKeyFile}.Resolve()
 		if err != nil {
 			return nil, fmt.Errorf("read App private key: %w", err)
 		}
-		key, err := githubapp.ParsePrivateKey(pem)
+		key, err := githubapp.ParsePrivateKey([]byte(pem.Value))
 		if err != nil {
 			return nil, err
 		}

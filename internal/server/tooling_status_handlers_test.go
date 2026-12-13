@@ -265,6 +265,7 @@ func TestToolingStatusGitHubToken(t *testing.T) {
 		require := require.New(t)
 		t.Setenv("KENN_FORGE_GITHUB_TOKEN", "")
 		tokenFile := filepath.Join(t.TempDir(), "token")
+		require.NoError(os.Chmod(filepath.Dir(tokenFile), 0o700))
 		require.NoError(os.WriteFile(tokenFile, []byte("file-token"), 0o600))
 		cfg := &config.Config{
 			GitHubTokenEnv: "KENN_FORGE_GITHUB_TOKEN",

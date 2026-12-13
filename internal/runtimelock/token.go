@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/secretref"
 )
 
 // authTokenFileName is the well-known name of the API auth token under
@@ -48,39 +49,29 @@ func EnsureAuthToken(dataDir string) (token string, returnErr error) {
 func ensureAuthTokenLocked(dataDir string) (string, error) {
 	path := AuthTokenPath(dataDir)
 	existing, err := os.ReadFile(path)
-	if err == nil {
-		token := strings.TrimSpace(string(existing))
-		if token != "" {
-			// The 0600 mode is the authorization boundary; correct a
-			// pre-existing file that was created more permissively.
-			if err := os.Chmod(path, 0o600); err != nil {
-				return "", fmt.Errorf("restrict auth token mode: %w", err)
-			}
-			return token, nil
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read auth token: %w", err)
 	}
-
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("generate auth token: %w", err)
+	token := strings.TrimSpace(string(existing))
+	if token == "" {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			return "", fmt.Errorf("generate auth token: %w", err)
+		}
+		token = hex.EncodeToString(raw)
+	} else {
+		// WriteFile refuses a link, so rewrite the file it points to.
+		if path, err = filepath.EvalSymlinks(path); err != nil {
+			return "", fmt.Errorf("resolve auth token: %w", err)
+		}
 	}
-	token := hex.EncodeToString(raw)
-	if err := writeAuthToken(path, token); err != nil {
-		return "", err
+	// Rewriting an existing token makes it owner-only, on Windows too.
+	// ErrPublished means the token is in place and only a later step failed.
+	err = secretref.WriteFile(path, token)
+	if err != nil && !errors.Is(err, atomicfile.ErrPublished) {
+		return "", fmt.Errorf("publish auth token: %w", err)
 	}
 	return token, nil
-}
-
-func writeAuthToken(path, token string) error {
-	// atomicfile writes 0600 by default. ErrPublished means the token is
-	// already in place and only a later directory fsync failed.
-	err := atomicfile.WriteFile(path, []byte(token+"\n"))
-	if err != nil && !errors.Is(err, atomicfile.ErrPublished) {
-		return fmt.Errorf("publish auth token: %w", err)
-	}
-	return nil
 }
 
 // ReadAuthToken returns the token under dataDir, or "" when absent.

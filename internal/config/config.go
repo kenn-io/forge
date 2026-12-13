@@ -25,6 +25,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/procutil"
@@ -3153,8 +3154,8 @@ func descriptorCredentialAvailable(desc tokenauth.Descriptor) bool {
 				return true
 			}
 		case tokenauth.SourceKindFile, tokenauth.SourceKindGitHubApp:
-			data, err := os.ReadFile(candidate.FilePath)
-			if err == nil && len(bytes.TrimSpace(data)) > 0 {
+			secret, err := secretref.Ref{File: candidate.FilePath}.Resolve()
+			if err == nil && strings.TrimSpace(secret.Value) != "" {
 				return true
 			}
 		case tokenauth.SourceKindGitHubCLI, tokenauth.SourceKindGitLabCLI, tokenauth.SourceKindForgejoCLI:

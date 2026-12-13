@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/workspace"
 )
 
 type filesystemCompleteInput struct {
@@ -84,7 +85,9 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	}
 	add := func(dir string) {
 		path, err := pathidentity.CanonicalExisting(dir)
-		if err != nil {
+		// Linked worktrees belong to a repository listed on its own. They're
+		// dropped here so the scan still doesn't descend into one.
+		if err != nil || workspace.IsLinkedWorktree(path) {
 			return
 		}
 		if _, ok := seen[path]; ok {
@@ -95,7 +98,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	}
 	for _, folder := range []string{
 		"code", "src", "projects", "dev", "repos", "git", "Developer",
-		"Documents/GitHub", "source/repos",
+		"Documents/GitHub", "OneDrive/Documents/GitHub", "source/repos",
 	} {
 		dir := filepath.Join(home, folder)
 		out.Body.SearchedDirs = append(out.Body.SearchedDirs, dir)

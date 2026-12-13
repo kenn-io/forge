@@ -137,6 +137,41 @@ func TestFilesystemRepositories(t *testing.T) {
 	home := gitfixture.ScratchDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	srv, database := servertest.SetupTestServer(t)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	type listing struct {
+		HomeDir      string `json:"home_dir"`
+		Repositories []struct {
+			Name      string `json:"name"`
+			LocalPath string `json:"local_path"`
+			Added     bool   `json:"added"`
+		} `json:"repositories"`
+		SearchedDirs []string `json:"searched_dirs"`
+	}
+	list := func() (body listing) {
+		resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		return body
+	}
+	// An empty home lists nothing and still names every searched folder.
+	empty := list()
+	assert.Empty(t, empty.Repositories)
+	assert.Equal(t, []string{
+		filepath.Join(home, "code"),
+		filepath.Join(home, "src"),
+		filepath.Join(home, "projects"),
+		filepath.Join(home, "dev"),
+		filepath.Join(home, "repos"),
+		filepath.Join(home, "git"),
+		filepath.Join(home, "Developer"),
+		filepath.Join(home, "Documents", "GitHub"),
+		filepath.Join(home, "OneDrive", "Documents", "GitHub"),
+		filepath.Join(home, "source", "repos"),
+	}, empty.SearchedDirs)
+
 	physical, err := filepath.EvalSymlinks(gitfixture.ScratchDir(t))
 	require.NoError(t, err)
 	code := filepath.Join(home, "code")
@@ -171,7 +206,21 @@ func TestFilesystemRepositories(t *testing.T) {
 	nested("code", ".worktrees", "hidden")
 	nested("code", "org", "plain", "deep")
 	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
-	srv, database := servertest.SetupTestServer(t)
+	eta := nested("OneDrive", "Documents", "GitHub", "eta")
+	commit := func(dir string) {
+		gitfixture.Run(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+			"commit", "--allow-empty", "-m", "initial")
+	}
+	// A linked worktree in a visible folder isn't a repository of its own.
+	commit(epsilon)
+	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", "worktrees", "fix-login"))
+	// A submodule also has a .git file and is still listed. Its superproject
+	// is the home folder, as in a dotfiles repository.
+	commit(eta)
+	gitfixture.Run(t, home, "init", "--initial-branch=main")
+	gitfixture.Run(t, home, "-c", "protocol.file.allow=always", "submodule", "add", eta, "dev/theta")
+	theta, err := filepath.EvalSymlinks(filepath.Join(home, "dev", "theta"))
+	require.NoError(t, err)
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
 	require.NoError(t, err)
 	custom := filepath.Join(home, "custom")
@@ -181,23 +230,8 @@ func TestFilesystemRepositories(t *testing.T) {
 	stale, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "stale", LocalPath: filepath.Join(home, "missing")})
 	require.NoError(t, err)
 	require.NoError(t, database.MarkProjectStale(t.Context(), stale.ID, time.Now()))
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var body struct {
-		HomeDir      string `json:"home_dir"`
-		Repositories []struct {
-			Name      string `json:"name"`
-			LocalPath string `json:"local_path"`
-			Added     bool   `json:"added"`
-		} `json:"repositories"`
-		SearchedDirs []string `json:"searched_dirs"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Equal(t, home, body.HomeDir)
-	assert.Equal(t, searchedDirs(home), body.SearchedDirs)
+	found := list()
+	assert.Equal(t, home, found.HomeDir)
 	expected := map[string]struct {
 		path  string
 		added bool
@@ -210,9 +244,11 @@ func TestFilesystemRepositories(t *testing.T) {
 		"delta":   {delta, false},
 		"zeta":    {zeta, false},
 		"epsilon": {epsilon, false},
+		"eta":     {eta, false},
+		"theta":   {theta, false},
 	}
-	require.Len(t, body.Repositories, len(expected))
-	for _, repo := range body.Repositories {
+	require.Len(t, found.Repositories, len(expected))
+	for _, repo := range found.Repositories {
 		want, ok := expected[repo.Name]
 		require.True(t, ok, "unexpected repository %q", repo.Name)
 		assert.Equal(t, want.path, repo.LocalPath)
@@ -220,34 +256,4 @@ func TestFilesystemRepositories(t *testing.T) {
 		delete(expected, repo.Name)
 	}
 	assert.Empty(t, expected)
-}
-
-func TestFilesystemRepositoriesEmptyHome(t *testing.T) {
-	home := gitfixture.ScratchDir(t)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	srv, _ := servertest.SetupTestServer(t)
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-	resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var body struct {
-		Repositories []any    `json:"repositories"`
-		SearchedDirs []string `json:"searched_dirs"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Empty(t, body.Repositories)
-	assert.Equal(t, searchedDirs(home), body.SearchedDirs)
-}
-
-func searchedDirs(home string) []string {
-	var dirs []string
-	for _, folder := range []string{
-		"code", "src", "projects", "dev", "repos", "git", "Developer",
-		"Documents/GitHub", "source/repos",
-	} {
-		dirs = append(dirs, filepath.Join(home, folder))
-	}
-	return dirs
 }

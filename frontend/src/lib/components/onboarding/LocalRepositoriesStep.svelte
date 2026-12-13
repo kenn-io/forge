@@ -43,9 +43,13 @@
   .local-list > p, .row, .path { padding: var(--space-4) var(--space-5); margin: 0; }
   .row { border-bottom: 1px solid var(--border-muted); }
   .row p { color: var(--text-danger); overflow-wrap: anywhere; }
+  .row :global(.kit-checkbox) { align-items: flex-start; }
   .copy { display: grid; grid-template-columns: minmax(100px, 140px) minmax(0, 1fr); gap: var(--space-3); overflow-wrap: anywhere; }
   .copy span { color: var(--text-muted); font-family: var(--font-mono); }
   .path { display: flex; align-items: center; gap: var(--space-3); }
   .path > span { flex: none; }
   .path-input { flex: 1; min-width: 0; }
+  @media (max-width: 640px) {
+    .copy { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  }
 </style>

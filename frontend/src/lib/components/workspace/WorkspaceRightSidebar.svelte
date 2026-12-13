@@ -16,7 +16,7 @@
   import WorkspaceDiffPanel from "./WorkspaceDiffPanel.svelte";
   import WorkspaceReviewsPanel from "./WorkspaceReviewsPanel.svelte";
   import KataLinksPanel from "../kata/KataLinksPanel.svelte";
-  import { defaultWorkspaceDiffBase, type WorkspaceDiffGitState } from "./workspace-diff-default.js";
+  import { comparesWithBranchStart, defaultWorkspaceDiffBase, type WorkspaceDiffGitState } from "./workspace-diff-default.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
   interface Props {
@@ -162,6 +162,7 @@
         {disabled}
         showMergeTarget={hasMergeTarget}
         defaultBase={defaultDiffBase}
+        branchStart={comparesWithBranchStart(gitState)}
       />
     {/key}
   {:else if activeTab === "pr"}

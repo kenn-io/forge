@@ -558,6 +558,19 @@ describe("WorkspaceRightSidebar", () => {
       "merge-target",
       "Compare with merge target",
     ],
+    [
+      "a clean never-pushed local branch",
+      { worktreeDirty: false, projectBacked: true },
+      "pushed",
+      "Compare with branch start",
+    ],
+    ["a dirty never-pushed local branch", { worktreeDirty: true, projectBacked: true }, "head", "Compare with HEAD"],
+    [
+      "a pushed local branch",
+      { worktreeDirty: false, commitsAhead: 2, projectBacked: true },
+      "pushed",
+      "Compare with pushed branch",
+    ],
   ] as const)("opens the diff for %s on the matching base", async (_label, gitState, base, buttonName) => {
     const calls = mockEmptyWorkspaceDiff();
 

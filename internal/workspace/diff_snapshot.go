@@ -25,6 +25,7 @@ type DiffSnapshotSpec struct {
 	WorktreePath      string
 	Base              WorktreeDiffBase
 	MergeTargetBranch string
+	ProjectPath       string
 	FromSHA           string
 	ToSHA             string
 	HideWhitespace    bool
@@ -107,6 +108,13 @@ func ResolveDiffSnapshotSpec(
 			resolved.BaseRef, ok, err = worktreeDiffBaseRef(
 				ctx, resolved.WorktreePath, resolved.Base,
 			)
+			// A never-pushed branch on a local repository compares with
+			// where it forked from the repository's checkout.
+			if err == nil && !ok && resolved.Base == WorktreeDiffBasePushed && resolved.ProjectPath != "" {
+				resolved.BaseRef, ok, err = worktreeForkPointBaseRef(
+					ctx, resolved.WorktreePath, resolved.ProjectPath,
+				)
+			}
 		}
 		if err != nil || !ok {
 			if err != nil {

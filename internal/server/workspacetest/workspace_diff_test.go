@@ -45,6 +45,42 @@ func acquireWorkspaceGitSlot(t *testing.T) {
 	t.Cleanup(func() { workspaceGitSlots.Release(1) })
 }
 
+func TestWorkspaceDiffLocalRepositoryNeverPushedBranchE2E(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	require := require.New(t)
+
+	fixture := setupWorkspaceServerFixture(t, nil)
+	client, srv := fixture.client, fixture.server
+	ctx := t.Context()
+
+	projectResp, err := client.HTTP.RegisterProjectWithResponse(ctx, &generated.RegisterProjectRequestOptions{
+		Body: &generated.RegisterProjectInputBody{LocalPath: gitfixture.NewRepository(t, false).Dir},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusCreated, projectResp.StatusCode)
+	require.NotNil(projectResp.JSON201)
+	createResp, err := client.HTTP.CreateProjectWorkspaceWithResponse(ctx, &generated.CreateProjectWorkspaceRequestOptions{
+		PathParams: &generated.CreateProjectWorkspacePath{ProjectID: projectResp.JSON201.ID},
+		Body:       &generated.CreateProjectWorkspaceInputBody{},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusAccepted, createResp.StatusCode)
+	require.NotNil(createResp.JSON202)
+	ws := waitForWorkspaceReady(t, ctx, client, createResp.JSON202.ID)
+
+	require.NoError(os.WriteFile(
+		filepath.Join(ws.WorktreePath, "committed.go"),
+		[]byte("package committed\n"), 0o644,
+	))
+	gitfixture.Run(t, ws.WorktreePath, "add", "committed.go")
+	gitfixture.Run(t, ws.WorktreePath, "-c", "user.email=test@test.com", "-c", "user.name=Test",
+		"commit", "-m", "local workspace commit")
+
+	files := requestWorkspaceFiles(t, srv, ws.ID, "pushed")
+	require.NotNil(files.Files)
+	assertWorkspaceDiffPaths(t, files.Files, []string{"committed.go"})
+}
+
 func TestWorkspaceDiffEndpointsReportHeadAndPushedE2E(t *testing.T) {
 	runParallelWorkspaceGitTest(t)
 

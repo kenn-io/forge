@@ -1542,7 +1542,7 @@ func (s *Handler) getWorkspaceFiles(
 			return nil, ctxErr
 		}
 		if errors.Is(diffErr, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		slog.Error(
 			"failed to list workspace diff files",
@@ -1586,7 +1586,7 @@ func (s *Handler) watchWorkspaceDiff(
 			return nil, ctxErr
 		}
 		if errors.Is(err, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		return nil, httpapi.Upstream("failed to prepare selected workspace diff", "", "")
 	}
@@ -1664,7 +1664,7 @@ func (s *Handler) getWorkspaceDiff(
 			return nil, ctxErr
 		}
 		if errors.Is(diffErr, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		slog.Error(
 			"failed to compute workspace diff",
@@ -1742,7 +1742,7 @@ func (s *Handler) getWorkspaceFilePreview(
 			return nil, ctxErr
 		}
 		if errors.Is(err, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		if errors.Is(err, gitclone.ErrNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeNotFound, "workspace file preview not available: file is not changed in this diff", nil)
@@ -1810,7 +1810,9 @@ func (s *Handler) workspaceDiffRequest(
 			return workspaceDiffRequest{}, err
 		}
 		if !ok {
-			return workspaceDiffRequest{}, workspaceDiffBaseUnavailable(base)
+			return workspaceDiffRequest{}, workspaceDiffBaseUnavailable(
+				workspaceDiffRequest{Summary: summary, Base: base},
+			)
 		}
 		return workspaceDiffRequest{
 			Summary:           summary,
@@ -1836,6 +1838,7 @@ func (s *Handler) workspaceDiffCacheKey(
 			WorktreePath:      req.Summary.WorktreePath,
 			Base:              req.Base,
 			MergeTargetBranch: req.MergeTargetBranch,
+			ProjectPath:       req.Summary.ProjectPath,
 			FromSHA:           req.FromSHA,
 			ToSHA:             req.ToSHA,
 			HideWhitespace:    hideWhitespace,
@@ -2053,11 +2056,15 @@ func (s *Handler) workspaceMergeTargetBranch(
 }
 
 func workspaceDiffBaseUnavailable(
-	base workspace.WorktreeDiffBase,
+	req workspaceDiffRequest,
 ) error {
-	if base == workspace.WorktreeDiffBaseMergeTarget {
+	if req.Base == workspace.WorktreeDiffBaseMergeTarget {
 		return httpapi.NotFound(httpapi.CodeNotFound,
 			"workspace merge target branch not available", nil)
+	}
+	if req.Summary.ProjectPath != "" {
+		return httpapi.NotFound(httpapi.CodeNotFound,
+			"workspace shares no history with the repository's current branch", nil)
 	}
 	return httpapi.NotFound(httpapi.CodeNotFound,
 		"workspace pushed branch not available", nil)

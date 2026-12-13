@@ -72,9 +72,13 @@ include a `SHA256SUMS` file.
 | Windows | ARM64 | `forge_<version>_windows_arm64.zip` |
 | Android | Universal | `forge_<version>_android.apk` |
 
-On Linux, macOS, and Windows, extract the archive and move `kenn-forge` or
-`kenn-forge.exe` to a directory on your `PATH`. The binary is also on
-[PyPI](https://pypi.org/project/kenn-forge/):
+For Windows archive upgrades, follow the
+[upgrade steps](docs/quickstart.md#install-a-release). For a first installation
+from an archive on Windows, or an archive installation on Linux or macOS,
+extract the archive and move `kenn-forge` or `kenn-forge.exe` to a directory on
+your `PATH`.
+
+You can also install the binary from [PyPI](https://pypi.org/project/kenn-forge/).
 
 ```sh
 uv tool install kenn-forge   # or: pip install kenn-forge

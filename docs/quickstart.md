@@ -46,8 +46,20 @@ Get-FileHash .\forge_<version>_windows_amd64.zip -Algorithm SHA256
 Select-String -Path .\SHA256SUMS -Pattern 'forge_<version>_windows_amd64.zip'
 ```
 
-On Linux, macOS, and Windows, extract the archive and move `kenn-forge` or
-`kenn-forge.exe` into a directory on your `PATH`.
+When upgrading on Windows, first run `kenn-forge daemon stop` for each running
+daemon, passing its `--config` path if it uses a custom configuration, and wait
+for each command to finish successfully. Stop any foreground
+Forge servers in their terminals. Rename the installed `kenn-forge.exe` to an
+unused name. Extract the new archive and move `kenn-forge.exe` into its place.
+Run `kenn-forge daemon start` for each daemon you stopped, passing the same
+`--config` path for any custom configuration. Restart each foreground server
+with its original command, flags, and environment. Delete the renamed file once
+nothing is using it; if it is still in use at your next upgrade, choose another
+name.
+
+For a first installation on Windows, or an installation on Linux or macOS,
+extract the archive and move `kenn-forge` or `kenn-forge.exe` into a directory
+on your `PATH`.
 
 For phones and tablets, the Android APK installs a client app that connects to
 a Forge server you already run. Install the APK, open the app, and enter the

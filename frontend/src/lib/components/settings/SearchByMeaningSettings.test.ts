@@ -160,6 +160,24 @@ describe("SearchByMeaningSettings", () => {
     expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
   });
 
+  it.each([
+    ["a missing model", status({ state: "unavailable", repairable: true, download_bytes: 295_000_000 })],
+    ["a model that couldn't start", status({ state: "unavailable" })],
+  ])("offers Turn off for %s", async (_name, current) => {
+    const methods: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      methods.push(request.method);
+      return Response.json(request.method === "DELETE" ? status({ state: "restart" }) : current);
+    });
+    renderSettings();
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+
+    expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
+    expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
+  });
+
   it("says when Turn off fails and stays on", async () => {
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init);

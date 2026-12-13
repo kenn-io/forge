@@ -131,6 +131,10 @@
   });
 </script>
 
+{#snippet turnOffButton()}
+  <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
+{/snippet}
+
 <div class="search-by-meaning">
   {#if loadFailed && status === null}
     <p class="note">Couldn't load search by meaning.</p>
@@ -138,7 +142,10 @@
     <SettingsOwnerNotice owner="hub" subject="Search by meaning" />
     <p class="note">To turn it on, pick the hub from the machine menu next to the logo. This setting opens there.</p>
   {:else if status?.state === "unavailable" && !status.repairable}
-    <p class="note failure">Search by meaning couldn't start. Restart Forge to try again, or check Forge's log.</p>
+    <div class="status-row">
+      <p class="note failure">Search by meaning couldn't start. Restart Forge to try again, or check Forge's log.</p>
+      {@render turnOffButton()}
+    </div>
   {:else if status?.state === "restart"}
     <RestartSetting bind:restarting {onRestarted}>
       Restart Forge to apply search by meaning changes.
@@ -153,10 +160,10 @@
         onusebuiltin={() => {}}
       />
     {/snippet}
-    {#if rowState?.kind === "on"}
-      <div class="status-row">
+    {#if rowState && (rowState.kind === "on" || status?.state === "unavailable")}
+      <div class="status-row" class:beside-turn-on={canTurnOn}>
         {@render row(rowState)}
-        <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
+        {@render turnOffButton()}
       </div>
     {:else if rowState}
       {@render row(rowState)}
@@ -183,6 +190,11 @@
     grid-template-columns: minmax(0, 1fr) max-content;
     gap: var(--space-3) var(--space-5);
     align-items: center;
+  }
+
+  /* Level with the row's Turn on, above its description. */
+  .beside-turn-on {
+    align-items: start;
   }
 
   @media (max-width: 640px) {

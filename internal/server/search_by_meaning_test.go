@@ -427,6 +427,73 @@ func TestSearchByMeaningTurnOffConflictsWhileOff(t *testing.T) {
 	assert.False(t, saved.SearchByMeaningOff)
 }
 
+// A choice made while a restart is pending replaces the pending one.
+func TestSearchByMeaningChangeBeforeRestart(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		bootOff bool
+		first   string
+		second  string
+		wantOff bool
+	}{
+		{name: "Turn off after Turn on", bootOff: true, first: http.MethodPost, second: http.MethodDelete, wantOff: true},
+		{name: "Turn on after Turn off", first: http.MethodDelete, second: http.MethodPost},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeSearchByMeaning()
+			var index *semantic.Indexer
+			if !tt.bootOff {
+				index = testSemanticIndex(t)
+			}
+			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selectedLocal), index)
+			srv.cfgMu.Lock()
+			srv.cfg.SearchByMeaningOff, srv.bootCfgSnapshot.SearchByMeaningOff = tt.bootOff, tt.bootOff
+			require.NoError(t, srv.cfg.Save(cfgPath))
+			srv.cfgMu.Unlock()
+
+			for _, method := range []string{tt.first, tt.second} {
+				if method == http.MethodPost {
+					assert.Equal(t, "restart", postSearchByMeaning(t, srv, 0).State)
+				} else {
+					deleteSearchByMeaning(t, srv, http.StatusOK)
+				}
+			}
+
+			assert.Equal(t, "restart", getSearchByMeaningStatus(t, srv).State)
+			saved, err := config.Load(cfgPath)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantOff, saved.SearchByMeaningOff)
+			assert.Zero(t, fake.installs.Load())
+		})
+	}
+}
+
+func TestSearchByMeaningTurnOffWhileUnavailable(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		selection  SearchByMeaningSelection
+		repairable bool
+	}{
+		{name: "missing model", selection: selectedLocal, repairable: true},
+		{name: "server couldn't start", selection: selectedShared},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeSearchByMeaning()
+			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
+			status := getSearchByMeaningStatus(t, srv)
+			require.Equal(t, "unavailable", status.State)
+			require.Equal(t, tt.repairable, status.Repairable)
+
+			deleteSearchByMeaning(t, srv, http.StatusOK)
+
+			assert.Equal(t, "restart", getSearchByMeaningStatus(t, srv).State)
+			saved, err := config.Load(cfgPath)
+			require.NoError(t, err)
+			assert.True(t, saved.SearchByMeaningOff)
+		})
+	}
+}
+
 // Turn on after Turn off only clears the saved choice while there is a model to
 // return to; otherwise it sets one up as the first time.
 func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {

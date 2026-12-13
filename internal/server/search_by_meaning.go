@@ -187,15 +187,16 @@ func (s *Server) turnOnSearchByMeaning(
 	if err != nil {
 		return nil, err
 	}
-	if status.State == "downloading" || status.State == "restart" {
+	if status.State == "downloading" {
 		return &SearchByMeaningOutput{Body: status}, nil
 	}
-	if status.State != "off" && status.State != "failed" && !status.Repairable {
+	if status.State != "off" && status.State != "failed" && status.State != "restart" && !status.Repairable {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned on from its current state.", nil)
 	}
-	// Turned off with a model to return to: clearing the choice is enough, so
-	// startup selects that model as before.
-	if s.bootCfgSnapshot.SearchByMeaningOff && m.options.Selection.Selected {
+	// Clearing the saved choice is enough when a restart is pending, which may
+	// be for Turn off, or when turned off with a model to return to, which
+	// startup then selects as before.
+	if status.State == "restart" || s.bootCfgSnapshot.SearchByMeaningOff && m.options.Selection.Selected {
 		if err := s.askRestartForSearchByMeaningOff(false); err != nil {
 			return nil, err
 		}
@@ -228,10 +229,8 @@ func (s *Server) turnOffSearchByMeaning(
 	if err != nil {
 		return nil, err
 	}
-	if status.State == "restart" {
-		return &SearchByMeaningOutput{Body: status}, nil
-	}
-	if status.State != "on" {
+	// A pending restart may be for Turn on, so Turn off saves over it.
+	if status.State != "on" && status.State != "unavailable" && status.State != "restart" {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned off from its current state.", nil)
 	}
 	if err := s.askRestartForSearchByMeaningOff(true); err != nil {

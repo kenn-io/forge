@@ -54,7 +54,7 @@ func TestWorkspaceDiffLocalRepositoryNeverPushedBranchE2E(t *testing.T) {
 	ctx := t.Context()
 
 	projectResp, err := client.HTTP.RegisterProjectWithResponse(ctx, &generated.RegisterProjectRequestOptions{
-		Body: &generated.RegisterProjectInputBody{LocalPath: initLifecycleRouteRepo(t)},
+		Body: &generated.RegisterProjectInputBody{LocalPath: gitfixture.NewRepository(t, false).Dir},
 	})
 	require.NoError(err)
 	require.Equal(http.StatusCreated, projectResp.StatusCode)

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
@@ -183,7 +184,11 @@ func filesystemPathIsGitDir(ctx context.Context, path string) bool {
 func (s *Handlers) ValidateFilesystemRepo(
 	ctx context.Context, input *filesystemValidateRepoInput,
 ) (*filesystemValidateRepoOutput, error) {
-	path := filepath.Clean(input.Path)
+	path, err := config.ExpandTilde(input.Path)
+	if err != nil {
+		return nil, httpapi.Internal("expand path: " + err.Error())
+	}
+	path = filepath.Clean(path)
 	out := &filesystemValidateRepoOutput{}
 
 	info, err := os.Stat(path)

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AddLocalRepositoryLink from "../shared/AddLocalRepositoryLink.svelte";
   import ErrorShown from "../shared/ErrorShown.svelte";
   import { Effect, Result } from "effect";
   import { untrack } from "svelte";
@@ -792,8 +793,9 @@
             <Button size="sm" onclick={() => { if (activeSession) loadRepositories(activeSession); }}>Retry</Button>
           </div>
         {:else if !reposLoading && repos.length === 0}
-          <div class="field-hint">
+          <div class="field-hint empty-actions">
             <Button size="sm" onclick={() => { onClose(); navigate("/settings?section=settings-repositories"); }}>Open Settings</Button>
+            <AddLocalRepositoryLink onNavigate={onClose} />
           </div>
         {/if}
       </div>
@@ -1030,6 +1032,8 @@
     color: var(--text-muted);
     font-size: var(--font-size-xs);
   }
+
+  .empty-actions { align-items: baseline; gap: 12px; }
 
   .field-message {
     display: flex;

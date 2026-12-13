@@ -69,7 +69,7 @@
     searchKataReferences,
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
-  import { listLocalRepositories } from "./lib/api/project-intake.js";
+  import { listProjects } from "./lib/api/project-intake.js";
   import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
@@ -249,14 +249,17 @@
   const appIconSrc = __FORGE_APP_ICON__;
 
   const docsAPI = createDocsAPI();
-  $effect(() => {
-    const page = untrack(getPage);
+  // Runs before render so a repository added elsewhere in the app is seen
+  // before the next page can reopen setup.
+  $effect.pre(() => {
+    const page = getPage();
     if (!appReady || onboardingState !== "complete" || stores?.settings.hasConfiguredRepos()) return;
+    if (untrack(() => onboardingHasLocalProjects)) return;
     onboardingHasLocalProjects = null;
     const execution = untrack(() => appRuntime.runCommand(
-      listLocalRepositories().pipe(
+      listProjects().pipe(
         Effect.match({
-          onSuccess: (result) => { onboardingHasLocalProjects = result.repositories.some((repository) => repository.added); },
+          onSuccess: (result) => { onboardingHasLocalProjects = result.projects.some((project) => !project.is_stale); },
           onFailure: () => {},
         }),
       ),

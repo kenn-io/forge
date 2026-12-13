@@ -4,6 +4,7 @@
   import { fleetBrowserLoginFailureMessage, resolveFleetHostDestination } from "../../api/fleet-browser-login.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
+  import { isPlainPrimaryClick } from "../../stores/router.svelte.js";
   import { navigateToURL } from "../../utils/pageNavigation.js";
 
   // Provider credentials live on the hub and change only through a local
@@ -16,7 +17,7 @@
   let busy = $state(false);
 
   function open(event: MouseEvent): void {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!isPlainPrimaryClick(event)) return;
     event.preventDefault();
     if (busy) return;
     busy = true;

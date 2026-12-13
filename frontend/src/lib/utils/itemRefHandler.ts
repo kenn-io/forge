@@ -11,7 +11,13 @@ import { RepositoryReads } from "../api/repository-reads.js";
 import type { UntrackedOpenInputBody } from "../api/generated/index.js";
 import type { RepoCatalog } from "../api/types.js";
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
-import { navigate, buildItemRoute, getURLChangeCount, type RoutableItemRef } from "../stores/router.svelte.js";
+import {
+  navigate,
+  buildItemRoute,
+  getURLChangeCount,
+  isPlainPrimaryClick,
+  type RoutableItemRef,
+} from "../stores/router.svelte.js";
 import { showFlash } from "../stores/flash.svelte.js";
 import { parseKnownProviderItemURL, type ProviderContext, type ResolvableItemReference } from "./item-reference.js";
 import { navigateToURL } from "./pageNavigation.js";
@@ -270,7 +276,7 @@ export function initItemRefHandler(
       });
     }
 
-    const plainClick = e.type === "click" && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+    const plainClick = e.type === "click" && isPlainPrimaryClick(e);
     if (!plainClick || (anchor.target && anchor.target.toLowerCase() !== "_self")) return;
 
     if (browserURL) {

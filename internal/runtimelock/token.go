@@ -1,16 +1,16 @@
 package runtimelock
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
@@ -26,6 +26,9 @@ const authTokenFileName = "auth_token"
 // AuthTokenEnv names the variable MCP client configuration expands to
 // the API auth token. Forge sets it for the terminal agents it launches.
 const AuthTokenEnv = "KENN_FORGE_API_TOKEN"
+
+// maxAuthTokenBytes bounds how much of an existing token file is read.
+const maxAuthTokenBytes = 64 << 10
 
 // AuthTokenPath returns the well-known token location under dataDir.
 func AuthTokenPath(dataDir string) string {
@@ -51,16 +54,14 @@ func EnsureAuthToken(dataDir string) (token string, returnErr error) {
 
 func ensureAuthTokenLocked(dataDir string) (string, error) {
 	path := AuthTokenPath(dataDir)
-	existing, err := os.ReadFile(path)
+	token, err := readTokenFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read auth token: %w", err)
 	}
-	token := strings.TrimSpace(string(existing))
 	if token != "" && isPrivateFile(path) {
 		return token, nil
 	}
-	kept := token != ""
-	if !kept {
+	if token == "" {
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {
 			return "", fmt.Errorf("generate auth token: %w", err)
@@ -73,13 +74,28 @@ func ensureAuthTokenLocked(dataDir string) (string, error) {
 	if err == nil || errors.Is(err, atomicfile.ErrPublished) {
 		return token, nil
 	}
-	// A linked token in a read-only directory belongs to whoever publishes
-	// it, so keep reading it as it is.
-	readOnly := errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS)
-	if kept && readOnly && isSymlink(path) {
-		return token, nil
-	}
 	return "", fmt.Errorf("publish auth token: %w", err)
+}
+
+// readTokenFile returns the trimmed token stored at path. It rejects files
+// that are too large or hold NUL bytes, since neither can be a token.
+func readTokenFile(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxAuthTokenBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxAuthTokenBytes {
+		return "", fmt.Errorf("%s is larger than %d bytes", path, maxAuthTokenBytes)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", fmt.Errorf("%s contains a NUL byte", path)
+	}
+	return strings.TrimSpace(string(data)), nil
 }
 
 // isPrivateFile reports whether only the current user can access path.
@@ -96,19 +112,14 @@ func isPrivateFile(path string) bool {
 	return err == nil && info.Mode().Perm()&0o077 == 0
 }
 
-func isSymlink(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeSymlink != 0
-}
-
 // ReadAuthToken returns the token under dataDir, or "" when absent.
 func ReadAuthToken(dataDir string) (string, error) {
-	raw, err := os.ReadFile(AuthTokenPath(dataDir))
+	token, err := readTokenFile(AuthTokenPath(dataDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("read auth token: %w", err)
 	}
-	return strings.TrimSpace(string(raw)), nil
+	return token, nil
 }

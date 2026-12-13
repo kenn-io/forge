@@ -1,6 +1,8 @@
 package runtimelock
 
 import (
+	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -171,31 +173,61 @@ func TestEnsureAuthTokenStartsUnderGroupWritableDataDir(t *testing.T) {
 	assert.Equal(os.FileMode(0o600), info.Mode().Perm())
 }
 
-// TestEnsureAuthTokenKeepsLinkInReadOnlyDir pins that a token mounted
-// read-only is read as it is, private or not.
-func TestEnsureAuthTokenKeepsLinkInReadOnlyDir(t *testing.T) {
+// TestEnsureAuthTokenLinkInReadOnlyDir pins that a token mounted read-only
+// is used only when others cannot read it.
+func TestEnsureAuthTokenLinkInReadOnlyDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks needs elevation on Windows")
 	}
-	for _, mode := range []os.FileMode{0o400, 0o644} {
-		t.Run(mode.String(), func(t *testing.T) {
+	for _, tc := range []struct {
+		mode     os.FileMode
+		accepted bool
+	}{{0o400, true}, {0o600, true}, {0o644, false}} {
+		t.Run(tc.mode.String(), func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
 			dir := secrettest.Dir(t)
 			mounted := secrettest.Dir(t)
 			target := filepath.Join(mounted, "token")
 			require.NoError(os.WriteFile(target, []byte("tok\n"), 0o600))
-			require.NoError(os.Chmod(target, mode))
+			require.NoError(os.Chmod(target, tc.mode))
 			require.NoError(os.Chmod(mounted, 0o500))
 			t.Cleanup(func() { assert.NoError(os.Chmod(mounted, 0o700)) })
 			require.NoError(os.Symlink(target, AuthTokenPath(dir)))
 
 			token, err := EnsureAuthToken(dir)
-			require.NoError(err)
-			assert.Equal("tok", token)
+			if tc.accepted {
+				require.NoError(err)
+				assert.Equal("tok", token)
+			} else {
+				require.ErrorIs(err, fs.ErrPermission)
+				assert.Empty(token)
+			}
 			info, err := os.Stat(target)
 			require.NoError(err)
-			assert.Equal(mode, info.Mode().Perm())
+			assert.Equal(tc.mode, info.Mode().Perm())
+		})
+	}
+}
+
+// TestEnsureAuthTokenRejectsMalformedFile pins that a file which cannot be a
+// token is reported and left in place.
+func TestEnsureAuthTokenRejectsMalformedFile(t *testing.T) {
+	for name, content := range map[string][]byte{
+		"oversized": bytes.Repeat([]byte("a"), 64<<10+1),
+		"nul byte":  []byte("to\x00k\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			dir := secrettest.Dir(t)
+			require.NoError(os.WriteFile(AuthTokenPath(dir), content, 0o600))
+
+			_, err := EnsureAuthToken(dir)
+			require.Error(err)
+			onDisk, err := os.ReadFile(AuthTokenPath(dir))
+			require.NoError(err)
+			assert.Equal(content, onDisk)
 		})
 	}
 }

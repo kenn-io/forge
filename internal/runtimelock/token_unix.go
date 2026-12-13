@@ -16,6 +16,6 @@ func ownedByTrustedUser(info fs.FileInfo) bool {
 	return ok && (stat.Uid == 0 || int(stat.Uid) == os.Geteuid())
 }
 
-func isPrivateFile(_ *os.File, info fs.FileInfo) bool {
-	return info.Mode().Perm()&0o077 == 0
+func isPrivateFile(file *os.File, info fs.FileInfo) bool {
+	return info.Mode().Perm()&0o077 == 0 && !hasAccessACL(file)
 }

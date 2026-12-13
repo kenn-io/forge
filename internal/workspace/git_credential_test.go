@@ -25,7 +25,7 @@ func gitCredentialFixture(
 	t.Helper()
 	spec := launchSpecForTest()
 	base := setupLocalWorktreeBaseForWorkspaceGitTest(t, spec.GitHeadRef)
-	clones := gitclone.New(t.TempDir(), gitclone.HostSources{
+	clones := gitclone.New(gitfixture.ScratchDir(t), gitclone.HostSources{
 		"github.com": serverfake.StaticTestTokenSource("host-token"),
 	})
 	t.Cleanup(clones.Wait)

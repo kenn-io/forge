@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
@@ -46,7 +47,7 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	}
 	require := require.New(t)
 	assert := assert.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	runner := gitsafe.Runner()
 	version, err := runner.Output(t.Context(), "", "--version")
 	require.NoError(err)

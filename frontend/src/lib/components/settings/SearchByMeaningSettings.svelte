@@ -188,7 +188,11 @@
   @media (max-width: 640px) {
     .status-row {
       grid-template-columns: minmax(0, 1fr);
-      justify-items: start;
+    }
+
+    /* Only the button: the row stays full width so its chip stays right. */
+    .status-row > :global(button) {
+      justify-self: start;
     }
   }
 

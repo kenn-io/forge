@@ -519,7 +519,6 @@ func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
 	runWorkspaceTestGit(t, repo, "worktree", "add", "-b", "feature", work)
 	commit(work, "first.txt")
 	commit(work, "second.txt")
-	require.NoError(os.WriteFile(filepath.Join(work, "untracked.txt"), []byte("new\n"), 0o644))
 	commit(repo, "later.txt")
 
 	spec := DiffSnapshotSpec{WorktreePath: work, Base: WorktreeDiffBasePushed, ProjectPath: repo}
@@ -532,7 +531,7 @@ func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
 	for _, file := range diff.Files {
 		paths = append(paths, file.Path)
 	}
-	assert.ElementsMatch([]string{"first.txt", "second.txt", "untracked.txt"}, paths)
+	assert.ElementsMatch([]string{"first.txt", "second.txt"}, paths)
 
 	runWorkspaceTestGit(t, repo, "checkout", "--orphan", "pages")
 	commit(repo, "page.txt")

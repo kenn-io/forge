@@ -90,6 +90,10 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 		if _, ok := seen[path]; ok {
 			return
 		}
+		// Git rejects leftovers such as a pruned worktree's .git file.
+		if !filesystemPathIsGitDir(ctx, path) {
+			return
+		}
 		seen[path] = len(out.Body.Repositories)
 		out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: filepath.Base(dir), LocalPath: path})
 	}

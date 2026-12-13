@@ -33,7 +33,10 @@
   const runtime = getAppRuntime();
   // A string, so a rebuilt array of the same IDs does not start a new check.
   const idsKey = $derived(JSON.stringify(workspaceIds));
-  let check = $state.raw<{ count: number } | "checking" | "failed">("checking");
+  type Check = { count: number } | "checking" | "failed";
+  let check = $state.raw<Check>("checking");
+  // Stops the running check, so a closed dialog ignores its answer.
+  let interruptCheck: (() => void) | undefined;
   let secondAsk = $state(false);
   let confirmDialog: ReturnType<typeof ConfirmDialog> | undefined = $state();
 
@@ -46,22 +49,27 @@
         check = { count: 0 };
         return;
       }
-      check = "checking";
-      return runtime.runCommand(
-        executeGeneratedApiRequest("count local-only commits", (client, signal) =>
-          client.WorkspacesService.getWorkspaceLocalOnlyCommits(
-            bulk ? { id: ids, skip_dirty: true } : { id: ids },
-            { signal },
-          ),
-        ).pipe(Effect.tap(({ count }) => Effect.sync(() => { check = { count }; }))),
-        {
-          operation: "count local-only commits",
-          safeContext: { workspaces: ids.length },
-          onFailure: () => { check = "failed"; },
-        },
-      ).interrupt;
+      startCheck(ids, (result) => { check = result; });
+      return () => interruptCheck?.();
     });
   });
+
+  function startCheck(ids: string[], settle: (result: Check) => void): void {
+    check = "checking";
+    interruptCheck = runtime.runCommand(
+      executeGeneratedApiRequest("count local-only commits", (client, signal) =>
+        client.WorkspacesService.getWorkspaceLocalOnlyCommits(
+          bulk ? { id: ids, skip_dirty: true } : { id: ids },
+          { signal },
+        ),
+      ).pipe(Effect.tap(({ count }) => Effect.sync(() => settle({ count })))),
+      {
+        operation: "count local-only commits",
+        safeContext: { workspaces: ids.length },
+        onFailure: () => settle("failed"),
+      },
+    ).interrupt;
+  }
 
   const count = $derived(typeof check === "string" ? 0 : check.count);
   const atRisk = $derived(check === "failed" || count > 0);
@@ -90,16 +98,29 @@
       : `They exist only in ${holder} and ${after}`;
   });
 
+  function askAgain(): void {
+    secondAsk = true;
+    // A held Enter key repeats on the focused button, so leave it on the safe one.
+    confirmDialog?.focusCancel();
+  }
+
   function confirm(event: MouseEvent): void {
     if (atRisk && !secondAsk) {
-      secondAsk = true;
-      // A held Enter key repeats on the focused button, so leave it on the safe one.
-      confirmDialog?.focusCancel();
+      askAgain();
       return;
     }
     // A double-click on the first button lands here and must not answer the second ask.
     if (secondAsk && event.detail > 1) return;
-    onConfirm(event);
+    if (secondAsk || workspaceIds.length === 0) {
+      onConfirm(event);
+      return;
+    }
+    // An agent may have committed since the dialog opened.
+    startCheck(workspaceIds, (result) => {
+      check = result;
+      if (atRisk) askAgain();
+      else onConfirm(event);
+    });
   }
 </script>
 

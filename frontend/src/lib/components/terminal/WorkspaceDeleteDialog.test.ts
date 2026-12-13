@@ -55,7 +55,41 @@ describe("WorkspaceDeleteDialog", () => {
     expect(screen.getByText("This removes its managed worktree.")).toBeTruthy();
     await fireEvent.click(button("Delete workspace"));
 
-    expect(props.onConfirm).toHaveBeenCalledOnce();
+    await waitFor(() => expect(props.onConfirm).toHaveBeenCalledOnce());
+  });
+
+  it.each([
+    { name: "finds a new commit", answer: () => Response.json({ count: 1 }), secondTitle: "Delete 1 commit?" },
+    { name: "fails", answer: () => new Response(null, { status: 500 }), secondTitle: "Delete without checking?" },
+  ])("asks again when the check on submit $name", async (tt) => {
+    const fetchCount = stubCount(async () => Response.json({ count: 0 }));
+    const { props } = renderDialog();
+    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
+
+    fetchCount.mockImplementation(async () => tt.answer());
+    button("Delete workspace").focus();
+    await fireEvent.click(button("Delete workspace"));
+
+    expect(await screen.findByRole("dialog", { name: tt.secondTitle })).toBeTruthy();
+    expect(document.activeElement).toBe(button("Cancel"));
+    expect(props.onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("ignores the check on submit once the dialog closes", async () => {
+    const fetchCount = stubCount(async () => Response.json({ count: 0 }));
+    const { props, view } = renderDialog();
+    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
+
+    let answer: (response: Response) => void = () => {};
+    fetchCount.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await fireEvent.click(button("Delete workspace"));
+    expect(button("Delete workspace").disabled).toBe(true);
+    await waitFor(() => expect(fetchCount).toHaveBeenCalledTimes(2));
+    await view.rerender({ component: WorkspaceDeleteDialog, componentProps: { ...props, open: false } });
+    answer(Response.json({ count: 0 }));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(props.onConfirm).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -134,7 +168,7 @@ describe("WorkspaceDeleteDialog", () => {
     expect(await screen.findByText(`${note} This removes its managed worktree.`)).toBeTruthy();
     await fireEvent.click(button("Delete workspace"));
 
-    expect(props.onConfirm).toHaveBeenCalledOnce();
+    await waitFor(() => expect(props.onConfirm).toHaveBeenCalledOnce());
   });
 
   it("asks twice when the check fails", async () => {

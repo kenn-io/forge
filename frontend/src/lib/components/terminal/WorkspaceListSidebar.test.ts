@@ -3721,7 +3721,7 @@ describe("WorkspaceListSidebar", () => {
         signal: expect.any(AbortSignal),
       });
     });
-    expect(mockNavigate).toHaveBeenCalledWith("/workspaces");
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/workspaces"));
   });
 
   it("keeps a confirmed deletion out of the remounted list while preserving the same ID on another host", async () => {
@@ -3739,7 +3739,9 @@ describe("WorkspaceListSidebar", () => {
     mockDelete.mockResolvedValue({ response: { ok: true, status: 204 } });
     const view = render(WorkspaceListSidebar, { props: { selectedId: "" } });
     await screen.findByText("Local workspace");
-    mockGet.mockReturnValue(new Promise(() => {}));
+    mockGet.mockImplementation((path: string) =>
+      path === "/workspaces/local-only-commits" ? Promise.resolve({ data: { count: 0 } }) : new Promise(() => {}),
+    );
 
     await fireEvent.contextMenu(screen.getByText("Local workspace").closest(".ws-row")!);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace..." }));

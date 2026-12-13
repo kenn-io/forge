@@ -504,7 +504,7 @@ func TestWorktreeDiffAgainstPushedBranchWithoutTrackingBranch(t *testing.T) {
 func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	repo := filepath.Join(root, "repo")
 	work := filepath.Join(root, "work")
 	commit := func(dir, name string) {

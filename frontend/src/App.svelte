@@ -248,9 +248,12 @@
   const appIconSrc = __FORGE_APP_ICON__;
 
   const docsAPI = createDocsAPI();
-  $effect(() => {
-    const page = untrack(getPage);
+  // Runs before render so a repository added elsewhere in the app is seen
+  // before the next page can reopen setup.
+  $effect.pre(() => {
+    const page = getPage();
     if (!appReady || onboardingState !== "complete" || stores?.settings.hasConfiguredRepos()) return;
+    if (untrack(() => onboardingHasLocalProjects)) return;
     onboardingHasLocalProjects = null;
     const execution = untrack(() => appRuntime.runCommand(
       listLocalRepositories().pipe(

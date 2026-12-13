@@ -211,6 +211,7 @@ var (
 	ErrWorkspaceDuplicate            = errors.New("workspace already exists")
 	ErrWorkspaceRepositoryUnresolved = errors.New("workspace repository identity is unresolved")
 	ErrWorkspaceInvalidState         = errors.New("workspace invalid state")
+	ErrRepositoryHasNoCommits        = errors.New("repository has no commits")
 	errWorkspaceOwnershipMarker      = errors.New("workspace ownership marker failed")
 	// ErrInvalidBranchName lets HTTP handlers map a rejected branch to a
 	// validation response with errors.Is instead of matching on the git
@@ -992,6 +993,11 @@ func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Pr
 			return nil, err
 		}
 		return nil, fmt.Errorf("check that %s is an accessible Git repository: %w", project.LocalPath, err)
+	}
+	if _, hasCommit, err := gitRefSHA(ctx, project.LocalPath, "HEAD"); err != nil {
+		return nil, err
+	} else if !hasCommit {
+		return nil, ErrRepositoryHasNoCommits
 	}
 	repoDir := filepath.Join(m.worktreeDir, "local", project.ID)
 	ws := &Workspace{

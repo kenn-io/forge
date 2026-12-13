@@ -658,6 +658,7 @@ test.describe("threaded activity columns", () => {
     test(`flat Activity at ${width}px keeps the time and link inside the window`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await mockApi(page);
+      await mockActivity(page, []);
       await page.addInitScript(() => localStorage.setItem("kenn-forge:groupingMode", "flat"));
       await page.goto("/?desktop=1&view=flat");
       const table = page.locator(".activity-table");

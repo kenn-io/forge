@@ -155,7 +155,7 @@
           : undefined;
     return [
       ...(placeholder === undefined ? [] : [{ value: "", label: placeholder }]),
-      ...values.filter((value) => value !== "").map((value) => ({ value, label: value })),
+      ...values.filter((value) => value !== "").map((value) => ({ value, label: placeholder !== undefined && values.includes(placeholder) ? `Value: ${value}` : value })),
     ];
   }
 

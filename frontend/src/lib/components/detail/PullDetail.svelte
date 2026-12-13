@@ -1101,8 +1101,11 @@
   let repoSettingsAttempt = $state(0);
   let showMergeModal = $state(false);
   let confirmDequeue = $state(false);
-  // Snapshot taken when the merge dialog opens.
-  let mergeModalSettings = $state<(RepoSettings & { countHeadSha: string }) | null>(null);
+  // Snapshot taken when the merge dialog opens. The workspace is fixed here so a
+  // refresh cannot move the user's deletion choice to a replacement workspace.
+  let mergeModalSettings = $state<
+    (RepoSettings & { countHeadSha: string; workspaceId: string | undefined }) | null
+  >(null);
 
   // Head-pinning conflict state (context/provider-architecture.md
   // "Head binding"). Merge echoes the rendered reviewed head, while
@@ -1369,7 +1372,7 @@
   // dialog opens against the reviewed head, or else the latest synced one.
   let mergeCommitsNotInPR = $state<number>();
   const mergeModalWorkspaceId = $derived(
-    showMergeModal ? detailStore.getDetail()?.workspace?.id : undefined,
+    showMergeModal ? mergeModalSettings?.workspaceId : undefined,
   );
   $effect(() => {
     const id = mergeModalWorkspaceId;
@@ -1641,7 +1644,11 @@
         if (open) {
           if (repoSettings === null) return;
           if (enqueueWithoutDialog()) return;
-          mergeModalSettings = { ...repoSettings, countHeadSha: detailHeadSha || latestPlatformHeadSha };
+          mergeModalSettings = {
+            ...repoSettings,
+            countHeadSha: detailHeadSha || latestPlatformHeadSha,
+            workspaceId: detailStore.getDetail()?.workspace?.id,
+          };
         }
         showMergeModal = open;
       },
@@ -4042,6 +4049,7 @@
           requireHeadPin={capabilities.mutation_head_binding}
           routeGeneration={mutationRouteGeneration}
           {...mergeDialogContent(d)}
+          workspaceId={settings.workspaceId}
           mergeQueue={d.merge_queue_target !== undefined}
           onstateconflict={handleStateConflict}
           onclose={() => { showMergeModal = false; }}

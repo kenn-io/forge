@@ -3589,7 +3589,7 @@ describe("PullDetail approvals", () => {
     { diff: "reviewed", reviewedHead: "head" },
     { diff: "unavailable", reviewedHead: "" },
   ])(
-    "counts workspace commits against the head the merge dialog opened with ($diff diff)",
+    "keeps the workspace and counts commits against the head the merge dialog opened with ($diff diff)",
     async ({ reviewedHead }) => {
       const detail = pullDetail();
       detail.reviewed_head_sha = reviewedHead;
@@ -3608,9 +3608,9 @@ describe("PullDetail approvals", () => {
           if (path.startsWith("/repo/")) return { data: settings };
           if (path !== "/workspaces/{id}") return { data: current };
           reads.push(options?.["params"]);
-          return { data: { commits_not_in_pr_head: reads.length === 1 ? 2 : 0 } };
+          return { data: { commits_not_in_pr_head: 2 } };
         }),
-        POST: vi.fn(async () => ({ data: {} })),
+        POST: vi.fn<RouteMethod>(async () => ({ data: {} })),
       };
       detailRuntime = makeTestAppRuntime(apiClient as unknown as GeneratedClient);
       const store = createDetailStore({ runtime: detailRuntime });
@@ -3626,6 +3626,7 @@ describe("PullDetail approvals", () => {
         expect(dialog.getByRole("status").textContent).toContain("2 commits in this workspace aren't"),
       );
       expect(checkbox.checked).toBe(false);
+      await fireEvent.click(checkbox);
 
       current = {
         ...detail,
@@ -3635,11 +3636,14 @@ describe("PullDetail approvals", () => {
       };
       store.loadDetail("acme", "widget", 1, ref);
 
-      await waitFor(() => expect(checkbox.checked).toBe(true));
-      expect(reads).toEqual([
-        { path: { id: "ws-1" }, query: { pr_head: "head" } },
-        { path: { id: "ws-2" }, query: { pr_head: "head" } },
-      ]);
+      await waitFor(() => expect(store.getDetail()?.workspace?.id).toBe("ws-2"));
+      await tick();
+      expect(dialog.getByRole("status").textContent).toContain("2 commits in this workspace aren't");
+      expect(reads).toEqual([{ path: { id: "ws-1" }, query: { pr_head: "head" } }]);
+      await fireEvent.click(dialog.getByRole("button", { name: "Squash and merge" }));
+      await waitFor(() =>
+        expect(apiClient.POST.mock.calls.at(-1)?.[1]).toMatchObject({ body: { delete_workspace_id: "ws-1" } }),
+      );
     },
   );
 

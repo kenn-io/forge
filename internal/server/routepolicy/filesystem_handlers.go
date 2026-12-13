@@ -127,18 +127,14 @@ func addFilesystemRepository(repositories *[]localRepository, seen map[string]in
 	*repositories = append(*repositories, localRepository{Name: filepath.Base(dir), LocalPath: path})
 }
 
-// repositoryMainCheckout maps a linked worktree to its main checkout or bare repository when that still exists.
+// repositoryMainCheckout maps a linked worktree to its main checkout or bare repository.
 func repositoryMainCheckout(path string) string {
 	real, _ := pathidentity.CanonicalExisting(path) // a symlink would misplace a relative gitdir
 	dirs, err := gitlayout.Resolve(cmp.Or(real, path))
 	if err != nil || filepath.Dir(dirs.GitDir) != filepath.Join(dirs.CommonDir, "worktrees") {
 		return path
 	}
-	main := strings.TrimSuffix(dirs.CommonDir, string(filepath.Separator)+".git")
-	if !isRepositoryDir(main) {
-		return path
-	}
-	return main
+	return strings.TrimSuffix(dirs.CommonDir, string(filepath.Separator)+".git")
 }
 
 // childDirs lists the directories directly inside dir, including

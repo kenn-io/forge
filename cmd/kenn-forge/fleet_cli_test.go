@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -301,7 +303,7 @@ func TestFleetJoinReadsEnrollmentTokenFromFile(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	const secret = "file-enrollment-secret"
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(os.WriteFile(path, []byte(secret+"\n"), 0o600))
 	runner := &fakeFleetCommandRunner{joinResult: federation.LocalEnrollment{
 		EnrollmentID: "11111111111111111111111111111111",
@@ -379,7 +381,7 @@ func TestFleetJoinRejectsReadableTokenFile(t *testing.T) {
 		t.Skip("mode bits do not restrict access on Windows")
 	}
 	require := require.New(t)
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(os.WriteFile(path, []byte("file-enrollment-secret\n"), 0o600))
 	require.NoError(os.Chmod(path, 0o644))
 

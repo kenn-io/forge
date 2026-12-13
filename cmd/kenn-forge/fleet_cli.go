@@ -13,8 +13,8 @@ import (
 
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/daemonclient"
+	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/forge/internal/server/spokeapi"
-	"go.kenn.io/kit/secretref"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/forge/internal/config"
@@ -184,7 +184,7 @@ func readFleetEnrollmentToken(options fleetCLIOptions, tokenFile string) (string
 	var err error
 	switch {
 	case tokenFile != "":
-		secret, readErr := secretref.Ref{File: tokenFile}.Resolve()
+		secret, readErr := secretfile.Read(tokenFile)
 		if readErr != nil {
 			return "", fmt.Errorf("read enrollment token file: %w", readErr)
 		}

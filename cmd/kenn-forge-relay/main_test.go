@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/activityrelay"
 )
@@ -20,7 +22,7 @@ import (
 func TestShutdownEndsOpenSubscriptionsPromptly(t *testing.T) {
 	require := require.New(t)
 	t.Parallel()
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	secret := filepath.Join(dir, "team")
 	require.NoError(os.WriteFile(secret, []byte("fixture-secret"), 0o600))
 	config := filepath.Join(dir, "relay.toml")
@@ -66,7 +68,7 @@ func TestRunRejectsReadableSecretFile(t *testing.T) {
 		t.Skip("mode bits do not restrict access on Windows")
 	}
 	require := require.New(t)
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	secret := filepath.Join(dir, "team")
 	require.NoError(os.WriteFile(secret, []byte("fixture-secret"), 0o600))
 	require.NoError(os.Chmod(secret, 0o644))
@@ -75,14 +77,6 @@ func TestRunRejectsReadableSecretFile(t *testing.T) {
 		"[sources.team]\nsecret_file = %q\nrepository_ids = [1]\n", secret), 0o600))
 
 	err := run(t.Context(), config, io.Discard)
-	require.ErrorContains(err, "could not read source verification credential: secretref")
+	require.ErrorContains(err, `could not read source "team" verification credential: secretref`)
 	require.NotContains(err.Error(), secret)
-}
-
-// secretDir is a temp directory that passes the secret parent check under any umask.
-func secretDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o700))
-	return dir
 }

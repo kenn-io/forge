@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"go.kenn.io/forge/githubapp"
 
 	"github.com/stretchr/testify/assert"
@@ -92,7 +94,7 @@ func TestMintInstallationToken(t *testing.T) {
 	installID, err := fake.Install(creds.ID, "kenn-io")
 	require.NoError(err)
 
-	keyPath := filepath.Join(secretDir(t), "app.pem")
+	keyPath := filepath.Join(secrettest.Dir(t), "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte(creds.PEM), 0o600))
 
 	token, expires, err := mintInstallationToken(
@@ -186,12 +188,4 @@ func TestStatusErrorRetryDeadline(t *testing.T) {
 			assert.Equal(t, tt.want, err.RetryDeadline(now))
 		})
 	}
-}
-
-// secretDir is a temp directory that passes the secret parent check under any umask.
-func secretDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o700))
-	return dir
 }

@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	appfiles "go.kenn.io/forge/internal/githubapp"
 
 	"github.com/stretchr/testify/assert"
@@ -34,7 +36,7 @@ import (
 
 func writeTestConfig(t *testing.T) string {
 	t.Helper()
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	path := filepath.Join(dir, "config.toml")
 	require.NoError(t, os.WriteFile(path, []byte(`
 [[repos]]
@@ -482,7 +484,7 @@ func TestInstallRecordsNewInstallation(t *testing.T) {
 	t.Cleanup(fake.Close)
 	// The repo carries its own token override, so installing on a
 	// different account than the repo owner is a valid configuration.
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	configPath := filepath.Join(dir, "config.toml")
 	require.NoError(os.WriteFile(configPath, []byte(`
 [[repos]]
@@ -867,7 +869,7 @@ func TestInstallRepairsWrongAccountInstallation(t *testing.T) {
 
 	// The app starts correctly installed for a config whose repos are
 	// owned by wrongorg.
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	configPath := filepath.Join(dir, "config.toml")
 	require.NoError(os.WriteFile(configPath, []byte(`
 [[repos]]
@@ -1112,7 +1114,7 @@ func TestCreateWithNestedRelativeConfigPath(t *testing.T) {
 	// and the key must load on a fresh config read.
 	fake := githubapptest.NewFake()
 	t.Cleanup(fake.Close)
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	t.Chdir(dir)
 	require := require.New(t)
 	require.NoError(os.MkdirAll("nested", 0o700))
@@ -1207,7 +1209,7 @@ func TestDeletePreservesExternalPrivateKeyPath(t *testing.T) {
 	generatedKeyPath := cfg.GitHubApps[0].PrivateKeyPath
 	keyPEM, err := os.ReadFile(generatedKeyPath)
 	require.NoError(err)
-	externalKeyPath := filepath.Join(secretDir(t), "shared-byo-app.pem")
+	externalKeyPath := filepath.Join(secrettest.Dir(t), "shared-byo-app.pem")
 	require.NoError(os.WriteFile(externalKeyPath, keyPEM, 0o600))
 	cfg.GitHubApps[0].PrivateKeyPath = externalKeyPath
 	require.NoError(cfg.Save(configPath))
@@ -1385,12 +1387,4 @@ func runCLI(ctx context.Context, args []string, env *appEnv) error {
 	cmd.SetOut(env.stdout)
 	cmd.SetErr(env.stdout)
 	return cmd.ExecuteContext(ctx)
-}
-
-// secretDir is a temp directory that passes the secret parent check under any umask.
-func secretDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o700))
-	return dir
 }

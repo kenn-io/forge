@@ -23,9 +23,9 @@ import (
 	"uuid"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedconfig"
-	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/procutil"
@@ -2433,7 +2433,7 @@ func (c *Config) validatePlatforms() error {
 			}
 			return fmt.Errorf(
 				"config: conflicting token source for platform %q (conflicting token_env): %s vs %s",
-				display, prev.SafeString(), desc.SafeString(),
+				display, prev.DisplayString(), desc.DisplayString(),
 			)
 		}
 		seen[key] = desc
@@ -3154,7 +3154,7 @@ func descriptorCredentialAvailable(desc tokenauth.Descriptor) bool {
 				return true
 			}
 		case tokenauth.SourceKindFile, tokenauth.SourceKindGitHubApp:
-			secret, err := secretref.Ref{File: candidate.FilePath}.Resolve()
+			secret, err := secretfile.Read(candidate.FilePath)
 			if err == nil && strings.TrimSpace(secret.Value) != "" {
 				return true
 			}
@@ -3630,7 +3630,7 @@ func (c *Config) ValidateRepoTokenSourceConsistency() error {
 		return fmt.Errorf(
 			"conflicting token source for %s host %q (conflicting token_env): %s vs %s",
 			r.PlatformOrDefault(), r.PlatformHostOrDefault(),
-			prev.SafeString(), effective.SafeString(),
+			prev.DisplayString(), effective.DisplayString(),
 		)
 	}
 	return nil

@@ -18,8 +18,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/kit/secretref"
 )
 
 const Protocol = 1
@@ -282,13 +282,13 @@ func ServeRegistry(ctx context.Context, c RegistryConfig) error {
 		if !assignment.Enabled {
 			continue
 		}
-		raw, err := secretref.Ref{File: assignment.TokenFile}.Resolve()
+		raw, err := secretfile.Read(assignment.TokenFile)
 		if err != nil {
-			return fmt.Errorf("read worker token: %w", err)
+			return fmt.Errorf("read worker token for %s: %w", assignment.NodeID, err)
 		}
 		token := strings.TrimSpace(raw.Value)
 		if len(token) < 32 || strings.ContainsAny(token, " \r\n\t") {
-			return errors.New("worker token must have at least 32 non-whitespace characters")
+			return fmt.Errorf("worker token for %s must have at least 32 non-whitespace characters", assignment.NodeID)
 		}
 		tokens[assignment.NodeID] = token
 	}

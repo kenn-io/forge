@@ -2207,6 +2207,42 @@ token_env = "GITLAB_TOKEN_B"
 	assert.Contains(t, err.Error(), "conflicting token_env")
 }
 
+func TestLoadTokenFileConflictErrorsOmitPaths(t *testing.T) {
+	for name, content := range map[string]string{
+		"platforms": `
+[[platforms]]
+type = "gitlab"
+host = "gitlab.example.com"
+token_file = "/tokens/first"
+
+[[platforms]]
+type = "gitlab"
+host = "gitlab.example.com"
+token_file = "/tokens/second"
+`,
+		"gitlab repos": `
+[[repos]]
+platform = "gitlab"
+owner = "group"
+name = "one"
+token_file = "/tokens/first"
+
+[[repos]]
+platform = "gitlab"
+owner = "group"
+name = "two"
+token_file = "/tokens/second"
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, content))
+			require.ErrorContains(t, err, "conflicting token source")
+			assert.NotContains(t, err.Error(), "first")
+			assert.NotContains(t, err.Error(), "second")
+		})
+	}
+}
+
 func TestLoadAllowsDifferentProviderFallbacksOnSharedHostAndDisablesOwnerlessFallback(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"github.com/BurntSushi/toml"
 
 	"github.com/stretchr/testify/assert"
@@ -200,7 +202,7 @@ func TestServeRegistryRejectsReadableWorkerToken(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mode bits do not restrict access on Windows")
 	}
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 64)), 0o600))
 	require.NoError(t, os.Chmod(path, 0o644))
 	err := ServeRegistry(t.Context(), RegistryConfig{
@@ -213,5 +215,6 @@ func TestServeRegistryRejectsReadableWorkerToken(t *testing.T) {
 			Enabled: true, TokenFile: path,
 		}},
 	})
-	require.ErrorContains(t, err, "read worker token")
+	require.ErrorContains(t, err, "read worker token for 0123456789abcdef0123456789abcdef")
+	require.NotContains(t, err.Error(), path)
 }

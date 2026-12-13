@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/kit/secretref"
 )
 
@@ -307,7 +308,7 @@ func (s *ManagedSource) tokenFromCandidate(
 	case SourceKindEnv:
 		return strings.TrimSpace(os.Getenv(candidate.EnvName)), true, nil
 	case SourceKindFile:
-		secret, err := secretref.Ref{File: candidate.FilePath}.Resolve()
+		secret, err := secretfile.Read(candidate.FilePath)
 		if err != nil {
 			// An empty file means "not set yet": try the next source.
 			if source, ok := errors.AsType[*secretref.SourceError](err); ok && source.Reason == "file is empty" {

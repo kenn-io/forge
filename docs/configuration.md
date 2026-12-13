@@ -133,7 +133,8 @@ and meet one of these rules:
 
 - **Linux and macOS.** You own it and its mode is `0600` or `0400`
   (`chmod 600 <file>`), or root owns it and only root can write it. No folder
-  above it may be writable by other users.
+  above it may be writable by other users. On Linux, Forge also refuses a file
+  on a network file system (such as NFS) or a FUSE mount.
 - **Windows.** Only your account has access:
   `icacls <file> /inheritance:r /grant:r "%USERNAME%:F"`.
 

@@ -5,13 +5,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/kit/safefileio"
 )
 
 // authTokenFileName is the well-known name of the API auth token under
@@ -53,25 +56,49 @@ func ensureAuthTokenLocked(dataDir string) (string, error) {
 		return "", fmt.Errorf("read auth token: %w", err)
 	}
 	token := strings.TrimSpace(string(existing))
-	if token == "" {
+	if token != "" && isPrivateFile(path) {
+		return token, nil
+	}
+	kept := token != ""
+	if !kept {
 		raw := make([]byte, 32)
 		if _, err := rand.Read(raw); err != nil {
 			return "", fmt.Errorf("generate auth token: %w", err)
 		}
 		token = hex.EncodeToString(raw)
-	} else {
-		// WriteFile refuses a link, so rewrite the file it points to.
-		if path, err = filepath.EvalSymlinks(path); err != nil {
-			return "", fmt.Errorf("resolve auth token: %w", err)
-		}
 	}
-	// Rewriting an existing token makes it owner-only, on Windows too.
 	// ErrPublished means the token is in place and only a later step failed.
-	err = secretref.WriteFile(path, token)
-	if err != nil && !errors.Is(err, atomicfile.ErrPublished) {
-		return "", fmt.Errorf("publish auth token: %w", err)
+	err = atomicfile.WriteFile(path, []byte(token+"\n"),
+		atomicfile.WithPrivate(), atomicfile.WithFollowLink())
+	if err == nil || errors.Is(err, atomicfile.ErrPublished) {
+		return token, nil
 	}
-	return token, nil
+	// A linked token in a read-only directory belongs to whoever publishes
+	// it, so keep reading it as it is.
+	readOnly := errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS)
+	if kept && readOnly && isSymlink(path) {
+		return token, nil
+	}
+	return "", fmt.Errorf("publish auth token: %w", err)
+}
+
+// isPrivateFile reports whether only the current user can access path.
+func isPrivateFile(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	if runtime.GOOS == "windows" {
+		return safefileio.ValidatePrivateCurrentUserFile(file) == nil
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode().Perm()&0o077 == 0
+}
+
+func isSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
 // ReadAuthToken returns the token under dataDir, or "" when absent.

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +19,7 @@ import (
 func TestManagedSourceReadsTokenFileEachCall(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(os.WriteFile(path, []byte("first\n"), 0o600))
 	src := NewManagedSource(Descriptor{
 		Key:        Key{Platform: "github", Host: "github.com"},
@@ -35,7 +37,7 @@ func TestManagedSourceReadsTokenFileEachCall(t *testing.T) {
 }
 
 func TestManagedSourceFallsThroughEmptyFileAndEnv(t *testing.T) {
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(t, os.WriteFile(path, []byte("\n"), 0o600))
 	t.Setenv("PRIMARY_TOKEN", "")
 	t.Setenv("SECONDARY_TOKEN", "from-env")
@@ -55,7 +57,7 @@ func TestManagedSourceFallsThroughEmptyFileAndEnv(t *testing.T) {
 }
 
 func TestManagedSourceUnreadableFileDoesNotExposeToken(t *testing.T) {
-	path := filepath.Join(secretDir(t), "missing")
+	path := filepath.Join(secrettest.Dir(t), "missing")
 	src := NewManagedSource(Descriptor{
 		Key: Key{Platform: "github", Host: "github.com"},
 		Candidates: []Candidate{
@@ -268,7 +270,7 @@ func TestManagedSourceRejectsReadableTokenFile(t *testing.T) {
 	}
 	require := require.New(t)
 	assert := assert.New(t)
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(os.WriteFile(path, []byte("ghp_sentinel_secret\n"), 0o600))
 	require.NoError(os.Chmod(path, 0o644))
 	src := NewManagedSource(Descriptor{
@@ -284,7 +286,7 @@ func TestManagedSourceRejectsReadableTokenFile(t *testing.T) {
 
 func TestMissingTokenErrorOmitsFilePath(t *testing.T) {
 	require := require.New(t)
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(os.WriteFile(path, nil, 0o600))
 	src := NewManagedSource(Descriptor{
 		Key:        Key{Platform: "github", Host: "github.com"},
@@ -294,12 +296,4 @@ func TestMissingTokenErrorOmitsFilePath(t *testing.T) {
 	_, err := src.Token(t.Context())
 	require.ErrorIs(err, ErrMissingToken)
 	assert.NotContains(t, err.Error(), path)
-}
-
-// secretDir is a temp directory that passes the secret parent check under any umask.
-func secretDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o700))
-	return dir
 }

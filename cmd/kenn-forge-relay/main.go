@@ -19,7 +19,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/spf13/pflag"
 	"go.kenn.io/forge/internal/activityrelay"
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/forge/internal/secretfile"
 )
 
 var version = "dev"
@@ -80,13 +80,13 @@ func run(ctx context.Context, path string, ready io.Writer) error {
 				return errors.New("source repository IDs must be positive")
 			}
 		}
-		resolved, err := secretref.Ref{File: source.SecretFile}.Resolve()
+		resolved, err := secretfile.Read(source.SecretFile)
 		if err != nil {
-			return fmt.Errorf("could not read source verification credential: %w", err)
+			return fmt.Errorf("could not read source %q verification credential: %w", name, err)
 		}
 		secret := bytes.TrimSpace([]byte(resolved.Value))
 		if len(secret) == 0 {
-			return errors.New("could not read source verification credential")
+			return fmt.Errorf("could not read source %q verification credential", name)
 		}
 		sources[name] = activityrelay.Source{Secret: secret, RepositoryIDs: source.RepositoryIDs}
 	}

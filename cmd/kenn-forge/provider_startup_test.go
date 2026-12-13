@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -451,7 +453,7 @@ func TestProviderStartupRejectedTokenFileErrorOmitsPath(t *testing.T) {
 		t.Skip("mode bits do not restrict access on Windows")
 	}
 	require := require.New(t)
-	path := filepath.Join(secretDir(t), "token")
+	path := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(os.WriteFile(path, []byte("ghp_sentinel_secret\n"), 0o600))
 	require.NoError(os.Chmod(path, 0o644))
 	cfg := &config.Config{Repos: []config.Repo{{

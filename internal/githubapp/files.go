@@ -5,12 +5,12 @@ import (
 	"fmt"
 
 	"go.kenn.io/forge/githubapp"
-	"go.kenn.io/kit/secretref"
+	"go.kenn.io/forge/internal/secretfile"
 )
 
 // LoadPrivateKey is application-owned file access, outside the App primitives.
 func LoadPrivateKey(path string) (*rsa.PrivateKey, error) {
-	secret, err := secretref.Ref{File: path}.Resolve()
+	secret, err := secretfile.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading app private key: %w", err)
 	}

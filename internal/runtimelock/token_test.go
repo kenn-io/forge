@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +20,7 @@ func TestEnsureAuthTokenConcurrentCallersReuseWinner(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	const callers = 32
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	gate := make(chan struct{})
 	tokens := make(chan string, callers)
 	errs := make(chan error, callers)
@@ -56,7 +58,7 @@ func TestEnsureAuthTokenConcurrentCallersReuseWinner(t *testing.T) {
 func TestEnsureAuthToken(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 
 	token, err := EnsureAuthToken(dir)
 	require.NoError(err)
@@ -91,7 +93,7 @@ func TestReadAuthTokenAbsent(t *testing.T) {
 // back to 0600 on reuse.
 func TestEnsureAuthTokenRestrictsExistingMode(t *testing.T) {
 	require := require.New(t)
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	require.NoError(os.WriteFile(
 		AuthTokenPath(dir), []byte("tok\n"), 0o644,
 	))
@@ -108,7 +110,7 @@ func TestEnsureAuthTokenRestrictsExistingMode(t *testing.T) {
 // is replaced by a fresh mint with restricted mode.
 func TestEnsureAuthTokenReplacesEmptyFile(t *testing.T) {
 	require := require.New(t)
-	dir := secretDir(t)
+	dir := secrettest.Dir(t)
 	require.NoError(os.WriteFile(AuthTokenPath(dir), nil, 0o644))
 
 	token, err := EnsureAuthToken(dir)
@@ -127,8 +129,8 @@ func TestEnsureAuthTokenKeepsLinkedFile(t *testing.T) {
 	}
 	require := require.New(t)
 	assert := assert.New(t)
-	dir := secretDir(t)
-	target := filepath.Join(secretDir(t), "token")
+	dir := secrettest.Dir(t)
+	target := filepath.Join(secrettest.Dir(t), "token")
 	require.NoError(os.WriteFile(target, []byte("tok\n"), 0o644))
 	require.NoError(os.Symlink(target, AuthTokenPath(dir)))
 
@@ -143,10 +145,57 @@ func TestEnsureAuthTokenKeepsLinkedFile(t *testing.T) {
 	assert.Equal(os.FileMode(0o600), info.Mode().Perm())
 }
 
-// secretDir is a temp directory that passes the secret parent check under any umask.
-func secretDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o700))
-	return dir
+// TestEnsureAuthTokenStartsUnderGroupWritableDataDir pins that data
+// directories created under umask 002 keep starting.
+func TestEnsureAuthTokenStartsUnderGroupWritableDataDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := secrettest.Dir(t)
+	require.NoError(os.Chmod(dir, 0o775))
+
+	token, err := EnsureAuthToken(dir)
+	require.NoError(err)
+	again, err := EnsureAuthToken(dir)
+	require.NoError(err)
+	assert.Equal(token, again)
+
+	require.NoError(os.Chmod(AuthTokenPath(dir), 0o644))
+	again, err = EnsureAuthToken(dir)
+	require.NoError(err)
+	assert.Equal(token, again)
+	info, err := os.Stat(AuthTokenPath(dir))
+	require.NoError(err)
+	assert.Equal(os.FileMode(0o600), info.Mode().Perm())
+}
+
+// TestEnsureAuthTokenKeepsLinkInReadOnlyDir pins that a token mounted
+// read-only is read as it is, private or not.
+func TestEnsureAuthTokenKeepsLinkInReadOnlyDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs elevation on Windows")
+	}
+	for _, mode := range []os.FileMode{0o400, 0o644} {
+		t.Run(mode.String(), func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			dir := secrettest.Dir(t)
+			mounted := secrettest.Dir(t)
+			target := filepath.Join(mounted, "token")
+			require.NoError(os.WriteFile(target, []byte("tok\n"), 0o600))
+			require.NoError(os.Chmod(target, mode))
+			require.NoError(os.Chmod(mounted, 0o500))
+			t.Cleanup(func() { assert.NoError(os.Chmod(mounted, 0o700)) })
+			require.NoError(os.Symlink(target, AuthTokenPath(dir)))
+
+			token, err := EnsureAuthToken(dir)
+			require.NoError(err)
+			assert.Equal("tok", token)
+			info, err := os.Stat(target)
+			require.NoError(err)
+			assert.Equal(mode, info.Mode().Perm())
+		})
+	}
 }

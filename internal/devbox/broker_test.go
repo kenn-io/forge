@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/githubapp"
+	"go.kenn.io/forge/internal/testutil/secrettest"
 )
 
 func TestBrokerAdmissionAndCredentialProtocol(t *testing.T) {
@@ -171,7 +172,7 @@ func TestBrokerAdmissionAndCredentialProtocol(t *testing.T) {
 	t.Cleanup(api.Close)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(err)
-	keyPath := filepath.Join(secretDir(t), "app.pem")
+	keyPath := filepath.Join(secrettest.Dir(t), "app.pem")
 	require.NoError(os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{
 		Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key),
 	}), 0o600))
@@ -836,7 +837,7 @@ func writeAppKeyWithPair(t *testing.T) (string, *rsa.PrivateKey) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	keyPath := filepath.Join(secretDir(t), "app.pem")
+	keyPath := filepath.Join(secrettest.Dir(t), "app.pem")
 	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{
 		Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key),
 	}), 0o600))
@@ -878,7 +879,7 @@ func verifyAppJWT(authHeader string, wantAppID int64, pub *rsa.PublicKey) error 
 
 func TestNewBrokerValidatesInstallations(t *testing.T) {
 	keyPath := writeAppKey(t)
-	badKeyPath := filepath.Join(secretDir(t), "bad.pem")
+	badKeyPath := filepath.Join(secrettest.Dir(t), "bad.pem")
 	require.NoError(t, os.WriteFile(badKeyPath, []byte("not a pem"), 0o600))
 	validOrg := Installation{
 		AppID: 17, InstallationID: 23, Account: "example-org", AccountID: 99,
@@ -991,7 +992,7 @@ func TestNewBrokerValidatesInstallations(t *testing.T) {
 				Socket: filepath.Join(t.TempDir(), "broker.sock"),
 				Installations: []Installation{{
 					AppID: 17, InstallationID: 23, Account: "example-org", AccountID: 99,
-					AccountType: AccountTypeOrganization, PrivateKeyFile: filepath.Join(secretDir(t), "missing.pem"),
+					AccountType: AccountTypeOrganization, PrivateKeyFile: filepath.Join(secrettest.Dir(t), "missing.pem"),
 				}},
 			},
 			want: "read App private key",
@@ -1794,7 +1795,7 @@ func TestNewBrokerRejectsReadableAppKey(t *testing.T) {
 	keyPath := writeAppKey(t)
 	require.NoError(t, os.Chmod(keyPath, 0o644))
 	_, err := NewBroker(BrokerConfig{
-		Socket: filepath.Join(t.TempDir(), "broker.sock"), 
+		Socket: filepath.Join(t.TempDir(), "broker.sock"),
 		Installations: []Installation{{
 			AppID: 17, InstallationID: 23, Account: "example-org", AccountID: 99,
 			AccountType: AccountTypeOrganization, PrivateKeyFile: keyPath,
@@ -1802,12 +1803,4 @@ func TestNewBrokerRejectsReadableAppKey(t *testing.T) {
 		Accounts: []Account{{UID: 1001, GitHubUserID: 1234}},
 	})
 	require.ErrorContains(t, err, "read App private key")
-}
-
-// secretDir is a temp directory that passes the secret parent check under any umask.
-func secretDir(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o700))
-	return dir
 }

@@ -32,7 +32,7 @@ func (m *Manager) SetGitCredentialHelper(executable, configPath string) {
 func (m *Manager) gitCredentialRemote(
 	ctx context.Context, ws *Workspace, dir string,
 ) (*url.URL, error) {
-	if m.clones == nil || m.executionWorker.Enabled || ws.ExternalWorktree ||
+	if m.clones == nil || ws.ExternalWorktree ||
 		ws.ProjectID != "" || ws.ItemType != db.WorkspaceItemTypePullRequest ||
 		ws.MRHeadRepo != nil {
 		return nil, ErrGitCredentialNotServed

@@ -876,7 +876,13 @@ func newServer(
 			if err != nil {
 				panic(fmt.Errorf("resolve executable: %w", err))
 			}
-			s.workspaces.SetGitCredentialHelper(executable, cfgPath)
+			// Git runs the helper from the worktree, not from this process's
+			// directory.
+			configPath, err := filepath.Abs(cfgPath)
+			if err != nil {
+				panic(fmt.Errorf("resolve config path: %w", err))
+			}
+			s.workspaces.SetGitCredentialHelper(executable, configPath)
 		}
 		s.workspaces.SetNow(workspaceNow)
 		s.workspaces.SetLaunchSpecResolver(launchSpecResolver)

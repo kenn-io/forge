@@ -28,6 +28,10 @@ branch) or any local repository added during setup (branching from its current
 share a name, the picker and workspace list show their paths. Local-only
 repositories stay on this computer and do not offer provider **Push** actions.
 
+In a workspace for a same-repository pull request, `git push` over HTTP(S) can
+use Forge's token when your own Git sign-ins give none. This fallback needs Git
+2.46 or newer.
+
 The **New workspace** dialog also searches a selected Kata daemon. A Kata task
 needs a repository mapping before Forge can create its worktree.
 

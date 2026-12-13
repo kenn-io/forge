@@ -2,15 +2,15 @@ package main
 
 import (
 	"context"
-	"encoding/json/v2"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/forge/internal/apiclient"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/daemonclient"
@@ -43,6 +43,10 @@ func newGitCredentialCommand(stdin io.Reader, stdout io.Writer) *cobra.Command {
 
 // getGitCredential prints the running Forge's answer. When Forge declines or
 // is not running it prints nothing, so Git carries on without it.
+//
+// The answer is a ready-made Authorization value marked ephemeral, so the
+// user's saving helpers (store, a keychain) never keep Forge's token. Git
+// reads this form from 2.46 on; older Git ignores it and gets no fallback.
 func getGitCredential(
 	ctx context.Context, workspaceID, configPath string,
 	stdin io.Reader, stdout io.Writer,
@@ -53,31 +57,26 @@ func getGitCredential(
 	}
 	daemon, err := daemonclient.Discover(configPath, gitCredentialTimeout)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // without a running Forge, Git carries on without it
 	}
-	req, err := generated.NewGetWorkspaceGitCredentialRequest(ctx, daemon.BaseURL+"/api/v1", &generated.GetWorkspaceGitCredentialRequestOptions{
+	client, err := apiclient.NewWithHTTPClient(daemon.BaseURL, daemon.Client)
+	if err != nil {
+		return fmt.Errorf("create git credential API client: %w", err)
+	}
+	response, err := client.HTTP.GetWorkspaceGitCredentialWithResponse(ctx, &generated.GetWorkspaceGitCredentialRequestOptions{
 		PathParams: &generated.GetWorkspaceGitCredentialPath{ID: workspaceID},
 		Body:       &generated.GetWorkspaceGitCredentialBody{Protocol: fields["protocol"], Host: fields["host"]},
 	})
-	if err != nil {
+	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := daemon.Client.Do(req)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return err
-		}
+	if response == nil || response.JSON200 == nil {
 		return nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-	var credential generated.GetWorkspaceGitCredentialResponse
-	if err := json.UnmarshalRead(io.LimitReader(resp.Body, 64<<10), &credential); err != nil {
-		return fmt.Errorf("read git credential: %w", err)
-	}
-	_, err = fmt.Fprintf(stdout, "username=%s\npassword=%s\n\n", credential.Username, credential.Password)
+	basic := base64.StdEncoding.EncodeToString(
+		[]byte(response.JSON200.Username + ":" + response.JSON200.Password),
+	)
+	_, err = fmt.Fprintf(stdout,
+		"capability[]=authtype\nauthtype=Basic\ncredential=%s\nephemeral=1\n\n", basic)
 	return err
 }

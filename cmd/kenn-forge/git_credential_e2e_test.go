@@ -103,7 +103,9 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	git(bare, "remote", "set-url", "origin", cloneURL)
 
 	dataDir := filepath.Join(root, "data")
-	configPath := filepath.Join(root, "config.toml")
+	// A relative --config, which Git's helper must still find from the worktree.
+	t.Chdir(root)
+	configPath := "config.toml"
 	require.NoError(os.WriteFile(configPath, fmt.Appendf(nil, "data_dir = %q\n", filepath.ToSlash(dataDir)), 0o600))
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	daemonToken, err := runtimelock.EnsureAuthToken(dataDir)
@@ -194,7 +196,17 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	}
 	git(worktree, "config", "user.email", "test@test.com")
 	git(worktree, "config", "user.name", "Test")
+	// A saving helper the user has must not keep Forge's token.
+	signedIn := gitsafe.MutableRunner(t)
+	setGlobalHelper := func(helper string) {
+		_, stderr, err := signedIn.Run(t.Context(), worktree, nil, "config", "--global", "credential.helper", helper)
+		require.NoError(err, string(stderr))
+	}
+	storeFile := filepath.Join(root, "git-credentials")
+	setGlobalHelper("store --file=" + filepath.ToSlash(storeFile))
+	runner = signedIn
 	push()
+	assert.NoFileExists(storeFile)
 	assert.Positive(asked.Load())
 	assert.NotContains(git(worktree, "config", "--list"), gitCredentialTestToken)
 
@@ -205,11 +217,7 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	assert.Equal(before, asked.Load())
 
 	// A sign-in the user already has answers first.
-	signedIn := gitsafe.MutableRunner(t)
-	_, stderr, err := signedIn.Run(t.Context(), worktree, nil, "config", "--global", "credential.helper",
-		`!f() { test "$1" = get && echo username=x-access-token && echo password=`+gitCredentialTestToken+`; }; f`)
-	require.NoError(err, string(stderr))
-	runner = signedIn
+	setGlobalHelper(`!f() { test "$1" = get && echo username=x-access-token && echo password=` + gitCredentialTestToken + `; }; f`)
 	push()
 	assert.Equal(before, asked.Load())
 

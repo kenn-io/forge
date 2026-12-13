@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 )
 
@@ -322,4 +323,30 @@ func TestRefreshManagedCloneExcludeSkipsALinkedWorktreeWithoutWorktreeConfig(t *
 	runWorkspaceTestGit(t, commonDir, "worktree", "add", "-b", "first", worktree, "main")
 
 	require.NoError(t, refreshManagedCloneExclude(t.Context(), worktree))
+}
+
+func TestEnableWorktreeConfigVisitsLinkedWorktreesOnce(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	root := gitfixture.ScratchDir(t)
+	source, bare := filepath.Join(root, "source"), filepath.Join(root, "bare.git")
+	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", source)
+	runWorkspaceTestGit(t, source, "-c", "user.name=Test", "-c", "user.email=test@test.com",
+		"commit", "--allow-empty", "-m", "base")
+	runWorkspaceTestGit(t, root, "clone", "--bare", source, bare)
+	worktrees := []string{filepath.Join(root, "one"), filepath.Join(root, "two")}
+	for _, dir := range worktrees {
+		runWorkspaceTestGit(t, bare, "worktree", "add", "-b", filepath.Base(dir), dir, "main")
+	}
+
+	require.NoError(enableWorktreeConfig(t.Context(), bare))
+
+	for _, dir := range worktrees {
+		assert.Equal("false\n", string(runWorkspaceTestGit(t, dir, "config", "--worktree", "core.bare")))
+	}
+
+	// A second call leaves the worktrees' settings alone.
+	runWorkspaceTestGit(t, worktrees[0], "config", "--worktree", "core.bare", "true")
+	require.NoError(enableWorktreeConfig(t.Context(), bare))
+	assert.Equal("true\n", string(runWorkspaceTestGit(t, worktrees[0], "config", "--worktree", "core.bare")))
 }

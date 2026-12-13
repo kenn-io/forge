@@ -228,8 +228,20 @@ func rejectTrackedOrSymlinkedSnapshotDir(
 
 // enableWorktreeConfig turns on per-worktree Git settings for the repository
 // at commonDir. A bare clone's core.bare would then apply to its linked
-// worktrees, so each of them records core.bare=false first.
+// worktrees, so each of them records core.bare=false first. Once on, this does
+// nothing: kwt records the override for each worktree it adds later.
 func enableWorktreeConfig(ctx context.Context, commonDir string) error {
+	enabled, err := gitCombinedOutput(
+		ctx, commonDir, "config", "--local", "--bool", "--get", "extensions.worktreeConfig",
+	)
+	if err != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 1 {
+			return fmt.Errorf("inspect managed clone worktree configuration: %w", err)
+		}
+	}
+	if strings.TrimSpace(enabled) == "true" {
+		return nil
+	}
 	sharedBare, err := gitCombinedOutput(
 		ctx, commonDir, "config", "--local", "--bool", "--get", "core.bare",
 	)

@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
@@ -77,9 +76,6 @@ func TestGitCredentialServesOnlyItsOwnRepository(t *testing.T) {
 		{name: "fork", change: func(ws *db.Workspace) { ws.MRHeadRepo = &fork }, protocol: "https", host: "github.com"},
 		{name: "issue", change: func(ws *db.Workspace) { ws.ItemType = db.WorkspaceItemTypeIssue }, protocol: "https", host: "github.com"},
 		{name: "external worktree", change: func(ws *db.Workspace) { ws.ExternalWorktree = true }, protocol: "https", host: "github.com"},
-		{name: "execution worker", prepare: func(_ *testing.T, m *Manager, _ *Workspace) {
-			m.SetExecutionWorker(config.ExecutionWorker{Enabled: true}, "/opt/kenn-forge")
-		}, protocol: "https", host: "github.com"},
 		{name: "wrong host", protocol: "https", host: "example.com"},
 		{name: "wrong port", protocol: "https", host: "github.com:8443"},
 		{name: "wrong protocol", protocol: "http", host: "github.com"},

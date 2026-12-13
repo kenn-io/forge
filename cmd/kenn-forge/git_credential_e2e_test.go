@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -12,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
@@ -30,17 +31,10 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
-	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 )
 
 const gitCredentialTestToken = "synthetic-host-token"
-
-type fixedTokenSource struct{}
-
-func (fixedTokenSource) Token(context.Context) (string, error) { return gitCredentialTestToken, nil }
-func (fixedTokenSource) Invalidate(string)                     {}
-func (fixedTokenSource) Descriptor() tokenauth.Descriptor      { return tokenauth.Descriptor{} }
 
 // A real git push from a pull request workspace to a host that demands a
 // password, with no sign-in other than the token Forge holds.
@@ -90,7 +84,7 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	host := strings.TrimPrefix(gitHost.URL, "http://")
 	cloneURL := gitHost.URL + "/acme/widget.git"
 
-	clones := gitclone.New(filepath.Join(root, "clones"), gitclone.HostSources{host: fixedTokenSource{}})
+	clones := gitclone.New(filepath.Join(root, "clones"), gitclone.HostSources{host: serverfake.StaticTestTokenSource(gitCredentialTestToken)})
 	t.Cleanup(clones.Wait)
 	identity := serverfake.VerifiedGitHubRepoIdentity(host, "acme", "widget")
 	bare, err := clones.ClonePathForContext(
@@ -220,6 +214,27 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	setGlobalHelper(`!f() { test "$1" = get && echo username=x-access-token && echo password=` + gitCredentialTestToken + `; }; f`)
 	push()
 	assert.Equal(before, asked.Load())
+
+	// So does an askpass program, from the environment or from Git's settings.
+	askpass := filepath.Join(root, "askpass")
+	askpassLog := filepath.Join(root, "askpass.log")
+	require.NoError(os.WriteFile(askpass, []byte("#!/bin/sh\n"+
+		"echo \"$1\" >>"+shellquote.Join(filepath.ToSlash(askpassLog))+"\n"+
+		"case $1 in Username*) echo x-access-token;; *) echo "+gitCredentialTestToken+";; esac\n"), 0o700))
+	setGlobalHelper("")
+	pushWithAskpass := func() {
+		require.NoError(os.RemoveAll(askpassLog))
+		push()
+		assert.FileExists(askpassLog)
+		assert.Equal(before, asked.Load())
+	}
+	envAskpass := signedIn
+	envAskpass.Env = append(slices.Clone(signedIn.Env), "GIT_ASKPASS="+filepath.ToSlash(askpass))
+	runner = envAskpass
+	pushWithAskpass()
+	runner = signedIn
+	git(worktree, "config", "--global", "core.askPass", filepath.ToSlash(askpass))
+	pushWithAskpass()
 
 	// The route demands the daemon token even with API authentication off.
 	request := map[string]any{"protocol": "http", "host": host}

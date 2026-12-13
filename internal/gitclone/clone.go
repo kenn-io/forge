@@ -1705,29 +1705,41 @@ func (m *Manager) gitRunnerAuthed(
 	runner := newGitRunner().
 		WithConfig("http.lowSpeedLimit", "1").
 		WithConfig("http.lowSpeedTime", "30")
-	if source == nil {
-		if required {
-			return runner, "", ErrCredentialUnavailable
-		}
-		return runner, "", nil
-	}
-	token, err := source.Token(ctx)
+	token, err := resolveGitToken(ctx, source, host, required)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return runner, "", fmt.Errorf("resolve git token for host %s: %w", host, err)
-		}
-		return runner, "", fmt.Errorf(
-			"%w: resolve git token for host %s: %w", ErrCredentialUnavailable, host, err,
-		)
-	}
-	if required && strings.TrimSpace(token) == "" {
-		return runner, "", ErrCredentialUnavailable
+		return runner, "", err
 	}
 	if token != "" {
 		username, password := basicAuthCredential(platform, host, token)
 		runner = runner.WithBasicAuth(username, password)
 	}
 	return runner, token, nil
+}
+
+// resolveGitToken returns the token source holds for host, or "" when it holds
+// none and none is required.
+func resolveGitToken(
+	ctx context.Context, source tokenauth.Source, host string, required bool,
+) (string, error) {
+	if source == nil {
+		if required {
+			return "", ErrCredentialUnavailable
+		}
+		return "", nil
+	}
+	token, err := source.Token(ctx)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", fmt.Errorf("resolve git token for host %s: %w", host, err)
+		}
+		return "", fmt.Errorf(
+			"%w: resolve git token for host %s: %w", ErrCredentialUnavailable, host, err,
+		)
+	}
+	if required && strings.TrimSpace(token) == "" {
+		return "", ErrCredentialUnavailable
+	}
+	return token, nil
 }
 
 // basicAuthCredential shapes a provider token into the username and password
@@ -1759,8 +1771,8 @@ func (m *Manager) PushCredential(
 	ctx context.Context, platform, host, owner, name string,
 ) (string, string, error) {
 	ctx = WithRequiredCredential(tokenauth.WithMutationAuth(ctx))
-	_, token, err := m.gitRunnerAuthed(
-		ctx, m.sourceForRepo(platform, host, owner, name), platform, host, true,
+	token, err := resolveGitToken(
+		ctx, m.sourceForRepo(platform, host, owner, name), host, true,
 	)
 	if err != nil {
 		return "", "", err

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -11,21 +12,32 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
-	"go.kenn.io/forge/internal/tokenauth"
+	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
+	"go.kenn.io/forge/platform"
 )
 
-type gitCredentialToken struct{}
-
-func (gitCredentialToken) Token(context.Context) (string, error) { return "host-token", nil }
-func (gitCredentialToken) Invalidate(string)                     {}
-func (gitCredentialToken) Descriptor() tokenauth.Descriptor      { return tokenauth.Descriptor{} }
-
-// gitCredentialFixture is a same-repository pull request workspace linked to a
-// local checkout of github.com/acme/widget.
-func gitCredentialFixture(t *testing.T, change func(*db.Workspace)) (*Manager, *db.Workspace, string) {
+// gitCredentialFixture is a same-repository pull request workspace built from
+// Forge's own copy of github.com/acme/widget, or from a local checkout of it
+// when localCheckout is set. It returns the repository the worktree belongs to.
+func gitCredentialFixture(
+	t *testing.T, localCheckout bool, change func(*db.Workspace),
+) (*Manager, *db.Workspace, string) {
 	t.Helper()
 	spec := launchSpecForTest()
 	base := setupLocalWorktreeBaseForWorkspaceGitTest(t, spec.GitHeadRef)
+	clones := gitclone.New(t.TempDir(), gitclone.HostSources{
+		"github.com": serverfake.StaticTestTokenSource("host-token"),
+	})
+	t.Cleanup(clones.Wait)
+	if !localCheckout {
+		cloneCtx := gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: spec.Repository.Key})
+		bare, err := clones.ClonePathForContext(cloneCtx, "github", "github.com", "acme", "widget")
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Dir(bare), 0o755))
+		runWorkspaceTestGit(t, base, "clone", "--bare", base, bare)
+		runWorkspaceTestGit(t, bare, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+		base = bare
+	}
 	worktree := filepath.Join(gitfixture.ScratchDir(t), "work")
 	runWorkspaceTestGit(t, base, "worktree", "add", "-b", "pr-work", worktree, "HEAD")
 	ws := &db.Workspace{
@@ -49,8 +61,6 @@ func gitCredentialFixture(t *testing.T, change func(*db.Workspace)) (*Manager, *
 	require.NoError(t, database.PutWorkspaceLaunchSpec(t.Context(), ws.ID, spec))
 	mgr := newWorkspaceTestManager(t, database, t.TempDir())
 	mgr.SetNow(func() time.Time { return spec.IssuedAt })
-	clones := gitclone.New(t.TempDir(), gitclone.HostSources{"github.com": gitCredentialToken{}})
-	t.Cleanup(clones.Wait)
 	mgr.SetClones(clones)
 	mgr.SetGitCredentialHelper("/opt/kenn-forge", "/etc/forge.toml")
 	return mgr, ws, base
@@ -85,7 +95,7 @@ func TestGitCredentialServesOnlyItsOwnRepository(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert := assert.New(t)
-			mgr, ws, _ := gitCredentialFixture(t, tt.change)
+			mgr, ws, _ := gitCredentialFixture(t, false, tt.change)
 			if tt.prepare != nil {
 				tt.prepare(t, mgr, ws)
 			}
@@ -107,9 +117,9 @@ func TestGitCredentialServesOnlyItsOwnRepository(t *testing.T) {
 func TestAgentLaunchAddsGitCredentialHelperToExistingWorkspace(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	mgr, ws, base := gitCredentialFixture(t, nil)
+	mgr, ws, bare := gitCredentialFixture(t, false, nil)
 	const key = "credential.https://github.com/acme/widget.git.helper"
-	runWorkspaceTestGit(t, base, "config", "extensions.worktreeConfig", "true")
+	require.NoError(enableWorktreeConfig(t.Context(), bare))
 	runWorkspaceTestGit(t, ws.WorktreePath, "config", "--worktree", key, "cache")
 
 	for range 2 {
@@ -120,13 +130,34 @@ func TestAgentLaunchAddsGitCredentialHelperToExistingWorkspace(t *testing.T) {
 		"cache\n!/opt/kenn-forge git-credential --workspace ws-git-credential --config /etc/forge.toml\n",
 		string(runWorkspaceTestGit(t, ws.WorktreePath, "config", "--worktree", "--get-all", key)),
 	)
-	_, err := ValidateWorktreeBasePath(t.Context(), base, "github", "github.com", "acme", "widget", false)
+}
+
+// Forge's setting in the user's checkout would fail the checks that retry and
+// PR refresh run on it, so such a workspace gets neither setting nor token.
+func TestLocalCheckoutWorkspaceGetsNoGitCredential(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, ws, base := gitCredentialFixture(t, true, nil)
+	mgr.SetWorktreeBasePathResolver(func(context.Context, WorktreeBaseRepository) (string, bool, error) {
+		return base, true, nil
+	})
+
+	require.NoError(mgr.PrepareAgentLaunchContext(t.Context(), PrepareAgentLaunchContextOptions{WorkspaceID: ws.ID}))
+	_, password, err := mgr.GitCredential(t.Context(), ws.ID, "https", "github.com")
+
+	require.ErrorIs(err, ErrGitCredentialNotServed)
+	assert.Empty(password)
+	assert.NotContains(string(runWorkspaceTestGit(t, ws.WorktreePath, "config", "--list")), "git-credential")
+	commonDir, err := worktreeCommonGitDir(t.Context(), ws.WorktreePath)
 	require.NoError(err)
+	provenance, err := mgr.existingWorkspaceWorktreeProvenance(t.Context(), commonDir, ws)
+	require.NoError(err)
+	assert.True(provenance.reusable)
 }
 
 func TestAgentLaunchLeavesForkWorkspaceGitSettingsAlone(t *testing.T) {
 	fork := "https://github.com/forker/widget.git"
-	mgr, ws, _ := gitCredentialFixture(t, func(ws *db.Workspace) { ws.MRHeadRepo = &fork })
+	mgr, ws, _ := gitCredentialFixture(t, false, func(ws *db.Workspace) { ws.MRHeadRepo = &fork })
 
 	require.NoError(t, mgr.PrepareAgentLaunchContext(t.Context(), PrepareAgentLaunchContextOptions{WorkspaceID: ws.ID}))
 

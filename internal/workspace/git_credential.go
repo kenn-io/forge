@@ -28,13 +28,26 @@ func (m *Manager) SetGitCredentialHelper(executable, configPath string) {
 }
 
 // gitCredentialRemote returns the URL ws's worktree pushes to when Forge may
-// answer Git's credential request for it. A fork's workspace never qualifies.
+// answer Git's credential request for it. A fork's workspace never qualifies,
+// nor does one built from the user's own checkout: Forge's setting there would
+// fail the checks that retry and PR refresh run on that checkout.
 func (m *Manager) gitCredentialRemote(
 	ctx context.Context, ws *Workspace, dir string,
 ) (*url.URL, error) {
 	if m.clones == nil || ws.ExternalWorktree ||
 		ws.ProjectID != "" || ws.ItemType != db.WorkspaceItemTypePullRequest ||
 		ws.MRHeadRepo != nil {
+		return nil, ErrGitCredentialNotServed
+	}
+	commonDir, err := worktreeCommonGitDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	managed, err := m.existingWorktreeUsesManagedClone(ctx, commonDir, ws)
+	if err != nil {
+		return nil, err
+	}
+	if !managed {
 		return nil, ErrGitCredentialNotServed
 	}
 	remote := "origin"

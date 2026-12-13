@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -15,6 +18,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/daemonclient"
 	"go.kenn.io/forge/internal/devbox"
+	"go.kenn.io/forge/internal/procutil"
 )
 
 const gitCredentialTimeout = 30 * time.Second
@@ -41,8 +45,28 @@ func newGitCredentialCommand(stdin io.Reader, stdout io.Writer) *cobra.Command {
 	return cmd
 }
 
-// getGitCredential prints the running Forge's answer. When Forge declines or
-// is not running it prints nothing, so Git carries on without it.
+// gitAskpassConfigured reports whether Git has an askpass program from the
+// environment or its settings. SSH_ASKPASS does not count: many Linux desktops
+// set it for SSH alone.
+func gitAskpassConfigured(ctx context.Context) (bool, error) {
+	if os.Getenv("GIT_ASKPASS") != "" {
+		return true, nil
+	}
+	out, err := procutil.Output(ctx,
+		procutil.CommandContext(ctx, "git", "config", "--get", "core.askPass"),
+		"git subprocess capacity")
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read git core.askPass: %w", err)
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
+}
+
+// getGitCredential prints the running Forge's answer. When the user has an
+// askpass sign-in, or Forge declines or is not running, it prints nothing, so
+// Git carries on without it.
 //
 // The answer is a ready-made Authorization value marked ephemeral, so the
 // user's saving helpers (store, a keychain) never keep Forge's token. Git
@@ -53,6 +77,10 @@ func getGitCredential(
 ) error {
 	fields, err := devbox.ParseCredentialRequest(stdin)
 	if err != nil {
+		return err
+	}
+	// Git asks askpass only after every helper, so answering would replace it.
+	if askpass, err := gitAskpassConfigured(ctx); err != nil || askpass {
 		return err
 	}
 	daemon, err := daemonclient.Discover(configPath, gitCredentialTimeout)

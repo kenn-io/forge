@@ -157,6 +157,17 @@
   const useCompactFilters = $derived(
     sidebarWidth <= COMPACT_FILTER_MAX_WIDTH,
   );
+  // Only animate compact/expanded swaps after the mode changes on resize;
+  // playing the collapse-in transform on initial mount shifts the compact
+  // trigger and its anchored dropdown for the first 120ms.
+  let lastCompactFilters: boolean | undefined;
+  function trackCompactFilterTransition(node: HTMLElement): void {
+    const compact = useCompactFilters;
+    if (lastCompactFilters !== undefined && compact !== lastCompactFilters) {
+      node.dataset.animateFilterMode = "true";
+    }
+    lastCompactFilters = compact;
+  }
   const useIconOnlyLocalFilters = $derived(
     sidebarWidth <= LOCAL_FILTER_ICON_ONLY_MAX_WIDTH,
   );
@@ -450,7 +461,11 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="pull-list" onkeydown={handleSelectionKeys}>
-  <div class="filter-bar" class:filter-bar--compact={useCompactFilters}>
+  <div
+    class="filter-bar"
+    class:filter-bar--compact={useCompactFilters}
+    {@attach trackCompactFilterTransition}
+  >
     <ListCountChip count={visiblePulls.length} capped={pulls.isListCapped()} noun="PRs" />
     <div class="state-toggle">
       {#each filterMenu.state.items as item (item.id)}
@@ -793,7 +808,6 @@
     background: var(--bg-inset);
     border-radius: 6px;
     padding: 2px;
-    animation: sidebar-filter-pop-out 120ms ease-out;
     transform-origin: right center;
   }
 
@@ -870,7 +884,6 @@
     background: var(--bg-inset);
     border-radius: 6px;
     padding: 2px;
-    animation: sidebar-filter-pop-out 120ms ease-out;
     transform-origin: right center;
   }
   .group-btn {
@@ -900,6 +913,14 @@
 
   .filter-bar--compact .compact-filter-menu {
     display: block;
+  }
+
+  .filter-bar:global([data-animate-filter-mode]) .state-toggle,
+  .filter-bar:global([data-animate-filter-mode]) .group-toggle {
+    animation: sidebar-filter-pop-out 120ms ease-out;
+  }
+
+  .filter-bar:global([data-animate-filter-mode]).filter-bar--compact .compact-filter-menu {
     animation: sidebar-filter-collapse-in 120ms ease-out;
   }
 
@@ -926,9 +947,9 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .state-toggle,
-    .group-toggle,
-    .filter-bar--compact .compact-filter-menu {
+    .filter-bar:global([data-animate-filter-mode]) .state-toggle,
+    .filter-bar:global([data-animate-filter-mode]) .group-toggle,
+    .filter-bar:global([data-animate-filter-mode]).filter-bar--compact .compact-filter-menu {
       animation: none;
     }
   }

@@ -8,8 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"go.kenn.io/forge/internal/testutil/secrettest"
 
 	"github.com/BurntSushi/toml"
 
@@ -192,4 +196,25 @@ func TestRegistrySharedServiceWorkerValidation(t *testing.T) {
 		cfg.Assignments[1].WorkerGitHubUserID = 0
 		require.ErrorContains(t, cfg.validate(), "same service worker")
 	})
+}
+
+func TestServeRegistryRejectsReadableWorkerToken(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	path := filepath.Join(secrettest.Dir(t), "token")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", 64)), 0o600))
+	require.NoError(t, os.Chmod(path, 0o644))
+	err := ServeRegistry(t.Context(), RegistryConfig{
+		Socket: "/run/example/registry.sock", RegistryID: "example", Revision: "1",
+		Developers: []Developer{{GitHubUserID: 42, TailscaleUserID: 11, Enabled: true}},
+		Assignments: []Assignment{{
+			NodeID: "0123456789abcdef0123456789abcdef", UID: 1001, GitHubUserID: 42,
+			Role: "execution", Protocol: Protocol, HostID: "compute-a", Name: "Compute A",
+			URL: "http://compute-a.example.ts.net:9001", Account: "developer-a",
+			Enabled: true, TokenFile: path,
+		}},
+	})
+	require.ErrorContains(t, err, "read worker token for 0123456789abcdef0123456789abcdef")
+	require.NotContains(t, err.Error(), path)
 }

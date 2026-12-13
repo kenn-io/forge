@@ -451,6 +451,7 @@ func archiveCLITestConfig(t *testing.T, rawURL, basePath, token string) string {
 	parsed, err := url.Parse(rawURL)
 	require.NoError(t, err)
 	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0o700))
 	dataDir := filepath.Join(root, "data")
 	require.NoError(t, os.MkdirAll(dataDir, 0o700))
 	lock, err := runtimelock.Acquire(t.Context(), dataDir)

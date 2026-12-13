@@ -522,6 +522,7 @@ func TestForegroundAndBackgroundStartShareAuthToken(t *testing.T) {
 	require := require.New(t)
 	bin := buildForge(t)
 	root := t.TempDir()
+	require.NoError(os.Chmod(root, 0o700))
 	dataDir := filepath.Join(root, "data")
 	runtimeDir := filepath.Join(root, "config-home")
 	require.NoError(os.MkdirAll(runtimeDir, 0o700))

@@ -16,6 +16,8 @@ import (
 	"testing/iotest"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -157,7 +159,7 @@ func writeDeclaredSecret(t *testing.T, path, secret string) {
 
 func newDeclaredSecretFile(t *testing.T, secret string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "enrollment-secret")
+	path := filepath.Join(secrettest.Dir(t), "enrollment-secret")
 	require.NoError(t, os.WriteFile(path, []byte(secret+"\n"), 0o400))
 	return path
 }
@@ -804,6 +806,7 @@ func TestDeclaredSpokeRetriesUntilHubPublishesItsSecret(t *testing.T) {
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
 	hubSecretPath := filepath.Join(t.TempDir(), "not-yet-published")
+	require.NoError(os.Chmod(filepath.Dir(hubSecretPath), 0o700))
 	hub := startDeclaredHub(t, []config.FleetDeclaredSpoke{{
 		Name: declaredSpokeName, BaseURL: spokeListener.URL, EnrollmentSecretFile: hubSecretPath,
 	}}, nil, nil)

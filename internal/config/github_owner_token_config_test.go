@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -303,7 +305,7 @@ token_env = "KENN_FORGE_STANDALONE_OWNER_PAT"
 func TestConfiguredCredentialAvailableSeesStandaloneAppRoute(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	keyPath := filepath.Join(secrettest.Dir(t), "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	cfg, err := Load(writeConfig(t, `
 github_token_env = "KENN_FORGE_OWNER_ROUTE_TEST_ABSENT_DEFAULT"
@@ -333,7 +335,7 @@ selected_repos = ["acme/widgets"]
 // installation is authenticated.
 func TestConfiguredCredentialAvailableAcceptsAppPrivateKey(t *testing.T) {
 	assert := assert.New(t)
-	dir := t.TempDir()
+	dir := secrettest.Dir(t)
 	keyPath := filepath.Join(dir, "app.pem")
 	require.NoError(t, os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	cfg, err := Load(writeConfig(t, `
@@ -368,7 +370,7 @@ func TestOverriddenRepoReadsUseAppInstallationAndWritesUseRepoPAT(t *testing.T) 
 	require := require.New(t)
 	assert := assert.New(t)
 	t.Setenv("REPO_PAT", "repo-pat")
-	dir := t.TempDir()
+	dir := secrettest.Dir(t)
 	keyPath := filepath.Join(dir, "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	cfg, err := Load(writeConfig(t, `
@@ -419,7 +421,7 @@ token_env = "REPO_PAT"
 func TestProviderTokenSourcesMakeAppServedGlobRouteOptional(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	keyPath := filepath.Join(secrettest.Dir(t), "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte("private-key\n"), 0o600))
 	appConfig := `
 [[github_apps]]

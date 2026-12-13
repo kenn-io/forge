@@ -104,6 +104,7 @@ func TestCollectProviderTokenSourcesReadsRotatedTokenFile(t *testing.T) {
 	require := require.New(t)
 
 	tokenPath := filepath.Join(t.TempDir(), "token")
+	require.NoError(os.Chmod(filepath.Dir(tokenPath), 0o700))
 	require.NoError(os.WriteFile(tokenPath, []byte("first\n"), 0o600))
 	cfg := &config.Config{
 		GitHubTokenEnv: "KENN_FORGE_GITHUB_TOKEN",

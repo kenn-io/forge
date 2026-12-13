@@ -603,7 +603,9 @@ with unrestricted loopback TCP and trusted identity headers.
 
 Create a system user named `forge-registry` with no login shell or home
 directory, then create `/etc/forge-registry` and `/etc/forge-registry/tokens`
-owned by `forge-registry` with mode `0700`. Using your provisioning tool's
+owned by `forge-registry` with mode `0700`. Forge refuses token and App key
+files that other users can read or change (see
+[Credentials](configuration.md#credentials)). Using your provisioning tool's
 private file-transfer mechanism, copy each running worker's `auth_token` into
 its registry token file, owned by `forge-registry` with mode `0600`. Copy each
 worker's `node_id` into its assignment below, and leave the worker's original

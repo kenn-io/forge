@@ -11,6 +11,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -123,7 +124,17 @@ func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataD
 	if err := atomicfile.WriteFile(path, []byte(token), atomicfile.WithPrivate()); err != nil {
 		return false, httpapi.Internal("save provider token")
 	}
-	restartRequired, err := h.Connect(ctx, kind, host, path)
+	var restartRequired bool
+	var err error
+	// Saving settings that point at a token Forge refuses to read would leave
+	// the account broken, so read it back first.
+	if _, readBackErr := secretfile.Read(path); readBackErr != nil {
+		err = httpapi.BadRequest(httpapi.CodeBadRequest,
+			"the saved token file is not safe to read; remove other users' write access to the provider-tokens folder, the data directory, and its parents: "+
+				readBackErr.Error(), nil)
+	} else {
+		restartRequired, err = h.Connect(ctx, kind, host, path)
+	}
 	if err != nil {
 		var rollbackErr error
 		if readErr == nil {

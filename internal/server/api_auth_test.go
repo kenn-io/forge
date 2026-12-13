@@ -997,6 +997,7 @@ func TestProviderAccountCredentialChangesRequireLocalAuth(t *testing.T) {
 	token, err := credentials.MintInbound(nodeID, federationauth.SpokeToHubScopes())
 	require.NoError(err)
 	dir := t.TempDir()
+	require.NoError(os.Chmod(dir, 0o700))
 	srv := New(dbtest.Open(t), nil, nil, "/", &config.Config{Fleet: config.Fleet{Enabled: true, Role: config.FleetRoleHub, Members: []config.FleetMember{{NodeID: nodeID, BaseURL: "https://spoke.example", State: federation.EnrollmentActive}}}}, ServerOptions{
 		DaemonAccess:          authapi.DaemonAccessOptions{Token: "local-secret", RequireAPIAuth: true},
 		FederationCredentials: credentials, FederationEnrollments: enrollments, FederationSpokeID: hubID,

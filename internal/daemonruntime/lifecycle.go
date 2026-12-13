@@ -100,6 +100,11 @@ func FindVerifiedRecord(
 
 func proofFor(dataDir string) (*daemon.Proof, bool, error) {
 	token, err := runtimelock.ReadAuthToken(dataDir)
+	// An older release can leave the token readable by others. Repair it the
+	// way serve does, or lifecycle commands could never replace that daemon.
+	if errors.Is(err, runtimelock.ErrAuthTokenExposed) {
+		token, err = runtimelock.EnsureAuthToken(dataDir)
+	}
 	if err != nil || token == "" {
 		return nil, false, err
 	}

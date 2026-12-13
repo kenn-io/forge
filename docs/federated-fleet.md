@@ -470,9 +470,11 @@ token in a command-line argument or config file.
 
 ### 2. Join from the spoke
 
-On `build-a`, run:
+Forge refuses a token file that other users can read (see
+[Credentials](configuration.md#credentials)). On `build-a`, run:
 
 ```sh
+chmod 600 ./forge-enrollment-token
 kenn-forge fleet join https://forge-hub.example.test \
   --base-url https://build-a.example.test \
   --name "Build spoke A" \

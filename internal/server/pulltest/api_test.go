@@ -1053,6 +1053,7 @@ func TestAPIGitLabSyncReadsTokenFileAfterRotation(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
 	dir := t.TempDir()
+	require.NoError(os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "gitlab-token")
 	require.NoError(os.WriteFile(tokenPath, []byte("first-token\n"), 0o600))
 
@@ -1177,6 +1178,7 @@ func TestAPIGitHubSyncReadsCloneTokenFileAfterRotation(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
 	dir := t.TempDir()
+	require.NoError(os.Chmod(dir, 0o700))
 
 	remote := filepath.Join(dir, "remote.git")
 	gitfixture.Run(t, dir, "init", "--bare", "--initial-branch=main", remote)

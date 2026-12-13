@@ -40,6 +40,7 @@ func TestTokenFileRotationE2EConfigStartupAndHTTPSync(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
 	dir := t.TempDir()
+	require.NoError(os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "gitlab-token")
 	writeTokenFileAtomically(t, tokenPath, "opaque-startup-token-11111\n")
 
@@ -288,6 +289,7 @@ func startMissingGitLabTokenServerE2E(t *testing.T) *httptest.Server {
 	t.Helper()
 	require := require.New(t)
 	dir := t.TempDir()
+	require.NoError(os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "missing-token")
 	require.NoError(os.WriteFile(tokenPath, []byte("\n"), 0o600))
 

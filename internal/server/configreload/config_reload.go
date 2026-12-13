@@ -924,7 +924,7 @@ func (s *Handlers) ValidateReloadProviderTokenSources(
 				label = fmt.Sprintf("%s owner %s", label, plan.GitHubOwner)
 			}
 			return fmt.Errorf(
-				"no token for %s via %s: %w", label, desc.SafeString(), err,
+				"no token for %s via %s: %w", label, desc.DisplayString(), err,
 			)
 		}
 	}

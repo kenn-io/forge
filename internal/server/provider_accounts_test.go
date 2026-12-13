@@ -29,6 +29,7 @@ import (
 func TestConnectAccountStartsHostDuringReload(t *testing.T) {
 	t.Run("forgejo", func(t *testing.T) {
 		dir := t.TempDir()
+		require.NoError(t, os.Chmod(dir, 0o700))
 		content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
 		var calls int
 		sources := tokenauth.NewSourceSet(tokenauth.Options{GitHubCLI: func(context.Context, string) (string, error) {
@@ -89,6 +90,7 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bound=%t", bound), func(t *testing.T) {
 			dir := t.TempDir()
+			require.NoError(t, os.Chmod(dir, 0o700))
 			tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
 			content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 			srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
@@ -114,6 +116,7 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 
 func TestConnectGitHubAccountClearsCachedWriteCredential(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
@@ -141,6 +144,7 @@ func TestConnectGitHubAccountClearsCachedWriteCredential(t *testing.T) {
 
 func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
@@ -168,6 +172,7 @@ func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {
 
 func TestConnectGitHubAccountReportsRestartWithoutRouter(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
 	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
 	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
@@ -187,6 +192,7 @@ func TestConnectGitHubAccountReportsRestartWithoutRouter(t *testing.T) {
 
 func TestConnectAccountReportsRestartWhenHostFailsToStart(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
 	srv, _, _, _ := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
 	srv.SetProviderAccountConnector(
@@ -206,6 +212,7 @@ func TestStartCredentialedHostsAppliesCloneHTTPPolicy(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		t.Run(fmt.Sprintf("allow=%t", allow), func(t *testing.T) {
 			dir := t.TempDir()
+			require.NoError(t, os.Chmod(dir, 0o700))
 			content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
 			clones := gitclone.New(t.TempDir(), nil)
 			srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
@@ -225,6 +232,7 @@ func TestStartCredentialedHostsAppliesCloneHTTPPolicy(t *testing.T) {
 func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "")
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	path := filepath.Join(dir, "config.toml")
 	content := fmt.Sprintf("data_dir = %q\nsync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n", dir)
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
@@ -264,6 +272,7 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 
 func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "existing.token")
 	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
@@ -303,6 +312,7 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {
 	srv, _, _, _ := setupTestServerWithConfig(t)
 	path := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.Chmod(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("token"), 0o600))
 	sources := tokenauth.NewSourceSet(tokenauth.Options{})
 	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindFile, FilePath: path}}})
@@ -316,6 +326,7 @@ func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {
 	require.False(t, accounts[0].Ready)
 	require.Equal(t, "no credential is available", accounts[0].Reason)
 	ownerPath := filepath.Join(t.TempDir(), "owner-token")
+	require.NoError(t, os.Chmod(filepath.Dir(ownerPath), 0o700))
 	require.NoError(t, os.WriteFile(ownerPath, nil, 0o600))
 	sources.Upsert(tokenauth.Descriptor{Key: tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:example"}, Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindFile, FilePath: ownerPath}}})
 	accounts, _ = srv.providerAccounts("", "")

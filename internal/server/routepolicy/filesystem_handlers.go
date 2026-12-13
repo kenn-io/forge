@@ -129,8 +129,8 @@ func addFilesystemRepository(repositories *[]localRepository, seen map[string]in
 
 // repositoryMainCheckout maps a linked worktree to its main checkout or bare repository.
 func repositoryMainCheckout(path string) string {
-	real, _ := pathidentity.CanonicalExisting(path) // a symlink would misplace a relative gitdir
-	dirs, err := gitlayout.Resolve(cmp.Or(real, path))
+	resolved, _ := pathidentity.CanonicalExisting(path) // a symlink would misplace a relative gitdir
+	dirs, err := gitlayout.Resolve(cmp.Or(resolved, path))
 	if err != nil || filepath.Dir(dirs.GitDir) != filepath.Join(dirs.CommonDir, "worktrees") {
 		return path
 	}

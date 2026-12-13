@@ -142,12 +142,17 @@ func isRepositoryDir(path string) bool {
 	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
 		return true
 	}
-	head, headErr := os.Stat(filepath.Join(path, "HEAD"))
-	objects, objectsErr := os.Stat(filepath.Join(path, "objects"))
-	refs, refsErr := os.Stat(filepath.Join(path, "refs"))
-	return headErr == nil && !head.IsDir() &&
-		objectsErr == nil && objects.IsDir() &&
-		refsErr == nil && refs.IsDir()
+	head, err := os.Stat(filepath.Join(path, "HEAD"))
+	if err != nil || head.IsDir() {
+		return false
+	}
+	for _, name := range []string{"objects", "refs"} {
+		info, err := os.Stat(filepath.Join(path, name))
+		if err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Handlers) CompleteFilesystemPath(

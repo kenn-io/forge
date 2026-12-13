@@ -1,4 +1,6 @@
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
+import { tick } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
@@ -91,6 +93,8 @@ const rollUpCommits = vi.hoisted(() => ({ value: false }));
 const toggleThreadItem = vi.hoisted(() => vi.fn());
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 
+const scopeKey = new SvelteMap<"key", string>();
+
 vi.mock("../context.js", () => ({
   getStores: () => ({
     settings: { getWorkspaceSettings: () => ({ show_agent_status_in_lists: false }) },
@@ -101,7 +105,7 @@ vi.mock("../context.js", () => ({
     activity: {
       isThreadItemExpanded: () => expanded.value,
       toggleThreadItem,
-      getActivityScopeKey: () => "scope",
+      getActivityScopeKey: () => scopeKey.get("key") ?? "scope",
       getRollUpCommits: () => rollUpCommits.value,
       markNotificationSeen,
     },
@@ -117,6 +121,7 @@ describe("ActivityThreaded collapse", () => {
     hideOrgName.value = false;
     rollUpCommits.value = false;
     toggleThreadItem.mockClear();
+    scopeKey.clear();
   });
 
   it("shows events when the item is expanded", () => {
@@ -170,6 +175,35 @@ describe("ActivityThreaded collapse", () => {
 
     await rerender({ ...props, selectedItem: null });
     expect(container.querySelectorAll(".item-row")).toHaveLength(350);
+  });
+
+  it("forgets a selected row's position in the previous scope's rows", async () => {
+    let reachEnd: IntersectionObserverCallback | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          reachEnd = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const selectedItem = { itemType: "pr" as const, owner: "acme", name: "widgets", number: 300 };
+    const props = { items: [], itemActivity: projection(1000), onSelectItem: undefined, selectedItem };
+    const { container, rerender } = render(ActivityThreaded, { props });
+    await tick();
+    reachEnd!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await tick();
+    expect(container.querySelectorAll(".item-row")).toHaveLength(550);
+
+    // The range changes while the old rows still show, then new rows arrive.
+    scopeKey.set("key", "next range");
+    await tick();
+    await rerender({ ...props, itemActivity: projection(200) });
+
+    expect(container.querySelectorAll(".item-row")).toHaveLength(100);
+    vi.unstubAllGlobals();
   });
 
   it("renders a workspace-active subject with no provider events as an unexpandable group", async () => {

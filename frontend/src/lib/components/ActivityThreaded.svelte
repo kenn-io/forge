@@ -410,9 +410,21 @@
   const mountBudget = $derived(
     Math.max(effectiveRenderBudget(renderBudget, selectedIndex), restoreCount),
   );
+  // Keep rows built for a selection or restore once it changes or closes. Only
+  // the latest count is held, so one read from a previous scope's rows is
+  // replaced when the new rows arrive.
+  let held: { scope: string; selection: unknown; restore: number; budget: number } | undefined;
   $effect(() => {
-    // Keep rows built for a selection or restore once it is gone.
-    if (mountBudget > untrack(() => renderBudget)) renderBudget = mountBudget;
+    const scope = activity.getActivityScopeKey();
+    const selection = selectedItem ?? selectedBranchCommit;
+    if (
+      held?.scope === scope &&
+      (held.selection !== selection || held.restore !== restoreCount) &&
+      held.budget > untrack(() => renderBudget)
+    ) {
+      renderBudget = held.budget;
+    }
+    held = { scope, selection, restore: restoreCount, budget: mountBudget };
     totalEntryCount = entryCount;
     mountedCount = Math.min(mountBudget, entryCount);
   });

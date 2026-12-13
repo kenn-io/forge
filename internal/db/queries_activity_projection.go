@@ -11,7 +11,8 @@ import (
 // the directly rendered rows and authoritative parents on separate read
 // connections. The cursor comes first so the next poll picks up newer events.
 // The reads share no snapshot: other changes that land between them can be
-// missing until a full refresh.
+// missing, or leave standalone rows and threads disagreeing (for example, on
+// whether a repository is private), until a full refresh.
 func (d *DB) ListCollapsedActivityProjection(
 	ctx context.Context,
 	opts ListActivityProjectionOpts,

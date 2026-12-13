@@ -16,6 +16,7 @@ describe("local repositories", () => {
   it("keeps a typed path when a scan finishes later", async () => {
     let finish!: (value: {
       home_dir: string;
+      searched_dirs: string[];
       repositories: { name: string; local_path: string; added: boolean }[];
     }) => void;
     mocks.scan.mockReturnValue(
@@ -29,7 +30,11 @@ describe("local repositories", () => {
     const local = new LocalRepositories();
     const scan = Effect.runPromise(local.scan().pipe(Effect.provideService(GeneratedApi, {} as never)));
     local.add("/code/manual");
-    finish({ home_dir: "/home/user", repositories: [{ name: "found", local_path: "/code/found", added: false }] });
+    finish({
+      home_dir: "/home/user",
+      searched_dirs: [],
+      repositories: [{ name: "found", local_path: "/code/found", added: false }],
+    });
     await scan;
     expect(local.rows.map((row) => row.path)).toEqual(["/code/manual", "/code/found"]);
   });
@@ -38,6 +43,7 @@ describe("local repositories", () => {
     mocks.scan.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
+        searched_dirs: [],
         repositories: [
           { name: "new", local_path: "/code/new", added: false },
           { name: "saved", local_path: "/code/saved", added: true },

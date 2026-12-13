@@ -96,7 +96,7 @@ test("Forge config preference enables linked pull agent states without changing 
   await page.locator('button[title="Settings"]').click();
   await page
     .getByRole("navigation", { name: "Settings" })
-    .getByRole("button", { name: /^Workspaces / })
+    .getByRole("button", { name: "Workspaces", exact: true })
     .click();
   const toggle = page.getByRole("button", { name: "Show agent status in lists" });
   await toggle.click();

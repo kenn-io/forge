@@ -147,6 +147,7 @@ const itemActivityCapped = vi.hoisted(() => ({ value: false }));
 const olderItemsAvailable = vi.hoisted(() => ({ value: false }));
 const canLoadMore = vi.hoisted(() => ({ value: false }));
 const loadingMore = vi.hoisted(() => ({ value: false }));
+const activityLoading = vi.hoisted(() => ({ value: false }));
 const loadMoreActivity = vi.hoisted(() => vi.fn());
 const loadOlderItems = vi.hoisted(() => vi.fn());
 const savedPosition = vi.hoisted(() => ({
@@ -225,7 +226,7 @@ vi.mock("../context.js", () => ({
       getThreadLoadError: () => threadLoadError.value,
       getViewMode: () => viewMode.value,
       getTimeRange: () => "7d",
-      isActivityLoading: () => false,
+      isActivityLoading: () => activityLoading.value,
       isActivityCapped: () => activityCapped.value,
       isItemActivityCapped: () => itemActivityCapped.value,
       getActivityScopeKey: () => "scope",
@@ -352,6 +353,7 @@ describe("ActivityFeed compact mode", () => {
     olderItemsAvailable.value = false;
     canLoadMore.value = false;
     loadingMore.value = false;
+    activityLoading.value = false;
     loadMoreActivity.mockClear();
     loadOlderItems.mockClear();
     savedPosition.value = undefined;
@@ -522,6 +524,16 @@ describe("ActivityFeed compact mode", () => {
     expect(navigate).toHaveBeenCalledWith("/workspaces");
     await fireEvent.click(screen.getByRole("button", { name: "Add one in Settings" }));
     expect(navigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
+  });
+
+  it.each([true, false])("shows a spinner while the empty flat view loads (compact: %s)", (compact) => {
+    activityLoading.value = true;
+    items.value = [];
+
+    const { container } = render(ActivityFeed, { props: { compact } });
+
+    expect(screen.getByLabelText("Loading activity")).toBeTruthy();
+    expect(container.querySelector(".activity-table, .activity-compact-list")).toBeNull();
   });
 
   it("offers to retry a failed thread history load", async () => {

@@ -36,6 +36,7 @@ describe("cheatsheet", () => {
   let mounted: MountedBrowserApp | null = null;
 
   afterEach(async () => {
+    await page.viewport(1280, 900);
     mounted?.unmount();
     mounted = null;
     localStorage.clear();
@@ -62,6 +63,45 @@ describe("cheatsheet", () => {
     expect(onThisView).toBeTruthy();
     expect(onThisView!.textContent).toMatch(/Next pull request|Previous pull request/i);
   });
+
+  // The short heights force the sheet to scroll with the app's real shortcuts.
+  it.each([
+    { width: 1280, height: 400, columns: 2 },
+    { width: 390, height: 600, columns: 1 },
+  ])(
+    "lays out $columns column(s) at $width px and scrolls to the final shortcut",
+    async ({ width, height, columns }) => {
+      await page.viewport(width, height);
+      mounted = await mountBrowserApp("/pulls");
+      await vi.waitFor(() => expect(document.querySelector(".list-body")).not.toBeNull());
+      pressKey("?", { shift: true });
+      await expect.element(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+
+      const body = cheatsheetDialogEl()!.querySelector<HTMLElement>(".cheatsheet-body")!;
+      // The overlay scrollbar picks which element scrolls.
+      const scroller = await vi.waitFor(() => {
+        const found = [body, ...body.querySelectorAll<HTMLElement>("*")].find(
+          (el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight,
+        );
+        expect(found).toBeTruthy();
+        return found!;
+      });
+      const rows = Array.from(body.querySelectorAll<HTMLElement>(".cheatsheet-row"));
+      const lefts = new Set(rows.map((row) => Math.round(row.getBoundingClientRect().left)));
+      expect(lefts.size).toBe(columns);
+      expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+      const view = scroller.getBoundingClientRect();
+      for (const row of rows) {
+        expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(view.right + 1);
+      }
+
+      const last = rows[rows.length - 1]!;
+      expect(last.getBoundingClientRect().bottom).toBeGreaterThan(view.bottom);
+      scroller.scrollTop = scroller.scrollHeight;
+      expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(view.bottom + 1);
+      expect(last.getBoundingClientRect().top).toBeGreaterThanOrEqual(view.top - 1);
+    },
+  );
 
   it("Escape closes the cheatsheet", async () => {
     mounted = await mountBrowserApp("/pulls");

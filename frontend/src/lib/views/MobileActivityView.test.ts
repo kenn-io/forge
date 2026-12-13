@@ -53,6 +53,7 @@ const activityCapped = vi.hoisted(() => ({ value: false }));
 const itemActivityCapped = vi.hoisted(() => ({ value: false }));
 const activityLoading = vi.hoisted(() => ({ value: false }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
+const activitySearch = vi.hoisted(() => ({ value: "" }));
 const involvesMe = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const unassigned = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const enabledEvents = vi.hoisted(() => ({
@@ -148,7 +149,7 @@ vi.mock("../context.js", () => ({
       ensureActivityLoaded: loadActivity,
       startActivityPolling: vi.fn(),
       stopActivityPolling: vi.fn(),
-      getActivitySearch: () => "",
+      getActivitySearch: () => activitySearch.value,
       getActivityScopeKey: () => scrollScope.get("scope"),
       getActivityAuthor: () => selectedAuthor.value,
       getActivityAuthors: () => ["Alice", "Bob"],
@@ -158,6 +159,10 @@ vi.mock("../context.js", () => ({
       getItemActivity: () => itemActivity.value,
       getWorkspaceActivity: () => workspaceActivity.value,
       getActivityError: () => activityError.value,
+      getActivityLoadError: () =>
+        activityError.value === null
+          ? null
+          : { message: activityError.value, serverText: "database is locked", code: 500, unreachable: false },
       getTimeRange: () => "7d",
       getEnabledItemTypes: () => enabledItemTypes.value,
       getEnabledEvents: () => enabledEvents.value,
@@ -304,6 +309,64 @@ describe("MobileActivityView without code-host repositories", () => {
     expect(screen.getByText(/No code-host repositories tracked\./)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
     expect(navigate).toHaveBeenCalledWith("/m/workspaces");
+  });
+});
+
+describe("MobileActivityView with no cards", () => {
+  beforeEach(() => {
+    items.value = [];
+    itemActivity.value = [];
+    workspaceActivity.value = [];
+    activityLoading.value = false;
+    activityError.value = null;
+    activitySearch.value = "";
+    enabledItemTypes.value = new Set(["pr", "issue"]);
+    loadActivity.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("replaces the phone inbox with the failed-load panel", async () => {
+    activityError.value = "Could not reach Kenn Forge";
+    render(MobileActivityView, { props: { onSelectItem } });
+    const mountedReads = loadActivity.mock.calls.length;
+
+    expect(screen.getByText("Can't load activity")).toBeTruthy();
+    expect(screen.queryByText("Could not reach Kenn Forge")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(loadActivity).toHaveBeenCalledTimes(mountedReads + 1);
+  });
+
+  it("keeps the retry strip when cards remain after a failed load", () => {
+    items.value = [branchActivityItem("branch-commit")];
+    activityError.value = "Could not reach Kenn Forge";
+    render(MobileActivityView, { props: { onSelectItem } });
+
+    expect(screen.queryByText("Can't load activity")).toBeNull();
+    expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("shows a spinner with no text while loading", () => {
+    activityLoading.value = true;
+    render(MobileActivityView, { props: { onSelectItem } });
+
+    expect(screen.getByLabelText("Loading activity")).toBeTruthy();
+    expect(screen.queryByText("Loading activity…")).toBeNull();
+  });
+
+  it.each([
+    ["", ["pr", "issue"], "No activity found"],
+    ["nothing", ["pr", "issue"], "No activity matches"],
+    ["", ["pr"], "No activity matches"],
+  ] as const)("words the empty inbox for search %j and item types %j", (search, itemTypes, title) => {
+    activitySearch.value = search;
+    enabledItemTypes.value = new Set(itemTypes);
+    render(MobileActivityView, { props: { onSelectItem } });
+
+    expect(screen.getByText(title)).toBeTruthy();
   });
 });
 

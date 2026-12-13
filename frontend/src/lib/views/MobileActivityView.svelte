@@ -26,6 +26,9 @@
     Button,
     Card,
     Chip,
+    EmptyState,
+    LoadError,
+    Spinner,
     ScrollBox,
     Timeline,
     TimelineItem,
@@ -302,6 +305,8 @@
   });
 
   const visibleGroups = $derived(activityPageLimit < 500 ? groups.slice(0, activityPageLimit) : groups);
+  // A failed load replaces the inbox only when there are no cards left to show.
+  const failedLoad = $derived(visibleGroups.length === 0 ? activity.getActivityLoadError() : null);
 
   const authorOptions = $derived.by<TypeaheadOption[]>(() =>
     activity.getActivityAuthors().map((author) => ({
@@ -694,25 +699,37 @@
     </div>
 
     {#if activity.getActivityError()}
-      <div class="mobile-activity-error" role="alert">
-        <span>{activity.getActivityError()}</span>
-        <Button onclick={() => activity.loadActivity()}>Retry</Button>
-      </div>
+      {#if !failedLoad}
+        <div class="mobile-activity-error" role="alert">
+          <span>{activity.getActivityError()}</span>
+          <Button onclick={() => activity.loadActivity()}>Retry</Button>
+        </div>
+      {/if}
     {:else if includedSearchTeams.length > 0}
       <SearchTeamStatus teams={includedSearchTeams} banner />
     {/if}
 
-    {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
+    {#if failedLoad}
+      <LoadError
+        title="Can't load activity"
+        code={failedLoad.code}
+        unreachable={failedLoad.unreachable}
+        message={failedLoad.serverText}
+        onretry={() => activity.loadActivity()}
+      />
+    {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
       <div class="mobile-activity-empty">
         <span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
         <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
         <button class="settings-link" onclick={() => navigate("/m/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </div>
     {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
-      <div class="mobile-activity-empty">Loading activity…</div>
-    {:else if visibleGroups.length === 0 && !activity.getActivityError()}
-      <div class="mobile-activity-empty">No activity found</div>
-    {:else if visibleGroups.length > 0}
+      <div class="mobile-activity-spinner">
+        <Spinner size={24} label="Loading activity" />
+      </div>
+    {:else if visibleGroups.length === 0}
+      <EmptyState align="top" {...filterMenu.emptyText} />
+    {:else}
       <div class="mobile-activity-card-list">
         {#each visibleGroups as group (group.key)}
           {@const item = group.representative}
@@ -842,7 +859,16 @@
     background: var(--bg-primary);
   }
 
+  /* Stretch the page to the viewport so the loading spinner can sit in its middle. */
+  .mobile-activity-inbox :global(.kit-scrollbox__content) {
+    display: flex;
+    flex-direction: column;
+  }
+
   .mobile-activity-scroll {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
     padding:
       var(--mobile-space-md)
       var(--mobile-space-sm)
@@ -1128,6 +1154,13 @@
     font-size: var(--font-size-sm);
     margin-top: var(--mobile-space-sm);
     display: inline-block;
+  }
+
+  .mobile-activity-spinner {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
   }
 
   .mobile-activity-empty {

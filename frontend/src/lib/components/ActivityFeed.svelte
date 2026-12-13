@@ -279,17 +279,12 @@
     rollUpNonCommitActivity: false,
   }));
 
+  const viewEmpty = $derived(
+    activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0,
+  );
+
   // A failed load replaces the view only when there are no rows left to show.
-  const failedLoad = $derived(
-    (activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0)
-      ? activity.getActivityLoadError()
-      : null,
-  );
-  const emptyText = $derived(
-    activity.getActivitySearch() || filterMenu.narrowed
-      ? { title: "No activity matches", description: "Adjust the search or clear filters." }
-      : { title: "No activity found" },
-  );
+  const failedLoad = $derived(viewEmpty ? activity.getActivityLoadError() : null);
 
   const repoLabelFormatter = $derived.by(() =>
     createRepoLabelFormatter(
@@ -564,31 +559,29 @@
       </EmptyState>
     </div>
     </ScrollBox>
+  {:else if viewEmpty && activity.isActivityLoading()}
+    <div class="loading-placeholder">
+      <Spinner size={24} label="Loading activity" />
+    </div>
   {:else if activity.getViewMode() === "threaded"}
-    {#if threadedEmpty && activity.isActivityLoading()}
-      <div class="loading-placeholder">
-        <Spinner size={24} label="Loading activity" />
-      </div>
-    {:else}
-      <ActivityThreaded
-        bind:viewport={threadedViewport}
-        bind:mountedCount
-        bind:totalEntryCount
-        items={displayItems}
-        itemActivity={visibleItemActivity}
-        workspaceActivity={visibleWorkspaceActivity}
-        {onSelectItem}
-        {onSelectBranchCommit}
-        {compact}
-        {selectedItem}
-        {selectedBranchCommit}
-        {emptyText}
-      >
-        {#if activity.canLoadOlderItems()}
-          <ListEndItem rows={activity.getOlderItems()} more={activity.canLoadOlderItems()} idle={!activity.isActivityLoading()} label="older items" onmore={activity.loadOlderItems} />
-        {/if}
-      </ActivityThreaded>
-    {/if}
+    <ActivityThreaded
+      bind:viewport={threadedViewport}
+      bind:mountedCount
+      bind:totalEntryCount
+      items={displayItems}
+      itemActivity={visibleItemActivity}
+      workspaceActivity={visibleWorkspaceActivity}
+      {onSelectItem}
+      {onSelectBranchCommit}
+      {compact}
+      {selectedItem}
+      {selectedBranchCommit}
+      emptyText={filterMenu.emptyText}
+    >
+      {#if activity.canLoadOlderItems()}
+        <ListEndItem rows={activity.getOlderItems()} more={activity.canLoadOlderItems()} idle={!activity.isActivityLoading()} label="older items" onmore={activity.loadOlderItems} />
+      {/if}
+    </ActivityThreaded>
   {:else}
     <ScrollBox label="Activity feed" bind:viewport={flatViewport}>
     <div class="table-container">
@@ -825,8 +818,8 @@
         </div>
       {/if}
 
-      {#if flatRows.length === 0 && !activity.isActivityLoading()}
-        <EmptyState align="top" {...activity.canLoadMoreActivity() ? { title: "No matches in loaded activity" } : emptyText}>
+      {#if flatRows.length === 0}
+        <EmptyState align="top" {...activity.canLoadMoreActivity() ? { title: "No matches in loaded activity" } : filterMenu.emptyText}>
           {#if activity.canLoadMoreActivity()}
             <ListEndItem rows={activity.getMoreActivity()} more={activity.canLoadMoreActivity()} idle={!activity.isActivityLoading()} label="events" onmore={activity.loadMoreActivity} />
           {/if}

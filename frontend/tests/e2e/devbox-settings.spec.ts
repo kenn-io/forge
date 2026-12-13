@@ -67,7 +67,7 @@ test("discover, connect and choose a devbox without duplicate rows", async ({ pa
   await page.goto("/settings");
   await page
     .getByRole("navigation", { name: "Settings" })
-    .getByRole("button", { name: /^Workspaces / })
+    .getByRole("button", { name: "Workspaces", exact: true })
     .click();
   const list = page.getByRole("list", { name: "Workspace machines" });
   await expect(list.getByRole("listitem")).toHaveCount(3);
@@ -86,7 +86,7 @@ test("discover, connect and choose a devbox without duplicate rows", async ({ pa
   await page.reload();
   await page
     .getByRole("navigation", { name: "Settings" })
-    .getByRole("button", { name: /^Workspaces / })
+    .getByRole("button", { name: "Workspaces", exact: true })
     .click();
   await expect(page.getByRole("radio", { name: "Run new workspaces on Compute A" })).toBeChecked();
   await expect(page.getByRole("radio", { name: "Run new workspaces on this Forge machine" })).not.toBeChecked();

@@ -84,6 +84,8 @@ export interface ActivityFilterMenu {
   filterCount: number;
   /** Something besides the search can be hiding rows. */
   narrowed: boolean;
+  /** What an empty feed says. */
+  emptyText: { title: string; description?: string };
   /** Turns every filter off. View, time range, grouping, and item types stay. */
   reset: () => void;
 }
@@ -306,6 +308,7 @@ export function activityFilterMenu({
   ];
   const view: FilterSection = { title: "View", items: [hideOrgNameChoice(grouping)] };
 
+  const narrowed = countFilters(filterSections) > 0 || itemTypes.some((item) => !item.active);
   return {
     itemTypes,
     // The filters come first, then layout and the time range, then View, as in the PR list menu.
@@ -313,7 +316,11 @@ export function activityFilterMenu({
     // Desktop shows the item types as toolbar toggles, so its menu leaves them out.
     desktopSections: [...filterSections, ...desktopLayout, timeRange, view],
     filterCount: countFilters([...filterSections, view]),
-    narrowed: countFilters(filterSections) > 0 || itemTypes.some((item) => !item.active),
+    narrowed,
+    emptyText:
+      activity.getActivitySearch() || narrowed
+        ? { title: "No activity matches", description: "Adjust the search or clear filters." }
+        : { title: "No activity found" },
     reset: () => {
       resetSections([...filterSections, view]);
       applyTypes();

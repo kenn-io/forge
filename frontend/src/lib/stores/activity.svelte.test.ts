@@ -73,9 +73,12 @@ describe("Activity load failures", () => {
   it.each([
     [
       "a problem response",
-      new GeneratedProblemResponse({ status: 500 } as never, new Response(null, { status: 500 })),
+      new GeneratedProblemResponse(
+        { status: 500, title: "Internal Server Error", detail: "database is locked" } as never,
+        new Response(null, { status: 500 }),
+      ),
       500,
-      "failed to load activity",
+      "database is locked",
     ],
     [
       "a plain-text error",

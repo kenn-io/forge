@@ -466,9 +466,16 @@ describe("ActivityFeed compact mode", () => {
 
   it.each(["flat", "threaded"] as const)("shows a failed load in %s view without calling it empty", async (mode) => {
     viewMode.value = mode;
-    items.value = [];
-    activityError.value = "activity unavailable";
+    activityError.value = "Could not reach Kenn Forge";
 
+    // Rows already loaded stay on screen under a banner.
+    items.value = [activityItem("loaded")];
+    render(ActivityFeed);
+    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
+    expect(screen.queryByText("Can't load activity")).toBeNull();
+    cleanup();
+
+    items.value = [];
     render(ActivityFeed);
 
     const status = screen.getByRole("status");
@@ -484,15 +491,6 @@ describe("ActivityFeed compact mode", () => {
     loadActivity.mockClear();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(loadActivity).toHaveBeenCalledOnce();
-  });
-
-  it("keeps loaded rows under a banner when a later load fails", () => {
-    activityError.value = "activity unavailable";
-
-    render(ActivityFeed);
-
-    expect(screen.getByRole("alert").textContent).toContain("activity unavailable");
-    expect(screen.queryByText("Can't load activity")).toBeNull();
   });
 
   it.each([

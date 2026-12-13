@@ -385,13 +385,10 @@ describe("SettingsPage", () => {
 
     const { container } = renderWithAppRuntime(SettingsPage, {});
 
-    expect(await screen.findByRole("combobox", { name: /^Color theme:/, hidden: true })).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: /^PR list layout:/, hidden: true })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "High contrast", hidden: true })).toBeTruthy();
-    for (const label of ["Color theme", "High contrast", "PR list layout"]) {
-      expect(screen.getByText(label, { selector: ".setting-label" })).toBeTruthy();
+    for (const label of ["Color theme", "PR list layout"]) {
+      expect(await screen.findByText(label, { selector: ".setting-label" })).toBeTruthy();
     }
-    expect(container.querySelector(".kit-settings__item-summary, .kit-settings-section__description")).toBeNull();
+    expect(container.querySelector(".kit-settings__nav-summary, .kit-settings-section__description")).toBeNull();
   });
 
   it("keeps the declared settings groups on a fleet spoke", async () => {

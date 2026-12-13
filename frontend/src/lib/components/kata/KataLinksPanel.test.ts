@@ -453,6 +453,28 @@ describe("KataLinksPanel", () => {
     expect(open.mock.calls).toEqual([["kenn://kata?scope=project-2&issue=issue-1", "_blank", "noopener"]]);
   });
 
+  it("keeps a moved task's current project after reselection while detail loads", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const moved = detail();
+    moved.detail.issue.project_uid = "project-2";
+    const getDetail = vi
+      .fn()
+      .mockResolvedValueOnce(moved)
+      .mockResolvedValueOnce(detail("0.10.0", "Second task"))
+      .mockReturnValue(new Promise(() => {}));
+    const links = [link(), link({ issue_uid: "issue-2", reference: "KT-2", title: "Second task" })];
+    renderPanel(forgeClient({ listLinks: vi.fn().mockResolvedValue(response(links)), getDetail }));
+    await screen.findByLabelText("Kata issue detail");
+    await fireEvent.click(screen.getByRole("button", { name: /KT-2 Second task/ }));
+    await screen.findByLabelText("Kata issue detail");
+    await fireEvent.click(screen.getByRole("button", { name: /KT-1 Keep one Kata UI/ }));
+
+    await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
+
+    expect(open.mock.calls).toEqual([["kenn://kata?scope=project-2&issue=issue-1", "_blank", "noopener"]]);
+  });
+
   it("opens the selected issue with its launch target in the Android app", async () => {
     window.__KENN_EMBEDDED_KENN_LINKS__ = true;
     window.ReactNativeWebView = { postMessage: vi.fn() };

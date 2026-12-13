@@ -242,12 +242,20 @@ func (s *Server) turnOffSearchByMeaning(
 // askRestartForSearchByMeaningOff saves whether search by meaning is off to
 // the config file as it is now, so a hand edit Forge hasn't loaded survives,
 // and asks for the restart that applies it. No shared record or model file
-// changes, so other apps keep their search by meaning.
+// changes, so other apps keep their search by meaning. A running download
+// saves the model when it finishes, so it conflicts. The job lock is held
+// from that check until the restart is asked, and is taken after cfgMu.
 func (s *Server) askRestartForSearchByMeaningOff(off bool) error {
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
+	m := s.searchByMeaning
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.job == "downloading" {
+		return httpapi.Conflict(httpapi.CodeConflict, "Search by meaning is downloading. Try again when it finishes.", nil)
+	}
 	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
 	if err == nil {
 		candidate.SearchByMeaningOff = off
@@ -257,9 +265,6 @@ func (s *Server) askRestartForSearchByMeaningOff(off bool) error {
 		return httpapi.Internal("save search by meaning: " + err.Error())
 	}
 	s.cfg.SearchByMeaningOff = off
-	m := s.searchByMeaning
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.job = "restart"
 	return nil
 }

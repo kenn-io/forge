@@ -507,6 +507,37 @@ func TestSearchByMeaningTurnOffWhileUnavailable(t *testing.T) {
 	assert.True(t, saved.SearchByMeaningOff)
 }
 
+// A repair that starts after Turn off read the status saves the model later, so
+// Turn off conflicts instead of confirming a choice the repair would undo.
+func TestSearchByMeaningTurnOffDuringOverlappingRepair(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	options := fake.options(selectedLocal)
+	inspect := options.Inspect
+	var srv *Server
+	var overlap atomic.Bool
+	var repairErr error
+	options.Inspect = func(ctx context.Context, skipOllama bool) (embedlocal.Status, error) {
+		if overlap.CompareAndSwap(true, false) {
+			input := &TurnOnSearchByMeaningInput{}
+			input.Body.ShownBytes = searchByMeaningTestSize
+			_, repairErr = srv.turnOnSearchByMeaning(ctx, input)
+		}
+		return inspect(ctx, skipOllama)
+	}
+	var cfgPath string
+	srv, cfgPath = setupSearchByMeaningServer(t, options, nil)
+
+	overlap.Store(true)
+	deleteSearchByMeaning(t, srv, http.StatusConflict)
+	require.NoError(t, repairErr)
+	saved, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.False(t, saved.SearchByMeaningOff)
+
+	close(fake.release)
+	waitSearchByMeaningState(t, srv, "restart")
+}
+
 // Turn on after Turn off only clears the saved choice while there is a model to
 // return to; otherwise it sets one up as the first time.
 func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {

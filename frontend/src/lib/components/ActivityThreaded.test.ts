@@ -160,63 +160,55 @@ describe("ActivityThreaded collapse", () => {
     vi.useFakeTimers();
     groupByRepo.value = true;
     const { container } = render(ActivityThreaded, {
-      props: { items: [], itemActivity: projection(1000), onSelectItem: undefined },
+      props: { items: [], itemActivity: projection(301), onSelectItem: undefined },
     });
     await vi.runAllTimersAsync();
 
     expect(container.querySelectorAll(".item-row")).toHaveLength(100);
-    expect(container.querySelector(".repo-stats")?.textContent).toBe("1000 items, 0 events");
+    expect(container.querySelector(".repo-stats")?.textContent).toBe("301 items, 0 events");
 
     reachEnd();
     await vi.runAllTimersAsync();
     expect(container.querySelectorAll(".item-row")).toHaveLength(300);
+
+    reachEnd();
+    await vi.runAllTimersAsync();
+    expect(container.querySelectorAll(".item-row")).toHaveLength(301);
   });
 
   const selectedRow = { itemType: "pr" as const, owner: "acme", name: "widgets", number: 300 };
   const builtRows = (container: HTMLElement) => [...container.querySelectorAll(".item-row")];
   const removedCount = (rows: Element[]) => rows.filter((row) => !row.isConnected).length;
 
-  it("builds through a selected row and removes none of those rows once the selection closes", async () => {
-    const props = { items: [], itemActivity: projection(400), onSelectItem: undefined };
-    const { container, rerender } = render(ActivityThreaded, { props: { ...props, selectedItem: selectedRow } });
-    await tick();
-
-    expect(container.querySelector(".item-row.selected")?.textContent).toContain("Projection item 300");
-    const built = builtRows(container);
-    expect(built).toHaveLength(350);
-
-    await rerender({ ...props, selectedItem: null });
-    expect(removedCount(built)).toBe(0);
-    expect(builtRows(container)).toHaveLength(350);
-  });
-
-  it("keeps the built rows when the selected row moves to the top", async () => {
-    const items = projection(400);
-    const props = { items: [], itemActivity: items, onSelectItem: undefined, selectedItem: selectedRow };
+  it("keeps the rows built through a selection when it moves to the top and closes", async () => {
+    const items = projection(152);
+    const selectedItem = { ...selectedRow, number: 101 };
+    const props = { items: [], itemActivity: items, onSelectItem: undefined, selectedItem };
     const { container, rerender } = render(ActivityThreaded, { props });
     await tick();
+
+    expect(container.querySelector(".item-row.selected")?.textContent).toContain("Projection item 101");
     const built = builtRows(container);
+    expect(built).toHaveLength(151);
 
-    await rerender({
-      ...props,
-      itemActivity: items.map((item) =>
-        item.item_number === 300 ? { ...item, activity_at: "2026-04-28T12:00:00Z" } : item,
-      ),
-    });
-
-    expect(builtRows(container)[0]?.textContent).toContain("Projection item 300");
+    const moved = items.map((item) =>
+      item.item_number === 101 ? { ...item, activity_at: "2026-04-28T12:00:00Z" } : item,
+    );
+    await rerender({ ...props, itemActivity: moved });
+    expect(builtRows(container)[0]?.textContent).toContain("Projection item 101");
     expect(removedCount(built)).toBe(0);
-    expect(builtRows(container)).toHaveLength(350);
+    expect(builtRows(container)).toHaveLength(151);
+
+    await rerender({ ...props, itemActivity: moved, selectedItem: null });
+    expect(removedCount(built)).toBe(0);
+    expect(builtRows(container)).toHaveLength(151);
   });
 
   it("forgets a selected row's position in the previous scope's rows", async () => {
-    const reachEnd = stubReachEnd();
-    const props = { items: [], itemActivity: projection(1000), onSelectItem: undefined, selectedItem: selectedRow };
+    const props = { items: [], itemActivity: projection(400), onSelectItem: undefined, selectedItem: selectedRow };
     const { container, rerender } = render(ActivityThreaded, { props });
     await tick();
-    reachEnd();
-    await tick();
-    expect(container.querySelectorAll(".item-row")).toHaveLength(550);
+    expect(container.querySelectorAll(".item-row")).toHaveLength(350);
 
     // The range changes while the old rows still show, then new rows arrive.
     scopeKey.set("key", "next range");

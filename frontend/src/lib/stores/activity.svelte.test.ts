@@ -4172,13 +4172,15 @@ describe("activity store author candidates", () => {
     });
     const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
     const authorReads = () => get.mock.calls.filter(([path]) => path === "/activity/authors").length;
+    const feedReads = () => get.mock.calls.filter(([path]) => path === "/activity").length;
 
     s.loadActivity(true);
     await vi.advanceTimersByTimeAsync(0);
+    const loadReads = feedReads();
     s.startActivityPolling();
     await vi.advanceTimersByTimeAsync(60_000);
     s.stopActivityPolling();
-    expect(get).toHaveBeenCalled();
+    expect(feedReads()).toBeGreaterThan(loadReads);
     expect(authorReads()).toBe(0);
 
     s.loadActivityAuthors();

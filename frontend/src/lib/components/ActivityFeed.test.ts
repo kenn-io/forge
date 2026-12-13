@@ -384,33 +384,21 @@ describe("ActivityFeed compact mode", () => {
     cleanup();
   });
 
-  it.each([80, 0])("restores a saved position when the threaded list shrinks to %i entries", async (count) => {
+  it.each([
+    [80, 100],
+    [0, 100],
+    [251, 251],
+  ])("restores a saved position in a threaded list of %i entries", async (count, mounted) => {
     viewMode.value = "threaded";
-    savedPosition.value = { scope: "scope", top: 600, mounted: 100 };
+    savedPosition.value = { scope: "scope", top: 600, mounted };
     items.value = Array.from({ length: count }, (_, i) => activityItem(String(i), { item_number: i + 1 }));
-    render(ActivityFeed, { props: { compact: false, onSelectItem: vi.fn() } });
-    const viewport = await screen.findByRole("region", { name: "Threaded activity" });
-    await vi.waitFor(() => expect(viewport.scrollTop).toBe(600));
-    viewport.scrollTop = 300;
-    await fireEvent.scroll(viewport);
-    expect(setScrollPosition).toHaveBeenLastCalledWith(300, count);
-  });
-
-  it("builds rows through a saved position past the first rows and restores it", async () => {
-    viewMode.value = "threaded";
-    savedPosition.value = { scope: "scope", top: 600, mounted: 250 };
-    items.value = Array.from({ length: 400 }, (_, i) => activityItem(String(i), { item_number: i + 1 }));
     const { container } = render(ActivityFeed, { props: { compact: false, onSelectItem: vi.fn() } });
     const viewport = await screen.findByRole("region", { name: "Threaded activity" });
     await vi.waitFor(() => expect(viewport.scrollTop).toBe(600));
-    expect(container.querySelectorAll(".item-row")).toHaveLength(250);
-  });
-
-  it("loads authors when Filters opens", async () => {
-    render(ActivityFeed);
-    expect(loadActivityAuthors).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
-    expect(loadActivityAuthors).toHaveBeenCalled();
+    expect(container.querySelectorAll(".item-row")).toHaveLength(count);
+    viewport.scrollTop = 300;
+    await fireEvent.scroll(viewport);
+    expect(setScrollPosition).toHaveBeenLastCalledWith(300, count);
   });
 
   it("renders compact rows instead of the wide table", () => {
@@ -630,8 +618,10 @@ describe("ActivityFeed compact mode", () => {
 
   it("selects a single PR or issue author from the Author flyout", async () => {
     render(ActivityFeed, { props: { compact: false } });
+    expect(loadActivityAuthors).not.toHaveBeenCalled();
 
     await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
+    expect(loadActivityAuthors).toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
     const flyout = screen.getByRole("dialog", { name: "Author" });
     expect(within(flyout).getByRole("button", { name: "Anyone" }).getAttribute("aria-pressed")).toBe("true");

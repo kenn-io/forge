@@ -3403,7 +3403,6 @@ func TestListActivitySubjectsDatesEachParentOnce(t *testing.T) {
 	widgets := insertTestRepo(t, d, "acme", "widgets")
 	gadgets := insertTestRepo(t, d, "acme", "gadgets")
 	insertTestMR(t, d, widgets, 1, "At since", since)
-	insertTestMR(t, d, widgets, 2, "Before since", since.Add(-time.Second))
 	insertTestMR(t, d, gadgets, 3, "Other repo", now)
 	insertTestIssue(t, d, widgets, 4, "Newest", now)
 

@@ -171,6 +171,25 @@ func TestCommitsNotInCountsWhatDeletingTheWorkspaceWouldLose(t *testing.T) {
 	require.Error(err)
 }
 
+func TestCommitsNotInSkipsARenamedRecordedBranch(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	work := gitfixture.DivergenceWorktree(t)
+	head := revParseTestSHA(t, work, "HEAD")
+	manager := &workspace.Manager{}
+	ws := &workspace.Workspace{WorktreePath: work, WorkspaceBranch: "feature"}
+	gitfixture.Run(t, work, "branch", "-m", "renamed")
+
+	got, err := manager.CommitsNotIn(t.Context(), ws, head)
+	require.NoError(err)
+	assert.Zero(got, "pushed workspace")
+
+	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local 1")
+	got, err = manager.CommitsNotIn(t.Context(), ws, head)
+	require.NoError(err)
+	assert.Equal(1, got, "unpushed commit on HEAD")
+}
+
 func TestWorktreeUnpushedSHAsInSync(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 

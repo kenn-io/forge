@@ -619,6 +619,7 @@
     margin: 0;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+    text-wrap: balance;
   }
 
   .head-pin-note {

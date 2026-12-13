@@ -1102,7 +1102,7 @@
   let showMergeModal = $state(false);
   let confirmDequeue = $state(false);
   // Snapshot taken when the merge dialog opens.
-  let mergeModalSettings = $state<(RepoSettings & { headSha: string }) | null>(null);
+  let mergeModalSettings = $state<(RepoSettings & { countHeadSha: string }) | null>(null);
 
   // Head-pinning conflict state (context/provider-architecture.md
   // "Head binding"). Merge echoes the rendered reviewed head, while
@@ -1366,7 +1366,7 @@
   });
 
   // What deleting the workspace would lose, counted each time the merge
-  // dialog opens against the same head the merge pins.
+  // dialog opens against the reviewed head, or else the latest synced one.
   let mergeCommitsNotInPR = $state<number>();
   const mergeModalWorkspaceId = $derived(
     showMergeModal ? detailStore.getDetail()?.workspace?.id : undefined,
@@ -1374,7 +1374,7 @@
   $effect(() => {
     const id = mergeModalWorkspaceId;
     mergeCommitsNotInPR = undefined;
-    const headSha = untrack(() => mergeModalSettings?.headSha);
+    const headSha = untrack(() => mergeModalSettings?.countHeadSha);
     if (!id || !headSha) return;
     const execution = runtime.runCommand(
       executeGeneratedApiRequest("GET workspace commits not in pull request", (client, signal) =>
@@ -1641,7 +1641,7 @@
         if (open) {
           if (repoSettings === null) return;
           if (enqueueWithoutDialog()) return;
-          mergeModalSettings = { ...repoSettings, headSha: detailHeadSha };
+          mergeModalSettings = { ...repoSettings, countHeadSha: detailHeadSha || latestPlatformHeadSha };
         }
         showMergeModal = open;
       },
@@ -4037,7 +4037,7 @@
           allowSquash={settings.allowSquash}
           allowMerge={settings.allowMerge}
           allowRebase={settings.allowRebase}
-          expectedHeadSha={settings.headSha}
+          expectedHeadSha={detailHeadSha}
           commitsNotInPR={mergeCommitsNotInPR}
           requireHeadPin={capabilities.mutation_head_binding}
           routeGeneration={mutationRouteGeneration}

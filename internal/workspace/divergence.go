@@ -174,8 +174,9 @@ func WorktreeUnpushedSHAs(
 
 // CommitsNotIn counts the commits that deleting ws could take with it and sha
 // does not contain: those reachable from the worktree's HEAD or from a branch
-// the delete removes. A commit or branch git cannot resolve is an error, so a
-// caller never reads an unanswered question as zero.
+// the delete removes. A recorded branch that no longer exists holds nothing to
+// lose. A commit git cannot resolve or a failed lookup is an error, so a caller
+// never reads an unanswered question as zero.
 func (m *Manager) CommitsNotIn(
 	ctx context.Context, ws *Workspace, sha string,
 ) (int, error) {
@@ -185,30 +186,29 @@ func (m *Manager) CommitsNotIn(
 
 	args := []string{"rev-list", "--count", "HEAD"}
 	for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
-		args = append(args, "refs/heads/"+branch.Name)
+		exists, err := localBranchExists(ctx, ws.WorktreePath, branch.Name)
+		if err != nil {
+			return 0, fmt.Errorf("look up branch %q: %w", branch.Name, err)
+		}
+		if exists {
+			args = append(args, "refs/heads/"+branch.Name)
+		}
 	}
 	args = append(args, "^"+sha, "--")
 	cmd := workspaceGitCommand(ctx, ws.WorktreePath, args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	release, err := procutil.TryAcquire(
-		ctx, "git commit count subprocess capacity",
-	)
+	out, err := procutil.Output(ctx, cmd, "git commit count subprocess capacity")
 	if err != nil {
-		return 0, err
-	}
-	defer release()
-
-	if err := cmd.Run(); err != nil {
+		var stderr []byte
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			stderr = exitErr.Stderr
+		}
 		return 0, fmt.Errorf(
-			"git rev-list: %w: %s", err, strings.TrimSpace(stderr.String()),
+			"git rev-list: %w: %s", err, bytes.TrimSpace(stderr),
 		)
 	}
-	count, err := strconv.Atoi(strings.TrimSpace(stdout.String()))
+	count, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil {
-		return 0, fmt.Errorf("parse commit count %q: %w", stdout.String(), err)
+		return 0, fmt.Errorf("parse commit count %q: %w", out, err)
 	}
 	return count, nil
 }

@@ -3585,49 +3585,63 @@ describe("PullDetail approvals", () => {
     notifyWorkspaceDeleted.mockRestore();
   });
 
-  it("counts workspace commits against the head the merge dialog opened with", async () => {
-    const detail = pullDetail();
-    detail.repo.capabilities.merge_mutation = true;
-    detail.workspace = { id: "ws-1", status: "ready" };
-    let current = detail;
-    const settings = { AllowSquashMerge: true, AllowMergeCommit: false, AllowRebaseMerge: false, ViewerCanMerge: true };
-    const reads: unknown[] = [];
-    const apiClient = {
-      GET: vi.fn(async (path: string, options?: Record<string, unknown>) => {
-        if (path.startsWith("/repo/")) return { data: settings };
-        if (path !== "/workspaces/{id}") return { data: current };
-        reads.push(options?.["params"]);
-        return { data: { commits_not_in_pr_head: reads.length === 1 ? 2 : 0 } };
-      }),
-      POST: vi.fn(async () => ({ data: {} })),
-    };
-    detailRuntime = makeTestAppRuntime(apiClient as unknown as GeneratedClient);
-    const store = createDetailStore({ runtime: detailRuntime });
-    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widget", sync: false };
-    store.loadDetail("acme", "widget", 1, ref);
-    await waitFor(() => expect(store.isDetailLoading()).toBe(false));
-    renderPullDetail(detail, settings, apiClient, { store, detailProps: { autoSync: false } });
+  it.each([
+    { diff: "reviewed", reviewedHead: "head" },
+    { diff: "unavailable", reviewedHead: "" },
+  ])(
+    "counts workspace commits against the head the merge dialog opened with ($diff diff)",
+    async ({ reviewedHead }) => {
+      const detail = pullDetail();
+      detail.reviewed_head_sha = reviewedHead;
+      detail.repo.capabilities.merge_mutation = true;
+      detail.workspace = { id: "ws-1", status: "ready" };
+      let current = detail;
+      const settings = {
+        AllowSquashMerge: true,
+        AllowMergeCommit: false,
+        AllowRebaseMerge: false,
+        ViewerCanMerge: true,
+      };
+      const reads: unknown[] = [];
+      const apiClient = {
+        GET: vi.fn(async (path: string, options?: Record<string, unknown>) => {
+          if (path.startsWith("/repo/")) return { data: settings };
+          if (path !== "/workspaces/{id}") return { data: current };
+          reads.push(options?.["params"]);
+          return { data: { commits_not_in_pr_head: reads.length === 1 ? 2 : 0 } };
+        }),
+        POST: vi.fn(async () => ({ data: {} })),
+      };
+      detailRuntime = makeTestAppRuntime(apiClient as unknown as GeneratedClient);
+      const store = createDetailStore({ runtime: detailRuntime });
+      const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widget", sync: false };
+      store.loadDetail("acme", "widget", 1, ref);
+      await waitFor(() => expect(store.isDetailLoading()).toBe(false));
+      renderPullDetail(detail, settings, apiClient, { store, detailProps: { autoSync: false } });
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Squash and merge" }));
-    const dialog = within(screen.getByRole("dialog", { name: "Merge Pull Request" }));
-    const checkbox = dialog.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspace after merge" });
-    await waitFor(() => expect(dialog.getByRole("status").textContent).toContain("2 commits in this workspace aren't"));
-    expect(checkbox.checked).toBe(false);
+      await fireEvent.click(await screen.findByRole("button", { name: "Squash and merge" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Merge Pull Request" }));
+      const checkbox = dialog.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspace after merge" });
+      await waitFor(() =>
+        expect(dialog.getByRole("status").textContent).toContain("2 commits in this workspace aren't"),
+      );
+      expect(checkbox.checked).toBe(false);
 
-    current = {
-      ...detail,
-      reviewed_head_sha: "newer-head",
-      platform_head_sha: "newer-head",
-      workspace: { id: "ws-2", status: "ready" },
-    };
-    store.loadDetail("acme", "widget", 1, ref);
+      current = {
+        ...detail,
+        reviewed_head_sha: "newer-head",
+        platform_head_sha: "newer-head",
+        workspace: { id: "ws-2", status: "ready" },
+      };
+      store.loadDetail("acme", "widget", 1, ref);
 
-    await waitFor(() => expect(checkbox.checked).toBe(true));
-    expect(reads).toEqual([
-      { path: { id: "ws-1" }, query: { pr_head: "head" } },
-      { path: { id: "ws-2" }, query: { pr_head: "head" } },
-    ]);
-  });
+      await waitFor(() => expect(checkbox.checked).toBe(true));
+      expect(reads).toEqual([
+        { path: { id: "ws-1" }, query: { pr_head: "head" } },
+        { path: { id: "ws-2" }, query: { pr_head: "head" } },
+      ]);
+    },
+  );
 
   it("waits for the workspace deletion event instead of treating merge success as deletion", async () => {
     const notifyWorkspaceDeleted = vi.spyOn(workspaceHost, "notifyWorkspaceDeleted");

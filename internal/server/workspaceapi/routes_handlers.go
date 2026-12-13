@@ -1158,22 +1158,20 @@ func (s *Handler) getWorkspace(
 	}
 	response := result.Workspace
 	if db.ValidSourceRevision(input.PRHead) && response.Status == "ready" {
-		response.CommitsNotInPRHead = s.commitsNotInPRHead(ctx, input.ID, input.PRHead)
+		response.CommitsNotInPRHead = s.commitsNotInPRHead(ctx, result.record, input.PRHead)
 	}
 	return &getWorkspaceOutput{Body: response}, nil
 }
 
 // commitsNotInPRHead returns nil when git cannot answer, which clients must
 // read as unknown rather than zero.
-func (s *Handler) commitsNotInPRHead(ctx context.Context, id, head string) *int {
-	summary, err := s.workspaces.GetSummary(ctx, id)
-	if err != nil || summary == nil {
-		return nil
-	}
-	count, err := s.workspaces.CommitsNotIn(ctx, &summary.Workspace, head)
+func (s *Handler) commitsNotInPRHead(
+	ctx context.Context, ws *workspace.Workspace, head string,
+) *int {
+	count, err := s.workspaces.CommitsNotIn(ctx, ws, head)
 	if err != nil {
 		slog.Warn("failed to count workspace commits missing from the pull request",
-			"workspace_id", id, "err", err)
+			"workspace_id", ws.ID, "err", err)
 		return nil
 	}
 	return &count
@@ -1203,7 +1201,7 @@ func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (Workspace
 			response.RexSessionID, response.RexSessionLabel = shell.SessionID, shell.SessionLabel
 		}
 	}
-	return WorkspaceResult{Workspace: response}, nil
+	return WorkspaceResult{Workspace: response, record: &summary.Workspace}, nil
 }
 
 func (s *Handler) refreshWorkspace(

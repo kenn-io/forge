@@ -217,6 +217,8 @@ function readErrorMessage(
 
 export interface ActivityLoadError {
   readonly message: string;
+  /** What Copy details carries: the server's own words when it answered. */
+  readonly serverText?: string | undefined;
   readonly code?: number | undefined;
   /** The server never answered. */
   readonly unreachable: boolean;
@@ -224,9 +226,14 @@ export interface ActivityLoadError {
 
 function activityLoadError(error: ApiProblemError | TransientTransportError, fallback?: string): ActivityLoadError {
   const message = readErrorMessage(error, fallback);
-  if (error._tag === "ApiProblemError") return { message, code: error.httpStatus, unreachable: false };
-  const code = error.cause instanceof InvalidGeneratedErrorResponse ? error.cause.status : undefined;
-  return { message, code, unreachable: code === undefined };
+  if (error._tag === "ApiProblemError") {
+    return { message, serverText: message, code: error.httpStatus, unreachable: false };
+  }
+  if (!(error.cause instanceof InvalidGeneratedErrorResponse))
+    return { message, serverText: message, unreachable: true };
+  const { body, status } = error.cause;
+  const serverText = typeof body === "string" ? body : JSON.stringify(body);
+  return { message, serverText, code: status, unreachable: false };
 }
 
 export function createActivityStore(opts: ActivityStoreOptions) {

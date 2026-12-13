@@ -75,10 +75,18 @@ describe("Activity load failures", () => {
       "a problem response",
       new GeneratedProblemResponse({ status: 500 } as never, new Response(null, { status: 500 })),
       500,
+      "failed to load activity",
     ],
-    ["an error without a problem body", new InvalidGeneratedErrorResponse("Bad gateway", 502), 502],
-    ["no answer", new TypeError("Failed to fetch"), undefined],
-  ])("reports the code for %s", async (_name, rejection, code) => {
+    [
+      "a plain-text error",
+      new InvalidGeneratedErrorResponse("upstream database failed", 502),
+      502,
+      "upstream database failed",
+    ],
+    ["a JSON error", new InvalidGeneratedErrorResponse({ error: "denied" }, 403), 403, '{"error":"denied"}'],
+    ["an empty error", new InvalidGeneratedErrorResponse(undefined, 502), 502, undefined],
+    ["no answer", new TypeError("Failed to fetch"), undefined, "Could not reach Kenn Forge"],
+  ])("reports the code and server text for %s", async (_name, rejection, code, serverText) => {
     const store = createActivityStore({
       client: makeGeneratedClient({
         ActivityService: { listActivity: () => Promise.reject(rejection) },
@@ -88,7 +96,9 @@ describe("Activity load failures", () => {
     store.loadActivity();
 
     await vi.waitFor(() => expect(store.getActivityLoadError()).not.toBeNull(), { timeout: 5000 });
-    expect(store.getActivityLoadError()).toMatchObject({ code, unreachable: code === undefined });
+    expect(store.getActivityLoadError()).toMatchObject({ unreachable: code === undefined });
+    expect(store.getActivityLoadError()?.code).toBe(code);
+    expect(store.getActivityLoadError()?.serverText).toBe(serverText);
   });
 });
 

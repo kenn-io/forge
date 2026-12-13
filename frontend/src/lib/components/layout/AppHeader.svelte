@@ -370,6 +370,7 @@
     bind:collapsed={tabsCollapsed}
     centerTabs
     ariaLabel="Page"
+    {...getPage() === "settings" ? { noCurrentLabel: "Settings" } : {}}
     onchange={handleTabChange}
   >
   {#snippet left()}

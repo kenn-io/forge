@@ -7,6 +7,8 @@
     setAppearanceMode,
     type AppearanceMode,
   } from "../../stores/theme.svelte.js";
+
+  const contrastId = $props.id();
 </script>
 
 <div class="appearance-settings">
@@ -31,8 +33,8 @@
     <p>White pages, black text, and strong borders for e-ink displays.</p>
   {:else}
     <div class="setting-row">
-      <span class="setting-label">High contrast</span>
-      <Toggle ariaLabel="High contrast" checked={getHighContrast()} onchange={setHighContrast} />
+      <label class="setting-label" for={contrastId}>High contrast</label>
+      <Toggle id={contrastId} ariaLabel="High contrast" checked={getHighContrast()} onchange={setHighContrast} />
     </div>
   {/if}
 </div>
@@ -47,15 +49,18 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-5);
-    min-height: 44px;
+    min-height: 32px;
   }
   .setting-label {
     flex-shrink: 0;
     color: var(--text-primary);
     font-size: var(--font-size-md);
   }
+  label.setting-label {
+    cursor: pointer;
+  }
   .setting-row > :global(.kit-select-dropdown) {
-    width: 240px;
+    width: min(240px, 60%);
   }
   p {
     color: var(--text-secondary);

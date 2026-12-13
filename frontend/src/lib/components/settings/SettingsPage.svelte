@@ -515,7 +515,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-5);
-    min-height: 44px;
+    min-height: 32px;
   }
 
   .setting-label {
@@ -525,7 +525,7 @@
   }
 
   .setting-row > :global(.kit-select-dropdown) {
-    width: 240px;
+    width: min(240px, 60%);
   }
 
   .table-parts {

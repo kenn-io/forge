@@ -32,6 +32,12 @@ it("switches light/dark and restores the selected contrast", async () => {
   expect(document.documentElement.classList.contains("dark")).toBe(false);
 });
 
+it("toggles high contrast from its visible words", async () => {
+  await render(AppearanceSettings);
+  await page.getByText("High contrast").click();
+  await expect.element(page.getByRole("switch", { name: "High contrast" })).toBeChecked();
+});
+
 it("paints e-reader controls with black ink and white surfaces after restoration", async () => {
   const { container } = await render(AppearanceSettings);
   await page.getByRole("combobox", { name: "Color theme: Light" }).click();

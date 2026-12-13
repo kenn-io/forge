@@ -551,7 +551,7 @@
       title="Can't load activity"
       code={failedLoad.code}
       unreachable={failedLoad.unreachable}
-      message={failedLoad.message}
+      message={failedLoad.serverText}
       onretry={() => activity.loadActivity()}
     />
   {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}

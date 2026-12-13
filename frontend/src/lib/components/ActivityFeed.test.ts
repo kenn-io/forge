@@ -219,7 +219,9 @@ vi.mock("../context.js", () => ({
       getWorkspaceActivity: () => workspaceActivity.value,
       getActivityError: () => activityError.value,
       getActivityLoadError: () =>
-        activityError.value === null ? null : { message: activityError.value, code: 500, unreachable: false },
+        activityError.value === null
+          ? null
+          : { message: activityError.value, serverText: "database is locked", code: 500, unreachable: false },
       getThreadLoadError: () => threadLoadError.value,
       getViewMode: () => viewMode.value,
       getTimeRange: () => "7d",
@@ -474,6 +476,11 @@ describe("ActivityFeed compact mode", () => {
     expect(status.textContent).toContain("Error code: 500");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("No activity found")).toBeNull();
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await fireEvent.click(screen.getByRole("button", { name: /Copy details/ }));
+    expect(writeText).toHaveBeenCalledWith("Can't load activity\nError code: 500\ndatabase is locked");
+    vi.unstubAllGlobals();
     loadActivity.mockClear();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(loadActivity).toHaveBeenCalledOnce();

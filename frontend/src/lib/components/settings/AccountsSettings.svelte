@@ -100,7 +100,6 @@
   .account .ready { color: var(--accent-green); }
   .host, .status { min-width: 0; overflow-wrap: anywhere; }
   .account-action { grid-column: 4; justify-self: end; }
-  .restart { width: 100%; }
   .add-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
   .account-form { display: grid; gap: var(--space-4); margin-top: var(--space-3); }
   .provider-field { display: grid; gap: var(--space-1); width: 187px; max-width: 100%; --kit-control-height: 28px; --kit-control-font-size: var(--font-size-sm); }

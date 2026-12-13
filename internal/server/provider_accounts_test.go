@@ -129,7 +129,9 @@ func TestConnectGitHubAccountClearsCachedWriteCredential(t *testing.T) {
 	router, err := ghclient.NewHostRouter("github.com", route)
 	require.NoError(t, err)
 	syncer.SetGitHubRouters(map[string]*ghclient.HostRouter{"github.com": router})
-	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string) (string, error) { return "user", nil }, func(context.Context, *config.Config, string, string) error { return nil })
+	srv.SetProviderAccountConnector(func(context.Context, *config.Config, string, string, string, string) (string, error) {
+		return "user", nil
+	}, func(context.Context, *config.Config, string, string) error { return nil })
 	repo := db.Repo{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget"}
 	require.Equal(t, operationapi.AvailabilityCodeMissingWriteCredential, srv.WriteCredentialGateForRepo(repo).Code)
 	require.Equal(t, operationapi.AvailabilityCodeMissingWriteCredential, srv.WriteCredentialGateForRepo(repo).Code)

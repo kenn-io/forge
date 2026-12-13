@@ -115,6 +115,7 @@ func TestEnsureAuthTokenRepairsMaxSizeToken(t *testing.T) {
 	dir := secrettest.Dir(t)
 	want := string(bytes.Repeat([]byte("a"), maxAuthTokenBytes))
 	require.NoError(os.WriteFile(AuthTokenPath(dir), []byte(want), 0o644))
+	require.NoError(os.Chmod(AuthTokenPath(dir), 0o644))
 
 	_, err := EnsureAuthToken(dir)
 	require.NoError(err)

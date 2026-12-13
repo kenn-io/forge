@@ -25,11 +25,10 @@ type DiffSnapshotSpec struct {
 	WorktreePath      string
 	Base              WorktreeDiffBase
 	MergeTargetBranch string
-	// ProjectPath is set for workspaces on a local repository.
-	ProjectPath    string
-	FromSHA        string
-	ToSHA          string
-	HideWhitespace bool
+	ProjectPath       string
+	FromSHA           string
+	ToSHA             string
+	HideWhitespace    bool
 }
 
 type ResolvedDiffSnapshotSpec struct {

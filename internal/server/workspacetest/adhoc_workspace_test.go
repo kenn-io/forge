@@ -19,6 +19,32 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func TestCreateProjectWorkspaceRequiresFirstCommit(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	require := require.New(t)
+	fixture := setupWorkspaceServerFixture(t, nil)
+	dir := t.TempDir()
+	gitfixture.Run(t, dir, "init", "-b", "main")
+	project, err := fixture.database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Example", LocalPath: dir, DefaultBranch: "main"})
+	require.NoError(err)
+	options := &generated.CreateProjectWorkspaceRequestOptions{PathParams: &generated.CreateProjectWorkspacePath{ProjectID: project.ID}, Body: &generated.CreateProjectWorkspaceBody{Branch: new("work/example")}}
+
+	response, err := fixture.client.HTTP.CreateProjectWorkspaceWithResponse(t.Context(), options)
+	require.Error(err)
+	require.Equal(http.StatusConflict, response.StatusCode, string(response.Body))
+	require.Contains(string(response.Body), "Make a first commit in Example, then try again.")
+	list, err := fixture.client.HTTP.ListWorkspacesWithResponse(t.Context())
+	require.NoError(err)
+	require.Empty(list.JSON200.Workspaces)
+
+	gitfixture.Run(t, dir, "-c", "user.name=Example", "-c", "user.email=example@example.com", "commit", "--allow-empty", "-m", "First commit")
+	response, err = fixture.client.HTTP.CreateProjectWorkspaceWithResponse(t.Context(), options)
+	require.NoError(err)
+	require.Equal(http.StatusAccepted, response.StatusCode, string(response.Body))
+	require.NotNil(response.JSON202)
+	waitForWorkspaceReady(t, t.Context(), fixture.client, response.JSON202.ID)
+}
+
 // Starting new work needs no provider item: a tracked repository plus an
 // optional branch name is enough to get a materialized worktree.
 func TestCreateAdHocWorkspaceMaterializesRequestedBranch(t *testing.T) {

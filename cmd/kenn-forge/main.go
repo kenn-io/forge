@@ -193,10 +193,20 @@ func runMain() int {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			return exitCodeForAPIVerb(err)
 		}
-		slog.Error("fatal", "err", err)
-		return 1
+		return reportFatal(os.Stderr, err)
 	}
 	return 0
+}
+
+// reportFatal prints a daemon version mismatch as plain text: its message ends
+// in the command to run, which the slog wrapper pushes off narrow consoles.
+func reportFatal(stderr io.Writer, err error) int {
+	if _, ok := errors.AsType[*daemonruntime.VersionMismatchError](err); ok {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	slog.Error("fatal", "err", err)
+	return 1
 }
 
 func configureLogging(stderr io.Writer) (func() error, error) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -27,6 +28,7 @@ import (
 
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonruntime"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
@@ -1748,4 +1750,26 @@ func TestRestartShutdownResult(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestReportFatalPrintsVersionMismatchPlainly(t *testing.T) {
+	assert := assert.New(t)
+	orig := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	mismatch := fmt.Errorf(
+		"daemon start: %w; run `kenn-forge daemon restart` to replace it",
+		&daemonruntime.VersionMismatchError{},
+	)
+	var stderr, logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	assert.Equal(1, reportFatal(&stderr, mismatch))
+	assert.Equal(mismatch.Error()+"\n", stderr.String())
+	assert.Empty(logs.String())
+
+	stderr.Reset()
+	assert.Equal(1, reportFatal(&stderr, errors.New("boom")))
+	assert.Empty(stderr.String())
+	assert.Contains(logs.String(), "level=ERROR msg=fatal err=boom")
 }

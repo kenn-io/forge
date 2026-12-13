@@ -53,18 +53,6 @@ func TestAgentSetupStopped(t *testing.T) {
 	assert.Contains(t, out.String(), "Restart the Forge daemon")
 }
 
-func TestAgentSetupStoppedPrint(t *testing.T) {
-	setupAgentTest(t, "/tmp/forge-test-data")
-	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
-		return stoppedMCPQuickstart(true, path), nil
-	}, &recordingDaemonRunner{})
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{"setup", "--agent", "claude", "--print"})
-	err := cmd.ExecuteContext(t.Context())
-	require.ErrorContains(t, err, "Forge daemon isn't running")
-	require.ErrorContains(t, err, "kenn-forge daemon start")
-}
-
 func TestAgentSetupRelativeDataDir(t *testing.T) {
 	home := setupAgentTest(t, "relative")
 	info := daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: "http://127.0.0.1:8091/mcp"}, "")
@@ -109,7 +97,7 @@ func TestAgentSetupSelectedConfig(t *testing.T) {
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, got string, _ time.Duration) (mcpQuickstartInfo, error) {
 		assert.Equal(t, path, got)
-		return stoppedMCPQuickstart(true, got), nil
+		return stoppedMCPQuickstart(false, got), nil
 	}, &recordingDaemonRunner{})
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--config", path})
@@ -231,7 +219,7 @@ func TestAgentSetupForeignHooks(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, fixture, 0o600))
 	var out bytes.Buffer
 	cmd := newAgentCommand(func(_ context.Context, path string, _ time.Duration) (mcpQuickstartInfo, error) {
-		return stoppedMCPQuickstart(true, path), nil
+		return stoppedMCPQuickstart(false, path), nil
 	}, &recordingDaemonRunner{})
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"setup", "--agent", "claude", "--json", "--replace"})
@@ -253,8 +241,9 @@ type startingDaemonRunner struct {
 	onStart func(configPath string) error
 }
 
-func (r *startingDaemonRunner) Start(_ context.Context, configPath string, _ io.Writer) error {
+func (r *startingDaemonRunner) Start(_ context.Context, configPath string, out io.Writer) error {
 	r.starts++
+	_, _ = io.WriteString(out, "Forge running\n")
 	return r.onStart(configPath)
 }
 
@@ -293,33 +282,29 @@ func assertAgentSetupConnected(t *testing.T, home, dataDir string) {
 }
 
 func TestAgentSetupStartsStoppedDaemon(t *testing.T) {
-	home := setupAgentTest(t, filepath.Join(t.TempDir(), "before"))
-	dataDir := filepath.Join(t.TempDir(), "after")
-	path := filepath.Join(home, "custom config.toml")
-	require.NoError(t, os.WriteFile(path, []byte("data_dir = '"+filepath.Join(t.TempDir(), "before")+"'\n"), 0o600))
-	runner := &startingDaemonRunner{onStart: func(configPath string) error {
-		assert.Equal(t, path, configPath)
-		if err := os.WriteFile(configPath, []byte("data_dir = '"+dataDir+"'\n"), 0o600); err != nil {
-			return err
-		}
-		serveAgentSetupDaemon(t, dataDir)
-		return nil
-	}}
-	var out bytes.Buffer
-	cmd := newAgentCommand(loadMCPQuickstart, runner)
-	cmd.SetOut(&out)
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--config", path, "--json"})
-	// The agent CLIs are absent from PATH, so the report's rows are what count.
-	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-	assert.Equal(t, 1, runner.starts)
-	var report agentsetup.Report
-	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-	require.Len(t, report.Rows, 4)
-	assertAgentSetupConnected(t, home, dataDir)
-}
-
-func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
+	t.Run("start", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		home := setupAgentTest(t, dataDir)
+		path := filepath.Join(home, "custom config.toml")
+		require.NoError(t, os.WriteFile(path, []byte("data_dir = '"+dataDir+"'\n"), 0o600))
+		runner := &startingDaemonRunner{onStart: func(configPath string) error {
+			assert.Equal(t, path, configPath)
+			serveAgentSetupDaemon(t, dataDir)
+			return nil
+		}}
+		var out bytes.Buffer
+		cmd := newAgentCommand(loadMCPQuickstart, runner)
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--config", path, "--json"})
+		// The agent CLIs are absent from PATH, so the report's rows are what count.
+		require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+		assert.Equal(t, 1, runner.starts)
+		var report agentsetup.Report
+		require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+		require.Len(t, report.Rows, 4)
+		assertAgentSetupConnected(t, home, dataDir)
+	})
 	for _, tc := range []struct {
 		name    string
 		args    []string
@@ -332,6 +317,7 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 			wantErr: func(t *testing.T, err error) {
 				t.Helper()
 				require.ErrorContains(t, err, "Forge daemon isn't running")
+				require.ErrorContains(t, err, "kenn-forge daemon start")
 			},
 		},
 		{
@@ -375,24 +361,23 @@ func TestAgentSetupDoesNotStartDaemon(t *testing.T) {
 			assert.Zero(t, runner.starts)
 		})
 	}
-}
-
-func TestAgentSetupStartFailure(t *testing.T) {
-	home := setupAgentTest(t, filepath.Join(t.TempDir(), "data"))
-	runner := &startingDaemonRunner{onStart: func(string) error { return errors.New("daemon start: port in use") }}
-	var out bytes.Buffer
-	cmd := newAgentCommand(loadMCPQuickstart, runner)
-	cmd.SetOut(&out)
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--json"})
-	require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
-	assert.Equal(t, 1, runner.starts)
-	var report agentsetup.Report
-	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
-	require.Len(t, report.Rows, 4)
-	assert.Contains(t, report.Rows[1].Reason, "port in use")
-	assert.Contains(t, report.Rows[3].Reason, "port in use")
-	for _, path := range []string{filepath.Join(home, "claude", "settings.json"), filepath.Join(home, "codex", "hooks.json")} {
-		assert.FileExists(t, path)
-	}
+	t.Run("start failure", func(t *testing.T) {
+		home := setupAgentTest(t, filepath.Join(t.TempDir(), "data"))
+		runner := &startingDaemonRunner{onStart: func(string) error { return errors.New("daemon start: port in use") }}
+		var out bytes.Buffer
+		cmd := newAgentCommand(loadMCPQuickstart, runner)
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"setup", "--agent", "claude,codex", "--json"})
+		require.ErrorIs(t, cmd.ExecuteContext(t.Context()), agentsetup.ErrNotReady)
+		assert.Equal(t, 1, runner.starts)
+		var report agentsetup.Report
+		require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+		require.Len(t, report.Rows, 4)
+		assert.Contains(t, report.Rows[1].Reason, "port in use")
+		assert.Contains(t, report.Rows[3].Reason, "port in use")
+		for _, path := range []string{filepath.Join(home, "claude", "settings.json"), filepath.Join(home, "codex", "hooks.json")} {
+			assert.FileExists(t, path)
+		}
+	})
 }

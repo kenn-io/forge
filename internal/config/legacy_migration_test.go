@@ -152,6 +152,7 @@ func TestLoadOrCreateLegacyConfigDestinationStates(t *testing.T) {
 				}
 				require.NoError(pendingErr)
 				require.Len(pending.Repos, tt.wantRepos)
+				assert.Equal("other", pending.Repos[0].Owner)
 				assert.Contains(err.Error(), source)
 				assert.Contains(err.Error(), destination)
 				after, readErr := os.ReadFile(destination)

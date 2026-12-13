@@ -18,6 +18,7 @@ func TestLoadPendingConfigPublishedAfterMissingRead(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("KENN_FORGE_HOME", "")
+	t.Setenv("KENN_FORGE_DATA_DIR", "")
 	require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
 	legacy := filepath.Join(home, ".config", "middleman")
 	require.NoError(t, os.MkdirAll(legacy, 0o700))

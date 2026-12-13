@@ -14,7 +14,6 @@ import (
 
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
-	gitcmd "go.kenn.io/kit/git/cmd"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/errgroup"
@@ -1049,12 +1048,12 @@ func worktreeGitOutputWithInput(
 	if dir == "" {
 		return nil, errors.New("empty worktree dir")
 	}
-	// gitcmd.New provides kenn-forge's required git hygiene for workspace
+	// procutil.GitRunner provides kenn-forge's required git hygiene for workspace
 	// reads: strip inherited GIT_* hook state, ignore user/system config,
 	// and disable interactive prompts. The procutil wrapper below preserves
 	// the app-wide git subprocess capacity guard for potentially expensive
 	// diff commands.
-	cmd := gitcmd.New().Command(ctx, dir, args...)
+	cmd := procutil.GitRunner().Command(ctx, dir, args...)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}

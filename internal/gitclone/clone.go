@@ -1669,7 +1669,7 @@ func invalidateTokenSource(source tokenauth.Source, rejectedToken string) bool {
 // GIT_* variables are stripped, global/system config is ignored, and terminal
 // prompts are disabled.
 func newGitRunner() gitcmd.Runner {
-	return gitcmd.New()
+	return procutil.GitRunner()
 }
 
 func (m *Manager) sourceForRepo(

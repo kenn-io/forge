@@ -14,7 +14,6 @@ import (
 
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
-	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 func isGitWhitespace(b byte) bool {
@@ -323,7 +322,7 @@ func readWhitespaceBlobDigests(
 	if dir == "" {
 		return nil, errors.New("empty worktree dir")
 	}
-	cmd := gitcmd.New().Command(ctx, dir, "cat-file", "--batch")
+	cmd := procutil.GitRunner().Command(ctx, dir, "cat-file", "--batch")
 	cmd.Stdin = strings.NewReader(strings.Join(unique, "\n") + "\n")
 	reader, writer := io.Pipe()
 	cmd.Stdout = writer

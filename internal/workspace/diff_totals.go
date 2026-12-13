@@ -12,7 +12,6 @@ import (
 
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
-	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 // WorktreeDiffTotals returns a worktree's total added/removed line counts for
@@ -135,7 +134,7 @@ func worktreeNumstatArgs(baseArgs ...string) []string {
 func worktreeNumstatAgainst(
 	ctx context.Context, dir string, baseArgs ...string,
 ) (added, removed int, hit, noMergeBase bool, err error) {
-	cmd := gitcmd.New().Command(ctx, dir, worktreeNumstatArgs(baseArgs...)...)
+	cmd := procutil.GitRunner().Command(ctx, dir, worktreeNumstatArgs(baseArgs...)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

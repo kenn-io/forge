@@ -15,7 +15,7 @@ func withCloneWorktreeLock(ctx context.Context, dir string, run func() ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	repo, err := coordinator.Open(ctx, worktree.RepositoryOptions{Path: dir, Runner: gitcmd.New(), RunGit: func(ctx context.Context, runner gitcmd.Runner, dir string, args ...string) ([]byte, error) {
+	repo, err := coordinator.Open(ctx, worktree.RepositoryOptions{Path: dir, Runner: newGitRunner(), RunGit: func(ctx context.Context, runner gitcmd.Runner, dir string, args ...string) ([]byte, error) {
 		out, stderr, err := runGitCommand(ctx, runner, dir, nil, args...)
 		return append(out, stderr...), err
 	}})

@@ -126,6 +126,17 @@ describe("WorkspaceDeleteDialog", () => {
     ).toBeTruthy();
   });
 
+  it("says remote workspaces were not checked when a mixed bulk delete has no local commits", async () => {
+    stubCount(async () => Response.json({ count: 0 }));
+    const { props } = renderDialog({ bulk: true, uncheckedRemote: true });
+    const note = "The commit check covers only workspaces on this computer; remote workspaces were not checked.";
+
+    expect(await screen.findByText(`${note} This removes its managed worktree.`)).toBeTruthy();
+    await fireEvent.click(button("Delete workspace"));
+
+    expect(props.onConfirm).toHaveBeenCalledOnce();
+  });
+
   it("asks twice when the check fails", async () => {
     stubCount(async () => new Response(null, { status: 500 }));
     const { props } = renderDialog();

@@ -75,7 +75,7 @@
     return `${commits}${bulk ? "" : " on this branch"} ${exist} only in ${holder}.`;
   });
   const remoteNote = $derived(
-    atRisk && uncheckedRemote && workspaceIds.length > 0
+    uncheckedRemote && workspaceIds.length > 0
       ? "The commit check covers only workspaces on this computer; remote workspaces were not checked."
       : undefined,
   );

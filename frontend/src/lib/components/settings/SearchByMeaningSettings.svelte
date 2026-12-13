@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
+  import { Button, SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import type { SearchByMeaningStatus } from "../../api/generated/models/index.js";
   import { executeGeneratedApiRequest, type GeneratedApi } from "../../api/generated-api.js";
@@ -47,6 +47,8 @@
     name: "Status",
     download: "Downloads {size} once, shared with other apps that search by meaning",
     meanwhile: "",
+    // A model Forge already has can be another server's, so don't say where it is.
+    downloaded: "No download needed",
     ...(ollama ? { downloaded: "Uses Ollama on this computer" } : {}),
     ...(status?.state === "failed" ? { turnOn: "Try again" } : {}),
   });
@@ -96,6 +98,21 @@
     );
   }
 
+  function turnOff(): void {
+    runtime.runCommand(
+      withStatus(
+        executeGeneratedApiRequest("DELETE /settings/search-by-meaning", (client, signal) =>
+          client.SettingsService.turnOffSearchByMeaning({ signal }),
+        ),
+      ),
+      {
+        operation: "turn off search by meaning",
+        safeContext: {},
+        onFailure: (failure) => showFlash(settingsErrorMessage(failure), { tone: "danger" }),
+      },
+    );
+  }
+
   $effect(() => {
     void restartRequired;
     if (!restarting) load();
@@ -127,14 +144,22 @@
       Restart Forge to apply search by meaning changes.
     </RestartSetting>
   {:else}
-    {#if rowState}
+    {#snippet row(shown: SearchByMeaningState)}
       <SearchByMeaningRow
-        state={rowState}
+        state={shown}
         itemNoun="pull requests and issues"
         {labels}
         onturnon={turnOn}
         onusebuiltin={() => {}}
       />
+    {/snippet}
+    {#if rowState?.kind === "on"}
+      <div class="status-row">
+        {@render row(rowState)}
+        <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
+      </div>
+    {:else if rowState}
+      {@render row(rowState)}
     {/if}
     {#if status?.state === "unavailable"}
       <p class="error">Search by meaning's model is missing or damaged.</p>
@@ -151,6 +176,20 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+
+  .status-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: var(--space-3) var(--space-5);
+    align-items: center;
+  }
+
+  @media (max-width: 640px) {
+    .status-row {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: start;
+    }
   }
 
   .note {

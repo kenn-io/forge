@@ -22,7 +22,10 @@ const sharedServerApp = "kenn-forge"
 // The caller closes the index after the indexer and every search have stopped.
 func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB, deps localEmbeddingDeps) (*semantic.Indexer, server.SearchByMeaningSelection, error) {
 	recipe := cfg.Embeddings
-	selection := server.SearchByMeaningSelection{Builtin: cfg.LocalEmbeddings == "builtin"}
+	selection := server.SearchByMeaningSelection{
+		Builtin:   cfg.LocalEmbeddings == "builtin",
+		TurnedOff: cfg.SearchByMeaningOff,
+	}
 	if !recipe.Enabled() {
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
@@ -43,6 +46,9 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 		}
 	}
 	selection.Selected = true
+	if selection.TurnedOff {
+		return nil, selection, nil
+	}
 	builtin := selection.Builtin
 	var resolve func(context.Context) (string, bool, error)
 	if strings.TrimSpace(recipe.BaseURL) == "" {

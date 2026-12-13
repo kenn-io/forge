@@ -25,10 +25,14 @@ type SearchByMeaningSelection struct {
 	Local bool
 	// Builtin skips Ollama for the local model.
 	Builtin bool
+	// TurnedOff reports that the user turned search by meaning off, so startup
+	// opened no index. Selected then reports whether Turn on has a model to
+	// return to.
+	TurnedOff bool
 }
 
-// SearchByMeaningOptions lets Settings turn on search by meaning on the Forge
-// that syncs providers.
+// SearchByMeaningOptions lets Settings turn search by meaning on and off on
+// the Forge that syncs providers.
 type SearchByMeaningOptions struct {
 	Selection SearchByMeaningSelection
 	// Inspect reports the shared local files and Ollama without downloading.
@@ -42,7 +46,7 @@ type SearchByMeaningOptions struct {
 	) (string, error)
 }
 
-// searchByMeaning holds the Turn on job for this process.
+// searchByMeaning holds the Turn on and Turn off job for this process.
 type searchByMeaning struct {
 	options SearchByMeaningOptions
 
@@ -66,7 +70,7 @@ func newSearchByMeaning(options *SearchByMeaningOptions) *searchByMeaning {
 }
 
 type SearchByMeaningStatus struct {
-	State           string `json:"state" enum:"hub,downloading,restart,failed,unavailable,on,off" doc:"Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."`
+	State           string `json:"state" enum:"hub,downloading,restart,failed,unavailable,on,off" doc:"Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."`
 	DownloadBytes   int64  `json:"download_bytes" doc:"Bytes Turn on would download, about; zero when nothing is missing."`
 	OllamaAvailable bool   `json:"ollama_available" doc:"Whether Turn on would use Ollama on this computer instead of downloading."`
 	Repairable      bool   `json:"repairable" doc:"Whether Turn on can download the unavailable model again."`
@@ -98,10 +102,17 @@ func (s *Server) registerSearchByMeaningAPI(api huma.API) {
 		Summary:     "Turn on search by meaning on this Forge",
 		Tags:        []string{"Settings"},
 	}, s.turnOnSearchByMeaning)
+	huma.Register(api, huma.Operation{
+		OperationID: "turn-off-search-by-meaning",
+		Method:      http.MethodDelete,
+		Path:        "/settings/search-by-meaning",
+		Summary:     "Turn off search by meaning on this Forge",
+		Tags:        []string{"Settings"},
+	}, s.turnOffSearchByMeaning)
 }
 
-// searchByMeaningRestartRequired reports whether a finished Turn on waits
-// for a restart.
+// searchByMeaningRestartRequired reports whether a finished Turn on or Turn
+// off waits for a restart.
 func (s *Server) searchByMeaningRestartRequired() bool {
 	m := s.searchByMeaning
 	if m == nil {
@@ -138,6 +149,9 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 		return SearchByMeaningStatus{State: "off", DownloadBytes: asked, Error: message}, nil
 	}
 	selection := m.options.Selection
+	if selection.TurnedOff && selection.Selected {
+		return SearchByMeaningStatus{State: "off"}, nil
+	}
 	unavailable := selection.Selected && (s.options.SemanticSearch == nil || missing)
 	if job != "failed" && !unavailable && s.options.SemanticSearch != nil {
 		return SearchByMeaningStatus{State: "on"}, nil
@@ -182,6 +196,14 @@ func (s *Server) turnOnSearchByMeaning(
 	if status.State != "off" && status.State != "failed" && !status.Repairable {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned on from its current state.", nil)
 	}
+	// Turned off with a model to return to: clearing the choice is enough, so
+	// startup selects that model as before.
+	if m.options.Selection.TurnedOff && m.options.Selection.Selected {
+		if err := s.askRestartForSearchByMeaningOff(false); err != nil {
+			return nil, err
+		}
+		return s.getSearchByMeaning(ctx, nil)
+	}
 	m.mu.Lock()
 	if m.job == "downloading" || m.job == "restart" {
 		m.mu.Unlock()
@@ -199,7 +221,54 @@ func (s *Server) turnOnSearchByMeaning(
 	return s.getSearchByMeaning(ctx, nil)
 }
 
-// turnOnUnavailable says why this Forge can't turn on search by meaning.
+func (s *Server) turnOffSearchByMeaning(
+	ctx context.Context, _ *struct{},
+) (*SearchByMeaningOutput, error) {
+	if s.searchByMeaning == nil || s.cfgPath == "" {
+		return nil, httpapi.ServiceUnavailable(s.turnOnUnavailable())
+	}
+	status, err := s.searchByMeaningStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if status.State == "restart" {
+		return &SearchByMeaningOutput{Body: status}, nil
+	}
+	if status.State != "on" {
+		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned off from its current state.", nil)
+	}
+	if err := s.askRestartForSearchByMeaningOff(true); err != nil {
+		return nil, err
+	}
+	return s.getSearchByMeaning(ctx, nil)
+}
+
+// askRestartForSearchByMeaningOff saves whether search by meaning is off to
+// the config file as it is now, so a hand edit Forge hasn't loaded survives,
+// and asks for the restart that applies it. No shared record or model file
+// changes, so other apps keep their search by meaning.
+func (s *Server) askRestartForSearchByMeaningOff(off bool) error {
+	s.configReloadMu.Lock()
+	defer s.configReloadMu.Unlock()
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
+	if err == nil {
+		candidate.SearchByMeaningOff = off
+		err = candidate.Save(s.cfgPath)
+	}
+	if err != nil {
+		return httpapi.Internal("save search by meaning: " + err.Error())
+	}
+	s.cfg.SearchByMeaningOff = off
+	m := s.searchByMeaning
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.job = "restart"
+	return nil
+}
+
+// turnOnUnavailable says why this Forge can't turn search by meaning on or off.
 func (s *Server) turnOnUnavailable() string {
 	if s.searchByMeaning == nil {
 		return "Search by meaning is managed by the fleet hub."
@@ -290,23 +359,29 @@ func (s *Server) modelChangedSinceStart(cfg *config.Config) bool {
 
 // saveLocalRecipe adds the default local recipe to the config file as it is
 // now, unless the file already configures a model, so a hand edit Forge
-// hasn't loaded survives. It reports whether the file's model differs from
-// the one Forge started with. The caller holds cfgMu.
+// hasn't loaded survives. It also clears a saved Turn off. It reports whether
+// the file's model differs from the one Forge started with. The caller holds
+// cfgMu.
 func (s *Server) saveLocalRecipe() (bool, error) {
 	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
 	if err != nil {
 		return false, err
 	}
-	if candidate.Embeddings.Enabled() {
+	configured := candidate.Embeddings.Enabled()
+	if configured && !candidate.SearchByMeaningOff {
 		return s.modelChangedSinceStart(candidate), nil
 	}
-	candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
-	if candidate.LocalEmbeddings == "" {
-		candidate.LocalEmbeddings = "auto"
+	candidate.SearchByMeaningOff = false
+	if !configured {
+		candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
+		if candidate.LocalEmbeddings == "" {
+			candidate.LocalEmbeddings = "auto"
+		}
 	}
 	if err := candidate.Save(s.cfgPath); err != nil {
 		return false, err
 	}
 	s.cfg.Embeddings, s.cfg.LocalEmbeddings = candidate.Embeddings, candidate.LocalEmbeddings
-	return true, nil
+	s.cfg.SearchByMeaningOff = false
+	return !configured || s.modelChangedSinceStart(candidate), nil
 }

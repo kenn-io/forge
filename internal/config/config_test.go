@@ -5248,6 +5248,12 @@ model = "nomic-embed-text"
 	require.ErrorContains(t, err, "embeddings")
 }
 
+func TestSearchByMeaningOffSurvivesSave(t *testing.T) {
+	cfg, saved := roundTripConfigString(t, "search_by_meaning_off = true\n")
+	assert.True(t, cfg.SearchByMeaningOff)
+	assert.True(t, saved.SearchByMeaningOff)
+}
+
 func TestLocalEmbeddingsConfig(t *testing.T) {
 	_, saved := roundTripConfigString(t, "local_embeddings = \"builtin\"\n[embeddings]\nmodel = \"nomic-embed-text\"\ndims = 768\n")
 	assert.Equal(t, "builtin", saved.LocalEmbeddings)

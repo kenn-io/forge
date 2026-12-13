@@ -1203,6 +1203,9 @@ type Config struct {
 	// search. The zero value disables it.
 	Embeddings      embedconfig.Embedder `toml:"embeddings"`
 	LocalEmbeddings string               `toml:"local_embeddings"`
+	// SearchByMeaningOff keeps search by meaning off whatever else would
+	// turn it on: a configured model or a shared server or choice.
+	SearchByMeaningOff bool `toml:"search_by_meaning_off"`
 
 	// parsedAllowedHosts is the canonicalised form of AllowedHosts,
 	// populated by Validate so the server constructor does not have
@@ -4219,6 +4222,7 @@ type configFile struct {
 	Devboxes                    Devboxes                 `toml:"devboxes,omitempty"`
 	Embeddings                  *embedconfig.Embedder    `toml:"embeddings,omitempty"`
 	LocalEmbeddings             string                   `toml:"local_embeddings,omitempty"`
+	SearchByMeaningOff          bool                     `toml:"search_by_meaning_off,omitempty"`
 }
 
 // CheckSavable reports whether Save could replace the config at path. It
@@ -4310,6 +4314,7 @@ func (c *Config) Save(path string) error {
 		ExecutionWorker:             cfg.ExecutionWorker,
 		Devboxes:                    cfg.Devboxes,
 		LocalEmbeddings:             cfg.LocalEmbeddings,
+		SearchByMeaningOff:          cfg.SearchByMeaningOff,
 	}
 	if cfg.Embeddings != (embedconfig.Embedder{}) {
 		embeddings := cfg.Embeddings

@@ -392,6 +392,83 @@ func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 	}
 }
 
+func deleteSearchByMeaning(t *testing.T, srv *Server, code int) {
+	t.Helper()
+	rr := testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/settings/search-by-meaning", nil)
+	require.Equal(t, code, rr.Code, rr.Body.String())
+}
+
+func TestSearchByMeaningTurnOffSavesAndAsksForRestart(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selectedLocal), testSemanticIndex(t))
+	srv.cfgMu.Lock()
+	srv.cfg.Embeddings, srv.cfg.LocalEmbeddings = config.DefaultLocalEmbeddingRecipe(), "auto"
+	require.NoError(t, srv.cfg.Save(cfgPath))
+	srv.cfgMu.Unlock()
+
+	deleteSearchByMeaning(t, srv, http.StatusOK)
+	assert.Equal(t, "restart", getSearchByMeaningStatus(t, srv).State)
+	assert.True(t, settingsSearchByMeaningRestart(t, srv))
+	saved, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.True(t, saved.SearchByMeaningOff)
+	assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), saved.Embeddings)
+	assert.Equal(t, "auto", saved.LocalEmbeddings)
+
+	deleteSearchByMeaning(t, srv, http.StatusOK)
+}
+
+func TestSearchByMeaningTurnOffConflictsWhileOff(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
+	deleteSearchByMeaning(t, srv, http.StatusConflict)
+	saved, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.False(t, saved.SearchByMeaningOff)
+}
+
+// Turn on after Turn off only clears the saved choice while there is a model to
+// return to; otherwise it sets one up as the first time.
+func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		selected   bool
+		configured bool
+		installs   int32
+	}{
+		{name: "model to return to", selected: true, configured: true},
+		{name: "shared source gone", installs: 1},
+		{name: "model configured since start", configured: true, installs: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeSearchByMeaning()
+			close(fake.release)
+			selection := SearchByMeaningSelection{Selected: tt.selected, TurnedOff: true}
+			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selection), nil)
+			configured := config.DefaultLocalEmbeddingRecipe()
+			configured.BaseURL, configured.Model = "http://127.0.0.1:43211/v1", "other-model"
+			srv.cfgMu.Lock()
+			srv.cfg.SearchByMeaningOff = true
+			if tt.configured {
+				srv.cfg.Embeddings = configured
+			}
+			require.NoError(t, srv.cfg.Save(cfgPath))
+			srv.cfgMu.Unlock()
+			assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
+
+			postSearchByMeaning(t, srv, searchByMeaningTestSize)
+			waitSearchByMeaningState(t, srv, "restart")
+			assert.Equal(t, tt.installs, fake.installs.Load())
+			saved, err := config.Load(cfgPath)
+			require.NoError(t, err)
+			assert.False(t, saved.SearchByMeaningOff)
+			if tt.configured {
+				assert.Equal(t, configured, saved.Embeddings)
+			}
+		})
+	}
+}
+
 // Turn on during a shutdown says so and leaves Turn on available.
 func TestSearchByMeaningTurnOnAfterShutdown(t *testing.T) {
 	fake := newFakeSearchByMeaning()

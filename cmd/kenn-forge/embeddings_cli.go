@@ -126,6 +126,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 			return err
 		}
 		cfg.Embeddings, cfg.LocalEmbeddings = recipe, local
+		cfg.SearchByMeaningOff = false
 		if err := cfg.Save(path); err != nil {
 			return err
 		}

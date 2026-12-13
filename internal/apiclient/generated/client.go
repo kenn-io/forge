@@ -14151,6 +14151,7 @@ type ClientInterface interface {
 	DeleteRepoPresetWithResponse(ctx context.Context, options *DeleteRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteRepoPresetResp, error)
 	UpdateRepoPresetWithResponse(ctx context.Context, options *UpdateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoPresetResp, error)
 	RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error)
+	TurnOffSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*TurnOffSearchByMeaningResp, error)
 	GetSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSearchByMeaningResp, error)
 	TurnOnSearchByMeaningWithResponse(ctx context.Context, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TurnOnSearchByMeaningResp, error)
 	GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error)
@@ -40363,6 +40364,73 @@ func (c *Client) RestartServerWithResponse(ctx context.Context, reqEditors ...ru
 	}
 }
 
+// TurnOffSearchByMeaning Turn off search by meaning on this Forge
+func (c *Client) TurnOffSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*TurnOffSearchByMeaningResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "DELETE",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/search-by-meaning")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &TurnOffSearchByMeaningResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(TurnOffSearchByMeaningErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(TurnOffSearchByMeaningResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOffSearchByMeaningResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(TurnOffSearchByMeaningErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOffSearchByMeaningErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetSearchByMeaning Get search by meaning status on this Forge
 func (c *Client) GetSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSearchByMeaningResp, error) {
 	var err error
@@ -51505,6 +51573,20 @@ func (c *Client) RestartServerRaw(ctx context.Context, httpClient *http.Client, 
 	return httpClient.Do(req)
 }
 
+// TurnOffSearchByMeaningRaw returns an unread response. The caller must close its body.
+func (c *Client) TurnOffSearchByMeaningRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "DELETE",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // GetSearchByMeaningRaw returns an unread response. The caller must close its body.
 func (c *Client) GetSearchByMeaningRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -59664,6 +59746,21 @@ func NewRestartServerRequest(ctx context.Context, baseURL string, reqEditors ...
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewTurnOffSearchByMeaningRequest constructs a typed request for a caller-owned transport.
+func NewTurnOffSearchByMeaningRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "DELETE",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewGetSearchByMeaningRequest constructs a typed request for a caller-owned transport.
 func NewGetSearchByMeaningRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -61265,7 +61362,7 @@ const (
 	RexStatusStateUnsupportedVersion RexStatusState = "unsupported_version"
 )
 
-// SearchByMeaningStatusState Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+// SearchByMeaningStatusState Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
 type SearchByMeaningStatusState string
 
 const (
@@ -66645,6 +66742,10 @@ type UpdateRepoPresetErrorResponse = ProblemError
 
 type RestartServerErrorResponse = ProblemError
 
+type TurnOffSearchByMeaningResponse = SearchByMeaningStatus
+
+type TurnOffSearchByMeaningErrorResponse = ProblemError
+
 type GetSearchByMeaningResponse = SearchByMeaningStatus
 
 type GetSearchByMeaningErrorResponse = ProblemError
@@ -70388,6 +70489,15 @@ type RestartServerResp struct {
 	StatusCode                        int
 	Error                             *RestartServerErrorResponse
 	ApplicationProblemPlusJSONDefault *RestartServerErrorResponse
+}
+
+type TurnOffSearchByMeaningResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *TurnOffSearchByMeaningErrorResponse
+	JSON200                           *TurnOffSearchByMeaningResponse
+	ApplicationProblemPlusJSONDefault *TurnOffSearchByMeaningErrorResponse
 }
 
 type GetSearchByMeaningResp struct {
@@ -75068,7 +75178,7 @@ type SearchByMeaningStatus struct {
 	// Repairable Whether Turn on can download the unavailable model again.
 	Repairable bool `json:"repairable"`
 
-	// State Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+	// State Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
 	State SearchByMeaningStatusState `json:"state"`
 
 	// Total Total bytes to download while downloading; zero when unknown.
@@ -75191,7 +75301,7 @@ type SettingsResponse struct {
 	Repos                  []ConfiguredRepoStatus  `json:"repos"`
 	Roborev                RoborevSettingsResponse `json:"roborev"`
 
-	// SearchByMeaningRestartRequired Whether search by meaning was turned on and waits for a restart.
+	// SearchByMeaningRestartRequired Whether a search by meaning change waits for a restart.
 	SearchByMeaningRestartRequired *bool                     `json:"search_by_meaning_restart_required,omitempty"`
 	Sync                           SyncSettingsResponse      `json:"sync"`
 	Terminal                       Terminal                  `json:"terminal"`

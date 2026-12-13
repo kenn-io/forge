@@ -144,6 +144,48 @@ describe("SearchByMeaningSettings", () => {
     if (button) expect(screen.getByRole("button", { name: button })).toBeTruthy();
   });
 
+  it("offers Turn off while on, then asks for a restart", async () => {
+    const methods: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      methods.push(request.method);
+      return Response.json(status({ state: request.method === "DELETE" ? "restart" : "on" }));
+    });
+    renderSettings();
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+
+    expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+    expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
+  });
+
+  it("says when Turn off fails and stays on", async () => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (request.method === "DELETE") {
+        return Response.json(
+          {
+            code: "serviceUnavailable",
+            type: "about:blank",
+            title: "Service Unavailable",
+            status: 503,
+            detail: "Forge is shutting down.",
+          },
+          { status: 503, headers: { "Content-Type": "application/problem+json" } },
+        );
+      }
+      return Response.json(status({ state: "on" }));
+    });
+    renderSettings();
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+
+    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger", message: "Forge is shutting down." }));
+    expect(screen.getByText("On")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
+  });
+
   // The palette's Set up opens this panel on a spoke too; the panel has to lead
   // the user to the hub, where turning it on works, rather than dead-end.
   it("on a spoke, shows how to turn search by meaning on at the hub", async () => {

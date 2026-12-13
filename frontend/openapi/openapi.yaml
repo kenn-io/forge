@@ -10304,7 +10304,7 @@ components:
           description: Whether Turn on can download the unavailable model again.
           type: boolean
         state:
-          description: "Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."
+          description: "Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."
           enum:
             - hub
             - downloading
@@ -10628,7 +10628,7 @@ components:
         roborev:
           $ref: "#/components/schemas/RoborevSettingsResponse"
         search_by_meaning_restart_required:
-          description: Whether search by meaning was turned on and waits for a restart.
+          description: Whether a search by meaning change waits for a restart.
           type: boolean
         sync:
           $ref: "#/components/schemas/SyncSettingsResponse"
@@ -30851,6 +30851,24 @@ paths:
       tags:
         - Settings
   /settings/search-by-meaning:
+    delete:
+      operationId: turn-off-search-by-meaning
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchByMeaningStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Turn off search by meaning on this Forge
+      tags:
+        - Settings
     get:
       operationId: get-search-by-meaning
       responses:

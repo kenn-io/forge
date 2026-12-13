@@ -20,7 +20,7 @@
     width?: number;
     frameId?: string | undefined;
     onCancel: () => void;
-    onConfirm: () => void;
+    onConfirm: (event: MouseEvent) => void;
     /** Choices the confirmation needs, shown between the message and hint. */
     children?: Snippet | undefined;
   }

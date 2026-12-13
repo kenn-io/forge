@@ -92,6 +92,11 @@ func TestLocalOnlyCommitsIgnoresCommitsHeldElsewhere(t *testing.T) {
 		{name: "tag", hold: []string{"tag", "v0.1", "agent"}},
 		{name: "fork pull request head", hold: []string{"update-ref", "refs/pull/7/head", "agent"}},
 		{name: "merge request head", hold: []string{"update-ref", "refs/merge-requests/7/head", "agent"}},
+		{name: "Bitbucket pull request head", hold: []string{"update-ref", "refs/pull-requests/7/from", "agent"}},
+		{
+			name: "fetched Bitbucket pull request head",
+			hold: []string{"update-ref", "refs/forge/bitbucket/pull-requests/7/head", "agent"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,6 +155,27 @@ func TestLocalOnlyCommitsMissingCheckoutStillCountsBranch(t *testing.T) {
 	require.NoError(t, os.RemoveAll(ws.WorktreePath))
 
 	assert.Equal(t, 1, f.count(t, false, ws.ID))
+}
+
+func TestLocalOnlyCommitsCountsMissingDetachedCheckoutHead(t *testing.T) {
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")
+	commitFiles(t, ws.WorktreePath, "one")
+	require.NoError(t, os.RemoveAll(ws.WorktreePath))
+
+	assert.Equal(t, 1, f.count(t, false, ws.ID))
+}
+
+func TestLocalOnlyCommitsBranchCheckedOutElsewhere(t *testing.T) {
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	commitFiles(t, ws.WorktreePath, "one")
+	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach", "main")
+	other := filepath.Join(t.TempDir(), "other")
+	gitfixture.Run(t, f.repo, "worktree", "add", other, "agent")
+
+	assert.Equal(t, 0, f.count(t, false, ws.ID))
 }
 
 func TestLocalOnlyCommitsExternalCheckoutKeepsItsBranch(t *testing.T) {

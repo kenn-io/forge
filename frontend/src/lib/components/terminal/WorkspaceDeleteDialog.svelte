@@ -81,12 +81,14 @@
       : `They exist only in ${holder} and ${after}`;
   });
 
-  function confirm(): void {
+  function confirm(event: MouseEvent): void {
     if (atRisk && !secondAsk) {
       secondAsk = true;
       return;
     }
-    onConfirm();
+    // A double-click on the first button lands here and must not answer the second ask.
+    if (secondAsk && event.detail > 1) return;
+    onConfirm(event);
   }
 </script>
 

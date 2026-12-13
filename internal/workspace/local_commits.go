@@ -77,7 +77,8 @@ func localOnlyRepositoryCommits(
 	checkouts := map[string]bool{}
 	branches := map[string]bool{}
 	for _, ws := range workspaces {
-		path, err := canonicalFilesystemPath(ws.WorktreePath)
+		// Resolves symlinked parents even when the checkout folder is gone.
+		path, err := canonicalWorktreeListPath(ws.WorktreePath)
 		if err != nil {
 			return nil, err
 		}
@@ -94,17 +95,18 @@ func localOnlyRepositoryCommits(
 	var tips, held []string
 	for _, entry := range gitworktree.ParsePorcelain(string(list)) {
 		// An unborn HEAD is all zeros and names no commit.
-		if entry.Bare || entry.Prunable || strings.Trim(entry.Head, "0") == "" {
+		if entry.Bare || strings.Trim(entry.Head, "0") == "" {
 			continue
 		}
-		path, err := canonicalFilesystemPath(entry.Path)
+		path, err := canonicalWorktreeListPath(entry.Path)
 		if err != nil {
 			return nil, err
 		}
 		switch {
 		case checkouts[path]:
 			tips = append(tips, entry.Head)
-		case entry.Detached:
+		// Git keeps a branch that another checkout has out.
+		case !entry.Prunable:
 			held = append(held, entry.Head)
 		}
 	}
@@ -132,6 +134,8 @@ func localOnlyRepositoryCommits(
 		"--branches", "--remotes", "--tags",
 		// Pull request heads fetched from the code host.
 		"--glob=refs/pull/*/head", "--glob=refs/merge-requests/*/head",
+		"--glob=refs/pull-requests/*/from",
+		"--glob=refs/forge/bitbucket/pull-requests/*/head",
 	)
 	args = append(args, held...)
 	out, err := worktreeGitOutput(ctx, repository, args...)

@@ -74,6 +74,19 @@ describe("WorkspaceDeleteDialog", () => {
     expect(props.onConfirm).toHaveBeenCalledOnce();
   });
 
+  it("ignores a double-click on the second ask", async () => {
+    stubCount(async () => Response.json({ count: 1 }));
+    const { props } = renderDialog();
+    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
+
+    await fireEvent.click(button("Delete workspace"), { detail: 1 });
+    await fireEvent.click(button("Delete workspace and commits"), { detail: 2 });
+    expect(props.onConfirm).not.toHaveBeenCalled();
+
+    await fireEvent.click(button("Delete workspace and commits"), { detail: 1 });
+    expect(props.onConfirm).toHaveBeenCalledOnce();
+  });
+
   it("asks twice when the check fails", async () => {
     stubCount(async () => new Response(null, { status: 500 }));
     const { props } = renderDialog();

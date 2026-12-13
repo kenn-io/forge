@@ -71,7 +71,7 @@ func TestGitCredentialServesOnlyItsOwnRepository(t *testing.T) {
 	setOrigin := func(url string) func(*testing.T, *Manager, *Workspace) {
 		return func(t *testing.T, _ *Manager, ws *Workspace) {
 			t.Helper()
-			runWorkspaceTestGit(t, ws.WorktreePath, "remote", "set-url", "origin", url)
+			runWorkspaceTestGit(t, ws.WorktreePath, "remote", "set-url", "--push", "origin", url)
 		}
 	}
 	tests := []struct {

@@ -46,6 +46,14 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	assert := assert.New(t)
 	root := t.TempDir()
 	runner := gitsafe.Runner()
+	version, err := runner.Output(t.Context(), "", "--version")
+	require.NoError(err)
+	var major, minor int
+	_, err = fmt.Sscanf(string(version), "git version %d.%d", &major, &minor)
+	require.NoError(err)
+	if major < 2 || major == 2 && minor < 46 {
+		t.Skip("Forge's push credential needs Git 2.46 or newer")
+	}
 	git := func(dir string, args ...string) string {
 		out, stderr, err := runner.Run(t.Context(), dir, nil, args...)
 		require.NoError(err, "git %v: %s%s", args, out, stderr)

@@ -62,7 +62,7 @@ func gitCredentialFixture(
 	mgr := newWorkspaceTestManager(t, database, t.TempDir())
 	mgr.SetNow(func() time.Time { return spec.IssuedAt })
 	mgr.SetClones(clones)
-	mgr.SetGitCredentialHelper("/opt/kenn-forge", "/etc/forge.toml")
+	mgr.SetGitCredentialHelper("/opt/kenn-forge", "/etc/forge.toml", "/var/forge")
 	return mgr, ws, base
 }
 
@@ -127,7 +127,7 @@ func TestAgentLaunchAddsGitCredentialHelperToExistingWorkspace(t *testing.T) {
 	}
 
 	assert.Equal(
-		"cache\n!/opt/kenn-forge git-credential --workspace ws-git-credential --config /etc/forge.toml\n",
+		"cache\n!KENN_FORGE_DATA_DIR=/var/forge /opt/kenn-forge git-credential --workspace ws-git-credential --config /etc/forge.toml\n",
 		string(runWorkspaceTestGit(t, ws.WorktreePath, "config", "--worktree", "--get-all", key)),
 	)
 }

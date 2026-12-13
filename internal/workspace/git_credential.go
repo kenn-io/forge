@@ -23,8 +23,10 @@ const gitCredentialMarker = " git-credential --workspace "
 
 // SetGitCredentialHelper makes workspaces for same-repository pull requests
 // ask this Forge for a token when the user's other Git sign-ins give none.
-func (m *Manager) SetGitCredentialHelper(executable, configPath string) {
-	m.gitCredentialCommand = []string{executable, configPath}
+// dataDir is this Forge's resolved data directory: the helper runs inside the
+// worktree, where a relative data_dir would point elsewhere.
+func (m *Manager) SetGitCredentialHelper(executable, configPath, dataDir string) {
+	m.gitCredentialCommand = []string{executable, configPath, dataDir}
 }
 
 // gitCredentialRemote returns the URL ws's worktree pushes to when Forge may
@@ -81,7 +83,8 @@ func (m *Manager) configureGitCredentialHelper(
 	if err != nil {
 		return err
 	}
-	helper := "!" + shellquote.Join(m.gitCredentialCommand[0]) + gitCredentialMarker +
+	helper := "!KENN_FORGE_DATA_DIR=" + shellquote.Join(m.gitCredentialCommand[2]) + " " +
+		shellquote.Join(m.gitCredentialCommand[0]) + gitCredentialMarker +
 		shellquote.Join(ws.ID, "--config", m.gitCredentialCommand[1])
 	return m.withRepoLockForGitDir(ctx, commonDir, func(*worktree.Scope) error {
 		if err := enableWorktreeConfig(ctx, commonDir); err != nil {

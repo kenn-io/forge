@@ -871,7 +871,7 @@ func newServer(
 				panic(fmt.Errorf("resolve worker executable: %w", err))
 			}
 			s.workspaces.SetExecutionWorker(cfg.ExecutionWorker, executable)
-		} else if cfgPath != "" {
+		} else if cfg != nil && cfgPath != "" {
 			executable, err := os.Executable()
 			if err != nil {
 				panic(fmt.Errorf("resolve executable: %w", err))
@@ -882,7 +882,7 @@ func newServer(
 			if err != nil {
 				panic(fmt.Errorf("resolve config path: %w", err))
 			}
-			s.workspaces.SetGitCredentialHelper(executable, configPath)
+			s.workspaces.SetGitCredentialHelper(executable, configPath, cfg.DataDir)
 		}
 		s.workspaces.SetNow(workspaceNow)
 		s.workspaces.SetLaunchSpecResolver(launchSpecResolver)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -105,11 +106,18 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	git(bare, "remote", "set-url", "origin", cloneURL)
 
 	dataDir := filepath.Join(root, "data")
-	// A relative --config, which Git's helper must still find from the worktree.
+	// A relative --config and data_dir, which Git's helper must still find from
+	// the worktree.
 	t.Chdir(root)
 	configPath := "config.toml"
-	require.NoError(os.WriteFile(configPath, fmt.Appendf(nil, "data_dir = %q\n", filepath.ToSlash(dataDir)), 0o600))
+	require.NoError(os.WriteFile(configPath, []byte("data_dir = \"data\"\n"), 0o600))
 	require.NoError(os.MkdirAll(dataDir, 0o700))
+	// Unset, so only config.toml names the data directory.
+	t.Setenv("KENN_FORGE_DATA_DIR", "")
+	require.NoError(os.Unsetenv("KENN_FORGE_DATA_DIR"))
+	cfg, err := config.Load(configPath)
+	require.NoError(err)
+	cfg.Tmux.Command = []string{filepath.Join(root, "missing-tmux")}
 	daemonToken, err := runtimelock.EnsureAuthToken(dataDir)
 	require.NoError(err)
 
@@ -121,7 +129,7 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	t.Cleanup(syncer.Stop)
 	srv := server.NewWithConfig(
 		database, syncer, clones, nil,
-		&config.Config{BasePath: "/", Tmux: config.Tmux{Command: []string{filepath.Join(root, "missing-tmux")}}},
+		cfg,
 		configPath,
 		server.ServerOptions{
 			WorktreeDir:                        filepath.Join(root, "worktrees"),
@@ -205,10 +213,19 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 		require.NoError(err, string(stderr))
 	}
 	storeFile := filepath.Join(root, "git-credentials")
-	setGlobalHelper("store --file=" + filepath.ToSlash(storeFile))
+	storeLog := filepath.Join(root, "git-credentials.log")
+	setGlobalHelper("!f() { tee -a " + shellquote.Join(filepath.ToSlash(storeLog)) +
+		" | git credential-store --file=" + shellquote.Join(filepath.ToSlash(storeFile)) + ` "$1"; }; f`)
 	runner = signedIn
 	push()
 	assert.NoFileExists(storeFile)
+	// What the saving helper was handed tells it not to keep the token.
+	offered, err := os.ReadFile(storeLog)
+	require.NoError(err)
+	assert.Contains(string(offered), "authtype=Basic\n")
+	assert.Contains(string(offered), "credential="+
+		base64.StdEncoding.EncodeToString([]byte("x-access-token:"+gitCredentialTestToken))+"\n")
+	assert.Contains(string(offered), "ephemeral=1\n")
 	assert.Positive(asked.Load())
 	assert.NotContains(git(worktree, "config", "--list"), gitCredentialTestToken)
 

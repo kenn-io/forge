@@ -69,7 +69,7 @@
     searchKataReferences,
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
-  import { listLocalRepositories } from "./lib/api/project-intake.js";
+  import { listProjects } from "./lib/api/project-intake.js";
   import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
@@ -256,9 +256,9 @@
     if (untrack(() => onboardingHasLocalProjects)) return;
     onboardingHasLocalProjects = null;
     const execution = untrack(() => appRuntime.runCommand(
-      listLocalRepositories().pipe(
+      listProjects().pipe(
         Effect.match({
-          onSuccess: (result) => { onboardingHasLocalProjects = result.repositories.some((repository) => repository.added); },
+          onSuccess: (result) => { onboardingHasLocalProjects = result.projects.some((project) => !project.is_stale); },
           onFailure: () => {},
         }),
       ),

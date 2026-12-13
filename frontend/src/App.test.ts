@@ -238,36 +238,36 @@ describe("App feature routes", () => {
     await Effect.runPromise(appRuntime.disposeEffect);
   });
 
-  it("does not rescan local repositories on navigation", async () => {
+  it("does not reread projects on navigation", async () => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    const listFilesystemRepositories = vi.fn(async () => ({
-      repositories: [{ name: "repo", local_path: "/code/repo", added: true }],
-      home_dir: "/home/user",
+    const listProjects = vi.fn(async () => ({
+      projects: [{ id: "p1", display_name: "repo", local_path: "/code/repo", created_at: "", updated_at: "" }],
     }));
-    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
     const { default: App } = await import("./App.svelte");
     const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
     try {
       render(App, { target: createAppTarget(), props: { runtime } });
-      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalledOnce());
+      await waitFor(() => expect(listProjects).toHaveBeenCalledOnce());
       for (const page of ["/issues", "/pulls", "/issues"]) {
         replaceUrl(page);
         await tick();
       }
-      expect(listFilesystemRepositories).toHaveBeenCalledOnce();
+      expect(listProjects).toHaveBeenCalledOnce();
     } finally {
       cleanup();
       await Effect.runPromise(runtime.disposeEffect);
     }
   });
 
-  it("sees a repository added after load before reopening setup", async () => {
+  it("sees a project added after load before reopening setup", async () => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    let repositories: Array<{ name: string; local_path: string; added: boolean }> = [];
-    const listFilesystemRepositories = vi.fn(async () => ({ repositories, home_dir: "/home/user" }));
-    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const project = { id: "p1", display_name: "repo", local_path: "/code/repo", created_at: "", updated_at: "" };
+    let projects: Array<typeof project> = [];
+    const listProjects = vi.fn(async () => ({ projects }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
     let projectRead: Promise<unknown> | undefined;
     const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
       const execution = runtime.runCommand(program, options);
@@ -279,9 +279,9 @@ describe("App feature routes", () => {
     replaceUrl("/workspaces");
     try {
       render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
-      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalled());
+      await waitFor(() => expect(listProjects).toHaveBeenCalled());
       await projectRead;
-      repositories = [{ name: "repo", local_path: "/code/repo", added: true }];
+      projects = [project];
       replaceUrl("/pulls");
       await tick();
       await projectRead;
@@ -294,17 +294,21 @@ describe("App feature routes", () => {
   });
 
   it.each([
-    { added: false, opens: true },
-    { added: true, opens: false },
-    { added: null, opens: false },
-  ])("reopens completed setup only without available registered projects", async ({ added, opens }) => {
+    { stale: true, opens: true },
+    { stale: false, opens: false },
+    { stale: null, opens: false },
+  ])("reopens completed setup only without available registered projects", async ({ stale, opens }) => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    const listFilesystemRepositories = vi.fn(async () => {
-      if (added === null) throw new Error("unavailable");
-      return { repositories: [{ name: "repo", local_path: "/code/repo", added }], home_dir: "/home/user" };
+    const listProjects = vi.fn(async () => {
+      if (stale === null) throw new Error("unavailable");
+      return {
+        projects: [
+          { id: "p1", display_name: "repo", local_path: "/code/repo", is_stale: stale, created_at: "", updated_at: "" },
+        ],
+      };
     });
-    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
     let projectRead: Promise<unknown> | undefined;
     const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
       const execution = runtime.runCommand(program, options);
@@ -314,7 +318,7 @@ describe("App feature routes", () => {
     const { default: App } = await import("./App.svelte");
     try {
       render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
-      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalled());
+      await waitFor(() => expect(listProjects).toHaveBeenCalled());
       await projectRead;
       await tick();
       await waitFor(() =>
@@ -769,5 +773,26 @@ describe("App feature routes", () => {
     await waitFor(() => expect(reportFailure).toHaveBeenCalledOnce());
     expect(Cause.hasDies(reportFailure.mock.calls[0]?.[0])).toBe(true);
     expect(target.querySelector('[role="alert"]')?.textContent).toContain("Kenn Forge could not start");
+  });
+
+  it("does not scan the filesystem on navigation without registered projects", async () => {
+    localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
+    startup.emptyConfiguredRepos = true;
+    const listFilesystemRepositories = vi.fn(async () => ({ repositories: [], home_dir: "/home/user" }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const { default: App } = await import("./App.svelte");
+    const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
+    replaceUrl("/workspaces");
+    try {
+      render(App, { target: createAppTarget(), props: { runtime } });
+      for (const path of ["/workspaces", "/settings", "/workspaces"]) {
+        replaceUrl(path);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(listFilesystemRepositories).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      await Effect.runPromise(runtime.disposeEffect);
+    }
   });
 });

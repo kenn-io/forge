@@ -67,7 +67,9 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
   subscribers; 20s keepalive, reconnect after 3 silent intervals). Public
   ingress verifies GitHub signatures; private feed auth stays off the public
   proxy. Keep only routing metadata (never webhook payloads/actors/secrets) and
-  never break the wire format.
+  never break the wire format. Forge subscribes to `[relay]` and `[[relays]]`
+  via `Syncer.RunRelays`, partitioning hints by GitHub owner (`owners` claims an
+  owner exclusively; unscoped relays handle unassigned owners).
 - **Execution workers (`devbox_worker.go`, `internal/devbox/broker.go`):**
   worker bearer authorizes execution routes only (never Serve headers or
   provider/fleet admin). The Linux GitHub broker routes by owner across

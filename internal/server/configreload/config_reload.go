@@ -48,7 +48,7 @@ type ConfigChangedEvent struct {
 type StartupConfigSnapshot struct {
 	ExecutionWorker                 config.ExecutionWorker
 	Devboxes                        config.Devboxes
-	Relay                           config.Relay
+	Relays                          []config.Relay
 	SyncInterval                    string
 	NotificationSyncInterval        string
 	NotificationPollingEnabled      bool
@@ -120,7 +120,7 @@ func SnapshotStartupConfig(cfg *config.Config) StartupConfigSnapshot {
 	snap := StartupConfigSnapshot{
 		ExecutionWorker:                 cfg.ExecutionWorker,
 		Devboxes:                        cfg.Devboxes,
-		Relay:                           cfg.Relay,
+		Relays:                          cfg.EffectiveRelays(),
 		SyncInterval:                    cfg.SyncInterval,
 		NotificationSyncInterval:        cfg.Notifications.SyncInterval,
 		NotificationPollingEnabled:      cfg.NotificationPollingEnabled(),
@@ -955,6 +955,11 @@ func CloneReloadedConfig(in *config.Config) config.Config {
 	out.ExternalContext = slices.Clone(in.ExternalContext)
 	for i := range out.ExternalContext {
 		out.ExternalContext[i].Command = slices.Clone(in.ExternalContext[i].Command)
+	}
+	out.Relay.Owners = slices.Clone(in.Relay.Owners)
+	out.Relays = slices.Clone(in.Relays)
+	for i := range out.Relays {
+		out.Relays[i].Owners = slices.Clone(in.Relays[i].Owners)
 	}
 	out.DocFolders = slices.Clone(in.DocFolders)
 	out.Tmux.Command = slices.Clone(in.Tmux.Command)

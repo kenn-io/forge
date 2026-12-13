@@ -338,7 +338,7 @@ func TestRelayQueueCoalescesAndSkipsDisabledSync(t *testing.T) {
 	database := openTestDB(t)
 	syncer := NewSyncer(nil, database, nil, []RepoRef{{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002), Owner: "team", Name: "project"}}, time.Minute, nil, nil)
 	syncer.DisableSync()
-	syncer.receiveRelayHint(hint, 1, queue)
+	syncer.receiveRelayHint(hint, 0, newRelayRouter([]RelayOptions{{URL: "https://relay.example.com"}}), queue)
 	_, ok = queue.pop()
 	assert.False(ok, "hints are ignored while syncing is disabled")
 	assert.Nil(syncer.Status().Relay)
@@ -555,4 +555,177 @@ func TestSyncRefreshesMergeabilityAfterBaseChange(t *testing.T) {
 			assert.Equal("dirty", stored.MergeableState)
 		})
 	}
+}
+
+func TestMultiRelayPerOrgPartitioningAndStatus(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	database := openTestDB(t)
+	budget := NewSyncBudget(1)
+	budget.Spend(1) // Keep provider refreshes off so this test isolates routing and status.
+	repos := []RepoRef{
+		{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001), Owner: "acme", Name: "api"},
+		{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002), Owner: "widgets", Name: "web"},
+		{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1003), Owner: "other", Name: "tool"},
+	}
+	syncer := NewSyncer(nil, database, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	statuses := relayStatuses(t, syncer)
+
+	newFeedServer := func() (*activityrelay.Broadcaster, *httptest.Server, *atomic.Bool) {
+		feed := new(activityrelay.Broadcaster)
+		_, handler := activityrelay.Handlers(feed, nil)
+		var unavailable atomic.Bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if unavailable.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		}))
+		t.Cleanup(server.Close)
+		return feed, server, &unavailable
+	}
+
+	acmeFeed, acmeServer, acmeDown := newFeedServer()
+	widgetsFeed, widgetsServer, _ := newFeedServer()
+	fallbackFeed, fallbackServer, _ := newFeedServer()
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		syncer.RunRelays(ctx, []RelayOptions{
+			{URL: acmeServer.URL, Owners: []string{"Acme"}, Client: acmeServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+			{URL: widgetsServer.URL, Owners: []string{"widgets", "gadgets"}, Client: widgetsServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+			{URL: fallbackServer.URL, Client: fallbackServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+		})
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+
+	allUp := awaitRelayStatus(t, statuses, func(status RelayStatus) bool { return status.Connected })
+	require.Len(allUp.Endpoints, 3)
+	assert.Equal([]string{"Acme"}, allUp.Endpoints[0].Owners)
+	assert.Equal([]string{"widgets", "gadgets"}, allUp.Endpoints[1].Owners)
+	assert.Empty(allUp.Endpoints[2].Owners)
+
+	// Out-of-partition hints must be dropped: acme hints on widgets/fallback
+	// relays and unassigned hints on scoped relays must not appear in Recent.
+	widgetsFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 1001, Target: activityrelay.Issue, Number: 91}})
+	fallbackFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 1001, Target: activityrelay.Issue, Number: 92}})
+	acmeFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 1003, Target: activityrelay.Issue, Number: 93}})
+
+	// In-partition hints arrive from each owning relay (including case-insensitive owner match).
+	acmeFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 1001, Target: activityrelay.Issue, Number: 11}})
+	widgetsFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 1002, Target: activityrelay.Issue, Number: 22}})
+	fallbackFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 1003, Target: activityrelay.Issue, Number: 33}})
+
+	received := awaitRelayStatus(t, statuses, func(status RelayStatus) bool {
+		return len(status.Recent) == 3
+	})
+	var got []string
+	for _, item := range received.Recent {
+		got = append(got, fmt.Sprintf("%s#%d", item.Repository, item.Number))
+	}
+	assert.ElementsMatch([]string{"acme/api#11", "widgets/web#22", "other/tool#33"}, got)
+	assert.Greater(received.Recent[0].ID, received.Recent[1].ID)
+	assert.Greater(received.Recent[1].ID, received.Recent[2].ID)
+
+	// Dropping one relay marks aggregate Connected false while keeping the
+	// other relays connected and preserving previously published snapshots.
+	published := syncer.Status()
+	acmeDown.Store(true)
+	acmeServer.CloseClientConnections()
+	degraded := awaitRelayStatus(t, statuses, func(status RelayStatus) bool {
+		return !status.Connected && len(status.Endpoints) == 3 && !status.Endpoints[0].Connected
+	})
+	assert.True(degraded.Endpoints[1].Connected)
+	assert.True(degraded.Endpoints[2].Connected)
+	assert.True(published.Relay.Endpoints[0].Connected, "a published endpoint snapshot must not be mutated")
+
+	// Healthy relays keep delivering while another relay is disconnected.
+	widgetsFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 1002, Target: activityrelay.Issue, Number: 23}})
+	afterPartial := awaitRelayStatus(t, statuses, func(status RelayStatus) bool {
+		return len(status.Recent) == 4 && status.Recent[0].Number == 23
+	})
+	assert.Equal("widgets/web", afterPartial.Recent[0].Repository)
+
+	acmeDown.Store(false)
+	recovered := awaitRelayStatus(t, statuses, func(status RelayStatus) bool { return status.Connected })
+	assert.True(recovered.Endpoints[0].Connected)
+}
+
+func TestMultiRelayIncompatibleIsolatedToFailingEndpoint(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	database := openTestDB(t)
+	budget := NewSyncBudget(1)
+	budget.Spend(1)
+	repos := []RepoRef{
+		{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(2001), Owner: "acme", Name: "api"},
+		{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(2002), Owner: "widgets", Name: "web"},
+	}
+	syncer := NewSyncer(nil, database, nil, repos, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	statuses := relayStatuses(t, syncer)
+
+	var badConns atomic.Int32
+	recoverBad := make(chan struct{})
+	badServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if badConns.Add(1) == 1 {
+			w.Header().Set("X-Kenn-Forge-Relay-Protocol", "999")
+			fmt.Fprint(w, ": connected\n\n")
+			http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
+		fmt.Fprint(w, ": connected\n\n")
+		http.NewResponseController(w).Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-recoverBad:
+		}
+		fmt.Fprint(w, "event: hint\ndata: {\"provider\":\"github\",\"host\":\"github.com\",\"repository_id\":2001,\"target\":\"issue\",\"number\":5}\n\n")
+		http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(badServer.Close)
+
+	goodFeed := new(activityrelay.Broadcaster)
+	_, goodHandler := activityrelay.Handlers(goodFeed, nil)
+	goodServer := httptest.NewServer(goodHandler)
+	t.Cleanup(goodServer.Close)
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		syncer.RunRelays(ctx, []RelayOptions{
+			{URL: badServer.URL, Owners: []string{"acme"}, Client: badServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+			{URL: goodServer.URL, Owners: []string{"widgets"}, Client: goodServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+		})
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+
+	degraded := awaitRelayStatus(t, statuses, func(status RelayStatus) bool {
+		return status.Incompatible && len(status.Endpoints) == 2 && status.Endpoints[1].Connected
+	})
+	assert.True(degraded.Endpoints[0].Incompatible)
+	assert.False(degraded.Endpoints[1].Incompatible)
+
+	goodFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 2002, Target: activityrelay.Issue, Number: 12}})
+	whileBad := awaitRelayStatus(t, statuses, func(status RelayStatus) bool {
+		return len(status.Recent) == 1 && status.Recent[0].Repository == "widgets/web"
+	})
+	assert.True(whileBad.Incompatible)
+
+	close(recoverBad)
+	recovered := awaitRelayStatus(t, statuses, func(status RelayStatus) bool {
+		return status.Connected && !status.Incompatible
+	})
+	require.Len(recovered.Endpoints, 2)
+	assert.False(recovered.Endpoints[0].Incompatible)
+	assert.False(recovered.Endpoints[1].Incompatible)
 }

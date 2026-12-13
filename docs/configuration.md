@@ -26,10 +26,27 @@ the private feed URL from the person running the relay and restart Forge:
 url = "https://relay.example.com"
 ```
 
+To partition multiple relays by GitHub organization or owner, configure
+`[[relays]]` entries with `owners`:
+
+```toml
+[[relays]]
+url = "https://relay-acme.example.com"
+owners = ["acme"]
+
+[[relays]]
+url = "https://relay-widgets.example.com"
+owners = ["widgets", "gadgets"]
+```
+
+Each owner may appear in at most one relay entry, and hints for that owner are
+accepted only from its assigned relay. A `[relay]` or `[[relays]]` entry with
+no `owners` handles any owner unassigned to another relay.
+
 Use the HTTPS origin without `/activity` or a webhook path. In a fleet, add
-this setting on the hub. Leaving the URL empty disables the relay while normal
-syncing continues. For setup, access, and a walkthrough to check that it works,
-see [Faster GitHub updates](activity-relay.md).
+this setting on the hub. Leaving relays unconfigured disables relay updates
+while normal syncing continues. For setup, access, and a walkthrough to check
+that it works, see [Faster GitHub updates](activity-relay.md).
 
 The relay supports GitHub.com. When `workflow_run` and `check_run` webhooks are
 enabled, the relay batches Actions updates once per minute, and Forge refreshes

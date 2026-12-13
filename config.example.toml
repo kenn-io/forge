@@ -21,6 +21,13 @@ github_token_env = "KENN_FORGE_GITHUB_TOKEN"
 # owner = "my-organization"
 # token_env = "KENN_FORGE_GITHUB_TOKEN_MY_ORGANIZATION"
 
+# Optional GitHub activity relays (see docs/activity-relay.md). Partition
+# multiple relays by GitHub owner with [[relays]], or configure a single
+# fallback relay with [relay]. Changing relays requires a daemon restart.
+# [[relays]]
+# url = "https://relay-acme.example.com"
+# owners = ["acme"]
+
 # Host treated as implicit in repository UI labels
 default_platform_host = "github.com"
 host = "127.0.0.1"

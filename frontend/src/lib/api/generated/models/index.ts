@@ -795,6 +795,7 @@ export * from "./registerWorktreeInputBody.ts";
 export * from "./registerWorktreePathParameters.ts";
 export * from "./relayActivity.ts";
 export * from "./relayActivityTarget.ts";
+export * from "./relayEndpointStatus.ts";
 export * from "./relayStatus.ts";
 export * from "./removeFleetProjectWorktreeBody.ts";
 export * from "./removeFleetProjectWorktreeDefaultOne.ts";

@@ -97,6 +97,7 @@ type Syncer struct {
 	exclusiveRun             bool // guarded by runMu
 	fullGeneration           uint64
 	fullSync                 FullSyncStatus       // guarded by statusMu
+	relaySeq                 int64                // guarded by statusMu
 	pendingRun               *pendingSyncRun      // guarded by runMu
 	startupRepoSyncTimes     map[string]time.Time // one-shot credential completions, guarded by runMu
 	status                   atomic.Value         // stores *SyncStatus

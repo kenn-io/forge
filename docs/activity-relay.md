@@ -35,16 +35,36 @@ Connecting a relay does not add repositories or grant GitHub access.
 
    Use the HTTPS origin only, without `/activity` or a webhook path.
 
-2. Restart Forge after changing this setting.
+   To connect to multiple relays partitioned by GitHub organization or owner,
+   list each relay in `[[relays]]` with its `owners`:
 
-To disable the relay, remove the URL or set it to an empty string and restart
-Forge.
+   ```toml
+   [[relays]]
+   url = "https://relay-acme.example.com"
+   owners = ["acme"]
+
+   [[relays]]
+   url = "https://relay-widgets.example.com"
+   owners = ["widgets", "gadgets"]
+   ```
+
+   Each owner can appear in at most one relay entry (matched
+   case-insensitively), and Forge accepts hints for that owner only from its
+   assigned relay. An entry without `owners` (including `[relay]`) acts as a
+   fallback for any owner unassigned to another relay. Every relay URL must be
+   unique.
+
+2. Restart Forge after changing relay settings.
+
+To disable relays, remove `[relay]` and `[[relays]]` (or set `relay.url` to an
+empty string) and restart Forge.
 
 To see whether Forge is connected and check recent changes for your
-repositories, click **Relay** in the bottom bar. The button is hidden when the
-relay is off. Forge reconnects on its own after an outage. The list holds the
-latest 20 changes since Forge started, and an entry means a hint arrived, not
-that the refresh has finished.
+repositories, click **Relay** (or **Relays** when more than one is configured)
+in the bottom bar. The button is hidden when no relay is configured. Forge
+reconnects each relay on its own after an outage. The list holds the latest 20
+changes since Forge started, and an entry means a hint arrived, not that the
+refresh has finished.
 
 ### GitHub Actions
 

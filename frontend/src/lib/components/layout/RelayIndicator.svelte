@@ -1,11 +1,33 @@
 <script lang="ts">
-  import { dismissable, overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
-  import type { RelayActivity, RelayStatus } from "../../api/generated/models/index.js";
+  import { dismissable, overlayScrollbars, StatusDot, type StatusDotStatus } from "@kenn-io/kit-ui";
+  import type { RelayActivity, RelayEndpointStatus, RelayStatus } from "../../api/generated/models/index.js";
   import { localDateTimeLabel } from "../../utils/time.js";
 
   let { status }: { status: RelayStatus } = $props();
   let open = $state(false);
   let wrapper: HTMLDivElement | undefined = $state();
+
+  let endpoints = $derived(status.endpoints ?? []);
+  let multi = $derived(endpoints.length > 1);
+  let hasScopedEndpoints = $derived(endpoints.some((endpoint) => (endpoint.owners?.length ?? 0) > 0));
+  let showEndpoints = $derived(multi || hasScopedEndpoints);
+  let connectedCount = $derived(endpoints.filter((endpoint) => endpoint.connected).length);
+  let partiallyConnected = $derived(multi && !status.incompatible && connectedCount > 0 && connectedCount < endpoints.length);
+
+  let buttonDotStatus: StatusDotStatus = $derived(
+    status.incompatible ? "unclean" : status.connected ? "working" : "stale",
+  );
+  let buttonDotLabel = $derived.by(() => {
+    if (status.incompatible) return "Relay incompatible";
+    if (status.connected) return multi ? `${endpoints.length} relays connected` : "Relay connected";
+    if (partiallyConnected) return `${connectedCount} of ${endpoints.length} relays connected`;
+    return multi ? "Relays disconnected" : "Relay disconnected";
+  });
+  let buttonText = $derived.by(() => {
+    if (status.incompatible) return "Relay incompatible";
+    if (partiallyConnected) return `Relays (${connectedCount}/${endpoints.length})`;
+    return multi ? "Relays" : "Relay";
+  });
 
   $effect(() => {
     if (!open) return;
@@ -26,6 +48,31 @@
       case "repository": return "Repository";
     }
   }
+
+  function endpointDotStatus(endpoint: RelayEndpointStatus): StatusDotStatus {
+    return endpoint.incompatible ? "unclean" : endpoint.connected ? "working" : "stale";
+  }
+
+  function endpointStatusLabel(endpoint: RelayEndpointStatus): string {
+    const scope = endpointScopeLabel(endpoint);
+    if (endpoint.incompatible) return `${scope} relay incompatible`;
+    return endpoint.connected ? `${scope} relay connected` : `${scope} relay disconnected`;
+  }
+
+  function endpointScopeLabel(endpoint: RelayEndpointStatus): string {
+    if (endpoint.owners && endpoint.owners.length > 0) {
+      return endpoint.owners.join(", ");
+    }
+    return hasScopedEndpoints ? "Other orgs" : "All orgs";
+  }
+
+  function endpointHost(rawUrl: string): string {
+    try {
+      return new URL(rawUrl).host;
+    } catch {
+      return rawUrl;
+    }
+  }
 </script>
 
 <div class="relay-wrapper" bind:this={wrapper}>
@@ -37,8 +84,8 @@
     aria-expanded={open}
     onclick={() => { open = !open; }}
   >
-    <StatusDot status={status.incompatible ? "unclean" : status.connected ? "working" : "stale"} label={status.incompatible ? "Relay incompatible" : status.connected ? "Relay connected" : "Relay disconnected"} size={5} />
-    {status.incompatible ? "Relay incompatible" : "Relay"}
+    <StatusDot status={buttonDotStatus} label={buttonDotLabel} size={5} />
+    {buttonText}
   </button>
   {#if open}
     <div class="relay-popover kit-popover-card" role="dialog" aria-label="Recent relay activity" {@attach overlayScrollbars({ axis: "y" })}>
@@ -47,8 +94,30 @@
         <p class="relay-error" role="alert">Forge cannot read the relay's message format. Ask the relay administrator to check that Forge and the relay run compatible versions. Normal syncing continues.</p>
       {:else if status.connected}
         <p>Connected. Changes arrive as GitHub reports them.</p>
+      {:else if partiallyConnected}
+        <p class="relay-error">{connectedCount} of {endpoints.length} relays connected. Reconnecting; normal syncing continues.</p>
+      {:else if multi}
+        <p class="relay-error">Not connected to any relay. Reconnecting; normal syncing continues.</p>
       {:else}
         <p class="relay-error">Not connected to the relay. Reconnecting; normal syncing continues.</p>
+      {/if}
+      {#if showEndpoints}
+        <ul class="relay-endpoints" aria-label="Configured relays">
+          {#each endpoints as endpoint (endpoint.url)}
+            <li class="relay-endpoint">
+              <div class="relay-endpoint-row">
+                <StatusDot status={endpointDotStatus(endpoint)} label={endpointStatusLabel(endpoint)} size={5} />
+                <span class="repository">{endpointScopeLabel(endpoint)}</span>
+                {#if endpoint.incompatible}
+                  <span class="relay-error">incompatible</span>
+                {:else if !endpoint.connected}
+                  <span class="relay-error">disconnected</span>
+                {/if}
+              </div>
+              <span class="relay-endpoint-host" title={endpoint.url}>{endpointHost(endpoint.url)}</span>
+            </li>
+          {/each}
+        </ul>
       {/if}
       {#if status.recent.length === 0}
         <p>No recent activity for your repositories.</p>
@@ -106,7 +175,7 @@
     font-size: var(--font-size-xs);
     font-weight: 600;
   }
-  p, time {
+  p, time, .relay-endpoint-host {
     color: var(--text-muted);
   }
   p {
@@ -126,6 +195,15 @@
     gap: var(--space-1);
     padding: var(--space-3) 0;
     border-top: 1px solid var(--border-muted);
+  }
+  .relay-endpoint-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+  .relay-endpoint-host {
+    font-family: var(--font-mono);
   }
   .repository {
     color: var(--text-primary);

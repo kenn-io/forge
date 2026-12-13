@@ -1184,6 +1184,7 @@ type Config struct {
 	Issues            Issues                   `toml:"issues"`
 	Notifications     Notifications            `toml:"notifications"`
 	Relay             Relay                    `toml:"relay"`
+	Relays            []Relay                  `toml:"relays"`
 	Terminal          Terminal                 `toml:"terminal"`
 	ACP               ACP                      `toml:"acp"`
 	Modes             ModeVisibility           `toml:"modes"`
@@ -1630,7 +1631,7 @@ func rejectUnsupportedConfigKeys(meta toml.MetaData) error {
 				key.String(),
 			)
 		}
-		if len(key) == 2 && key[0] == "relay" && key[1] == "poll_interval" {
+		if len(key) == 2 && (key[0] == "relay" || key[0] == "relays") && key[1] == "poll_interval" {
 			return errors.New("relay.poll_interval is not supported; Forge subscribes to the relay instead of polling it")
 		}
 	}
@@ -1652,7 +1653,7 @@ func (c *Config) validate() error {
 	if err := c.validateDevboxes(); err != nil {
 		return err
 	}
-	if err := c.Relay.Validate(); err != nil {
+	if err := c.validateRelays(); err != nil {
 		return err
 	}
 	if c.LocalEmbeddings != "" && c.LocalEmbeddings != "auto" && c.LocalEmbeddings != "builtin" {
@@ -4198,6 +4199,7 @@ type configFile struct {
 	Activity                    Activity                 `toml:"activity"`
 	Notifications               Notifications            `toml:"notifications,omitempty"`
 	Relay                       Relay                    `toml:"relay,omitempty"`
+	Relays                      []Relay                  `toml:"relays,omitempty"`
 	Terminal                    Terminal                 `toml:"terminal,omitempty"`
 	ACP                         ACP                      `toml:"acp,omitempty"`
 	Modes                       ModeVisibility           `toml:"modes,omitempty"`
@@ -4290,6 +4292,7 @@ func (c *Config) Save(path string) error {
 		Activity:                    cfg.Activity,
 		Notifications:               cfg.Notifications,
 		Relay:                       cfg.Relay,
+		Relays:                      cfg.Relays,
 		Terminal:                    cfg.Terminal,
 		ACP:                         cfg.ACP,
 		Modes:                       cfg.Modes,
@@ -4374,6 +4377,16 @@ func (c *Config) copyForSave() Config {
 	cfg.ExternalContext = slices.Clone(c.ExternalContext)
 	for i := range cfg.ExternalContext {
 		cfg.ExternalContext[i].Command = slices.Clone(c.ExternalContext[i].Command)
+	}
+	cfg.Relay.Owners = slices.Clone(c.Relay.Owners)
+	if len(c.Relays) > 0 {
+		cfg.Relays = make([]Relay, len(c.Relays))
+		for i := range c.Relays {
+			cfg.Relays[i] = Relay{
+				URL:    c.Relays[i].URL,
+				Owners: slices.Clone(c.Relays[i].Owners),
+			}
+		}
 	}
 	cfg.API.TailscaleServe.AllowedUsers = slices.Clone(c.API.TailscaleServe.AllowedUsers)
 	if c.Fleet.Hub != nil {

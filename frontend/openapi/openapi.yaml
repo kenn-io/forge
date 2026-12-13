@@ -8656,11 +8656,32 @@ components:
         - number
         - received_at
       type: object
+    RelayEndpointStatus:
+      additionalProperties: false
+      properties:
+        connected:
+          type: boolean
+        incompatible:
+          type: boolean
+        owners:
+          items:
+            type: string
+          type: array
+        url:
+          type: string
+      required:
+        - url
+        - connected
+      type: object
     RelayStatus:
       additionalProperties: false
       properties:
         connected:
           type: boolean
+        endpoints:
+          items:
+            $ref: "#/components/schemas/RelayEndpointStatus"
+          type: array
         incompatible:
           type: boolean
         recent:

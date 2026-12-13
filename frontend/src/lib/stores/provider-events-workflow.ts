@@ -185,6 +185,18 @@ export class SyncStatusEvent extends Schema.Class<SyncStatusEvent>("SyncStatusEv
     Schema.Struct({
       connected: Schema.Boolean,
       incompatible: Schema.optionalKey(Schema.Boolean),
+      endpoints: Schema.optionalKey(
+        Schema.mutable(
+          Schema.Array(
+            Schema.Struct({
+              url: Schema.String,
+              owners: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+              connected: Schema.Boolean,
+              incompatible: Schema.optionalKey(Schema.Boolean),
+            }),
+          ),
+        ),
+      ),
       recent: Schema.mutable(
         Schema.Array(
           Schema.Struct({

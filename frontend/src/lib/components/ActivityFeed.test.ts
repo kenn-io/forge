@@ -16,6 +16,12 @@ vi.mock("../app/runtime-context.js", () => ({
   },
 }));
 
+vi.mock("../utils/render-budget.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/render-budget.js")>()),
+  INITIAL_RENDER_BUDGET: 2,
+  RENDER_BUDGET_STEP: 4,
+}));
+
 import ActivityFeed from "./ActivityFeed.svelte";
 
 beforeEach(() => {
@@ -385,9 +391,9 @@ describe("ActivityFeed compact mode", () => {
   });
 
   it.each([
-    [80, 100],
-    [0, 100],
-    [251, 251],
+    [1, 2],
+    [0, 2],
+    [7, 7],
   ])("restores a saved position in a threaded list of %i entries", async (count, mounted) => {
     viewMode.value = "threaded";
     savedPosition.value = { scope: "scope", top: 600, mounted };

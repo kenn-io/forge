@@ -49,9 +49,10 @@ Select-String -Path .\SHA256SUMS -Pattern 'forge_<version>_windows_amd64.zip'
 On Linux, macOS, and Windows, extract the archive and move `kenn-forge` or
 `kenn-forge.exe` into a directory on your `PATH`.
 
-If the daemon is running when you upgrade on Windows, run `kenn-forge daemon stop`
-and wait for it to finish successfully before replacing `kenn-forge.exe`.
-Then run `kenn-forge daemon start`.
+When upgrading on Windows, run `kenn-forge daemon stop` for each running daemon
+and wait for each command to finish successfully before replacing `kenn-forge.exe`.
+Then run `kenn-forge daemon start` for each daemon you stopped. For a custom
+configuration, pass its path with `--config` to both commands.
 
 For phones and tablets, the Android APK installs a client app that connects to
 a Forge server you already run. Install the APK, open the app, and enter the

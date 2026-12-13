@@ -71,6 +71,7 @@ type Manager struct {
 	retryMu                   sync.Mutex
 	retryQueued               map[string]bool
 	runtimeTmuxMu             sync.Mutex
+	terminalLocks             terminalLocks
 	issueBranchSlugEnabled    bool
 	summaryCacheMu            sync.RWMutex
 	summaryCache              []WorkspaceSummary
@@ -4408,6 +4409,16 @@ func (m *Manager) ReapOrphanTmuxSessions(ctx context.Context) error {
 // clients about passes that changed state.
 func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneHooks) (bool, error) {
 	changed := false
+	// Read records first so a workspace or agent created during the tmux
+	// listing waits for the next prune instead of being judged by an old list.
+	workspaces, err := m.db.ListWorkspaces(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list workspaces: %w", err)
+	}
+	storedSessions, err := m.db.ListAllWorkspaceRuntimeTmuxSessions(ctx)
+	if err != nil {
+		return false, err
+	}
 	sessions, err := m.listTmuxSessions(ctx)
 	if err != nil {
 		return false, err
@@ -4428,10 +4439,6 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 		live[session] = true
 	}
 
-	storedSessions, err := m.db.ListAllWorkspaceRuntimeTmuxSessions(ctx)
-	if err != nil {
-		return false, err
-	}
 	for _, stored := range storedSessions {
 		if stored.TmuxSession == "" || live[stored.TmuxSession] {
 			continue
@@ -4459,10 +4466,6 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 	if hooks.HoldWorkspaceStatus != nil && hooks.HoldWorkspaceStatus() {
 		return changed, nil
 	}
-	workspaces, err := m.db.ListWorkspaces(ctx)
-	if err != nil {
-		return changed, fmt.Errorf("list workspaces: %w", err)
-	}
 	for _, ws := range workspaces {
 		if ws.Status != "ready" ||
 			ws.TmuxSession == "" ||
@@ -4472,6 +4475,19 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 		if m.usesPtyOwnerForWorkspace(&ws) || ws.TerminalBackend == TerminalBackendRex {
 			continue
 		}
+		unlock, err := m.terminalLocks.acquire(ctx, ws.ID)
+		if err != nil {
+			return changed, err
+		}
+		exists, err := m.tmuxSessionExists(ctx, ws.TmuxSession)
+		if err != nil {
+			unlock()
+			return changed, err
+		}
+		if exists {
+			unlock()
+			continue
+		}
 		msg := "tmux session is no longer running: " + ws.TmuxSession
 		slog.Debug(
 			"mark workspace missing tmux session",
@@ -4479,6 +4495,7 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 			"tmux_session", ws.TmuxSession,
 		)
 		updated, err := m.db.MarkReadyWorkspaceError(ctx, ws.ID, msg)
+		unlock()
 		if err != nil {
 			return changed, err
 		}
@@ -6122,6 +6139,13 @@ func (m *Manager) updateWorkspaceStatus(
 func (m *Manager) updateWorkspaceStatusWithContext(
 	ctx context.Context, id, status string, errMsg *string,
 ) error {
+	if status == "ready" {
+		unlock, err := m.terminalLocks.acquire(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	return m.db.UpdateWorkspaceStatus(
 		ctx, id, status, errMsg,
 	)
@@ -6142,6 +6166,11 @@ func (m *Manager) completeRecoveredWorkspaceSetup(
 ) error {
 	persistCtx, cancel := m.persistenceContext(ctx)
 	defer cancel()
+	unlock, err := m.terminalLocks.acquire(persistCtx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return m.db.CompleteRecoveredWorkspaceSetup(persistCtx, id, branch)
 }
 

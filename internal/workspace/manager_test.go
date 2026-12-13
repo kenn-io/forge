@@ -6843,6 +6843,7 @@ func TestManagerPruneMissingTmuxSessionsRemovesStaleRecords(
 		`    printf 'kenn-forge-0000000000000001\nkenn-forge-0000000000000001-57de4cf40144bdf7\n'` + "\n" +
 		`    exit 0` + "\n" +
 		`  fi` + "\n" +
+		`  if [ "$a" = "has-session" ]; then echo "can't find session" >&2; exit 1; fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
 	require.NoError(os.WriteFile(script, []byte(body), 0o755))

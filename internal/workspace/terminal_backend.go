@@ -68,6 +68,24 @@ func (m *Manager) EnsureTerminal(
 		}
 		return m.ptyOwner.Ensure(ctx, ws.TmuxSession, ws.WorktreePath)
 	}
+	return m.EnsureWorkspaceTmux(ctx, ws)
+}
+
+// EnsureWorkspaceTmux checks the workspace again while preventing a missing
+// session check from marking it errored as its terminal is recreated.
+func (m *Manager) EnsureWorkspaceTmux(ctx context.Context, ws *db.Workspace) error {
+	unlock, err := m.terminalLocks.acquire(ctx, ws.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	current, err := m.db.GetWorkspace(ctx, ws.ID)
+	if err != nil {
+		return err
+	}
+	if current == nil || current.Status != ws.Status || current.TmuxSession != ws.TmuxSession {
+		return ErrWorkspaceInvalidState
+	}
 	return m.EnsureTmux(ctx, ws.TmuxSession, ws.WorktreePath)
 }
 

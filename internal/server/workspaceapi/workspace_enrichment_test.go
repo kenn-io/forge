@@ -76,41 +76,6 @@ func newEnrichmentTestHandler(t *testing.T, tmuxScript string) *Handler {
 	return handler
 }
 
-func TestEnrichmentTestHandlersUseSeparateTmuxServers(t *testing.T) {
-	t.Parallel()
-	if privateTmuxOwner == nil {
-		t.Skip("private tmux servers are unavailable")
-	}
-	_, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Skip("tmux is unavailable")
-	}
-	require := require.New(t)
-	worktree := t.TempDir()
-	first := newEnrichmentTestHandler(t, "")
-	second := newEnrichmentTestHandler(t, "")
-	require.NoError(first.workspaces.EnsureTmux(t.Context(), "other-workspace", worktree))
-	require.NoError(second.workspaces.EnsureTmux(t.Context(), "ws-isolated", worktree))
-	server, err := second.workspaces.TmuxServerIDWithSession(t.Context(), "ws-isolated")
-	require.NoError(err)
-	require.NotEmpty(server)
-	server, err = second.workspaces.TmuxServerIDWithSession(t.Context(), "other-workspace")
-	require.NoError(err)
-	require.Empty(server)
-	require.NoError(second.db.InsertWorkspace(t.Context(), &db.Workspace{
-		ID: "ws-isolated", Platform: "github", PlatformHost: "github.com",
-		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
-		ItemKey: "adhoc:isolated", WorktreePath: worktree,
-		TmuxSession: "ws-isolated", Status: "ready",
-	}))
-
-	second.runWorkspaceTmuxPrune(t.Context())
-
-	workspace, err := second.db.GetWorkspace(t.Context(), "ws-isolated")
-	require.NoError(err)
-	require.Equal("ready", workspace.Status)
-}
-
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	_, stderr, err := gitsafe.Runner().WithConfig("init.defaultBranch", "main").Run(

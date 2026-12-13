@@ -202,9 +202,9 @@ func runMain() int {
 // in the command to run, which the slog wrapper pushes off narrow consoles.
 func reportFatal(stderr io.Writer, err error) int {
 	if _, ok := errors.AsType[*daemonruntime.VersionMismatchError](err); ok {
-		_, _ = fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, tokenauth.RedactKnownSecrets(err.Error()))
 		// configureLogging puts stderr first; send the structured error to the other handlers.
-		if handler, ok := slog.Default().Handler().(splitLogHandler); ok && len(handler.handlers) > 1 {
+		if handler, ok := slog.Default().Handler().(splitLogHandler); ok && len(handler.handlers) > 0 {
 			slog.New(splitLogHandler{handlers: handler.handlers[1:]}).Error("fatal", "err", err)
 		}
 		return 1

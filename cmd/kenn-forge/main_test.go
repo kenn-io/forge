@@ -1789,13 +1789,15 @@ func TestReportFatalLogsVersionMismatchToConfiguredFile(t *testing.T) {
 
 	mismatch := fmt.Errorf("daemon start: %w", &daemonruntime.VersionMismatchError{Running: "ghp_example_secret", Expected: "new"})
 	assert.Equal(1, reportFatal(&stderr, mismatch))
-	assert.Equal(mismatch.Error()+"\n", stderr.String())
+	assert.Equal(strings.ReplaceAll(mismatch.Error(), "ghp_example_secret", "[REDACTED]")+"\n", stderr.String())
 	assert.NotContains(stderr.String(), "level=ERROR")
 	require.NoError(closeLog())
 
 	fileOut, err := os.ReadFile(logFile)
 	require.NoError(err)
 	assert.Contains(string(fileOut), "level=ERROR msg=fatal")
-	assert.Contains(string(fileOut), "[REDACTED]")
-	assert.NotContains(string(fileOut), "ghp_example_secret")
+	for _, out := range []string{stderr.String(), string(fileOut)} {
+		assert.Contains(out, "[REDACTED]")
+		assert.NotContains(out, "ghp_example_secret")
+	}
 }

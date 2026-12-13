@@ -1840,7 +1840,7 @@ func buildAppState(
 		}
 	}()
 
-	database, err := db.Open(tmpDir + "/e2e.db")
+	database, err := openE2EDatabase(ctx, filepath.Join(tmpDir, "e2e.db"))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -4307,6 +4307,61 @@ func e2eObserveRepo(ctx context.Context, database *db.DB, identity db.RepoIdenti
 		return 0, err
 	}
 	return entry.Repository.ID, nil
+}
+
+// e2eDBTemplate caches one migrated SQLite file per process so /__e2e/reset
+// and multi-daemon federation runs copy the migrated schema instead of
+// re-running every migration.
+var e2eDBTemplate struct {
+	once sync.Once
+	data []byte
+	err  error
+}
+
+func openE2EDatabase(ctx context.Context, path string) (*db.DB, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	e2eDBTemplate.once.Do(func() {
+		dir, err := os.MkdirTemp("", "kenn-forge-e2e-db-template-*")
+		if err != nil {
+			e2eDBTemplate.err = fmt.Errorf("create template dir: %w", err)
+			return
+		}
+		defer os.RemoveAll(dir)
+
+		templatePath := filepath.Join(dir, "template.db")
+		database, err := db.OpenEphemeral(templatePath)
+		if err != nil {
+			e2eDBTemplate.err = err
+			return
+		}
+		if _, err := database.WriteDB().ExecContext(
+			context.Background(),
+			"PRAGMA wal_checkpoint(TRUNCATE)",
+		); err != nil {
+			_ = database.Close()
+			e2eDBTemplate.err = fmt.Errorf("checkpoint template db: %w", err)
+			return
+		}
+		if err := database.Close(); err != nil {
+			e2eDBTemplate.err = fmt.Errorf("close template db: %w", err)
+			return
+		}
+		data, err := os.ReadFile(templatePath)
+		if err != nil {
+			e2eDBTemplate.err = fmt.Errorf("read template db: %w", err)
+			return
+		}
+		e2eDBTemplate.data = data
+	})
+	if e2eDBTemplate.err != nil {
+		return nil, e2eDBTemplate.err
+	}
+	if err := os.WriteFile(path, e2eDBTemplate.data, 0o600); err != nil {
+		return nil, fmt.Errorf("copy template db: %w", err)
+	}
+	return db.OpenPreparedEphemeral(path)
 }
 
 var (

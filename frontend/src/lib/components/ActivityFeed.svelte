@@ -566,14 +566,9 @@
     </ScrollBox>
   {:else if activity.getViewMode() === "threaded"}
     {#if threadedEmpty && activity.isActivityLoading()}
-      <ScrollBox label="Activity feed">
-      <div class="table-container">
-        <div class="loading-placeholder">
-          <Spinner size={14} label="Loading activity" />
-          Loading...
-        </div>
+      <div class="loading-placeholder">
+        <Spinner size={24} label="Loading activity" />
       </div>
-      </ScrollBox>
     {:else}
       <ActivityThreaded
         bind:viewport={threadedViewport}
@@ -868,12 +863,9 @@
 
   .loading-placeholder {
     display: flex;
+    flex: 1;
     align-items: center;
     justify-content: center;
-    gap: var(--space-3);
-    padding: var(--space-8) var(--space-6);
-    color: var(--text-muted);
-    font-size: var(--font-size-md);
   }
 
   .controls-bar {

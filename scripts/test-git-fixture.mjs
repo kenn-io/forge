@@ -4,12 +4,17 @@ import os from "node:os";
 import path from "node:path";
 
 export function isolatedGitEnv(env = process.env) {
-  return Object.fromEntries(
-    Object.entries(env).filter(([name]) => {
-      const normalized = name.toUpperCase();
-      return !normalized.startsWith("GIT_") && normalized !== "SSH_ASKPASS";
-    }),
-  );
+  return {
+    ...Object.fromEntries(
+      Object.entries(env).filter(([name]) => {
+        const normalized = name.toUpperCase();
+        return !normalized.startsWith("GIT_") && normalized !== "SSH_ASKPASS";
+      }),
+    ),
+    GIT_CONFIG_GLOBAL: os.devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  };
 }
 
 export function createGitTestRepository(t, options = {}) {
@@ -24,8 +29,6 @@ export function createGitTestRepository(t, options = {}) {
   const gitEnv = {
     ...isolatedGitEnv(env),
     GIT_CONFIG_GLOBAL: globalConfig,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_TERMINAL_PROMPT: "0",
   };
 
   const enclosingRepo = spawnSync("git", ["-C", scratch, "rev-parse", "--absolute-git-dir"], {

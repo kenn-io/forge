@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { access, writeFile } from "node:fs/promises";
 import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
+import { isolatedGitEnv } from "../../../scripts/test-git-fixture.mjs";
 import {
   startIsolatedE2EServer,
   startIsolatedE2EServerWithOptions,
@@ -37,6 +38,7 @@ function gitOutput(dir: string, args: string[]): string {
   return execFileSync("git", args, {
     cwd: dir,
     encoding: "utf8",
+    env: isolatedGitEnv(),
   }).trim();
 }
 

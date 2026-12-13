@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/internal/githubapp/ui"
-	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/forge/internal/testutil/secrettest"
 )
 
@@ -142,20 +141,25 @@ func TestWritePrivateKeyRejectsHostileSlugs(t *testing.T) {
 	assert.NotEqual(path, other, "per-host keys must not collide")
 }
 
-// TestWritePrivateKeyUnderGroupWritableConfigDir pins that a new key passes
-// the reader's parent check when the config directory came from umask 002.
-func TestWritePrivateKeyUnderGroupWritableConfigDir(t *testing.T) {
+// TestWritePrivateKeyPreservesConfigDirMode pins that an existing config
+// directory, which may be shared, is never chmodded; the user is warned.
+func TestWritePrivateKeyPreservesConfigDirMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mode bits do not restrict access on Windows")
 	}
 	require := require.New(t)
+	assert := assert.New(t)
 	dir := secrettest.Dir(t)
 	require.NoError(os.Chmod(dir, 0o775))
 
-	path, err := writePrivateKey(io.Discard, filepath.Join(dir, "config.toml"), "github.com", "app", "pem-bytes")
+	var out bytes.Buffer
+	path, err := writePrivateKey(&out, filepath.Join(dir, "config.toml"), "github.com", "app", "pem-bytes")
 	require.NoError(err)
-	_, err = secretfile.Read(path)
+	assert.FileExists(path)
+	assert.Contains(out.String(), "fix its permissions")
+	info, err := os.Stat(dir)
 	require.NoError(err)
+	assert.Equal(os.FileMode(0o775), info.Mode().Perm())
 }
 
 // TestWritePrivateKeyKeepsUnreadableKey pins that a key the daemon would

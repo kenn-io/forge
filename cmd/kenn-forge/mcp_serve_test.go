@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/server/mcpapi"
+	"go.kenn.io/forge/internal/testutil/secrettest"
 )
 
 func startGuardedStatelessMCPServer(t *testing.T, token string, requireAuth bool, toolReply string) (*httptest.Server, *atomic.Int32) {
@@ -835,4 +837,41 @@ func TestMCPServeRecoversAfterSamePortBasePathChange(t *testing.T) {
 
 	require.NoError(clientConn.Close())
 	require.NoError(<-relayDone)
+}
+
+// TestMCPServeRefusesUnsafeTokenFile pins that the relay does not use an
+// exposed or oversized token, and that its error never names the file.
+func TestMCPServeRefusesUnsafeTokenFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content []byte
+		mode    os.FileMode
+	}{
+		"world readable": {content: []byte("tok\n"), mode: 0o644},
+		"oversized":      {content: bytes.Repeat([]byte("a"), 64<<10+1), mode: 0o600},
+		"missing":        {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			if name == "world readable" && runtime.GOOS == "windows" {
+				t.Skip("mode bits do not restrict access on Windows")
+			}
+			tokenPath := filepath.Join(secrettest.Dir(t), "auth_token")
+			if tc.content != nil {
+				require.NoError(os.WriteFile(tokenPath, tc.content, 0o600))
+				require.NoError(os.Chmod(tokenPath, tc.mode))
+			}
+
+			_, err := discoverMCPTarget(t.Context(), func(context.Context, string, time.Duration) (mcpQuickstartInfo, error) {
+				return daemonMCPQuickstart(mcpSettingsInfo{
+					Enabled:            true,
+					ActiveURL:          "http://127.0.0.1:1/mcp",
+					ActiveRequiresAuth: true,
+				}, tokenPath), nil
+			}, "", time.Second)
+
+			require.Error(err)
+			assert.NotContains(err.Error(), tokenPath)
+		})
+	}
 }

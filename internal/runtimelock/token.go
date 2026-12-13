@@ -10,13 +10,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
-	"go.kenn.io/kit/safefileio"
 )
 
 // authTokenFileName is the well-known name of the API auth token under
@@ -56,11 +54,11 @@ func EnsureAuthToken(dataDir string) (token string, returnErr error) {
 
 func ensureAuthTokenLocked(dataDir string) (string, error) {
 	path := AuthTokenPath(dataDir)
-	token, err := readTokenFile(path)
+	token, private, err := readTokenFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read auth token: %w", err)
 	}
-	if token != "" && isPrivateFile(path) {
+	if token != "" && private {
 		return token, nil
 	}
 	if token == "" {
@@ -79,25 +77,37 @@ func ensureAuthTokenLocked(dataDir string) (string, error) {
 	return "", fmt.Errorf("publish auth token: %w", withoutPath(err))
 }
 
-// readTokenFile returns the trimmed token stored at path. It rejects files
-// that are too large or hold NUL bytes, since neither can be a token.
-func readTokenFile(path string) (string, error) {
-	file, err := os.Open(path)
+// readTokenFile returns the trimmed token stored at path and whether only the
+// current user can access the file. It rejects anything but a regular file
+// owned by the current user or root, and files that are too large or hold NUL
+// bytes, since none can be a token. All checks use the handle it reads from.
+func readTokenFile(path string) (token string, private bool, err error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|openNonblock, 0)
 	if err != nil {
-		return "", withoutPath(err)
+		return "", false, withoutPath(err)
 	}
 	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return "", false, withoutPath(err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", false, errors.New("token file is not a regular file")
+	}
+	if !ownedByTrustedUser(info) {
+		return "", false, fmt.Errorf("token file has an untrusted owner: %w", fs.ErrPermission)
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxAuthTokenBytes+1))
 	if err != nil {
-		return "", withoutPath(err)
+		return "", false, withoutPath(err)
 	}
 	if len(data) > maxAuthTokenBytes {
-		return "", fmt.Errorf("token file is larger than %d bytes", maxAuthTokenBytes)
+		return "", false, fmt.Errorf("token file is larger than %d bytes", maxAuthTokenBytes)
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return "", errors.New("token file contains a NUL byte")
+		return "", false, errors.New("token file contains a NUL byte")
 	}
-	return strings.TrimSpace(string(data)), nil
+	return strings.TrimSpace(string(data)), isPrivateFile(file, info), nil
 }
 
 // withoutPath reduces a file error to its cause, because callers log these
@@ -115,32 +125,24 @@ func withoutPath(err error) error {
 	return errors.New("file operation failed")
 }
 
-// isPrivateFile reports whether only the current user can access path.
-func isPrivateFile(path string) bool {
-	file, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = file.Close() }()
-	if runtime.GOOS == "windows" {
-		return safefileio.ValidatePrivateCurrentUserFile(file) == nil
-	}
-	info, err := file.Stat()
-	return err == nil && info.Mode().Perm()&0o077 == 0
-}
-
 // ReadAuthToken returns the token under dataDir, or "" when absent. It
 // refuses a token others can access.
 func ReadAuthToken(dataDir string) (string, error) {
-	path := AuthTokenPath(dataDir)
-	token, err := readTokenFile(path)
+	token, err := ReadAuthTokenFile(AuthTokenPath(dataDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
+	return token, err
+}
+
+// ReadAuthTokenFile is ReadAuthToken for a published token path. A missing
+// file is an error matching fs.ErrNotExist.
+func ReadAuthTokenFile(path string) (string, error) {
+	token, private, err := readTokenFile(path)
 	if err != nil {
 		return "", fmt.Errorf("read auth token: %w", err)
 	}
-	if token != "" && !isPrivateFile(path) {
+	if token != "" && !private {
 		return "", fmt.Errorf("read auth token: file is not private: %w", fs.ErrPermission)
 	}
 	return token, nil

@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -718,7 +717,6 @@ func writePrivateKey(out io.Writer, configPath, host, slug, pem string) (string,
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("creating config directory: %w", pathless(err))
 	}
-	tightenKeyDir(out, dir)
 	name := "github-app-" + strings.ReplaceAll(host, ":", "_") + "-" + slug + ".pem"
 	path := filepath.Join(dir, name)
 	if filepath.Dir(path) != dir {
@@ -747,25 +745,11 @@ func writePrivateKey(out io.Writer, configPath, host, slug, pem string) (string,
 	// The key is kept either way, since GitHub returns it only once.
 	if _, err := secretfile.Read(path); err != nil {
 		fmt.Fprintf(out,
-			"warning: kenn-forge will reject the app private key until this is fixed: %v\n", err,
+			"warning: kenn-forge will reject the app private key until you fix its permissions "+
+				"(remove group and other write access from the config directory and its parents): %v\n", err,
 		)
 	}
 	return path, nil
-}
-
-// tightenKeyDir removes group and other write from dir, which the key reader
-// rejects and umask 002 adds. A directory that cannot be changed is left for
-// the read check after the write to report. Sticky directories are shared on
-// purpose, and Windows mode bits do not control access.
-func tightenKeyDir(out io.Writer, dir string) {
-	info, err := os.Stat(dir)
-	if runtime.GOOS == "windows" || err != nil ||
-		info.Mode().Perm()&0o022 == 0 || info.Mode()&os.ModeSticky != 0 {
-		return
-	}
-	if os.Chmod(dir, info.Mode()&^0o022) == nil {
-		fmt.Fprintln(out, "Removed group and other write access from the config directory.")
-	}
 }
 
 // pathless reduces a file error to its cause, so that key locations do not

@@ -18,6 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/kballard/go-shellquote"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -195,7 +196,7 @@ func unavailableKataWorkspaceTarget(status, source, projectName string) KataWork
 	reason := "Workspace creation is unavailable. Check the Kata project mapping in Settings."
 	switch status {
 	case "unmapped":
-		reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings, or run `kata init --project <project name>` in its local folder added to Forge.", cmp.Or(strings.TrimSpace(projectName), "this project"))
+		reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings, or run `kata init --project %s` in its local folder added to Forge.", cmp.Or(strings.TrimSpace(projectName), "this project"), shellquote.Join(strings.TrimSpace(projectName)))
 	case "ambiguous":
 		reason = "Multiple repositories or local projects match this Kata project. For local projects, remove extra registrations from Forge; otherwise, configure an explicit mapping in Settings."
 	case "invalid":

@@ -1109,7 +1109,7 @@ func TestKataWorkspaceTargetUnavailableWhenMappingMissing(t *testing.T) {
 	assert.Equal("unmapped", wire["resolution_status"])
 	assert.NotContains(wire, "resolution_source")
 	assert.Equal(
-		"Link Kata to a repository in Settings, Kata mappings, or run `kata init --project <project name>` in its local folder added to Forge.",
+		"Link Kata to a repository in Settings, Kata mappings, or run `kata init --project Kata` in its local folder added to Forge.",
 		wire["unavailable_reason"],
 	)
 }
@@ -1788,7 +1788,7 @@ func TestCreateKataWorkspaceNonGitProjectExplainsFailure(t *testing.T) {
 	request := map[string]any{"daemon_id": "desktop", "project_uid": "project-local", "issue_uid": "issue-local"}
 	response := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", request)
 	require.Equal(t, http.StatusNotFound, response.Code)
-	require.Contains(t, response.Body.String(), "Link Widget to a repository in Settings, Kata mappings, or run `kata init --project <project name>` in its local folder added to Forge.")
+	require.Contains(t, response.Body.String(), "Link Widget to a repository in Settings, Kata mappings, or run `kata init --project Widget` in its local folder added to Forge.")
 	projectPath := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
 	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: projectPath})

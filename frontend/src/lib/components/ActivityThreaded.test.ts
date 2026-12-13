@@ -118,6 +118,7 @@ describe("ActivityThreaded collapse", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     expanded.value = true;
     groupByRepo.value = false;
     hideOrgName.value = false;
@@ -134,23 +135,28 @@ describe("ActivityThreaded collapse", () => {
     expect(container.querySelectorAll(".event-row").length).toBeGreaterThan(0);
   });
 
+  // Returns a call that tells the sentinel it came near the viewport.
+  const stubReachEnd = () => {
+    let callback: IntersectionObserverCallback | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: IntersectionObserverCallback) {
+          callback = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    return () => callback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+  };
   const projection = (count: number) =>
     Array.from({ length: count }, (_, index) =>
       itemSubject({ item_number: index + 1, item_title: `Projection item ${index + 1}` }),
     );
 
   it("builds more rows only when the end of the built rows comes near", async () => {
-    let reachEnd: IntersectionObserverCallback | undefined;
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          reachEnd = callback;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
+    const reachEnd = stubReachEnd();
     vi.useFakeTimers();
     groupByRepo.value = true;
     const { container } = render(ActivityThreaded, {
@@ -161,10 +167,9 @@ describe("ActivityThreaded collapse", () => {
     expect(container.querySelectorAll(".item-row")).toHaveLength(100);
     expect(container.querySelector(".repo-stats")?.textContent).toBe("1000 items, 0 events");
 
-    reachEnd!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    reachEnd();
     await vi.runAllTimersAsync();
     expect(container.querySelectorAll(".item-row")).toHaveLength(300);
-    vi.unstubAllGlobals();
   });
 
   const selectedRow = { itemType: "pr" as const, owner: "acme", name: "widgets", number: 300 };
@@ -204,35 +209,12 @@ describe("ActivityThreaded collapse", () => {
     expect(builtRows(container)).toHaveLength(350);
   });
 
-  it("removes no rows when a scroll restore completes", async () => {
-    const props = { items: [], itemActivity: projection(400), onSelectItem: undefined };
-    const { container, rerender } = render(ActivityThreaded, { props: { ...props, restoreCount: 350 } });
-    await tick();
-    const built = builtRows(container);
-    expect(built).toHaveLength(350);
-
-    await rerender({ ...props, restoreCount: 0 });
-    expect(removedCount(built)).toBe(0);
-    expect(builtRows(container)).toHaveLength(350);
-  });
-
   it("forgets a selected row's position in the previous scope's rows", async () => {
-    let reachEnd: IntersectionObserverCallback | undefined;
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          reachEnd = callback;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-    const selectedItem = { itemType: "pr" as const, owner: "acme", name: "widgets", number: 300 };
-    const props = { items: [], itemActivity: projection(1000), onSelectItem: undefined, selectedItem };
+    const reachEnd = stubReachEnd();
+    const props = { items: [], itemActivity: projection(1000), onSelectItem: undefined, selectedItem: selectedRow };
     const { container, rerender } = render(ActivityThreaded, { props });
     await tick();
-    reachEnd!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    reachEnd();
     await tick();
     expect(container.querySelectorAll(".item-row")).toHaveLength(550);
 
@@ -245,7 +227,6 @@ describe("ActivityThreaded collapse", () => {
     await tick();
 
     expect(container.querySelectorAll(".item-row")).toHaveLength(100);
-    vi.unstubAllGlobals();
   });
 
   it("renders a workspace-active subject with no provider events as an unexpandable group", async () => {

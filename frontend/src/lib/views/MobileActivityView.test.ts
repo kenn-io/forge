@@ -463,7 +463,6 @@ describe("MobileActivityView branch activity", () => {
     expect(filterPanel.firstElementChild?.contains(repoPicker)).toBe(true);
     await fireEvent.click(repoPicker);
     loadActivity.mockClear();
-    loadActivityAuthors.mockClear();
     await fireEvent.mouseDown(screen.getByRole("option", { name: "Backend" }));
 
     expect(onRepoChange).toHaveBeenCalledWith("github|github.com/acme/api");
@@ -618,7 +617,6 @@ describe("MobileActivityView branch activity", () => {
     expect(screen.queryByText("No activity found")).toBeNull();
 
     loadActivity.mockClear();
-    loadActivityAuthors.mockClear();
     await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(loadActivity).toHaveBeenCalledTimes(1);
   });

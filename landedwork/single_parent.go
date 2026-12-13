@@ -256,15 +256,53 @@ func contentSquash(ctx context.Context, v *objectView, c Candidate, before strin
 			return false
 		}
 		if matched && !empty {
-			replayed := c
-			if !listed {
-				if replayed, err = withOmittedSource(ctx, v, c, before, base); err != nil {
-					return false
-				}
-			}
-			rebased, err := rebaseReplayPossible(ctx, v, replayed, before, false, declared)
-			return err == nil && !rebased
+			return squashWithoutReplay(ctx, v, c, before, base, listed, declared)
 		}
+	}
+	// A stack can incorporate another branch after the reported base.
+	// The original base still bounds the replay check, including omitted commits.
+	return !listed && base != "" && stackUpdateMatches(ctx, v, c, before) &&
+		squashWithoutReplay(ctx, v, c, before, base, listed, declared)
+}
+
+func squashWithoutReplay(ctx context.Context, v *objectView, c Candidate, before, base string, listed bool, declared map[string]string) bool {
+	replayed := c
+	var err error
+	if !listed {
+		if replayed, err = withOmittedSource(ctx, v, c, before, base); err != nil {
+			return false
+		}
+	}
+	rebased, err := rebaseReplayPossible(ctx, v, replayed, before, false, declared)
+	return err == nil && !rebased
+}
+
+// Merging the update into the target must leave its tree unchanged. This
+// rules out skipping work that the child still owes. The remaining source
+// edits must then reproduce the entire nonempty landing tree.
+func stackUpdateMatches(ctx context.Context, v *objectView, c Candidate, before string) bool {
+	for _, id := range c.Source {
+		parents, err := v.parents(ctx, id)
+		if err != nil {
+			return false
+		}
+		if len(parents) != 2 || parents[0] != c.SourceBase || id == c.SourceHead {
+			continue
+		}
+		ancestor, err := v.ancestor(ctx, id, c.SourceHead)
+		if err != nil || !ancestor {
+			return false
+		}
+		base, err := v.mergeBase(ctx, before, id)
+		if err != nil {
+			return false
+		}
+		included, _, err := v.exactMerge(ctx, base, before, id, before)
+		if err != nil || !included {
+			return false
+		}
+		match, empty, err := v.exactMerge(ctx, id, before, c.SourceHead, c.Terminal)
+		return err == nil && match && !empty
 	}
 	return false
 }

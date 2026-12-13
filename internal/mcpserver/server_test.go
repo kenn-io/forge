@@ -148,8 +148,11 @@ func TestServerUses20260728ProtocolCapabilities(t *testing.T) {
 
 	require.NotNil(initialized)
 	assert.Equal("2026-07-28", initialized.ProtocolVersion)
-	//nolint:staticcheck // Verify the 2026-07-28 server does not advertise deprecated logging.
-	assert.Nil(initialized.Capabilities.Logging)
+	data, err := json.Marshal(initialized.Capabilities)
+	require.NoError(err)
+	var capabilities map[string]json.RawMessage
+	require.NoError(json.Unmarshal(data, &capabilities))
+	assert.NotContains(capabilities, "logging")
 	require.NotNil(initialized.Capabilities.Tools)
 	assert.False(initialized.Capabilities.Tools.ListChanged)
 	require.NotNil(initialized.Capabilities.Prompts)

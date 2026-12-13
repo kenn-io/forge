@@ -94,6 +94,7 @@ const toggleThreadItem = vi.hoisted(() => vi.fn());
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 
 const scopeKey = new SvelteMap<"key", string>();
+const loading = new SvelteMap<"loading", boolean>();
 
 vi.mock("../context.js", () => ({
   getStores: () => ({
@@ -106,6 +107,7 @@ vi.mock("../context.js", () => ({
       isThreadItemExpanded: () => expanded.value,
       toggleThreadItem,
       getActivityScopeKey: () => scopeKey.get("key") ?? "scope",
+      isActivityLoading: () => loading.get("loading") ?? false,
       getRollUpCommits: () => rollUpCommits.value,
       markNotificationSeen,
     },
@@ -122,6 +124,7 @@ describe("ActivityThreaded collapse", () => {
     rollUpCommits.value = false;
     toggleThreadItem.mockClear();
     scopeKey.clear();
+    loading.clear();
   });
 
   it("shows events when the item is expanded", () => {
@@ -164,17 +167,53 @@ describe("ActivityThreaded collapse", () => {
     vi.unstubAllGlobals();
   });
 
-  it("builds through a selected row and keeps those rows once the selection closes", async () => {
+  const selectedRow = { itemType: "pr" as const, owner: "acme", name: "widgets", number: 300 };
+  const builtRows = (container: HTMLElement) => [...container.querySelectorAll(".item-row")];
+  const removedCount = (rows: Element[]) => rows.filter((row) => !row.isConnected).length;
+
+  it("builds through a selected row and removes none of those rows once the selection closes", async () => {
     const props = { items: [], itemActivity: projection(400), onSelectItem: undefined };
-    const { container, rerender } = render(ActivityThreaded, {
-      props: { ...props, selectedItem: { itemType: "pr" as const, owner: "acme", name: "widgets", number: 300 } },
-    });
+    const { container, rerender } = render(ActivityThreaded, { props: { ...props, selectedItem: selectedRow } });
+    await tick();
 
     expect(container.querySelector(".item-row.selected")?.textContent).toContain("Projection item 300");
-    expect(container.querySelectorAll(".item-row")).toHaveLength(350);
+    const built = builtRows(container);
+    expect(built).toHaveLength(350);
 
     await rerender({ ...props, selectedItem: null });
-    expect(container.querySelectorAll(".item-row")).toHaveLength(350);
+    expect(removedCount(built)).toBe(0);
+    expect(builtRows(container)).toHaveLength(350);
+  });
+
+  it("keeps the built rows when the selected row moves to the top", async () => {
+    const items = projection(400);
+    const props = { items: [], itemActivity: items, onSelectItem: undefined, selectedItem: selectedRow };
+    const { container, rerender } = render(ActivityThreaded, { props });
+    await tick();
+    const built = builtRows(container);
+
+    await rerender({
+      ...props,
+      itemActivity: items.map((item) =>
+        item.item_number === 300 ? { ...item, activity_at: "2026-04-28T12:00:00Z" } : item,
+      ),
+    });
+
+    expect(builtRows(container)[0]?.textContent).toContain("Projection item 300");
+    expect(removedCount(built)).toBe(0);
+    expect(builtRows(container)).toHaveLength(350);
+  });
+
+  it("removes no rows when a scroll restore completes", async () => {
+    const props = { items: [], itemActivity: projection(400), onSelectItem: undefined };
+    const { container, rerender } = render(ActivityThreaded, { props: { ...props, restoreCount: 350 } });
+    await tick();
+    const built = builtRows(container);
+    expect(built).toHaveLength(350);
+
+    await rerender({ ...props, restoreCount: 0 });
+    expect(removedCount(built)).toBe(0);
+    expect(builtRows(container)).toHaveLength(350);
   });
 
   it("forgets a selected row's position in the previous scope's rows", async () => {
@@ -199,8 +238,11 @@ describe("ActivityThreaded collapse", () => {
 
     // The range changes while the old rows still show, then new rows arrive.
     scopeKey.set("key", "next range");
+    loading.set("loading", true);
     await tick();
     await rerender({ ...props, itemActivity: projection(200) });
+    loading.set("loading", false);
+    await tick();
 
     expect(container.querySelectorAll(".item-row")).toHaveLength(100);
     vi.unstubAllGlobals();

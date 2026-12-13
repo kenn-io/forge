@@ -34,11 +34,12 @@ import (
 const searchByMeaningTestSize = 295_000_000
 
 type fakeSearchByMeaning struct {
-	inspect  embedlocal.Status
-	installs atomic.Int32
-	release  chan struct{}
-	endpoint string
-	err      error
+	inspect    embedlocal.Status
+	installs   atomic.Int32
+	release    chan struct{}
+	endpoint   string
+	err        error
+	inspectErr error
 	// ask is the download size Install asks to approve; zero needs none.
 	ask int64
 	// builtin is the last builtin Install received.
@@ -69,7 +70,7 @@ func (f *fakeSearchByMeaning) options(selection SearchByMeaningSelection) *Searc
 	return &SearchByMeaningOptions{
 		Selection: selection,
 		Inspect: func(context.Context, bool) (embedlocal.Status, error) {
-			return f.inspect, nil
+			return f.inspect, f.inspectErr
 		},
 		Install: func(ctx context.Context, builtin bool, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 			f.builtin.Store(builtin)
@@ -441,12 +442,16 @@ func TestSearchByMeaningTurnOffSavesAndAsksForRestart(t *testing.T) {
 		state     string
 		selection SearchByMeaningSelection
 		index     bool
+		// inspectErr fails the look at the local model files.
+		inspectErr error
 	}{
 		{state: "on", selection: selectedLocal, index: true},
 		{state: "unavailable", selection: selectedShared},
+		{state: "unavailable", selection: selectedLocal, inspectErr: errors.New("inspect failed")},
 	} {
 		t.Run(tt.state, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
+			fake.inspectErr = tt.inspectErr
 			var index *semantic.Indexer
 			if tt.index {
 				index = testSemanticIndex(t)

@@ -157,12 +157,12 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 		return SearchByMeaningStatus{State: "unavailable"}, nil
 	}
 	inspection, err := m.options.Inspect(ctx, selection.Builtin)
-	if err != nil {
+	if err != nil && unavailable {
+		return SearchByMeaningStatus{State: "unavailable"}, nil
+	} else if err != nil {
 		return SearchByMeaningStatus{}, httpapi.Internal("inspect local embeddings: " + err.Error())
 	}
-	status := SearchByMeaningStatus{
-		State: "off", DownloadBytes: inspection.DownloadBytes, OllamaAvailable: inspection.OllamaAvailable,
-	}
+	status := SearchByMeaningStatus{State: "off", DownloadBytes: inspection.DownloadBytes, OllamaAvailable: inspection.OllamaAvailable}
 	switch {
 	case job == "failed":
 		status.State, status.Error, status.Repairable = "failed", message, unavailable

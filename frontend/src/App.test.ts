@@ -229,6 +229,7 @@ describe("App feature routes", () => {
   });
 
   afterEach(() => {
+    delete window.__KENN_EMBEDDED_KENN_LINKS__;
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -437,6 +438,30 @@ describe("App feature routes", () => {
     expect(kataIntegration.resolveReference).toHaveBeenCalledWith("docs-daemon", undefined, "solo");
     expect(kataIntegration.search).not.toHaveBeenCalled();
     expect(kataIntegration.launch).toHaveBeenCalledWith("docs-daemon", "issue-solo");
+  });
+
+  it("opens a Docs Kata reference by link in an app that opens kenn:// links", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    kataIntegration.resolveReference.mockResolvedValueOnce({
+      uid: "issue-solo",
+      project_uid: "project-a",
+    });
+    // Such an app routes the link and denies the popup.
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
+    replaceUrl("/docs?folder=notes&doc=README.md");
+    const { default: App } = await import("./App.svelte");
+
+    render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
+    await waitFor(() => expect(screen.getByTestId("docs-feature")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Open Kata reference" }));
+
+    await waitFor(() =>
+      expect(open.mock.calls).toEqual([["kenn://kata?scope=project-a&issue=issue-solo", "_blank", "noopener"]]),
+    );
+    const { getFlashes } = await import("./lib/stores/flash.svelte.js");
+    expect(getFlashes()).toEqual([]);
+    expect(kataIntegration.launch).not.toHaveBeenCalled();
   });
 
   it("opens a completed qualified Docs Kata reference through exact resolution", async () => {

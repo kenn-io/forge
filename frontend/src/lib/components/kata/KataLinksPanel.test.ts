@@ -149,6 +149,7 @@ describe("KataLinksPanel", () => {
   });
 
   afterEach(() => {
+    delete window.__KENN_EMBEDDED_KENN_LINKS__;
     resetKataWorkspaceCreateForTest();
     cleanup();
     vi.restoreAllMocks();
@@ -414,6 +415,27 @@ describe("KataLinksPanel", () => {
     expect(popupDocument.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
     expect(replace).not.toHaveBeenCalled();
     expect(popup.opener).toBeNull();
+  });
+
+  it("opens the selected issue by link in an app that opens kenn:// links", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    // Such an app routes the link and denies the popup.
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const getLaunchTarget = vi.fn();
+    renderPanel(
+      forgeClient({
+        listLinks: vi.fn().mockResolvedValue(response([link()])),
+        getDetail: vi.fn().mockResolvedValue(detail()),
+        getLaunchTarget,
+      }),
+    );
+    await screen.findByLabelText("Kata issue detail");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
+
+    expect(open.mock.calls).toEqual([["kenn://kata?scope=project-1&issue=issue-1", "_blank", "noopener"]]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(getLaunchTarget).not.toHaveBeenCalled();
   });
 
   it("rejects an unsafe daemon launch target before navigating the popup", async () => {

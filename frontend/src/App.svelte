@@ -72,6 +72,7 @@
   import { listLocalRepositories } from "./lib/api/project-intake.js";
   import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
+  import { kennLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
   import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
   import ItemReferencePopover from "./lib/components/shared/ItemReferencePopover.svelte";
@@ -347,13 +348,15 @@
       showFlash("Connect this Docs folder to a Kata daemon before opening task links.", { tone: "danger" });
       return;
     }
-    const pendingWindow = window.open("about:blank", "_blank");
-    if (!pendingWindow) {
+    // An app that opens kenn:// links shows the task itself, so no popup is reserved.
+    const hostLinks = kennLinksEnabled();
+    const pendingWindow = hostLinks ? null : window.open("about:blank", "_blank");
+    if (!hostLinks && !pendingWindow) {
       showFlash("Allow pop-ups to open linked Kata issues.", { tone: "danger" });
       return;
     }
-    pendingWindow.opener = null;
-    const popupDocument = pendingWindow.document;
+    if (pendingWindow) pendingWindow.opener = null;
+    const popupDocument = pendingWindow?.document;
     if (popupDocument?.head) {
       const referrerPolicy = popupDocument.createElement("meta");
       referrerPolicy.name = "referrer";
@@ -365,32 +368,36 @@
         ? await resolveKataIssueReference(daemonID, reference)
         : await resolveKataTextReference(daemonID, project, reference);
       if (token !== kataLaunchToken) {
-        pendingWindow.close();
+        pendingWindow?.close();
         return;
       }
       if (!match) {
-        pendingWindow.close();
+        pendingWindow?.close();
         showFlash("Could not resolve this Kata issue.", { tone: "danger" });
+        return;
+      }
+      if (!pendingWindow) {
+        openKataTaskLink(match.project_uid, match.uid);
         return;
       }
       const target = await resolveKataLaunchTarget(daemonID, match.uid);
       if (token !== kataLaunchToken) {
-        pendingWindow.close();
+        pendingWindow?.close();
         return;
       }
       if (!target.available || !target.url) {
-        pendingWindow.close();
+        pendingWindow?.close();
         showFlash("Kata cannot open this issue in a browser.", { tone: "danger" });
         return;
       }
       if (!isSafeExternalHTTPURL(target.url)) {
-        pendingWindow.close();
+        pendingWindow?.close();
         showFlash("Kata returned an unsafe browser URL.", { tone: "danger" });
         return;
       }
       navigateKataPopup(pendingWindow, target.url);
     } catch {
-      pendingWindow.close();
+      pendingWindow?.close();
       if (token !== kataLaunchToken) return;
       showFlash("Could not open linked task", { tone: "danger" });
     }

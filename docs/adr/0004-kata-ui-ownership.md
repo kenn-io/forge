@@ -190,7 +190,9 @@ selected task's complete detail remains a separate request.
 
 The selected task's detail is loaded independently through its pinned daemon.
 Changing the ambient default daemon cannot redirect a detail load, link write,
-workspace action, or launch action to another Kata instance.
+workspace action, or launch action to another Kata instance. The one exception
+is opening a task inside an app that opens `kenn://` links, described under
+Settings and cross-product links.
 
 ## Forge API Surface
 
@@ -286,6 +288,11 @@ launch target. Forge's global palette no longer searches Kata tasks because
 there is no Forge-owned task route; task search remains scoped to linking and
 workspace creation.
 
+Inside an app that embeds Forge and opens `kenn://` links, which denies popups,
+Docs task references and `Open in Kata` instead open that app's Kata with a link
+naming the task's project and issue. The link names no daemon, so a task held
+only on another daemon may not be found.
+
 This intentionally changes Docs references from opening Forge-owned inline
 detail to opening Kata's standalone issue route. Adding the shared read-only
 component to Docs may be evaluated later, but it is not part of this removal.
@@ -337,7 +344,8 @@ a legacy config alias, route redirect, fallback wrapper, or translation shim.
 - Forge uses Kata health reachability and authentication state to decide
   availability. `api_schema_version` remains diagnostic metadata and does not
   gate Kata-backed workflows.
-- Detail, workspace, and launch operations are pinned to the task's daemon.
+- Detail, workspace, and launch operations are pinned to the task's daemon,
+  except when an embedding app opens the task through a `kenn://` link.
 - No safe HTTP(S) browser origin means `Open in Kata` is unavailable with an
   explanation; Forge never falls back to a Unix-socket URL or configured URL
   containing credentials.

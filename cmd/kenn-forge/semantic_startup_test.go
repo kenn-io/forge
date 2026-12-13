@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,11 +13,9 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
-	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/embedfake"
 	"go.kenn.io/forge/internal/testutil/reposeed"
-	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -218,73 +214,6 @@ func TestSemanticStartupTurnedOff(t *testing.T) {
 			assert.Equal(t, tt.listed || tt.ownModel, selection.Selected)
 		})
 	}
-}
-
-// Turn on, then Turn off, stays off on the next start and leaves the shared
-// choice for other apps.
-func TestSearchByMeaningTurnOffStaysOffAcrossStarts(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, config.EnsureDefault(path))
-	database := dbtest.Open(t)
-	const endpoint = "http://127.0.0.1:43210/v1"
-
-	// start runs one Forge from the saved config. It returns a request to its
-	// search by meaning setting and a stop.
-	start := func() (func(method string, body any) server.SearchByMeaningStatus, func()) {
-		cfg, err := config.Load(path)
-		require.NoError(t, err)
-		cfg.DataDir = t.TempDir()
-		indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
-		require.NoError(t, err)
-		srv := server.NewWithConfig(database, nil, nil, nil, cfg, path, server.ServerOptions{
-			HostCheckAllowLoopbackAnyPort: true,
-			SemanticSearch:                indexer,
-			SearchByMeaning: &server.SearchByMeaningOptions{
-				Selection: selection,
-				Inspect: func(context.Context, bool) (embedlocal.Status, error) {
-					return embedlocal.Status{}, nil
-				},
-				Install: func(context.Context, bool, func(context.Context, int64) (bool, error), func(int64, int64)) (string, error) {
-					return endpoint, nil
-				},
-			},
-		})
-		request := func(method string, body any) server.SearchByMeaningStatus {
-			rr := testutil.DoJSON(t, srv, method, "/api/v1/settings/search-by-meaning", body)
-			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-			var status server.SearchByMeaningStatus
-			require.NoError(t, json.NewDecoder(rr.Body).Decode(&status))
-			return status
-		}
-		return request, func() {
-			serverfake.GracefulShutdown(t, srv)
-			if indexer != nil {
-				require.NoError(t, indexer.Close())
-			}
-		}
-	}
-
-	request, stop := start()
-	request(http.MethodPost, map[string]int64{"shown_bytes": 0})
-	require.Eventually(t, func() bool {
-		return request(http.MethodGet, nil).State == "restart"
-	}, 5*time.Second, 10*time.Millisecond)
-	stop()
-
-	request, stop = start()
-	assert.Equal(t, "on", request(http.MethodGet, nil).State)
-	assert.Equal(t, "restart", request(http.MethodDelete, nil).State)
-	stop()
-
-	request, stop = start()
-	assert.Equal(t, "off", request(http.MethodGet, nil).State)
-	stop()
-	recorded, err := embedlocal.ChoiceRecorded()
-	require.NoError(t, err)
-	assert.True(t, recorded)
 }
 
 func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {

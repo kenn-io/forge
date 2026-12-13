@@ -167,32 +167,6 @@ describe("SearchByMeaningSettings", () => {
     expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
   });
 
-  it("says when Turn off fails and stays on", async () => {
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = input instanceof Request ? input : new Request(input, init);
-      if (request.method === "DELETE") {
-        return Response.json(
-          {
-            code: "serviceUnavailable",
-            type: "about:blank",
-            title: "Service Unavailable",
-            status: 503,
-            detail: "Forge is shutting down.",
-          },
-          { status: 503, headers: { "Content-Type": "application/problem+json" } },
-        );
-      }
-      return Response.json(status({ state: "on" }));
-    });
-    renderSettings();
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
-
-    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger", message: "Forge is shutting down." }));
-    expect(screen.getByText("On")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
-  });
-
   // The palette's Set up opens this panel on a spoke too; the panel has to lead
   // the user to the hub, where turning it on works, rather than dead-end.
   it("on a spoke, shows how to turn search by meaning on at the hub", async () => {
@@ -232,10 +206,13 @@ describe("SearchByMeaningSettings", () => {
     expect(screen.queryByText("Couldn't load search by meaning.")).toBeNull();
   });
 
-  it("says when Turn on fails", async () => {
+  it.each([
+    ["Turn off", "DELETE", status({ state: "on" }), "On"],
+    ["Turn on", "POST", status({ download_bytes: 295_000_000 }), null],
+  ])("says when %s fails", async (button, method, current, stays) => {
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init);
-      if (request.method === "POST") {
+      if (request.method === method) {
         return Response.json(
           {
             code: "serviceUnavailable",
@@ -247,12 +224,15 @@ describe("SearchByMeaningSettings", () => {
           { status: 503, headers: { "Content-Type": "application/problem+json" } },
         );
       }
-      return Response.json(status({ download_bytes: 295_000_000 }));
+      return Response.json(current);
     });
     renderSettings();
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    await fireEvent.click(await screen.findByRole("button", { name: button }));
+
     await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger", message: "Forge is shutting down." }));
+    if (stays) expect(screen.getByText(stays)).toBeTruthy();
+    expect(screen.getByRole("button", { name: button })).toBeTruthy();
   });
 
   it("keeps polling after failed status reads", async () => {

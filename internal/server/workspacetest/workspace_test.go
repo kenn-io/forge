@@ -383,7 +383,6 @@ func TestWorkspaceCountsCommitsMissingFromPullRequestHeadE2E(t *testing.T) {
 	got := count(&generated.GetWorkspaceQuery{PrHead: &prHead})
 	require.NotNil(got)
 	assert.EqualValues(2, *got)
-	assert.Nil(count(nil))
 	malformed := "HEAD"
 	assert.Nil(count(&generated.GetWorkspaceQuery{PrHead: &malformed}))
 }

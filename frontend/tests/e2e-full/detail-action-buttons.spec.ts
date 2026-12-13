@@ -527,7 +527,8 @@ test.describe("detail action buttons", () => {
       );
       await page.getByRole("button", { name: "Create Workspace", exact: true }).filter({ visible: true }).click();
       const createdWorkspace: WorkspaceStatusResponse = await (await createResponsePromise).json();
-      await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      const readyWorkspace = await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      await resetToReviewedHead(apiContext, readyWorkspace.worktree_path);
 
       const launcher = page.getByRole("dialog", { name: "Launch a session" });
       await expect(launcher).toBeVisible();
@@ -542,6 +543,7 @@ test.describe("detail action buttons", () => {
         const url = new URL(response.url());
         return response.request().method() === "POST" && url.pathname === "/api/v1/pulls/github/acme/widgets/1/merge";
       });
+      await expect(modal.getByRole("checkbox", { name: "Delete workspace after merge" })).toBeChecked();
       await modal.getByRole("button", { name: "Merge now" }).click();
 
       const mergeResponse = await mergeResponsePromise;

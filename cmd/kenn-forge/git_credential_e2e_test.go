@@ -242,9 +242,10 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	assert.Positive(asked.Load())
 	assert.NotContains(git(worktree, "config", "--list"), gitCredentialTestToken)
 
-	// A push over Git's default 1 MiB post buffer signs in too. Random bytes
-	// keep the pack that large.
-	large := make([]byte, 2<<20)
+	// A push over the user's post buffer signs in too. Git raises any smaller
+	// setting to 65520 bytes, and random bytes keep the pack over that.
+	git(worktree, "config", "--global", "http.postBuffer", "65520")
+	large := make([]byte, 128<<10)
 	_, err = rand.Read(large)
 	require.NoError(err)
 	require.NoError(os.WriteFile(filepath.Join(worktree, "large.bin"), large, 0o600))

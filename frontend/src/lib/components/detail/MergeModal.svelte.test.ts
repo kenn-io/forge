@@ -404,12 +404,6 @@ describe("MergeModal acknowledged merge commands", () => {
     await view.rerender({ commitsNotInPR: 0 });
 
     expect(checkbox.checked).toBe(false);
-  });
-
-  it("omits workspace cleanup when the user turns it off", async () => {
-    renderModal({ workspaceId: "ws-1", commitsNotInPR: 0 });
-
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Delete workspace after merge" }));
     await confirmMerge();
 
     expect(mockMergePull.mock.calls[0]?.[2]).not.toHaveProperty("delete_workspace_id");

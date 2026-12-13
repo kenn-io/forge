@@ -154,9 +154,7 @@ func TestCommitsNotInCountsWhatDeletingTheWorkspaceWouldLose(t *testing.T) {
 	}
 
 	assert.Zero(count(head), "at the pull request head")
-	gitfixture.Run(t, work, "checkout", "-b", "behind", "HEAD~1")
-	gitfixture.Run(t, work, "branch", "-f", "feature", "HEAD")
-	gitfixture.Run(t, work, "checkout", "feature")
+	gitfixture.Run(t, work, "reset", "--hard", "HEAD~1")
 	assert.Zero(count(head), "behind the pull request head")
 
 	gitfixture.Run(t, work, "reset", "--hard", head)
@@ -167,27 +165,13 @@ func TestCommitsNotInCountsWhatDeletingTheWorkspaceWouldLose(t *testing.T) {
 	gitfixture.Run(t, work, "checkout", "-b", "elsewhere", head)
 	assert.Equal(2, count(head), "removal branch keeps commits HEAD no longer has")
 
+	gitfixture.Run(t, work, "branch", "-m", "feature", "renamed")
+	assert.Zero(count(head), "pushed workspace with a renamed branch")
+	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local on HEAD")
+	assert.Equal(1, count(head), "unpushed commit on HEAD")
+
 	_, err := manager.CommitsNotIn(t.Context(), ws, strings.Repeat("0", 40))
 	require.Error(err)
-}
-
-func TestCommitsNotInSkipsARenamedRecordedBranch(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	work := gitfixture.DivergenceWorktree(t)
-	head := revParseTestSHA(t, work, "HEAD")
-	manager := &workspace.Manager{}
-	ws := &workspace.Workspace{WorktreePath: work, WorkspaceBranch: "feature"}
-	gitfixture.Run(t, work, "branch", "-m", "renamed")
-
-	got, err := manager.CommitsNotIn(t.Context(), ws, head)
-	require.NoError(err)
-	assert.Zero(got, "pushed workspace")
-
-	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local 1")
-	got, err = manager.CommitsNotIn(t.Context(), ws, head)
-	require.NoError(err)
-	assert.Equal(1, got, "unpushed commit on HEAD")
 }
 
 func TestWorktreeUnpushedSHAsInSync(t *testing.T) {

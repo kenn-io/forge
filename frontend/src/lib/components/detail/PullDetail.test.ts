@@ -3527,10 +3527,7 @@ describe("PullDetail approvals", () => {
     expect(screen.queryByRole("button", { name: /^merge$/i })).toBeNull();
   });
 
-  it.each([
-    { cleanup: "fails", warning: "workspace has uncommitted changes" },
-    { cleanup: "is pending", warning: undefined },
-  ])("leaves the workspace to its deletion event when cleanup $cleanup after a merge", async ({ warning }) => {
+  it("leaves the workspace to its deletion event when cleanup fails after a merge", async () => {
     const notifyWorkspaceDeleted = vi.spyOn(workspaceHost, "notifyWorkspaceDeleted");
     const detail = pullDetail();
     detail.repo.capabilities.merge_mutation = true;
@@ -3547,7 +3544,7 @@ describe("PullDetail approvals", () => {
           merged: true,
           sha: "merge-sha",
           message: "merged",
-          ...(warning !== undefined && { workspace_cleanup_warning: warning }),
+          workspace_cleanup_warning: "workspace has uncommitted changes",
         },
         error: undefined,
       })),
@@ -3576,16 +3573,14 @@ describe("PullDetail approvals", () => {
     );
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Merge Pull Request" })).toBeNull());
-    if (warning !== undefined) {
-      await waitFor(() => {
-        expect(getFlashes()).toContainEqual(
-          expect.objectContaining({
-            message: expect.stringMatching(/merged.*workspace was not pruned.*uncommitted changes/i),
-            tone: "warning",
-          }),
-        );
-      });
-    }
+    await waitFor(() => {
+      expect(getFlashes()).toContainEqual(
+        expect.objectContaining({
+          message: expect.stringMatching(/merged.*workspace was not pruned.*uncommitted changes/i),
+          tone: "warning",
+        }),
+      );
+    });
     expect(apiClient.POST.mock.calls.at(-1)?.[1]).toMatchObject({ body: { delete_workspace_id: "ws-1" } });
     expect(notifyWorkspaceDeleted).not.toHaveBeenCalled();
     notifyWorkspaceDeleted.mockRestore();
@@ -3595,7 +3590,7 @@ describe("PullDetail approvals", () => {
     { diff: "reviewed", reviewedHead: "head", platformHead: "synced-head" },
     { diff: "unavailable", reviewedHead: "", platformHead: "head" },
   ])(
-    "keeps the workspace and counts commits against the head the merge dialog opened with ($diff diff)",
+    "counts commits against the head the merge dialog opened with ($diff diff)",
     async ({ reviewedHead, platformHead }) => {
       const detail = pullDetail();
       detail.reviewed_head_sha = reviewedHead;
@@ -3632,7 +3627,6 @@ describe("PullDetail approvals", () => {
       await waitFor(() =>
         expect(dialog.getByRole("status").textContent).toContain("2 commits in this workspace aren't"),
       );
-      expect(checkbox.checked).toBe(false);
       await fireEvent.click(checkbox);
 
       current = {

@@ -328,6 +328,7 @@ func TestWorkspaceCommitsFlagsUnpushedCommitsE2E(t *testing.T) {
 	ctx := t.Context()
 	ws := createReadyWorkspace(t, ctx, fixture.client)
 	require.NotEmpty(ws.WorktreePath)
+	prHead := gitfixture.SHA(t, ws.WorktreePath, "HEAD")
 
 	// Commit locally without pushing. A brand-new commit is unpushed no matter
 	// how the worktree tracks its upstream, so the commits endpoint must flag
@@ -353,21 +354,6 @@ func TestWorkspaceCommitsFlagsUnpushedCommitsE2E(t *testing.T) {
 	assert.Equal(localSHA, top.Sha, "newest commit should be the local-only commit")
 	require.NotNil(top.Pushed, "workspace commits should carry push status")
 	assert.False(*top.Pushed, "freshly committed local commit must be unpushed")
-}
-
-func TestWorkspaceCountsCommitsMissingFromPullRequestHeadE2E(t *testing.T) {
-	runParallelWorkspaceGitTest(t)
-	require := require.New(t)
-	assert := assert.New(t)
-
-	fixture := setupWorkspaceServerFixture(t, nil)
-	ctx := t.Context()
-	ws := createReadyWorkspace(t, ctx, fixture.client)
-	prHead := gitfixture.SHA(t, ws.WorktreePath, "HEAD")
-	gitfixture.Run(t, ws.WorktreePath, "config", "user.email", "ws@test.com")
-	gitfixture.Run(t, ws.WorktreePath, "config", "user.name", "Workspace")
-	gitfixture.Run(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "local only 1")
-	gitfixture.Run(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "local only 2")
 
 	count := func(query *generated.GetWorkspaceQuery) *int64 {
 		t.Helper()
@@ -382,7 +368,7 @@ func TestWorkspaceCountsCommitsMissingFromPullRequestHeadE2E(t *testing.T) {
 
 	got := count(&generated.GetWorkspaceQuery{PrHead: &prHead})
 	require.NotNil(got)
-	assert.EqualValues(2, *got)
+	assert.EqualValues(1, *got)
 	malformed := "HEAD"
 	assert.Nil(count(&generated.GetWorkspaceQuery{PrHead: &malformed}))
 }

@@ -2411,9 +2411,11 @@ func ExpandTilde(path string) (string, error) {
 
 func (c *Config) validatePlatforms() error {
 	seen := make(map[string]tokenauth.Descriptor, len(c.Platforms))
-	for _, p := range c.Platforms {
+	entries := make(map[string]string, len(c.Platforms))
+	for i, p := range c.Platforms {
 		key := p.Type + "\x00" + p.Host
 		display := p.Type + "/" + p.Host
+		entry := tokenEntryName(fmt.Sprintf("platforms[%d].", i), p.TokenFile, p.TokenEnv)
 		desc := tokenauth.Descriptor{Key: tokenauth.Key{Platform: p.Type, Host: p.Host}}
 		if p.TokenFile != "" {
 			desc.Candidates = append(desc.Candidates, tokenauth.Candidate{
@@ -2432,13 +2434,30 @@ func (c *Config) validatePlatforms() error {
 				return fmt.Errorf("config: duplicate platform %q", display)
 			}
 			return fmt.Errorf(
-				"config: conflicting token source for platform %q (conflicting token_env): %s vs %s",
-				display, prev.DisplayString(), desc.DisplayString(),
+				"config: conflicting token source for platform %q: %s vs %s",
+				display, entries[key], entry,
 			)
 		}
 		seen[key] = desc
+		entries[key] = entry
 	}
 	return nil
+}
+
+// tokenEntryName names a config entry's token keys for conflict errors. It
+// omits token_file values so local paths stay out of error text.
+func tokenEntryName(prefix, tokenFile, tokenEnv string) string {
+	var keys []string
+	if tokenFile != "" {
+		keys = append(keys, prefix+"token_file")
+	}
+	if tokenEnv != "" {
+		keys = append(keys, prefix+"token_env "+tokenEnv)
+	}
+	if len(keys) == 0 {
+		return prefix + "inherited token"
+	}
+	return strings.Join(keys, " and ")
 }
 
 // validateTokenEnvNamesNotTerminalVars rejects token env names that
@@ -3611,7 +3630,8 @@ func (c *Config) ValidateRepoTokenSourceConsistency() error {
 		return nil
 	}
 	repoSources := make(map[tokenauth.Key]tokenauth.Descriptor, len(c.Repos))
-	for _, r := range c.Repos {
+	entries := make(map[tokenauth.Key]string, len(c.Repos))
+	for i, r := range c.Repos {
 		if r.PlatformOrDefault() == defaultPlatform {
 			continue
 		}
@@ -3619,18 +3639,22 @@ func (c *Config) ValidateRepoTokenSourceConsistency() error {
 		if effective.Key.Host == "" {
 			continue
 		}
+		entry := tokenEntryName(
+			fmt.Sprintf("repos[%d] (%s/%s) ", i, r.Owner, r.Name), r.TokenFile, r.TokenEnv,
+		)
 		prev, ok := repoSources[effective.Key]
 		if !ok {
 			repoSources[effective.Key] = effective
+			entries[effective.Key] = entry
 			continue
 		}
 		if prev.EqualSource(effective) {
 			continue
 		}
 		return fmt.Errorf(
-			"conflicting token source for %s host %q (conflicting token_env): %s vs %s",
+			"conflicting token source for %s host %q: %s vs %s",
 			r.PlatformOrDefault(), r.PlatformHostOrDefault(),
-			prev.DisplayString(), effective.DisplayString(),
+			entries[effective.Key], entry,
 		)
 	}
 	return nil

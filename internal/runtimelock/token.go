@@ -30,6 +30,9 @@ const AuthTokenEnv = "KENN_FORGE_API_TOKEN"
 // maxAuthTokenBytes bounds how much of an existing token file is read.
 const maxAuthTokenBytes = 64 << 10
 
+// ErrAuthTokenExposed reports a token file that other users can access.
+var ErrAuthTokenExposed = fmt.Errorf("file is not private: %w", fs.ErrPermission)
+
 // AuthTokenPath returns the well-known token location under dataDir.
 func AuthTokenPath(dataDir string) string {
 	return filepath.Join(dataDir, authTokenFileName)
@@ -143,7 +146,7 @@ func ReadAuthTokenFile(path string) (string, error) {
 		return "", fmt.Errorf("read auth token: %w", err)
 	}
 	if token != "" && !private {
-		return "", fmt.Errorf("read auth token: file is not private: %w", fs.ErrPermission)
+		return "", fmt.Errorf("read auth token: %w", ErrAuthTokenExposed)
 	}
 	return token, nil
 }

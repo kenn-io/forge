@@ -2204,12 +2204,15 @@ token_env = "GITLAB_TOKEN_B"
 
 	_, err := Load(path)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "conflicting token_env")
+	assert.Contains(t, err.Error(), "platforms[1].token_env GITLAB_TOKEN_B")
 }
 
 func TestLoadTokenFileConflictErrorsOmitPaths(t *testing.T) {
-	for name, content := range map[string]string{
-		"platforms": `
+	for name, tc := range map[string]struct {
+		content string
+		entries []string
+	}{
+		"platforms": {entries: []string{"platforms[0].token_file", "platforms[1].token_file"}, content: `
 [[platforms]]
 type = "gitlab"
 host = "gitlab.example.com"
@@ -2219,8 +2222,8 @@ token_file = "/tokens/first"
 type = "gitlab"
 host = "gitlab.example.com"
 token_file = "/tokens/second"
-`,
-		"gitlab repos": `
+`},
+		"gitlab repos": {entries: []string{"repos[0] (group/one) token_file", "repos[1] (group/two) token_file"}, content: `
 [[repos]]
 platform = "gitlab"
 owner = "group"
@@ -2232,11 +2235,14 @@ platform = "gitlab"
 owner = "group"
 name = "two"
 token_file = "/tokens/second"
-`,
+`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Load(writeConfig(t, content))
+			_, err := Load(writeConfig(t, tc.content))
 			require.ErrorContains(t, err, "conflicting token source")
+			for _, entry := range tc.entries {
+				assert.Contains(t, err.Error(), entry)
+			}
 			assert.NotContains(t, err.Error(), "first")
 			assert.NotContains(t, err.Error(), "second")
 		})

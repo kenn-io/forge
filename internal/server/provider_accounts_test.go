@@ -90,6 +90,7 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bound=%t", bound), func(t *testing.T) {
 			dir := t.TempDir()
+			require.NoError(t, os.Chmod(dir, 0o700))
 			tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
 			content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 			srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
@@ -115,6 +116,7 @@ func TestConnectGitHubAccountReportsMissingWriteIdentity(t *testing.T) {
 
 func TestConnectGitHubAccountClearsCachedWriteCredential(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
@@ -142,6 +144,7 @@ func TestConnectGitHubAccountClearsCachedWriteCredential(t *testing.T) {
 
 func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "provider-tokens", "github-github.com.token")
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)
 	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
@@ -169,6 +172,7 @@ func TestConnectGitHubAccountIgnoresUnrelatedPendingRestart(t *testing.T) {
 
 func TestConnectGitHubAccountReportsRestartWithoutRouter(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
 	srv, _, _, syncer := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
 	srv.tokenSources = tokenauth.NewSourceSet(tokenauth.Options{})
@@ -188,6 +192,7 @@ func TestConnectGitHubAccountReportsRestartWithoutRouter(t *testing.T) {
 
 func TestConnectAccountReportsRestartWhenHostFailsToStart(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[repos]]\nowner = \"group\"\nname = \"project\"\nplatform = \"forgejo\"\nplatform_host = \"code.example.org\"\n", dir, serverfake.DefaultTestConfigContent)
 	srv, _, _, _ := setupTestServerWithConfigContent(t, content, &serverfake.MockGH{})
 	srv.SetProviderAccountConnector(
@@ -207,6 +212,7 @@ func TestStartCredentialedHostsAppliesCloneHTTPPolicy(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		t.Run(fmt.Sprintf("allow=%t", allow), func(t *testing.T) {
 			dir := t.TempDir()
+			require.NoError(t, os.Chmod(dir, 0o700))
 			content := fmt.Sprintf("data_dir = %q\n%s\n", dir, serverfake.DefaultTestConfigContent)
 			clones := gitclone.New(t.TempDir(), nil)
 			srv, _, cfgPath, syncer := setupTestServerWithConfigContentAndOptions(t, content, &serverfake.MockGH{}, ServerOptions{HostCheckAllowLoopbackAnyPort: true, Clones: clones})
@@ -266,6 +272,7 @@ func testGitHubAccountStartsHostDuringReload(t *testing.T) {
 
 func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
 	tokenPath := filepath.Join(dir, "existing.token")
 	require.NoError(t, os.WriteFile(tokenPath, nil, 0o600))
 	content := fmt.Sprintf("data_dir = %q\n%s\n[[platforms]]\ntype = \"github\"\nhost = \"github.com\"\ntoken_file = %q\n", dir, serverfake.DefaultTestConfigContent, tokenPath)

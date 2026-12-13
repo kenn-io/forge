@@ -332,13 +332,6 @@ func gitConfigTrue(value string) bool {
 	return err == nil && n != 0
 }
 
-// IsLinkedWorktree reports whether path is a checkout made by
-// `git worktree add`. Main checkouts, submodules, and bare repositories aren't.
-func IsLinkedWorktree(path string) bool {
-	gitDir, commonDir, err := resolveWorktreeGitDirs(path)
-	return err == nil && gitDir != commonDir
-}
-
 // resolveWorktreeGitDirs locates the worktree's private git directory (a
 // `.git` directory, or the target of the `.git` file written by
 // `git worktree add`) and the common directory holding refs, packed-refs,

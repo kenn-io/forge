@@ -203,7 +203,6 @@ func TestFilesystemRepositories(t *testing.T) {
 	delta := nested("Documents", "GitHub", "delta")
 	zeta := nested("source", "repos", "zeta")
 	epsilon := nested("code", "org", "epsilon")
-	nested("code", ".worktrees", "hidden")
 	nested("code", "org", "plain", "deep")
 	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
 	eta := nested("OneDrive", "Documents", "GitHub", "eta")
@@ -211,11 +210,14 @@ func TestFilesystemRepositories(t *testing.T) {
 		gitfixture.Run(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com",
 			"commit", "--allow-empty", "-m", "initial")
 	}
-	// A linked worktree in a visible folder isn't a repository of its own.
+	// Linked worktrees are listed, but not from inside a hidden folder.
 	commit(epsilon)
 	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", "worktrees", "fix-login"))
-	// A submodule also has a .git file and is still listed. Its superproject
-	// is the home folder, as in a dotfiles repository.
+	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", ".worktrees", "wt"))
+	fixLogin, err := filepath.EvalSymlinks(filepath.Join(home, "code", "worktrees", "fix-login"))
+	require.NoError(t, err)
+	// A submodule is listed too. Its superproject is the home folder, as in
+	// a dotfiles repository.
 	commit(eta)
 	gitfixture.Run(t, home, "init", "--initial-branch=main")
 	gitfixture.Run(t, home, "-c", "protocol.file.allow=always", "submodule", "add", eta, "dev/theta")
@@ -236,16 +238,17 @@ func TestFilesystemRepositories(t *testing.T) {
 		path  string
 		added bool
 	}{
-		"alpha":   {filepath.Join(code, "alpha"), true},
-		"beta":    {filepath.Join(physical, "beta"), false},
-		"bare":    {filepath.Join(physical, "bare"), false},
-		"custom":  {custom, true},
-		"gamma":   {developerRepo, false},
-		"delta":   {delta, false},
-		"zeta":    {zeta, false},
-		"epsilon": {epsilon, false},
-		"eta":     {eta, false},
-		"theta":   {theta, false},
+		"alpha":     {filepath.Join(code, "alpha"), true},
+		"beta":      {filepath.Join(physical, "beta"), false},
+		"bare":      {filepath.Join(physical, "bare"), false},
+		"custom":    {custom, true},
+		"gamma":     {developerRepo, false},
+		"fix-login": {fixLogin, false},
+		"delta":     {delta, false},
+		"zeta":      {zeta, false},
+		"epsilon":   {epsilon, false},
+		"eta":       {eta, false},
+		"theta":     {theta, false},
 	}
 	require.Len(t, found.Repositories, len(expected))
 	for _, repo := range found.Repositories {

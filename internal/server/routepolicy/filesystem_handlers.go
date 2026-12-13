@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/forge/internal/workspace"
 )
 
 type filesystemCompleteInput struct {
@@ -85,9 +84,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	}
 	add := func(dir string) {
 		path, err := pathidentity.CanonicalExisting(dir)
-		// Linked worktrees belong to a repository listed on its own. They're
-		// dropped here so the scan still doesn't descend into one.
-		if err != nil || workspace.IsLinkedWorktree(path) {
+		if err != nil {
 			return
 		}
 		if _, ok := seen[path]; ok {

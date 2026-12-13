@@ -380,6 +380,20 @@ describe("SettingsPage", () => {
     });
   });
 
+  it("labels each appearance control and leaves categories and cards without subtitles", async () => {
+    loadSettings.mockReturnValue(Effect.succeed(makeSettings()));
+
+    const { container } = renderWithAppRuntime(SettingsPage, {});
+
+    expect(await screen.findByRole("combobox", { name: /^Color theme:/, hidden: true })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: /^PR list layout:/, hidden: true })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "High contrast", hidden: true })).toBeTruthy();
+    for (const label of ["Color theme", "High contrast", "PR list layout"]) {
+      expect(screen.getByText(label, { selector: ".setting-label" })).toBeTruthy();
+    }
+    expect(container.querySelector(".kit-settings__item-summary, .kit-settings-section__description")).toBeNull();
+  });
+
   it("keeps the declared settings groups on a fleet spoke", async () => {
     const settings = makeSettings();
     settings.fleet.role = "spoke";

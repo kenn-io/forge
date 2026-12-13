@@ -122,7 +122,7 @@ describe("MobileWorklistView", () => {
     renderView("/m/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
 
-    const toggle = screen.getByRole("button", { name: "Filters" });
+    const toggle = screen.getByRole("button", { name: "Filter" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.click(toggle);
     const panel = screen.getByLabelText("Worklist filters");
@@ -130,14 +130,14 @@ describe("MobileWorklistView", () => {
     await fireEvent.click(screen.getByRole("option", { name: "Merge conflicts" }));
 
     expect(rowTitles()).toEqual(["Mirror host stub PR"]);
-    expect(screen.getByRole("button", { name: "Filters (1 on)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Filter (1 on)" }).getAttribute("aria-pressed")).toBe("true");
 
     cleanup();
     renderView("/m/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toEqual(["Mirror host stub PR"]));
 
     // The filters live for the page; clear them for later tests.
-    await fireEvent.click(screen.getByRole("button", { name: "Filters (1 on)" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter (1 on)" }));
     await fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(rowTitles()).toHaveLength(3);
   });
@@ -158,7 +158,7 @@ describe("MobileWorklistView", () => {
       },
     ]);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const panel = screen.getByLabelText("Worklist filters");
     const pick = async (from: string, to: string) => {
       await fireEvent.click(within(panel).getByRole("combobox", { name: `Involves me: ${from}` }));

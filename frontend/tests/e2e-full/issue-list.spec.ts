@@ -21,7 +21,7 @@ async function selectIssueState(page: Page, label: string): Promise<void> {
     return;
   }
 
-  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.locator(".kit-filter-dropdown__panel .kit-filter-dropdown__item", { hasText: label }).first().click();
 }
 
@@ -32,7 +32,7 @@ async function selectIssueGrouping(page: Page, label: string): Promise<void> {
     return;
   }
 
-  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   const compactLabel = label === "All" ? "Flat list" : label;
   await page.locator(".kit-filter-dropdown__panel .kit-filter-dropdown__item", { hasText: compactLabel }).click();
 }

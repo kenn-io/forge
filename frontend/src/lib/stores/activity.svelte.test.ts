@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { GeneratedClient } from "../api/generated-api.js";
+import { GeneratedProblemResponse, InvalidGeneratedErrorResponse } from "../api/runtime.js";
 import type { OwnedAppRuntime } from "../app/runtime.js";
 import type { ActivityItem, ActivitySettings, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
@@ -67,6 +68,29 @@ function settings(collapse: boolean, useWorkspaceActivityForRecency = false): Ac
 function makeStore() {
   return createActivityStore({ client: fakeClient });
 }
+
+describe("Activity load failures", () => {
+  it.each([
+    [
+      "a problem response",
+      new GeneratedProblemResponse({ status: 500 } as never, new Response(null, { status: 500 })),
+      500,
+    ],
+    ["an error without a problem body", new InvalidGeneratedErrorResponse("Bad gateway", 502), 502],
+    ["no answer", new TypeError("Failed to fetch"), undefined],
+  ])("reports the code for %s", async (_name, rejection, code) => {
+    const store = createActivityStore({
+      client: makeGeneratedClient({
+        ActivityService: { listActivity: () => Promise.reject(rejection) },
+      }),
+    });
+
+    store.loadActivity();
+
+    await vi.waitFor(() => expect(store.getActivityLoadError()).not.toBeNull(), { timeout: 5000 });
+    expect(store.getActivityLoadError()).toMatchObject({ code, unreachable: code === undefined });
+  });
+});
 
 describe("configured Activity filters", () => {
   const defaults = () => ({

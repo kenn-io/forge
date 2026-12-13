@@ -202,7 +202,7 @@ function count(selector: string): number {
 
 async function selectPullGrouping(label: string): Promise<void> {
   // The PR/issue list sidebar is 340px, below the 395px compact threshold, so the
-  // inline group buttons are CSS-hidden and grouping lives in the "Filters"
+  // inline group buttons are CSS-hidden and grouping lives in the "Filter"
   // compact dropdown. The "Group" section is last, so pick the last item whose
   // label matches (the State section may also expose an "All" entry).
   await vi.waitFor(

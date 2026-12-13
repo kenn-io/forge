@@ -304,8 +304,8 @@
     </div>
     <div class="compact-filter-menu">
       <FilterDropdown
-        label="Filters"
-        title="Filters"
+        label="Filter"
+        title="Filter"
         active={filterMenu.changed}
         showBadge={false}
         sections={filterMenu.sections}

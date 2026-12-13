@@ -336,8 +336,8 @@
       />
       <span class="worklist-filter-menu">
         <FilterDropdown
-          label="Filters"
-          title="Filters"
+          label="Filter"
+          title="Filter"
           active={filterMenu.count > 0}
           badgeCount={filterMenu.count}
           sections={filterMenu.sections}

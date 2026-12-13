@@ -1537,7 +1537,7 @@ describe("WorkspaceListSidebar", () => {
     });
     const { container, rerender } = render(WorkspaceListSidebar, { props: { selectedId: "ws-alice" } });
     await screen.findByText("First change");
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
     await fireEvent.click(
       within(screen.getByRole("dialog", { name: "Author" })).getByRole("button", { name: "alice" }),
@@ -1603,7 +1603,7 @@ describe("WorkspaceListSidebar", () => {
     const { container } = render(WorkspaceListSidebar, { props: { selectedId: "ws-open" } });
     await screen.findByText("Open change");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Merged or closed PRs" }));
     expect(rowTitles(container)).toEqual(["Merged change", "Closed change", "Ad hoc merged change"]);
     expect(container.querySelector(".sidebar-header-count")?.textContent).toBe("3/6");
@@ -1657,7 +1657,7 @@ describe("WorkspaceListSidebar", () => {
     const { container } = render(WorkspaceListSidebar, { props: { selectedId: "ws-pr" } });
     await screen.findByText("From pull request");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const originRow = () => screen.getByRole("button", { name: /^Created from issue/ });
     await fireEvent.click(originRow());
     expect(rowTitles(container)).toEqual(["From issue", "From Kata task"]);
@@ -2255,7 +2255,7 @@ describe("WorkspaceListSidebar", () => {
     });
     await screen.findByText("Newest created");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
 
     expect(screen.getByText("Sorting")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Org / repo" })).toBeTruthy();
@@ -2277,7 +2277,7 @@ describe("WorkspaceListSidebar", () => {
     });
     await screen.findByText("kenn-io/kenn-forge");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const hideOrgName = screen.getByRole("button", { name: "Hide org name" });
     await fireEvent.click(hideOrgName);
     expect(hideOrgName.classList.contains("active")).toBe(true);
@@ -2334,7 +2334,7 @@ describe("WorkspaceListSidebar", () => {
     });
     await screen.findByText("GitHub acme widgets");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Hide org name" }));
 
     expect(
@@ -2487,7 +2487,7 @@ describe("WorkspaceListSidebar", () => {
 
     expect(container.querySelector(".workspace-diff-stats")).toBeTruthy();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Show PR diff stats" }));
 
     expect(container.querySelector(".workspace-diff-stats")).toBeNull();

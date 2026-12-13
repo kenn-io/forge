@@ -53,6 +53,7 @@
     compact?: boolean;
     selectedItem?: SelectedActivityRef | null;
     selectedBranchCommit?: SelectedBranchCommitRef | null;
+    emptyText?: { title: string; description?: string };
   }
 
   type SelectedActivityRef = {
@@ -87,6 +88,7 @@
     compact = false,
     selectedItem = null,
     selectedBranchCommit = null,
+    emptyText = { title: "No activity found" },
   }: Props = $props();
 
   interface ItemGroup {
@@ -944,7 +946,7 @@
   {/each}
 
   {#if grouped.length === 0}
-    <EmptyState title="No activity found" />
+    <EmptyState align="top" {...emptyText} />
   {/if}
 </div>
 {#if mountedCount >= totalEntryCount}{@render children?.()}{/if}

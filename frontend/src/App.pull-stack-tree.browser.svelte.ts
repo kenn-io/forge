@@ -128,7 +128,7 @@ describe("PR sidebar stack tree", () => {
       await page.elementLocator(document.querySelector(".pull-list .compact-filter-menu button")!).click();
       await page.getByRole("button", { name: "Reset view", exact: true }).click();
     } else {
-      await page.getByRole("button", { name: "PR filters", exact: true }).click();
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
       await page.getByRole("button", { name: "Clear filters", exact: true }).click();
     }
     await vi.waitFor(() => expect(rowTitles()).toHaveLength(4));

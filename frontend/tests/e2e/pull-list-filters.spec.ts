@@ -111,7 +111,7 @@ async function mockPulls(page: Page) {
 }
 
 async function openPrFilters(page: Page): Promise<void> {
-  const standaloneTrigger = page.getByTitle("PR filters");
+  const standaloneTrigger = page.locator(".local-filter-menu").getByRole("button", { name: "Filter", exact: true });
   if (await standaloneTrigger.isVisible()) {
     await standaloneTrigger.click();
   } else {

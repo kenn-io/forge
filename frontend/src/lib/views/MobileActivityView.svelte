@@ -660,8 +660,8 @@
         placeholder="Search activity"
         searchAriaLabel="Search activity"
         filterAriaLabel={activity.getActivityAuthor()
-          ? `Filters · ${activity.getActivityAuthor()}`
-          : "Filters"}
+          ? `Filter · ${activity.getActivityAuthor()}`
+          : "Filter"}
         filterControls="mobile-activity-filters"
         {filtersExpanded}
         filtersActive={filtersExpanded || activeFilterCount > 0}

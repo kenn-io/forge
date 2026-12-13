@@ -426,7 +426,7 @@ describe("FocusListView search", () => {
   it.each(["mrs", "issues"] as const)("discloses %s filters from an icon-only control", async (listType) => {
     const { container } = render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
 
-    const filters = screen.getByRole("button", { name: "Filters" });
+    const filters = screen.getByRole("button", { name: "Filter" });
     expect(filters.textContent?.trim()).toBe("");
     expect(filters.getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector(".filter-bar")?.classList.contains("filter-bar--expanded")).toBe(false);
@@ -444,7 +444,7 @@ describe("FocusListView search", () => {
     render(FocusListView, { props: { listType, showRepoSelector: true, phonePresentation: true } });
 
     expect(screen.queryByRole("button", { name: "Select repository: Global" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Select repository: Global" }));
     await fireEvent.mouseDown(screen.getByRole("option", { name: "Backend" }));
 
@@ -461,7 +461,7 @@ describe("FocusListView search", () => {
     ["issues" as const, "Unassigned", setIssuesUnassigned, loadIssues],
   ])("uses the shared %s %s control on the phone", async (listType, label, setFilter, loadList) => {
     render(FocusListView, { props: { listType, repo: "acme/one", phonePresentation: true } });
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     loadList.mockClear();
 
     // A switch has no third state, so a filter with an opposite is an Any/Yes/No choice.
@@ -480,7 +480,7 @@ describe("FocusListView search", () => {
 
   it("filters issues by pull request references", async () => {
     render(FocusListView, { props: { listType: "issues", repo: "acme/one", phonePresentation: true } });
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     loadIssues.mockClear();
 
     await fireEvent.click(screen.getByRole("combobox", { name: /Referenced by PR/ }));
@@ -496,7 +496,7 @@ describe("FocusListView search", () => {
 
   it("filters issues by workspace", async () => {
     render(FocusListView, { props: { listType: "issues", repo: "acme/one", phonePresentation: true } });
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     loadIssues.mockClear();
 
     await fireEvent.click(screen.getByRole("combobox", { name: /Has workspace/ }));

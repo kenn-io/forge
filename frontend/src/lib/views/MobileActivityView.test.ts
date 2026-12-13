@@ -349,7 +349,7 @@ describe("MobileActivityView branch activity", () => {
   it("exposes the desktop event-type filters", async () => {
     render(MobileActivityView, { props: { onSelectItem } });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const comments = screen.getByRole<HTMLInputElement>("switch", { name: "Comments" });
     expect(comments.checked).toBe(true);
 
@@ -362,7 +362,7 @@ describe("MobileActivityView branch activity", () => {
     render(MobileActivityView, { props: { onSelectItem } });
     const mountedReads = loadActivity.mock.calls.length;
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     // A switch has no third state, so a filter with an opposite is a three-way choice.
     expect(screen.queryByRole("switch", { name: "Unassigned" })).toBeNull();
     await fireEvent.click(screen.getByRole("combobox", { name: /Unassigned/ }));
@@ -381,7 +381,7 @@ describe("MobileActivityView branch activity", () => {
     mergeQueued.value = initial;
     render(MobileActivityView, { props: { onSelectItem } });
     const mountedReads = loadActivity.mock.calls.length;
-    const filters = screen.getByRole("button", { name: "Filters" });
+    const filters = screen.getByRole("button", { name: "Filter" });
     expect(filters.getAttribute("aria-pressed")).toBe(String(initial !== undefined));
 
     await fireEvent.click(filters);
@@ -396,7 +396,7 @@ describe("MobileActivityView branch activity", () => {
     render(MobileActivityView, { props: { onSelectItem, onRepoChange } });
 
     expect(screen.queryByRole("button", { name: "Select repository: Global" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const repoPicker = screen.getByRole("button", { name: "Select repository: Global" });
     const filterPanel = screen.getByLabelText("Activity filters");
     expect(filterPanel.firstElementChild?.contains(repoPicker)).toBe(true);
@@ -414,7 +414,7 @@ describe("MobileActivityView branch activity", () => {
     render(MobileActivityView, { props: { onSelectItem } });
     const mountedReads = loadActivity.mock.calls.length;
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("combobox", { name: /State/ }));
     await fireEvent.click(screen.getByRole("option", { name: "Open" }));
     expect(setHideClosedMerged).toHaveBeenCalledWith(true);
@@ -430,7 +430,7 @@ describe("MobileActivityView branch activity", () => {
     render(MobileActivityView, { props: { onSelectItem } });
     const mountedReads = loadActivity.mock.calls.length;
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("combobox", { name: /Draft/ }));
     await fireEvent.click(screen.getByRole("option", { name: "No" }));
 
@@ -441,7 +441,7 @@ describe("MobileActivityView branch activity", () => {
   it("offers Any, Passing, and Failed CI", async () => {
     render(MobileActivityView, { props: { onSelectItem } });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("combobox", { name: /CI/ }));
     await fireEvent.click(screen.getByRole("option", { name: "Failed CI" }));
     expect(pullAttributeFilters.value).toEqual(["failed_ci"]);
@@ -566,7 +566,7 @@ describe("MobileActivityView branch activity", () => {
     });
 
     expect(screen.queryByRole("switch", { name: "PRs" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     const prs = screen.getByRole("switch", { name: "PRs" });
     const issues = screen.getByRole("switch", { name: "Issues" });
     expect((prs as HTMLInputElement).checked).toBe(true);
@@ -657,7 +657,7 @@ describe("MobileActivityView branch activity", () => {
       props: { onSelectItem },
     });
 
-    await fireEvent.click(getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(getByRole("button", { name: /^Filter\b/ }));
     const button = screen.getByRole<HTMLInputElement>("switch", { name: "Hide org name" });
     expect(button.checked).toBe(false);
 
@@ -669,7 +669,7 @@ describe("MobileActivityView branch activity", () => {
   it("keeps author filtering in the collapsed filter panel and summarizes it without a chip row", async () => {
     render(MobileActivityView, { props: { onSelectItem } });
 
-    const filters = screen.getByRole("button", { name: /^Filters/ });
+    const filters = screen.getByRole("button", { name: /^Filter\b/ });
     expect(filters.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByPlaceholderText("Search activity")).toBeTruthy();
 
@@ -683,10 +683,10 @@ describe("MobileActivityView branch activity", () => {
     cleanup();
     selectedAuthor.value = "Alice";
     render(MobileActivityView, { props: { onSelectItem } });
-    expect(screen.getByRole("button", { name: /Filters.*Alice/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Filter.*Alice/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear author filter Alice" })).toBeNull();
 
-    await fireEvent.click(screen.getByRole("button", { name: /Filters.*Alice/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /Filter.*Alice/ }));
     await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Anyone" }));
     expect(setActivityAuthor).toHaveBeenLastCalledWith(undefined);
@@ -1003,7 +1003,7 @@ describe("MobileActivityView notifications", () => {
       props: { onSelectItem },
     });
 
-    await fireEvent.click(getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(getByRole("button", { name: /^Filter\b/ }));
     const button = screen.getByRole<HTMLInputElement>("switch", { name: "Notifications" });
     expect(button.checked).toBe(true);
 

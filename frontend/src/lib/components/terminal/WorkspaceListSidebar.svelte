@@ -1824,7 +1824,7 @@
     </IconButton>
     <div class="workspace-sort">
       <FilterDropdown
-        label="Filters"
+        label="Filter"
         title="Filter workspaces"
         align="end"
         detail={author || sortLabel}

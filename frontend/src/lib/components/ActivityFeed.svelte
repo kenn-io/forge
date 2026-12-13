@@ -7,6 +7,7 @@
   import { parseSearchQuery } from "../utils/search-query.js";
   import {
     EmptyState,
+    LoadError,
     Spinner,
     Toggle,
     type TypeaheadOption,
@@ -278,6 +279,18 @@
     rollUpNonCommitActivity: false,
   }));
 
+  // A failed load replaces the view only when there are no rows left to show.
+  const failedLoad = $derived(
+    (activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0)
+      ? activity.getActivityLoadError()
+      : null,
+  );
+  const emptyText = $derived(
+    activity.getActivitySearch() || filterMenu.narrowed
+      ? { title: "No activity matches", description: "Adjust the search or clear filters." }
+      : { title: "No activity found" },
+  );
+
   const repoLabelFormatter = $derived.by(() =>
     createRepoLabelFormatter(
       displayItems.map(activityRepoIdentity),
@@ -456,7 +469,7 @@
 
     <div class="filters-wrap">
       <FilterDropdown
-        label={compactAuthor ? `Filters · ${compactAuthor}` : "Filters"}
+        label={compactAuthor ? `Filter · ${compactAuthor}` : "Filter"}
         title="View and filter activity"
         detail={compactAuthor ? "" : currentViewDetail}
         badgeCount={filterMenu.filterCount}
@@ -517,10 +530,12 @@
   </div>
 
   {#if activity.getActivityError()}
-    <div class="error-banner error-banner--action" role="alert">
-      <span>{activity.getActivityError()}</span>
-      <button type="button" onclick={() => activity.loadActivity()}>Retry</button>
-    </div>
+    {#if !failedLoad}
+      <div class="error-banner error-banner--action" role="alert">
+        <span>{activity.getActivityError()}</span>
+        <button type="button" onclick={() => activity.loadActivity()}>Retry</button>
+      </div>
+    {/if}
   {:else if includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
@@ -531,7 +546,15 @@
     </div>
   {/if}
 
-  {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
+  {#if failedLoad}
+    <LoadError
+      title="Can't load activity"
+      code={failedLoad.code}
+      unreachable={failedLoad.unreachable}
+      message={failedLoad.message}
+      onretry={() => activity.loadActivity()}
+    />
+  {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
     <ScrollBox label="Activity feed">
     <div class="table-container">
       <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
@@ -551,7 +574,7 @@
         </div>
       </div>
       </ScrollBox>
-    {:else if !(threadedEmpty && activity.getActivityError())}
+    {:else}
       <ActivityThreaded
         bind:viewport={threadedViewport}
         bind:mountedCount
@@ -564,6 +587,7 @@
         {compact}
         {selectedItem}
         {selectedBranchCommit}
+        {emptyText}
       >
         {#if activity.canLoadOlderItems()}
           <ListEndItem rows={activity.getOlderItems()} more={activity.canLoadOlderItems()} idle={!activity.isActivityLoading()} label="older items" onmore={activity.loadOlderItems} />
@@ -806,8 +830,8 @@
         </div>
       {/if}
 
-      {#if flatRows.length === 0 && !activity.isActivityLoading() && !activity.getActivityError()}
-        <EmptyState title={activity.canLoadMoreActivity() ? "No matches in loaded activity" : "No activity found"}>
+      {#if flatRows.length === 0 && !activity.isActivityLoading()}
+        <EmptyState align="top" {...activity.canLoadMoreActivity() ? { title: "No matches in loaded activity" } : emptyText}>
           {#if activity.canLoadMoreActivity()}
             <ListEndItem rows={activity.getMoreActivity()} more={activity.canLoadMoreActivity()} idle={!activity.isActivityLoading()} label="events" onmore={activity.loadMoreActivity} />
           {/if}

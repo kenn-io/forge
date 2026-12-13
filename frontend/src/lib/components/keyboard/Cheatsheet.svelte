@@ -115,7 +115,7 @@
   <Modal
     open
     ariaLabel="Keyboard shortcuts"
-    width={720}
+    width={880}
     frameId="cheatsheet"
     onClose={closeCheatsheet}
   >
@@ -131,71 +131,73 @@
         oninput={(value) => (filter = value)}
       />
       <div class="cheatsheet-body" {@attach overlayScrollbars({ axis: "y" })}>
-        {#if onThisViewActions.length > 0}
-        <section class="cheatsheet-section">
-          <div class="cheatsheet-section-header">On this view</div>
-          {#each onThisViewActions as action (action.id)}
-            <div class="cheatsheet-row">
-              <span class="cheatsheet-row-label">{action.label}</span>
-              <div class="cheatsheet-row-bindings">
-                {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
-                  {#if i > 0}
-                    <span class="cheatsheet-row-sep">or</span>
-                  {/if}
-                  <KbdBadge binding={b} />
-                {/each}
+        <div class="cheatsheet-columns">
+          {#if onThisViewActions.length > 0}
+          <section class="cheatsheet-section">
+            <div class="cheatsheet-section-header">On this view</div>
+            {#each onThisViewActions as action (action.id)}
+              <div class="cheatsheet-row">
+                <span class="cheatsheet-row-label">{action.label}</span>
+                <div class="cheatsheet-row-bindings">
+                  {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
+                    {#if i > 0}
+                      <span class="cheatsheet-row-sep">or</span>
+                    {/if}
+                    <KbdBadge binding={b} />
+                  {/each}
+                </div>
               </div>
-            </div>
-          {/each}
-        </section>
-      {/if}
-      {#if globalActions.length > 0}
-        <section class="cheatsheet-section">
-          <div class="cheatsheet-section-header">Global</div>
-          {#each globalActions as action (action.id)}
-            <div class="cheatsheet-row">
-              <span class="cheatsheet-row-label">{action.label}</span>
-              <div class="cheatsheet-row-bindings">
-                {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
-                  {#if i > 0}
-                    <span class="cheatsheet-row-sep">or</span>
-                  {/if}
-                  <KbdBadge binding={b} />
-                {/each}
-              </div>
-            </div>
-          {/each}
-        </section>
-      {/if}
-      {#if commandActions.length > 0}
-        <section class="cheatsheet-section">
-          <div class="cheatsheet-section-header">Commands</div>
-          {#each commandActions as action (action.id)}
-            <div class="cheatsheet-row">
-              <span class="cheatsheet-row-label">{action.label}</span>
-              <div class="cheatsheet-row-bindings"></div>
-            </div>
-          {/each}
-        </section>
-      {/if}
-      {#if componentEntries.length > 0}
-        <section class="cheatsheet-section">
-          <div class="cheatsheet-section-header">Component shortcuts</div>
-          {#each componentEntries as entry (entry.id)}
-            <div class="cheatsheet-row">
-              <span class="cheatsheet-row-label">{entry.label}</span>
-              <div class="cheatsheet-row-bindings">
-                {#each bindingsOf(entry.binding) as b, i (entry.id + ":" + i)}
-                  {#if i > 0}
-                    <span class="cheatsheet-row-sep">or</span>
-                  {/if}
-                  <KbdBadge binding={b} />
-                {/each}
-              </div>
-            </div>
-          {/each}
-        </section>
+            {/each}
+          </section>
         {/if}
+        {#if globalActions.length > 0}
+          <section class="cheatsheet-section">
+            <div class="cheatsheet-section-header">Global</div>
+            {#each globalActions as action (action.id)}
+              <div class="cheatsheet-row">
+                <span class="cheatsheet-row-label">{action.label}</span>
+                <div class="cheatsheet-row-bindings">
+                  {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
+                    {#if i > 0}
+                      <span class="cheatsheet-row-sep">or</span>
+                    {/if}
+                    <KbdBadge binding={b} />
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </section>
+        {/if}
+        {#if commandActions.length > 0}
+          <section class="cheatsheet-section">
+            <div class="cheatsheet-section-header">Commands</div>
+            {#each commandActions as action (action.id)}
+              <div class="cheatsheet-row">
+                <span class="cheatsheet-row-label">{action.label}</span>
+                <div class="cheatsheet-row-bindings"></div>
+              </div>
+            {/each}
+          </section>
+        {/if}
+        {#if componentEntries.length > 0}
+          <section class="cheatsheet-section">
+            <div class="cheatsheet-section-header">Component shortcuts</div>
+            {#each componentEntries as entry (entry.id)}
+              <div class="cheatsheet-row">
+                <span class="cheatsheet-row-label">{entry.label}</span>
+                <div class="cheatsheet-row-bindings">
+                  {#each bindingsOf(entry.binding) as b, i (entry.id + ":" + i)}
+                    {#if i > 0}
+                      <span class="cheatsheet-row-sep">or</span>
+                    {/if}
+                    <KbdBadge binding={b} />
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </section>
+          {/if}
+        </div>
       </div>
     </div>
   </Modal>
@@ -226,13 +228,18 @@
   .cheatsheet-body {
     overflow-y: auto;
     padding: 8px 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  }
+
+  /* Columns sit inside the scroller: on the fixed-height scroller itself they
+     would overflow sideways. */
+  .cheatsheet-columns {
+    columns: 2 320px;
+    column-gap: 32px;
   }
 
   .cheatsheet-section {
     padding: 4px 0;
+    break-inside: avoid-column;
   }
 
   .cheatsheet-section-header {
@@ -246,8 +253,9 @@
 
   .cheatsheet-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 4px 12px;
     padding: 6px 16px;
     color: var(--text-primary);
     font-size: var(--font-size-md);
@@ -261,7 +269,9 @@
   }
 
   .cheatsheet-row-bindings {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
     gap: 4px;

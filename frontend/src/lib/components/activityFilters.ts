@@ -82,6 +82,8 @@ export interface ActivityFilterMenu {
   desktopSections: FilterSection[];
   /** How many filter choices differ from their default, for a badge. */
   filterCount: number;
+  /** Something besides the search can be hiding rows. */
+  narrowed: boolean;
   /** Turns every filter off. View, time range, grouping, and item types stay. */
   reset: () => void;
 }
@@ -311,6 +313,7 @@ export function activityFilterMenu({
     // Desktop shows the item types as toolbar toggles, so its menu leaves them out.
     desktopSections: [...filterSections, ...desktopLayout, timeRange, view],
     filterCount: countFilters([...filterSections, view]),
+    narrowed: countFilters(filterSections) > 0 || itemTypes.some((item) => !item.active),
     reset: () => {
       resetSections([...filterSections, view]);
       applyTypes();

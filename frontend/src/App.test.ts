@@ -314,7 +314,7 @@ describe("App feature routes", () => {
   it("loads infrequent screens only when their route is opened", async () => {
     const { default: App } = await import("./App.svelte");
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading" })).toBeNull());
     expect(featureImports.coldScreens).toEqual([]);
 
     const { navigate } = await import("./lib/stores/router.svelte.ts");
@@ -349,7 +349,7 @@ describe("App feature routes", () => {
     const { default: App } = await import("./App.svelte");
 
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.getByText("Loading")).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy());
     await waitFor(() => expect(featureImports.docs).toBe(1));
 
     expect(screen.queryByTestId("docs-feature")).toBeNull();
@@ -364,7 +364,7 @@ describe("App feature routes", () => {
     const { default: App } = await import("./App.svelte");
 
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading" })).toBeNull());
 
     const { navigate } = await import("./lib/stores/router.svelte.ts");
 
@@ -386,7 +386,7 @@ describe("App feature routes", () => {
   it("renders flashes raised through the shared store in the app-mounted kit banner", async () => {
     const { default: App } = await import("./App.svelte");
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading" })).toBeNull());
 
     // Import through the same facade every caller uses. This guards the
     // single-module-instance invariant the flash unification depends on: if

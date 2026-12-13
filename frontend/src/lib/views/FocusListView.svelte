@@ -504,8 +504,8 @@
       <span class="count-badge">{itemCount}{listCapped ? "+" : ""} {itemLabel}</span>
       {#if !phonePresentation}
         <FilterDropdown
-          label="Filters"
-          title="Filters"
+          label="Filter"
+          title="Filter"
           active={filterMenu.changed}
           badgeCount={filterMenu.filterCount}
           sections={filterMenu.sections}

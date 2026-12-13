@@ -453,7 +453,7 @@ test.describe("workspace session activity across item surfaces", () => {
         });
         await botPhonePage.goto(`${server.info.base_url}/m`);
         await mobileSettingsLoaded;
-        await botPhonePage.getByRole("button", { name: /^Filters/ }).click();
+        await botPhonePage.getByRole("button", { name: /^Filter\b/ }).click();
         await botPhonePage.getByRole("combobox", { name: /Time range/ }).click();
         await botPhonePage.getByRole("option", { name: "24h" }).click();
         const botPullCard = botPhonePage.locator(".mobile-activity-card", { hasText: botPullTitle });

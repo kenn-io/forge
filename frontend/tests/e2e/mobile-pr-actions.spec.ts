@@ -111,7 +111,7 @@ test("phone PR list keyboard focus moves row to row and the search field shows o
   const wrapper = page.locator(".mobile-triage-search-bar__search .kit-text-input");
   const restingBorder = await wrapper.evaluate((el) => getComputedStyle(el).borderTopColor);
 
-  await page.getByRole("button", { name: "Filters" }).focus();
+  await page.getByRole("button", { name: "Filter", exact: true }).focus();
   await page.keyboard.press("Shift+Tab");
   const search = page.getByRole("searchbox", { name: "Search PRs" });
   await expect(search).toBeFocused();
@@ -122,7 +122,7 @@ test("phone PR list keyboard focus moves row to row and the search field shows o
   await expect(wrapper).toHaveCSS("outline-style", "none");
 
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Filters" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Filter", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Menu" })).toBeFocused();
   await page.keyboard.press("Tab");

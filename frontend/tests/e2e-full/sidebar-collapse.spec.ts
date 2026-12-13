@@ -177,7 +177,7 @@ async function expectPullLocalFilterIconOnly(filterBar: Locator): Promise<void> 
 async function expectPullLocalFilterLabeled(filterBar: Locator): Promise<void> {
   await expectExpandedFilterBar(filterBar);
   const localFilter = filterBar.locator(".local-filter-menu");
-  await expect(localFilter.locator(".kit-filter-dropdown__trigger-label")).toHaveText("PR filters");
+  await expect(localFilter.locator(".kit-filter-dropdown__trigger-label")).toHaveText("Filter");
   await expect(localFilter.locator(".kit-filter-dropdown__trigger-label")).not.toHaveCSS("display", "none");
 }
 

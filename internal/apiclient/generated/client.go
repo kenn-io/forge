@@ -72626,6 +72626,7 @@ type FilesystemRepositoriesOutputBody struct {
 	Schema       *string           `json:"$schema,omitempty"`
 	HomeDir      string            `json:"home_dir"`
 	Repositories []LocalRepository `json:"repositories"`
+	SearchedDirs []string          `json:"searched_dirs"`
 }
 
 type FilesystemValidateRepoOutputBody struct {

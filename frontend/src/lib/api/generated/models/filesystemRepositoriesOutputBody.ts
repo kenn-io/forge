@@ -8,4 +8,5 @@ export interface FilesystemRepositoriesOutputBody {
   readonly $schema?: string;
   home_dir: string;
   repositories: LocalRepository[];
+  searched_dirs: string[];
 }

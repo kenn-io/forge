@@ -23,6 +23,7 @@ export class LocalRepositories {
   error = $state<string | null>(null);
   draft = $state("");
   homeDir = $state("");
+  searchedDirs = $state<string[]>([]);
 
   scan() {
     return listLocalRepositories().pipe(
@@ -30,8 +31,9 @@ export class LocalRepositories {
         onFailure: (failure) => {
           this.error = projectIntakeFailureMessage(failure);
         },
-        onSuccess: ({ repositories, home_dir }) => {
+        onSuccess: ({ repositories, home_dir, searched_dirs }) => {
           this.homeDir = home_dir;
+          this.searchedDirs = searched_dirs;
           for (const repo of repositories) {
             const existing = this.rows.find((row) => row.path === repo.local_path);
             if (existing) {

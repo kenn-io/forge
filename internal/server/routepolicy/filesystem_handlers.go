@@ -1,6 +1,7 @@
 package routepolicy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/gitlayout"
 	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
@@ -52,6 +54,7 @@ type filesystemRepositoriesOutput struct {
 	Body struct {
 		HomeDir      string            `json:"home_dir"`
 		Repositories []localRepository `json:"repositories"`
+		SearchedDirs []string          `json:"searched_dirs"`
 	}
 }
 
@@ -72,7 +75,7 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 		if project.IsStale {
 			continue
 		}
-		path, err := pathidentity.CanonicalExisting(project.LocalPath)
+		path, err := pathidentity.CanonicalExisting(repositoryMainCheckout(project.LocalPath))
 		if err != nil {
 			path = filepath.Clean(project.LocalPath)
 		}
@@ -81,37 +84,92 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: project.DisplayName, LocalPath: project.LocalPath, Added: true})
 		}
 	}
-	for _, folder := range []string{"code", "src", "projects", "dev", "repos", "git", "Developer"} {
+	for _, folder := range []string{
+		"code", "src", "projects", "dev", "repos", "git", "Developer",
+		"Documents/GitHub", "OneDrive/Documents/GitHub", "source/repos",
+		"worktrees", "workspace", "Workspace", "Projects", "Code", "IdeaProjects",
+		"PycharmProjects", "WebstormProjects", "GolandProjects", "AndroidStudioProjects",
+		"conductor/workspaces", ".codex/worktrees", ".cursor/worktrees", ".t3/worktrees",
+	} {
 		dir := filepath.Join(home, folder)
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !completionEntryIsDir(dir, entry) {
+		out.Body.SearchedDirs = append(out.Body.SearchedDirs, dir)
+		for _, child := range childDirs(dir) {
+			if isRepositoryDir(child) {
+				addFilesystemRepository(&out.Body.Repositories, seen, child)
 				continue
 			}
-			path, err := pathidentity.CanonicalExisting(filepath.Join(dir, entry.Name()))
-			if err != nil {
+			// One level deeper finds owner folders such as code/org/name.
+			// Skip hidden folders inside each search root.
+			if strings.HasPrefix(filepath.Base(child), ".") {
 				continue
 			}
-			if _, ok := seen[path]; ok {
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
-				head, headErr := os.Stat(filepath.Join(path, "HEAD"))
-				objects, objectsErr := os.Stat(filepath.Join(path, "objects"))
-				refs, refsErr := os.Stat(filepath.Join(path, "refs"))
-				if headErr != nil || head.IsDir() || objectsErr != nil || !objects.IsDir() || refsErr != nil || !refs.IsDir() {
-					continue
+			for _, nested := range childDirs(child) {
+				if isRepositoryDir(nested) {
+					addFilesystemRepository(&out.Body.Repositories, seen, nested)
 				}
 			}
-			seen[path] = len(out.Body.Repositories)
-			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: entry.Name(), LocalPath: path})
 		}
 	}
 	sort.Slice(out.Body.Repositories, func(i, j int) bool { return out.Body.Repositories[i].LocalPath < out.Body.Repositories[j].LocalPath })
 	return out, nil
+}
+
+func addFilesystemRepository(repositories *[]localRepository, seen map[string]int, dir string) {
+	dir = repositoryMainCheckout(dir)
+	path, err := pathidentity.CanonicalExisting(dir)
+	if err != nil {
+		return
+	}
+	if _, ok := seen[path]; ok {
+		return
+	}
+	seen[path] = len(*repositories)
+	*repositories = append(*repositories, localRepository{Name: filepath.Base(dir), LocalPath: path})
+}
+
+// repositoryMainCheckout maps a linked worktree to its main checkout or bare repository.
+func repositoryMainCheckout(path string) string {
+	resolved, _ := pathidentity.CanonicalExisting(path) // a symlink would misplace a relative gitdir
+	dirs, err := gitlayout.Resolve(cmp.Or(resolved, path))
+	if err != nil || filepath.Dir(dirs.GitDir) != filepath.Join(dirs.CommonDir, "worktrees") {
+		return path
+	}
+	return strings.TrimSuffix(dirs.CommonDir, string(filepath.Separator)+".git")
+}
+
+// childDirs lists the directories directly inside dir, including
+// symlinked ones. A missing or unreadable dir has none.
+func childDirs(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if completionEntryIsDir(dir, entry) {
+			dirs = append(dirs, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return dirs
+}
+
+// isRepositoryDir reports whether path is a working checkout or a bare
+// repository. It only stats files so the setup scan stays cheap.
+func isRepositoryDir(path string) bool {
+	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
+		return true
+	}
+	head, err := os.Stat(filepath.Join(path, "HEAD"))
+	if err != nil || head.IsDir() {
+		return false
+	}
+	for _, name := range []string{"objects", "refs"} {
+		info, err := os.Stat(filepath.Join(path, name))
+		if err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Handlers) CompleteFilesystemPath(

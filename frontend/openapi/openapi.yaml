@@ -3907,9 +3907,14 @@ components:
           items:
             $ref: "#/components/schemas/LocalRepository"
           type: array
+        searched_dirs:
+          items:
+            type: string
+          type: array
       required:
         - home_dir
         - repositories
+        - searched_dirs
       type: object
     FilesystemValidateRepoOutputBody:
       additionalProperties: false

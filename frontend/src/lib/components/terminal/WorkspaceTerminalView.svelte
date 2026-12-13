@@ -5524,6 +5524,7 @@
                     commitsAhead: workspace.commits_ahead,
                     commitsVsPRHead: workspace.commits_vs_pr_head,
                     branchUpstreamMissing: workspace.branch_upstream_missing,
+                    projectBacked: Boolean(workspace.project_id),
                   }}
                 />
               {:else}

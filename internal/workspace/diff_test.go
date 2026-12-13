@@ -501,6 +501,46 @@ func TestWorktreeDiffAgainstPushedBranchWithoutTrackingBranch(t *testing.T) {
 	require.Nil(diff)
 }
 
+func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	work := filepath.Join(root, "work")
+	commit := func(dir, name string) {
+		require.NoError(os.WriteFile(filepath.Join(dir, name), []byte(name+"\n"), 0o644))
+		runWorkspaceTestGit(t, dir, "add", ".")
+		runWorkspaceTestGit(t, dir, "commit", "-m", name)
+	}
+	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", repo)
+	runWorkspaceTestGit(t, repo, "config", "user.email", "t@test.com")
+	runWorkspaceTestGit(t, repo, "config", "user.name", "Test")
+	commit(repo, "base.txt")
+	runWorkspaceTestGit(t, repo, "worktree", "add", "-b", "feature", work)
+	commit(work, "first.txt")
+	commit(work, "second.txt")
+	require.NoError(os.WriteFile(filepath.Join(work, "untracked.txt"), []byte("new\n"), 0o644))
+	commit(repo, "later.txt")
+
+	spec := DiffSnapshotSpec{WorktreePath: work, Base: WorktreeDiffBasePushed, ProjectPath: repo}
+	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), spec)
+	require.NoError(err)
+	require.True(ok)
+	diff, err := PrepareDiffSnapshot(t.Context(), resolved)
+	require.NoError(err)
+	paths := make([]string, 0, len(diff.Files))
+	for _, file := range diff.Files {
+		paths = append(paths, file.Path)
+	}
+	assert.ElementsMatch([]string{"first.txt", "second.txt", "untracked.txt"}, paths)
+
+	runWorkspaceTestGit(t, repo, "checkout", "--orphan", "pages")
+	commit(repo, "page.txt")
+	_, ok, err = ResolveDiffSnapshotSpec(t.Context(), spec)
+	require.NoError(err)
+	assert.False(ok)
+}
+
 func TestWorktreeDiffRendersUntrackedSymlinkTarget(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

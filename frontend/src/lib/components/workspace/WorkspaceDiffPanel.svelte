@@ -21,6 +21,7 @@
     disabled?: boolean;
     showMergeTarget?: boolean;
     defaultBase?: WorkspaceDiffBase | null;
+    branchStart?: boolean;
   }
 
   const {
@@ -38,6 +39,7 @@
     disabled = false,
     showMergeTarget = true,
     defaultBase = null,
+    branchStart = false,
   }: Props = $props();
   const { diff } = getStores();
 
@@ -118,8 +120,8 @@
         class="scope-btn scope-btn--wide"
         class:scope-btn--active={base === "pushed"}
         aria-pressed={base === "pushed"}
-        aria-label="Compare with pushed branch"
-        title="Pushed branch"
+        aria-label={branchStart ? "Compare with branch start" : "Compare with pushed branch"}
+        title={branchStart ? "Branch start" : "Pushed branch"}
         disabled={disabled}
         onclick={() => selectBase("pushed")}
       >

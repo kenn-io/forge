@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -988,6 +989,35 @@ func worktreeMergeTargetBaseRef(
 		}
 	}
 	return "", false, nil
+}
+
+// worktreeForkPointBaseRef returns the newest commit shared by the worktree and
+// the commit checked out at projectPath. It is unavailable when that checkout
+// has no commit or shares no history with the worktree.
+func worktreeForkPointBaseRef(
+	ctx context.Context,
+	dir string,
+	projectPath string,
+) (string, bool, error) {
+	out, err := worktreeGitOutput(
+		ctx, projectPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}",
+	)
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("git rev-parse: %w", err)
+	}
+	out, err = worktreeGitOutput(
+		ctx, dir, "merge-base", strings.TrimSpace(string(out)), "HEAD",
+	)
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("git merge-base: %w", err)
+	}
+	return strings.TrimSpace(string(out)), true, nil
 }
 
 func worktreeGitOutput(

@@ -279,3 +279,55 @@ func setupDiscoveryWorktrees(t *testing.T, home, code, epsilon string) string {
 	require.NoError(t, os.Symlink(submodule, filepath.Join(home, "worktrees", "submodule")))
 	return submodule
 }
+
+func TestFilesystemRepositoriesWorktreeIdentity(t *testing.T) {
+	for _, scenario := range []string{"registered worktree", "symlink with relative gitdir"} {
+		t.Run(scenario, func(t *testing.T) {
+			home := gitfixture.ScratchDir(t)
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			main := filepath.Join(gitfixture.ScratchDir(t), "main")
+			require.NoError(t, os.MkdirAll(main, 0o755))
+			gitfixture.Run(t, main, "init", "--initial-branch=main")
+			gitfixture.Run(t, main, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
+			code := filepath.Join(home, "code")
+			require.NoError(t, os.MkdirAll(code, 0o755))
+			worktree := filepath.Join(code, "checkout")
+			if scenario == "symlink with relative gitdir" {
+				worktree = filepath.Join(gitfixture.ScratchDir(t), "checkout")
+			}
+			gitfixture.Run(t, main, "worktree", "add", worktree)
+			srv, database := servertest.SetupTestServer(t)
+			if scenario == "registered worktree" {
+				_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "checkout", LocalPath: worktree})
+				require.NoError(t, err)
+			} else {
+				gitDir := filepath.Join(main, ".git", "worktrees", "checkout")
+				relative, err := filepath.Rel(worktree, gitDir)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+relative+"\n"), 0o644))
+				require.NoError(t, os.Symlink(worktree, filepath.Join(code, "checkout")))
+			}
+			ts := httptest.NewServer(srv)
+			defer ts.Close()
+			resp := serverfake.HttpDo(t, ts, http.MethodGet, "/api/v1/filesystem/repositories", nil)
+			defer resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			var body struct {
+				Repositories []struct {
+					LocalPath string `json:"local_path"`
+					Added     bool   `json:"added"`
+				} `json:"repositories"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			require.Len(t, body.Repositories, 1)
+			if scenario == "registered worktree" {
+				assert.Equal(t, worktree, body.Repositories[0].LocalPath)
+				assert.True(t, body.Repositories[0].Added)
+			} else {
+				assert.Equal(t, main, body.Repositories[0].LocalPath)
+				assert.False(t, body.Repositories[0].Added)
+			}
+		})
+	}
+}

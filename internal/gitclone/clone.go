@@ -1770,7 +1770,7 @@ func basicAuthCredential(platform, host, token string) (string, string) {
 func (m *Manager) PushCredential(
 	ctx context.Context, platform, host, owner, name string,
 ) (string, string, error) {
-	ctx = WithRequiredCredential(tokenauth.WithMutationAuth(ctx))
+	ctx = tokenauth.WithMutationAuth(ctx)
 	token, err := resolveGitToken(
 		ctx, m.sourceForRepo(platform, host, owner, name), host, true,
 	)

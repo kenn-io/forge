@@ -33,22 +33,21 @@ func (m *Manager) SetGitCredentialHelper(executable, configPath string) {
 // fail the checks that retry and PR refresh run on that checkout.
 func (m *Manager) gitCredentialRemote(
 	ctx context.Context, ws *Workspace, dir string,
-) (*url.URL, error) {
-	if m.clones == nil || ws.ExternalWorktree ||
-		ws.ProjectID != "" || ws.ItemType != db.WorkspaceItemTypePullRequest ||
-		ws.MRHeadRepo != nil {
-		return nil, ErrGitCredentialNotServed
+) (remoteURL *url.URL, commonDir string, err error) {
+	if ws.ExternalWorktree || ws.ProjectID != "" ||
+		ws.ItemType != db.WorkspaceItemTypePullRequest || ws.MRHeadRepo != nil {
+		return nil, "", ErrGitCredentialNotServed
 	}
-	commonDir, err := worktreeCommonGitDir(ctx, dir)
+	commonDir, err = worktreeCommonGitDir(ctx, dir)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	managed, err := m.existingWorktreeUsesManagedClone(ctx, commonDir, ws)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !managed {
-		return nil, ErrGitCredentialNotServed
+		return nil, "", ErrGitCredentialNotServed
 	}
 	remote := "origin"
 	upstream, err := currentBranchUpstream(ctx, dir)
@@ -56,15 +55,15 @@ func (m *Manager) gitCredentialRemote(
 	case err == nil:
 		remote = upstream.remote
 	case !errors.Is(err, ErrWorktreeNoUpstream):
-		return nil, err
+		return nil, "", err
 	}
-	remoteURL, err := m.clones.PushRemoteURL(
+	remoteURL, err = m.clones.PushRemoteURL(
 		ctx, ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName, remote, dir,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrGitCredentialNotServed, err)
+		return nil, "", fmt.Errorf("%w: %w", ErrGitCredentialNotServed, err)
 	}
-	return remoteURL, nil
+	return remoteURL, commonDir, nil
 }
 
 // configureGitCredentialHelper records Forge's helper in the worktree's own
@@ -75,14 +74,10 @@ func (m *Manager) configureGitCredentialHelper(
 	if len(m.gitCredentialCommand) == 0 {
 		return nil
 	}
-	remoteURL, err := m.gitCredentialRemote(ctx, ws, dir)
+	remoteURL, commonDir, err := m.gitCredentialRemote(ctx, ws, dir)
 	if errors.Is(err, ErrGitCredentialNotServed) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	commonDir, err := worktreeCommonGitDir(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -115,7 +110,7 @@ func (m *Manager) GitCredential(
 	if ws == nil {
 		return "", "", ErrWorkspaceNotFound
 	}
-	remoteURL, err := m.gitCredentialRemote(ctx, ws, ws.WorktreePath)
+	remoteURL, _, err := m.gitCredentialRemote(ctx, ws, ws.WorktreePath)
 	if err != nil {
 		return "", "", err
 	}

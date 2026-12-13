@@ -95,11 +95,8 @@ func getGitCredential(
 		PathParams: &generated.GetWorkspaceGitCredentialPath{ID: workspaceID},
 		Body:       &generated.GetWorkspaceGitCredentialBody{Protocol: fields["protocol"], Host: fields["host"]},
 	})
-	if errors.Is(err, context.Canceled) {
-		return err
-	}
-	if response == nil || response.JSON200 == nil {
-		return nil
+	if err != nil || response == nil || response.JSON200 == nil {
+		return nil //nolint:nilerr // Git carries on without Forge's answer
 	}
 	basic := base64.StdEncoding.EncodeToString(
 		[]byte(response.JSON200.Username + ":" + response.JSON200.Password),

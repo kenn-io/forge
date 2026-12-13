@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
@@ -86,6 +87,18 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
+		}
+		// Git sends a push larger than its post buffer chunked, which CGI
+		// refuses.
+		if len(r.TransferEncoding) > 0 {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+			r.TransferEncoding = nil
 		}
 		backend.ServeHTTP(w, r)
 	}))
@@ -228,6 +241,15 @@ func TestWorkspaceGitPushUsesForgeTokenE2E(t *testing.T) {
 	assert.Contains(string(offered), "ephemeral=1\n")
 	assert.Positive(asked.Load())
 	assert.NotContains(git(worktree, "config", "--list"), gitCredentialTestToken)
+
+	// A push over Git's default 1 MiB post buffer signs in too. Random bytes
+	// keep the pack that large.
+	large := make([]byte, 2<<20)
+	_, err = rand.Read(large)
+	require.NoError(err)
+	require.NoError(os.WriteFile(filepath.Join(worktree, "large.bin"), large, 0o600))
+	git(worktree, "add", "large.bin")
+	push()
 
 	// Another repository on the same host never reaches Forge's helper.
 	before := asked.Load()

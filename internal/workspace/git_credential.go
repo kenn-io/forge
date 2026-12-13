@@ -21,6 +21,9 @@ var ErrGitCredentialNotServed = errors.New("forge serves no git credential for t
 // keeps every other helper at the same key.
 const gitCredentialMarker = " git-credential --workspace "
 
+// gitCredentialPostBuffer is 100 MiB.
+const gitCredentialPostBuffer = "104857600"
+
 // SetGitCredentialHelper makes workspaces for same-repository pull requests
 // ask this Forge for a token when the user's other Git sign-ins give none.
 // dataDir is this Forge's resolved data directory: the helper runs inside the
@@ -95,6 +98,14 @@ func (m *Manager) configureGitCredentialHelper(
 			"credential."+remoteURL.String()+".helper", helper, gitCredentialMarker,
 		); err != nil {
 			return fmt.Errorf("configure workspace git credential helper: %w", err)
+		}
+		// Past its post buffer, 1 MiB by default, Git streams a push that it
+		// cannot resend after a 401, so the helper's answer never gets used.
+		if _, err := gitCombinedOutput(
+			ctx, dir, "config", "--worktree",
+			"http."+remoteURL.String()+".postBuffer", gitCredentialPostBuffer,
+		); err != nil {
+			return fmt.Errorf("configure workspace git post buffer: %w", err)
 		}
 		return nil
 	})

@@ -1,0 +1,73 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { render } from "vitest-browser-svelte";
+
+import "../../../app.css";
+import type { SearchByMeaningStatus } from "../../api/generated/models/index.js";
+import SearchByMeaningSettings from "./SearchByMeaningSettings.svelte";
+import { appRuntimeHarness } from "../../../test/appRuntimeHarness.js";
+
+const Harness = appRuntimeHarness(SearchByMeaningSettings);
+
+async function renderState(overrides: Partial<SearchByMeaningStatus>) {
+  const status: SearchByMeaningStatus = {
+    state: "on",
+    download_bytes: 0,
+    ollama_available: false,
+    repairable: false,
+    downloaded: 0,
+    total: 0,
+    ...overrides,
+  };
+  vi.stubGlobal("fetch", async () => Response.json(status));
+  const screen = await render(Harness, {
+    props: { component: SearchByMeaningSettings, componentProps: { onRestarted: vi.fn() } },
+  });
+
+  const turnOff = page.getByRole("button", { name: "Turn off" });
+  await expect.element(turnOff).toBeVisible();
+  const button = turnOff.element();
+  const wrapper = button.closest<HTMLElement>(".status-row")!;
+  return { container: screen.container, wrapper, row: wrapper.firstElementChild!, button };
+}
+
+describe("SearchByMeaningSettings Turn off layout (browser)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const states: [string, Partial<SearchByMeaningStatus>][] = [
+    ["on", { state: "on" }],
+    ["repairable", { state: "unavailable", repairable: true }],
+  ];
+
+  describe.each(states)("%s", (_name, status) => {
+    it("puts Turn off beside the row on desktop", async () => {
+      await page.viewport(1280, 800);
+      const { container, wrapper, row, button } = await renderState(status);
+      const outer = wrapper.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const buttonBox = button.getBoundingClientRect();
+
+      expect(outer.width).toBeCloseTo(container.getBoundingClientRect().width, 0);
+      expect(buttonBox.left).toBeGreaterThanOrEqual(rowBox.right);
+      expect(buttonBox.right).toBeLessThanOrEqual(outer.right + 0.5);
+      expect(buttonBox.top).toBeLessThan(rowBox.bottom);
+      expect(buttonBox.bottom).toBeGreaterThan(rowBox.top);
+    });
+
+    it("puts Turn off below a full-width row on a phone", async () => {
+      await page.viewport(390, 800);
+      const { container, wrapper, row, button } = await renderState(status);
+      const outer = wrapper.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const buttonBox = button.getBoundingClientRect();
+
+      expect(outer.width).toBeCloseTo(container.getBoundingClientRect().width, 0);
+      expect(rowBox.width).toBeCloseTo(outer.width, 0);
+      expect(buttonBox.top).toBeGreaterThanOrEqual(rowBox.bottom);
+      expect(buttonBox.left).toBeCloseTo(outer.left, 0);
+      expect(buttonBox.right).toBeLessThanOrEqual(outer.right + 0.5);
+    });
+  });
+});

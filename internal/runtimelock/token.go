@@ -129,14 +129,19 @@ func isPrivateFile(path string) bool {
 	return err == nil && info.Mode().Perm()&0o077 == 0
 }
 
-// ReadAuthToken returns the token under dataDir, or "" when absent.
+// ReadAuthToken returns the token under dataDir, or "" when absent. It
+// refuses a token others can access.
 func ReadAuthToken(dataDir string) (string, error) {
-	token, err := readTokenFile(AuthTokenPath(dataDir))
+	path := AuthTokenPath(dataDir)
+	token, err := readTokenFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("read auth token: %w", err)
+	}
+	if token != "" && !isPrivateFile(path) {
+		return "", fmt.Errorf("read auth token: file is not private: %w", fs.ErrPermission)
 	}
 	return token, nil
 }

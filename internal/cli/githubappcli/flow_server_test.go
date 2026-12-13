@@ -1,9 +1,13 @@
 package githubappcli
 
 import (
+	"bytes"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/internal/githubapp/ui"
+	"go.kenn.io/forge/internal/secretfile"
+	"go.kenn.io/forge/internal/testutil/secrettest"
 )
 
 // TestFlowServerServesEmbeddedAssetsAndFlowContract pins the loopback
@@ -134,4 +140,68 @@ func TestWritePrivateKeyRejectsHostileSlugs(t *testing.T) {
 	other, err := writePrivateKey(io.Discard, configPath, "ghe.example.com", "kenn-forge-3f9a2c", "pem-2")
 	require.NoError(err)
 	assert.NotEqual(path, other, "per-host keys must not collide")
+}
+
+// TestWritePrivateKeyUnderGroupWritableConfigDir pins that a new key passes
+// the reader's parent check when the config directory came from umask 002.
+func TestWritePrivateKeyUnderGroupWritableConfigDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	dir := secrettest.Dir(t)
+	require.NoError(os.Chmod(dir, 0o775))
+
+	path, err := writePrivateKey(io.Discard, filepath.Join(dir, "config.toml"), "github.com", "app", "pem-bytes")
+	require.NoError(err)
+	_, err = secretfile.Read(path)
+	require.NoError(err)
+}
+
+// TestWritePrivateKeyKeepsUnreadableKey pins that a key the daemon would
+// reject is kept, since GitHub returns it only once, and reported.
+func TestWritePrivateKeyKeepsUnreadableKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	parent := secrettest.Dir(t)
+	dir := filepath.Join(parent, "config")
+	require.NoError(os.Mkdir(dir, 0o700))
+	require.NoError(os.Chmod(parent, 0o775))
+
+	var out bytes.Buffer
+	path, err := writePrivateKey(&out, filepath.Join(dir, "config.toml"), "github.com", "app", "pem-bytes")
+	require.NoError(err)
+	assert.FileExists(path)
+	assert.Contains(out.String(), "parent directory is writable by group or others")
+}
+
+// TestWritePrivateKeyErrorsOmitPath pins that key write failures, which can
+// reach logs, do not say where keys live.
+func TestWritePrivateKeyErrorsOmitPath(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := secrettest.Dir(t)
+	configPath := filepath.Join(dir, "config.toml")
+	_, err := writePrivateKey(io.Discard, configPath, "github.com", "app", "pem")
+	require.NoError(err)
+
+	_, err = writePrivateKey(io.Discard, configPath, "github.com", "app", "pem")
+	require.Error(err)
+	require.ErrorContains(err, "github-app-github.com-app.pem already exists")
+	assert.NotContains(err.Error(), dir)
+
+	// A file where the config directory belongs fails before the key write.
+	blocker := filepath.Join(dir, "blocker")
+	require.NoError(os.WriteFile(blocker, nil, 0o600))
+	_, err = writePrivateKey(io.Discard, filepath.Join(blocker, "config.toml"), "github.com", "app", "pem")
+	require.Error(err)
+	assert.NotContains(err.Error(), dir)
+
+	// A name too long for the filesystem fails in the key write itself.
+	_, err = writePrivateKey(io.Discard, configPath, "github.com", strings.Repeat("a", 300), "pem")
+	require.Error(err)
+	assert.NotContains(err.Error(), dir)
 }

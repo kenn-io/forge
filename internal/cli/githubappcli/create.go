@@ -15,8 +15,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -26,6 +28,7 @@ import (
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/githubapp/ui"
+	"go.kenn.io/forge/internal/secretfile"
 )
 
 type createOptions struct {
@@ -710,11 +713,12 @@ func writePrivateKey(out io.Writer, configPath, host, slug, pem string) (string,
 	}
 	dir, err := filepath.Abs(filepath.Dir(configPath))
 	if err != nil {
-		return "", fmt.Errorf("resolving config directory: %w", err)
+		return "", fmt.Errorf("resolving config directory: %w", pathless(err))
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("creating config directory: %w", err)
+		return "", fmt.Errorf("creating config directory: %w", pathless(err))
 	}
+	tightenKeyDir(out, dir)
 	name := "github-app-" + strings.ReplaceAll(host, ":", "_") + "-" + slug + ".pem"
 	path := filepath.Join(dir, name)
 	if filepath.Dir(path) != dir {
@@ -726,8 +730,9 @@ func writePrivateKey(out io.Writer, configPath, host, slug, pem string) (string,
 	switch {
 	case errors.Is(err, fs.ErrExist):
 		return "", fmt.Errorf(
-			"app private key %s already exists; refusing to overwrite it (remove the file first if it is stale)",
-			path,
+			"app private key %s already exists in the config directory; "+
+				"refusing to overwrite it (remove the file first if it is stale)",
+			name,
 		)
 	case errors.Is(err, atomicfile.ErrPublished):
 		// The key is in place. GitHub returns it only once, so keep going.
@@ -737,9 +742,39 @@ func writePrivateKey(out io.Writer, configPath, host, slug, pem string) (string,
 			)
 		}
 	case err != nil:
-		return "", fmt.Errorf("writing app private key: %w", err)
+		return "", fmt.Errorf("writing app private key: %w", pathless(err))
+	}
+	// The key is kept either way, since GitHub returns it only once.
+	if _, err := secretfile.Read(path); err != nil {
+		fmt.Fprintf(out,
+			"warning: kenn-forge will reject the app private key until this is fixed: %v\n", err,
+		)
 	}
 	return path, nil
+}
+
+// tightenKeyDir removes group and other write from dir, which the key reader
+// rejects and umask 002 adds. A directory that cannot be changed is left for
+// the read check after the write to report. Sticky directories are shared on
+// purpose, and Windows mode bits do not control access.
+func tightenKeyDir(out io.Writer, dir string) {
+	info, err := os.Stat(dir)
+	if runtime.GOOS == "windows" || err != nil ||
+		info.Mode().Perm()&0o022 == 0 || info.Mode()&os.ModeSticky != 0 {
+		return
+	}
+	if os.Chmod(dir, info.Mode()&^0o022) == nil {
+		fmt.Fprintln(out, "Removed group and other write access from the config directory.")
+	}
+}
+
+// pathless reduces a file error to its cause, so that key locations do not
+// reach logs.
+func pathless(err error) error {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno
+	}
+	return errors.New("file operation failed")
 }
 
 func randomToken() (string, error) {

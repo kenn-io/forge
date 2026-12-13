@@ -280,3 +280,21 @@ func TestAuthTokenErrorsOmitPath(t *testing.T) {
 		})
 	}
 }
+
+// TestReadAuthTokenRejectsExposedFile pins that a client does not use a
+// token others can read.
+func TestReadAuthTokenRejectsExposedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	dir := secrettest.Dir(t)
+	require.NoError(os.WriteFile(AuthTokenPath(dir), []byte("tok\n"), 0o600))
+	require.NoError(os.Chmod(AuthTokenPath(dir), 0o644))
+
+	token, err := ReadAuthToken(dir)
+	require.ErrorIs(err, fs.ErrPermission)
+	assert.Empty(token)
+	assert.NotContains(err.Error(), dir)
+}

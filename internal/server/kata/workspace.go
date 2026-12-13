@@ -451,6 +451,13 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 	} else if matches > 1 {
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "registered_project"}, nil
 	}
+	if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(
+		projects, metadata.ProjectUID, metadata.ProjectName, true,
+	); matches == 1 {
+		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "local_project"}, nil
+	} else if matches > 1 {
+		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "local_project"}, nil
+	}
 	tracked, err := h.db.ListRepos(ctx)
 	if err != nil {
 		return kataWorkspaceRepoResolution{}, fmt.Errorf("list tracked repos for Kata workspace: %w", err)
@@ -459,13 +466,6 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "tracked_repo"}, nil
 	} else if matches > 1 {
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "tracked_repo"}, nil
-	}
-	if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(
-		projects, metadata.ProjectUID, metadata.ProjectName, true,
-	); matches == 1 {
-		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "local_project"}, nil
-	} else if matches > 1 {
-		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "local_project"}, nil
 	}
 	return kataWorkspaceRepoResolution{Status: "unmapped"}, nil
 }
@@ -801,14 +801,13 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 		return kataProjectTOML{}, false
 	}
 	var doc struct {
-		Version int `toml:"version"`
 		Project struct {
 			UID      string `toml:"uid"`
 			Identity string `toml:"identity"`
 			Name     string `toml:"name"`
 		} `toml:"project"`
 	}
-	if _, err := toml.Decode(string(raw), &doc); err != nil || doc.Version != 1 {
+	if _, err := toml.Decode(string(raw), &doc); err != nil {
 		return kataProjectTOML{}, false
 	}
 	return kataProjectTOML{

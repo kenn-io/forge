@@ -919,8 +919,9 @@ func TestReadKataProjectTOMLReadsRegularFile(t *testing.T) {
 	assert.Equal("Widget", project.Name)
 	for _, content := range []string{"version = 999\n[project]\nname = \"Widget\"\n", "[project]\nname = \"Widget\"\n"} {
 		require.NoError(os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte(content), 0o644))
-		_, ok := readKataProjectTOML(dir)
-		assert.False(ok)
+		project, ok := readKataProjectTOML(dir)
+		require.True(ok)
+		assert.Equal("Widget", project.Name)
 	}
 }
 
@@ -1794,11 +1795,11 @@ func TestCreateKataWorkspaceNonGitProjectExplainsFailure(t *testing.T) {
 	require.Contains(t, response.Body.String(), "check that "+projectPath+" is an accessible Git repository")
 }
 
-func TestKataWorkspaceLocalProjectDoesNotOverrideRepository(t *testing.T) {
+func TestKataWorkspaceLocalProjectOverridesTrackedRepository(t *testing.T) {
 	for _, tc := range []struct {
 		name, repoConfig, source string
 	}{
-		{name: "tracked repository", repoConfig: "[[repos]]\nowner = \"acme\"\nname = \"widget\"\n", source: "tracked_repo"},
+		{name: "tracked repository", repoConfig: "[[repos]]\nowner = \"acme\"\nname = \"widget\"\n", source: "local_project"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := "sync_interval = \"5m\"\nhost = \"127.0.0.1\"\nport = 8091\n" + tc.repoConfig
@@ -1814,8 +1815,8 @@ func TestKataWorkspaceLocalProjectDoesNotOverrideRepository(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "mapped", resolution.Status)
 			require.Equal(t, tc.source, resolution.Source)
-			require.Nil(t, resolution.Target.Project)
-			require.Equal(t, "widget", resolution.Target.Name)
+			require.NotNil(t, resolution.Target.Project)
+			require.Equal(t, local, resolution.Target.Project.LocalPath)
 		})
 	}
 }

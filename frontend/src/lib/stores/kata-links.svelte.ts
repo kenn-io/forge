@@ -256,7 +256,6 @@ class KataLinksStoreImpl implements KataLinksStore {
       );
       if (!this.#acceptDetailResponse(generation, requestSubjectKey, requestKey, controller)) return;
       this.#detailEnvelope = result;
-      this.#syncProject(requestKey, result);
     } catch (error) {
       if (!aborted(error) && this.#acceptDetailResponse(generation, requestSubjectKey, requestKey, controller)) {
         this.#detailEnvelope = null;
@@ -305,18 +304,6 @@ class KataLinksStoreImpl implements KataLinksStore {
     this.#linksController?.abort();
     this.#detailController?.abort();
     this.#stopPolling();
-  }
-
-  /** A moved task keeps its issue UID, so keep the link on the project its detail reports. */
-  #syncProject(key: string, result: KataIssueDetailResponse): void {
-    const projectUID = (result.detail["issue"] as { project_uid?: string } | undefined)?.project_uid;
-    const response = this.#response;
-    if (!projectUID || !response) return;
-    if (!response.links.some((link) => linkKey(link) === key && link.project_uid !== projectUID)) return;
-    this.#response = {
-      ...response,
-      links: response.links.map((link) => (linkKey(link) === key ? { ...link, project_uid: projectUID } : link)),
-    };
   }
 
   #refreshAssociationsWhenStale(): void {

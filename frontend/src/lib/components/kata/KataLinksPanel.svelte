@@ -180,7 +180,7 @@
     if (!selected || actionPending !== null) return;
     if (kataTaskLinksEnabled()) {
       actionError = null;
-      openKataTaskLink(selected.project_uid, selected.issue_uid);
+      openKataTaskLink(selected.issue_uid);
       return;
     }
     const popup = reserveKataPopup();

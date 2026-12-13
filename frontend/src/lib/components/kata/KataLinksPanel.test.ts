@@ -439,8 +439,29 @@ describe("KataLinksPanel", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
 
-    expect(open.mock.calls).toEqual([["kenn://kata?scope=project-1&issue=issue-1", "_blank", "noopener"]]);
+    expect(open.mock.calls).toEqual([["kenn://kata?issue=issue-1", "_blank", "noopener"]]);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("leaves the project out of the link, so a moved task opens before its detail loads", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const moved = link({ issue_uid: "issue-2", reference: "KT-2", title: "Moved task", direct_link_id: 42 });
+    renderPanel(
+      forgeClient({
+        listLinks: vi.fn().mockResolvedValue(response([link(), moved])),
+        getDetail: vi
+          .fn()
+          .mockResolvedValueOnce(detail())
+          .mockReturnValue(new Promise(() => {})),
+      }),
+    );
+    await screen.findByLabelText("Kata issue detail");
+
+    await fireEvent.click(screen.getByRole("button", { name: /Moved task/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
+
+    expect(open.mock.calls).toEqual([["kenn://kata?issue=issue-2", "_blank", "noopener"]]);
   });
 
   it("rejects an unsafe daemon launch target before navigating the popup", async () => {

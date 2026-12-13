@@ -377,7 +377,7 @@
         return;
       }
       if (!pendingWindow) {
-        openKataTaskLink(match.project_uid, match.uid);
+        openKataTaskLink(match.uid);
         return;
       }
       const target = await resolveKataLaunchTarget(daemonID, match.uid);

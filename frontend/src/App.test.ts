@@ -464,9 +464,7 @@ describe("App feature routes", () => {
     await waitFor(() => expect(screen.getByTestId("docs-feature")).toBeTruthy());
     await fireEvent.click(screen.getByRole("button", { name: "Open Kata reference" }));
 
-    await waitFor(() =>
-      expect(open.mock.calls).toEqual([["kenn://kata?scope=project-a&issue=issue-solo", "_blank", "noopener"]]),
-    );
+    await waitFor(() => expect(open.mock.calls).toEqual([["kenn://kata?issue=issue-solo", "_blank", "noopener"]]));
     const { getFlashes } = await import("./lib/stores/flash.svelte.js");
     expect(getFlashes()).toEqual([]);
     expect(kataIntegration.launch).not.toHaveBeenCalled();

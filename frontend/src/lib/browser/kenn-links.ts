@@ -20,7 +20,7 @@ export function kataTaskLinksEnabled(): boolean {
  * The app routes the link and denies the popup, so window.open returns null
  * even on success.
  */
-export function openKataTaskLink(projectUID: string, issueUID: string): void {
-  const query = new URLSearchParams({ scope: projectUID, issue: issueUID });
+export function openKataTaskLink(issueUID: string): void {
+  const query = new URLSearchParams({ issue: issueUID });
   window.open(`kenn://kata?${query}`, "_blank", "noopener");
 }

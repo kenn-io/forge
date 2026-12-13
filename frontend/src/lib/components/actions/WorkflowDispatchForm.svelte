@@ -146,14 +146,16 @@
     const values = input.type === "choice"
       ? (input.options ?? [])
       : environments.map((environment) => environment.name);
-    const placeholder = input.type === "environment"
-      ? "Select an environment"
-      : draft.values[input.name] === "" || draft.values[input.name] === undefined
-        ? "Select an option"
-        : undefined;
+    const placeholder = !input.required && input.has_default && draft.values[input.name] !== undefined
+      ? "Use workflow default"
+      : input.type === "environment"
+        ? "Select an environment"
+        : !input.required || draft.values[input.name] === "" || draft.values[input.name] === undefined
+          ? "Select an option"
+          : undefined;
     return [
       ...(placeholder === undefined ? [] : [{ value: "", label: placeholder }]),
-      ...values.map((value) => ({ value, label: value })),
+      ...values.filter((value) => value !== "").map((value) => ({ value, label: placeholder !== undefined && values.includes(placeholder) ? `Value: ${value}` : value })),
     ];
   }
 

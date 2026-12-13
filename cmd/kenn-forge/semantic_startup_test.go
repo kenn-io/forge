@@ -177,6 +177,45 @@ func TestSemanticStartup(t *testing.T) {
 	})
 }
 
+func TestSemanticStartupTurnedOff(t *testing.T) {
+	database := dbtest.Open(t)
+	configured := embedfake.New(t, "cache").Embedder("custom-model")
+	for _, tt := range []struct {
+		name                                   string
+		recorded, listed, ownModel, localModel bool
+	}{
+		{name: "shared choice", recorded: true},
+		{name: "listed shared server", listed: true},
+		{name: "configured model", ownModel: true},
+		{name: "configured local model", localModel: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			cfg := &config.Config{DataDir: t.TempDir(), SyncInterval: "1h", SearchByMeaningOff: true}
+			if tt.recorded {
+				require.NoError(t, embedlocal.RecordChoice())
+			}
+			if tt.listed {
+				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: configured.BaseURL, Model: configured.Model, Dimensions: configured.Dims, Apps: []string{sharedServerApp}}))
+			}
+			if tt.ownModel {
+				cfg.Embeddings = configured
+			}
+			if tt.localModel {
+				cfg.Embeddings = config.DefaultLocalEmbeddingRecipe()
+			}
+
+			indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
+			require.NoError(t, err)
+			assert.Nil(t, indexer)
+			// ownModel and listed have a server address; a recorded choice is local.
+			assert.Equal(t, tt.listed || tt.ownModel, selection.Selected)
+		})
+	}
+}
+
 func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

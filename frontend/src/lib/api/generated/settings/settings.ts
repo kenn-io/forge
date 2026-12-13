@@ -578,6 +578,22 @@ export const restartServer = async (options?: Parameters<typeof orvalFetch>[1]):
   });
 };
 
+export const getTurnOffSearchByMeaningUrl = () => {
+  return `/settings/search-by-meaning`;
+};
+
+/**
+ * @summary Turn off search by meaning on this Forge
+ */
+export const turnOffSearchByMeaning = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<SearchByMeaningStatus> => {
+  return orvalFetch<SearchByMeaningStatus>(getTurnOffSearchByMeaningUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
 export const getGetSearchByMeaningUrl = () => {
   return `/settings/search-by-meaning`;
 };

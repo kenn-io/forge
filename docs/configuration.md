@@ -567,12 +567,19 @@ again. Run the command again if you want to switch from automatic discovery
 or a configured endpoint to the built-in server; a configured endpoint takes
 precedence over `local_embeddings = "builtin"`.
 
+To turn search by meaning off, click **Turn off** in the same panel, then
+**Restart now**. Forge saves `search_by_meaning_off = true` and stays off on
+every later start, even with an `[embeddings]` endpoint, a listed shared server,
+or the shared choice. Other apps' search by meaning, the shared choice, and the
+downloaded model are left as they are. **Turn on** or
+`kenn-forge embeddings local` clears the setting.
+
 Turning on the built-in server records a shared choice. When another Kenn app
 records that choice, the Forge that syncs providers enables the built-in server
 at its next launch if it has no embeddings configuration. Ollama setup stays
 local to Forge, and a saved built-in configuration enables Forge without
 recording shared consent. Forge has no setting or command to clear the shared
-choice.
+choice; **Turn off** keeps only Forge off.
 
 The shared choice can also name an embedding server and the apps allowed to
 send text there. When it lists `kenn-forge` and Forge has no embeddings
@@ -610,7 +617,8 @@ endpoints and discovered Ollama default to 32 inputs and a 30-second timeout.
 
 The Forge that syncs providers builds the index in `semantic.db` under
 `data_dir` after each sync and serves searches for its whole fleet. Changing
-`[embeddings]` or `local_embeddings` requires a restart. If you switch a
+`[embeddings]`, `local_embeddings`, or `search_by_meaning_off` requires a
+restart. If you switch a
 compatible Nomic recipe to the built-in server, Forge keeps the existing index.
 Changing the model, width, fingerprint salt, or prefix rebuilds the index, and
 searches return partial results while the backfill runs. After you first turn

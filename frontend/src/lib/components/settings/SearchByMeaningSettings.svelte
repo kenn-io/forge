@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
+  import { Button, SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import type { SearchByMeaningStatus } from "../../api/generated/models/index.js";
   import { executeGeneratedApiRequest, type GeneratedApi } from "../../api/generated-api.js";
@@ -47,6 +47,8 @@
     name: "Status",
     download: "Downloads {size} once, shared with other apps that search by meaning",
     meanwhile: "",
+    // A model Forge already has can be another server's, so don't say where it is.
+    downloaded: "No download needed",
     ...(ollama ? { downloaded: "Uses Ollama on this computer" } : {}),
     ...(status?.state === "failed" ? { turnOn: "Try again" } : {}),
   });
@@ -96,6 +98,21 @@
     );
   }
 
+  function turnOff(): void {
+    runtime.runCommand(
+      withStatus(
+        executeGeneratedApiRequest("DELETE /settings/search-by-meaning", (client, signal) =>
+          client.SettingsService.turnOffSearchByMeaning({ signal }),
+        ),
+      ),
+      {
+        operation: "turn off search by meaning",
+        safeContext: {},
+        onFailure: (failure) => showFlash(settingsErrorMessage(failure), { tone: "danger" }),
+      },
+    );
+  }
+
   $effect(() => {
     void restartRequired;
     if (!restarting) load();
@@ -114,6 +131,10 @@
   });
 </script>
 
+{#snippet turnOffButton()}
+  <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
+{/snippet}
+
 <div class="search-by-meaning">
   {#if loadFailed && status === null}
     <p class="note">Couldn't load search by meaning.</p>
@@ -121,20 +142,31 @@
     <SettingsOwnerNotice owner="hub" subject="Search by meaning" />
     <p class="note">To turn it on, pick the hub from the machine menu next to the logo. This setting opens there.</p>
   {:else if status?.state === "unavailable" && !status.repairable}
-    <p class="note failure">Search by meaning couldn't start. Restart Forge to try again, or check Forge's log.</p>
+    <div class="status-row">
+      <p class="note failure">Search by meaning couldn't start. Restart Forge to try again, or check Forge's log.</p>
+      {@render turnOffButton()}
+    </div>
   {:else if status?.state === "restart"}
     <RestartSetting bind:restarting {onRestarted}>
       Restart Forge to apply search by meaning changes.
     </RestartSetting>
   {:else}
-    {#if rowState}
+    {#snippet row(shown: SearchByMeaningState)}
       <SearchByMeaningRow
-        state={rowState}
+        state={shown}
         itemNoun="pull requests and issues"
         {labels}
         onturnon={turnOn}
         onusebuiltin={() => {}}
       />
+    {/snippet}
+    {#if rowState && (rowState.kind === "on" || status?.repairable)}
+      <div class="status-row" class:beside-turn-on={canTurnOn}>
+        {@render row(rowState)}
+        {@render turnOffButton()}
+      </div>
+    {:else if rowState}
+      {@render row(rowState)}
     {/if}
     {#if status?.state === "unavailable"}
       <p class="error">Search by meaning's model is missing or damaged.</p>
@@ -151,6 +183,29 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+
+  .status-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: var(--space-3) var(--space-5);
+    align-items: center;
+  }
+
+  /* Level with the row's Turn on, above its description. */
+  .beside-turn-on {
+    align-items: start;
+  }
+
+  @media (max-width: 640px) {
+    .status-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* Only the button: the row stays full width so its chip stays right. */
+    .status-row > :global(button) {
+      justify-self: start;
+    }
   }
 
   .note {

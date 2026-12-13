@@ -166,6 +166,7 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 			require.NoError(t, err)
 			cfg.LocalEmbeddings = mode
 			cfg.Embeddings = embedconfig.Embedder{Model: "nomic-embed-text", Dims: 768, DocumentPrefix: "custom: "}
+			cfg.SearchByMeaningOff = true
 			require.NoError(t, cfg.Save(path))
 			deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 				assert.True(t, opts.SkipOllama)
@@ -186,6 +187,7 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 				require.NoError(t, err)
 				assert.True(t, recorded)
 			}
+			assert.False(t, cfg.SearchByMeaningOff)
 			assert.Equal(t, "builtin", cfg.LocalEmbeddings)
 			assert.Equal(t, "custom: ", cfg.Embeddings.DocumentPrefix)
 			if mode == "auto" {

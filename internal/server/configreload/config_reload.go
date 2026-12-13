@@ -96,9 +96,10 @@ type StartupConfigSnapshot struct {
 	TailscaleServe  config.TailscaleServeAPI
 
 	// Embeddings builds the semantic index's encoder and resolves its API
-	// key once at startup.
-	Embeddings      embedconfig.Embedder
-	LocalEmbeddings string
+	// key once at startup, unless search by meaning is off.
+	Embeddings         embedconfig.Embedder
+	LocalEmbeddings    string
+	SearchByMeaningOff bool
 }
 
 type fleetHubStartupBinding struct {
@@ -142,6 +143,7 @@ func SnapshotStartupConfig(cfg *config.Config) StartupConfigSnapshot {
 		RoborevEndpoint:                 cfg.RoborevEndpoint(),
 		Embeddings:                      cfg.Embeddings,
 		LocalEmbeddings:                 cfg.LocalEmbeddings,
+		SearchByMeaningOff:              cfg.SearchByMeaningOff,
 	}
 	snap.Tmux.Command = slices.Clone(cfg.Tmux.Command)
 	if cfg.Tmux.AgentSessions != nil {

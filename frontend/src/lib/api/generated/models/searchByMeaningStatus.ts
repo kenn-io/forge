@@ -16,7 +16,7 @@ export interface SearchByMeaningStatus {
   ollama_available: boolean;
   /** Whether Turn on can download the unavailable model again. */
   repairable: boolean;
-  /** Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would start it, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off. */
+  /** Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off. */
   state: SearchByMeaningStatusState;
   /** Total bytes to download while downloading; zero when unknown. */
   total: number;

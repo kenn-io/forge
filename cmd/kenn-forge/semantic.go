@@ -42,6 +42,11 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 			selection.Builtin = true
 		}
 	}
+	if cfg.SearchByMeaningOff {
+		// A local model's files may be gone, so Turn on checks and installs it.
+		selection.Selected = strings.TrimSpace(recipe.BaseURL) != ""
+		return nil, selection, nil
+	}
 	selection.Selected = true
 	builtin := selection.Builtin
 	var resolve func(context.Context) (string, bool, error)

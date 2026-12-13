@@ -72,7 +72,7 @@
   import { listLocalRepositories } from "./lib/api/project-intake.js";
   import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
-  import { kennLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
+  import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
   import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
   import ItemReferencePopover from "./lib/components/shared/ItemReferencePopover.svelte";
@@ -349,7 +349,7 @@
       return;
     }
     // An app that opens kenn:// links shows the task itself, so no popup is reserved.
-    const hostLinks = kennLinksEnabled();
+    const hostLinks = kataTaskLinksEnabled();
     const pendingWindow = hostLinks ? null : window.open("about:blank", "_blank");
     if (!hostLinks && !pendingWindow) {
       showFlash("Allow pop-ups to open linked Kata issues.", { tone: "danger" });

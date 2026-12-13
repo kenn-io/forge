@@ -230,6 +230,7 @@ describe("App feature routes", () => {
 
   afterEach(() => {
     delete window.__KENN_EMBEDDED_KENN_LINKS__;
+    delete window.ReactNativeWebView;
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -462,6 +463,32 @@ describe("App feature routes", () => {
     const { getFlashes } = await import("./lib/stores/flash.svelte.js");
     expect(getFlashes()).toEqual([]);
     expect(kataIntegration.launch).not.toHaveBeenCalled();
+  });
+
+  it("opens a Docs Kata reference at its browser address in the Android app", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    window.ReactNativeWebView = { postMessage: vi.fn() };
+    kataIntegration.resolveReference.mockResolvedValueOnce({
+      uid: "issue-solo",
+      project_uid: "project-a",
+    });
+    kataIntegration.launch.mockResolvedValueOnce({
+      available: true,
+      url: "https://kata.example.test/issues/issue-solo",
+    });
+    const replace = vi.fn();
+    const popup = { opener: window, close: vi.fn(), location: { replace } } as unknown as Window;
+    const open = vi.spyOn(window, "open").mockReturnValue(popup);
+    const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
+    replaceUrl("/docs?folder=notes&doc=README.md");
+    const { default: App } = await import("./App.svelte");
+
+    render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
+    await waitFor(() => expect(screen.getByTestId("docs-feature")).toBeTruthy());
+    await fireEvent.click(screen.getByRole("button", { name: "Open Kata reference" }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("https://kata.example.test/issues/issue-solo"));
+    expect(open.mock.calls).toEqual([["about:blank", "_blank"]]);
   });
 
   it("opens a completed qualified Docs Kata reference through exact resolution", async () => {

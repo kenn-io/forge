@@ -6,7 +6,7 @@
 
   import * as runtimeClient from "../../api/generated/index.js";
   import type { GeneratedClient } from "../../api/generated-api.js";
-  import { kennLinksEnabled, openKataTaskLink } from "../../browser/kenn-links.js";
+  import { kataTaskLinksEnabled, openKataTaskLink } from "../../browser/kenn-links.js";
   import { getNavigate } from "../../context.js";
   import {
     createKataLinksStore,
@@ -178,7 +178,7 @@
 
   async function openInKata(): Promise<void> {
     if (!selected || actionPending !== null) return;
-    if (kennLinksEnabled()) {
+    if (kataTaskLinksEnabled()) {
       actionError = null;
       openKataTaskLink(selected.project_uid, selected.issue_uid);
       return;

@@ -8,7 +8,15 @@ export function kennLinksEnabled(): boolean {
 }
 
 /**
- * Opens a Kata task in the embedding app. Call only when kennLinksEnabled().
+ * Reports whether Kata tasks open by link. The Android app sets the kenn://
+ * flag but cannot open Kata links, so tasks keep their browser address there.
+ */
+export function kataTaskLinksEnabled(): boolean {
+  return kennLinksEnabled() && !window.ReactNativeWebView;
+}
+
+/**
+ * Opens a Kata task in the embedding app. Call only when kataTaskLinksEnabled().
  * The app routes the link and denies the popup, so window.open returns null
  * even on success.
  */

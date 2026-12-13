@@ -291,7 +291,8 @@ workspace creation.
 Inside an app that embeds Forge and opens `kenn://` links, which denies popups,
 Docs task references and `Open in Kata` instead open that app's Kata with a link
 naming the task's project and issue. The link names no daemon, so a task held
-only on another daemon may not be found.
+only on another daemon may not be found. Forge's Android app is the exception:
+it cannot open Kata links, so both keep opening the task's browser address there.
 
 This intentionally changes Docs references from opening Forge-owned inline
 detail to opening Kata's standalone issue route. Adding the shared read-only

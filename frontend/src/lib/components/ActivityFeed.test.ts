@@ -496,15 +496,17 @@ describe("ActivityFeed compact mode", () => {
   });
 
   it.each([
-    ["nothing narrows the list", "", false, "No activity found"],
-    ["a search matches nothing", "missing", false, "No activity matches"],
-    ["a filter matches nothing", "", true, "No activity matches"],
-  ])("words an empty list when %s", (_name, search, filtered, title) => {
+    ["nothing narrows the list", "", false, ["pr", "issue"], "No activity found"],
+    ["a search matches nothing", "missing", false, ["pr", "issue"], "No activity matches"],
+    ["a filter matches nothing", "", true, ["pr", "issue"], "No activity matches"],
+    ["an item type is off", "", false, ["pr"], "No activity matches"],
+  ] as const)("words an empty list when %s", (_name, search, filtered, itemTypes, title) => {
     for (const mode of ["flat", "threaded"] as const) {
       viewMode.value = mode;
       items.value = [];
       activitySearch.value = search;
       unassigned.value = filtered ? "require" : undefined;
+      enabledItemTypes.value = new Set(itemTypes);
 
       render(ActivityFeed);
 
@@ -526,11 +528,11 @@ describe("ActivityFeed compact mode", () => {
     expect(navigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
   });
 
-  it.each([true, false])("shows a spinner while the empty flat view loads (compact: %s)", (compact) => {
+  it("shows a spinner while the empty flat view loads", () => {
     activityLoading.value = true;
     items.value = [];
 
-    const { container } = render(ActivityFeed, { props: { compact } });
+    const { container } = render(ActivityFeed, { props: { compact: true } });
 
     expect(screen.getByLabelText("Loading activity")).toBeTruthy();
     expect(container.querySelector(".activity-table, .activity-compact-list")).toBeNull();

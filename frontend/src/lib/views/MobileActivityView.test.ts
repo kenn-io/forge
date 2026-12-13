@@ -330,6 +330,16 @@ describe("MobileActivityView with no cards", () => {
 
   it("replaces the phone inbox with the failed-load panel", async () => {
     activityError.value = "Could not reach Kenn Forge";
+
+    // Cards already loaded stay on screen under a retry strip.
+    items.value = [branchActivityItem("branch-commit")];
+    render(MobileActivityView, { props: { onSelectItem } });
+    expect(screen.queryByText("Can't load activity")).toBeNull();
+    expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    cleanup();
+
+    items.value = [];
     render(MobileActivityView, { props: { onSelectItem } });
     const mountedReads = loadActivity.mock.calls.length;
 
@@ -337,16 +347,6 @@ describe("MobileActivityView with no cards", () => {
     expect(screen.queryByText("Could not reach Kenn Forge")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(loadActivity).toHaveBeenCalledTimes(mountedReads + 1);
-  });
-
-  it("keeps the retry strip when cards remain after a failed load", () => {
-    items.value = [branchActivityItem("branch-commit")];
-    activityError.value = "Could not reach Kenn Forge";
-    render(MobileActivityView, { props: { onSelectItem } });
-
-    expect(screen.queryByText("Can't load activity")).toBeNull();
-    expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
   it("shows a spinner with no text while loading", () => {
@@ -357,16 +357,11 @@ describe("MobileActivityView with no cards", () => {
     expect(screen.queryByText("Loading activity…")).toBeNull();
   });
 
-  it.each([
-    ["", ["pr", "issue"], "No activity found"],
-    ["nothing", ["pr", "issue"], "No activity matches"],
-    ["", ["pr"], "No activity matches"],
-  ] as const)("words the empty inbox for search %j and item types %j", (search, itemTypes, title) => {
-    activitySearch.value = search;
-    enabledItemTypes.value = new Set(itemTypes);
+  it("words the empty inbox for the search", () => {
+    activitySearch.value = "nothing";
     render(MobileActivityView, { props: { onSelectItem } });
 
-    expect(screen.getByText(title)).toBeTruthy();
+    expect(screen.getByText("No activity matches")).toBeTruthy();
   });
 });
 

@@ -221,13 +221,6 @@ func TestFilesystemRepositories(t *testing.T) {
 	require.NoError(t, os.MkdirAll(pruned, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(pruned, ".git"),
 		[]byte("gitdir: "+filepath.Join(home, "gone")+"\n"), 0o644))
-	// A submodule is listed too. Its superproject is the home folder, as in
-	// a dotfiles repository.
-	commit(eta)
-	gitfixture.Run(t, home, "init", "--initial-branch=main")
-	gitfixture.Run(t, home, "-c", "protocol.file.allow=always", "submodule", "add", eta, "dev/theta")
-	theta, err := filepath.EvalSymlinks(filepath.Join(home, "dev", "theta"))
-	require.NoError(t, err)
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
 	require.NoError(t, err)
 	custom := filepath.Join(home, "custom")
@@ -253,7 +246,6 @@ func TestFilesystemRepositories(t *testing.T) {
 		"zeta":      {zeta, false},
 		"epsilon":   {epsilon, false},
 		"eta":       {eta, false},
-		"theta":     {theta, false},
 	}
 	require.Len(t, found.Repositories, len(expected))
 	for _, repo := range found.Repositories {

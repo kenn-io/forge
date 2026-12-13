@@ -251,6 +251,23 @@ describe("createKataLinksStore", () => {
     expect(store.detail()?.detail).toEqual(detail("two").detail);
   });
 
+  it("keeps a moved task's current project after reselection while detail loads", async () => {
+    const moved = detail("one");
+    moved.detail["issue"] = { uid: "one", project_uid: "project-2", title: "Task one", status: "open" };
+    const get = vi
+      .fn<KataGet>()
+      .mockResolvedValueOnce({ data: envelope([link("one"), link("two")]) })
+      .mockResolvedValueOnce({ data: moved })
+      .mockReturnValue(new Promise(() => {}));
+    const store = createKataLinksStore({ client: clientWith(get), subject: workspaceSubject });
+    await store.loadLinks();
+
+    void store.select("daemon-a", "two");
+    void store.select("daemon-a", "one");
+
+    expect(store.selected()?.project_uid).toBe("project-2");
+  });
+
   it("manual refresh reloads associations and selected detail", async () => {
     const get = vi
       .fn<KataGet>()

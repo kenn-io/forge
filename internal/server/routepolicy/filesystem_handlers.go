@@ -97,6 +97,9 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 	for _, folder := range []string{
 		"code", "src", "projects", "dev", "repos", "git", "Developer",
 		"Documents/GitHub", "OneDrive/Documents/GitHub", "source/repos",
+		"worktrees", "workspace", "Workspace", "Projects", "Code", "IdeaProjects",
+		"PycharmProjects", "WebstormProjects", "GolandProjects", "AndroidStudioProjects",
+		"conductor/workspaces", ".codex/worktrees", ".cursor/worktrees", ".t3/worktrees",
 	} {
 		dir := filepath.Join(home, folder)
 		out.Body.SearchedDirs = append(out.Body.SearchedDirs, dir)

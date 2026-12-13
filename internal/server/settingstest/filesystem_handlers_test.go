@@ -2,6 +2,7 @@ package settingstest
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -170,6 +171,20 @@ func TestFilesystemRepositories(t *testing.T) {
 		filepath.Join(home, "Documents", "GitHub"),
 		filepath.Join(home, "OneDrive", "Documents", "GitHub"),
 		filepath.Join(home, "source", "repos"),
+		filepath.Join(home, "worktrees"),
+		filepath.Join(home, "workspace"),
+		filepath.Join(home, "Workspace"),
+		filepath.Join(home, "Projects"),
+		filepath.Join(home, "Code"),
+		filepath.Join(home, "IdeaProjects"),
+		filepath.Join(home, "PycharmProjects"),
+		filepath.Join(home, "WebstormProjects"),
+		filepath.Join(home, "GolandProjects"),
+		filepath.Join(home, "AndroidStudioProjects"),
+		filepath.Join(home, "conductor", "workspaces"),
+		filepath.Join(home, ".codex", "worktrees"),
+		filepath.Join(home, ".cursor", "worktrees"),
+		filepath.Join(home, ".t3", "worktrees"),
 	}, empty.SearchedDirs)
 
 	physical, err := filepath.EvalSymlinks(gitfixture.ScratchDir(t))
@@ -225,8 +240,6 @@ func TestFilesystemRepositories(t *testing.T) {
 	stale, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "stale", LocalPath: filepath.Join(home, "missing")})
 	require.NoError(t, err)
 	require.NoError(t, database.MarkProjectStale(t.Context(), stale.ID, time.Now()))
-	found := list()
-	assert.Equal(t, home, found.HomeDir)
 	expected := map[string]struct {
 		path  string
 		added bool
@@ -242,6 +255,22 @@ func TestFilesystemRepositories(t *testing.T) {
 		"epsilon":   {epsilon, false},
 		"eta":       {eta, false},
 	}
+	for i, root := range []string{
+		"worktrees", "workspace", "Workspace", "Projects", "Code", "IdeaProjects",
+		"PycharmProjects", "WebstormProjects", "GolandProjects", "AndroidStudioProjects",
+		"conductor/workspaces", ".codex/worktrees", ".cursor/worktrees", ".t3/worktrees",
+	} {
+		for _, depth := range []string{"", "group"} {
+			name := fmt.Sprintf("repo-%d-%s", i, depth)
+			path := nested(root, depth, name)
+			expected[name] = struct {
+				path  string
+				added bool
+			}{path, false}
+		}
+	}
+	found := list()
+	assert.Equal(t, home, found.HomeDir)
 	require.Len(t, found.Repositories, len(expected))
 	for _, repo := range found.Repositories {
 		want, ok := expected[repo.Name]

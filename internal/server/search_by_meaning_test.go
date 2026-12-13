@@ -443,12 +443,13 @@ func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
 			close(fake.release)
-			selection := SearchByMeaningSelection{Selected: tt.selected, TurnedOff: true}
+			selection := SearchByMeaningSelection{Selected: tt.selected}
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selection), nil)
 			configured := config.DefaultLocalEmbeddingRecipe()
 			configured.BaseURL, configured.Model = "http://127.0.0.1:43211/v1", "other-model"
 			srv.cfgMu.Lock()
 			srv.cfg.SearchByMeaningOff = true
+			srv.bootCfgSnapshot.SearchByMeaningOff = true
 			if tt.configured {
 				srv.cfg.Embeddings = configured
 			}

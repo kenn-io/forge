@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -185,12 +186,13 @@ func TestSemanticStartupTurnedOff(t *testing.T) {
 	database := dbtest.Open(t)
 	configured := embedfake.New(t, "cache").Embedder("custom-model")
 	for _, tt := range []struct {
-		name                       string
-		recorded, listed, ownModel bool
+		name                                   string
+		recorded, listed, ownModel, localModel bool
 	}{
 		{name: "shared choice", recorded: true},
 		{name: "listed shared server", listed: true},
 		{name: "configured model", ownModel: true},
+		{name: "configured local model", localModel: true},
 		{name: "nothing to return to"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -207,12 +209,15 @@ func TestSemanticStartupTurnedOff(t *testing.T) {
 			if tt.ownModel {
 				cfg.Embeddings = configured
 			}
+			if tt.localModel {
+				cfg.Embeddings = config.DefaultLocalEmbeddingRecipe()
+			}
 
 			indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
 			require.NoError(t, err)
 			assert.Nil(t, indexer)
-			assert.True(t, selection.TurnedOff)
-			assert.Equal(t, tt.recorded || tt.listed || tt.ownModel, selection.Selected)
+			// ownModel and listed have a server address; a recorded choice is local.
+			assert.Equal(t, tt.listed || tt.ownModel, selection.Selected)
 			recorded, err := embedlocal.ChoiceRecorded()
 			require.NoError(t, err)
 			assert.Equal(t, tt.recorded, recorded)
@@ -221,7 +226,8 @@ func TestSemanticStartupTurnedOff(t *testing.T) {
 }
 
 // Turn on, then Turn off, stays off on every later start and leaves the shared
-// choice for other apps.
+// choice for other apps. If the model files are removed meanwhile, Turn on
+// downloads them before asking for a restart.
 func TestSearchByMeaningTurnOffStaysOffAcrossStarts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -230,6 +236,8 @@ func TestSearchByMeaningTurnOffStaysOffAcrossStarts(t *testing.T) {
 	require.NoError(t, config.EnsureDefault(path))
 	database := dbtest.Open(t)
 	const endpoint = "http://127.0.0.1:43210/v1"
+	const modelSize = 295_000_000
+	var missing, installed int64
 
 	// start runs one Forge from the saved config. It returns a request to its
 	// search by meaning setting and a stop.
@@ -245,9 +253,15 @@ func TestSearchByMeaningTurnOffStaysOffAcrossStarts(t *testing.T) {
 			SearchByMeaning: &server.SearchByMeaningOptions{
 				Selection: selection,
 				Inspect: func(context.Context, bool) (embedlocal.Status, error) {
-					return embedlocal.Status{}, nil
+					return embedlocal.Status{DownloadBytes: missing}, nil
 				},
-				Install: func(context.Context, bool, func(context.Context, int64) (bool, error), func(int64, int64)) (string, error) {
+				Install: func(ctx context.Context, _ bool, confirm func(context.Context, int64) (bool, error), _ func(int64, int64)) (string, error) {
+					if missing > 0 {
+						if ok, err := confirm(ctx, missing); err != nil || !ok {
+							return "", errors.New("download declined")
+						}
+						installed, missing = missing, 0
+					}
 					return endpoint, nil
 				},
 			},
@@ -287,6 +301,16 @@ func TestSearchByMeaningTurnOffStaysOffAcrossStarts(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, recorded)
 	}
+
+	missing = modelSize
+	request, stop = start()
+	defer stop()
+	assert.Equal(t, server.SearchByMeaningStatus{State: "off", DownloadBytes: modelSize}, request(http.MethodGet, nil))
+	request(http.MethodPost, map[string]int64{"shown_bytes": modelSize})
+	require.Eventually(t, func() bool {
+		return request(http.MethodGet, nil).State == "restart"
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, int64(modelSize), installed)
 }
 
 func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {

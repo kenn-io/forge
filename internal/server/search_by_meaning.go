@@ -19,16 +19,13 @@ import (
 // SearchByMeaningSelection is the model startup selected for search by meaning.
 type SearchByMeaningSelection struct {
 	// Selected reports a saved model, a recorded local choice, or a listed
-	// shared server.
+	// shared server. When search by meaning is turned off, it reports only a
+	// model at a server address, which Turn on returns to without installing.
 	Selected bool
 	// Local reports that Forge finds or downloads the model on this computer.
 	Local bool
 	// Builtin skips Ollama for the local model.
 	Builtin bool
-	// TurnedOff reports that the user turned search by meaning off, so startup
-	// opened no index. Selected then reports whether Turn on has a model to
-	// return to.
-	TurnedOff bool
 }
 
 // SearchByMeaningOptions lets Settings turn search by meaning on and off on
@@ -149,7 +146,7 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 		return SearchByMeaningStatus{State: "off", DownloadBytes: asked, Error: message}, nil
 	}
 	selection := m.options.Selection
-	if selection.TurnedOff && selection.Selected {
+	if s.bootCfgSnapshot.SearchByMeaningOff && selection.Selected {
 		return SearchByMeaningStatus{State: "off"}, nil
 	}
 	unavailable := selection.Selected && (s.options.SemanticSearch == nil || missing)
@@ -198,7 +195,7 @@ func (s *Server) turnOnSearchByMeaning(
 	}
 	// Turned off with a model to return to: clearing the choice is enough, so
 	// startup selects that model as before.
-	if m.options.Selection.TurnedOff && m.options.Selection.Selected {
+	if s.bootCfgSnapshot.SearchByMeaningOff && m.options.Selection.Selected {
 		if err := s.askRestartForSearchByMeaningOff(false); err != nil {
 			return nil, err
 		}

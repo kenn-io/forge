@@ -63,7 +63,7 @@ func TestWorkspaceLocalOnlyCommitsDecodesRepeatedIDsAndSkipDirty(t *testing.T) {
 		require.NoError(err)
 		require.Equal(http.StatusOK, response.StatusCode)
 		require.NotNil(response.JSON200)
-		return int64(response.JSON200.Count)
+		return response.JSON200.Count
 	}
 
 	assert.Equal(int64(2), count(false))

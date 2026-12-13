@@ -440,7 +440,7 @@ describe("OnboardingFlow", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
-  it("lists the searched folders behind a toggle when no repositories are found", async () => {
+  it("names the searched folders before the next step when no repositories are found", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
@@ -449,14 +449,12 @@ describe("OnboardingFlow", () => {
       }),
     );
     renderFlow(storeFixture().stores);
-    expect(await screen.findByText("No repositories found. Add one under Other location.")).toBeTruthy();
-    const folders = screen.getByText("Folders searched").closest("details") as HTMLDetailsElement;
-    expect(folders.open).toBe(false);
-    expect(
-      within(folders)
-        .getAllByRole("listitem", { hidden: true })
-        .map((item) => item.textContent),
-    ).toEqual(["~/code", "~/Documents/GitHub"]);
+    const found = await screen.findByText("No repositories found.");
+    const searched = screen.getByText("Looked in ~/code, ~/Documents/GitHub.");
+    const next = screen.getByText("Add one under Other location.");
+    for (const line of [found, searched, next]) expect(line.closest("details")).toBeNull();
+    expect(found.compareDocumentPosition(searched)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(searched.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("describes the local list neutrally after adding a repository outside ~/code", async () => {

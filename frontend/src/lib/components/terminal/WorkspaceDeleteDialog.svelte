@@ -1,0 +1,102 @@
+<script lang="ts">
+  import type { ComponentProps } from "svelte";
+  import { untrack } from "svelte";
+  import { Effect } from "effect";
+  import { executeGeneratedApiRequest } from "../../api/generated-api.js";
+  import { getAppRuntime } from "../../app/runtime-context.js";
+  import ConfirmDialog from "../shared/ConfirmDialog.svelte";
+
+  // Delete-workspace confirmation that warns about commits the delete would
+  // lose, and asks a second time before losing them.
+  type Props = ComponentProps<typeof ConfirmDialog> & {
+    /** Workspaces on this computer that confirming deletes. */
+    workspaceIds: string[];
+    /** A delete of several workspaces, which keeps any with uncommitted changes. */
+    bulk?: boolean;
+  };
+
+  let {
+    workspaceIds,
+    bulk = false,
+    open,
+    title,
+    message,
+    hint = undefined,
+    confirmLabel,
+    onConfirm,
+    ...dialog
+  }: Props = $props();
+
+  const runtime = getAppRuntime();
+  // A string, so a rebuilt array of the same IDs does not start a new check.
+  const idsKey = $derived(JSON.stringify(workspaceIds));
+  let check = $state.raw<{ count: number } | "checking" | "failed">("checking");
+  let secondAsk = $state(false);
+
+  $effect(() => {
+    if (!open) return;
+    const ids = JSON.parse(idsKey) as string[];
+    return untrack(() => {
+      secondAsk = false;
+      if (ids.length === 0) {
+        check = { count: 0 };
+        return;
+      }
+      check = "checking";
+      return runtime.runCommand(
+        executeGeneratedApiRequest("count local-only commits", (client, signal) =>
+          client.WorkspacesService.getWorkspaceLocalOnlyCommits(
+            bulk ? { id: ids, skip_dirty: true } : { id: ids },
+            { signal },
+          ),
+        ).pipe(Effect.tap(({ count }) => Effect.sync(() => { check = { count }; }))),
+        {
+          operation: "count local-only commits",
+          safeContext: { workspaces: ids.length },
+          onFailure: () => { check = "failed"; },
+        },
+      ).interrupt;
+    });
+  });
+
+  const count = $derived(typeof check === "string" ? 0 : check.count);
+  const atRisk = $derived(check === "failed" || count > 0);
+  const commits = $derived(count === 1 ? "1 commit" : `${count} commits`);
+  const holder = $derived(bulk ? "these workspaces" : "this workspace");
+  const warning = $derived.by(() => {
+    if (check === "checking") return "Checking for commits that exist only here…";
+    if (check === "failed") return "Forge couldn't check for commits that exist only here.";
+    if (count === 0) return undefined;
+    const exist = count === 1 ? "exists" : "exist";
+    return `${commits}${bulk ? "" : " on this branch"} ${exist} only in ${holder}.`;
+  });
+  const firstHint = $derived(
+    check === "checking" ? warning : [warning, hint].filter(Boolean).join(" ") || undefined,
+  );
+  const secondMessage = $derived.by(() => {
+    const after = `can't be recovered after ${bulk ? "they're" : "it's"} deleted.`;
+    if (check === "failed") return `Any commits that exist only in ${holder} ${after}`;
+    return count === 1
+      ? `It exists only in ${holder} and ${after}`
+      : `They exist only in ${holder} and ${after}`;
+  });
+
+  function confirm(): void {
+    if (atRisk && !secondAsk) {
+      secondAsk = true;
+      return;
+    }
+    onConfirm();
+  }
+</script>
+
+<ConfirmDialog
+  {...dialog}
+  {open}
+  title={secondAsk ? (check === "failed" ? "Delete without checking?" : `Delete ${commits}?`) : title}
+  message={secondAsk ? secondMessage : message}
+  hint={secondAsk ? undefined : firstHint}
+  confirmLabel={secondAsk ? `Delete ${bulk ? "workspaces" : "workspace"} and commits` : confirmLabel}
+  confirmDisabled={check === "checking"}
+  onConfirm={confirm}
+/>

@@ -76,6 +76,7 @@
   } from "../../utils/repo-label.js";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
+  import WorkspaceDeleteDialog from "./WorkspaceDeleteDialog.svelte";
   import {
     defaultWorkspaceListDisplayOptions,
     applyManualOrder,
@@ -2373,7 +2374,8 @@
   </MenuContent>
 </Menu>
 
-<ConfirmDialog
+<WorkspaceDeleteDialog
+  workspaceIds={deleteConfirmWorkspace && !isRemoteWorkspace(deleteConfirmWorkspace) ? [deleteConfirmWorkspace.id] : []}
   open={deleteConfirmWorkspace !== null && hostVisible}
   title={deleteConfirmForce ? "Force delete workspace?" : deleteConfirmWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
   message={deleteConfirmWorkspace
@@ -2389,7 +2391,9 @@
   onConfirm={() => void confirmDeleteWorkspaceFromList()}
 />
 
-<ConfirmDialog
+<WorkspaceDeleteDialog
+  workspaceIds={(bulkDeleteConfirm ?? []).filter((ws) => !isRemoteWorkspace(ws)).map((ws) => ws.id)}
+  bulk
   open={bulkDeleteConfirm !== null && hostVisible}
   title={`Delete ${bulkDeleteConfirm?.length ?? 0} workspaces?`}
   message={bulkDeleteConfirm ? workspaceListMessage("Delete", bulkDeleteConfirm) : ""}

@@ -564,7 +564,7 @@ describe("MobileWorkspaceList", () => {
     );
 
     const forceConfirmation = await screen.findByRole("dialog", { name: "Force delete workspace?" });
-    expect(forceConfirmation.textContent).toContain("discards uncommitted changes");
+    await waitFor(() => expect(forceConfirmation.textContent).toContain("discards uncommitted changes"));
     expect(mockDelete).toHaveBeenNthCalledWith(1, "/workspaces/{id}", {
       params: { path: { id: "ws-1" } },
       signal: expect.any(AbortSignal),
@@ -577,6 +577,33 @@ describe("MobileWorkspaceList", () => {
         signal: expect.any(AbortSignal),
       });
     });
+  });
+
+  it("names commits that exist only in the workspace and asks again before deleting them", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/snapshot") {
+        return Promise.resolve({ data: { hosts: [], workspaces: [fixture] } });
+      }
+      return Promise.resolve(path === "/workspaces/local-only-commits" ? { data: { count: 3 } } : { data: {} });
+    });
+    mockDelete.mockResolvedValue({ response: new Response(null, { status: 204 }) });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+    await screen.findByText("Build mobile workspaces");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Workspace actions for Build mobile workspaces" }));
+    await fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Workspace actions" })).getByRole("button", {
+        name: "Delete workspace…",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    await waitFor(() => expect(dialog.textContent).toContain("3 commits on this branch exist only in this workspace."));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete workspace" }));
+    const second = await screen.findByRole("dialog", { name: "Delete 3 commits?" });
+    expect(mockDelete).not.toHaveBeenCalled();
+    await fireEvent.click(within(second).getByRole("button", { name: "Delete workspace and commits" }));
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledOnce());
   });
 
   it("starts another delete while one runs and keeps the running row busy", async () => {

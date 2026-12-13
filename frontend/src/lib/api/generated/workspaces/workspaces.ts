@@ -23,6 +23,7 @@ import type {
   GetWorkspaceFilePreviewPathParameters,
   GetWorkspaceFilesParams,
   GetWorkspaceFilesPathParameters,
+  GetWorkspaceLocalOnlyCommitsParams,
   GetWorkspaceParams,
   GetWorkspacePathParameters,
   GetWorkspaceRuntimeParams,
@@ -40,6 +41,7 @@ import type {
   ListWorkspaceAgentSessionsPathParameters,
   ListWorkspaceTargetsPathParameters,
   ListWorkspacesOutputBody,
+  LocalOnlyCommitsResponse,
   PullWorkspaceBranchPathParameters,
   PushWorkspaceBranchPathParameters,
   RefreshWorkspacePathParameters,
@@ -214,6 +216,44 @@ export const createWorkspace = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
     body: JSON.stringify(createWorkspaceInputBody),
+  });
+};
+
+export const getGetWorkspaceLocalOnlyCommitsUrl = (params?: GetWorkspaceLocalOnlyCommitsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["id"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? "null" : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/workspaces/local-only-commits?${stringifiedParams}`
+    : `/workspaces/local-only-commits`;
+};
+
+/**
+ * @summary Count commits that only these workspaces hold
+ */
+export const getWorkspaceLocalOnlyCommits = async (
+  params?: GetWorkspaceLocalOnlyCommitsParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<LocalOnlyCommitsResponse> => {
+  return orvalFetch<LocalOnlyCommitsResponse>(getGetWorkspaceLocalOnlyCommitsUrl(params), {
+    ...options,
+    method: "GET",
   });
 };
 

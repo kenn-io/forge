@@ -132,6 +132,15 @@ type getWorkspaceCommitsInput struct {
 	ID string `path:"id"`
 }
 
+type getWorkspaceLocalOnlyCommitsInput struct {
+	ID        []string `query:"id,explode" doc:"Repeated IDs of the workspaces about to be deleted."`
+	SkipDirty bool     `query:"skip_dirty" doc:"Leave out the workspaces a delete without force keeps."`
+}
+
+type localOnlyCommitsResponse struct {
+	Count int `json:"count" doc:"Commits that deleting these workspaces would leave unreachable."`
+}
+
 type retryWorkspaceInput struct {
 	ID string `path:"id"`
 }
@@ -1143,6 +1152,22 @@ func derefString(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+func (s *Handler) getWorkspaceLocalOnlyCommits(
+	ctx context.Context, input *getWorkspaceLocalOnlyCommitsInput,
+) (*httpapi.BodyOutput[localOnlyCommitsResponse], error) {
+	if s.workspaces == nil {
+		return nil, httpapi.ServiceUnavailable("workspace manager not configured")
+	}
+	count, err := s.workspaces.LocalOnlyCommits(ctx, input.ID, input.SkipDirty)
+	if err != nil {
+		slog.Error("failed to count local-only commits", "workspace_ids", input.ID, "err", err)
+		return nil, httpapi.Internal("count local-only commits failed")
+	}
+	return &httpapi.BodyOutput[localOnlyCommitsResponse]{
+		Body: localOnlyCommitsResponse{Count: count},
+	}, nil
 }
 
 // getWorkspace returns one persisted kenn-forge workspace.

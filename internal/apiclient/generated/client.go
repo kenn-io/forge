@@ -12534,6 +12534,31 @@ func (o *CreateWorkspaceRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// GetWorkspaceLocalOnlyCommitsRequestOptions is the options needed to make a request to GetWorkspaceLocalOnlyCommits.
+type GetWorkspaceLocalOnlyCommitsRequestOptions struct {
+	Query *GetWorkspaceLocalOnlyCommitsQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // DeleteWorkspaceRequestOptions is the options needed to make a request to DeleteWorkspace.
 type DeleteWorkspaceRequestOptions struct {
 	PathParams *DeleteWorkspacePath
@@ -14188,6 +14213,7 @@ type ClientInterface interface {
 	UndismissWorklistWithResponse(ctx context.Context, options *UndismissWorklistRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UndismissWorklistResp, error)
 	ListWorkspacesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListWorkspacesResp, error)
 	CreateWorkspaceWithResponse(ctx context.Context, options *CreateWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateWorkspaceResp, error)
+	GetWorkspaceLocalOnlyCommitsWithResponse(ctx context.Context, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceLocalOnlyCommitsResp, error)
 	DeleteWorkspaceWithResponse(ctx context.Context, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteWorkspaceResp, error)
 	GetWorkspaceWithResponse(ctx context.Context, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceResp, error)
 	ListWorkspaceAgentSessionsWithResponse(ctx context.Context, options *ListWorkspaceAgentSessionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkspaceAgentSessionsResp, error)
@@ -42697,6 +42723,78 @@ func (c *Client) CreateWorkspaceWithResponse(ctx context.Context, options *Creat
 	}
 }
 
+// GetWorkspaceLocalOnlyCommits Count commits that only these workspaces hold
+func (c *Client) GetWorkspaceLocalOnlyCommitsWithResponse(ctx context.Context, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceLocalOnlyCommitsResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"skip_dirty": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/local-only-commits",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/workspaces/local-only-commits")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetWorkspaceLocalOnlyCommitsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetWorkspaceLocalOnlyCommitsErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetWorkspaceLocalOnlyCommitsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceLocalOnlyCommitsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetWorkspaceLocalOnlyCommitsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceLocalOnlyCommitsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // DeleteWorkspace Delete workspace
 func (c *Client) DeleteWorkspaceWithResponse(ctx context.Context, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteWorkspaceResp, error) {
 	var err error
@@ -52158,6 +52256,25 @@ func (c *Client) CreateWorkspaceRaw(ctx context.Context, httpClient *http.Client
 	return httpClient.Do(req)
 }
 
+// GetWorkspaceLocalOnlyCommitsRaw returns an unread response. The caller must close its body.
+func (c *Client) GetWorkspaceLocalOnlyCommitsRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"skip_dirty": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/local-only-commits",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // DeleteWorkspaceRaw returns an unread response. The caller must close its body.
 func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -60374,6 +60491,26 @@ func NewCreateWorkspaceRequest(ctx context.Context, baseURL string, options *Cre
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewGetWorkspaceLocalOnlyCommitsRequest constructs a typed request for a caller-owned transport.
+func NewGetWorkspaceLocalOnlyCommitsRequest(ctx context.Context, baseURL string, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"skip_dirty": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/local-only-commits",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewDeleteWorkspaceRequest constructs a typed request for a caller-owned transport.
 func NewDeleteWorkspaceRequest(ctx context.Context, baseURL string, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -65248,6 +65385,14 @@ type GetWorklistQuery struct {
 	InvolvesMe *bool `json:"involves_me,omitempty"`
 }
 
+type GetWorkspaceLocalOnlyCommitsQuery struct {
+	// ID Repeated IDs of the workspaces about to be deleted.
+	ID []string `json:"id,omitempty"`
+
+	// SkipDirty Leave out the workspaces a delete without force keeps.
+	SkipDirty *bool `json:"skip_dirty,omitempty"`
+}
+
 type DeleteWorkspaceQuery struct {
 	Force *bool `json:"force,omitempty"`
 }
@@ -66903,6 +67048,10 @@ type ListWorkspacesErrorResponse = ProblemError
 type CreateWorkspaceResponse = WorkspaceResponse
 
 type CreateWorkspaceErrorResponse = ProblemError
+
+type GetWorkspaceLocalOnlyCommitsResponse = LocalOnlyCommitsResponse
+
+type GetWorkspaceLocalOnlyCommitsErrorResponse = ProblemError
 
 type DeleteWorkspaceErrorResponse = ProblemError
 
@@ -70835,6 +70984,15 @@ type CreateWorkspaceResp struct {
 	ApplicationProblemPlusJSONDefault *CreateWorkspaceErrorResponse
 }
 
+type GetWorkspaceLocalOnlyCommitsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetWorkspaceLocalOnlyCommitsErrorResponse
+	JSON200                           *GetWorkspaceLocalOnlyCommitsResponse
+	ApplicationProblemPlusJSONDefault *GetWorkspaceLocalOnlyCommitsErrorResponse
+}
+
 type DeleteWorkspaceResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -73543,6 +73701,14 @@ type LocalJoinInputBody struct {
 	HubBaseURL      string  `json:"hub_base_url"`
 	Name            *string `json:"name,omitempty"`
 	SpokeBaseURL    string  `json:"spoke_base_url"`
+}
+
+type LocalOnlyCommitsResponse struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Count Commits that deleting these workspaces would leave unreachable.
+	Count int64 `json:"count"`
 }
 
 type LocalPreparationSeal struct {

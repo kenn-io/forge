@@ -293,6 +293,7 @@ var ProviderRouteDeclarations = []ProviderRouteRule{
 	{OperationID: "get-workspace-diff", Owner: NodeLocal},
 	{OperationID: "get-workspace-file-preview", Owner: NodeLocal},
 	{OperationID: "get-workspace-files", Owner: NodeLocal},
+	{OperationID: "get-workspace-local-only-commits", Owner: NodeLocal},
 	{OperationID: "get-workspace-runtime", Owner: NodeLocal},
 	{OperationID: "get-workspace-runtime-session-attach-spec", Owner: NodeLocal},
 	{OperationID: "get-workspace-runtime-session-initial-message", Owner: NodeLocal},

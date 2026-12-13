@@ -76,6 +76,7 @@
   import type { TerminalKey } from "../terminal/terminal-key.js";
   import TerminalSettings from "../settings/TerminalSettings.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
+  import WorkspaceDeleteDialog from "../terminal/WorkspaceDeleteDialog.svelte";
   import { workspaceEventStream } from "../terminal/workspace-event-stream.js";
   import type { WorkspaceDetail } from "../terminal/workspace-detail.js";
   import {
@@ -1478,21 +1479,25 @@
   onConfirm={stopSelectedSession}
 />
 
-<ConfirmDialog
-  open={deleteConfirmOpen}
-  title={deleteForce ? "Force delete workspace?" : "Delete workspace?"}
-  message={workspace ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?` : ""}
-  hint={deleteForce
-    ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
-    : "This removes its managed worktree and runtime sessions."}
-  confirmLabel={deleteForce ? "Force delete workspace" : "Delete workspace"}
-  pendingLabel="Deleting…"
-  busy={deletingWorkspace}
-  tone="danger"
-  frameId="mobile-workspace-terminal-delete"
-  onCancel={closeDeleteConfirmation}
-  onConfirm={confirmDeleteWorkspace}
-/>
+<!-- A dirty refusal turns the open dialog into force delete, which asks from the start. -->
+{#key deleteForce}
+  <WorkspaceDeleteDialog
+    workspaceIds={workspace && hostKey === undefined ? [workspace.id] : []}
+    open={deleteConfirmOpen}
+    title={deleteForce ? "Force delete workspace?" : "Delete workspace?"}
+    message={workspace ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?` : ""}
+    hint={deleteForce
+      ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
+      : "This removes its managed worktree and runtime sessions."}
+    confirmLabel={deleteForce ? "Force delete workspace" : "Delete workspace"}
+    pendingLabel="Deleting…"
+    busy={deletingWorkspace}
+    tone="danger"
+    frameId="mobile-workspace-terminal-delete"
+    onCancel={closeDeleteConfirmation}
+    onConfirm={confirmDeleteWorkspace}
+  />
+{/key}
 
 <style>
   .mobile-workspace-terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-primary); }

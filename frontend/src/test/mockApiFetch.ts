@@ -806,6 +806,10 @@ export function createMockApiHandler(overrides: MockRouteOverride[] = []): MockA
       return jsonResponse({ hosts: [], workspaces: [] });
     }
 
+    if (method === "GET" && pathname === "/api/v1/workspaces/local-only-commits") {
+      return jsonResponse({ count: 0 });
+    }
+
     const singleRepoMatch = pathname.match(/^\/api\/v1\/repos\/([^/]+)\/([^/]+)$/);
     if (method === "GET" && singleRepoMatch) {
       const repo = repos.find((r) => r.Owner === singleRepoMatch[1] && r.Name === singleRepoMatch[2]);

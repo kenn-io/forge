@@ -401,6 +401,8 @@ func (s *Handler) RegisterExecution(api huma.API) {
 	}
 	huma.Get(api, "/workspaces", s.listWorkspaces,
 		httpapi.DocumentOperation("list-workspaces", "List workspaces", "Workspaces"))
+	huma.Get(api, "/workspaces/local-only-commits", s.getWorkspaceLocalOnlyCommits,
+		httpapi.DocumentOperation("get-workspace-local-only-commits", "Count commits that only these workspaces hold", "Workspaces"))
 	huma.Get(api, "/workspaces/{id}", s.getWorkspace,
 		httpapi.DocumentOperation("get-workspace", "Get workspace", "Workspaces"))
 	huma.Get(api, "/workspaces/{id}/targets", s.listWorkspaceTargets, httpapi.DocumentOperation("list-workspace-targets", "List workspace targets", "Workspaces"))

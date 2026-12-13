@@ -6808,6 +6808,33 @@ describe("WorkspaceTerminalView", () => {
     expect(controls.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
+  it("leaves commits to the check instead of a fixed line in the delete confirmation", async () => {
+    claimForPrs();
+
+    render(WorkspaceTerminalView, {
+      props: { workspaceId: "ws-1", paneSurface: "prs" as const },
+    });
+    await waitFor(() => expect(hostedWorkspaceControls()).not.toBeNull());
+    render(WorkspacePaneControls);
+    const served = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: Request | URL | string, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+      return url.pathname.endsWith("/workspaces/local-only-commits")
+        ? Promise.resolve(Response.json({ count: 3 }))
+        : served(input, init);
+    });
+
+    await fireEvent.click(await screen.findByRole("button", { name: /^Delete workspace / }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
+
+    await waitFor(() =>
+      expect(dialog.textContent).toContain(
+        "3 commits on this branch exist only in this workspace. Uncommitted changes are refused and prompt again.",
+      ),
+    );
+    expect(dialog.textContent).not.toContain("nowhere but this worktree");
+  });
+
   it("opens the session launcher directly from the workspace pane header", async () => {
     claimForPrs();
 

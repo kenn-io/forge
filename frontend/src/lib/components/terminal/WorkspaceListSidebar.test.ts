@@ -2916,7 +2916,7 @@ describe("WorkspaceListSidebar", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Force delete workspace..." }));
 
     const dialog = await screen.findByRole("dialog", { name: "Force delete workspace?" });
-    expect(dialog.textContent).toContain("This discards uncommitted changes");
+    await waitFor(() => expect(dialog.textContent).toContain("This discards uncommitted changes"));
     await fireEvent.click(within(dialog).getByRole("button", { name: "Force delete workspace" }));
 
     await waitFor(() => {
@@ -3706,7 +3706,9 @@ describe("WorkspaceListSidebar", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
     expect(dialog.textContent).toContain('Delete workspace "Delete me"?');
-    expect(dialog.textContent).toContain("This removes its managed worktree and runtime sessions.");
+    await waitFor(() =>
+      expect(dialog.textContent).toContain("This removes its managed worktree and runtime sessions."),
+    );
     expect(window.confirm).not.toHaveBeenCalled();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Delete workspace" }));
 
@@ -3834,6 +3836,35 @@ describe("WorkspaceListSidebar", () => {
     });
     expect(screen.queryByRole("dialog", { name: "Delete 2 workspaces?" })).toBeNull();
     expect(selectedTitles()).toEqual([]);
+  });
+
+  it("counts commits across a bulk delete and asks twice before losing them", async () => {
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/workspaces/local-only-commits" ? { data: { count: 5 } } : { data: { workspaces: sortFixtures() } },
+      ),
+    );
+    mockDelete.mockResolvedValue({ response: { ok: true, status: 204 } });
+    render(WorkspaceListSidebar, { props: { selectedId: "ws-new" } });
+    const row = async (title: string) =>
+      (await screen.findByText(title, { selector: ".ws-name" })).closest<HTMLElement>(".ws-row")!;
+
+    await fireEvent.click(await row("Oldest without activity"), { shiftKey: true });
+    await fireEvent.contextMenu(await row("Oldest without activity"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2 workspaces..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete 2 workspaces?" });
+    await waitFor(() => expect(dialog.textContent).toContain("5 commits exist only in these workspaces."));
+    expect(mockGet).toHaveBeenCalledWith("/workspaces/local-only-commits", {
+      params: { query: { id: ["ws-new", "ws-old"], skip_dirty: true } },
+      signal: expect.any(AbortSignal),
+    });
+
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete 2 workspaces" }));
+    const second = await screen.findByRole("dialog", { name: "Delete 5 commits?" });
+    expect(mockDelete).not.toHaveBeenCalled();
+    await fireEvent.click(within(second).getByRole("button", { name: "Delete workspaces and commits" }));
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
   });
 
   it("closes the bulk delete dialog while rows keep deleting in the background", async () => {

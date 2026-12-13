@@ -3593,17 +3593,8 @@ func (m *Manager) Delete(
 		return nil, ErrWorkspaceNotFound
 	}
 
-	// Deleting a workspace on an external worktree leaves its files in place.
-	if !force && !ws.ExternalWorktree {
-		files, checkErr := dirtyFiles(ctx, ws.WorktreePath)
-		if checkErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
-			// Worktree may be missing/corrupt — surface as a
-			// dirty-state response so the UI can offer force-delete.
-			return []string{
-				fmt.Sprintf("(dirty check failed: %v)", checkErr),
-			}, nil
-		}
-		if len(files) > 0 {
+	if !force {
+		if files := m.unforcedDeleteBlockers(ctx, ws); len(files) > 0 {
 			return files, nil
 		}
 	}
@@ -3631,6 +3622,22 @@ func (m *Manager) Delete(
 	m.removeWorkspaceSummaryFromCache(id)
 	m.rexLocks.Delete(id)
 	return nil, nil
+}
+
+// unforcedDeleteBlockers lists what makes a delete without force keep the
+// workspace. Empty means the delete goes ahead.
+func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []string {
+	// Deleting a workspace on an external worktree leaves its files in place.
+	if ws.ExternalWorktree {
+		return nil
+	}
+	files, err := dirtyFiles(ctx, ws.WorktreePath)
+	if err != nil && !m.rexCheckoutRolledBack(ctx, ws) {
+		// Worktree may be missing/corrupt — surface as a
+		// dirty-state response so the UI can offer force-delete.
+		return []string{fmt.Sprintf("(dirty check failed: %v)", err)}
+	}
+	return files
 }
 
 // RequestRetry prepares an errored workspace for another setup

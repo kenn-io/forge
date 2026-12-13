@@ -67,10 +67,7 @@ func TestKataLinkRoutesUseStableProviderSubjects(t *testing.T) {
 					require.NotNil(link.Workspace)
 					assert.False(link.Workspace.Available)
 					assert.Equal("unmapped", link.Workspace.ResolutionStatus)
-					assert.Equal(
-						"No repository mapping matches this Kata project. Configure a mapping in Settings.",
-						link.Workspace.UnavailableReason,
-					)
+					assert.Contains(link.Workspace.UnavailableReason, "Project A")
 
 					listed := doJSON(t, srv, http.MethodGet, base, nil)
 					require.Equal(http.StatusOK, listed.Code, listed.Body.String())

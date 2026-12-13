@@ -971,15 +971,27 @@ func (m *Manager) CreateAdHoc(
 	return ws, nil
 }
 
+// CreateKataTaskFromProject persists a Kata workspace rooted in a local project.
+func (m *Manager) CreateKataTaskFromProject(ctx context.Context, project *db.Project, metadata db.WorkspaceKataMetadata) (*Workspace, error) {
+	return m.createWorkspaceFromProject(ctx, project, kataWorkspaceBranch(kataTaskBranchID(metadata), metadata.Title), &metadata)
+}
+
 // CreateAdHocFromProject persists an ad-hoc workspace rooted in a local project.
 func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Project, opts CreateAdHocOptions) (*Workspace, error) {
+	return m.createWorkspaceFromProject(ctx, project, opts.BranchName, nil)
+}
+
+func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Project, branchName string, metadata *db.WorkspaceKataMetadata) (*Workspace, error) {
 	id, err := newWorkspaceID()
 	if err != nil {
 		return nil, err
 	}
-	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, opts.BranchName, id, false, true)
+	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, branchName, id, false, true)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, ErrInvalidBranchName) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("check that %s is an accessible Git repository: %w", project.LocalPath, err)
 	}
 	repoDir := filepath.Join(m.worktreeDir, "local", project.ID)
 	ws := &Workspace{
@@ -988,6 +1000,18 @@ func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Projec
 		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating",
 	}
 	setAdHocWorkspaceIdentity(ws, repoDir, branch, branch)
+	if metadata != nil {
+		ws.ItemType = db.WorkspaceItemTypeKataTask
+		ws.ItemKey = db.KataWorkspaceItemKey(*metadata)
+		ws.KataMetadata = metadata
+		if err := m.db.InsertWorkspace(ctx, ws); err != nil {
+			if isUniqueConstraintError(err) {
+				return nil, fmt.Errorf("%w: %w", ErrWorkspaceDuplicate, err)
+			}
+			return nil, fmt.Errorf("insert workspace: %w", err)
+		}
+		return ws, nil
+	}
 	if err := m.persistAdHocWorkspace(ctx, ws, repoDir, project.LocalPath, requested, attempt, nil); err != nil {
 		return nil, fmt.Errorf("insert workspace: %w", err)
 	}
@@ -3175,7 +3199,7 @@ func (m *Manager) addWorktreeLocked(
 		if err != nil {
 			return "", err
 		}
-		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 			if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: branch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 				return "", err
 			}
@@ -3400,7 +3424,7 @@ func (m *Manager) addIssueWorktree(
 	if err != nil {
 		return "", err
 	}
-	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 		if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 			return "", err
 		}

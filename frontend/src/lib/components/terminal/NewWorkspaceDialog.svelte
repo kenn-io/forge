@@ -42,6 +42,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { queueWorkspaceLaunch } from "../../stores/workspace-create-pending.svelte.js";
   import Modal from "../shared/Modal.svelte";
+  import UnbrokenFlags from "../kata/UnbrokenFlags.svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
   import {
     createOrOpenKataWorkspace,
@@ -925,7 +926,7 @@
         <ErrorShown kind="workspace_opened" scope="new-workspace" />
       {/if}
       <p class="form-error" role="alert">
-        {error}
+        <UnbrokenFlags text={error} />
         {#if suggestedBranch}
           <Button size="sm" onclick={useSuggestedBranch}>
             Use {suggestedBranch}

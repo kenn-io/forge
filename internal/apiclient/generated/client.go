@@ -73305,6 +73305,7 @@ type KataMappingTargetResponse struct {
 type KataProjectMappingDiagnostic struct {
 	DaemonID    string           `json:"daemon_id"`
 	ProjectName string           `json:"project_name"`
+	ProjectPath *string          `json:"project_path,omitempty"`
 	ProjectUID  string           `json:"project_uid"`
 	Repo        *RepoRefResponse `json:"repo,omitempty"`
 	Source      *string          `json:"source,omitempty"`

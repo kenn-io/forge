@@ -348,6 +348,20 @@ func TestSearchByMeaningTurnOffAfterTurnOnStops(t *testing.T) {
 	}
 }
 
+// A Forge already on the built-in server stays on it, even with Ollama around.
+func TestSearchByMeaningTurnOnKeepsBuiltinChoice(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	close(fake.release)
+	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{Builtin: true}), nil)
+
+	postSearchByMeaning(t, srv, searchByMeaningTestSize)
+	waitSearchByMeaningState(t, srv, "restart")
+
+	saved, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, "builtin", saved.LocalEmbeddings)
+}
+
 // Turn on keeps a model written to the config file before or during install.
 func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 	configured := config.DefaultLocalEmbeddingRecipe()

@@ -377,6 +377,11 @@ func (s *Server) saveLocalRecipe() (bool, error) {
 		candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
 		if candidate.LocalEmbeddings == "" {
 			candidate.LocalEmbeddings = "auto"
+			// "auto" prefers Ollama at startup, which would replace the
+			// built-in server this Forge already uses.
+			if s.searchByMeaning.options.Selection.Builtin {
+				candidate.LocalEmbeddings = "builtin"
+			}
 		}
 	}
 	if err := candidate.Save(s.cfgPath); err != nil {

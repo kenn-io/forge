@@ -195,9 +195,9 @@ func unavailableKataWorkspaceTarget(status, source, projectName string) KataWork
 	reason := "Workspace creation is unavailable. Check the Kata project mapping in Settings."
 	switch status {
 	case "unmapped":
-		reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings.", cmp.Or(strings.TrimSpace(projectName), "this project"))
+		reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings, or run `kata init --project <project name>` in its local folder added to Forge.", cmp.Or(strings.TrimSpace(projectName), "this project"))
 	case "ambiguous":
-		reason = "Multiple repositories match this Kata project. Configure an explicit mapping in Settings."
+		reason = "Multiple repositories or local projects match this Kata project. For local projects, remove extra registrations from Forge; otherwise, configure an explicit mapping in Settings."
 	case "invalid":
 		reason = "The configured Kata project mapping is invalid. Update it in Settings."
 	case "error":

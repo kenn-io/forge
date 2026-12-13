@@ -979,7 +979,7 @@ worktree_base_path = %q
 	assert.Equal("ambiguous", wire["resolution_status"])
 	assert.Equal("configured_clone", wire["resolution_source"])
 	assert.Equal(
-		"Multiple repositories match this Kata project. Configure an explicit mapping in Settings.",
+		"Multiple repositories or local projects match this Kata project. For local projects, remove extra registrations from Forge; otherwise, configure an explicit mapping in Settings.",
 		wire["unavailable_reason"],
 	)
 }
@@ -1109,7 +1109,7 @@ func TestKataWorkspaceTargetUnavailableWhenMappingMissing(t *testing.T) {
 	assert.Equal("unmapped", wire["resolution_status"])
 	assert.NotContains(wire, "resolution_source")
 	assert.Equal(
-		"Link Kata to a repository in Settings, Kata mappings.",
+		"Link Kata to a repository in Settings, Kata mappings, or run `kata init --project <project name>` in its local folder added to Forge.",
 		wire["unavailable_reason"],
 	)
 }
@@ -1763,6 +1763,9 @@ func TestKataWorkspaceLocalProjectNameAmbiguityAndIdentity(t *testing.T) {
 	resolution, err = srv.resolveKataWorkspaceRepoResolution(t.Context(), metadata)
 	require.NoError(t, err)
 	require.Equal(t, "ambiguous", resolution.Status)
+	target, err := srv.kataWorkspaceTargetForMetadata(t.Context(), metadata)
+	require.NoError(t, err)
+	require.Equal(t, "Multiple repositories or local projects match this Kata project. For local projects, remove extra registrations from Forge; otherwise, configure an explicit mapping in Settings.", target.UnavailableReason)
 	require.NoError(t, os.WriteFile(filepath.Join(second, ".kata.toml"), []byte("version = 1\n[project]\nuid = \"another-project\"\nname = \"Widget\"\n"), 0o644))
 	resolution, err = srv.resolveKataWorkspaceRepoResolution(t.Context(), metadata)
 	require.NoError(t, err)
@@ -1785,7 +1788,7 @@ func TestCreateKataWorkspaceNonGitProjectExplainsFailure(t *testing.T) {
 	request := map[string]any{"daemon_id": "desktop", "project_uid": "project-local", "issue_uid": "issue-local"}
 	response := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", request)
 	require.Equal(t, http.StatusNotFound, response.Code)
-	require.Contains(t, response.Body.String(), "Link Widget to a repository in Settings, Kata mappings.")
+	require.Contains(t, response.Body.String(), "Link Widget to a repository in Settings, Kata mappings, or run `kata init --project <project name>` in its local folder added to Forge.")
 	projectPath := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(projectPath, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
 	_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget", LocalPath: projectPath})

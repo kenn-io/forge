@@ -282,12 +282,6 @@ func (h *Handler) createKataWorkspace(
 	if target.Project != nil {
 		ws, err := h.workspaces.CreateKataTaskFromProject(ctx, target.Project, metadata)
 		if err != nil {
-			if errors.Is(err, workspace.ErrWorkspaceDuplicate) {
-				existing, lookupErr := h.db.GetKataWorkspaceByIssue(ctx, metadata.DaemonID, metadata.IssueUID)
-				if lookupErr == nil && existing != nil {
-					return h.kataWorkspaceCreateOutput(ctx, existing.ID, false)
-				}
-			}
 			return nil, kataWorkspaceCreateError(err)
 		}
 		output, err := h.kataWorkspaceCreateOutput(ctx, ws.ID, true)

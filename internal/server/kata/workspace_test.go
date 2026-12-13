@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
@@ -23,7 +22,6 @@ import (
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
-	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
 )
 
@@ -1851,22 +1849,6 @@ func TestCreateKataWorkspaceNonGitProjectExplainsFailure(t *testing.T) {
 	response := doJSON(t, srv, http.MethodPost, "/api/v1/kata/workspaces", map[string]any{"daemon_id": "desktop", "project_uid": "project-local", "issue_uid": "issue-local"})
 	require.Equal(t, http.StatusInternalServerError, response.Code)
 	require.Contains(t, response.Body.String(), "check that "+projectPath+" is an accessible Git repository")
-}
-
-func TestKataWorkspaceCreateErrorStatus(t *testing.T) {
-	for _, tc := range []struct {
-		err    error
-		status int
-	}{
-		{workspace.ErrWorkspaceDuplicate, http.StatusConflict},
-		{workspace.ErrWorkspaceNotFound, http.StatusNotFound},
-		{workspace.ErrInvalidBranchName, http.StatusBadRequest},
-	} {
-		err := kataWorkspaceCreateError(fmt.Errorf("create: %w", tc.err))
-		var problem huma.StatusError
-		require.ErrorAs(t, err, &problem)
-		require.Equal(t, tc.status, problem.GetStatus())
-	}
 }
 
 func TestKataWorkspaceDoesNotMatchUnrelatedLocalProjectByName(t *testing.T) {

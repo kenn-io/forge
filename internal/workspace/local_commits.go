@@ -94,7 +94,8 @@ func localOnlyRepositoryCommits(
 	}
 	var tips, held []string
 	for _, entry := range gitworktree.ParsePorcelain(string(list)) {
-		if entry.Bare {
+		// An unborn HEAD is all zeros and names no commit.
+		if entry.Bare || strings.Trim(entry.Head, "0") == "" {
 			continue
 		}
 		path, err := canonicalWorktreeListPath(entry.Path)

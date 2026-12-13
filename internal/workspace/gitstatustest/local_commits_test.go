@@ -141,6 +141,15 @@ func TestLocalOnlyCommitsCountsMissingDetachedCheckoutHead(t *testing.T) {
 	assert.Equal(t, 1, f.count(t, false, ws.ID), "with the checkout folder gone")
 }
 
+func TestLocalOnlyCommitsSkipsUnbornCheckout(t *testing.T) {
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	commitFiles(t, ws.WorktreePath, "one")
+	gitfixture.Run(t, f.repo, "worktree", "add", "--orphan", filepath.Join(t.TempDir(), "unborn"))
+
+	assert.Equal(t, 1, f.count(t, false, ws.ID))
+}
+
 func TestLocalOnlyCommitsBranchCheckedOutElsewhere(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	ws := f.workspace(t, "agent")

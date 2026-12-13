@@ -321,7 +321,7 @@
             },
             onSuccess: () => {
               if (componentDestroyed || scopedHostKey !== targetHostKey) return Effect.void;
-              return Effect.sync(() => navigate("/")).pipe(
+              return Effect.sync(() => navigate("/workspaces")).pipe(
                 Effect.andThen(workflow.forgetProject(command.key)),
               );
             },

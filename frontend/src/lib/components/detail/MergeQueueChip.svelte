@@ -27,7 +27,7 @@
     buildPullRequestRoute,
     type PullRequestRouteRef,
   } from "../../routes.js";
-  import { withBasePath } from "../../stores/router.svelte.js";
+  import { isPlainPrimaryClick, withBasePath } from "../../stores/router.svelte.js";
   import type { StoreInstances } from "../../types.js";
   import { localDateTimeLabel } from "../../utils/time.js";
   import { groupMergeQueues } from "../merge-queues/merge-queues.js";
@@ -271,7 +271,7 @@
   }
 
   function handleMemberClick(event: MouseEvent, pr: PullRequest): void {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!isPlainPrimaryClick(event)) return;
     event.preventDefault();
     if (pr.Number === number) return;
     const ref = routeRefFor(pr);
@@ -280,7 +280,7 @@
   }
 
   function handleAllQueuesClick(event: MouseEvent): void {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!isPlainPrimaryClick(event)) return;
     event.preventDefault();
     navigate(buildMergeQueuesRoute());
   }

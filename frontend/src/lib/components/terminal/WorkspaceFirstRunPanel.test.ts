@@ -180,7 +180,7 @@ describe("WorkspaceFirstRunPanel", () => {
     await waitFor(() => {
       expect(mocks.registerExistingProject).toHaveBeenCalledWith("/tmp/repo", undefined);
     });
-    expect(mocks.navigate).toHaveBeenCalledWith("/");
+    expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
   it("adds a project on a scoped host", async () => {
@@ -233,7 +233,7 @@ describe("WorkspaceFirstRunPanel", () => {
     await waitFor(() => {
       expect(mocks.registerExistingProject).toHaveBeenCalledWith("/srv/repo", { hostKey: "epyc" });
     });
-    expect(mocks.navigate).toHaveBeenCalledWith("/");
+    expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
   it.each([false, true])(
@@ -275,7 +275,7 @@ describe("WorkspaceFirstRunPanel", () => {
         await fireEvent.click(screen.getByRole("button", { name: /Add an existing local repository/i }));
         await fireEvent.input(screen.getByLabelText("Repository path"), { target: { value: "/tmp/repo" } });
         await fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
-        await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/"));
+        await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/workspaces"));
         expect(mocks.registerExistingProject).toHaveBeenCalledOnce();
       }
     },
@@ -337,7 +337,7 @@ describe("WorkspaceFirstRunPanel", () => {
 
     await waitFor(() => {
       expect(mocks.cloneProject).toHaveBeenCalledWith("git@github.com:octo/repo.git", "/tmp/repo", "main", undefined);
-      expect(mocks.navigate).toHaveBeenCalledWith("/");
+      expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
     });
   });
 

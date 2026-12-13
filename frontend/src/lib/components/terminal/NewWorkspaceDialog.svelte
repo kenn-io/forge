@@ -1033,7 +1033,7 @@
     font-size: var(--font-size-xs);
   }
 
-  .empty-actions { gap: 12px; }
+  .empty-actions { align-items: baseline; gap: 12px; }
 
   .field-message {
     display: flex;

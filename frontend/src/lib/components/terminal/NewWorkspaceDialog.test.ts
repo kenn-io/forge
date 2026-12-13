@@ -64,7 +64,8 @@ vi.mock("../../app/runtime-context.js", () => ({
   },
 }));
 
-vi.mock("../../stores/router.svelte.js", () => ({
+vi.mock("../../stores/router.svelte.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../stores/router.svelte.js")>()),
   navigate: (path: string) => mockNavigate(path),
   withBasePath: (path: string) => path,
 }));

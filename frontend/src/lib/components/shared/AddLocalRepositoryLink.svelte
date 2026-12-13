@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { navigate, withBasePath } from "../../stores/router.svelte.js";
+  import { isPlainPrimaryClick, navigate, withBasePath } from "../../stores/router.svelte.js";
 
   let { onNavigate }: { onNavigate?: () => void } = $props();
 
   function open(event: MouseEvent): void {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!isPlainPrimaryClick(event)) return;
     event.preventDefault();
     onNavigate?.();
     navigate("/project-intake");

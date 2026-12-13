@@ -23,7 +23,7 @@ func TestCreateProjectWorkspaceRequiresFirstCommit(t *testing.T) {
 	runParallelWorkspaceGitTest(t)
 	require := require.New(t)
 	fixture := setupWorkspaceServerFixture(t, nil)
-	dir := t.TempDir()
+	dir := gitfixture.ScratchDir(t)
 	gitfixture.Run(t, dir, "init", "-b", "main")
 	project, err := fixture.database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Example", LocalPath: dir, DefaultBranch: "main"})
 	require.NoError(err)

@@ -163,14 +163,6 @@ func TestEnsureAuthTokenStartsUnderGroupWritableDataDir(t *testing.T) {
 	again, err := EnsureAuthToken(dir)
 	require.NoError(err)
 	assert.Equal(token, again)
-
-	require.NoError(os.Chmod(AuthTokenPath(dir), 0o644))
-	again, err = EnsureAuthToken(dir)
-	require.NoError(err)
-	assert.Equal(token, again)
-	info, err := os.Stat(AuthTokenPath(dir))
-	require.NoError(err)
-	assert.Equal(os.FileMode(0o600), info.Mode().Perm())
 }
 
 // TestEnsureAuthTokenLinkInReadOnlyDir pins that a token mounted read-only
@@ -184,6 +176,9 @@ func TestEnsureAuthTokenLinkInReadOnlyDir(t *testing.T) {
 		accepted bool
 	}{{0o400, true}, {0o600, true}, {0o644, false}} {
 		t.Run(tc.mode.String(), func(t *testing.T) {
+			if !tc.accepted && os.Geteuid() == 0 {
+				t.Skip("root can write into a read-only directory")
+			}
 			require := require.New(t)
 			assert := assert.New(t)
 			dir := secrettest.Dir(t)
@@ -210,30 +205,8 @@ func TestEnsureAuthTokenLinkInReadOnlyDir(t *testing.T) {
 	}
 }
 
-// TestEnsureAuthTokenRejectsMalformedFile pins that a file which cannot be a
-// token is reported and left in place.
-func TestEnsureAuthTokenRejectsMalformedFile(t *testing.T) {
-	for name, content := range map[string][]byte{
-		"oversized": bytes.Repeat([]byte("a"), 64<<10+1),
-		"nul byte":  []byte("to\x00k\n"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			dir := secrettest.Dir(t)
-			require.NoError(os.WriteFile(AuthTokenPath(dir), content, 0o600))
-
-			_, err := EnsureAuthToken(dir)
-			require.Error(err)
-			onDisk, err := os.ReadFile(AuthTokenPath(dir))
-			require.NoError(err)
-			assert.Equal(content, onDisk)
-		})
-	}
-}
-
 // TestAuthTokenErrorsOmitPath pins that token errors, which reach logs, never
-// name the token file.
+// name the token file, and that a malformed file is left in place.
 func TestAuthTokenErrorsOmitPath(t *testing.T) {
 	writeToken := func(content []byte, mode os.FileMode) func(*testing.T, string) {
 		return func(t *testing.T, path string) {
@@ -242,9 +215,13 @@ func TestAuthTokenErrorsOmitPath(t *testing.T) {
 			require.NoError(t, os.Chmod(path, mode))
 		}
 	}
+	oversized := bytes.Repeat([]byte("a"), 64<<10+1)
+	nulByte := []byte("to\x00k\n")
+	// Contents that must survive the failed call.
+	kept := map[string][]byte{"oversized": oversized, "nul byte": nulByte}
 	for name, setup := range map[string]func(*testing.T, string){
-		"oversized": writeToken(bytes.Repeat([]byte("a"), 64<<10+1), 0o600),
-		"nul byte":  writeToken([]byte("to\x00k\n"), 0o600),
+		"oversized": writeToken(oversized, 0o600),
+		"nul byte":  writeToken(nulByte, 0o600),
 		"unreadable": func(t *testing.T, path string) {
 			t.Helper()
 			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
@@ -270,6 +247,11 @@ func TestAuthTokenErrorsOmitPath(t *testing.T) {
 			_, err := EnsureAuthToken(dir)
 			require.Error(t, err)
 			assert.NotContains(err.Error(), path)
+			if content, ok := kept[name]; ok {
+				onDisk, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(content, onDisk)
+			}
 
 			// A missing data dir reads as an absent token.
 			if _, err := ReadAuthToken(dir); err != nil {

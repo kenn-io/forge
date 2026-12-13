@@ -57,19 +57,30 @@ func TestManagedSourceFallsThroughEmptyFileAndEnv(t *testing.T) {
 }
 
 func TestManagedSourceUnreadableFileDoesNotExposeToken(t *testing.T) {
-	path := filepath.Join(secrettest.Dir(t), "missing")
-	src := NewManagedSource(Descriptor{
-		Key: Key{Platform: "github", Host: "github.com"},
-		Candidates: []Candidate{
-			{Kind: SourceKindFile, FilePath: path},
-		},
-	}, Options{})
+	for name, exposed := range map[string]bool{"missing": false, "readable by others": true} {
+		t.Run(name, func(t *testing.T) {
+			if exposed && runtime.GOOS == "windows" {
+				t.Skip("mode bits do not restrict access on Windows")
+			}
+			require := require.New(t)
+			assert := assert.New(t)
+			path := filepath.Join(secrettest.Dir(t), "token")
+			if exposed {
+				require.NoError(os.WriteFile(path, []byte("ghp_sentinel_secret\n"), 0o600))
+				require.NoError(os.Chmod(path, 0o644))
+			}
+			src := NewManagedSource(Descriptor{
+				Key:        Key{Platform: "github", Host: "github.com"},
+				Candidates: []Candidate{{Kind: SourceKindFile, FilePath: path}},
+			}, Options{})
 
-	_, candidate, err := src.Resolve(t.Context())
-	require.Error(t, err)
-	assert.Equal(t, Candidate{Kind: SourceKindFile, FilePath: path}, candidate)
-	assert.NotContains(t, err.Error(), "ghp_sentinel_secret")
-	assert.Contains(t, err.Error(), "token file")
+			_, candidate, err := src.Resolve(t.Context())
+			require.ErrorContains(err, "read token file")
+			assert.Equal(Candidate{Kind: SourceKindFile, FilePath: path}, candidate)
+			assert.NotContains(err.Error(), path)
+			assert.NotContains(err.Error(), "ghp_sentinel_secret")
+		})
+	}
 }
 
 func TestManagedSourceGitHubCLIInvalidatesCache(t *testing.T) {
@@ -262,26 +273,6 @@ func TestManagedSourceProviderCLIWithoutRunnerIsMissingToken(t *testing.T) {
 	_, err := src.Token(t.Context())
 	require.ErrorIs(t, err, ErrMissingToken)
 	assert.Contains(t, err.Error(), "gitlab_cli:gitlab.example.test")
-}
-
-func TestManagedSourceRejectsReadableTokenFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("mode bits do not restrict access on Windows")
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-	path := filepath.Join(secrettest.Dir(t), "token")
-	require.NoError(os.WriteFile(path, []byte("ghp_sentinel_secret\n"), 0o600))
-	require.NoError(os.Chmod(path, 0o644))
-	src := NewManagedSource(Descriptor{
-		Key:        Key{Platform: "github", Host: "github.com"},
-		Candidates: []Candidate{{Kind: SourceKindFile, FilePath: path}},
-	}, Options{})
-
-	_, err := src.Token(t.Context())
-	require.ErrorContains(err, "read token file")
-	assert.NotContains(err.Error(), path)
-	assert.NotContains(err.Error(), "ghp_sentinel_secret")
 }
 
 func TestMissingTokenErrorOmitsFilePath(t *testing.T) {

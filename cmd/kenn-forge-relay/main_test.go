@@ -76,7 +76,10 @@ func TestRunRejectsReadableSecretFile(t *testing.T) {
 	require.NoError(os.WriteFile(config, fmt.Appendf(nil,
 		"[sources.team]\nsecret_file = %q\nrepository_ids = [1]\n", secret), 0o600))
 
-	err := run(t.Context(), config, io.Discard)
+	// Cancelled so that run returns, rather than serves, if it accepts the file.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := run(ctx, config, io.Discard)
 	require.ErrorContains(err, `could not read source "team" verification credential: secretref`)
 	require.NotContains(err.Error(), secret)
 }

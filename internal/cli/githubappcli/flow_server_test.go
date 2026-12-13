@@ -142,7 +142,8 @@ func TestWritePrivateKeyRejectsHostileSlugs(t *testing.T) {
 }
 
 // TestWritePrivateKeyPreservesConfigDirMode pins that an existing config
-// directory, which may be shared, is never chmodded; the user is warned.
+// directory, which may be shared, is never chmodded. A key the daemon would
+// reject is kept, since GitHub returns it only once, and the user is warned.
 func TestWritePrivateKeyPreservesConfigDirMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mode bits do not restrict access on Windows")
@@ -157,29 +158,10 @@ func TestWritePrivateKeyPreservesConfigDirMode(t *testing.T) {
 	require.NoError(err)
 	assert.FileExists(path)
 	assert.Contains(out.String(), "fix its permissions")
+	assert.Contains(out.String(), "parent directory is writable by group or others")
 	info, err := os.Stat(dir)
 	require.NoError(err)
 	assert.Equal(os.FileMode(0o775), info.Mode().Perm())
-}
-
-// TestWritePrivateKeyKeepsUnreadableKey pins that a key the daemon would
-// reject is kept, since GitHub returns it only once, and reported.
-func TestWritePrivateKeyKeepsUnreadableKey(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("mode bits do not restrict access on Windows")
-	}
-	require := require.New(t)
-	assert := assert.New(t)
-	parent := secrettest.Dir(t)
-	dir := filepath.Join(parent, "config")
-	require.NoError(os.Mkdir(dir, 0o700))
-	require.NoError(os.Chmod(parent, 0o775))
-
-	var out bytes.Buffer
-	path, err := writePrivateKey(&out, filepath.Join(dir, "config.toml"), "github.com", "app", "pem-bytes")
-	require.NoError(err)
-	assert.FileExists(path)
-	assert.Contains(out.String(), "parent directory is writable by group or others")
 }
 
 // TestWritePrivateKeyErrorsOmitPath pins that key write failures, which can

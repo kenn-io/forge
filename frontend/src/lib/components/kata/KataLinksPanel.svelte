@@ -180,7 +180,9 @@
     if (!selected || actionPending !== null) return;
     if (kataTaskLinksEnabled()) {
       actionError = null;
-      openKataTaskLink(selected.project_uid, selected.issue_uid);
+      // A moved task keeps its issue UID; the loaded detail has its current project.
+      const loaded = detailEnvelope?.detail.issue as { project_uid?: string } | undefined;
+      openKataTaskLink(loaded?.project_uid || selected.project_uid, selected.issue_uid);
       return;
     }
     const popup = reserveKataPopup();

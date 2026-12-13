@@ -382,16 +382,16 @@
       }
       const target = await resolveKataLaunchTarget(daemonID, match.uid);
       if (token !== kataLaunchToken) {
-        pendingWindow?.close();
+        pendingWindow.close();
         return;
       }
       if (!target.available || !target.url) {
-        pendingWindow?.close();
+        pendingWindow.close();
         showFlash("Kata cannot open this issue in a browser.", { tone: "danger" });
         return;
       }
       if (!isSafeExternalHTTPURL(target.url)) {
-        pendingWindow?.close();
+        pendingWindow.close();
         showFlash("Kata returned an unsafe browser URL.", { tone: "danger" });
         return;
       }

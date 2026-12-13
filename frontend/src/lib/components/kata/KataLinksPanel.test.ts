@@ -439,6 +439,20 @@ describe("KataLinksPanel", () => {
     expect(getLaunchTarget).not.toHaveBeenCalled();
   });
 
+  it("links a moved task to the project its loaded detail reports", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const moved = detail();
+    moved.detail.issue.project_uid = "project-2";
+    const { client } = listAndDetailClient([link()], moved);
+    renderPanel(client);
+    await screen.findByLabelText("Kata issue detail");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
+
+    expect(open.mock.calls).toEqual([["kenn://kata?scope=project-2&issue=issue-1", "_blank", "noopener"]]);
+  });
+
   it("opens the selected issue with its launch target in the Android app", async () => {
     window.__KENN_EMBEDDED_KENN_LINKS__ = true;
     window.ReactNativeWebView = { postMessage: vi.fn() };

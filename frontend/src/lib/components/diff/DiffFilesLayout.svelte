@@ -1,5 +1,6 @@
 <script lang="ts">
   import { overlayScrollbars, SplitResizeHandle } from "@kenn-io/kit-ui";
+  import { sharedStoredText } from "../../utils/stored-text.js";
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -13,9 +14,12 @@
   import type { ReviewThread } from "./review-thread-context.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
 
+  import type { RepositoryKey } from "../../api/repository-key.js";
+
   interface Props {
     reportErrors?: boolean;
     provider: string;
+    repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
     owner: string;
     name: string;
@@ -39,6 +43,7 @@
 
   const {
     provider,
+    repositoryKey,
     platformHost,
     reportErrors = false,
     owner,
@@ -78,19 +83,11 @@
   let fileTreeResizeStartWidth = 0;
 
   function safeGetItem(key: string): string | null {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
+    return sharedStoredText(key).read();
   }
 
   function safeSetItem(key: string, value: string): void {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      /* ignore */
-    }
+    sharedStoredText(key).write(value);
   }
 
   function layoutMaxFileTreeWidth(): number {
@@ -119,9 +116,8 @@
   }
 
   function loadFileTreeWidth(): number {
-    const raw = Number.parseInt(safeGetItem(storageKey) ?? "", 10);
-    if (!Number.isFinite(raw)) return defaultFileTreeWidth;
-    return clampFileTreeWidth(raw);
+    const raw = safeGetItem(storageKey) ?? "";
+    return /^\d+$/.test(raw) ? clampFileTreeWidth(Number(raw)) : defaultFileTreeWidth;
   }
 
   let filesLayout: HTMLDivElement | undefined = $state();
@@ -218,6 +214,7 @@
       <DiffView
         {reportErrors}
         {provider}
+        {repositoryKey}
         {platformHost}
         {owner}
         {name}

@@ -6,6 +6,7 @@
   import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
+  import RestartSetting from "./RestartSetting.svelte";
   import { repoImportProvider, repoImportProviders } from "./repoImportProviders.js";
 
   let { hub }: { hub?: FleetHub | undefined } = $props();
@@ -36,7 +37,7 @@
       </div>
     {/each}
   </div>
-  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {#if restartRequired}<RestartSetting onRestarted={() => { restartRequired = false; void refresh(); }}>Restart Forge to use this token.</RestartSetting>{/if}
   {#if error}<p role="alert">{error} <Button size="sm" onclick={() => void refresh()}>Retry</Button></p>{/if}
   {#if hub}
     <HubAccountsLink {hub} />
@@ -59,6 +60,8 @@
 <style>
   .accounts { display: grid; justify-items: start; width: 100%; gap: var(--space-4); }
   .account-list { width: 100%; }
+  /* The grid starts items at the left; the notice spans the card like the other restart notices. */
+  .accounts > :global(.restart-setting) { justify-self: stretch; }
   .account { display: grid; width: 100%; min-height: calc(28px + 2 * var(--space-3) + 1px); grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr) minmax(0, 1fr) 8rem; gap: var(--space-3); align-items: center; padding-block: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   /* Cancel the section's top padding so the first row sits as evenly between its dividers as the rest. */
   .account:first-child { margin-top: calc(-1 * var(--space-6)); }

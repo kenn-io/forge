@@ -288,7 +288,10 @@
     <span class="status-sep">&middot;</span>
     <span class="status-item">{counts.issues} issues</span>
     <span class="status-sep">&middot;</span>
-    <span class="status-item">{counts.repos} repos</span>
+    <span
+      class="status-item"
+      title="Code-host repositories with open pull requests or issues"
+    >{counts.repos} code-host repos</span>
   {/snippet}
   {#snippet right()}
     {#if settings.getAirplaneMode()}

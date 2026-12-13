@@ -47,6 +47,7 @@ vi.mock("../../stores/settings-workflow.js", async (importOriginal) => {
           try: () => preview(owner, pattern, options),
           catch: (cause) => settingsFailure("preview repositories", cause),
         }),
+      restart: Effect.sync(() => makeStartupSnapshot()),
       bulkAddRepos: (repos) =>
         Effect.tryPromise({
           try: () => bulk(repos),
@@ -171,8 +172,11 @@ describe("RepoImportModal", () => {
       await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenNthCalledWith(2, "example", "*", { provider: "forgejo", host: "code.example.org" });
     } else {
-      expect(await screen.findByText("Token saved. Restart Forge to use it.")).toBeTruthy();
+      expect(await screen.findByText("Restart Forge to use this token.")).toBeTruthy();
       expect(preview).toHaveBeenCalledTimes(1);
+      preview.mockResolvedValueOnce({ repos: [] });
+      await fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+      await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
     }
   });
 

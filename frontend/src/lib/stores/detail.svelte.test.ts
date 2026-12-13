@@ -26,6 +26,7 @@ import {
   type DetailStoreOptions,
 } from "./detail.svelte.js";
 import { dismissFlash, getFlash, getFlashes } from "./flash.svelte.js";
+import { isSendingPRDraft, readPRDraft, sendPRDraft, writePRDraft } from "./pr-drafts.svelte.js";
 
 let runtime: OwnedAppRuntime | undefined;
 
@@ -2427,6 +2428,68 @@ describe("createDetailStore", () => {
     await vi.waitFor(() => expect(store.hasUnsavedLocalBody()).toBe(false));
     expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "body"))).toEqual(["first", "third"]);
     expect(store.getDetail()?.merge_request.Body).toBe("third");
+  });
+
+  it("restores an explicit body draft when a task-list update replaces its queued save", async () => {
+    const initial = pullDetail("head");
+    initial.merge_request.Body = "- [ ] first task\n- [ ] second task";
+    const firstResponse = deferred<{ data: PullDetail; error: undefined }>();
+    const patch = vi.fn<RouteMethod>((_path, options) => {
+      const body = routeBodyString(options, "body") ?? "";
+      if (body === "- [x] first task\n- [ ] second task") return firstResponse.promise;
+      const response = pullDetail("head");
+      response.merge_request.Body = body;
+      return Promise.resolve({ data: response, error: undefined });
+    });
+    const store = createDetailStore({
+      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch }),
+    });
+    const ref = {
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widget",
+      repoPath: "acme/widget",
+    };
+    await loadDetail(store, "acme", "widget", 7, { ...ref, sync: false });
+
+    const firstTask = "- [x] first task\n- [ ] second task";
+    store.setLocalPRBody("github", "github.com", "acme", "widget", 7, firstTask);
+    store.savePRBodyInBackground(ref, 7, firstTask);
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+
+    const key = "test-queued-body-draft";
+    const settled = Promise.withResolvers<void>();
+    writePRDraft(key, "My full body edit");
+    void sendPRDraft(
+      key,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          store.updatePRContent(
+            ref,
+            7,
+            { body: "My full body edit" },
+            {
+              onSuccess: resolve,
+              onFailure: () => reject(new Error("body save failed")),
+              onSettled: settled.resolve,
+            },
+          );
+        }),
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const secondTask = "- [x] first task\n- [x] second task";
+    store.setLocalPRBody("github", "github.com", "acme", "widget", 7, secondTask);
+    store.savePRBodyInBackground(ref, 7, secondTask);
+    await settled.promise;
+    const confirmedFirst = pullDetail("head");
+    confirmedFirst.merge_request.Body = firstTask;
+    firstResponse.resolve({ data: confirmedFirst, error: undefined });
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+
+    expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "body"))).toEqual([firstTask, secondTask]);
+    expect(isSendingPRDraft(key)).toBe(false);
+    expect(readPRDraft(key)).toBe("My full body edit");
   });
 
   it("does not let a queued background body overwrite a newer explicit save", async () => {

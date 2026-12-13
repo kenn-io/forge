@@ -1,3 +1,4 @@
+import { sharedStoredText } from "../utils/stored-text.js";
 import {
   activateTabbedPanelTab,
   adjacentTabbedPanelLeaf,
@@ -167,20 +168,11 @@ function storageKey(surface: PaneSurfaceKey): string {
 }
 
 function readStored(surface: PaneSurfaceKey): string | null {
-  try {
-    return localStorage.getItem(storageKey(surface));
-  } catch {
-    // Storage blocked (private mode, embedded host).
-    return null;
-  }
+  return sharedStoredText(storageKey(surface)).read();
 }
 
 function writeStored(surface: PaneSurfaceKey, state: TabbedPanelLayoutState): void {
-  try {
-    localStorage.setItem(storageKey(surface), serializeTabbedPanelLayout(state));
-  } catch {
-    // Storage blocked; the layout just won't survive a reload.
-  }
+  sharedStoredText(storageKey(surface)).write(serializeTabbedPanelLayout(state));
 }
 
 export function createPaneLayoutStore(
@@ -521,10 +513,6 @@ export function resetPaneLayoutStoresForTest(): void {
   // with the inline dock mode derived from the layout that leaks a zoom or a
   // hidden pane across tests under shuffled ordering.
   for (const surface of Object.keys(PANE_SURFACES) as PaneSurfaceKey[]) {
-    try {
-      localStorage.removeItem(storageKey(surface));
-    } catch {
-      // Storage blocked; nothing was persisted to clear.
-    }
+    sharedStoredText(storageKey(surface)).write(null);
   }
 }

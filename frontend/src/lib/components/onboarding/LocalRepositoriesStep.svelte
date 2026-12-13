@@ -14,7 +14,7 @@
 </script>
 
 <div class="local-list">
-  <div class="heading"><LaptopIcon size={18} /><div><h2>On this computer</h2><span>Found in ~/code. Works without an account.</span></div></div>
+  <div class="heading"><LaptopIcon size={18} /><div><h2>On this computer</h2><span>Works without an account.</span></div></div>
   {#if local.loading}<p role="status"><Spinner size={16} /> Looking in your code folders…</p>{/if}
   {#if !local.loading && local.rows.length === 0}<p>No repositories found.</p>{/if}
   {#if local.error}<p role="alert">{local.error}</p>{/if}

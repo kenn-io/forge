@@ -1,4 +1,5 @@
 import { startTestTelemetry } from "../../testing/telemetry.js";
+import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick, type ComponentProps } from "svelte";
@@ -626,7 +627,7 @@ function enableWorkflowActions(detail: PullDetail): void {
   });
 }
 
-function workflowClient(detail: PullDetail) {
+function workflowClient(detail: PullDetail, workflows: readonly object[] = [releaseWorkflow]) {
   const repoSettings = {
     AllowSquashMerge: true,
     AllowMergeCommit: false,
@@ -640,7 +641,7 @@ function workflowClient(detail: PullDetail) {
         data: {
           repo: detail.repo,
           environments: [],
-          workflows: [releaseWorkflow],
+          workflows,
         },
       };
     }
@@ -724,6 +725,20 @@ describe("PullDetail provider workflow actions", () => {
       expect(screen.queryByText("GitHub Actions")).toBeNull();
     },
   );
+
+  it("opens a workflow GitHub rejected so Reload workflows can recover it", async () => {
+    const detail = pullDetail();
+    enableWorkflowActions(detail);
+    const rejected = { ...releaseWorkflow, available: false, unavailable_reason: "Invalid workflow file: line 3." };
+    const api = workflowClient(detail, [rejected]);
+    renderPullDetail(detail, api.repoSettings, api.client, { actionsModeVisible: true, runtimeClient: api.client });
+    await waitFor(() => {
+      expect(api.GET.mock.calls.some(([path]) => String(path).endsWith("/workflows"))).toBe(true);
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Run workflow" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Release" }));
+    expect(await screen.findByRole("button", { name: "Reload workflows" })).toBeTruthy();
+  });
 
   it("demands the exact provider repository and labels its workflow section from provider metadata", async () => {
     const detail = pullDetail();
@@ -1858,6 +1873,113 @@ describe("PullDetail pending mutations across selections", () => {
     expect(picker.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the title editor open when Enter is pressed on an empty title", async () => {
+    const view = renderPendingMutations();
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-title-btn")!);
+    const editor = view.container.querySelector<HTMLInputElement>(".title-edit-input")!;
+    await fireEvent.input(editor, { target: { value: "" } });
+    await fireEvent.keyDown(editor, { key: "Enter" });
+
+    expect(view.container.querySelector<HTMLInputElement>(".title-edit-input")?.value).toBe("");
+    expect(view.mutation).not.toHaveBeenCalled();
+  });
+
+  it.each(["title", "body"] as const)("restores an unsent %s edit after switching PRs", async (field) => {
+    const view = renderPendingMutations();
+    const editorSelector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(editorSelector)!;
+    const edit = () => view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(edit());
+    await fireEvent.input(editor(), { target: { value: "Unsent edit" } });
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await fireEvent.click(edit());
+    expect(editor().value).not.toBe("Unsent edit");
+    await view.rerender({ number: 1 });
+    await waitFor(() => expect(editor()).not.toBeNull());
+    expect(editor().value).toBe("Unsent edit");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(editor()).toBeNull();
+  });
+
+  it.each(["title", "body"] as const)(
+    "hides a sending %s and blocks editing after returning to its PR",
+    async (field) => {
+      const view = renderPendingMutations();
+      const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+      const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+      const edit = () => view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`);
+      await screen.findByRole("heading", { name: "Pull request 1" });
+      await fireEvent.click(edit()!);
+      await fireEvent.input(editor()!, { target: { value: "Submitted text" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+      await view.rerender({ number: 2 });
+      await screen.findByRole("heading", { name: "Pull request 2" });
+      await view.rerender({ number: 1 });
+      await waitFor(() => expect(edit()).toBeTruthy());
+      expect(editor()).toBeNull();
+      expect(edit()?.disabled).toBe(true);
+      if (field === "title") view.pulls[0].merge_request.Title = "Submitted text";
+      else view.pulls[0].merge_request.Body = "Submitted text";
+      await view.finishMutation(1);
+      expect(editor()).toBeNull();
+      expect(edit()?.disabled).toBe(false);
+    },
+  );
+
+  it("keeps an emptied body edit when switching PRs", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea");
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor()!, { target: { value: "" } });
+    expect(editor()?.value).toBe("");
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await waitFor(() => expect(editor()?.value).toBe(""));
+  });
+
+  it.each(["title", "body"] as const)("restores a failed %s save after returning to its PR", async (field) => {
+    const view = renderPendingMutations();
+    const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor()!, { target: { value: "Restore this edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await waitFor(() => expect(view.container.querySelector(`.edit-${field}-btn`)).toBeTruthy());
+    expect(editor()).toBeNull();
+    await view.finishMutation(1, { error: { code: "upstreamError", title: "Save failed" } });
+    await waitFor(() => expect(editor()?.value).toBe("Restore this edit"));
+  });
+
+  it.each(["title", "body"] as const)("reopens a failed %s save once, without duplicating it", async (field) => {
+    const view = renderPendingMutations();
+    const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor()!, { target: { value: "First edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await waitFor(() =>
+      expect(view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)?.disabled).toBe(true),
+    );
+    await view.finishMutation(1, { error: { code: "upstreamError", title: "Save failed" } });
+    await waitFor(() => expect(editor()?.value).toBe("First edit"));
+  });
+
   it.each([
     ["title", false],
     ["title", true],
@@ -2809,6 +2931,42 @@ describe("PullDetail approvals", () => {
     });
     expect(button.disabled).toBe(true);
     expect(button.title).toBe("No user credential for writes on github.com");
+  });
+
+  it("keeps the credential reason off the comment box while the sign-in notice shows", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.comment_mutation = true;
+
+    const repoSettings = {
+      AllowSquashMerge: true,
+      AllowMergeCommit: false,
+      AllowRebaseMerge: false,
+      ViewerCanMerge: true,
+      operations: repoOperations({
+        add_comment: {
+          available: false,
+          code: "missing_write_credential",
+          unavailable_reason: "No user credential for writes on github.com",
+        },
+      }),
+    };
+    renderPullDetail(detail, repoSettings, undefined, {
+      runtimeClient: {
+        GET: vi.fn(async (path: string) => ({
+          data:
+            path === "/settings/local"
+              ? makeStartupSnapshot()
+              : path === "/snapshot"
+                ? { hosts: [], workspaces: [] }
+                : repoSettings,
+        })),
+        POST: vi.fn(),
+      },
+    });
+
+    expect(await screen.findByText("Merging, reviewing, and commenting need your GitHub account.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Add a GitHub token" })).toBeTruthy();
+    expect(screen.queryByText("No user credential for writes on github.com")).toBeNull();
   });
 
   describe("Convert to draft action", () => {

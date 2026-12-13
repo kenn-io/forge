@@ -35,6 +35,7 @@
   import { retryIdempotentRead } from "../../api/retry-policy.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { kbdGlyph } from "../keyboard/useKbdLabel.js";
   import { computeCommentEditorMenuPosition } from "./commentEditorMenuPosition";
 
   interface Props {
@@ -82,7 +83,7 @@
     value,
     disabled = false,
     autofocus = false,
-    placeholder = "Write a comment... (Cmd+Enter to submit)",
+    placeholder = `Write a comment... (${kbdGlyph({ key: "Enter", ctrlOrMeta: true })} to submit)`,
     oninput,
     onsubmit,
   }: Props = $props();

@@ -437,6 +437,24 @@ describe("OnboardingFlow", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
+  it("describes the local list neutrally after adding a repository outside ~/code", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({
+        home_dir: "/home/user",
+        repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
+      }),
+    );
+    renderFlow(storeFixture().stores);
+    await screen.findByRole("checkbox", { name: /alpha/ });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Other location" }), {
+      target: { value: "/home/user/proj" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByText("~/proj");
+    expect(screen.getByText("Works without an account.")).toBeTruthy();
+    expect(screen.queryByText(/Found in ~\/code/)).toBeNull();
+  });
+
   it("counts a quoted pasted path once and ignores empty quotes", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
@@ -578,7 +596,7 @@ describe("OnboardingFlow", () => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (new URL(request.url).pathname === "/api/v1/tooling-status") {
         refreshes++;
-        return respond(mocks.tooling.value);
+        return refreshes === 1 ? problem("internal", 500, "boom") : respond(mocks.tooling.value);
       }
       return fetch(input, init);
     });
@@ -590,13 +608,18 @@ describe("OnboardingFlow", () => {
       ),
     );
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Couldn't check GitHub status. Try again.")).toBeTruthy();
+    const retry = screen.getByRole("button", { name: "Check again" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    await fireEvent.click(retry);
     await waitFor(() =>
       expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
         provider: "github",
         platformHost: "github.com",
       }),
     );
-    expect(refreshes).toBe(1);
+    expect(refreshes).toBe(2);
+    expect(screen.queryByText("Couldn't check GitHub status. Try again.")).toBeNull();
     expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
   });
 

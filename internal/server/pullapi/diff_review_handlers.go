@@ -548,7 +548,11 @@ func (s *Handler) publishDiffReviewDraft(
 	if err != nil {
 		return nil, huma.Error500InternalServerError("get review draft failed")
 	}
-	if draft == nil || len(draft.Comments) == 0 {
+	var draftComments []db.MRReviewDraftComment
+	if draft != nil {
+		draftComments = draft.Comments
+	}
+	if len(draftComments) == 0 && strings.TrimSpace(input.Body.Body) == "" {
 		return nil, huma.Error400BadRequest("review draft has no comments")
 	}
 	reviewHeadSHA := mr.DiffHeadSHA
@@ -572,7 +576,7 @@ func (s *Handler) publishDiffReviewDraft(
 	if reviewHeadSHA == "" {
 		return nil, huma.Error409Conflict("review diff is unavailable")
 	}
-	for _, comment := range draft.Comments {
+	for _, comment := range draftComments {
 		if comment.Range.DiffHeadSHA == "" || comment.Range.DiffHeadSHA != reviewHeadSHA {
 			return nil, huma.Error409Conflict("review draft is stale")
 		}
@@ -586,8 +590,8 @@ func (s *Handler) publishDiffReviewDraft(
 	if err != nil {
 		return nil, huma.Error404NotFound(err.Error())
 	}
-	comments := make([]platform.LocalDiffReviewDraftComment, 0, len(draft.Comments))
-	for _, comment := range draft.Comments {
+	comments := make([]platform.LocalDiffReviewDraftComment, 0, len(draftComments))
+	for _, comment := range draftComments {
 		lineRange := platformReviewLineRange(comment.Range)
 		lineRange.DiffBaseSHA = mr.DiffBaseSHA
 		lineRange.MergeBaseSHA = mr.MergeBaseSHA
@@ -609,7 +613,7 @@ func (s *Handler) publishDiffReviewDraft(
 		provider := string(providerKind)
 		host := repoProviderHost(repo.Repo)
 		if partialErr, ok := errors.AsType[*platform.DiffReviewPublishPartialError](err); ok {
-			if len(partialErr.PublishedCommentIDs) > 0 {
+			if draft != nil && len(partialErr.PublishedCommentIDs) > 0 {
 				if discardErr := s.deletePublishedReviewDraftComments(ctx, draft.ID, mr.ID, partialErr.PublishedCommentIDs); discardErr != nil {
 					return nil, huma.Error500InternalServerError("discard partially published review draft comments failed")
 				}

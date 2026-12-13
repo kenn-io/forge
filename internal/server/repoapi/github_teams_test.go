@@ -174,22 +174,24 @@ func TestGitHubTeamRepositoriesConfiguredVisibleIdentity(t *testing.T) {
 func TestGitHubTeamHandlerErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
+		host         string
 		err          error
 		status       int
 		code, detail string
 	}{
-		{"missing user", ghclient.ErrMissingWriteIdentity, 400, "badRequest", "run gh auth login, then restart Forge and try again"},
-		{"missing route", &ghclient.MissingRouteError{Host: "github.com", Owner: "acme"}, 400, "badRequest", "In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used."},
-		{"denied", &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, 403, "forbidden", "read:org"},
-		{"not found", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "not found"}, 404, "notFound", "personal account"},
-		{"rate limited", &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub}, 429, "rateLimited", ""},
-		{"other", errors.New("broken upstream"), 502, "upstreamError", "broken upstream"},
+		{"missing user", "github.com", ghclient.ErrMissingWriteIdentity, 400, "missingCredential", `"platformHost":"github.com"`},
+		{"missing user on enterprise host", "github.example.com", ghclient.ErrMissingWriteIdentity, 400, "badRequest", "run gh auth login, then restart Forge and try again"},
+		{"missing route", "github.com", &ghclient.MissingRouteError{Host: "github.com", Owner: "acme"}, 400, "badRequest", "In config.toml, add a [[github_owner_tokens]] entry with this organization as owner, its GitHub hostname as host, and token_env or token_file. Restart Forge, then try again. Repository-only tokens are not used."},
+		{"denied", "github.com", &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindGitHub}, 403, "forbidden", "read:org"},
+		{"not found", "github.com", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "not found"}, 404, "notFound", "personal account"},
+		{"rate limited", "github.com", &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub}, 429, "rateLimited", ""},
+		{"other", "github.com", errors.New("broken upstream"), 502, "upstreamError", "broken upstream"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &teamFixture{err: tc.err}
-			syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": fake}, nil, nil, nil, time.Minute, nil, nil)
+			syncer := ghclient.NewSyncer(map[string]ghclient.Client{tc.host: fake}, nil, nil, nil, time.Minute, nil, nil)
 			t.Cleanup(syncer.Stop)
-			cfg := &config.Config{Repos: []config.Repo{{Owner: "acme", Name: "repo"}}}
+			cfg := &config.Config{Repos: []config.Repo{{Owner: "acme", Name: "repo", PlatformHost: tc.host}}}
 			h := &Handlers{Cfg: &cfg, CfgMu: &sync.Mutex{}, Syncer: &syncer}
 			mux := http.NewServeMux()
 			api := humago.New(mux, huma.DefaultConfig("test", "1"))
@@ -197,7 +199,7 @@ func TestGitHubTeamHandlerErrors(t *testing.T) {
 			huma.Get(api, "/repos/github-teams/{slug}/repositories", h.ListGitHubTeamRepositories)
 			for _, route := range []string{"/repos/github-teams", "/repos/github-teams/team/repositories"} {
 				response := httptest.NewRecorder()
-				mux.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, route+"?platform_host=github.com&org=acme", nil))
+				mux.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, route+"?platform_host="+tc.host+"&org=acme", nil))
 				require.Equal(t, tc.status, response.Code, response.Body.String())
 				require.Contains(t, response.Body.String(), tc.code)
 				if tc.detail != "" {

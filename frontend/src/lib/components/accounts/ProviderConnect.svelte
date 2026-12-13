@@ -73,13 +73,13 @@
 
 <style>
   .connect { display: grid; justify-items: start; gap: var(--space-3); }
-  .fields { display: grid; grid-template-columns: repeat(4, auto); gap: var(--space-3); align-items: end; }
-  .fields > .hint { grid-column: 2; grid-row: 2; }
+  .fields { display: grid; grid-template-columns: auto minmax(0, max-content) auto auto; gap: var(--space-3); align-items: end; }
+  .fields > .hint { grid-column: 2 / -1; grid-row: 2; }
   .fields:has(> .hint) { margin-bottom: var(--space-4); }
-  label, .field { display: grid; gap: var(--space-1); }
-  .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); overflow-wrap: anywhere; }
+  label, .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); min-width: 0; }
+  .host { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); white-space: nowrap; }
   .error { color: var(--accent-red); margin: 0; }
   .hint { contain: inline-size; justify-self: stretch; margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .hint code { font-size: inherit; }
-  @media (max-width: 640px) { .fields { grid-template-columns: minmax(0, 1fr); align-items: stretch; } .fields > .hint { grid-column: auto; grid-row: auto; } }
+  @media (max-width: 640px) { .fields { grid-template-columns: minmax(0, 1fr); align-items: stretch; } .host { white-space: normal; overflow-wrap: anywhere; } .fields > .hint { grid-column: auto; grid-row: auto; } }
 </style>

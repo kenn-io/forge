@@ -64,6 +64,7 @@
   import { commitAttribution } from "./commit-attribution.js";
   import { commentReactions, type CommentReactionContent } from "./comment-reactions.js";
   import CommentEditor from "./CommentEditor.svelte";
+  import { kbdGlyph } from "../keyboard/useKbdLabel.js";
   import DiffReviewThreadSnippet from "../diff/DiffReviewThreadSnippet.svelte";
   import ReviewSuggestionBlock from "./ReviewSuggestionBlock.svelte";
   import {
@@ -1999,7 +2000,7 @@
 	      {itemType}
 	      itemNumber={number}
 	      value={replyDraft}
-	      placeholder="Reply to thread... (Cmd+Enter to submit)"
+	      placeholder={`Reply to thread... (${kbdGlyph({ key: "Enter", ctrlOrMeta: true })} to submit)`}
 	      disabled={savingReplyThreadID === targetID}
 	      oninput={(nextBody) => {
 	        replyDraft = nextBody;

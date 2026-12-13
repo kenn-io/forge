@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NoCodeHostRepos from "./NoCodeHostRepos.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
@@ -547,8 +548,7 @@
     ]}
   >
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message">No repositories configured.<br />
-        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button></p>
+      <NoCodeHostRepos />
     {:else if pulls.isLoading() && pulls.getPulls().length === 0}
       <p class="state-message">Loading…</p>
     {:else if pulls.getError() !== null && pulls.getPulls().length === 0}
@@ -748,18 +748,6 @@
 
   .state-message--error {
     color: var(--accent-red);
-  }
-
-  .settings-link {
-    color: var(--accent-blue);
-    cursor: pointer;
-    font-size: var(--font-size-md);
-    margin-top: 4px;
-    display: inline-block;
-  }
-
-  .settings-link:hover {
-    text-decoration: underline;
   }
 
   .sync-message {

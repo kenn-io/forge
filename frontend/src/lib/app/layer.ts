@@ -10,7 +10,6 @@ import { BrowserObserversLive } from "../browser/observers.js";
 import { AnimationFramesLive } from "../browser/animation-frame.js";
 import { IdleCallbacksLive } from "../browser/idle.js";
 import { MicrotasksLive } from "../browser/microtask.js";
-import { LocalStorageLive, SessionStorageLive } from "../browser/storage.js";
 import { StreamingFetchLive } from "../browser/streaming-fetch.js";
 import { WebSocketLive } from "../browser/web-socket.js";
 import { DiffContextPrefetchLive } from "../components/diff/diff-context-prefetch.js";
@@ -45,9 +44,7 @@ export function makeAppLiveLayer(generatedApiLayer: Layer.Layer<GeneratedApi>) {
     EventSourceFactoryLive,
     BrowserObserversLive,
     IdleCallbacksLive,
-    LocalStorageLive,
     MicrotasksLive,
-    SessionStorageLive,
     StreamingFetchLive,
     WebSocketLive,
     Clipboard.layer,

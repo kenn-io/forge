@@ -137,19 +137,19 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 	job, asked, message, downloaded, total := m.job, m.asked, m.err, m.downloaded, m.total
 	m.mu.Unlock()
 	missing := s.options.SemanticSearch.ModelMissing()
+	selection := m.options.Selection
+	unavailable := selection.Selected && (s.options.SemanticSearch == nil || missing)
 	switch job {
 	case "downloading":
 		return SearchByMeaningStatus{State: "downloading", Downloaded: downloaded, Total: total}, nil
 	case "restart":
 		return SearchByMeaningStatus{State: "restart"}, nil
 	case "off":
-		return SearchByMeaningStatus{State: "off", DownloadBytes: asked, Error: message}, nil
+		return SearchByMeaningStatus{State: "off", DownloadBytes: asked, Error: message, Repairable: unavailable}, nil
 	}
-	selection := m.options.Selection
 	if s.bootCfgSnapshot.SearchByMeaningOff && selection.Selected {
 		return SearchByMeaningStatus{State: "off"}, nil
 	}
-	unavailable := selection.Selected && (s.options.SemanticSearch == nil || missing)
 	if job != "failed" && !unavailable && s.options.SemanticSearch != nil {
 		return SearchByMeaningStatus{State: "on"}, nil
 	}
@@ -165,7 +165,7 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 	}
 	switch {
 	case job == "failed":
-		status.State, status.Error = "failed", message
+		status.State, status.Error, status.Repairable = "failed", message, unavailable
 	case unavailable && (missing || inspection.DownloadBytes > 0 && !inspection.OllamaAvailable):
 		status.State, status.Repairable = "unavailable", true
 	case unavailable:
@@ -230,7 +230,7 @@ func (s *Server) turnOffSearchByMeaning(
 		return nil, err
 	}
 	// A pending restart may be for Turn on, so Turn off saves over it.
-	if status.State != "on" && status.State != "unavailable" && status.State != "restart" {
+	if status.State != "on" && status.State != "unavailable" && status.State != "restart" && !status.Repairable {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned off from its current state.", nil)
 	}
 	if err := s.askRestartForSearchByMeaningOff(true); err != nil {

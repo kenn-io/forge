@@ -247,6 +247,7 @@ func TestSearchByMeaningLargerAskStopsBeforeDownload(t *testing.T) {
 	assert.Equal(t, int64(searchByMeaningTestSize), asked.DownloadBytes)
 	assert.Equal(t, "The download grew to about 295 MB. Turn on again to start it.", asked.Error)
 	assert.Zero(t, fake.installs.Load())
+	assert.True(t, asked.Repairable)
 
 	postSearchByMeaning(t, srv, asked.DownloadBytes)
 	waitSearchByMeaningState(t, srv, "restart")
@@ -309,6 +310,39 @@ func TestSearchByMeaningFailedInstallKeepsConfig(t *testing.T) {
 	postSearchByMeaning(t, srv, searchByMeaningTestSize)
 	waitSearchByMeaningState(t, srv, "restart")
 	assert.Equal(t, int32(2), fake.installs.Load())
+}
+
+// A repair that didn't finish leaves the model missing, so Turn off stays
+// available. A first Turn on that failed has nothing to turn off.
+func TestSearchByMeaningTurnOffAfterTurnOnStops(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		selection SearchByMeaningSelection
+		shown     int64
+		state     string
+		code      int
+	}{
+		{name: "repair failed", selection: selectedLocal, shown: searchByMeaningTestSize, state: "failed", code: http.StatusOK},
+		{name: "repair download grew", selection: selectedLocal, state: "off", code: http.StatusOK},
+		{name: "first Turn on failed", shown: searchByMeaningTestSize, state: "failed", code: http.StatusConflict},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeSearchByMeaning()
+			fake.err = errors.New("install failed")
+			close(fake.release)
+			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
+
+			postSearchByMeaning(t, srv, tt.shown)
+			status := waitSearchByMeaningState(t, srv, tt.state)
+			assert.Equal(t, tt.code == http.StatusOK, status.Repairable)
+
+			deleteSearchByMeaning(t, srv, tt.code)
+
+			saved, err := config.Load(cfgPath)
+			require.NoError(t, err)
+			assert.Equal(t, tt.code == http.StatusOK, saved.SearchByMeaningOff)
+		})
+	}
 }
 
 // Turn on keeps a model written to the config file before or during install.

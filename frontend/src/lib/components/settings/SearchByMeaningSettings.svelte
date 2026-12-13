@@ -160,7 +160,7 @@
         onusebuiltin={() => {}}
       />
     {/snippet}
-    {#if rowState && (rowState.kind === "on" || status?.state === "unavailable")}
+    {#if rowState && (rowState.kind === "on" || status?.repairable)}
       <div class="status-row" class:beside-turn-on={canTurnOn}>
         {@render row(rowState)}
         {@render turnOffButton()}

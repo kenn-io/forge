@@ -11,11 +11,24 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/kit/stacktest"
 )
+
+type lockWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (ctx *lockWaitContext) Done() <-chan struct{} {
+	ctx.once.Do(func() { close(ctx.waiting) })
+	return ctx.Context.Done()
+}
 
 func TestPruneKeepsSessionsStartedAfterTmuxList(t *testing.T) {
 	for _, status := range []string{"creating", "ready"} {
@@ -104,11 +117,12 @@ func TestPruneCompletesBeforeWaitingTerminalAttach(t *testing.T) {
 	checking := make(chan struct{})
 	resume := make(chan struct{})
 	var resumeOnce sync.Once
+	var checkingOnce sync.Once
 	resumeCheck := func() { resumeOnce.Do(func() { close(resume) }) }
 	defer resumeCheck()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/has-session" {
-			close(checking)
+			checkingOnce.Do(func() { close(checking) })
 			<-resume
 		}
 		_, _ = fmt.Fprint(w, "other-session\n")
@@ -132,13 +146,34 @@ if [[ "$0" == has-session ]]; then echo "can't find session" >&2; exit 1; fi`, h
 	case err := <-pruned:
 		require.FailNow("prune finished before checking the missing session", "%v", err)
 	}
-	attaching := make(chan struct{})
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancelWait()
+	attachCtx := &lockWaitContext{Context: waitCtx, waiting: make(chan struct{})}
 	attached := make(chan error, 1)
 	go func() {
-		close(attaching)
-		attached <- mgr.EnsureWorkspaceTmux(t.Context(), ws)
+		attached <- mgr.EnsureWorkspaceTmux(attachCtx, ws)
 	}()
-	<-attaching
+	select {
+	case <-attachCtx.waiting:
+	case err := <-attached:
+		require.FailNow("attach finished before waiting for the terminal lock", "%v", err)
+	case <-waitCtx.Done():
+		stacktest.Dump(t)
+		require.NoError(waitCtx.Err())
+	}
+	mgr.terminalLocks.mu.Lock()
+	entry := mgr.terminalLocks.entries[ws.ID]
+	refs := 0
+	if entry != nil {
+		refs = entry.refs
+	}
+	mgr.terminalLocks.mu.Unlock()
+	require.Equal(2, refs, "the prune and attach must both hold a reference to the lock")
+	select {
+	case err := <-attached:
+		require.FailNow("attach finished while the prune held the terminal lock", "%v", err)
+	default:
+	}
 	resumeCheck()
 	require.NoError(<-pruned)
 	require.ErrorIs(<-attached, ErrWorkspaceInvalidState)

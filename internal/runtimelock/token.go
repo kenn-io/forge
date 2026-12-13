@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
@@ -41,11 +43,11 @@ func AuthTokenPath(dataDir string) string {
 func EnsureAuthToken(dataDir string) (token string, returnErr error) {
 	creationLock := flock.New(authTokenLockPath(dataDir))
 	if err := creationLock.Lock(); err != nil {
-		return "", fmt.Errorf("lock auth token creation: %w", err)
+		return "", fmt.Errorf("lock auth token creation: %w", withoutPath(err))
 	}
 	defer func() {
 		if err := creationLock.Unlock(); err != nil && returnErr == nil {
-			returnErr = fmt.Errorf("unlock auth token creation: %w", err)
+			returnErr = fmt.Errorf("unlock auth token creation: %w", withoutPath(err))
 		}
 	}()
 
@@ -74,7 +76,7 @@ func ensureAuthTokenLocked(dataDir string) (string, error) {
 	if err == nil || errors.Is(err, atomicfile.ErrPublished) {
 		return token, nil
 	}
-	return "", fmt.Errorf("publish auth token: %w", err)
+	return "", fmt.Errorf("publish auth token: %w", withoutPath(err))
 }
 
 // readTokenFile returns the trimmed token stored at path. It rejects files
@@ -82,20 +84,35 @@ func ensureAuthTokenLocked(dataDir string) (string, error) {
 func readTokenFile(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", withoutPath(err)
 	}
 	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, maxAuthTokenBytes+1))
 	if err != nil {
-		return "", err
+		return "", withoutPath(err)
 	}
 	if len(data) > maxAuthTokenBytes {
-		return "", fmt.Errorf("%s is larger than %d bytes", path, maxAuthTokenBytes)
+		return "", fmt.Errorf("token file is larger than %d bytes", maxAuthTokenBytes)
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return "", fmt.Errorf("%s contains a NUL byte", path)
+		return "", errors.New("token file contains a NUL byte")
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+// withoutPath reduces a file error to its cause, because callers log these
+// errors and the token file location must not reach those logs. errors.Is
+// still matches fs.ErrNotExist and fs.ErrPermission.
+func withoutPath(err error) error {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno
+	}
+	for _, cause := range []error{fs.ErrNotExist, fs.ErrPermission} {
+		if errors.Is(err, cause) {
+			return cause
+		}
+	}
+	return errors.New("file operation failed")
 }
 
 // isPrivateFile reports whether only the current user can access path.

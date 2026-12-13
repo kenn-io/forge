@@ -231,3 +231,52 @@ func TestEnsureAuthTokenRejectsMalformedFile(t *testing.T) {
 		})
 	}
 }
+
+// TestAuthTokenErrorsOmitPath pins that token errors, which reach logs, never
+// name the token file.
+func TestAuthTokenErrorsOmitPath(t *testing.T) {
+	writeToken := func(content []byte, mode os.FileMode) func(*testing.T, string) {
+		return func(t *testing.T, path string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(path, content, 0o600))
+			require.NoError(t, os.Chmod(path, mode))
+		}
+	}
+	for name, setup := range map[string]func(*testing.T, string){
+		"oversized": writeToken(bytes.Repeat([]byte("a"), 64<<10+1), 0o600),
+		"nul byte":  writeToken([]byte("to\x00k\n"), 0o600),
+		"unreadable": func(t *testing.T, path string) {
+			t.Helper()
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("mode bits do not block reads here")
+			}
+			writeToken([]byte("tok\n"), 0o000)(t, path)
+		},
+		"directory": func(t *testing.T, path string) {
+			t.Helper()
+			require.NoError(t, os.Mkdir(path, 0o700))
+		},
+		"missing data dir": func(t *testing.T, path string) {
+			t.Helper()
+			require.NoError(t, os.Remove(filepath.Dir(path)))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert := assert.New(t)
+			dir := secrettest.Dir(t)
+			path := AuthTokenPath(dir)
+			setup(t, path)
+
+			_, err := EnsureAuthToken(dir)
+			require.Error(t, err)
+			assert.NotContains(err.Error(), path)
+
+			// A missing data dir reads as an absent token.
+			if _, err := ReadAuthToken(dir); err != nil {
+				assert.NotContains(err.Error(), path)
+			} else {
+				assert.Equal("missing data dir", name)
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@
 
   import * as runtimeClient from "../../api/generated/index.js";
   import type { GeneratedClient } from "../../api/generated-api.js";
+  import { kataTaskLinksEnabled, openKataTaskLink } from "../../browser/kenn-links.js";
   import { getNavigate } from "../../context.js";
   import {
     createKataLinksStore,
@@ -177,6 +178,11 @@
 
   async function openInKata(): Promise<void> {
     if (!selected || actionPending !== null) return;
+    if (kataTaskLinksEnabled()) {
+      actionError = null;
+      openKataTaskLink(selected.issue_uid);
+      return;
+    }
     const popup = reserveKataPopup();
     if (!popup) {
       actionError = "Allow popups to open this issue in Kata.";

@@ -19,7 +19,7 @@ function stubCount(respond: () => Promise<Response>) {
   return fetchCount;
 }
 
-function renderDialog() {
+function renderDialog(overrides: { workspaceIds?: string[]; bulk?: boolean } = {}) {
   const props = {
     workspaceIds: ["ws-1"],
     open: true,
@@ -30,6 +30,7 @@ function renderDialog() {
     tone: "danger" as const,
     onCancel: vi.fn(),
     onConfirm: vi.fn(),
+    ...overrides,
   };
   const view = renderWithAppRuntime(WorkspaceDeleteDialog, props);
   return { props, view };
@@ -57,33 +58,45 @@ describe("WorkspaceDeleteDialog", () => {
     expect(props.onConfirm).toHaveBeenCalledOnce();
   });
 
-  it("asks twice when commits are at risk", async () => {
-    stubCount(async () => Response.json({ count: 1 }));
-    const { props } = renderDialog();
+  it.each([
+    {
+      name: "one workspace",
+      props: {},
+      count: 1,
+      warning: "1 commit on this branch exists only in this workspace.",
+      secondTitle: "Delete 1 commit?",
+      secondLabel: "Delete workspace and commits",
+    },
+    {
+      name: "a bulk delete",
+      props: { workspaceIds: ["ws-1", "ws-2"], bulk: true },
+      count: 5,
+      warning: "5 commits exist only in these workspaces.",
+      secondTitle: "Delete 5 commits?",
+      secondLabel: "Delete workspaces and commits",
+    },
+  ])("asks twice when commits are at risk in $name", async (tt) => {
+    const fetchCount = stubCount(async () => Response.json({ count: tt.count }));
+    const { props, view } = renderDialog(tt.props);
 
-    expect(
-      await screen.findByText(
-        "1 commit on this branch exists only in this workspace. This removes its managed worktree.",
-      ),
-    ).toBeTruthy();
-    await fireEvent.click(button("Delete workspace"));
-
-    expect(props.onConfirm).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Delete 1 commit?" })).toBeTruthy();
-    await fireEvent.click(button("Delete workspace and commits"));
-    expect(props.onConfirm).toHaveBeenCalledOnce();
-  });
-
-  it("ignores a double-click on the second ask", async () => {
-    stubCount(async () => Response.json({ count: 1 }));
-    const { props } = renderDialog();
-    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
-
+    expect(await screen.findByText(`${tt.warning} This removes its managed worktree.`)).toBeTruthy();
     await fireEvent.click(button("Delete workspace"), { detail: 1 });
-    await fireEvent.click(button("Delete workspace and commits"), { detail: 2 });
+    expect(props.onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: tt.secondTitle })).toBeTruthy();
+
+    await fireEvent.click(button("Cancel"));
+    expect(props.onCancel).toHaveBeenCalledOnce();
+    await view.rerender({ component: WorkspaceDeleteDialog, componentProps: { ...props, open: false } });
+    await view.rerender({ component: WorkspaceDeleteDialog, componentProps: { ...props, open: true } });
+
+    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
+    expect(screen.getByRole("dialog", { name: "Delete workspace?" })).toBeTruthy();
+    expect(fetchCount).toHaveBeenCalledTimes(2);
+    await fireEvent.click(button("Delete workspace"), { detail: 1 });
+    await fireEvent.click(button(tt.secondLabel), { detail: 2 });
     expect(props.onConfirm).not.toHaveBeenCalled();
 
-    await fireEvent.click(button("Delete workspace and commits"), { detail: 1 });
+    await fireEvent.click(button(tt.secondLabel), { detail: 1 });
     expect(props.onConfirm).toHaveBeenCalledOnce();
   });
 
@@ -99,22 +112,5 @@ describe("WorkspaceDeleteDialog", () => {
     expect(screen.getByRole("dialog", { name: "Delete without checking?" })).toBeTruthy();
     await fireEvent.click(button("Delete workspace and commits"));
     expect(props.onConfirm).toHaveBeenCalledOnce();
-  });
-
-  it("checks again from the first ask after a cancel", async () => {
-    const fetchCount = stubCount(async () => Response.json({ count: 2 }));
-    const { props, view } = renderDialog();
-    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
-    await fireEvent.click(button("Delete workspace"));
-
-    await fireEvent.click(button("Cancel"));
-    expect(props.onCancel).toHaveBeenCalledOnce();
-    await view.rerender({ component: WorkspaceDeleteDialog, componentProps: { ...props, open: false } });
-    await view.rerender({ component: WorkspaceDeleteDialog, componentProps: { ...props, open: true } });
-
-    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
-    expect(screen.getByRole("dialog", { name: "Delete workspace?" })).toBeTruthy();
-    expect(fetchCount).toHaveBeenCalledTimes(2);
-    expect(props.onConfirm).not.toHaveBeenCalled();
   });
 });

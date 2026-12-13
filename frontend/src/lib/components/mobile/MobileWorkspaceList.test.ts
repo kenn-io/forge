@@ -532,6 +532,12 @@ describe("MobileWorkspaceList", () => {
   });
 
   it("requires separate confirmation before forcing a dirty workspace deletion", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/snapshot") {
+        return Promise.resolve({ data: { hosts: [], workspaces: [fixture] } });
+      }
+      return Promise.resolve(path === "/workspaces/local-only-commits" ? { data: { count: 0 } } : { data: {} });
+    });
     mockDelete
       .mockResolvedValueOnce({
         error: {
@@ -579,14 +585,13 @@ describe("MobileWorkspaceList", () => {
     });
   });
 
-  it("names commits that exist only in the workspace and asks again before deleting them", async () => {
+  it("names commits that exist only in the workspace before deleting it", async () => {
     mockGet.mockImplementation((path: string) => {
       if (path === "/snapshot") {
         return Promise.resolve({ data: { hosts: [], workspaces: [fixture] } });
       }
       return Promise.resolve(path === "/workspaces/local-only-commits" ? { data: { count: 3 } } : { data: {} });
     });
-    mockDelete.mockResolvedValue({ response: new Response(null, { status: 204 }) });
     render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
     await screen.findByText("Build mobile workspaces");
 
@@ -598,12 +603,10 @@ describe("MobileWorkspaceList", () => {
     );
     const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
     await waitFor(() => expect(dialog.textContent).toContain("3 commits on this branch exist only in this workspace."));
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete workspace" }));
-    const second = await screen.findByRole("dialog", { name: "Delete 3 commits?" });
-    expect(mockDelete).not.toHaveBeenCalled();
-    await fireEvent.click(within(second).getByRole("button", { name: "Delete workspace and commits" }));
-
-    await waitFor(() => expect(mockDelete).toHaveBeenCalledOnce());
+    expect(mockGet).toHaveBeenCalledWith("/workspaces/local-only-commits", {
+      params: { query: { id: ["ws-1"] } },
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it("starts another delete while one runs and keeps the running row busy", async () => {

@@ -58,7 +58,14 @@ Provider capabilities vary. kenn-forge shows unsupported actions as unavailable.
 
 ## Installation
 
-Download the archive for your system from
+On Linux, macOS, or Windows, install from
+[PyPI](https://pypi.org/project/kenn-forge/):
+
+```sh
+uv tool install kenn-forge   # or: pip install kenn-forge
+```
+
+Or download the archive for your system from
 [GitHub Releases](https://github.com/kenn-io/forge/releases). Releases
 include a `SHA256SUMS` file.
 

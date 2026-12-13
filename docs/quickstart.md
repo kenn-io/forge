@@ -55,6 +55,24 @@ server's full URL along with its auth token if the server requires one.
 
 If the Releases page has no published version, build from source instead.
 
+## Install from PyPI
+
+On Linux, macOS, and Windows, you can install the release binary from
+[PyPI](https://pypi.org/project/kenn-forge/) with `uv` or `pip`:
+
+```sh
+uv tool install kenn-forge   # or: pip install kenn-forge
+```
+
+PyPI has wheels for macOS 14 or newer, glibc-based Linux, and Windows, each
+on x86-64 and ARM64. They need Python 3.9 or newer.
+
+Upgrade with the same tool:
+
+```sh
+uv tool upgrade kenn-forge   # or: pip install --upgrade kenn-forge
+```
+
 ## Build from source
 
 To build from source, you need Go 1.27.5+ and [Bun](https://bun.sh/).

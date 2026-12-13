@@ -84,7 +84,7 @@ func TestKataWorkspaceTargetAutomaticMapping(t *testing.T) {
 	cloneDir := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(cloneDir, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-kata\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-kata\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -134,7 +134,7 @@ func TestKataWorkspaceTargetAutomaticMappingFromProjectIdentity(t *testing.T) {
 	cloneDir := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(cloneDir, ".kata.toml"),
-		[]byte("[project]\nidentity = \"github.com/acme/widget\"\n"),
+		[]byte("version = 1\n[project]\nidentity = \"github.com/acme/widget\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -174,7 +174,7 @@ func TestKataWorkspaceTargetAutomaticMappingFromProjectIdentityWhenUIDPresent(t 
 	cloneDir := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(cloneDir, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-local\"\nidentity = \"project-kata\"\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-local\"\nidentity = \"project-kata\"\nname = \"Widget\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -212,7 +212,7 @@ func TestKataWorkspaceTargetAutomaticMappingFromProjectName(t *testing.T) {
 	cloneDir := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(cloneDir, ".kata.toml"),
-		[]byte("[project]\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nname = \"Widget\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -255,7 +255,7 @@ func TestKataWorkspaceTargetUnavailableWhenProjectNameMatchesButIdentifierDiffer
 	cloneDir := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(cloneDir, ".kata.toml"),
-		[]byte("[project]\nuid = \"other-project\"\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"other-project\"\nname = \"Widget\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -292,12 +292,12 @@ func TestKataWorkspaceTargetNameFallbackResolvesWithUnrelatedIdentityClone(t *te
 	identityClone := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(nameOnlyClone, ".kata.toml"),
-		[]byte("[project]\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nname = \"Widget\"\n"),
 		0o644,
 	))
 	require.NoError(os.WriteFile(
 		filepath.Join(identityClone, ".kata.toml"),
-		[]byte("[project]\nuid = \"other-project\"\nname = \"Other\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"other-project\"\nname = \"Other\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -833,7 +833,7 @@ func TestKataWorkspaceTargetAutomaticMappingFromProjectUIDWhenIdentityPresent(t 
 	cloneDir := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(cloneDir, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-kata\"\nidentity = \"github.com/acme/widget\"\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-kata\"\nidentity = \"github.com/acme/widget\"\nname = \"Widget\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -873,7 +873,7 @@ func TestReadKataProjectTOMLRejectsSymlink(t *testing.T) {
 	// regular-file guard os.ReadFile would happily follow it, which is the
 	// vector for pointing .kata.toml at /dev/zero or another huge file.
 	target := filepath.Join(dir, "payload.toml")
-	require.NoError(os.WriteFile(target, []byte("[project]\nuid = \"project-kata\"\n"), 0o644))
+	require.NoError(os.WriteFile(target, []byte("version = 1\n[project]\nuid = \"project-kata\"\n"), 0o644))
 	require.NoError(os.Symlink(target, filepath.Join(dir, ".kata.toml")))
 
 	_, ok := readKataProjectTOML(dir)
@@ -887,7 +887,7 @@ func TestReadKataProjectTOMLRejectsOversizedFile(t *testing.T) {
 	dir := t.TempDir()
 	// Valid TOML that simply exceeds the cap, so rejection can only come from
 	// the size guard and not from a decode failure.
-	oversized := "[project]\nuid = \"" + strings.Repeat("a", maxKataProjectTOMLBytes) + "\"\n"
+	oversized := "version = 1\n[project]\nuid = \"" + strings.Repeat("a", maxKataProjectTOMLBytes) + "\"\n"
 	require.NoError(os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte(oversized), 0o644))
 
 	_, ok := readKataProjectTOML(dir)
@@ -901,7 +901,7 @@ func TestReadKataProjectTOMLReadsRegularFile(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(dir, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-kata\"\nidentity = \"github.com/acme/widget\"\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-kata\"\nidentity = \"github.com/acme/widget\"\nname = \"Widget\"\n"),
 		0o644,
 	))
 
@@ -920,12 +920,12 @@ func TestKataWorkspaceTargetUnavailableWhenAutomaticMappingAmbiguous(t *testing.
 	secondClone := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(firstClone, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-kata\"\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-kata\"\nname = \"Widget\"\n"),
 		0o644,
 	))
 	require.NoError(os.WriteFile(
 		filepath.Join(secondClone, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-kata\"\nname = \"Other\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-kata\"\nname = \"Other\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -979,12 +979,12 @@ func TestKataWorkspaceTargetTOMLAmbiguityBlocksTrackedRepoNameFallback(t *testin
 	secondClone := t.TempDir()
 	require.NoError(os.WriteFile(
 		filepath.Join(firstClone, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-kata\"\nname = \"Widget\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-kata\"\nname = \"Widget\"\n"),
 		0o644,
 	))
 	require.NoError(os.WriteFile(
 		filepath.Join(secondClone, ".kata.toml"),
-		[]byte("[project]\nuid = \"project-kata\"\nname = \"Other\"\n"),
+		[]byte("version = 1\n[project]\nuid = \"project-kata\"\nname = \"Other\"\n"),
 		0o644,
 	))
 	cfg := fmt.Sprintf(`
@@ -1035,7 +1035,7 @@ func TestKataWorkspaceTargetUnavailableWhenProjectNameMappingAmbiguous(t *testin
 	for _, cloneDir := range []string{firstClone, secondClone} {
 		require.NoError(os.WriteFile(
 			filepath.Join(cloneDir, ".kata.toml"),
-			[]byte("[project]\nname = \"Widget\"\n"),
+			[]byte("version = 1\n[project]\nname = \"Widget\"\n"),
 			0o644,
 		))
 	}
@@ -1700,7 +1700,7 @@ func TestKataWorkspaceLocalProjectMatchesIdentifier(t *testing.T) {
 		t.Run(field, func(t *testing.T) {
 			srv, database, _ := setupTestServerWithConfig(t)
 			path := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(path, ".kata.toml"), []byte("[project]\n"+field+" = \"project-widget\"\nname = \"Other\"\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(path, ".kata.toml"), []byte("version = 1\n[project]\n"+field+" = \"project-widget\"\nname = \"Other\"\n"), 0o644))
 			_, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Other", LocalPath: path})
 			require.NoError(t, err)
 			resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})
@@ -1786,6 +1786,23 @@ func TestKataWorkspaceLocalProjectNameAmbiguityAndIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "mapped", resolution.Status)
 	require.Equal(t, first, resolution.Target.BasePath)
+}
+
+func TestKataWorkspaceLocalProjectBindingVersionAndLegacyIdentity(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	projects := []db.Project{{LocalPath: first}, {LocalPath: second}}
+	write := func(path, content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(path, ".kata.toml"), []byte(content), 0o644))
+	}
+	write(first, "version = 1\n[project]\nidentity = \"github.com/example/widget\"\nname = \"Widget\"\n")
+	write(second, "version = 999\n[project]\nname = \"Widget\"\n")
+	target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects, "project-widget", "Widget", true)
+	require.Equal(t, 1, matches)
+	require.Equal(t, first, target.BasePath)
+	write(first, "[project]\nname = \"Widget\"\n")
+	_, matches = kataAutomaticWorkspaceRepoByRegisteredProjects(projects, "project-widget", "Widget", true)
+	require.Zero(t, matches)
 }
 
 func TestCreateKataWorkspaceMissingMappingNamesSettings(t *testing.T) {
@@ -1879,7 +1896,7 @@ func TestKataWorkspaceLocalProjectDoesNotOverrideRepository(t *testing.T) {
 				require.NoError(t, err)
 			}
 			local := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.toml"), []byte("[project]\nname = \"Widget\"\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(local, ".kata.toml"), []byte("version = 1\n[project]\nname = \"Widget\"\n"), 0o644))
 			_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Widget local", LocalPath: local})
 			require.NoError(t, err)
 			resolution, err := srv.resolveKataWorkspaceRepoResolution(t.Context(), db.WorkspaceKataMetadata{ProjectUID: "project-widget", ProjectName: "Widget"})

@@ -773,12 +773,11 @@ func (project kataProjectTOML) matchesProjectUID(projectUID string) bool {
 }
 
 func (project kataProjectTOML) hasIdentifier() bool {
-	return strings.TrimSpace(project.UID) != "" ||
-		strings.TrimSpace(project.Identity) != ""
+	return strings.TrimSpace(project.UID) != ""
 }
 
 func (project kataProjectTOML) hasAnyProjectMetadata() bool {
-	return project.hasIdentifier() || strings.TrimSpace(project.Name) != ""
+	return project.hasIdentifier() || strings.TrimSpace(project.Identity) != "" || strings.TrimSpace(project.Name) != ""
 }
 
 func readKataProjectTOML(root string) (kataProjectTOML, bool) {
@@ -808,13 +807,14 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 		return kataProjectTOML{}, false
 	}
 	var doc struct {
+		Version int `toml:"version"`
 		Project struct {
 			UID      string `toml:"uid"`
 			Identity string `toml:"identity"`
 			Name     string `toml:"name"`
 		} `toml:"project"`
 	}
-	if _, err := toml.Decode(string(raw), &doc); err != nil {
+	if _, err := toml.Decode(string(raw), &doc); err != nil || doc.Version != 1 {
 		return kataProjectTOML{}, false
 	}
 	return kataProjectTOML{

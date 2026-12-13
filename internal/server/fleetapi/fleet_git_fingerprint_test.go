@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/forge/internal/gitlayout"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,33 +38,33 @@ func TestResolveGitDirsLayouts(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	root, err := resolveGitDirs(repoDir)
+	root, err := gitlayout.Resolve(repoDir)
 	require.NoError(err)
-	assert.Equal(filepath.Join(repoDir, ".git"), root.gitDir)
-	assert.Equal(root.gitDir, root.commonDir, "a main checkout shares one directory")
+	assert.Equal(filepath.Join(repoDir, ".git"), root.GitDir)
+	assert.Equal(root.GitDir, root.CommonDir, "a main checkout shares one directory")
 
 	// git records symlink-resolved absolute paths in the worktree pointer
 	// files, so compare in resolved space.
-	linked, err := resolveGitDirs(wtDir)
+	linked, err := gitlayout.Resolve(wtDir)
 	require.NoError(err)
 	assert.Equal(
 		resolvedPathKey(filepath.Join(repoDir, ".git", "worktrees", "feature")),
-		resolvedPathKey(linked.gitDir),
+		resolvedPathKey(linked.GitDir),
 	)
 	assert.Equal(
 		resolvedPathKey(filepath.Join(repoDir, ".git")),
-		resolvedPathKey(linked.commonDir),
+		resolvedPathKey(linked.CommonDir),
 		"a linked worktree's refs live in the main repository",
 	)
 
 	bareDir := t.TempDir()
 	runGit(t, bareDir, "init", "-q", "--bare")
-	bare, err := resolveGitDirs(bareDir)
+	bare, err := gitlayout.Resolve(bareDir)
 	require.NoError(err)
-	assert.Equal(bareDir, bare.gitDir)
-	assert.Equal(bareDir, bare.commonDir)
+	assert.Equal(bareDir, bare.GitDir)
+	assert.Equal(bareDir, bare.CommonDir)
 
-	_, err = resolveGitDirs(t.TempDir())
+	_, err = gitlayout.Resolve(t.TempDir())
 	assert.Error(err, "a plain directory is not a checkout")
 }
 

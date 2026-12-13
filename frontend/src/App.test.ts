@@ -809,7 +809,11 @@ describe("App feature routes", () => {
   it("does not scan the filesystem on navigation without registered projects", async () => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    const listFilesystemRepositories = vi.fn(async () => ({ repositories: [], home_dir: "/home/user" }));
+    const listFilesystemRepositories = vi.fn(async () => ({
+      repositories: [],
+      home_dir: "/home/user",
+      searched_dirs: [],
+    }));
     const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
     const { default: App } = await import("./App.svelte");
     const { replaceUrl } = await import("./lib/stores/router.svelte.ts");

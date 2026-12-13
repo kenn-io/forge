@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/gitlayout"
 	"go.kenn.io/forge/internal/pathidentity"
 	"go.kenn.io/forge/internal/server/httpapi"
 )
@@ -82,18 +83,6 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 			out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: project.DisplayName, LocalPath: project.LocalPath, Added: true})
 		}
 	}
-	add := func(dir string) bool {
-		path, err := pathidentity.CanonicalExisting(dir)
-		if err != nil {
-			return false
-		}
-		if _, ok := seen[path]; ok {
-			return true
-		}
-		seen[path] = len(out.Body.Repositories)
-		out.Body.Repositories = append(out.Body.Repositories, localRepository{Name: filepath.Base(dir), LocalPath: path})
-		return true
-	}
 	for _, folder := range []string{
 		"code", "src", "projects", "dev", "repos", "git", "Developer",
 		"Documents/GitHub", "OneDrive/Documents/GitHub", "source/repos",
@@ -104,23 +93,53 @@ func (s *Handlers) ListFilesystemRepositories(ctx context.Context, _ *struct{}) 
 		dir := filepath.Join(home, folder)
 		out.Body.SearchedDirs = append(out.Body.SearchedDirs, dir)
 		for _, child := range childDirs(dir) {
-			if isRepositoryDir(child) && add(child) {
+			if isRepositoryDir(child) {
+				addFilesystemRepository(&out.Body.Repositories, seen, child)
 				continue
 			}
 			// One level deeper finds owner folders such as code/org/name.
-			// Hidden folders hold tool state such as agent worktrees.
+			// Skip hidden folders inside each search root.
 			if strings.HasPrefix(filepath.Base(child), ".") {
 				continue
 			}
 			for _, nested := range childDirs(child) {
 				if isRepositoryDir(nested) {
-					add(nested)
+					addFilesystemRepository(&out.Body.Repositories, seen, nested)
 				}
 			}
 		}
 	}
 	sort.Slice(out.Body.Repositories, func(i, j int) bool { return out.Body.Repositories[i].LocalPath < out.Body.Repositories[j].LocalPath })
 	return out, nil
+}
+
+func addFilesystemRepository(repositories *[]localRepository, seen map[string]int, dir string) {
+	dir = repositoryMainCheckout(dir)
+	path, err := pathidentity.CanonicalExisting(dir)
+	if err != nil {
+		return
+	}
+	if _, ok := seen[path]; ok {
+		return
+	}
+	seen[path] = len(*repositories)
+	*repositories = append(*repositories, localRepository{Name: filepath.Base(dir), LocalPath: path})
+}
+
+// repositoryMainCheckout maps linked worktrees to their main checkout when it is accessible.
+func repositoryMainCheckout(path string) string {
+	dirs, err := gitlayout.Resolve(path)
+	if err != nil || filepath.Dir(dirs.GitDir) != filepath.Join(dirs.CommonDir, "worktrees") {
+		return path
+	}
+	main := dirs.CommonDir
+	if filepath.Base(main) == ".git" {
+		main = filepath.Dir(main)
+	}
+	if _, err := os.ReadDir(main); err != nil || !isRepositoryDir(main) {
+		return path
+	}
+	return main
 }
 
 // childDirs lists the directories directly inside dir, including

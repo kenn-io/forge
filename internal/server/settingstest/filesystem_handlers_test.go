@@ -221,16 +221,8 @@ func TestFilesystemRepositories(t *testing.T) {
 	nested("code", "org", "plain", "deep")
 	require.NoError(t, os.MkdirAll(filepath.Join(code, "plain"), 0o755))
 	eta := nested("OneDrive", "Documents", "GitHub", "eta")
-	commit := func(dir string) {
-		gitfixture.Run(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com",
-			"commit", "--allow-empty", "-m", "initial")
-	}
-	// Linked worktrees are listed, but not from inside a hidden folder.
-	commit(epsilon)
-	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", "worktrees", "fix-login"))
-	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", ".worktrees", "wt"))
-	fixLogin, err := filepath.EvalSymlinks(filepath.Join(home, "code", "worktrees", "fix-login"))
-	require.NoError(t, err)
+	// Linked worktrees resolve to their main checkout, including added projects.
+	submodule := setupDiscoveryWorktrees(t, home, code, epsilon)
 	_, err = database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "alpha", LocalPath: filepath.Join(code, "alpha")})
 	require.NoError(t, err)
 	custom := filepath.Join(home, "custom")
@@ -249,11 +241,11 @@ func TestFilesystemRepositories(t *testing.T) {
 		"bare":      {filepath.Join(physical, "bare"), false},
 		"custom":    {custom, true},
 		"gamma":     {developerRepo, false},
-		"fix-login": {fixLogin, false},
 		"delta":     {delta, false},
 		"zeta":      {zeta, false},
 		"epsilon":   {epsilon, false},
 		"eta":       {eta, false},
+		"submodule": {submodule, false},
 	}
 	for i, root := range []string{
 		"worktrees", "workspace", "Workspace", "Projects", "Code", "IdeaProjects",
@@ -283,4 +275,30 @@ func TestFilesystemRepositories(t *testing.T) {
 	// Discovery only reads files, so it works without git on PATH.
 	t.Setenv("PATH", "")
 	assert.Equal(t, found, list())
+}
+
+func setupDiscoveryWorktrees(t *testing.T, home, code, epsilon string) string {
+	t.Helper()
+	commit := func(dir string) {
+		gitfixture.Run(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+			"commit", "--allow-empty", "-m", "initial")
+	}
+	commit(epsilon)
+	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", "worktrees", "fix-login"))
+	gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, "code", ".worktrees", "wt"))
+	for i, root := range []string{".codex/worktrees", ".t3/worktrees", "worktrees"} {
+		gitfixture.Run(t, epsilon, "worktree", "add", filepath.Join(home, root, fmt.Sprintf("linked-%d", i)))
+	}
+	commit(filepath.Join(code, "alpha"))
+	gitfixture.Run(t, filepath.Join(code, "alpha"), "worktree", "add", filepath.Join(home, "worktrees", "added-linked"))
+	commit(filepath.Join(code, "beta"))
+	gitfixture.Run(t, filepath.Join(code, "beta"), "push", filepath.Join(code, "bare"), "main")
+	gitfixture.Run(t, filepath.Join(code, "bare"), "worktree", "add", filepath.Join(home, "worktrees", "bare-linked"), "main")
+	parent := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, parent, "init", "--initial-branch=main")
+	gitfixture.Run(t, parent, "-c", "protocol.file.allow=always", "submodule", "add", filepath.Join(code, "beta"), "submodule")
+	submodule, err := filepath.EvalSymlinks(filepath.Join(parent, "submodule"))
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(submodule, filepath.Join(home, "worktrees", "submodule")))
+	return submodule
 }

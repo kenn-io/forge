@@ -295,6 +295,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let authorRequestVersion = 0;
   let authorScopeKey: string | null = null;
   let authorCandidatesScopeKey: string | null = null;
+  let authorsRequested = false;
   let pollCount = 0;
   let pollingStarted = false;
   let retainedFeedStale = false;
@@ -922,12 +923,13 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     bulkRequestToken = undefined;
   }
 
-  // The author list gains a name only when someone new authors an item in the
-  // scope, so it is read once per repository and time range: on a fresh Activity
-  // load, a scope change, or a retry after a failed read. Polls and provider
-  // events do not reread it.
+  // The author list is read only once a picker asks for it. It gains a name only
+  // when someone new authors an item in the scope, so it is then read once per
+  // repository and time range: on the ask, a scope change, or a retry after a
+  // failed read. Polls and provider events do not reread it.
   function loadActivityAuthorsEffect(force = false) {
     return Effect.suspend(() => {
+      if (!authorsRequested) return Effect.void;
       const repo = getGlobalRepo();
       const scopeKey = `${repo ?? ""}\0${timeRange}`;
       if (!force && scopeKey === authorScopeKey) return Effect.void;
@@ -973,6 +975,11 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   }
 
   function loadActivityAuthors(force = false): void {
+    authorsRequested = true;
+    refreshActivityAuthors(force);
+  }
+
+  function refreshActivityAuthors(force: boolean): void {
     runtime.runCommand(loadActivityAuthorsEffect(force), {
       operation: "load activity authors",
       safeContext: {},
@@ -1748,7 +1755,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const params = buildParams();
     restoreRepositoryActivity(params);
     const scope = activityProjectionScope(params);
-    loadActivityAuthors(forceAuthors || authorsLoading);
+    refreshActivityAuthors(forceAuthors || authorsLoading);
     runtime.runCommand(loadActivityEffect(params, generation, scope), {
       operation: "load activity",
       safeContext: {},

@@ -101,6 +101,7 @@ vi.mock("../context.js", () => ({
     activity: {
       isThreadItemExpanded: () => expanded.value,
       toggleThreadItem,
+      getActivityScopeKey: () => "scope",
       getRollUpCommits: () => rollUpCommits.value,
       markNotificationSeen,
     },
@@ -125,47 +126,50 @@ describe("ActivityThreaded collapse", () => {
     expect(container.querySelectorAll(".event-row").length).toBeGreaterThan(0);
   });
 
-  it("mounts large collapsed projections in bounded batches", async () => {
-    vi.useFakeTimers();
-    const subjects = Array.from({ length: 51 }, (_, index) =>
+  const projection = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
       itemSubject({ item_number: index + 1, item_title: `Projection item ${index + 1}` }),
     );
-    const { container } = render(ActivityThreaded, {
-      props: { items: [], itemActivity: subjects, onSelectItem: undefined },
-    });
 
-    expect(container.querySelectorAll(".item-row")).toHaveLength(25);
+  it("builds more rows only when the end of the built rows comes near", async () => {
+    let reachEnd: IntersectionObserverCallback | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          reachEnd = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.useFakeTimers();
+    groupByRepo.value = true;
+    const { container } = render(ActivityThreaded, {
+      props: { items: [], itemActivity: projection(1000), onSelectItem: undefined },
+    });
     await vi.runAllTimersAsync();
-    expect(container.querySelectorAll(".item-row")).toHaveLength(51);
+
+    expect(container.querySelectorAll(".item-row")).toHaveLength(100);
+    expect(container.querySelector(".repo-stats")?.textContent).toBe("1000 items, 0 events");
+
+    reachEnd!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await vi.runAllTimersAsync();
+    expect(container.querySelectorAll(".item-row")).toHaveLength(300);
+    vi.unstubAllGlobals();
   });
 
-  it("keeps mounted rows visible when activity updates the projection", async () => {
-    vi.useFakeTimers();
-    const subjects = Array.from({ length: 51 }, (_, index) =>
-      itemSubject({ item_number: index + 1, item_title: `Projection item ${index + 1}` }),
-    );
+  it("builds through a selected row and keeps those rows once the selection closes", async () => {
+    const props = { items: [], itemActivity: projection(400), onSelectItem: undefined };
     const { container, rerender } = render(ActivityThreaded, {
-      props: { items: [], itemActivity: subjects, onSelectItem: undefined },
-    });
-    await vi.runAllTimersAsync();
-    expect(container.querySelectorAll(".item-row")).toHaveLength(51);
-
-    await rerender({
-      items: [],
-      itemActivity: [
-        itemSubject({
-          activity_at: "2026-04-27T15:00:00Z",
-          item_number: 52,
-          item_title: "Newly reconciled item",
-        }),
-        ...subjects,
-      ],
-      onSelectItem: undefined,
+      props: { ...props, selectedItem: { itemType: "pr" as const, owner: "acme", name: "widgets", number: 300 } },
     });
 
-    expect(container.querySelectorAll(".item-row")).toHaveLength(51);
-    await vi.runAllTimersAsync();
-    expect(container.querySelectorAll(".item-row")).toHaveLength(52);
+    expect(container.querySelector(".item-row.selected")?.textContent).toContain("Projection item 300");
+    expect(container.querySelectorAll(".item-row")).toHaveLength(350);
+
+    await rerender({ ...props, selectedItem: null });
+    expect(container.querySelectorAll(".item-row")).toHaveLength(350);
   });
 
   it("renders a workspace-active subject with no provider events as an unexpandable group", async () => {

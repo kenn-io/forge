@@ -105,6 +105,7 @@ const setShowNotifications = vi.hoisted(() =>
 );
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
+const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const setFullEventProjectionRequired = vi.hoisted(() => vi.fn());
 const setActivityPageLimit = vi.hoisted(() => vi.fn());
 const loadOlderItems = vi.hoisted(() => vi.fn());
@@ -153,6 +154,7 @@ vi.mock("../context.js", () => ({
       getActivityScopeKey: () => scrollScope.get("scope"),
       getActivityAuthor: () => selectedAuthor.value,
       getActivityAuthors: () => ["Alice", "Bob"],
+      loadActivityAuthors,
       isActivityAuthorsLoading: () => false,
       getActivityAuthorsError: () => null,
       getActivityItems: () => items.value,
@@ -394,6 +396,7 @@ describe("MobileActivityView branch activity", () => {
     setMergeQueued.mockClear();
     setHideDrafts.mockClear();
     loadActivity.mockClear();
+    loadActivityAuthors.mockClear();
     setFullEventProjectionRequired.mockClear();
     setActivityPageLimit.mockClear();
     loadThreadPreview.mockClear();
@@ -460,6 +463,7 @@ describe("MobileActivityView branch activity", () => {
     expect(filterPanel.firstElementChild?.contains(repoPicker)).toBe(true);
     await fireEvent.click(repoPicker);
     loadActivity.mockClear();
+    loadActivityAuthors.mockClear();
     await fireEvent.mouseDown(screen.getByRole("option", { name: "Backend" }));
 
     expect(onRepoChange).toHaveBeenCalledWith("github|github.com/acme/api");
@@ -614,6 +618,7 @@ describe("MobileActivityView branch activity", () => {
     expect(screen.queryByText("No activity found")).toBeNull();
 
     loadActivity.mockClear();
+    loadActivityAuthors.mockClear();
     await fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(loadActivity).toHaveBeenCalledTimes(1);
   });
@@ -730,8 +735,10 @@ describe("MobileActivityView branch activity", () => {
     const filters = screen.getByRole("button", { name: /^Filter\b/ });
     expect(filters.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByPlaceholderText("Search activity")).toBeTruthy();
+    expect(loadActivityAuthors).not.toHaveBeenCalled();
 
     await fireEvent.click(filters);
+    expect(loadActivityAuthors).toHaveBeenCalledOnce();
     // Author opens the same author list as desktop Activity.
     await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Alice" }));

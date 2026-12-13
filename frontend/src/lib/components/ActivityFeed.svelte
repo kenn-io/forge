@@ -193,6 +193,7 @@
   function setFiltersOpen(open: boolean): void {
     popFilterFrame?.();
     popFilterFrame = open ? pushModalFrame(filterFrameId, []) : undefined;
+    if (open) activity.loadActivityAuthors();
   }
   onDestroy(() => popFilterFrame?.());
 
@@ -568,6 +569,7 @@
       bind:viewport={threadedViewport}
       bind:mountedCount
       bind:totalEntryCount
+      restoreCount={pendingPosition?.mounted ?? 0}
       items={displayItems}
       itemActivity={visibleItemActivity}
       workspaceActivity={visibleWorkspaceActivity}

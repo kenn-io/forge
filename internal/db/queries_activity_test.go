@@ -3394,6 +3394,49 @@ func TestActivityOlderReadAvoidsCursorORPlan(t *testing.T) { //nolint:tparallel 
 	}
 }
 
+func TestListActivitySubjectsDatesEachParentOnce(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	now := baseTime()
+	since := now.Add(-7 * 24 * time.Hour)
+	widgets := insertTestRepo(t, d, "acme", "widgets")
+	gadgets := insertTestRepo(t, d, "acme", "gadgets")
+	insertTestMR(t, d, widgets, 1, "At since", since)
+	insertTestMR(t, d, widgets, 2, "Before since", since.Add(-time.Second))
+	insertTestMR(t, d, gadgets, 3, "Other repo", now)
+	insertTestIssue(t, d, widgets, 4, "Newest", now)
+
+	q := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	opts := ListActivitySubjectsOpts{Repo: "acme/widgets", Since: &since, Limit: 50}
+	page, err := queryActivitySubjects(ctx, q, opts)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	assert.Equal(t, []int{4, 1}, []int{page[0].Subject.Key.ItemNumber, page[1].Subject.Key.ItemNumber})
+
+	opts.Before = &ActivitySubjectCursor{
+		ActivityAt: page[0].activityAtRaw, RepoID: page[0].Subject.Key.RepoID,
+		ItemType: page[0].Subject.Key.ItemType, ItemNumber: page[0].Subject.Key.ItemNumber,
+	}
+	older, err := queryActivitySubjects(ctx, q, opts)
+	require.NoError(t, err)
+	require.Len(t, older, 1)
+	assert.Equal(t, 1, older[0].Subject.Key.ItemNumber)
+
+	// A lookup seeks both notification indexes, so dating each pull request
+	// and issue once takes four searches.
+	require.Len(t, q.plans, 2)
+	for _, plan := range q.plans {
+		searches := 0
+		for _, step := range plan {
+			if strings.HasPrefix(step, "SEARCH n ") {
+				searches++
+			}
+		}
+		assert.Equal(t, 4, searches, strings.Join(plan, "\n"))
+	}
+}
+
 type activityRecordingQueryer struct {
 	queryer
 	t     *testing.T

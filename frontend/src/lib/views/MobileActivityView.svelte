@@ -123,8 +123,7 @@
     activity.setActivityPageLimit(activityPageLimit);
     activity.ensureActivityLoaded();
     unsubSync = sync.subscribeSyncCompleteWithoutLiveUpdates(() => {
-      activity.loadActivity();
-      activity.loadActivityAuthors(true);
+      activity.loadActivity(true);
     });
   });
 
@@ -671,7 +670,10 @@
         {filtersExpanded}
         filtersActive={filtersExpanded || activeFilterCount > 0}
         oninput={handleSearchInput}
-        ontoggle={() => filtersExpanded = !filtersExpanded}
+        ontoggle={() => {
+          filtersExpanded = !filtersExpanded;
+          if (filtersExpanded) activity.loadActivityAuthors();
+        }}
       />
     </div>
 

@@ -4164,6 +4164,34 @@ describe("activity store author candidates", () => {
     },
   );
 
+  it("reads no authors while loading and polling until a picker asks", async () => {
+    vi.useFakeTimers();
+    const get = vi.fn(async (path: string) => {
+      if (path === "/activity/authors") return { data: { authors: ["Alice"] }, error: null };
+      return { data: { items: [], capped: false }, error: null };
+    });
+    const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
+    const authorReads = () => get.mock.calls.filter(([path]) => path === "/activity/authors").length;
+
+    s.loadActivity(true);
+    await vi.advanceTimersByTimeAsync(0);
+    s.startActivityPolling();
+    await vi.advanceTimersByTimeAsync(60_000);
+    s.stopActivityPolling();
+    expect(get).toHaveBeenCalled();
+    expect(authorReads()).toBe(0);
+
+    s.loadActivityAuthors();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(authorReads()).toBe(1);
+
+    s.setTimeRange("30d");
+    s.loadActivity();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(authorReads()).toBe(2);
+    vi.useRealTimers();
+  });
+
   it("retains candidates while retrying a failed same-scope refresh", async () => {
     const pending = Promise.withResolvers<{ data: { authors: string[] }; error: null }>();
     const get = vi
@@ -4377,8 +4405,10 @@ describe("activity store author candidates", () => {
       client: { GET: get } as unknown as Parameters<typeof createActivityStore>[0]["client"],
     });
 
-    s.loadActivity();
+    s.loadActivityAuthors();
     await vi.waitFor(() => expect(s.getActivityAuthors()).toEqual(["Alice"]));
+    s.loadActivity();
+    await vi.waitFor(() => expect(feedReads).toBe(1));
 
     authors = ["Bob"];
     s.loadActivity(true);
@@ -4399,7 +4429,8 @@ describe("activity store author candidates", () => {
     const get = vi.fn((path: string, options?: { signal?: AbortSignal }) => {
       if (path === "/activity/authors") {
         authorRequests += 1;
-        if (authorRequests > 1) {
+        if (authorRequests === 1) return Promise.resolve({ data: { authors: ["Alice"] }, error: null });
+        if (authorRequests > 2) {
           return Promise.resolve({ data: { authors: ["Bob"] }, error: null });
         }
         return new Promise((_, reject) => {
@@ -4418,6 +4449,10 @@ describe("activity store author candidates", () => {
     });
 
     if (runtime === undefined) throw new Error("test runtime was not created");
+    // A picker has asked, so the reconcile rereads authors for the new range.
+    s.loadActivityAuthors();
+    await vi.waitFor(() => expect(s.getActivityAuthors()).toEqual(["Alice"]));
+    s.setTimeRange("30d");
     const reconciliation = runtime.runCommand(s.reconcileActivityEffect(), {
       operation: "reconcile activity in test",
       safeContext: {},
@@ -4425,21 +4460,21 @@ describe("activity store author candidates", () => {
     });
     await vi.waitFor(() => {
       expect(activityRequests).toBe(1);
-      expect(authorRequests).toBe(1);
+      expect(authorRequests).toBe(2);
       expect(s.isActivityAuthorsLoading()).toBe(true);
     });
 
     s.loadActivity();
     await vi.waitFor(() => {
       expect(activityRequests).toBe(2);
-      expect(authorRequests).toBe(2);
+      expect(authorRequests).toBe(3);
     });
     resolveReconciliation({ data: { items: [], capped: false }, error: null });
     await reconciliation.exit;
 
     await vi.waitFor(() => expect(s.isActivityAuthorsLoading()).toBe(false));
     await vi.waitFor(() => expect(s.getActivityAuthors()).toEqual(["Bob"]));
-    expect(authorRequests).toBe(2);
+    expect(authorRequests).toBe(3);
   });
 });
 
@@ -5159,8 +5194,10 @@ describe("activity polling recovery", () => {
     const client = { GET: get };
     const authorReads = () => get.mock.calls.filter(([path]) => path === "/activity/authors").length;
     const store = createActivityStore({ client });
-    store.loadActivity();
+    store.loadActivityAuthors();
     await vi.waitFor(() => expect(store.getActivityAuthors()).toEqual(["Alice"]));
+    store.loadActivity();
+    await vi.waitFor(() => expect(feedReads).toBe(1));
 
     store.startActivityPolling();
     // Four polls include the authoritative refresh and an appended author.

@@ -878,18 +878,24 @@ func queryActivitySubjects(
 		}
 		whereClauses = append(whereClauses, involvement)
 	}
-	if opts.Since != nil {
-		whereClauses = append(whereClauses, "activity_at >= ?")
-		args = append(args, opts.Since.UTC())
-	}
-	if opts.Before != nil {
-		whereClauses = append(whereClauses, "(activity_at, repo_id, item_type, item_number) < (?, ?, ?, ?)")
-		args = append(args, opts.Before.ActivityAt, opts.Before.RepoID, opts.Before.ItemType, opts.Before.ItemNumber)
-	}
-
 	where := ""
 	if len(whereClauses) > 0 {
 		where = "WHERE " + strings.Join(whereClauses, " AND ")
+	}
+	// Date conditions stay outside the LIMIT -1 subquery. SQLite copies inner
+	// ones into the subquery arms, computing each parent's activity_at twice.
+	var dateClauses []string
+	if opts.Since != nil {
+		dateClauses = append(dateClauses, "activity_at >= ?")
+		args = append(args, opts.Since.UTC())
+	}
+	if opts.Before != nil {
+		dateClauses = append(dateClauses, "(activity_at, repo_id, item_type, item_number) < (?, ?, ?, ?)")
+		args = append(args, opts.Before.ActivityAt, opts.Before.RepoID, opts.Before.ItemType, opts.Before.ItemNumber)
+	}
+	dateWhere := ""
+	if len(dateClauses) > 0 {
+		dateWhere = "WHERE " + strings.Join(dateClauses, " AND ")
 	}
 	// Window prefilters precede the outer WHERE in the SQL, so their arguments
 	// go first.
@@ -906,7 +912,7 @@ func queryActivitySubjects(
 		       (SELECT pr.is_private FROM forge_repos pr WHERE pr.id = repo_id),
 		       item_type, item_number, item_title, item_url, item_state,
 		       item_author, activity_at, event_ledger_revision
-		FROM (
+		FROM (SELECT * FROM (
 			SELECT r.id AS repo_id, r.platform, r.platform_host,
 			       r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner AS repo_owner, r.name AS repo_name, r.repo_path_key,
@@ -938,6 +944,8 @@ func queryActivitySubjects(
 			)
 		) unified
 		` + where + `
+		LIMIT -1) subjects
+		` + dateWhere + `
 		ORDER BY activity_at DESC, repo_id DESC, item_type DESC, item_number DESC
 		LIMIT ?`
 	args = append(args, limit)

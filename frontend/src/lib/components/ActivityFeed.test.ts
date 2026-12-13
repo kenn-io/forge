@@ -158,6 +158,7 @@ const involvesMe = vi.hoisted(() => ({ value: undefined as "require" | "exclude"
 const unassigned = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
+const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
 const activitySearch = vi.hoisted(() => ({ value: "" }));
@@ -185,6 +186,7 @@ vi.mock("../context.js", () => ({
       getActivitySearch: () => activitySearch.value,
       getActivityAuthor: () => selectedAuthor.value,
       getActivityAuthors: () => ["Alice", "Bob"],
+      loadActivityAuthors,
       isActivityAuthorsLoading: () => false,
       getActivityAuthorsError: () => null,
       getEnabledEvents: () => enabledEvents.value,
@@ -362,6 +364,7 @@ describe("ActivityFeed compact mode", () => {
     setActivityAuthor.mockClear();
     setActivityFilterTypes.mockClear();
     loadActivity.mockClear();
+    loadActivityAuthors.mockClear();
     threadLoadError.value = null;
     activityError.value = null;
     activitySearch.value = "";
@@ -391,6 +394,23 @@ describe("ActivityFeed compact mode", () => {
     viewport.scrollTop = 300;
     await fireEvent.scroll(viewport);
     expect(setScrollPosition).toHaveBeenLastCalledWith(300, count);
+  });
+
+  it("builds rows through a saved position past the first rows and restores it", async () => {
+    viewMode.value = "threaded";
+    savedPosition.value = { scope: "scope", top: 600, mounted: 250 };
+    items.value = Array.from({ length: 400 }, (_, i) => activityItem(String(i), { item_number: i + 1 }));
+    const { container } = render(ActivityFeed, { props: { compact: false, onSelectItem: vi.fn() } });
+    const viewport = await screen.findByRole("region", { name: "Threaded activity" });
+    await vi.waitFor(() => expect(viewport.scrollTop).toBe(600));
+    expect(container.querySelectorAll(".item-row")).toHaveLength(250);
+  });
+
+  it("loads authors when Filters opens", async () => {
+    render(ActivityFeed);
+    expect(loadActivityAuthors).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    expect(loadActivityAuthors).toHaveBeenCalled();
   });
 
   it("renders compact rows instead of the wide table", () => {

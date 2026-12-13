@@ -139,6 +139,38 @@ func TestWorktreeDivergenceFromRefMissingRef(t *testing.T) {
 	assert.Equal(t, workspace.Divergence{}, div)
 }
 
+func TestCommitsNotInCountsWhatDeletingTheWorkspaceWouldLose(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	work := gitfixture.DivergenceWorktree(t)
+	head := revParseTestSHA(t, work, "HEAD")
+	manager := &workspace.Manager{}
+	ws := &workspace.Workspace{WorktreePath: work, WorkspaceBranch: "feature"}
+	count := func(sha string) int {
+		t.Helper()
+		got, err := manager.CommitsNotIn(t.Context(), ws, sha)
+		require.NoError(err)
+		return got
+	}
+
+	assert.Zero(count(head), "at the pull request head")
+	gitfixture.Run(t, work, "checkout", "-b", "behind", "HEAD~1")
+	gitfixture.Run(t, work, "branch", "-f", "feature", "HEAD")
+	gitfixture.Run(t, work, "checkout", "feature")
+	assert.Zero(count(head), "behind the pull request head")
+
+	gitfixture.Run(t, work, "reset", "--hard", head)
+	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local 1")
+	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local 2")
+	assert.Equal(2, count(head), "after a failed push")
+
+	gitfixture.Run(t, work, "checkout", "-b", "elsewhere", head)
+	assert.Equal(2, count(head), "removal branch keeps commits HEAD no longer has")
+
+	_, err := manager.CommitsNotIn(t.Context(), ws, strings.Repeat("0", 40))
+	require.Error(err)
+}
+
 func TestWorktreeUnpushedSHAsInSync(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 

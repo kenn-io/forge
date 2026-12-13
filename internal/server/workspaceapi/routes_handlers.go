@@ -86,6 +86,11 @@ type getWorkspaceInput struct {
 	ID string `path:"id"`
 }
 
+type getWorkspaceDetailInput struct {
+	ID     string `path:"id"`
+	PRHead string `query:"pr_head" doc:"Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks"`
+}
+
 type getWorkspaceFilesInput struct {
 	ID         string `path:"id"`
 	Base       string `query:"base"      doc:"Diff base: head, pushed, or merge-target"`
@@ -1145,13 +1150,33 @@ func derefString(value *string) string {
 // The terminal view uses this to reopen an existing local execution context and
 // determine whether the workspace is PR-backed or issue-backed.
 func (s *Handler) getWorkspace(
-	ctx context.Context, input *getWorkspaceInput,
+	ctx context.Context, input *getWorkspaceDetailInput,
 ) (*getWorkspaceOutput, error) {
 	result, err := s.GetWorkspaceService(ctx, input.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &getWorkspaceOutput{Body: result.Workspace}, nil
+	response := result.Workspace
+	if db.ValidSourceRevision(input.PRHead) && response.Status == "ready" {
+		response.CommitsNotInPRHead = s.commitsNotInPRHead(ctx, input.ID, input.PRHead)
+	}
+	return &getWorkspaceOutput{Body: response}, nil
+}
+
+// commitsNotInPRHead returns nil when git cannot answer, which clients must
+// read as unknown rather than zero.
+func (s *Handler) commitsNotInPRHead(ctx context.Context, id, head string) *int {
+	summary, err := s.workspaces.GetSummary(ctx, id)
+	if err != nil || summary == nil {
+		return nil
+	}
+	count, err := s.workspaces.CommitsNotIn(ctx, &summary.Workspace, head)
+	if err != nil {
+		slog.Warn("failed to count workspace commits missing from the pull request",
+			"workspace_id", id, "err", err)
+		return nil
+	}
+	return &count
 }
 
 func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (WorkspaceResult, error) {

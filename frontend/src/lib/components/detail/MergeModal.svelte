@@ -78,6 +78,11 @@
     alreadyQueued?: boolean;
     /** Exact workspace to delete after a successful merge. */
     workspaceId?: string | undefined;
+    /**
+     * Commits that deleting the workspace could take with it and the pinned
+     * head lacks. Undefined while unknown.
+     */
+    commitsNotInPR?: number | undefined;
     /** Stack context shown when merging a pull request. */
     stackNote?: string | undefined;
     /**
@@ -114,7 +119,7 @@
     isDraft = false,
     immediateMergeBlocked = false,
     canBypassRules = false,
-    alreadyQueued = false, workspaceId, stackNote, nativeStack, mergeQueue = false,
+    alreadyQueued = false, workspaceId, commitsNotInPR, stackNote, nativeStack, mergeQueue = false,
     onclose, onstateconflict,
   }: Props = $props();
 
@@ -236,7 +241,10 @@
   }));
   let commitTitle = $state(initialCommit.title);
   let commitMessage = $state(initialCommit.message);
-  let deleteWorkspaceAfterMerge = $state(true);
+  // Deletion starts ticked only once the workspace is known to hold nothing
+  // the pull request lacks; the user's own choice outlasts a late count.
+  let deleteChoice = $state<boolean>();
+  const deleteWorkspaceAfterMerge = $derived(deleteChoice ?? commitsNotInPR === 0);
 
   function ciIndicator(status: string): SelectDropdownOption["indicator"] {
     if (ciStatusHasFailed(status)) return { tone: "danger", title: "CI failed" };
@@ -424,13 +432,22 @@
       {/if}
 
       {#if workspaceLands}
-        <Checkbox
-          checked={deleteWorkspaceAfterMerge}
-          label="Delete workspace after merge"
-          onchange={(checked) => {
-            deleteWorkspaceAfterMerge = checked;
-          }}
-        />
+        <div class="workspace-choice">
+          <Checkbox
+            checked={deleteWorkspaceAfterMerge}
+            label="Delete workspace after merge"
+            onchange={(checked) => {
+              deleteChoice = checked;
+            }}
+          />
+          {#if commitsNotInPR}
+            <p class="workspace-commits-note" role="status">
+              {commitsNotInPR === 1
+                ? "1 commit in this workspace isn't"
+                : `${commitsNotInPR} commits in this workspace aren't`} in the pull request
+            </p>
+          {/if}
+        </div>
       {/if}
 
       {#if targetDraft}
@@ -590,6 +607,18 @@
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
     line-height: 1.35;
+  }
+
+  .workspace-choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .workspace-commits-note {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .head-pin-note {

@@ -919,7 +919,7 @@ describe("MobileWorkspaceTerminal", () => {
     mocks.runtimeClient.getWorkspace.mockResolvedValue({ ...workspace, id: "ws-b" });
     await view.rerender({ ...props, workspaceId: "ws-b" });
     await waitFor(() =>
-      expect(mocks.runtimeClient.getWorkspace).toHaveBeenCalledWith({ id: "ws-b" }, expect.anything()),
+      expect(mocks.runtimeClient.getWorkspace).toHaveBeenCalledWith({ id: "ws-b" }, undefined, expect.anything()),
     );
     mocks.runtimeClient.getWorkspace.mockResolvedValue(workspace);
     mocks.runtimeClient.getWorkspaceRuntime.mockReturnValue(held.promise);

@@ -2673,10 +2673,10 @@
       recordWorkspaceSwitchPhase("workspace-request-start", id, hostKey);
       const data = hostKey
         ? yield* executeOpaqueGeneratedApiRequest<unknown>("load fleet workspace", (generatedClient, signal) =>
-            (hostKey.startsWith("devbox:") ? generatedClient.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7),  id }, { signal }) : generatedClient.FleetService.getFleetWorkspace({ hostKey, id }, { signal })),
+            (hostKey.startsWith("devbox:") ? generatedClient.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7),  id }, undefined, { signal }) : generatedClient.FleetService.getFleetWorkspace({ hostKey, id }, { signal })),
           )
         : yield* executeGeneratedApiRequest("load workspace", (generatedClient, signal) =>
-            generatedClient.WorkspacesService.getWorkspace({ id }, { signal }),
+            generatedClient.WorkspacesService.getWorkspace({ id }, undefined, { signal }),
           );
       const nextWorkspace = yield* decodeWorkspaceDetail(data, hostKey);
       return yield* Effect.sync(() => {

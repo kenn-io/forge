@@ -172,6 +172,47 @@ func WorktreeUnpushedSHAs(
 	return unpushed, true, nil
 }
 
+// CommitsNotIn counts the commits that deleting ws could take with it and sha
+// does not contain: those reachable from the worktree's HEAD or from a branch
+// the delete removes. A commit or branch git cannot resolve is an error, so a
+// caller never reads an unanswered question as zero.
+func (m *Manager) CommitsNotIn(
+	ctx context.Context, ws *Workspace, sha string,
+) (int, error) {
+	if ws.WorktreePath == "" {
+		return 0, errors.New("empty worktree dir")
+	}
+
+	args := []string{"rev-list", "--count", "HEAD"}
+	for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
+		args = append(args, "refs/heads/"+branch.Name)
+	}
+	args = append(args, "^"+sha, "--")
+	cmd := workspaceGitCommand(ctx, ws.WorktreePath, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	release, err := procutil.TryAcquire(
+		ctx, "git commit count subprocess capacity",
+	)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+
+	if err := cmd.Run(); err != nil {
+		return 0, fmt.Errorf(
+			"git rev-list: %w: %s", err, strings.TrimSpace(stderr.String()),
+		)
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(stdout.String()))
+	if err != nil {
+		return 0, fmt.Errorf("parse commit count %q: %w", stdout.String(), err)
+	}
+	return count, nil
+}
+
 // isNoUpstreamMessage matches the stderr texts git uses when the
 // current branch has no `@{upstream}` configured.
 func isNoUpstreamMessage(stderr string) bool {

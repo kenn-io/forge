@@ -23,6 +23,7 @@ import type {
   GetWorkspaceFilePreviewPathParameters,
   GetWorkspaceFilesParams,
   GetWorkspaceFilesPathParameters,
+  GetWorkspaceParams,
   GetWorkspacePathParameters,
   GetWorkspaceRuntimeParams,
   GetWorkspaceRuntimePathParameters,
@@ -246,8 +247,20 @@ export const deleteWorkspace = async (
   });
 };
 
-export const getGetWorkspaceUrl = ({ id }: GetWorkspacePathParameters) => {
-  return `/workspaces/${encodeURIComponent(String(id))}`;
+export const getGetWorkspaceUrl = ({ id }: GetWorkspacePathParameters, params?: GetWorkspaceParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/workspaces/${encodeURIComponent(String(id))}?${stringifiedParams}`
+    : `/workspaces/${encodeURIComponent(String(id))}`;
 };
 
 /**
@@ -255,9 +268,10 @@ export const getGetWorkspaceUrl = ({ id }: GetWorkspacePathParameters) => {
  */
 export const getWorkspace = async (
   { id }: GetWorkspacePathParameters,
+  params?: GetWorkspaceParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<WorkspaceResponse> => {
-  return orvalFetch<WorkspaceResponse>(getGetWorkspaceUrl({ id }), {
+  return orvalFetch<WorkspaceResponse>(getGetWorkspaceUrl({ id }, params), {
     ...options,
     method: "GET",
   });

@@ -13782,6 +13782,10 @@ components:
         commits_behind:
           format: int64
           type: integer
+        commits_not_in_pr_head:
+          description: Commits on the worktree's HEAD or on a branch deleting the workspace removes that the requested pr_head lacks. Omitted unless pr_head was requested and git could count them.
+          format: int64
+          type: integer
         commits_vs_pr_head:
           description: True when the current branch has no upstream and commits_ahead/commits_behind instead compare against the provider's locally fetched pull-request head ref, as for fork pull requests. The counts name no push or pull target, so clients must not offer branch sync for them.
           type: boolean
@@ -15662,6 +15666,13 @@ paths:
           name: id
           required: true
           schema:
+            type: string
+        - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
+          explode: false
+          in: query
+          name: pr_head
+          schema:
+            description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
             type: string
         - in: path
           name: connection_id
@@ -31750,6 +31761,13 @@ paths:
           name: id
           required: true
           schema:
+            type: string
+        - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
+          explode: false
+          in: query
+          name: pr_head
+          schema:
+            description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
             type: string
       responses:
         "200":

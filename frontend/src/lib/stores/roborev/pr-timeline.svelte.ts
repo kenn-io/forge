@@ -68,7 +68,7 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
       yield* daemon.refreshEffect;
       if (!daemon.isAvailable()) return { kind: "unavailable", reason: "daemon-unreachable" } as const;
       const workspace = yield* executeGeneratedApiRequest("load pull request workspace", (api, signal) =>
-        api.WorkspacesService.getWorkspace({ id: workspaceId }, { signal }),
+        api.WorkspacesService.getWorkspace({ id: workspaceId }, undefined, { signal }),
       );
       if (!workspace.worktree_path) return { kind: "unavailable", reason: "untracked" } as const;
       const rootPath = yield* resolveRoborevRepoRoot(client, workspace.worktree_path);

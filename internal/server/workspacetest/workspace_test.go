@@ -355,6 +355,39 @@ func TestWorkspaceCommitsFlagsUnpushedCommitsE2E(t *testing.T) {
 	assert.False(*top.Pushed, "freshly committed local commit must be unpushed")
 }
 
+func TestWorkspaceCountsCommitsMissingFromPullRequestHeadE2E(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+
+	fixture := setupWorkspaceServerFixture(t, nil)
+	ctx := t.Context()
+	ws := createReadyWorkspace(t, ctx, fixture.client)
+	prHead := gitfixture.SHA(t, ws.WorktreePath, "HEAD")
+	gitfixture.Run(t, ws.WorktreePath, "config", "user.email", "ws@test.com")
+	gitfixture.Run(t, ws.WorktreePath, "config", "user.name", "Workspace")
+	gitfixture.Run(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "local only 1")
+	gitfixture.Run(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "local only 2")
+
+	count := func(query *generated.GetWorkspaceQuery) *int64 {
+		t.Helper()
+		resp, err := fixture.client.HTTP.GetWorkspaceWithResponse(ctx, &generated.GetWorkspaceRequestOptions{
+			PathParams: &generated.GetWorkspacePath{ID: ws.ID}, Query: query,
+		})
+		require.NoError(err)
+		require.Equal(http.StatusOK, resp.StatusCode, string(resp.Body))
+		require.NotNil(resp.JSON200)
+		return resp.JSON200.CommitsNotInPrHead
+	}
+
+	got := count(&generated.GetWorkspaceQuery{PrHead: &prHead})
+	require.NotNil(got)
+	assert.EqualValues(2, *got)
+	assert.Nil(count(nil))
+	malformed := "HEAD"
+	assert.Nil(count(&generated.GetWorkspaceQuery{PrHead: &malformed}))
+}
+
 func TestWorkspaceCommitsOmitsPushStatusWithoutUpstreamE2E(t *testing.T) {
 	runParallelWorkspaceGitTest(t)
 	require := require.New(t)

@@ -75,6 +75,14 @@ describe("KataProjectMappingsSettings", () => {
               capabilities: defaultProviderCapabilities,
             },
           },
+          {
+            daemon_id: "work",
+            project_uid: "project-local",
+            project_name: "Widget",
+            status: "mapped",
+            source: "local_project",
+            project_path: "/projects/widget",
+          },
         ],
         targets: [
           {
@@ -100,34 +108,14 @@ describe("KataProjectMappingsSettings", () => {
       expect(screen.getByText("Registered project")).toBeTruthy();
       expect(screen.getByText("kenn-io/middleman")).toBeTruthy();
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Add override" }));
+    expect(screen.getAllByText("Local project")).toHaveLength(2);
+    expect(screen.getByText("/projects/widget")).toBeTruthy();
+    expect(screen.queryByText("No inferred project")).toBeNull();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Add override" })[0]);
 
     expect((screen.getByLabelText("Kata project project-kata daemon ID") as HTMLInputElement).value).toBe("work");
     expect((screen.getByLabelText("Kata project project-kata UID") as HTMLInputElement).value).toBe("project-kata");
     expect(screen.getByRole("button", { name: /project-kata repository target/ }).textContent).toContain("Kenn Forge");
-  });
-
-  it("shows a matched local project", async () => {
-    mockGetKataProjectMappings.mockReturnValue(
-      Effect.succeed({
-        daemon_id: "work",
-        projects: [
-          {
-            daemon_id: "work",
-            project_uid: "project-local",
-            project_name: "Widget",
-            status: "mapped",
-            source: "local_project",
-            project_path: "/projects/widget",
-          },
-        ],
-        targets: [],
-      }),
-    );
-    render(KataProjectMappingsSettings, { props: { mappings: [], onUpdate: vi.fn() } });
-    await waitFor(() => expect(screen.getAllByText("Local project")).toHaveLength(2));
-    expect(screen.getByText("/projects/widget")).toBeTruthy();
-    expect(screen.queryByText("No inferred project")).toBeNull();
   });
 
   it("saves a Kata mapping to a selected known Kenn Forge project", async () => {

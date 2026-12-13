@@ -445,19 +445,8 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 	if matches > 1 {
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "configured_clone"}, nil
 	}
-	if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(
-		projects, metadata.ProjectUID, metadata.ProjectName, false,
-	); matches == 1 {
-		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "registered_project"}, nil
-	} else if matches > 1 {
-		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "registered_project"}, nil
-	}
-	if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(
-		projects, metadata.ProjectUID, metadata.ProjectName, true,
-	); matches == 1 {
-		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "local_project"}, nil
-	} else if matches > 1 {
-		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "local_project"}, nil
+	if resolution, found := kataRegisteredProjectResolution(projects, metadata); found {
+		return resolution, nil
 	}
 	tracked, err := h.db.ListRepos(ctx)
 	if err != nil {
@@ -469,6 +458,25 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "tracked_repo"}, nil
 	}
 	return kataWorkspaceRepoResolution{Status: "unmapped"}, nil
+}
+
+func kataRegisteredProjectResolution(projects []db.Project, metadata db.WorkspaceKataMetadata) (kataWorkspaceRepoResolution, bool) {
+	for _, candidate := range []struct {
+		local  bool
+		source string
+	}{{false, "registered_project"}, {true, "local_project"}} {
+		if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects, metadata.ProjectUID, metadata.ProjectName, candidate.local); matches == 1 {
+			return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: candidate.source}, true
+		} else if matches > 1 {
+			return kataWorkspaceRepoResolution{Status: "ambiguous", Source: candidate.source}, true
+		}
+	}
+	if target, matches := kataRegisteredProjectNameGuess(projects, metadata.ProjectName); matches == 1 {
+		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "registered_project"}, true
+	} else if matches > 1 {
+		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "registered_project"}, true
+	}
+	return kataWorkspaceRepoResolution{}, false
 }
 
 func (h *Handler) kataManualWorkspaceTarget(
@@ -562,10 +570,15 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 		return target, matches
 	}
 
-	if local {
+	return kataResolvedWorkspaceRepo{}, 0
+}
+
+func kataRegisteredProjectNameGuess(projects []db.Project, projectName string) (kataResolvedWorkspaceRepo, int) {
+	name := strings.TrimSpace(projectName)
+	if name == "" {
 		return kataResolvedWorkspaceRepo{}, 0
 	}
-	return kataRegisteredProjectRepoMatches(projects, local, func(project db.Project) bool {
+	return kataRegisteredProjectRepoMatches(projects, false, func(project db.Project) bool {
 		if metadata, ok := readKataProjectTOML(project.LocalPath); ok && metadata.hasAnyProjectMetadata() {
 			return false
 		}

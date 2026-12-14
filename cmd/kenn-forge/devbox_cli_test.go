@@ -773,7 +773,7 @@ func TestDevboxGitHubServiceAccountWithRealGH(t *testing.T) {
 	})
 
 	t.Run("pr create without --head preserves native gh branch checks and rejects fork remotes", func(t *testing.T) {
-		remoteDir := filepath.Join(t.TempDir(), "remote.git")
+		remoteDir := filepath.Join(gitfixture.ScratchDir(t), "remote.git")
 		gitfixture.Run(t, filepath.Dir(remoteDir), "init", "--bare", remoteDir)
 		sameRepo := gitfixture.NewRepository(t, false)
 		gitfixture.Run(t, sameRepo.Dir, "push", remoteDir, "HEAD:refs/heads/main")

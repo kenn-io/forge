@@ -72,7 +72,9 @@ it.each([
     renderOffer(url, itemType, { provider, ...(provider === "gitea" ? { platformHost: "gitea.example:3000" } : {}) });
 
     if (expected !== undefined) {
-      await fireEvent.click(screen.getByRole("button", { name: provider === "gitea" ? "Open on Gitea" : "Open on GitHub" }));
+      await fireEvent.click(
+        screen.getByRole("button", { name: provider === "gitea" ? "Open on Gitea" : "Open on GitHub" }),
+      );
       expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
     } else {
       await screen.findByRole("button", { name: "Add and open" });

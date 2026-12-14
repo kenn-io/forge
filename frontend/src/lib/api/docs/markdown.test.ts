@@ -181,11 +181,18 @@ describe("renderDocsMarkdown", () => {
 
   test.each([
     { provider: "forgejo", host: "git.example.com", url: "https://git.example.com/o/r/pulls/5", bare: true },
-    { provider: "gitea", host: "gitea.example.test:3000", url: "http://gitea.example.test:3000/o/r/pulls/5", bare: false },
+    {
+      provider: "gitea",
+      host: "gitea.example.test:3000",
+      url: "http://gitea.example.test:3000/o/r/pulls/5",
+      bare: false,
+    },
   ])("renders self-hosted $provider item URLs when the provider is configured", ({ provider, host, url, bare }) => {
     const options = { ...baseOptions, providerContexts: [{ provider, platformHost: host }] };
     const markdown = bare ? `See ${url}.` : `See [pull request](${url}).`;
-    expect(renderDocsMarkdown(markdown, options)).toContain(`class="item-ref" href="/host/${encodeURIComponent(host)}/pulls/${provider}/o/r/5"`);
+    expect(renderDocsMarkdown(markdown, options)).toContain(
+      `class="item-ref" href="/host/${encodeURIComponent(host)}/pulls/${provider}/o/r/5"`,
+    );
     expect(renderDocsMarkdown(markdown, baseOptions)).not.toContain("item-ref");
   });
 

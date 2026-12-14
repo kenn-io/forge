@@ -186,6 +186,16 @@ describe("renderDocsMarkdown", () => {
     expect(renderDocsMarkdown("See https://git.example.com/o/r/pulls/5.", baseOptions)).not.toContain("item-ref");
   });
 
+  test("renders HTTP Gitea item URLs on configured hosts as item references", () => {
+    const options = { ...baseOptions, providerContexts: [{ provider: "gitea", platformHost: "gitea.example.test:3000" }] };
+    const url = "http://gitea.example.test:3000/o/r/pulls/5";
+    const html = renderDocsMarkdown(`See [pull request](${url}).`, options);
+    expect(html).toContain('class="item-ref"');
+    expect(html).toContain('data-platform-host="gitea.example.test:3000"');
+    expect(html).toContain(`data-external-url="${url}"`);
+    expect(renderDocsMarkdown(`See [pull request](${url}).`, baseOptions)).not.toContain("item-ref");
+  });
+
   test("does not turn repo references inside raw code into provider item links", () => {
     const html = renderDocsMarkdown("<code>#12</code>", {
       ...baseOptions,

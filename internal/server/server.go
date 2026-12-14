@@ -928,6 +928,9 @@ func newServer(
 			s.workspaces.SetPtyOwnerFallbackClient(ptyOwnerClient)
 		}
 		if clones != nil {
+			if options.ExecutionWorker {
+				clones.SetSkipPullRefspecs(true)
+			}
 			s.workspaces.SetClones(clones)
 		}
 		if tmuxAvailable {

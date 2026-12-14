@@ -766,6 +766,7 @@ type Credential struct {
 	ExpiresAt     time.Time `json:"expires_at"`
 	GithubUserID  int64     `json:"github_user_id"`
 	RepositoryID  int64     `json:"repository_id"`
+	Service       *bool     `json:"service,omitempty"`
 	Token         string    `json:"token"`
 	Writable      bool      `json:"writable"`
 }

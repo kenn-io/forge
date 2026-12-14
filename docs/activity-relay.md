@@ -50,9 +50,11 @@ Connecting a relay does not add repositories or grant GitHub access.
 
    Each owner can appear in at most one relay entry (matched
    case-insensitively), and Forge accepts hints for that owner only from its
-   assigned relay. An entry without `owners` (including `[relay]`) acts as a
-   fallback for any owner unassigned to another relay. Every relay URL must be
-   unique.
+   assigned relay. A relay with `owners` connects only while Forge tracks at
+   least one active `github.com` repository under those owners, starting and
+   stopping automatically as tracked repositories change. An entry without
+   `owners` (including `[relay]`) always connects and handles any owner
+   unassigned to another relay. Every relay URL must be unique.
 
 2. Restart Forge after changing relay settings.
 

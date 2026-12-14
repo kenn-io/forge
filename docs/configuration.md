@@ -40,8 +40,11 @@ owners = ["widgets", "gadgets"]
 ```
 
 Each owner may appear in at most one relay entry, and hints for that owner are
-accepted only from its assigned relay. A `[relay]` or `[[relays]]` entry with
-no `owners` handles any owner unassigned to another relay.
+accepted only from its assigned relay. Relays with `owners` connect only while
+Forge tracks at least one active `github.com` repository for those owners,
+reconciling automatically when tracked repositories change. A `[relay]` or
+`[[relays]]` entry with no `owners` always connects and handles any owner
+unassigned to another relay.
 
 Use the HTTPS origin without `/activity` or a webhook path. In a fleet, add
 this setting on the hub. Leaving relays unconfigured disables relay updates

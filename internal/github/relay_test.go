@@ -338,7 +338,7 @@ func TestRelayQueueCoalescesAndSkipsDisabledSync(t *testing.T) {
 	database := openTestDB(t)
 	syncer := NewSyncer(nil, database, nil, []RepoRef{{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002), Owner: "team", Name: "project"}}, time.Minute, nil, nil)
 	syncer.DisableSync()
-	syncer.receiveRelayHint(hint, 0, newRelayRouter([]RelayOptions{{URL: "https://relay.example.com"}}), queue)
+	syncer.receiveRelayHint(hint, nil, nil, queue)
 	_, ok = queue.pop()
 	assert.False(ok, "hints are ignored while syncing is disabled")
 	assert.Nil(syncer.Status().Relay)
@@ -595,11 +595,11 @@ func TestMultiRelayPerOrgPartitioningAndStatus(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		syncer.RunRelays(ctx, []RelayOptions{
-			{URL: acmeServer.URL, Owners: []string{"Acme"}, Client: acmeServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
-			{URL: widgetsServer.URL, Owners: []string{"widgets", "gadgets"}, Client: widgetsServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
-			{URL: fallbackServer.URL, Client: fallbackServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
-		})
+		syncer.RunRelay(ctx,
+			RelayOptions{URL: acmeServer.URL, Owners: []string{"Acme"}, Client: acmeServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+			RelayOptions{URL: widgetsServer.URL, Owners: []string{"widgets", "gadgets"}, Client: widgetsServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+			RelayOptions{URL: fallbackServer.URL, Client: fallbackServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+		)
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
 
@@ -702,10 +702,10 @@ func TestMultiRelayIncompatibleIsolatedToFailingEndpoint(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		syncer.RunRelays(ctx, []RelayOptions{
-			{URL: badServer.URL, Owners: []string{"acme"}, Client: badServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
-			{URL: goodServer.URL, Owners: []string{"widgets"}, Client: goodServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
-		})
+		syncer.RunRelay(ctx,
+			RelayOptions{URL: badServer.URL, Owners: []string{"acme"}, Client: badServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+			RelayOptions{URL: goodServer.URL, Owners: []string{"widgets"}, Client: goodServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+		)
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
 
@@ -728,4 +728,112 @@ func TestMultiRelayIncompatibleIsolatedToFailingEndpoint(t *testing.T) {
 	require.Len(recovered.Endpoints, 2)
 	assert.False(recovered.Endpoints[0].Incompatible)
 	assert.False(recovered.Endpoints[1].Incompatible)
+}
+
+func TestMultiRelayConnectsDynamicallyForTrackedOwners(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	database := openTestDB(t)
+	budget := NewSyncBudget(1)
+	budget.Spend(1)
+
+	acmeRepo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(3001), Owner: "acme", Name: "api"}
+	widgetsArchived := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(3002), Owner: "widgets", Name: "web", Archived: true}
+	widgetsActive := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(3002), Owner: "widgets", Name: "web"}
+	widgetsGitLab := RepoRef{Platform: platform.KindGitLab, PlatformHost: "gitlab.com", Key: platform.RepositoryIDKey(3003), Owner: "widgets", Name: "web"}
+
+	// Start with only acme active on github.com; archived and non-GitHub
+	// widgets repos must not trigger a connection to the widgets relay.
+	syncer := NewSyncer(nil, database, nil, []RepoRef{acmeRepo, widgetsArchived, widgetsGitLab}, time.Minute, nil, map[string]*SyncBudget{"github.com": budget})
+	allStatuses := make(chan *SyncStatus, 256)
+	syncer.SetOnStatusChange(func(status *SyncStatus) { allStatuses <- status })
+	awaitSyncStatus := func(matches func(*SyncStatus) bool) *SyncStatus {
+		t.Helper()
+		for {
+			select {
+			case status := <-allStatuses:
+				if matches(status) {
+					return status
+				}
+			case <-time.After(10 * time.Second):
+				require.FailNow("expected sync status transition did not arrive")
+			}
+		}
+	}
+
+	acmeFeed := new(activityrelay.Broadcaster)
+	_, acmeHandler := activityrelay.Handlers(acmeFeed, nil)
+	acmeServer := httptest.NewServer(acmeHandler)
+	t.Cleanup(acmeServer.Close)
+
+	widgetsFeed := new(activityrelay.Broadcaster)
+	_, widgetsHandler := activityrelay.Handlers(widgetsFeed, nil)
+	var widgetsRequests atomic.Int32
+	widgetsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		widgetsRequests.Add(1)
+		widgetsHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(widgetsServer.Close)
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		syncer.RunRelay(ctx,
+			RelayOptions{URL: acmeServer.URL, Owners: []string{"acme"}, Client: acmeServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+			RelayOptions{URL: widgetsServer.URL, Owners: []string{"widgets"}, Client: widgetsServer.Client(), Backoff: backoff.NewConstantBackOff(time.Millisecond)},
+		)
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+
+	initial := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && s.Relay.Connected
+	})
+	require.Len(initial.Relay.Endpoints, 1)
+	assert.Equal(acmeServer.URL, initial.Relay.Endpoints[0].URL)
+	assert.Zero(widgetsRequests.Load(), "an owner-scoped relay with no active github.com repos must not connect")
+
+	// Adding an active widgets repo starts the widgets relay dynamically.
+	syncer.SetRepos([]RepoRef{acmeRepo, widgetsActive})
+	bothUp := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && s.Relay.Connected && len(s.Relay.Endpoints) == 2
+	})
+	assert.Equal(acmeServer.URL, bothUp.Relay.Endpoints[0].URL)
+	assert.Equal(widgetsServer.URL, bothUp.Relay.Endpoints[1].URL)
+	assert.Positive(widgetsRequests.Load())
+
+	widgetsFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 3002, Target: activityrelay.Issue, Number: 41}})
+	withHint := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && len(s.Relay.Recent) == 1 && s.Relay.Recent[0].Number == 41
+	})
+	assert.Equal("widgets/web", withHint.Relay.Recent[0].Repository)
+
+	// Archiving the last acme repo disconnects acme while keeping widgets active.
+	acmeArchived := acmeRepo
+	acmeArchived.Archived = true
+	syncer.SetRepos([]RepoRef{acmeArchived, widgetsActive})
+	onlyWidgets := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && s.Relay.Connected && len(s.Relay.Endpoints) == 1 && s.Relay.Endpoints[0].URL == widgetsServer.URL
+	})
+	assert.Equal([]string{"widgets"}, onlyWidgets.Relay.Endpoints[0].Owners)
+	require.Eventually(func() bool { return acmeFeed.Subscribers() == 0 }, 5*time.Second, 10*time.Millisecond)
+
+	// Removing all matching repos stops every scoped relay and clears status.Relay.
+	syncer.SetRepos(nil)
+	cleared := awaitSyncStatus(func(s *SyncStatus) bool { return s.Relay == nil })
+	assert.Nil(cleared.Relay)
+	require.Eventually(func() bool { return widgetsFeed.Subscribers() == 0 }, 5*time.Second, 10*time.Millisecond)
+
+	// Re-adding acme restarts its subscription cleanly.
+	syncer.SetRepos([]RepoRef{acmeRepo})
+	restarted := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && s.Relay.Connected && len(s.Relay.Endpoints) == 1 && s.Relay.Endpoints[0].URL == acmeServer.URL
+	})
+	assert.Equal([]string{"acme"}, restarted.Relay.Endpoints[0].Owners)
+	acmeFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 3001, Target: activityrelay.Issue, Number: 42}})
+	afterRestart := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && len(s.Relay.Recent) >= 1 && s.Relay.Recent[0].Number == 42
+	})
+	assert.Equal("acme/api", afterRestart.Relay.Recent[0].Repository)
 }

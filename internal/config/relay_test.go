@@ -125,7 +125,7 @@ func TestRelayConfigValidation(t *testing.T) {
 	validPath := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(os.WriteFile(validPath, []byte(`
 [relay]
-url = "https://relay-default.example.com/"
+url = "https://RELAY-DEFAULT.example.com:443/"
 
 [[relays]]
 url = "https://relay-acme.example.com/"

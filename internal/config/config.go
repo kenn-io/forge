@@ -4379,14 +4379,9 @@ func (c *Config) copyForSave() Config {
 		cfg.ExternalContext[i].Command = slices.Clone(c.ExternalContext[i].Command)
 	}
 	cfg.Relay.Owners = slices.Clone(c.Relay.Owners)
-	if len(c.Relays) > 0 {
-		cfg.Relays = make([]Relay, len(c.Relays))
-		for i := range c.Relays {
-			cfg.Relays[i] = Relay{
-				URL:    c.Relays[i].URL,
-				Owners: slices.Clone(c.Relays[i].Owners),
-			}
-		}
+	cfg.Relays = slices.Clone(c.Relays)
+	for i := range cfg.Relays {
+		cfg.Relays[i].Owners = slices.Clone(c.Relays[i].Owners)
 	}
 	cfg.API.TailscaleServe.AllowedUsers = slices.Clone(c.API.TailscaleServe.AllowedUsers)
 	if c.Fleet.Hub != nil {

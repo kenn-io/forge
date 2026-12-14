@@ -1084,7 +1084,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 					}
 				}
 				backgroundLoops.start(func(runCtx context.Context) {
-					syncer.RunRelays(runCtx, relayOptions)
+					syncer.RunRelay(runCtx, relayOptions...)
 				})
 			}
 		}

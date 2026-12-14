@@ -14,9 +14,11 @@
   let connectedCount = $derived(endpoints.filter((endpoint) => endpoint.connected).length);
   let partiallyConnected = $derived(multi && !status.incompatible && connectedCount > 0 && connectedCount < endpoints.length);
 
-  let buttonDotStatus: StatusDotStatus = $derived(
-    status.incompatible ? "unclean" : status.connected ? "working" : "stale",
-  );
+  function dotStatus(target: { connected: boolean; incompatible?: boolean }): StatusDotStatus {
+    return target.incompatible ? "unclean" : target.connected ? "working" : "stale";
+  }
+
+  let buttonDotStatus: StatusDotStatus = $derived(dotStatus(status));
   let buttonDotLabel = $derived.by(() => {
     if (status.incompatible) return "Relay incompatible";
     if (status.connected) return multi ? `${endpoints.length} relays connected` : "Relay connected";
@@ -49,10 +51,6 @@
     }
   }
 
-  function endpointDotStatus(endpoint: RelayEndpointStatus): StatusDotStatus {
-    return endpoint.incompatible ? "unclean" : endpoint.connected ? "working" : "stale";
-  }
-
   function endpointStatusLabel(endpoint: RelayEndpointStatus): string {
     const scope = endpointScopeLabel(endpoint);
     if (endpoint.incompatible) return `${scope} relay incompatible`;
@@ -67,11 +65,7 @@
   }
 
   function endpointHost(rawUrl: string): string {
-    try {
-      return new URL(rawUrl).host;
-    } catch {
-      return rawUrl;
-    }
+    return rawUrl.replace(/^https?:\/\//, "");
   }
 </script>
 
@@ -106,7 +100,7 @@
           {#each endpoints as endpoint (endpoint.url)}
             <li class="relay-endpoint">
               <div class="relay-endpoint-row">
-                <StatusDot status={endpointDotStatus(endpoint)} label={endpointStatusLabel(endpoint)} size={5} />
+                <StatusDot status={dotStatus(endpoint)} label={endpointStatusLabel(endpoint)} size={5} />
                 <span class="repository">{endpointScopeLabel(endpoint)}</span>
                 {#if endpoint.incompatible}
                   <span class="relay-error">incompatible</span>

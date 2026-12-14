@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -83,7 +84,10 @@ func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool, m
 	if model == embedlocal.Granite30MModel {
 		confirm = func(context.Context, int64) (bool, error) { return true, nil }
 	}
-	endpoint, err := d.resolve(ctx, builtin, model, confirm, nil)
+	endpoint, err := d.endpoint(ctx, embedlocal.Options{SkipOllama: builtin, Model: model})
+	if errors.Is(err, embedlocal.ErrNotFound) {
+		endpoint, err = d.resolve(ctx, builtin, model, confirm, nil)
+	}
 	if err != nil {
 		return "", false, discoveryError(ctx, err)
 	}

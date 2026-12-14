@@ -307,9 +307,10 @@
         path={loadingBrowse ? "" : browsePath}
         parent={loadingBrowse ? "" : parent}
         folders={loadingBrowse ? [] : entries}
-        class={browseError ? "picker-failed" : ""}
         pathLabel="Folder to browse"
-        emptyLabel={loadingBrowse ? "Loading…" : browseError ? "" : "No subfolders here."}
+        emptyLabel={loadingBrowse ? "Loading…" : "No subfolders here."}
+        {...browseError === null ? {} : { error: browseError }}
+        onretry={() => loadBrowse(browseTarget)}
         bind:text={
           () => browseText,
           (value) => {
@@ -320,12 +321,6 @@
         bind:showHidden
         onnavigate={(target) => loadBrowse(target || browseTarget)}
       />
-      {#if browseError}
-        <p class="picker-error">
-          {browseError}
-          <Button size="sm" onclick={() => loadBrowse(browseTarget)}>Retry</Button>
-        </p>
-      {/if}
       <Button
         class="picker-use"
         size="sm"
@@ -426,28 +421,12 @@
     gap: var(--space-4);
   }
 
-  .picker-error {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    margin: 0;
-    color: var(--accent-red);
-    font-size: var(--font-size-sm);
-  }
-
   /* A phone's dialog is as tall as its screen, so a shorter list keeps the
    * actions below it from scrolling out of view. */
   @media (max-width: 640px) {
     .docs-folder-picker :global(.kit-folder-browser__scroll) {
       height: min(320px, 28vh);
     }
-  }
-
-  /* A failed listing has no rows to show, so the empty frame goes and the
-   * error line sits under the path field. */
-  .docs-folder-picker :global(.picker-failed .kit-folder-browser__frame) {
-    display: none;
   }
 
   :global(.picker-use) {

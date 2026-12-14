@@ -8,106 +8,52 @@ and release notes are published on
 
 ### Breaking changes and upgrade notes
 
-- **Multi-installation devbox broker config.** Move top-level `broker.toml`
-  fields into `[[installations]]` (`account`, `account_id`,
-  `account_type = "Organization"` or `"User"`) and remove `[[repositories]]`;
-  old top-level keys are now rejected. See
+- **Devbox broker config moved to `[[installations]]`.** Move top-level
+  `broker.toml` fields into `[[installations]]` and remove `[[repositories]]`;
+  the old top-level keys are now rejected. See
   [Devboxes](devboxes.md#github-app-and-branch-rules).
-- **Strict permissions on secret files.** Forge now refuses secret files
-  readable or writable by other accounts (or with extra ACLs, >64 KiB,
-  world-writable parent folders, or on Linux NFS/FUSE); fix with `chmod 600` or
-  `icacls` (daemon startup tightens `auth_token` in place). See
+- **Stricter secret-file permissions.** Forge refuses secret files that other
+  accounts can read or write. Fix them with `chmod 600` or `icacls`. See
   [Credentials](configuration.md#credentials).
-- **Automatic switch to Granite Embedding 30M.** Stock local Nomic setups
-  automatically switch to Granite Embedding 30M on next start (except Intel
-  Macs), cutting embedding CPU time by ~10x while rebuilding `semantic.db` in
+- **Granite Embedding 30M replaces Nomic.** Stock local setups switch on the
+  next start, except on Intel Macs, and rebuild the search-by-meaning index in
   the background. See [Semantic search](configuration.md#semantic-search).
-- **Activity relay config moved to `[[relay]]`.** Existing `[relay]` tables
-  migrate automatically in place to `[[relay]]` on startup. See
-  [Faster GitHub updates](activity-relay.md).
-- **Devbox service accounts restricted from fork pull requests.** Service
-  accounts can no longer list pull requests, read or mutate cross-repository
-  pull requests via `kenn-forge devbox github`, or open worker workspaces for
-  them, and worker bare clones drop `+refs/pull/*/head`. See
+- **Activity relay config is now `[[relay]]`.** Existing `[relay]` tables are
+  migrated on startup. See [Faster GitHub updates](activity-relay.md).
+- **Devbox service accounts can no longer work on fork pull requests.** See
   [Service accounts](devboxes.md#service-accounts).
 
 ### New features
 
-- **Multiple per-organization activity relays.** Connect one Forge instance to
-  multiple owner-scoped GitHub activity relays via `[[relay]]` entries,
-  starting and stopping automatically as tracked repositories change. See
+- **Multiple activity relays,** one per organization. See
   [Faster GitHub updates](activity-relay.md).
-- **Multi-installation devbox credential broker.** Serve repositories across
-  multiple GitHub organizations and personal user accounts from one broker with
-  per-installation token isolation. See
+- **One devbox broker for several GitHub organizations and user accounts.** See
   [Devboxes](devboxes.md#github-app-and-branch-rules).
-- **Search by meaning toggle in Settings.** Turn local semantic search on,
-  repair a missing model, or turn it off (`search_by_meaning_off = true`) from
-  **Settings → Search by meaning**, with a **Set up** shortcut in the command
-  palette's **Meaning** tab. See [Settings](settings.md).
-- **Android QR code setup and work-profile link handoff.** Scan the QR code in
-  **Settings → Mobile app** to prefill the Android app's connection form
-  (requires an Android app build from this release or later), and hand off
-  `kenn://` links from Android work-profile apps to Forge in your personal
-  profile when installed in both profiles with **Connected work & personal
-  apps** allowed by the work-profile admin and enabled. See
-  [Settings](settings.md).
-- **Expanded `kenn-forge gh` shim.** The shim now answers `gh issue view`
-  (11 fields) alongside 23 pull request fields matching `gh` JSON output,
-  delegating to `gh` when any field is missing. See
+- **Turn search by meaning on or off in Settings.** See [Settings](settings.md).
+- **Set up the Android app by scanning a QR code** in **Settings → Mobile
+  app**. See [Settings](settings.md).
+- **The `kenn-forge gh` shim answers `gh issue view`.** See
   [GitHub CLI shim](gh-shim.md).
-- **Push from pull request workspaces with Forge's token.** Agents running
-  `git push` over HTTP(S) in same-repository pull request workspaces fall back
-  to Forge's token when Git credential helpers supply none (Git 2.46+). See
+- **Agents can push from pull request workspaces with Forge's token.** See
   [Work in local sessions](workflows/workspaces.md#create-the-right-workspace).
-- **Workspace origin and worklist repository filters.** Filter workspaces by
-  issue/Kata vs. pull request origin in the **Filter** menu, and filter desktop
-  **Worklists** with the header repository selector. See
+- **Filter workspaces by origin and worklists by repository.** See
   [Workspaces](workflows/workspaces.md#use-the-workspace-view) and
   [Worklists](workflows/worklists.md#work-the-list).
-- **Interactive daemon upgrade and one-step agent setup.**
-  `kenn-forge daemon start` now offers to replace a running older daemon in a
-  terminal, and `kenn-forge agent setup` starts Forge automatically when stopped
-  and MCP is enabled. See [Manage the daemon](commands.md#manage-the-daemon) and
-  [Connect agents and MCP](commands.md#connect-agents-and-mcp).
+- **`kenn-forge daemon start` offers to replace an older running daemon,** and
+  `kenn-forge agent setup` starts Forge when it is stopped. See
+  [Manage the daemon](commands.md#manage-the-daemon).
 
 ### Improvements
 
-- **Much faster large Activity feeds.** Opening large Activity feeds dropped
-  from ~45 s to ~1.1 s for 30 days (5.5 s to 0.86 s for 7 days) via virtualized
-  threaded rows, lazy filter-author loading, and parallel queries.
+- **Large Activity feeds open about 40 times faster.**
 
 ### Bug fixes
 
-- **Prevent silent loss of unpushed workspace commits.** Deleting or
-  bulk-deleting local workspaces now counts local-only commits and asks a second
-  confirmation (**Delete N commits?**), and merging a pull request leaves
-  **Delete workspace after merge** unticked when the linked workspace holds
-  commits not in the pull request. See
+- **Deleting a workspace no longer silently loses unpushed commits.** Forge
+  asks again before deleting local-only commits. See
   [Delete or recover a workspace](workflows/workspaces.md#delete-or-recover-a-workspace).
-- **Daemon startup under `trust_reverse_proxy = true`.** `daemon start` and
-  `daemon restart` now send `X-Forwarded-Host` on `/healthz` readiness probes
-  instead of timing out after 90 seconds.
-- **Keep unsent pull request edits and review drafts.** Unsent pull request
-  title/body edits and review messages now survive switching pull requests and
-  reloads, and **Request changes** drafts on worklists are no longer discarded
-  on background reloads.
-- **Repair credentials in Settings when another token is broken.** Saving an
-  account in **Settings → Accounts** now succeeds even when another configured
-  token file is empty or broken.
-- **Local workspace Diff for committed, unpushed branches.** When nothing is
-  uncommitted, **Diff** now opens on **Branch** comparing against the branch
-  start instead of showing 0 files or failing with
-  `workspace pushed branch not available`.
-- **Android app auto-connect on launch.** Cold starts now open your saved Forge
-  connection (or launch `kenn://` link) immediately instead of showing the
-  connection form every time.
-- **Automatic local Kata discovery and local-project matching.** Forge now
-  discovers a local Kata daemon (`local`) even when Kata's `config.toml` is
-  absent or lists no daemons, and matches registered local projects via
-  `.kata.toml` when creating workspaces from Kata issues.
-
----
+- **The daemon starts with `trust_reverse_proxy = true`** instead of timing out
+  after 90 seconds.
 
 ## [v0.11.0](https://github.com/kenn-io/forge/releases/tag/v0.11.0) (2026-12-08)
 

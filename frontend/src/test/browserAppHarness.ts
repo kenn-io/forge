@@ -18,7 +18,7 @@ import { Effect } from "effect";
 // (kit-sr-only, kit-popover-card, the token definitions) silently no-op in
 // browser-tier assertions.
 import "../app.css";
-import { createMockApiFetch, type MockApiHandle, type MockRouteOverride } from "./mockApiFetch.js";
+import { createMockApiFetch, type MockApiHandle, type MockFetchOverride } from "./mockApiFetch.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../lib/app/runtime.js";
 import { startRuntimeTelemetry } from "../lib/app/telemetry.js";
 
@@ -94,7 +94,7 @@ export interface MountedBrowserApp {
 }
 
 export interface MountBrowserAppOptions {
-  overrides?: MockRouteOverride[];
+  overrides?: MockFetchOverride[];
 }
 
 /**

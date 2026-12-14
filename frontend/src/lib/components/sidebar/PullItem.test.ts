@@ -494,7 +494,7 @@ describe("PullItem compact layout", () => {
       setElementWidths(row.querySelector(".title-text")!, { scrollWidth: 320, clientWidth: 160 });
 
       await fireEvent.mouseEnter(row);
-      await vi.advanceTimersByTimeAsync(599);
+      await vi.advanceTimersByTimeAsync(249);
       expect(screen.queryByRole("tooltip")).toBeNull();
 
       await vi.advanceTimersByTimeAsync(1);
@@ -508,12 +508,68 @@ describe("PullItem compact layout", () => {
 
       await fireEvent.mouseLeave(row);
       expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it.each([599, 600])("dismisses a hover after %i ms when navigating without mouseleave", async (elapsed) => {
+  it("opens the next row's popover at once within 300ms of leaving an open one, and waits again after that", async () => {
+    vi.useFakeTimers();
+    try {
+      renderItem(mkPR({ Number: 1, Title: "First pull request title too long for the sidebar" }));
+      renderItem(mkPR({ Number: 2, Title: "Second pull request title too long for the sidebar" }));
+      const first = screen.getByRole("button", { name: /First pull request title/i });
+      const second = screen.getByRole("button", { name: /Second pull request title/i });
+      for (const row of [first, second]) {
+        setElementWidths(row.querySelector(".title-text")!, { scrollWidth: 320, clientWidth: 160 });
+      }
+
+      await fireEvent.mouseEnter(first);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(screen.getByRole("tooltip").firstElementChild?.textContent).toBe(
+        "First pull request title too long for the sidebar",
+      );
+
+      await fireEvent.mouseLeave(first);
+      await fireEvent.mouseEnter(second);
+      expect(screen.getByRole("tooltip").firstElementChild?.textContent).toBe(
+        "Second pull request title too long for the sidebar",
+      );
+
+      // A gap just inside the 300ms handoff window keeps the next card instant.
+      await fireEvent.mouseLeave(second);
+      await vi.advanceTimersByTimeAsync(299);
+      await fireEvent.mouseEnter(first);
+      expect(screen.getByRole("tooltip").firstElementChild?.textContent).toBe(
+        "First pull request title too long for the sidebar",
+      );
+
+      // At the end of the window the next hover waits again.
+      await fireEvent.mouseLeave(first);
+      await vi.advanceTimersByTimeAsync(300);
+      await fireEvent.mouseEnter(second);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(249);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(screen.getByRole("tooltip")).toBeTruthy();
+
+      // After a long rest off the rows, the next hover waits again too.
+      await fireEvent.mouseLeave(second);
+      await vi.advanceTimersByTimeAsync(1000);
+      await fireEvent.mouseEnter(first);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(screen.getByRole("tooltip")).toBeTruthy();
+      await fireEvent.mouseLeave(first);
+      await vi.advanceTimersByTimeAsync(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([249, 250])("dismisses a hover after %i ms when navigating without mouseleave", async (elapsed) => {
     vi.useFakeTimers();
     try {
       navigate("/pulls/github/o/n/1");
@@ -523,7 +579,7 @@ describe("PullItem compact layout", () => {
 
       await fireEvent.mouseEnter(row);
       await vi.advanceTimersByTimeAsync(elapsed);
-      expect(Boolean(screen.queryByRole("tooltip"))).toBe(elapsed === 600);
+      expect(Boolean(screen.queryByRole("tooltip"))).toBe(elapsed === 250);
 
       navigate("/pulls/github/o/n/2");
       await vi.advanceTimersByTimeAsync(600);

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { tick } from "svelte";
 
 import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
-import { jsonResponse, mockSettings, type MockRouteOverride } from "./test/mockApiFetch.js";
+import { jsonResponse, mockSettings, type MockFetchOverride, type MockRouteOverride } from "./test/mockApiFetch.js";
 import { worklistItem, worklistResponse, worklistRoutes, type WorklistServer } from "./test/worklistFixtures.js";
 
 const WAIT = 10_000;
@@ -404,6 +405,70 @@ describe("item reference hover popover", () => {
     } finally {
       cornerLink.remove();
     }
+  });
+
+  it("hands an open card to the next links at once, showing a loading card while a preview is pending", async () => {
+    const slowPull = makePullRow({ ID: 301, GitHubID: 90301, Number: 301, Title: "Slow preview target" });
+    const fastPull = makePullRow({ ID: 302, GitHubID: 90302, Number: 302, Title: "Fast preview target" });
+    let releaseSlow!: () => void;
+    const slowReply = new Promise<Response>((resolve) => {
+      releaseSlow = () => resolve(jsonResponse([slowPull]));
+    });
+    const previewFor =
+      (number: string, reply: () => Response | Promise<Response>): MockFetchOverride =>
+      (req) =>
+        req.method === "GET" &&
+        req.url.pathname === "/api/v1/pulls" &&
+        req.url.searchParams.getAll("numbers").includes(number)
+          ? reply()
+          : null;
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/205", {
+      overrides: [
+        previewFor("301", () => slowReply),
+        previewFor("302", () => jsonResponse([fastPull])),
+        ...overrides(),
+      ],
+    });
+    await vi.waitFor(() => expect(detailTitle()).toContain("Enable shared retry policy"), WAIT);
+
+    const link = document.querySelector<HTMLAnchorElement>('.markdown-body a.item-ref[data-number="104"]')!;
+    const linkTo = (number: number): HTMLAnchorElement => {
+      const next = link.cloneNode(true) as HTMLAnchorElement;
+      next.dataset.number = String(number);
+      next.href = `https://github.com/acme/widgets/pull/${number}`;
+      next.textContent = `acme/widgets#${number}`;
+      link.closest("p")!.append(" ", next);
+      return next;
+    };
+    const slowLink = linkTo(301);
+    const fastLink = linkTo(302);
+    const describes = (anchor: HTMLAnchorElement): boolean =>
+      (anchor.getAttribute("aria-describedby") ?? "").split(/\s+/).includes(popoverEl()?.id ?? "-");
+
+    dispatchPointer(link, "pointerover");
+    await vi.waitFor(() => expect(popoverEl()?.textContent).toContain("Configure retry backoff pool"), WAIT);
+
+    // The 301 preview is held open, so the handoff must show its loading card.
+    dispatchPointer(link, "pointerout", { relatedTarget: slowLink });
+    dispatchPointer(slowLink, "pointerover", { relatedTarget: link });
+    await tick();
+    expect(popoverEl()?.querySelector('[role="status"]')?.textContent).toContain("#301");
+    expect(describes(slowLink)).toBe(true);
+    expect(describes(link)).toBe(false);
+
+    // Still within the loading delay, the next link takes the card over too.
+    dispatchPointer(slowLink, "pointerout", { relatedTarget: fastLink });
+    dispatchPointer(fastLink, "pointerover", { relatedTarget: slowLink });
+    await tick();
+    expect(popoverEl()).not.toBeNull();
+    expect(describes(fastLink)).toBe(true);
+    await vi.waitFor(() => expect(popoverEl()?.textContent).toContain("Fast preview target"), WAIT);
+
+    // The abandoned 301 reply must not replace the card.
+    releaseSlow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(popoverEl()?.textContent).toContain("Fast preview target");
+    expect(popoverEl()?.textContent).not.toContain("Slow preview target");
   });
 
   it("does not open or fetch when moving off a link before the hover delay or on touch pointers", async () => {

@@ -5717,7 +5717,7 @@ func setupLocalWorktreeBaseWithRemoteForWorkspaceGitTest(
 	t *testing.T, branch string,
 ) (string, string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := gitfixture.ScratchDir(t)
 	remote := filepath.Join(dir, "remote.git")
 	repo := filepath.Join(dir, "repo")
 	runWorkspaceTestGit(

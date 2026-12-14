@@ -86,6 +86,7 @@ type workspaceDiffEventData struct {
 type Deps struct {
 	RepositoryWorktrees *worktree.Coordinator
 	ExecutionWorker     config.ExecutionWorker
+	DaemonToken         string
 	DB                  *db.DB
 	Resolver            *httpapi.RepositoryResolver
 	Syncer              *ghclient.Syncer
@@ -126,6 +127,7 @@ type Deps struct {
 type Handler struct {
 	repositoryWorktrees *worktree.Coordinator
 	executionWorker     config.ExecutionWorker
+	daemonToken         string
 	workerBroker        *devbox.BrokerClient
 	db                  *db.DB
 	resolver            *httpapi.RepositoryResolver
@@ -266,6 +268,7 @@ func New(deps Deps) *Handler {
 		startedAt:                      time.Now().UTC(),
 		repositoryWorktrees:            deps.RepositoryWorktrees,
 		executionWorker:                deps.ExecutionWorker,
+		daemonToken:                    deps.DaemonToken,
 		db:                             deps.DB,
 		resolver:                       deps.Resolver,
 		syncer:                         deps.Syncer,
@@ -398,6 +401,13 @@ func (s *Handler) RegisterExecution(api huma.API) {
 			Summary:       "Create workspace",
 			Tags:          []string{"Workspaces"},
 		}, s.createWorkspace)
+		huma.Register(api, huma.Operation{
+			OperationID: "get-workspace-git-credential",
+			Method:      http.MethodPost,
+			Path:        "/workspaces/{id}/git-credential",
+			Summary:     "Answer a Git credential request from a workspace",
+			Tags:        []string{"Workspaces"},
+		}, s.getWorkspaceGitCredential)
 	}
 	huma.Get(api, "/workspaces", s.listWorkspaces,
 		httpapi.DocumentOperation("list-workspaces", "List workspaces", "Workspaces"))

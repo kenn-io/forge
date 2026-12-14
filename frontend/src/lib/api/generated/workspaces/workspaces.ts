@@ -23,6 +23,10 @@ import type {
   GetWorkspaceFilePreviewPathParameters,
   GetWorkspaceFilesParams,
   GetWorkspaceFilesPathParameters,
+  GetWorkspaceGitCredentialHeaders,
+  GetWorkspaceGitCredentialInputBody,
+  GetWorkspaceGitCredentialOutputBody,
+  GetWorkspaceGitCredentialPathParameters,
   GetWorkspaceLocalOnlyCommitsParams,
   GetWorkspaceParams,
   GetWorkspacePathParameters,
@@ -474,6 +478,41 @@ export const getWorkspaceFiles = async (
   return orvalFetch<FilesResponse>(getGetWorkspaceFilesUrl({ id }, params), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getGetWorkspaceGitCredentialUrl = ({ id }: GetWorkspaceGitCredentialPathParameters) => {
+  return `/workspaces/${encodeURIComponent(String(id))}/git-credential`;
+};
+
+/**
+ * @summary Answer a Git credential request from a workspace
+ */
+export const getWorkspaceGitCredential = async (
+  { id }: GetWorkspaceGitCredentialPathParameters,
+  getWorkspaceGitCredentialInputBody: NonReadonly<GetWorkspaceGitCredentialInputBody>,
+  headers?: GetWorkspaceGitCredentialHeaders,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GetWorkspaceGitCredentialOutputBody> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<GetWorkspaceGitCredentialOutputBody>(getGetWorkspaceGitCredentialUrl({ id }), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers, ...getHeaders(options?.headers) },
+    body: JSON.stringify(getWorkspaceGitCredentialInputBody),
   });
 };
 

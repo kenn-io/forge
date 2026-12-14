@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 )
 
@@ -65,7 +66,7 @@ func TestAllowedRoborevSnapshotDir(t *testing.T) {
 
 func TestManagedCloneExcludeIsWorktreeScoped(t *testing.T) {
 	require := require.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	source := filepath.Join(root, "source")
 	commonDir := filepath.Join(root, "managed.git")
 	firstWorktree := filepath.Join(root, "first")
@@ -147,6 +148,15 @@ func TestManagedCloneExcludeIsWorktreeScoped(t *testing.T) {
 		"check-ignore", "--quiet", "--", "workspace-cache/settings.json",
 	)
 	require.NoError(err, string(stderr))
+
+	// A later call leaves the other worktrees' settings alone.
+	runWorkspaceTestGit(t, secondWorktree, "config", "--worktree", "core.bare", "true")
+	require.NoError(ensureManagedCloneExclude(t.Context(), commonDir, firstWorktree, "new-reviews"))
+	assert.Equal(
+		t, "true", strings.TrimSpace(string(runWorkspaceTestGit(
+			t, secondWorktree, "config", "--worktree", "--get", "core.bare",
+		))),
+	)
 }
 
 func TestManagedCloneExcludePreservesImplicitGlobalIgnore(t *testing.T) {
@@ -172,7 +182,7 @@ func TestManagedCloneExcludePreservesImplicitGlobalIgnore(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require := require.New(t)
-			root := t.TempDir()
+			root := gitfixture.ScratchDir(t)
 			source := filepath.Join(root, "source")
 			commonDir := filepath.Join(root, "managed.git")
 			worktree := filepath.Join(root, "worktree")
@@ -222,7 +232,7 @@ func TestValidateManagedCloneHooksDirRejectsExistingEffectiveHooks(t *testing.T)
 	require := require.New(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	source := filepath.Join(root, "source")
 	commonDir := filepath.Join(root, "managed.git")
 	firstWorktree := filepath.Join(root, "first")
@@ -256,7 +266,7 @@ func TestValidateManagedCloneHooksDirRejectsExistingEffectiveHooks(t *testing.T)
 
 func TestRefreshManagedCloneExcludePicksUpALaterGlobalIgnore(t *testing.T) {
 	require := require.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	source := filepath.Join(root, "source")
 	commonDir := filepath.Join(root, "managed.git")
 	worktree := filepath.Join(root, "worktree")
@@ -290,7 +300,7 @@ func TestRefreshManagedCloneExcludePicksUpALaterGlobalIgnore(t *testing.T) {
 
 func TestRefreshManagedCloneExcludeLeavesAnUnmanagedWorktreeAlone(t *testing.T) {
 	require := require.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
 	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", "repo")
@@ -307,7 +317,7 @@ func TestRefreshManagedCloneExcludeLeavesAnUnmanagedWorktreeAlone(t *testing.T) 
 }
 
 func TestRefreshManagedCloneExcludeSkipsALinkedWorktreeWithoutWorktreeConfig(t *testing.T) {
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	source := filepath.Join(root, "source")
 	commonDir := filepath.Join(root, "managed.git")
 	worktree := filepath.Join(root, "worktree")

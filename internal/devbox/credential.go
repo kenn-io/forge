@@ -15,21 +15,9 @@ func RunCredential(ctx context.Context, client *BrokerClient, action string, inp
 	if action != "get" && action != "store" && action != "erase" {
 		return errors.New("credential action must be get, store, or erase")
 	}
-	fields := make(map[string]string)
-	scanner := bufio.NewScanner(io.LimitReader(input, 64<<10))
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			break
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			return errors.New("invalid Git credential request")
-		}
-		fields[key] = value
-	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read Git credential request: %w", err)
+	fields, err := ParseCredentialRequest(input)
+	if err != nil {
+		return err
 	}
 	if action == "store" {
 		return nil
@@ -56,4 +44,26 @@ func RunCredential(ctx context.Context, client *BrokerClient, action string, inp
 	}
 	_, err = fmt.Fprintf(output, "username=x-access-token\npassword=%s\n\n", credential.Token)
 	return err
+}
+
+// ParseCredentialRequest reads the key=value attributes Git writes to a
+// credential helper, up to the first blank line.
+func ParseCredentialRequest(input io.Reader) (map[string]string, error) {
+	fields := make(map[string]string)
+	scanner := bufio.NewScanner(io.LimitReader(input, 64<<10))
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			break
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, errors.New("invalid Git credential request")
+		}
+		fields[key] = value
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read Git credential request: %w", err)
+	}
+	return fields, nil
 }

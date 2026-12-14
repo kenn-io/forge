@@ -1705,45 +1705,110 @@ func (m *Manager) gitRunnerAuthed(
 	runner := newGitRunner().
 		WithConfig("http.lowSpeedLimit", "1").
 		WithConfig("http.lowSpeedTime", "30")
+	token, err := resolveGitToken(ctx, source, host, required)
+	if err != nil {
+		return runner, "", err
+	}
+	if token != "" {
+		username, password := basicAuthCredential(platform, host, token)
+		runner = runner.WithBasicAuth(username, password)
+	}
+	return runner, token, nil
+}
+
+// resolveGitToken returns the token source holds for host, or "" when it holds
+// none and none is required.
+func resolveGitToken(
+	ctx context.Context, source tokenauth.Source, host string, required bool,
+) (string, error) {
 	if source == nil {
 		if required {
-			return runner, "", ErrCredentialUnavailable
+			return "", ErrCredentialUnavailable
 		}
-		return runner, "", nil
+		return "", nil
 	}
 	token, err := source.Token(ctx)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return runner, "", fmt.Errorf("resolve git token for host %s: %w", host, err)
+			return "", fmt.Errorf("resolve git token for host %s: %w", host, err)
 		}
-		return runner, "", fmt.Errorf(
+		return "", fmt.Errorf(
 			"%w: resolve git token for host %s: %w", ErrCredentialUnavailable, host, err,
 		)
 	}
 	if required && strings.TrimSpace(token) == "" {
-		return runner, "", ErrCredentialUnavailable
+		return "", ErrCredentialUnavailable
 	}
-	if token != "" {
-		// GitHub's smart HTTP endpoint expects Basic auth credentials.
-		username, password := "x-access-token", token
-		if platform == string(providerplatform.KindBitbucket) && host == providerplatform.DefaultBitbucketHost {
-			username = "x-token-auth"
-			if _, secret, ok := strings.Cut(token, ":"); ok {
-				username, password = "x-bitbucket-api-token-auth", secret
-				tokenauth.RegisterKnownSecret(secret)
-			}
-		} else if platform == string(providerplatform.KindBitbucket) {
-			user, secret, ok := strings.Cut(token, ":")
-			if ok {
-				// Explicit username:token credentials are required by Data Center's
-				// Git Basic authentication, and retain the same shape as API auth.
-				username, password = user, secret
-				tokenauth.RegisterKnownSecret(secret)
-			}
+	return token, nil
+}
+
+// basicAuthCredential shapes a provider token into the username and password
+// its Git smart HTTP endpoint expects.
+func basicAuthCredential(platform, host, token string) (string, string) {
+	// GitHub's smart HTTP endpoint expects Basic auth credentials.
+	username, password := "x-access-token", token
+	if platform == string(providerplatform.KindBitbucket) && host == providerplatform.DefaultBitbucketHost {
+		username = "x-token-auth"
+		if _, secret, ok := strings.Cut(token, ":"); ok {
+			username, password = "x-bitbucket-api-token-auth", secret
+			tokenauth.RegisterKnownSecret(secret)
 		}
-		runner = runner.WithBasicAuth(username, password)
+	} else if platform == string(providerplatform.KindBitbucket) {
+		user, secret, ok := strings.Cut(token, ":")
+		if ok {
+			// Explicit username:token credentials are required by Data Center's
+			// Git Basic authentication, and retain the same shape as API auth.
+			username, password = user, secret
+			tokenauth.RegisterKnownSecret(secret)
+		}
 	}
-	return runner, token, nil
+	return username, password
+}
+
+// PushCredential returns the username and password Forge's own push would send
+// for a repository. It returns ErrCredentialUnavailable when Forge holds none.
+func (m *Manager) PushCredential(
+	ctx context.Context, platform, host, owner, name string,
+) (string, string, error) {
+	ctx = tokenauth.WithMutationAuth(ctx)
+	source := m.sourceForRepo(platform, host, owner, name)
+	token, err := resolveGitToken(ctx, source, host, true)
+	if err != nil {
+		return "", "", err
+	}
+	// Git reports a rejection to its helper, not to Forge, so drop any cached
+	// token and read it again in case it has rotated.
+	if invalidateTokenSource(source, token) {
+		if token, err = resolveGitToken(ctx, source, host, true); err != nil {
+			return "", "", err
+		}
+	}
+	username, password := basicAuthCredential(platform, host, token)
+	return username, password, nil
+}
+
+// PushRemoteURL returns the URL a push from dir to remote contacts, after
+// checking that remote names the given repository over an allowed HTTP
+// transport.
+func (m *Manager) PushRemoteURL(
+	ctx context.Context, platform, host, owner, name, remote, dir string,
+) (*url.URL, error) {
+	if err := m.validateRemoteIdentity(ctx, dir, remote, platform, host, owner, name); err != nil {
+		return nil, err
+	}
+	out, err := m.git(ctx, dir, "remote", "get-url", "--push", "--", remote)
+	if err != nil {
+		return nil, fmt.Errorf("read push URL of %q: %w", remote, err)
+	}
+	remoteURL := strings.TrimSpace(string(out))
+	if err := m.validateRemoteTransport(platform, host, remoteURL); err != nil {
+		return nil, err
+	}
+	parsed, err := url.Parse(remoteURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return nil, fmt.Errorf("push remote %q does not use HTTP", remote)
+	}
+	return parsed, nil
 }
 
 // isNotFoundError checks if git stderr indicates a missing object or ref.

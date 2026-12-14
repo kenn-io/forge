@@ -535,10 +535,35 @@ func ValidateBulkExactRepos(
 		}
 		seenResolved[resolvedKey] = struct{}{}
 		cfg := configFromResolvedRepo(candidate, ref)
-		ref.ConfiguredRepoPath = cmp.Or(cfg.RepoPath, cfg.FullName())
 		resolved = append(resolved, ResolvedBulkRepo{Input: candidate, Config: cfg, Ref: ref})
 	}
 	return resolved, nil
+}
+
+// NewBulkRepos returns the config entries and refs a bulk add must append
+// to the config, marking existing with each new entry. It stamps each such
+// ref with its entry's path; a repo already configured by its input keeps
+// the resolver's stamp, so its retained entry still tracks it.
+func NewBulkRepos(
+	existing map[string]struct{},
+	resolved []ResolvedBulkRepo,
+) ([]config.Repo, []ghclient.RepoRef) {
+	configs := make([]config.Repo, 0, len(resolved))
+	refs := make([]ghclient.RepoRef, 0, len(resolved))
+	for i, repo := range resolved {
+		if _, ok := existing[ConfiguredRepoImportKey(repo.Input)]; ok {
+			continue
+		}
+		resolved[i].Ref.ConfiguredRepoPath = cmp.Or(repo.Config.RepoPath, repo.Config.FullName())
+		key := ConfiguredRepoImportKey(repo.Config)
+		if _, ok := existing[key]; ok {
+			continue
+		}
+		existing[key] = struct{}{}
+		configs = append(configs, repo.Config)
+		refs = append(refs, resolved[i].Ref)
+	}
+	return configs, refs
 }
 
 func configFromResolvedRepo(candidate config.Repo, ref ghclient.RepoRef) config.Repo {

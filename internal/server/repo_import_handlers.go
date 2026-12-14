@@ -20,20 +20,7 @@ func (s *Server) applyBulkExactRepos(
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
-	addConfigs := make([]config.Repo, 0, len(resolved))
-	addRefs := make([]ghclient.RepoRef, 0, len(resolved))
-	for _, repo := range resolved {
-		if _, ok := existing[repoapi.ConfiguredRepoImportKey(repo.Input)]; ok {
-			continue
-		}
-		key := repoapi.ConfiguredRepoImportKey(repo.Config)
-		if _, ok := existing[key]; ok {
-			continue
-		}
-		existing[key] = struct{}{}
-		addConfigs = append(addConfigs, repo.Config)
-		addRefs = append(addRefs, repo.Ref)
-	}
+	addConfigs, addRefs := repoapi.NewBulkRepos(existing, resolved)
 	if len(addConfigs) == 0 {
 		refs := repoapi.ResolvedBulkRefs(resolved)
 		err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), refs)

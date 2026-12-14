@@ -49,7 +49,9 @@ and release notes are published on
   **Settings → Mobile app** to prefill the Android app's connection form
   (requires an Android app build from this release or later), and hand off
   `kenn://` links from Android work-profile apps to Forge in your personal
-  profile. See [Settings](settings.md).
+  profile when installed in both profiles with **Connected work & personal
+  apps** allowed by the work-profile admin and enabled. See
+  [Settings](settings.md).
 - **Expanded `kenn-forge gh` shim.** The shim now answers `gh issue view`
   (11 fields) alongside 23 pull request fields matching `gh` JSON output,
   delegating to `gh` when any field is missing. See
@@ -93,9 +95,10 @@ and release notes are published on
 - **Repair credentials in Settings when another token is broken.** Saving an
   account in **Settings → Accounts** now succeeds even when another configured
   token file is empty or broken.
-- **Local workspace Diff for committed, unpushed branches.** **Diff** now opens
-  on **Branch** comparing against the branch start instead of showing 0 files
-  or failing with `workspace pushed branch not available`.
+- **Local workspace Diff for committed, unpushed branches.** When nothing is
+  uncommitted, **Diff** now opens on **Branch** comparing against the branch
+  start instead of showing 0 files or failing with
+  `workspace pushed branch not available`.
 - **Android app auto-connect on launch.** Cold starts now open your saved Forge
   connection (or launch `kenn://` link) immediately instead of showing the
   connection form every time.

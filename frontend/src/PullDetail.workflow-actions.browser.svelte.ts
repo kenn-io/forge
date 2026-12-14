@@ -248,6 +248,7 @@ async function renderWorkflowDetail(phoneShell = false) {
     isDetailFromCache: () => false,
     isDetailLoading: () => state.loading,
     getDetailError: () => state.error,
+    getDetailErrorCode: () => null,
     isDetailSyncing: () => state.syncing,
     getDetailLoaded: () => true,
     getDiscussionLoaded: () => true,

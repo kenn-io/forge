@@ -23,7 +23,7 @@ import {
   resetWorkspaceCreatePendingForTest,
 } from "../../stores/workspace-create-pending.svelte.js";
 import type { GeneratedClient } from "../../api/generated-api.js";
-import type { ProblemBody } from "../../api/problems.js";
+import { ProblemCodes, type ProblemBody, type ProblemCode } from "../../api/problems.js";
 import type { ProviderRouteRef } from "../../api/provider-routes.js";
 import type { DetailSyncCallbacks, MergePullCallbacks, ProviderActionCallbacks } from "../../stores/detail.svelte.js";
 import type { InlineWorkspaceController, WorkspaceItemIdentity } from "../../workspace-inline.js";
@@ -276,6 +276,9 @@ function renderPullDetail(
     detailLoading?: boolean;
     detailFromCache?: boolean;
     detailSyncing?: boolean;
+    detailError?: string;
+    detailErrorCode?: ProblemCode | null;
+    detailMissing?: boolean;
     deferRefresh?: boolean;
     refreshFailure?: string;
     diff?: ReturnType<typeof makeReviewSuggestionDiffStore>;
@@ -332,11 +335,12 @@ function renderPullDetail(
     loadDetail: vi.fn(async () => undefined),
     startDetailPolling: vi.fn(),
     stopDetailPolling: vi.fn(),
-    getDetail: () => detail,
+    getDetail: () => (options.detailMissing ? null : detail),
     getDetailEnvelopeTick: () => envelopeTick,
     isDetailFromCache: () => options.detailFromCache ?? false,
     isDetailLoading: () => options.detailLoading ?? false,
-    getDetailError: () => null,
+    getDetailError: () => options.detailError ?? null,
+    getDetailErrorCode: () => options.detailErrorCode ?? null,
     isDetailSyncing: () => options.detailSyncing ?? false,
     isPullMerging: () => false,
     pullBranchUpdate: () => undefined,
@@ -6608,5 +6612,40 @@ describe("PullDetail task body saves", () => {
       1,
       "- [x] ship the change",
     );
+  });
+});
+
+describe("PullDetail load error actions", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it.each([
+    ["with nothing loaded", true],
+    ["over previously loaded content", false],
+  ])("offers a direct repository settings button on repoNotFound %s", async (_state, detailMissing) => {
+    const { navigate } = renderPullDetail(pullDetail(), undefined, undefined, {
+      detailError: "acme/widget is not tracked in Forge.",
+      detailErrorCode: ProblemCodes.repoNotFound,
+      detailMissing,
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Open repository settings" }));
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
+  });
+
+  it.each([
+    ["with nothing loaded", true],
+    ["over previously loaded content", false],
+  ])("omits the repository settings button for other load errors %s", (_state, detailMissing) => {
+    renderPullDetail(pullDetail(), undefined, undefined, {
+      detailError: "GitHub unavailable",
+      detailErrorCode: ProblemCodes.upstreamError,
+      detailMissing,
+    });
+
+    expect(screen.queryByRole("button", { name: "Open repository settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });

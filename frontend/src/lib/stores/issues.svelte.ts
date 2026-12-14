@@ -19,7 +19,7 @@ import type {
   UnsetStarredParams,
 } from "../api/types.js";
 import { retryIdempotentRead } from "../api/retry-policy.js";
-import { ProblemCodes, untrackedRepositoryMessage } from "../api/problems.js";
+import { ProblemCodes, untrackedRepositoryMessage, type ProblemCode } from "../api/problems.js";
 import {
   canonicalProvider,
   providerDefaultHost,
@@ -37,6 +37,7 @@ import {
   invokeMutationFailure,
   ProviderMutations,
   providerMutationFailureMessage,
+  providerMutationProblem,
   type MutationCallbacks,
   type ProviderMutationFailure,
   type ProviderMutationService,
@@ -196,7 +197,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   const acknowledgedMembership = createAcknowledgedProjections();
   let detailLoading = $state(false);
   let detailSyncing = $state(false);
-  let detailError = $state<string | null>(null);
+  let detailError = $state.raw<{ readonly message: string; readonly code: ProblemCode | null } | null>(null);
   let issueDetailLoaded = $state(false);
   // Tracks the issue (if any) whose local body has been edited since
   // the last server confirmation. While set, background sync paths
@@ -386,7 +387,11 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     return detailSyncing;
   }
   function getIssueDetailError(): string | null {
-    return detailError;
+    return detailError?.message ?? null;
+  }
+
+  function getIssueDetailErrorCode(): ProblemCode | null {
+    return detailError?.code ?? null;
   }
 
   function getIssueDetailLoaded(): boolean {
@@ -1130,7 +1135,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       },
       onFailure: (failure) => {
         if (generation !== issueSyncGeneration) return;
-        detailError = issueDetailReadErrorMessage(failure, owner, name);
+        detailError = {
+          message: issueDetailReadErrorMessage(failure, owner, name),
+          code: failure._tag === "ApiProblemError" ? failure.problem.code : null,
+        };
         detailLoading = false;
       },
     });
@@ -1818,7 +1826,12 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to delete comment");
-        if (mutationRef !== undefined && isIssueDetailShowingRef(mutationRef)) detailError = message;
+        if (mutationRef !== undefined && isIssueDetailShowingRef(mutationRef)) {
+          detailError = {
+            message,
+            code: providerMutationProblem(failure)?.code ?? null,
+          };
+        }
         invokeMutationFailure(callbacks.onFailure, message);
       },
     });
@@ -2310,6 +2323,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     isIssueDetailFromCache,
     isIssueDetailSyncing,
     getIssueDetailError,
+    getIssueDetailErrorCode,
     getIssueDetailLoaded,
     isIssueStaleRefreshing,
     loadIssueDetail,

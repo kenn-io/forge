@@ -29,3 +29,19 @@ test("suggests an opened untracked repository in Settings", async ({ page }) => 
     await server.stop();
   }
 });
+
+test("opens Repositories settings directly from an untracked pull request error", async ({ page }) => {
+  const server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+  try {
+    const base = server.info.base_url;
+    await page.goto(`${base}/pulls/github/other/repo/77`);
+    await expect(page.getByText("other/repo is not tracked in Forge.")).toBeVisible();
+    await expect(page.getByText(/Settings → Repositories/)).toHaveCount(0);
+    await page.getByRole("button", { name: "Open repository settings" }).click();
+    await expect(page).toHaveURL(/\/settings\?section=settings-repositories$/);
+    const suggestions = page.locator(".repo-suggestions");
+    await expect(suggestions.getByRole("button", { name: "Add other/repo" })).toBeVisible();
+  } finally {
+    await server.stop();
+  }
+});

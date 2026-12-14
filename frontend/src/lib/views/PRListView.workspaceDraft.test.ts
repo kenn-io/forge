@@ -140,6 +140,7 @@ function renderWithRealPullDetail(
     isDetailFromCache: () => false,
     isDetailLoading: () => false,
     getDetailError: () => null,
+    getDetailErrorCode: () => null,
     isDetailSyncing: () => false,
     getDetailLoaded: () => true,
     getDiscussionLoaded: () => true,

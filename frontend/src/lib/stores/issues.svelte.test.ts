@@ -402,11 +402,8 @@ describe("createIssuesStore", () => {
       }),
     });
     await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
-    await vi.waitFor(() =>
-      expect(store.getIssueDetailError()).toBe(
-        "acme/widget is not tracked in Forge. Add it under Settings → Repositories, then retry.",
-      ),
-    );
+    await vi.waitFor(() => expect(store.getIssueDetailError()).toBe("acme/widget is not tracked in Forge."));
+    expect(store.getIssueDetailErrorCode()).toBe("repoNotFound");
   });
 
   it("does not install a response from a different repository", async () => {

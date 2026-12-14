@@ -29,6 +29,7 @@ import {
   untrackedRepositoryMessage,
   type ConflictReason,
   type ProblemBody,
+  type ProblemCode,
 } from "../api/problems.js";
 import {
   canonicalProvider,
@@ -254,7 +255,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   const acknowledgedMembership = createAcknowledgedProjections();
   let loading = $state(false);
   let syncing = $state(false);
-  let storeError = $state<string | null>(null);
+  let storeError = $state.raw<{ readonly message: string; readonly code: ProblemCode | null } | null>(null);
   let detailLoaded = $state(false);
   let discussionLoaded = $state(false);
   let syncGeneration = 0;
@@ -336,7 +337,11 @@ export function createDetailStore(opts: DetailStoreOptions) {
   }
 
   function getDetailError(): string | null {
-    return storeError;
+    return storeError?.message ?? null;
+  }
+
+  function getDetailErrorCode(): ProblemCode | null {
+    return storeError?.code ?? null;
   }
 
   function getDetailLoaded(): boolean {
@@ -1388,7 +1393,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
       },
       onFailure: (failure) => {
         if (gen !== syncGeneration) return;
-        storeError = detailReadErrorMessage(failure, owner, name);
+        storeError = {
+          message: detailReadErrorMessage(failure, owner, name),
+          code: failure._tag === "ApiProblemError" ? failure.problem.code : null,
+        };
       },
     });
     currentLoad.execution = execution;
@@ -2775,7 +2783,12 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to delete comment");
-        if (mutationRef !== undefined && isDetailShowingRef(mutationRef)) storeError = message;
+        if (mutationRef !== undefined && isDetailShowingRef(mutationRef)) {
+          storeError = {
+            message,
+            code: providerMutationProblem(failure)?.code ?? null,
+          };
+        }
         invokeMutationFailure(callbacks.onFailure, message);
       },
     });
@@ -2990,7 +3003,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
               failClosedAfterApplySuggestionConflict(refreshReason);
             }
           }
-          storeError = message;
+          storeError = { message, code: ProblemCodes.conflict };
           return false;
         }
         return yield* Effect.fail(requestResult.failure);
@@ -3028,6 +3041,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     isDetailLoading,
     isDetailSyncing,
     getDetailError,
+    getDetailErrorCode,
     getDetailLoaded,
     getDiscussionLoaded,
     clearDetail,

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { GeneratedClient } from "../../api/generated-api.js";
 import type { IssueDetail, Label, QuickAction } from "../../api/types.js";
+import { ProblemCodes, type ProblemCode } from "../../api/problems.js";
 import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
 import { NAVIGATE_KEY, STORES_KEY } from "../../context.js";
 import { createDetailActivityViewStore } from "../../stores/detail-activity-view.svelte.js";
@@ -178,6 +179,7 @@ function renderIssueDetail(
     deferRefresh?: boolean;
     refreshFailure?: string;
     detailError?: string;
+    detailErrorCode?: ProblemCode | null;
     detailMissing?: boolean;
     inlineWorkspace?: InlineWorkspaceController | null;
     onOpenWorkspace?: (workspaceId: string, hostKey?: string) => void;
@@ -202,6 +204,7 @@ function renderIssueDetail(
     isIssueDetailFromCache: () => options.detailFromCache ?? false,
     isIssueDetailLoading: () => options.detailLoading ?? false,
     getIssueDetailError: () => options.detailError ?? null,
+    getIssueDetailErrorCode: () => options.detailErrorCode ?? null,
     isIssueStaleRefreshing: () => options.staleRefreshing ?? false,
     isIssueDetailSyncing: () => options.detailSyncing ?? false,
     getIssueDetailLoaded: () => true,
@@ -434,6 +437,35 @@ describe("IssueDetail activity view", () => {
       7,
       expect.objectContaining({ provider: "github", platformHost: "github.com", repoPath: "acme/widget" }),
     );
+  });
+
+  it.each([
+    ["with nothing loaded", true],
+    ["over previously loaded content", false],
+  ])("offers a direct repository settings button on repoNotFound %s", async (_state, detailMissing) => {
+    const { navigate } = renderIssueDetail(issueDetail(), undefined, {
+      detailError: "acme/widget is not tracked in Forge.",
+      detailErrorCode: ProblemCodes.repoNotFound,
+      detailMissing,
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Open repository settings" }));
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/settings?section=settings-repositories");
+  });
+
+  it.each([
+    ["with nothing loaded", true],
+    ["over previously loaded content", false],
+  ])("omits the repository settings button for other load errors %s", (_state, detailMissing) => {
+    renderIssueDetail(issueDetail(), undefined, {
+      detailError: "GitHub unavailable",
+      detailErrorCode: ProblemCodes.upstreamError,
+      detailMissing,
+    });
+
+    expect(screen.queryByRole("button", { name: "Open repository settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
   it("does not reload issue detail when repositoryKey hydrates for the same repository, but reloads on replacement", async () => {

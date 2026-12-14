@@ -7,7 +7,7 @@
   import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { retryIdempotentRead } from "../../api/retry-policy.js";
-  import type { ProblemBody } from "../../api/problems.js";
+  import { ProblemCodes, type ProblemBody } from "../../api/problems.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { transientClipboardFeedback } from "../../browser/clipboard-feedback.js";
@@ -345,6 +345,10 @@
       repositoryKey,
       repoPath,
     });
+  }
+
+  function openRepositorySettings(): void {
+    navigate("/settings?section=settings-repositories");
   }
 
   let lastDetailLoadIdentity: WorkspaceItemIdentity | null = null;
@@ -1438,7 +1442,12 @@
 {:else if issues.getIssueDetailError() !== null && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center">
     <p class="state-msg state-msg--error">Error: {issues.getIssueDetailError()}</p>
-    <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    <div class="state-actions">
+      {#if issues.getIssueDetailErrorCode() === ProblemCodes.repoNotFound}
+        <Button size="sm" onclick={openRepositorySettings}>Open repository settings</Button>
+      {/if}
+      <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    </div>
   </div>
 {:else}
   {@const detail = issues.getIssueDetail()}
@@ -1452,9 +1461,16 @@
       <div class="issue-detail-content">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
-          {issues.getIssueDetailError()}
-          <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          <span>
+            {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
+            {issues.getIssueDetailError()}
+          </span>
+          <div class="detail-load-error__actions">
+            {#if issues.getIssueDetailErrorCode() === ProblemCodes.repoNotFound}
+              <Button size="sm" onclick={openRepositorySettings}>Open repository settings</Button>
+            {/if}
+            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          </div>
         </div>
       {/if}
       {#if issues.isIssueStaleRefreshing() && !manualRefreshPending}
@@ -2049,6 +2065,14 @@
     color: var(--accent-red);
   }
 
+  .state-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
   .issue-detail {
     padding: 20px 24px;
     display: flex;
@@ -2239,6 +2263,10 @@
   }
 
   .detail-load-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
     padding: 6px 16px;
     background: var(--accent-red-soft, color-mix(in srgb, var(--accent-red) 12%, transparent));
     color: var(--accent-red);
@@ -2246,6 +2274,13 @@
     font-size: var(--font-size-sm);
     flex-shrink: 0;
     margin-bottom: 8px;
+  }
+
+  .detail-load-error__actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
   }
 
 

@@ -34,6 +34,7 @@
   import type { CommentReactionContent } from "./comment-reactions.js";
   import {
     isProblem,
+    ProblemCodes,
     problemConflictContext,
     problemConflictReason,
     type ConflictReason,
@@ -704,6 +705,10 @@
       repositoryKey,
       repoPath,
     });
+  }
+
+  function openRepositorySettings(): void {
+    navigate("/settings?section=settings-repositories");
   }
 
   let lastDetailLoadIdentity: WorkspaceItemIdentity | null = null;
@@ -2699,7 +2704,12 @@
 {:else if detailStore.getDetailError() !== null && (detailStore.getDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center">
     <p class="state-msg state-msg--error">Error: {detailStore.getDetailError()}</p>
-    <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    <div class="state-actions">
+      {#if detailStore.getDetailErrorCode() === ProblemCodes.repoNotFound}
+        <Button size="sm" onclick={openRepositorySettings}>Open repository settings</Button>
+      {/if}
+      <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    </div>
   </div>
 {:else}
   {@const detail = detailStore.getDetail()}
@@ -2734,9 +2744,16 @@
     <div class="pull-detail-wrap">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
-          {detailStore.getDetailError()}
-          <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          <span>
+            {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
+            {detailStore.getDetailError()}
+          </span>
+          <div class="detail-load-error__actions">
+            {#if detailStore.getDetailErrorCode() === ProblemCodes.repoNotFound}
+              <Button size="sm" onclick={openRepositorySettings}>Open repository settings</Button>
+            {/if}
+            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          </div>
         </div>
       {/if}
       {#if !hideTabs}
@@ -4282,6 +4299,14 @@
     color: var(--accent-red);
   }
 
+  .state-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
   .pull-detail-wrap {
     display: flex;
     flex-direction: column;
@@ -4291,12 +4316,23 @@
   }
 
   .detail-load-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
     padding: 6px 16px;
     background: var(--accent-red-soft, color-mix(in srgb, var(--accent-red) 12%, transparent));
     color: var(--accent-red);
     border-bottom: 1px solid var(--border-subtle);
     font-size: var(--font-size-sm);
     flex-shrink: 0;
+  }
+
+  .detail-load-error__actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .pull-detail {

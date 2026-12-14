@@ -606,9 +606,8 @@ describe("createDetailStore", () => {
     });
 
     expect(store.getDetail()).toBeNull();
-    expect(store.getDetailError()).toBe(
-      "acme/widget is not tracked in Forge. Add it under Settings → Repositories, then retry.",
-    );
+    expect(store.getDetailError()).toBe("acme/widget is not tracked in Forge.");
+    expect(store.getDetailErrorCode()).toBe(ProblemCodes.repoNotFound);
   });
 
   it("keeps discussion available through incomplete background snapshots but resets for another PR", async () => {

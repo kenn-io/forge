@@ -30,10 +30,10 @@
   const { settings, sync } = getStores();
 
   let phase = $state<"adding" | "resolving" | null>(null);
-  // Set once the server reports the added repository, so running again only opens the item. It carries the owner
-  // and name the provider reports now, which differ from the link's when the repository was renamed.
+  // The owner and name the provider reports now, which differ from the link's when the repository was renamed.
+  // Stays null when the response names no single repository, and the link's own name is used.
   let added = $state<ResolvableItemReference | null>(null);
-  // Set once the add succeeds, even when the response names no single repository, so the message and dialog show it.
+  // Set once the add succeeds, even when the response names no single repository, so running again only opens the item.
   let saved = $state(false);
   let error = $state<string | null>(null);
   // Error text from other layers can end without a period.
@@ -43,7 +43,7 @@
     destroyed = true;
   });
 
-  // One repository was requested, so the server reports one. Anything else leaves Retry to add again.
+  // One repository was requested, so the server reports one.
   function addedReference(target: ResolvableItemReference, added: readonly AddedRepo[]): ResolvableItemReference | null {
     const repo = added.length === 1 ? added[0] : undefined;
     if (!repo) return null;
@@ -66,10 +66,10 @@
     if (phase) return;
     const target = ref;
     error = null;
-    phase = added ? "resolving" : "adding";
+    phase = saved ? "resolving" : "adding";
     runtime.runCommand(
       Effect.gen(function* () {
-        if (!added) {
+        if (!saved) {
           const workflow = yield* SettingsWorkflow;
           const result = yield* Effect.result(workflow.bulkAddRepos([
             {

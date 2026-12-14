@@ -149,28 +149,27 @@ it("shows the lookup error after an add and Open opens the item without adding a
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
-it("Open adds again when a recovered add reported no repository, then opens the current name", async () => {
+it("opens after a recovered add and a temporarily failed lookup without adding again", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     {
       bulkAddRepos: async () => ({ repos: addedRepos, added: [] }),
-      resolveRepoItem: async (params) =>
-        params.name === renamed.name
-          ? { number: 77, item_type: "pr", repo_tracked: true }
-          : { number: 77, repo_tracked: false },
+      resolveRepoItem: async () => {
+        throw new TypeError("Failed to fetch");
+      },
     },
-    { onResolved, ref: oldLink },
+    { onResolved },
   );
 
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
   await screen.findByRole("alert");
-  expect(screen.getByText("other/old-name was added.")).toBeTruthy();
-  bulkAddRepos.mockResolvedValue({ repos: addedRepos, added: [renamed] });
+  expect(screen.getByText("other/repo was added.")).toBeTruthy();
+  bulkAddRepos.mockImplementation(async () => badRequest("all selected repositories are already configured"));
+  resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
   await fireEvent.click(screen.getByRole("button", { name: "Open" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
-  expect(bulkAddRepos).toHaveBeenCalledTimes(2);
-  expect(resolveRepoItem.mock.lastCall?.[0]).toEqual(expect.objectContaining({ name: renamed.name }));
+  expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
 it("opens the item while the repository catalog is still loading", async () => {

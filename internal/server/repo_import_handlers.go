@@ -112,7 +112,12 @@ func (s *Server) bulkAddRepos(
 	candidates := make([]config.Repo, 0, len(input.Body.Repos))
 	configured := make([]config.Repo, 0, len(input.Body.Repos))
 	s.cfgMu.Lock()
-	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
+	existing := make(map[string]config.Repo, len(s.cfg.Repos))
+	for _, repo := range s.cfg.Repos {
+		if !repo.HasNameGlob() {
+			existing[repoapi.ConfiguredRepoImportKey(repo)] = repo
+		}
+	}
 	s.cfgMu.Unlock()
 	for _, raw := range input.Body.Repos {
 		repo, err := repoapi.NormalizeExactRepoInput(raw)
@@ -120,8 +125,8 @@ func (s *Server) bulkAddRepos(
 			return nil, httpapi.Validation("body.repos", err.Error())
 		}
 		key := repoapi.ConfiguredRepoImportKey(repo)
-		if _, ok := existing[key]; ok {
-			configured = append(configured, repo)
+		if stored, ok := existing[key]; ok {
+			configured = append(configured, stored)
 			continue
 		}
 		candidates = append(candidates, repo)

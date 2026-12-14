@@ -690,7 +690,13 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
             false,
           ),
         );
-        assert.strictEqual(failure._tag, "ApiProblemError");
+        assert.strictEqual(
+          failure._tag,
+          outcome === "lost response" ? "RepoPromotionRetainedError" : "ApiProblemError",
+        );
+        if (outcome === "lost response") {
+          assert.include(settingsErrorMessage(failure), "repository remains in settings");
+        }
         assert.deepStrictEqual(observedRequests, [
           "POST /api/v1/repos/bulk",
           ...(outcome === "lost response" ? ["GET /api/v1/settings"] : []),

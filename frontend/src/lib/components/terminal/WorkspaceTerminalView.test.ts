@@ -5127,7 +5127,7 @@ describe("WorkspaceTerminalView", () => {
     expect(window.location.pathname).toBe("/terminal/ws-2");
   });
 
-  it("reports a successful force delete even after switching to another workspace", async () => {
+  it("closes the force-delete prompt and keeps other workspaces usable until deletion completes", async () => {
     localStorage.setItem("kenn-forge-workspace-active-tab:ws-1", "home");
     const forceDeleteRequest = deferred<Response>();
     const otherWorkspaceResponse = {
@@ -5196,8 +5196,14 @@ describe("WorkspaceTerminalView", () => {
       ).toBe(true);
     });
 
+    expect(screen.queryByRole("dialog", { name: "Force delete workspace?" })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Delete" }).disabled).toBe(true);
+
     window.history.pushState({}, "", "/terminal/ws-2");
     await view.rerender({ workspaceId: "ws-2" });
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Delete" }).disabled).toBe(false);
+    });
 
     forceDeleteRequest.resolve(new Response(null, { status: 204 }));
 

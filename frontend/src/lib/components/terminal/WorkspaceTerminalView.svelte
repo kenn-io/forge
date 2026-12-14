@@ -471,7 +471,6 @@
   // workspaces before confirming the force delete, after which the live
   // envelope belongs to someone else.
   let forcePromptIdentity: WorkspaceItemIdentity | undefined;
-  let forceDeleting = $state(false);
   let stopPromptSession = $state<RuntimeSession | null>(null);
   let deletePromptOpen = $state(false);
   let stopSessionStopping = $state(false);
@@ -1091,7 +1090,7 @@
     if (workspace?.status !== "ready") return;
     // Runtime teardown can reach any of the automatic fallback paths before the
     // deleted inline host is removed. It is not an empty workspace to relaunch.
-    if (deletingSelectedWorkspace || forceDeleting) return;
+    if (deletingSelectedWorkspace) return;
     // A split-button selection already chose what to launch. Creation can publish
     // the ready workspace before its POST response hands the choice to the
     // workspace-ID launch queue, and the runtime stays empty until that launch
@@ -1243,7 +1242,7 @@
     const openState = launcherState;
     const autoOpened = launcherShownFor.includes(workspaceKey);
     const baseTerminal = baseTerminalHostKey !== null;
-    const deletionPending = deletingSelectedWorkspace || forceDeleting;
+    const deletionPending = deletingSelectedWorkspace;
     const autoLaunchBlocked = automaticLauncherBlocked;
     const createOrLaunchIsPending = createOrLaunchPending();
     untrack(() => {
@@ -1754,10 +1753,7 @@
       (workspace?.status === "deleting" || workspace?.status === "deletion_failed"),
   );
   const actionsBlocked = $derived(
-    transitioning ||
-      deletingSelectedWorkspace ||
-      workspaceDeletionLifecycleActive ||
-      forceDeleting,
+    transitioning || deletingSelectedWorkspace || workspaceDeletionLifecycleActive,
   );
   const usableWorkspace = $derived(workspaceLive && !actionsBlocked ? workspace : null);
   $effect(() => {
@@ -2879,7 +2875,6 @@
           state.request.target.workspaceId,
           state.request.target.hostKey,
         );
-        if (state.request.options.force) forceDeleting = false;
         if (state.kind !== "uncertain") {
           clearRetainedDeletePresentation(state.request.target);
         }
@@ -2920,7 +2915,6 @@
             break;
           case "Delete":
             addDeletingWorkspaceTarget(id, hostKey);
-            if (state.request.options.force) forceDeleting = true;
             break;
         }
         return false;
@@ -3178,12 +3172,6 @@
             showFlash(apiErrorMessage(error, `Delete failed (${response.status})`), { tone: "danger" });
           } else if (isCurrentTerminalRoute(id)) {
             navigate("/workspaces");
-          }
-          if (force) {
-            forcePromptMessage = null;
-            forcePromptForId = null;
-            forcePromptHostKey = undefined;
-            forcePromptIdentity = undefined;
           }
           clearRuntimeMutationPending(state);
           return true;
@@ -4244,7 +4232,7 @@
       !workspaceLive ||
       !workspace ||
       workspace.status !== "deletion_failed" ||
-      forceDeleting
+      deletingSelectedWorkspace
     ) {
       return;
     }
@@ -4379,14 +4367,13 @@
   }
 
   function confirmForceDelete(): void {
-    if (forceDeleting) return;
     const targetId = forcePromptForId;
     if (targetId === null) return;
     const targetHostKey = forcePromptHostKey;
     // Prefer the snapshot taken at 409 time; the live envelope may belong
     // to a different workspace after an A -> B switch.
     const targetIdentity = forcePromptIdentity ?? workspaceIdentitySnapshot(targetId);
-    forceDeleting = true;
+    closeForceDeletePrompt();
     const target = runtimeTarget(targetId, targetHostKey);
     const lease = { target, presenterID: makeWorkspaceRuntimePresenterID() };
     const presentationGeneration = workspacePresentationGeneration;
@@ -4406,7 +4393,6 @@
         safeContext: { surface: "workspace" },
         onFailure: () => {
           removeDeletingWorkspaceTarget(targetId, targetHostKey);
-          forceDeleting = false;
           clearRetainedDeletePresentation(target);
           releaseRetainedRuntimePresenter(lease);
         },
@@ -4414,8 +4400,7 @@
     );
   }
 
-  function cancelForceDelete(): void {
-    if (forceDeleting) return;
+  function closeForceDeletePrompt(): void {
     forcePromptMessage = null;
     forcePromptForId = null;
     forcePromptHostKey = undefined;
@@ -4551,10 +4536,7 @@
     // produced it. Dismiss it on any route change so the user
     // can't confirm a destructive action targeting a workspace
     // they're no longer looking at.
-    forcePromptMessage = null;
-    forcePromptForId = null;
-    forcePromptHostKey = undefined;
-    forcePromptIdentity = undefined;
+    closeForceDeletePrompt();
     stopPromptSession = null;
     stopSessionStopping = false;
     renamePrompt = null;
@@ -5101,7 +5083,7 @@
           </span>
           <button
             class="retry-btn danger"
-            disabled={forceDeleting}
+            disabled={deletingSelectedWorkspace}
             onclick={(event) =>
               openForceDeleteRecovery(event.currentTarget)}
           >
@@ -5702,12 +5684,10 @@
     message={forcePromptMessage ?? ""}
     hint="Force-deleting discards any uncommitted changes in the worktree. This cannot be undone."
     confirmLabel="Force delete"
-    pendingLabel="Deleting…"
-    busy={forceDeleting}
     tone="danger"
     frameId="workspace-force-delete"
-    onCancel={cancelForceDelete}
-    onConfirm={() => void confirmForceDelete()}
+    onCancel={closeForceDeletePrompt}
+    onConfirm={confirmForceDelete}
   />
 </div>
 

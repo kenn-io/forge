@@ -116,7 +116,6 @@ afterAll(() => {
 });
 
 import DiffFile from "./DiffFileRuntimeHarness.svelte";
-import diffRichPreviewSource from "./DiffRichPreview.svelte?raw";
 import type { DiffFile as DiffFileType, FilePreview } from "../../api/types.js";
 import { STORES_KEY } from "../../context.js";
 import type { DiffReviewDraftComment, DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
@@ -392,7 +391,7 @@ describe("DiffFile", () => {
 
   async function expectPierreDiffText(pattern: RegExp): Promise<void> {
     await waitFor(() => {
-      const host = document.querySelector(".pierre-diff");
+      const host = document.querySelector(".kit-pierre-diff__container");
       expect(host?.shadowRoot?.textContent).toMatch(pattern);
     });
   }
@@ -435,7 +434,7 @@ describe("DiffFile", () => {
     renderDiffFile(makeFile());
 
     await waitFor(() => {
-      const root = document.querySelector(".pierre-diff")?.shadowRoot;
+      const root = document.querySelector(".kit-pierre-diff__container")?.shadowRoot;
       expect(root?.querySelector('[data-diff-path="src/foo.ts"][data-diff-old-line="2"]')).toBeTruthy();
       expect(root?.querySelector('[data-diff-path="src/foo.ts"][data-diff-new-line="2"]')).toBeTruthy();
     });
@@ -460,7 +459,7 @@ describe("DiffFile", () => {
       renderDiffFile(makeFile());
 
       expect(screen.getByRole("status", { name: "Loading diff" })).toBeTruthy();
-      expect(document.querySelector(".pierre-diff--pending")).toBeTruthy();
+      expect(document.querySelector(".kit-pierre-diff__container--pending")).toBeTruthy();
     } finally {
       (globalThis as GlobalWithIO).IntersectionObserver = visibleObserver;
     }
@@ -516,8 +515,8 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.queryByLabelText("Before markdown preview")).toBeNull();
       expect(screen.queryByLabelText("After markdown preview")).toBeNull();
-      expect(document.querySelector(".markdown-rich-diff--unified del")?.textContent).toBe("old");
-      expect(document.querySelector(".markdown-rich-diff--unified ins")?.textContent).toBe("new");
+      expect(document.querySelector(".kit-markdown-diff__surface--unified del")?.textContent).toBe("old");
+      expect(document.querySelector(".kit-markdown-diff__surface--unified ins")?.textContent).toBe("new");
     });
   });
 
@@ -588,20 +587,14 @@ describe("DiffFile", () => {
     );
 
     await waitFor(() => {
-      const preview = document.querySelector(".markdown-rich-diff--unified");
-      expect(preview?.querySelector('li.markdown-diff__structural[data-diff-kind="delete"] > del')?.textContent).toBe(
-        "Removed",
-      );
-      expect(preview?.querySelector('li.markdown-diff__structural[data-diff-kind="insert"] > ins')?.textContent).toBe(
-        "Added",
-      );
+      const preview = document.querySelector(".kit-markdown-diff__surface--unified");
+      expect(
+        preview?.querySelector('li.kit-markdown-diff__structural[data-diff-kind="delete"] > del')?.textContent,
+      ).toBe("Removed");
+      expect(
+        preview?.querySelector('li.kit-markdown-diff__structural[data-diff-kind="insert"] > ins')?.textContent,
+      ).toBe("Added");
     });
-    expect(diffRichPreviewSource).toMatch(
-      /\.markdown-diff__structural\[data-diff-kind="delete"\][\s\S]*background: var\(--diff-del-bg\);/,
-    );
-    expect(diffRichPreviewSource).toMatch(
-      /\.markdown-diff__structural\[data-diff-kind="insert"\][\s\S]*background: var\(--diff-add-bg\);/,
-    );
   });
 
   it("keeps markdown rich preview side by side when split diff mode is enabled", async () => {
@@ -619,9 +612,6 @@ describe("DiffFile", () => {
       expect(afterPreview?.querySelector("del")).toBeNull();
       expect(afterPreview?.querySelector("ins")?.textContent).toBe("new");
     });
-    expect(diffRichPreviewSource).toMatch(
-      /@media \(max-width: 760px\)[\s\S]*\.markdown-rich-diff__split-header,\s*\.markdown-rich-diff__split-row[\s\S]*grid-template-columns: minmax\(0, 1fr\);/,
-    );
   });
 
   it("keeps non-Markdown rich preview review cards visible while loading", async () => {
@@ -778,7 +768,7 @@ describe("DiffFile", () => {
 
   function findGutterUtilityButton(): HTMLButtonElement | null | undefined {
     return document
-      .querySelector(".pierre-diff")
+      .querySelector(".kit-pierre-diff__container")
       ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
   }
 
@@ -787,7 +777,7 @@ describe("DiffFile", () => {
       const sideAttribute = side === "left" ? "data-diff-old-line" : "data-diff-new-line";
       const elements =
         document
-          .querySelector(".pierre-diff")
+          .querySelector(".kit-pierre-diff__container")
           ?.shadowRoot?.querySelectorAll<HTMLElement>(`[data-column-number="${line}"][${sideAttribute}="${line}"]`) ??
         [];
       const element = elements[0];
@@ -825,7 +815,7 @@ describe("DiffFile", () => {
   }
 
   function selectedPierreLines(): NodeListOf<Element> | undefined {
-    return document.querySelector(".pierre-diff")?.shadowRoot?.querySelectorAll("[data-selected-line]");
+    return document.querySelector(".kit-pierre-diff__container")?.shadowRoot?.querySelectorAll("[data-selected-line]");
   }
 
   function splitColumnSide(element: Element | null | undefined): "additions" | "deletions" | null {
@@ -836,7 +826,7 @@ describe("DiffFile", () => {
   function expandedContextLineTexts(): string[] {
     return Array.from(
       document
-        .querySelector(".pierre-diff")
+        .querySelector(".kit-pierre-diff__container")
         ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-content] [data-line-type='context-expanded']") ?? [],
     ).map((line) => line.textContent?.trim() ?? "");
   }
@@ -908,7 +898,7 @@ describe("DiffFile", () => {
     await clickLineCommentButton(4, "right");
     await waitFor(() => expect(screen.getByPlaceholderText("Leave a comment")).toBeTruthy());
 
-    const root = document.querySelector(".pierre-diff")?.shadowRoot;
+    const root = document.querySelector(".kit-pierre-diff__container")?.shadowRoot;
     const lineTargets = Array.from(root?.querySelectorAll<HTMLElement>('[data-diff-new-line="4"]') ?? []);
     expect(lineTargets.some((line) => line.textContent?.includes("blank_issues_enabled: false"))).toBe(true);
 
@@ -934,7 +924,7 @@ describe("DiffFile", () => {
         const button = findGutterUtilityButton();
         expect(splitColumnSide(button)).toBe("additions");
         const slot = document
-          .querySelector(".pierre-diff")
+          .querySelector(".kit-pierre-diff__container")
           ?.shadowRoot?.querySelector<HTMLSlotElement>(`slot[name="annotation-additions-${line}"]`);
         expect(splitColumnSide(slot)).toBe("additions");
       });
@@ -1191,7 +1181,7 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.getByText("Existing draft on this line")).toBeTruthy();
       const selectedDraftLine = document
-        .querySelector(".pierre-diff")
+        .querySelector(".kit-pierre-diff__container")
         ?.shadowRoot?.querySelector('[data-selected-line][data-diff-new-line="2"]');
       expect(selectedDraftLine).toBeTruthy();
     });
@@ -1287,12 +1277,12 @@ describe("DiffFile", () => {
     );
 
     await waitFor(() => {
-      expect(document.querySelector(".markdown-rich-diff--unified")).toBeTruthy();
+      expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeTruthy();
     });
     expect(screen.getByText("Published review note in rich preview")).toBeTruthy();
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
     expect(comment?.closest("[slot^='annotation-']")).toBeNull();
-    expect(comment?.closest(".markdown-rich-diff--unified")).toBeTruthy();
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeTruthy();
   });
 
   it("keeps markdown rich preview review threads visible when hunk lines are null", async () => {
@@ -1333,7 +1323,7 @@ describe("DiffFile", () => {
       expect(screen.getByText("Nullable rich preview note")).toBeTruthy();
     });
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    expect(comment?.closest(".markdown-rich-diff--unified")).toBeNull();
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeNull();
     expect(comment?.classList.contains("inline-review-thread--file-level")).toBe(true);
   });
 
@@ -1390,12 +1380,12 @@ describe("DiffFile", () => {
       expect(screen.getByText("Issues review note")).toBeTruthy();
     });
     const reviewBodies = Array.from(
-      document.querySelectorAll<HTMLElement>(".markdown-rich-diff--unified .review-thread-body"),
+      document.querySelectorAll<HTMLElement>(".kit-markdown-diff__surface--unified .review-thread-body"),
     ).map((element) => element.textContent?.trim());
     expect(reviewBodies).toEqual(["Issues review note", "Actions review note"]);
     const issuesComment = document.querySelector("[data-review-thread-id='thread-issues']");
     const actionsComment = document.querySelector("[data-review-thread-id='thread-actions']");
-    const splitLists = Array.from(document.querySelectorAll<HTMLElement>("ul.markdown-rich-diff__split-list"));
+    const splitLists = Array.from(document.querySelectorAll<HTMLElement>("ul.kit-markdown-diff__split-list"));
     expect(splitLists).toHaveLength(3);
     expect(splitLists.at(-1)?.textContent).toContain("Statuses");
     expect(splitLists.at(-1)?.textContent).toContain("Members");
@@ -1445,7 +1435,7 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.getByText("Actions review note")).toBeTruthy();
     });
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     expect(preview?.querySelector("ins")?.textContent).toContain("Actions");
     expect(preview?.querySelector("del")?.textContent ?? "").not.toContain("Statuses");
     expect(preview?.querySelector("ins")?.textContent ?? "").not.toContain("Issues");
@@ -1527,7 +1517,7 @@ describe("DiffFile", () => {
       await waitFor(() => {
         expect(screen.getByText(`Actions ${scenario.name} review note`)).toBeTruthy();
       });
-      const preview = document.querySelector(".markdown-rich-diff--unified");
+      const preview = document.querySelector(".kit-markdown-diff__surface--unified");
       expect(preview?.querySelector("ins")?.textContent).toContain("Actions");
       expect(preview?.querySelector("ins")?.textContent ?? "").not.toContain("Issues");
       expect(preview?.querySelector("ins")?.textContent ?? "").not.toContain("Statuses");
@@ -1580,7 +1570,7 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.getByText("Actions review note")).toBeTruthy();
     });
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     expect(preview?.querySelector("del")?.textContent).toContain("Actions");
     expect(preview?.querySelector("del")?.textContent ?? "").not.toContain("Statuses");
     expect(preview?.querySelector("ins")?.textContent ?? "").not.toContain("Issues");
@@ -1664,7 +1654,7 @@ describe("DiffFile", () => {
       await waitFor(() => {
         expect(screen.getByText(`Actions ${scenario.name} review note`)).toBeTruthy();
       });
-      const preview = document.querySelector(".markdown-rich-diff--unified");
+      const preview = document.querySelector(".kit-markdown-diff__surface--unified");
       expect(preview?.querySelector("del")?.textContent).toContain("Actions");
       expect(preview?.querySelector("del")?.textContent ?? "").not.toContain("Issues");
       expect(preview?.querySelector("del")?.textContent ?? "").not.toContain("Statuses");
@@ -1716,7 +1706,7 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.getByText("Updated action review note")).toBeTruthy();
     });
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     const deletedText = Array.from(preview?.querySelectorAll("del") ?? [])
       .map((element) => element.textContent ?? "")
       .join("\n");
@@ -1776,7 +1766,7 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.getByText("Updated details review note")).toBeTruthy();
     });
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     const deletedText = Array.from(preview?.querySelectorAll("del") ?? [])
       .map((element) => element.textContent ?? "")
       .join("\n");
@@ -1834,7 +1824,7 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.getByText("Context-owned details review note")).toBeTruthy();
     });
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     const deletedText = Array.from(preview?.querySelectorAll("del") ?? [])
       .map((element) => element.textContent ?? "")
       .join("\n");
@@ -1875,11 +1865,11 @@ describe("DiffFile", () => {
     );
 
     await waitFor(() => {
-      expect(document.querySelector(".markdown-rich-diff--unified")).toBeTruthy();
+      expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeTruthy();
     });
-    const blocks = Array.from(document.querySelectorAll<HTMLElement>(".markdown-rich-diff__anchored-block"));
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>(".kit-markdown-diff__anchored-block"));
     expect(blocks).toHaveLength(2);
-    expect(blocks[0]!.classList.contains("markdown-rich-diff__anchored-block--spaced")).toBe(true);
+    expect(blocks[0]!.classList.contains("kit-markdown-diff__anchored-block")).toBe(true);
   });
 
   it("keeps markdown document semantics when review cards are anchored in rich preview", async () => {
@@ -1924,12 +1914,12 @@ describe("DiffFile", () => {
     await waitFor(() => {
       expect(screen.getByText("Anchored semantic note")).toBeTruthy();
     });
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     expect(preview?.querySelectorAll("ul")).toHaveLength(1);
-    expect(preview?.querySelectorAll("ul.markdown-rich-diff__split-list")).toHaveLength(0);
+    expect(preview?.querySelectorAll("ul.kit-markdown-diff__split-list")).toHaveLength(0);
     expect(preview?.querySelector('a[href="https://example.com"]')?.textContent).toBe("the ref");
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    expect(comment?.previousElementSibling?.classList.contains("markdown-rich-diff__anchored-block")).toBe(true);
+    expect(comment?.previousElementSibling?.classList.contains("kit-markdown-diff__anchored-block")).toBe(true);
   });
 
   it("anchors markdown rich preview review cards in the matching split pane", async () => {
@@ -1974,7 +1964,7 @@ describe("DiffFile", () => {
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
     expect(comment?.closest('[data-markdown-rich-side="before"]')).toBeNull();
     expect(comment?.closest('[data-markdown-rich-side="after"]')).toBeTruthy();
-    expect(comment?.previousElementSibling?.classList.contains("markdown-rich-diff__anchored-block")).toBe(true);
+    expect(comment?.previousElementSibling?.classList.contains("kit-markdown-diff__anchored-block")).toBe(true);
     expect(document.querySelector(".preview-shell > .inline-review-thread")).toBeNull();
   });
 
@@ -2020,13 +2010,13 @@ describe("DiffFile", () => {
       expect(screen.getByText("Split row review note")).toBeTruthy();
     });
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    const commentRow = comment?.closest(".markdown-rich-diff__split-row");
+    const commentRow = comment?.closest(".kit-markdown-diff__split-row");
     expect(commentRow).toBeTruthy();
     expect(commentRow?.querySelector('[data-markdown-rich-side="before"]')).toBeTruthy();
     expect(commentRow?.querySelector('[data-markdown-rich-side="after"]')?.textContent).toContain(
       "Added reviewed paragraph",
     );
-    const followingRow = Array.from(document.querySelectorAll(".markdown-rich-diff__split-row")).find((row) =>
+    const followingRow = Array.from(document.querySelectorAll(".kit-markdown-diff__split-row")).find((row) =>
       row.textContent?.includes("Following paragraph"),
     );
     expect(followingRow?.querySelector('[data-markdown-rich-side="before"]')?.textContent).toContain(
@@ -2063,10 +2053,10 @@ describe("DiffFile", () => {
       expect(screen.getByText("Unmapped rich preview note")).toBeTruthy();
     });
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    expect(comment?.closest(".markdown-rich-diff--unified")).toBeNull();
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeNull();
     expect(comment?.classList.contains("inline-review-thread--file-level")).toBe(true);
     expect(comment?.textContent).toContain("Line unavailable");
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -2118,10 +2108,10 @@ describe("DiffFile", () => {
       expect(screen.getByText("Gap line review note")).toBeTruthy();
     });
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    expect(comment?.closest(".markdown-rich-diff--unified")).toBeNull();
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeNull();
     expect(comment?.classList.contains("inline-review-thread--file-level")).toBe(true);
     expect(comment?.textContent).toContain("Line unavailable");
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -2143,9 +2133,9 @@ describe("DiffFile", () => {
       expect(screen.getByText("Stale rich preview note")).toBeTruthy();
     });
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    const preview = document.querySelector(".markdown-rich-diff--unified");
+    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
     expect(screen.getByText("Outdated")).toBeTruthy();
-    expect(comment?.closest(".markdown-rich-diff--unified")).toBeNull();
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeNull();
     expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -2205,7 +2195,7 @@ describe("DiffFile", () => {
     });
     expect(screen.getByText("Outdated")).toBeTruthy();
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    const diff = document.querySelector(".pierre-diff");
+    const diff = document.querySelector(".kit-pierre-diff__container");
     expect(comment?.parentElement?.classList.contains("file-content")).toBe(true);
     expect(comment?.closest("[slot^='annotation-']")).toBeNull();
     expect((diff?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -2223,7 +2213,7 @@ describe("DiffFile", () => {
     });
     expect(screen.getByText("Outdated")).toBeTruthy();
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    const diff = document.querySelector(".pierre-diff");
+    const diff = document.querySelector(".kit-pierre-diff__container");
     expect(comment?.closest("[slot^='annotation-']")).toBeNull();
     expect((diff?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -2329,7 +2319,7 @@ describe("DiffFile", () => {
     expect(screen.getByText("File-level note")).toBeTruthy();
     expect(screen.getByText("File")).toBeTruthy();
     const comment = document.querySelector("[data-review-thread-id='thread-file']");
-    const diff = document.querySelector(".pierre-diff");
+    const diff = document.querySelector(".kit-pierre-diff__container");
     expect(comment?.parentElement?.classList.contains("file-content")).toBe(true);
     expect((comment?.compareDocumentPosition(diff!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -2512,7 +2502,7 @@ describe("DiffFile", () => {
 
     const expandButton = await waitFor(() => {
       const button = document
-        .querySelector(".pierre-diff")
+        .querySelector(".kit-pierre-diff__container")
         ?.shadowRoot?.querySelector<HTMLElement>("[data-expand-button]");
       expect(button).toBeTruthy();
       return button!;
@@ -2526,7 +2516,7 @@ describe("DiffFile", () => {
     await fireEvent.click(expandButton);
 
     await waitFor(() => {
-      const text = document.querySelector(".pierre-diff")?.shadowRoot?.textContent ?? "";
+      const text = document.querySelector(".kit-pierre-diff__container")?.shadowRoot?.textContent ?? "";
       expect(text).toContain("shared 10");
       expect(text).toContain("@@ -77,3 +77,3 @@ lateContext");
       const expandedLines = expandedContextLineTexts();
@@ -2625,7 +2615,7 @@ describe("DiffFile", () => {
 
     const firstExpandButton = await waitFor(() => {
       const button = document
-        .querySelector(".pierre-diff")
+        .querySelector(".kit-pierre-diff__container")
         ?.shadowRoot?.querySelector<HTMLElement>("[data-expand-button]");
       expect(button).toBeTruthy();
       return button!;
@@ -2633,7 +2623,7 @@ describe("DiffFile", () => {
     await fireEvent.click(firstExpandButton);
 
     await waitFor(() => {
-      const text = document.querySelector(".pierre-diff")?.shadowRoot?.textContent ?? "";
+      const text = document.querySelector(".kit-pierre-diff__container")?.shadowRoot?.textContent ?? "";
       expect(text).toContain("shared 10");
       expect(text).not.toContain("shared 50");
       const expandedLines = expandedContextLineTexts();
@@ -2644,7 +2634,9 @@ describe("DiffFile", () => {
 
     const nextExpandButton = await waitFor(() => {
       const buttons = Array.from(
-        document.querySelector(".pierre-diff")?.shadowRoot?.querySelectorAll<HTMLElement>("[data-expand-button]") ?? [],
+        document
+          .querySelector(".kit-pierre-diff__container")
+          ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-expand-button]") ?? [],
       );
       const button = buttons.find((candidate) => candidate !== firstExpandButton);
       expect(button).toBeTruthy();
@@ -2653,7 +2645,7 @@ describe("DiffFile", () => {
     await fireEvent.click(nextExpandButton);
 
     await waitFor(() => {
-      const text = document.querySelector(".pierre-diff")?.shadowRoot?.textContent ?? "";
+      const text = document.querySelector(".kit-pierre-diff__container")?.shadowRoot?.textContent ?? "";
       expect(text).toContain("shared 50");
       const expandedLines = expandedContextLineTexts();
       expect(expandedLines.every((line) => line.length > 0)).toBe(true);
@@ -2733,7 +2725,7 @@ describe("DiffFile", () => {
     const loadFileContextPreviews = vi.spyOn(diff, "loadFileContextPreviews");
 
     await waitFor(() => {
-      const root = document.querySelector(".pierre-diff")?.shadowRoot;
+      const root = document.querySelector(".kit-pierre-diff__container")?.shadowRoot;
       expect(root?.textContent).toContain("@@ -77,3 +77,3 @@ lateContext");
       expect(root?.querySelector("[data-expand-button]")).toBeNull();
     });

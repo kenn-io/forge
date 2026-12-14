@@ -248,14 +248,14 @@ function findCompiledStyleRule(selector: string, exclude: string[] = []): CSSSty
 
 async function expectPierreTimelineText(pattern: RegExp): Promise<void> {
   await waitFor(() => {
-    const host = document.querySelector(".thread-code .pierre-diff");
+    const host = document.querySelector(".thread-code .kit-pierre-diff__container");
     expect(host?.shadowRoot?.textContent).toMatch(pattern);
   });
 }
 
 async function expectSuggestionPierreText(pattern: RegExp): Promise<void> {
   await waitFor(() => {
-    const host = document.querySelector(".review-suggestion .pierre-diff");
+    const host = document.querySelector(".review-suggestion .kit-pierre-diff__container");
     expect(host?.shadowRoot?.textContent).toMatch(pattern);
   });
 }

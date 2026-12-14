@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -41,6 +42,10 @@ func TestUpgradeStockNomic(t *testing.T) {
 			assert.Equal(t, cfg.Embeddings, saved.Embeddings)
 		})
 	}
+}
+
+func TestLocalEmbeddingModelTrimsWhitespace(t *testing.T) {
+	assert.Equal(t, embedlocal.Granite30MModel, LocalEmbeddingModel(embedconfig.Embedder{Model: "  " + embedlocal.Granite30MModel + "  ", Dims: 384}))
 }
 
 func TestLocalEmbeddingCompatibility(t *testing.T) {

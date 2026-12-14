@@ -2,6 +2,7 @@ package config
 
 import (
 	"runtime"
+	"strings"
 
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
@@ -20,9 +21,17 @@ var stockNomicRecipe = embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 7
 func graniteServed() bool { return runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" }
 
 func upgradeStockNomic(c *Config) {
-	if graniteServed() && (c.LocalEmbeddings == "builtin" || c.LocalEmbeddings == "auto") && c.Embeddings == stockNomicRecipe {
-		c.Embeddings = DefaultLocalEmbeddingRecipe()
+	if c.LocalEmbeddings == "builtin" || c.LocalEmbeddings == "auto" {
+		c.Embeddings, _ = UpgradeStockLocalEmbeddingRecipe(c.Embeddings)
 	}
+}
+
+// UpgradeStockLocalEmbeddingRecipe upgrades an unchanged local Nomic recipe.
+func UpgradeStockLocalEmbeddingRecipe(e embedconfig.Embedder) (embedconfig.Embedder, bool) {
+	if graniteServed() && e == stockNomicRecipe {
+		return DefaultLocalEmbeddingRecipe(), true
+	}
+	return e, false
 }
 
 // LocalEmbeddingModel selects the model for local discovery and installation.
@@ -30,7 +39,7 @@ func LocalEmbeddingModel(e embedconfig.Embedder) string {
 	if !e.Enabled() {
 		e = DefaultLocalEmbeddingRecipe()
 	}
-	if e.Model == embedlocal.Granite30MModel {
+	if strings.TrimSpace(e.Model) == embedlocal.Granite30MModel {
 		return embedlocal.Granite30MModel
 	}
 	return ""

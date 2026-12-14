@@ -283,6 +283,71 @@ func fakeLocalEmbeddingInstall(context.Context, embedlocal.InstallOptions) (embe
 	return embedlocal.Installation{}, nil
 }
 
+func TestLocalEmbeddingsSwitchFromNomicEndpoint(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, tc := range []struct {
+		name, prefix string
+		stock        bool
+	}{
+		{"stock", "search_document: ", true},
+		{"custom", "custom: ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			initial := embedconfig.Embedder{BaseURL: "http://127.0.0.1:1234/v1", Model: embedlocal.TextModel, Dims: 768, DocumentPrefix: tc.prefix, QueryPrefix: "search_query: "}
+			require.NoError(t, config.EnsureDefault(path))
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			cfg.Embeddings = initial
+			require.NoError(t, cfg.Save(path))
+			upgrades := tc.stock && config.DefaultLocalEmbeddingRecipe().Model == embedlocal.Granite30MModel
+			expected := initial
+			expected.BaseURL = ""
+			if upgrades {
+				expected = config.DefaultLocalEmbeddingRecipe()
+			}
+			installed := false
+			deps := localEmbeddingDeps{
+				endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+					assert.True(t, opts.SkipOllama)
+					assert.Equal(t, config.LocalEmbeddingModel(expected), opts.Model)
+					if !installed {
+						return "", embedlocal.ErrNotFound
+					}
+					return "http://127.0.0.1:1235/v1", nil
+				},
+				install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+					assert.Equal(t, config.LocalEmbeddingModel(expected), opts.Model)
+					approved, err := opts.Confirm(ctx, 100)
+					require.NoError(t, err)
+					assert.True(t, approved)
+					installed = true
+					return embedlocal.Installation{}, nil
+				},
+			}
+			var output bytes.Buffer
+			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
+			cmd.SetArgs([]string{"local", "--config", path, "--yes"})
+			require.NoError(t, cmd.ExecuteContext(t.Context()))
+			assert.True(t, installed)
+			if upgrades {
+				assert.Contains(t, output.String(), "will rebuild the semantic index")
+			} else {
+				assert.Contains(t, output.String(), "keeps the semantic index")
+			}
+			saved, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Contains(t, string(saved), "model = \""+expected.Model+"\"")
+			cfg, err = config.Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, "builtin", cfg.LocalEmbeddings)
+			assert.Equal(t, expected, cfg.Embeddings)
+		})
+	}
+}
+
 func TestLocalEmbeddingsMigratesStockNomic(t *testing.T) {
 	if config.DefaultLocalEmbeddingRecipe().Model != embedlocal.Granite30MModel {
 		t.Skip("Granite is unavailable on Intel Macs")

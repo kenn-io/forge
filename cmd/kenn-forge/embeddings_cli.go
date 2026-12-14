@@ -76,6 +76,9 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 			recipe.BaseURL = ""
 			recipe.APIKey = embedconfig.Embedder{}.APIKey
 			local = "builtin"
+			var upgraded bool
+			recipe, upgraded = config.UpgradeStockLocalEmbeddingRecipe(recipe)
+			rebuild = rebuild || upgraded
 		}
 		confirmed := false
 		confirm := func(_ context.Context, size int64) (bool, error) {

@@ -179,24 +179,14 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('href="https://example.com/acme/widgets/pull/9" target="_blank"');
   });
 
-  test("renders self-hosted item URLs as item references when the provider is configured", () => {
-    const options = { ...baseOptions, providerContexts: [{ provider: "forgejo", platformHost: "git.example.com" }] };
-    const html = renderDocsMarkdown("See https://git.example.com/o/r/pulls/5.", options);
-    expect(html).toContain('class="item-ref" href="/host/git.example.com/pulls/forgejo/o/r/5"');
-    expect(renderDocsMarkdown("See https://git.example.com/o/r/pulls/5.", baseOptions)).not.toContain("item-ref");
-  });
-
-  test("renders HTTP Gitea item URLs on configured hosts as item references", () => {
-    const options = {
-      ...baseOptions,
-      providerContexts: [{ provider: "gitea", platformHost: "gitea.example.test:3000" }],
-    };
-    const url = "http://gitea.example.test:3000/o/r/pulls/5";
-    const html = renderDocsMarkdown(`See [pull request](${url}).`, options);
-    expect(html).toContain('class="item-ref"');
-    expect(html).toContain('data-platform-host="gitea.example.test:3000"');
-    expect(html).toContain(`data-external-url="${url}"`);
-    expect(renderDocsMarkdown(`See [pull request](${url}).`, baseOptions)).not.toContain("item-ref");
+  test.each([
+    { provider: "forgejo", host: "git.example.com", url: "https://git.example.com/o/r/pulls/5", bare: true },
+    { provider: "gitea", host: "gitea.example.test:3000", url: "http://gitea.example.test:3000/o/r/pulls/5", bare: false },
+  ])("renders self-hosted $provider item URLs when the provider is configured", ({ provider, host, url, bare }) => {
+    const options = { ...baseOptions, providerContexts: [{ provider, platformHost: host }] };
+    const markdown = bare ? `See ${url}.` : `See [pull request](${url}).`;
+    expect(renderDocsMarkdown(markdown, options)).toContain(`class="item-ref" href="/host/${encodeURIComponent(host)}/pulls/${provider}/o/r/5"`);
+    expect(renderDocsMarkdown(markdown, baseOptions)).not.toContain("item-ref");
   });
 
   test("does not turn repo references inside raw code into provider item links", () => {

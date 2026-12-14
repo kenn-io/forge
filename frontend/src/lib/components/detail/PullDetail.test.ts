@@ -6681,19 +6681,14 @@ describe("PullDetail adding an untracked repository", () => {
     expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
   });
 
-  it("offers Add above a pull request that is still showing when its refresh finds the repository untracked", async () => {
-    renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true);
-
-    expect(await screen.findByText(/Couldn't refresh this pull request/)).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Add acme/widget" })).toBeTruthy();
-  });
-
   it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
     renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true, "pr", true);
 
+    expect(await screen.findByText(/Couldn't refresh this pull request/)).toBeTruthy();
     await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
 
-    expect(await screen.findByText("acme/widget was added.")).toBeTruthy();
+    await screen.findByRole("alert");
+    expect(screen.getByText("acme/widget was added.")).toBeTruthy();
     expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
   });
 

@@ -364,7 +364,8 @@ describe("IssueDetail activity view", () => {
 
     await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
 
-    expect(await screen.findByText("acme/widget was added.")).toBeTruthy();
+    await screen.findByRole("alert");
+    expect(screen.getByText("acme/widget was added.")).toBeTruthy();
     expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
   });
 

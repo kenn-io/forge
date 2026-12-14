@@ -37,17 +37,13 @@ function renderOffer(
   });
 }
 
-it("opens the original HTTP Gitea item link including its fragment", async () => {
-  const open = vi.fn();
-  vi.stubGlobal("open", open);
-  const url = "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123";
-  renderOffer(url, "issue", { provider: "gitea", platformHost: "gitea.example:3000" });
-
-  await fireEvent.click(screen.getByRole("button", { name: "Open on Gitea" }));
-  expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
-});
-
 it.each([
+  {
+    url: "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123",
+    expected: "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123",
+    itemType: "issue",
+    provider: "gitea",
+  },
   {
     url: "https://github.com/acme/widget/issues/7#issuecomment-123",
     expected: "https://github.com/acme/widget/issues/7#issuecomment-123",
@@ -73,10 +69,10 @@ it.each([
   async ({ url, expected, itemType, provider }) => {
     const open = vi.fn();
     vi.stubGlobal("open", open);
-    renderOffer(url, itemType, { provider });
+    renderOffer(url, itemType, { provider, ...(provider === "gitea" ? { platformHost: "gitea.example:3000" } : {}) });
 
     if (expected !== undefined) {
-      await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub" }));
+      await fireEvent.click(screen.getByRole("button", { name: provider === "gitea" ? "Open on Gitea" : "Open on GitHub" }));
       expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
     } else {
       await screen.findByRole("button", { name: "Add and open" });

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
+import { ref, addedRepos, bulkAdded } from "./add-repository-fixtures.js";
 import Harness from "./AddRepositoryActionHarness.svelte";
 
 afterEach(() => {
@@ -116,21 +117,6 @@ it.each([false, true])("opens the added item unless the user navigated away: %s"
   await waitFor(() => expect(screen.queryByRole("button", { name: "Adding…" })).toBeNull());
   expect(onNavigate).toHaveBeenCalledTimes(navigated ? 0 : 1);
 });
-
-const ref = {
-  provider: "github",
-  platformHost: "github.com",
-  owner: "other",
-  name: "repo",
-  repoPath: "other/repo",
-  number: 77,
-  itemType: "pr" as const,
-};
-const addedRepos = [{ provider: "github", owner: "other", name: "repo" }];
-const bulkAdded = {
-  repos: addedRepos,
-  added: [{ provider: "github", platform_host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }],
-};
 
 it.each([
   { label: "the response names the repository", added: bulkAdded.added },

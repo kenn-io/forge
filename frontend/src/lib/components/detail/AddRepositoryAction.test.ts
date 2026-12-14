@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
+import { ref, addedRepos, bulkAdded } from "./add-repository-fixtures.js";
 import Harness from "./AddRepositoryActionHarness.svelte";
 
 afterEach(() => {
@@ -9,21 +10,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const ref = {
-  provider: "github",
-  platformHost: "github.com",
-  owner: "other",
-  name: "repo",
-  repoPath: "other/repo",
-  number: 77,
-  itemType: "pr" as const,
-};
-
-const addedRepos = [{ provider: "github", owner: "other", name: "repo" }];
-const bulkAdded = {
-  repos: addedRepos,
-  added: [{ provider: "github", platform_host: "github.com", owner: "other", name: "repo", repo_path: "other/repo" }],
-};
 const oldLink = { ...ref, name: "old-name", repoPath: "other/old-name" };
 const renamed = {
   provider: "github",

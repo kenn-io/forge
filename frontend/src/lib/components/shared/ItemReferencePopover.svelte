@@ -239,7 +239,9 @@
     void position();
   }
 
-  function openForAnchor(anchor: HTMLAnchorElement, ref: ResolvableItemReference): void {
+  // showLoadingNow skips the loading delay: during a handoff a card is already
+  // on screen, and waiting would leave a gap with no card at all.
+  function openForAnchor(anchor: HTMLAnchorElement, ref: ResolvableItemReference, showLoadingNow = false): void {
     clearAllTimers();
     previewExecution?.interrupt();
     previewExecution = null;
@@ -257,16 +259,24 @@
       return;
     }
 
-    // Avoid a brief loading flash when the local server responds in a few milliseconds.
-    loadingTimer = setTimeout(() => {
-      loadingTimer = undefined;
-      if (token !== requestToken || getURLChangeCount() !== urlCountAtOpen || !activeAnchor?.isConnected) return;
+    function showLoading(): void {
       // A retry keeps the error row, so the card neither shrinks under the pointer nor loses its button.
       card = card?.kind === "error" ? { ...card, retrying: true } : { kind: "loading", ref };
       visible = true;
-      attachDescribedBy(activeAnchor);
+      attachDescribedBy(anchor);
       void position();
-    }, LOADING_DELAY_MS);
+    }
+
+    if (showLoadingNow) {
+      showLoading();
+    } else {
+      // Avoid a brief loading flash when the local server responds in a few milliseconds.
+      loadingTimer = setTimeout(() => {
+        loadingTimer = undefined;
+        if (token !== requestToken || getURLChangeCount() !== urlCountAtOpen || !activeAnchor?.isConnected) return;
+        showLoading();
+      }, LOADING_DELAY_MS);
+    }
 
     const configuredRepos = getConfiguredRepos();
     previewExecution = untrack(() =>
@@ -359,7 +369,7 @@
       hide();
       lastPointer = pointer;
       if (wasVisible) {
-        openForAnchor(anchor, ref);
+        openForAnchor(anchor, ref, true);
         return;
       }
     }

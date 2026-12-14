@@ -513,7 +513,7 @@ describe("PullItem compact layout", () => {
     }
   });
 
-  it("opens the next row's popover at once while one is showing, and waits again after a pause", async () => {
+  it("opens the next row's popover at once within 300ms of leaving an open one, and waits again after that", async () => {
     vi.useFakeTimers();
     try {
       renderItem(mkPR({ Number: 1, Title: "First pull request title too long for the sidebar" }));
@@ -536,7 +536,25 @@ describe("PullItem compact layout", () => {
         "Second pull request title too long for the sidebar",
       );
 
-      // After the pointer rests off the rows, the next hover waits again.
+      // A gap just inside the 300ms handoff window keeps the next card instant.
+      await fireEvent.mouseLeave(second);
+      await vi.advanceTimersByTimeAsync(299);
+      await fireEvent.mouseEnter(first);
+      expect(screen.getByRole("tooltip").firstElementChild?.textContent).toBe(
+        "First pull request title too long for the sidebar",
+      );
+
+      // At the end of the window the next hover waits again.
+      await fireEvent.mouseLeave(first);
+      await vi.advanceTimersByTimeAsync(300);
+      await fireEvent.mouseEnter(second);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(249);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(screen.getByRole("tooltip")).toBeTruthy();
+
+      // After a long rest off the rows, the next hover waits again too.
       await fireEvent.mouseLeave(second);
       await vi.advanceTimersByTimeAsync(1000);
       await fireEvent.mouseEnter(first);

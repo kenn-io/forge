@@ -86,6 +86,11 @@ type getWorkspaceInput struct {
 	ID string `path:"id"`
 }
 
+type getWorkspaceDetailInput struct {
+	ID     string `path:"id"`
+	PRHead string `query:"pr_head" doc:"Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks"`
+}
+
 type getWorkspaceFilesInput struct {
 	ID         string `path:"id"`
 	Base       string `query:"base"      doc:"Diff base: head, pushed, or merge-target"`
@@ -125,6 +130,15 @@ type getWorkspaceFilePreviewInput struct {
 
 type getWorkspaceCommitsInput struct {
 	ID string `path:"id"`
+}
+
+type getWorkspaceLocalOnlyCommitsInput struct {
+	ID        []string `query:"id,explode" doc:"Repeated IDs of the workspaces about to be deleted."`
+	SkipDirty bool     `query:"skip_dirty" doc:"Leave out the workspaces a delete without force keeps."`
+}
+
+type localOnlyCommitsResponse struct {
+	Count int `json:"count" doc:"Commits that deleting these workspaces would leave unreachable."`
 }
 
 type retryWorkspaceInput struct {
@@ -1140,18 +1154,52 @@ func derefString(value *string) string {
 	return *value
 }
 
+func (s *Handler) getWorkspaceLocalOnlyCommits(
+	ctx context.Context, input *getWorkspaceLocalOnlyCommitsInput,
+) (*httpapi.BodyOutput[localOnlyCommitsResponse], error) {
+	if s.workspaces == nil {
+		return nil, httpapi.ServiceUnavailable("workspace manager not configured")
+	}
+	count, err := s.workspaces.LocalOnlyCommits(ctx, input.ID, input.SkipDirty)
+	if err != nil {
+		slog.Error("failed to count local-only commits", "workspace_ids", input.ID, "err", err)
+		return nil, httpapi.Internal("count local-only commits failed")
+	}
+	return &httpapi.BodyOutput[localOnlyCommitsResponse]{
+		Body: localOnlyCommitsResponse{Count: count},
+	}, nil
+}
+
 // getWorkspace returns one persisted kenn-forge workspace.
 //
 // The terminal view uses this to reopen an existing local execution context and
 // determine whether the workspace is PR-backed or issue-backed.
 func (s *Handler) getWorkspace(
-	ctx context.Context, input *getWorkspaceInput,
+	ctx context.Context, input *getWorkspaceDetailInput,
 ) (*getWorkspaceOutput, error) {
 	result, err := s.GetWorkspaceService(ctx, input.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &getWorkspaceOutput{Body: result.Workspace}, nil
+	response := result.Workspace
+	if db.ValidSourceRevision(input.PRHead) && response.Status == "ready" {
+		response.CommitsNotInPRHead = s.commitsNotInPRHead(ctx, result.record, input.PRHead)
+	}
+	return &getWorkspaceOutput{Body: response}, nil
+}
+
+// commitsNotInPRHead returns nil when git cannot answer, which clients must
+// read as unknown rather than zero.
+func (s *Handler) commitsNotInPRHead(
+	ctx context.Context, ws *workspace.Workspace, head string,
+) *int {
+	count, err := s.workspaces.CommitsNotIn(ctx, ws, head)
+	if err != nil {
+		slog.Warn("failed to count workspace commits missing from the pull request",
+			"workspace_id", ws.ID, "err", err)
+		return nil
+	}
+	return &count
 }
 
 func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (WorkspaceResult, error) {
@@ -1178,7 +1226,7 @@ func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (Workspace
 			response.RexSessionID, response.RexSessionLabel = shell.SessionID, shell.SessionLabel
 		}
 	}
-	return WorkspaceResult{Workspace: response}, nil
+	return WorkspaceResult{Workspace: response, record: &summary.Workspace}, nil
 }
 
 func (s *Handler) refreshWorkspace(
@@ -1519,7 +1567,7 @@ func (s *Handler) getWorkspaceFiles(
 			return nil, ctxErr
 		}
 		if errors.Is(diffErr, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		slog.Error(
 			"failed to list workspace diff files",
@@ -1563,7 +1611,7 @@ func (s *Handler) watchWorkspaceDiff(
 			return nil, ctxErr
 		}
 		if errors.Is(err, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		return nil, httpapi.Upstream("failed to prepare selected workspace diff", "", "")
 	}
@@ -1641,7 +1689,7 @@ func (s *Handler) getWorkspaceDiff(
 			return nil, ctxErr
 		}
 		if errors.Is(diffErr, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		slog.Error(
 			"failed to compute workspace diff",
@@ -1719,7 +1767,7 @@ func (s *Handler) getWorkspaceFilePreview(
 			return nil, ctxErr
 		}
 		if errors.Is(err, errWorkspaceDiffBaseUnavailable) {
-			return nil, workspaceDiffBaseUnavailable(req.Base)
+			return nil, workspaceDiffBaseUnavailable(req)
 		}
 		if errors.Is(err, gitclone.ErrNotFound) {
 			return nil, httpapi.NotFound(httpapi.CodeNotFound, "workspace file preview not available: file is not changed in this diff", nil)
@@ -1787,7 +1835,9 @@ func (s *Handler) workspaceDiffRequest(
 			return workspaceDiffRequest{}, err
 		}
 		if !ok {
-			return workspaceDiffRequest{}, workspaceDiffBaseUnavailable(base)
+			return workspaceDiffRequest{}, workspaceDiffBaseUnavailable(
+				workspaceDiffRequest{Summary: summary, Base: base},
+			)
 		}
 		return workspaceDiffRequest{
 			Summary:           summary,
@@ -1813,6 +1863,7 @@ func (s *Handler) workspaceDiffCacheKey(
 			WorktreePath:      req.Summary.WorktreePath,
 			Base:              req.Base,
 			MergeTargetBranch: req.MergeTargetBranch,
+			ProjectPath:       req.Summary.ProjectPath,
 			FromSHA:           req.FromSHA,
 			ToSHA:             req.ToSHA,
 			HideWhitespace:    hideWhitespace,
@@ -2030,11 +2081,15 @@ func (s *Handler) workspaceMergeTargetBranch(
 }
 
 func workspaceDiffBaseUnavailable(
-	base workspace.WorktreeDiffBase,
+	req workspaceDiffRequest,
 ) error {
-	if base == workspace.WorktreeDiffBaseMergeTarget {
+	if req.Base == workspace.WorktreeDiffBaseMergeTarget {
 		return httpapi.NotFound(httpapi.CodeNotFound,
 			"workspace merge target branch not available", nil)
+	}
+	if req.Summary.ProjectPath != "" {
+		return httpapi.NotFound(httpapi.CodeNotFound,
+			"workspace shares no history with the repository's current branch", nil)
 	}
 	return httpapi.NotFound(httpapi.CodeNotFound,
 		"workspace pushed branch not available", nil)

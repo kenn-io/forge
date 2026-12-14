@@ -51,20 +51,21 @@ interface SetupArgs {
   ghAvailable?: boolean;
 }
 
-function setupTooling({ ghAuthed, ghAvailable = true }: SetupArgs): void {
+function toolingResponse({ ghAuthed, ghAvailable = true }: SetupArgs): Response {
+  return new Response(
+    JSON.stringify({
+      git: { available: true, version: "2.45.0" },
+      gh: { available: ghAvailable, authenticated: ghAuthed },
+      glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+function setupTooling(args: SetupArgs): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            git: { available: true, version: "2.45.0" },
-            gh: { available: ghAvailable, authenticated: ghAuthed },
-            glab: { available: true, authenticated: true, user: "octocat", host: "gitlab.com" },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-    ),
+    vi.fn(async () => toolingResponse(args)),
   );
 }
 
@@ -130,6 +131,29 @@ describe("WorkspaceFirstRunPanel", () => {
     expect(screen.getByText("Run gh auth login to use this option.")).toBeTruthy();
   });
 
+  it("keeps Check again after a failed check, then enables the GitHub action once gh is signed in", async () => {
+    const fetchStatus = vi
+      .fn()
+      .mockImplementationOnce(async () => toolingResponse({ ghAuthed: false }))
+      .mockImplementationOnce(
+        async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/problem+json" } }),
+      )
+      .mockImplementation(async () => toolingResponse({ ghAuthed: true }));
+    vi.stubGlobal("fetch", fetchStatus);
+    await renderPanel();
+    const option = () => screen.getByRole("button", { name: /Connect a GitHub repository/i }) as HTMLButtonElement;
+    expect(option().disabled).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't check GitHub status. Try again.");
+    expect(option().disabled).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    await waitFor(() => expect(option().disabled).toBe(false));
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
   it("uses an install-gh recovery hint when gh is unavailable", async () => {
     setupTooling({ ghAuthed: false, ghAvailable: false });
     await renderPanel();
@@ -156,7 +180,7 @@ describe("WorkspaceFirstRunPanel", () => {
     await waitFor(() => {
       expect(mocks.registerExistingProject).toHaveBeenCalledWith("/tmp/repo", undefined);
     });
-    expect(mocks.navigate).toHaveBeenCalledWith("/");
+    expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
   it("adds a project on a scoped host", async () => {
@@ -209,7 +233,7 @@ describe("WorkspaceFirstRunPanel", () => {
     await waitFor(() => {
       expect(mocks.registerExistingProject).toHaveBeenCalledWith("/srv/repo", { hostKey: "epyc" });
     });
-    expect(mocks.navigate).toHaveBeenCalledWith("/");
+    expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
   it.each([false, true])(
@@ -251,7 +275,7 @@ describe("WorkspaceFirstRunPanel", () => {
         await fireEvent.click(screen.getByRole("button", { name: /Add an existing local repository/i }));
         await fireEvent.input(screen.getByLabelText("Repository path"), { target: { value: "/tmp/repo" } });
         await fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
-        await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/"));
+        await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/workspaces"));
         expect(mocks.registerExistingProject).toHaveBeenCalledOnce();
       }
     },
@@ -313,7 +337,7 @@ describe("WorkspaceFirstRunPanel", () => {
 
     await waitFor(() => {
       expect(mocks.cloneProject).toHaveBeenCalledWith("git@github.com:octo/repo.git", "/tmp/repo", "main", undefined);
-      expect(mocks.navigate).toHaveBeenCalledWith("/");
+      expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
     });
   });
 

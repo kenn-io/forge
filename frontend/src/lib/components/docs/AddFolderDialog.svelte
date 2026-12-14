@@ -1,9 +1,5 @@
 <script lang="ts">
-  import ArrowUp from "@lucide/svelte/icons/arrow-up";
-  import FolderIcon from "@lucide/svelte/icons/folder";
-  import FolderOpen from "@lucide/svelte/icons/folder-open";
-  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
-  import { Button, Card, Checkbox, IconButton, overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
+  import { Button, FolderBrowser, TextInput } from "@kenn-io/kit-ui";
   import { SelectDropdown } from "@kenn-io/kit-ui";
   import { Effect, Option } from "effect";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -19,8 +15,8 @@
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
 
-  // Add-folder dialog with a built-in folder picker. The picker drives a
-  // hidden `path` text field — users can also type the path manually if
+  // Add-folder dialog with a built-in folder browser. "Use this folder"
+  // fills the `path` text field — users can also type the path manually if
   // they know it. Name and id default to the folder basename on the
   // server when omitted, so the optional fields stay collapsed by default.
 
@@ -53,8 +49,8 @@
   const browseOwner = makeDocsOwner("docs-add-folder-browse");
 
   // Form state. path holds the absolute folder the user wants to add;
-  // browsePath tracks where we're navigating in the picker (which may
-  // differ when the user types into the path input directly).
+  // browsePath tracks the folder the browser shows (which may differ from
+  // path until the user picks it with "Use this folder").
   let path = $state("");
   let name = $state("");
   let id = $state("");
@@ -68,11 +64,15 @@
   let browsePath = $state("");
   let entries = $state<BrowseEntry[]>([]);
   let parent = $state<string>("");
+  let browseText = $state("");
   let showHidden = $state(false);
   let loadingBrowse = $state(false);
   let browseError = $state<string | null>(null);
   // The folder the last listing asked for, which Retry asks for again.
   let browseTarget = "";
+  // Counts the person's edits to the browser's path field, so a finishing
+  // listing doesn't overwrite what they typed meanwhile.
+  let browseTextEdits = 0;
   let browseExecution: AppExecution<void, never> | null = null;
 
   let error = $state<string | null>(null);
@@ -94,6 +94,7 @@
       browsePath = "";
       entries = [];
       parent = "";
+      browseText = "";
       browseError = null;
     }
     return () => {
@@ -112,6 +113,7 @@
     browseTarget = target;
     loadingBrowse = true;
     browseError = null;
+    const editsAtRequest = browseTextEdits;
     const requestedAPI = api;
     let execution: AppExecution<void, never> | undefined;
     const isCurrent = () => execution !== undefined && browseExecution === execution;
@@ -129,6 +131,12 @@
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => {
             if (!isCurrent()) return;
+            // The rows and path of the folder before this request no longer
+            // describe what the person asked for, so they can't be listed or
+            // picked while the error shows.
+            browsePath = "";
+            parent = "";
+            entries = [];
             browseError = describeError(failure, "Could not list folder");
           }),
           onSuccess: (result) => Effect.sync(() => {
@@ -136,6 +144,7 @@
             browsePath = result.path;
             parent = result.parent;
             entries = result.entries;
+            if (browseTextEdits === editsAtRequest) browseText = result.path;
           }),
         }),
         Effect.ensuring(Effect.sync(() => {
@@ -149,27 +158,14 @@
     browseExecution = execution;
   }
 
-  function navigateInto(entry: BrowseEntry): void {
-    loadBrowse(entry.path);
-  }
-
-  function navigateUp() {
-    if (!parent) return;
-    loadBrowse(parent);
-  }
+  // The listing and the path field agree. While a person's typed path hasn't
+  // been listed yet, or a listing is loading, "Use this folder" would pick a
+  // folder other than the one the field names.
+  let browseShowsText = $derived(!loadingBrowse && browsePath !== "" && browseText === browsePath);
 
   function useCurrentFolder() {
     path = browsePath;
   }
-
-  function selectEntry(entry: BrowseEntry) {
-    path = entry.path;
-  }
-
-  let visibleEntries = $derived(
-    showHidden ? entries : entries.filter((e) => !e.hidden),
-  );
-  let hiddenCount = $derived(entries.filter((e) => e.hidden).length);
 
   function submit(): void {
     if (saving) return;
@@ -271,10 +267,6 @@
     if (err instanceof Error) return err.message || fallback;
     return fallback;
   }
-
-  function refresh(): void {
-    loadBrowse(browsePath);
-  }
 </script>
 
 <Modal {open} title="Add folder" width={520} {onClose}>
@@ -310,93 +302,39 @@
       </label>
     {/if}
 
-    <Card class="docs-folder-picker" level="inset" padding="none" ariaLabel="Folder browser">
-      <div class="picker-head">
-        <IconButton
-          size="sm"
-          onclick={navigateUp}
-          disabled={!parent || loadingBrowse}
-          ariaLabel="Go up"
-        >
-          <ArrowUp size={13} strokeWidth={2} />
-        </IconButton>
-        <span class="picker-path" title={browsePath}>
-          {browsePath || (browseError ? "" : "Loading…")}
-        </span>
-        <IconButton
-          size="sm"
-          onclick={refresh}
-          disabled={loadingBrowse}
-          ariaLabel="Refresh"
-        >
-          <RefreshCw size={13} strokeWidth={2} />
-        </IconButton>
-        <Button
-          size="sm"
-          onclick={useCurrentFolder}
-          disabled={loadingBrowse || !browsePath}
-        >
-          Use this folder
-        </Button>
-      </div>
-
-      <ul class="picker-list" aria-label="Subfolders" {@attach overlayScrollbars({ axis: "y" })}>
-        {#if browseError}
-          <li class="picker-msg error">
-            {browseError}
-            <Button size="sm" onclick={() => loadBrowse(browseTarget)}>Retry</Button>
-          </li>
-        {:else if loadingBrowse && entries.length === 0}
-          <li class="picker-msg muted">Loading…</li>
-        {:else if visibleEntries.length === 0}
-          <li class="picker-msg muted">No subfolders here.</li>
-        {:else}
-          {#each visibleEntries as entry (entry.path)}
-            <li>
-              <button
-                type="button"
-                class="picker-row"
-                class:selected={entry.path === path}
-                onclick={() => selectEntry(entry)}
-                ondblclick={() => navigateInto(entry)}
-              >
-                <FolderIcon size={13} strokeWidth={1.75} />
-                <span class="picker-row-name" class:hidden={entry.hidden}>
-                  {entry.name}
-                </span>
-                <span
-                  class="picker-row-open"
-                  role="presentation"
-                  onclick={(event) => {
-                    event.stopPropagation();
-                    navigateInto(entry);
-                  }}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      navigateInto(entry);
-                    }
-                  }}
-                  aria-label={`Open ${entry.name}`}
-                  title="Open"
-                  tabindex="-1"
-                >
-                  <FolderOpen size={13} strokeWidth={1.75} />
-                </span>
-              </button>
-            </li>
-          {/each}
-        {/if}
-      </ul>
-
-      {#if hiddenCount > 0}
-        <Checkbox
-          class="picker-hidden-toggle"
-          bind:checked={showHidden}
-          label={`Show hidden (${hiddenCount})`}
-        />
+    <div class="docs-folder-picker">
+      <FolderBrowser
+        path={loadingBrowse ? "" : browsePath}
+        parent={loadingBrowse ? "" : parent}
+        folders={loadingBrowse ? [] : entries}
+        class={browseError ? "picker-failed" : ""}
+        pathLabel="Folder to browse"
+        emptyLabel={loadingBrowse ? "Loading…" : browseError ? "" : "No subfolders here."}
+        bind:text={
+          () => browseText,
+          (value) => {
+            browseText = value;
+            browseTextEdits++;
+          }
+        }
+        bind:showHidden
+        onnavigate={(target) => loadBrowse(target || browseTarget)}
+      />
+      {#if browseError}
+        <p class="picker-error">
+          {browseError}
+          <Button size="sm" onclick={() => loadBrowse(browseTarget)}>Retry</Button>
+        </p>
       {/if}
-    </Card>
+      <Button
+        class="picker-use"
+        size="sm"
+        onclick={useCurrentFolder}
+        disabled={!browseShowsText}
+      >
+        Use this folder
+      </Button>
+    </div>
 
     <Button
       class="advanced-toggle"
@@ -482,114 +420,45 @@
     font-weight: 400;
   }
 
-  :global(.docs-folder-picker) {
-    overflow: hidden;
+  .docs-folder-picker {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
   }
 
-  .picker-head {
+  .picker-error {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--border-default);
-    background: var(--bg-surface);
-  }
-
-  .picker-path {
-    flex: 1;
-    font-family: var(--font-mono, monospace);
-    font-size: var(--font-size-xs);
-    color: var(--text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    direction: rtl;
-    text-align: left;
-  }
-
-  .picker-list {
-    max-height: 220px;
-    overflow-y: auto;
-    list-style: none;
+    justify-content: space-between;
+    gap: var(--space-4);
     margin: 0;
-    padding: 4px 0;
-  }
-
-  .picker-row {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border: none;
-    background: none;
-    text-align: left;
-    cursor: pointer;
-    color: var(--text-primary);
-    font-size: var(--font-size-sm);
-  }
-
-  .picker-row:hover {
-    background: var(--bg-surface-hover);
-  }
-
-  .picker-row.selected {
-    background: var(--bg-surface-active, var(--bg-surface-hover));
-  }
-
-  .picker-row-name {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .picker-row-name.hidden {
-    color: var(--text-muted);
-    font-style: italic;
-  }
-
-  .picker-row-open {
-    width: 22px;
-    height: 22px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-sm);
-    color: var(--text-muted);
-  }
-
-  .picker-row-open:hover {
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
-  }
-
-  .picker-msg {
-    padding: 8px 10px;
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-    list-style: none;
-  }
-
-  .picker-msg.error {
     color: var(--accent-red);
+    font-size: var(--font-size-sm);
   }
 
-  :global(.picker-hidden-toggle) {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 6px 10px;
-    border-top: 1px solid var(--border-default);
-    background: var(--bg-surface);
+  /* A phone's dialog is as tall as its screen, so a shorter list keeps the
+   * actions below it from scrolling out of view. */
+  @media (max-width: 640px) {
+    .docs-folder-picker :global(.kit-folder-browser__scroll) {
+      height: min(320px, 28vh);
+    }
   }
 
-  :global(.picker-hidden-toggle .kit-checkbox__label) {
-    color: var(--text-muted);
-    font-size: var(--font-size-xs);
+  /* A failed listing has no rows to show, so the empty frame goes and the
+   * error line sits under the path field. */
+  .docs-folder-picker :global(.picker-failed .kit-folder-browser__frame) {
+    display: none;
   }
 
+  :global(.picker-use) {
+    align-self: flex-start;
+  }
+
+  /* Sets the unrelated advanced toggle further from the picker's Use button
+   * than the picker's own rows sit from each other. */
   :global(.advanced-toggle) {
     align-self: flex-start;
+    margin-top: var(--space-4);
   }
 
   .modal-hint {

@@ -9,6 +9,7 @@
   import type { FleetHub } from "../../api/generated/models/fleetHub.js";
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
+  import RestartSetting from "../settings/RestartSetting.svelte";
   import { repoImportProviders } from "../settings/repoImportProviders.js";
   import AgentSetupHelp from "./AgentSetupHelp.svelte";
 
@@ -29,10 +30,10 @@
   let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, hubResolved, busy, children }: Props = $props();
   let expanded = $state("");
   let showOther = $state<boolean | null>(null);
-  let githubSignIn = $state(false);
   let accountsLoaded = $state(false);
   let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
   let restartRequired = $state(false);
+  let restartGitHub = $state(false);
   let accountsVersion = 0;
   const ghReady = $derived(githubAccount(tooling).ready);
   const tokenFailed = $derived(Boolean(tooling?.github_token?.source) && tooling?.github_token?.ready === false);
@@ -54,9 +55,8 @@
   }
   function refreshAccounts(): void {
     const version = ++accountsVersion;
-    void listAccounts().then(({ accounts, githubSignIn: enabled }) => {
+    void listAccounts().then(({ accounts }) => {
       if (version !== accountsVersion) return;
-      githubSignIn = enabled;
       for (const account of accounts) {
         const key = `${account.kind}/${account.host}`;
         connected[key] = { ...account, login: connected[key]?.login || "" };
@@ -100,17 +100,18 @@
                 <CopyCommand command={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" />
               {/if}
               {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}<span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.</span>{/each}
-              {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} {githubSignIn} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
+              {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
                 accountsVersion++;
                 connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
                 restartRequired ||= restart;
-                if (!restart) expanded = "";
+                restartGitHub ||= restart && provider.id === "github";
+                if (!restart && provider.id !== "github") expanded = "";
                 if (provider.id === "github" && !restart) onCheckAgain();
               }} />{/if}
               {#if retryError}<p role="alert">{retryError}</p>{/if}
               <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
             {:else if canConnect}
-              <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? "Sign in with GitHub" : "Connect"}</Button></div>
+              <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? "Connect with a token" : "Connect"}</Button></div>
             {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
               <Button disabled={busy} onclick={() => { expanded = provider.id; }}>Details</Button>
             {/if}
@@ -119,7 +120,7 @@
       {/if}
     {/each}
   </div>
-  {#if restartRequired}<p>Restart Forge to use this token.</p>{/if}
+  {#if restartRequired}<RestartSetting onRestarted={() => { const github = restartGitHub; restartRequired = false; restartGitHub = false; refreshAccounts(); if (github) onCheckAgain(); }}>Restart Forge to use this token.</RestartSetting>{/if}
   {@render children?.()}
   {#if tooling && accountsLoaded && hubResolved && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>
@@ -202,6 +203,10 @@
 
   .enterprise-hint {
     overflow-wrap: anywhere;
+  }
+
+  .provider-copy > p[role="alert"] {
+    white-space: pre-line;
   }
 
   .account-actions span {

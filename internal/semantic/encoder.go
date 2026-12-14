@@ -2,10 +2,12 @@ package semantic
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/tracing"
@@ -25,6 +27,10 @@ const recipe = "forge.semantic/v1"
 // 2000 runes stays under common embedding model context limits.
 var splitOptions = vector.SplitOptions{MaxRunes: 2000, Overlap: 200}
 
+// ErrModelUnavailable marks a request that failed because the local embedding
+// model is missing or can't start; Settings can download it again.
+var ErrModelUnavailable = errors.New("local embedding model unavailable")
+
 // Encoder embeds documents and queries through one configured endpoint.
 type Encoder struct {
 	client                       *embedclient.Client
@@ -35,6 +41,9 @@ type Encoder struct {
 	options                      embedclient.Options
 	defaultBatch, defaultTimeout bool
 	localSlot                    chan struct{}
+	// missing is set when the last endpoint lookup found the local model
+	// missing, and cleared by one that found it.
+	missing atomic.Bool
 }
 
 // NewEncoder builds an encoder from the [embeddings] configuration. It
@@ -104,7 +113,7 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 	if e.resolve == nil {
 		return options, false, nil
 	}
-	endpoint, builtin, err := e.resolve(ctx)
+	endpoint, builtin, err := e.resolveEndpoint(ctx)
 	if err != nil {
 		return options, false, err
 	}
@@ -118,6 +127,14 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 		}
 	}
 	return options, builtin, nil
+}
+
+// resolveEndpoint resolves the endpoint and records whether the local model
+// is missing; a canceled or failed lookup leaves the record as it was.
+func (e *Encoder) resolveEndpoint(ctx context.Context) (string, bool, error) {
+	endpoint, builtin, err := e.resolve(ctx)
+	e.missing.Store(errors.Is(err, ErrModelUnavailable) || err != nil && e.missing.Load())
+	return endpoint, builtin, err
 }
 
 func (e *Encoder) clientForRequest(ctx context.Context) (*embedclient.Client, error) {

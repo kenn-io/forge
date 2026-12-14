@@ -22,6 +22,8 @@ export interface WorkspaceResponse {
   commit_attribution?: Attribution;
   commits_ahead?: number;
   commits_behind?: number;
+  /** Commits on the worktree's HEAD or on a branch deleting the workspace removes that the requested pr_head lacks. Omitted unless pr_head was requested and git could count them. */
+  commits_not_in_pr_head?: number;
   /** True when the current branch has no upstream and commits_ahead/commits_behind instead compare against the provider's locally fetched pull-request head ref, as for fork pull requests. The counts name no push or pull target, so clients must not offer branch sync for them. */
   commits_vs_pr_head?: boolean;
   /** True when this response represents a workspace newly created by this request; absent when an existing workspace was returned or on reads. */

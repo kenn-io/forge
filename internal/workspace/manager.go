@@ -31,7 +31,6 @@ import (
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
-	gitcmd "go.kenn.io/kit/git/cmd"
 	managed "go.kenn.io/kit/git/managed"
 	gitremote "go.kenn.io/kit/git/remote"
 	"go.kenn.io/kwt/worktree"
@@ -49,6 +48,7 @@ import (
 type Manager struct {
 	executionWorker           config.ExecutionWorker
 	credentialHelper          string
+	gitCredentialCommand      []string
 	db                        *db.DB
 	worktreeDir               string
 	clones                    *gitclone.Manager
@@ -71,6 +71,7 @@ type Manager struct {
 	retryMu                   sync.Mutex
 	retryQueued               map[string]bool
 	runtimeTmuxMu             sync.Mutex
+	terminalLocks             terminalLocks
 	issueBranchSlugEnabled    bool
 	summaryCacheMu            sync.RWMutex
 	summaryCache              []WorkspaceSummary
@@ -211,6 +212,7 @@ var (
 	ErrWorkspaceDuplicate            = errors.New("workspace already exists")
 	ErrWorkspaceRepositoryUnresolved = errors.New("workspace repository identity is unresolved")
 	ErrWorkspaceInvalidState         = errors.New("workspace invalid state")
+	ErrRepositoryHasNoCommits        = errors.New("repository has no commits")
 	errWorkspaceOwnershipMarker      = errors.New("workspace ownership marker failed")
 	// ErrInvalidBranchName lets HTTP handlers map a rejected branch to a
 	// validation response with errors.Is instead of matching on the git
@@ -971,15 +973,32 @@ func (m *Manager) CreateAdHoc(
 	return ws, nil
 }
 
+// CreateKataTaskFromProject persists a Kata workspace rooted in a local project.
+func (m *Manager) CreateKataTaskFromProject(ctx context.Context, project *db.Project, metadata db.WorkspaceKataMetadata) (*Workspace, error) {
+	return m.createWorkspaceFromProject(ctx, project, kataWorkspaceBranch(kataTaskBranchID(metadata), metadata.Title), &metadata)
+}
+
 // CreateAdHocFromProject persists an ad-hoc workspace rooted in a local project.
 func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Project, opts CreateAdHocOptions) (*Workspace, error) {
+	return m.createWorkspaceFromProject(ctx, project, opts.BranchName, nil)
+}
+
+func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Project, branchName string, metadata *db.WorkspaceKataMetadata) (*Workspace, error) {
 	id, err := newWorkspaceID()
 	if err != nil {
 		return nil, err
 	}
-	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, opts.BranchName, id, false, true)
+	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, branchName, id, false, true)
 	if err != nil {
+		if errors.Is(err, ErrInvalidBranchName) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("check that %s is an accessible Git repository: %w", project.LocalPath, err)
+	}
+	if _, hasCommit, err := gitRefSHA(ctx, project.LocalPath, "HEAD"); err != nil {
 		return nil, err
+	} else if !hasCommit {
+		return nil, ErrRepositoryHasNoCommits
 	}
 	repoDir := filepath.Join(m.worktreeDir, "local", project.ID)
 	ws := &Workspace{
@@ -988,6 +1007,18 @@ func (m *Manager) CreateAdHocFromProject(ctx context.Context, project *db.Projec
 		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating",
 	}
 	setAdHocWorkspaceIdentity(ws, repoDir, branch, branch)
+	if metadata != nil {
+		ws.ItemType = db.WorkspaceItemTypeKataTask
+		ws.ItemKey = db.KataWorkspaceItemKey(*metadata)
+		ws.KataMetadata = metadata
+		if err := m.db.InsertWorkspace(ctx, ws); err != nil {
+			if isUniqueConstraintError(err) {
+				return nil, fmt.Errorf("%w: %w", ErrWorkspaceDuplicate, err)
+			}
+			return nil, fmt.Errorf("insert workspace: %w", err)
+		}
+		return ws, nil
+	}
 	if err := m.persistAdHocWorkspace(ctx, ws, repoDir, project.LocalPath, requested, attempt, nil); err != nil {
 		return nil, fmt.Errorf("insert workspace: %w", err)
 	}
@@ -1542,6 +1573,11 @@ func (m *Manager) SetupWithOptions(
 	nextStage("finalize")
 	if err := m.configureExecutionWorktree(ctx, ws.WorktreePath, remote, ws.ProjectID != ""); err != nil {
 		return m.failSetup(ctx, ws.ID, workspaceSetupStageWorktree, err)
+	}
+	// Without the helper the workspace still works; only Git commands run in it
+	// lose Forge's token.
+	if err := m.configureGitCredentialHelper(ctx, ws, ws.WorktreePath); err != nil {
+		slog.Warn("configure workspace git credential helper", "workspace_id", ws.ID, "err", err)
 	}
 	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
 		branchErr := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {
@@ -3175,7 +3211,7 @@ func (m *Manager) addWorktreeLocked(
 		if err != nil {
 			return "", err
 		}
-		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+		if exists && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 			if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: branch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 				return "", err
 			}
@@ -3400,7 +3436,7 @@ func (m *Manager) addIssueWorktree(
 	if err != nil {
 		return "", err
 	}
-	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc {
+	if exists && ws.WorkspaceBranch != workspaceBranchUnknown && ws.ItemType != db.WorkspaceItemTypeAdHoc && (ws.ProjectID == "" || ws.ItemType != db.WorkspaceItemTypeKataTask) {
 		if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
 			return "", err
 		}
@@ -3593,17 +3629,8 @@ func (m *Manager) Delete(
 		return nil, ErrWorkspaceNotFound
 	}
 
-	// Deleting a workspace on an external worktree leaves its files in place.
-	if !force && !ws.ExternalWorktree {
-		files, checkErr := dirtyFiles(ctx, ws.WorktreePath)
-		if checkErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
-			// Worktree may be missing/corrupt — surface as a
-			// dirty-state response so the UI can offer force-delete.
-			return []string{
-				fmt.Sprintf("(dirty check failed: %v)", checkErr),
-			}, nil
-		}
-		if len(files) > 0 {
+	if !force {
+		if files := m.unforcedDeleteBlockers(ctx, ws); len(files) > 0 {
 			return files, nil
 		}
 	}
@@ -3631,6 +3658,22 @@ func (m *Manager) Delete(
 	m.removeWorkspaceSummaryFromCache(id)
 	m.rexLocks.Delete(id)
 	return nil, nil
+}
+
+// unforcedDeleteBlockers lists what makes a delete without force keep the
+// workspace. Empty means the delete goes ahead.
+func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []string {
+	// Deleting a workspace on an external worktree leaves its files in place.
+	if ws.ExternalWorktree {
+		return nil
+	}
+	files, err := dirtyFiles(ctx, ws.WorktreePath)
+	if err != nil && !m.rexCheckoutRolledBack(ctx, ws) {
+		// Worktree may be missing/corrupt — surface as a
+		// dirty-state response so the UI can offer force-delete.
+		return []string{fmt.Sprintf("(dirty check failed: %v)", err)}
+	}
+	return files
 }
 
 // RequestRetry prepares an errored workspace for another setup
@@ -3857,7 +3900,7 @@ func quarantineOrphanedWorkspacePath(
 	}
 	moved, err := worktree.Quarantine(ctx, worktree.QuarantineOptions{
 		Path: worktreePath, Destination: recoveryPath,
-		Runner: gitcmd.New().WithConfig("core.hooksPath", "/dev/null"), RunGit: runRepositoryWorktreeGit,
+		Runner: procutil.GitRunner().WithConfig("core.hooksPath", "/dev/null"), RunGit: runRepositoryWorktreeGit,
 	})
 	if err != nil {
 		return fmt.Errorf("preserve orphaned workspace path: %w", err)
@@ -4408,6 +4451,16 @@ func (m *Manager) ReapOrphanTmuxSessions(ctx context.Context) error {
 // clients about passes that changed state.
 func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneHooks) (bool, error) {
 	changed := false
+	// Read records first so a workspace or agent created during the tmux
+	// listing waits for the next prune instead of being judged by an old list.
+	workspaces, err := m.db.ListWorkspaces(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list workspaces: %w", err)
+	}
+	storedSessions, err := m.db.ListAllWorkspaceRuntimeTmuxSessions(ctx)
+	if err != nil {
+		return false, err
+	}
 	sessions, err := m.listTmuxSessions(ctx)
 	if err != nil {
 		return false, err
@@ -4428,10 +4481,6 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 		live[session] = true
 	}
 
-	storedSessions, err := m.db.ListAllWorkspaceRuntimeTmuxSessions(ctx)
-	if err != nil {
-		return false, err
-	}
 	for _, stored := range storedSessions {
 		if stored.TmuxSession == "" || live[stored.TmuxSession] {
 			continue
@@ -4459,10 +4508,6 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 	if hooks.HoldWorkspaceStatus != nil && hooks.HoldWorkspaceStatus() {
 		return changed, nil
 	}
-	workspaces, err := m.db.ListWorkspaces(ctx)
-	if err != nil {
-		return changed, fmt.Errorf("list workspaces: %w", err)
-	}
 	for _, ws := range workspaces {
 		if ws.Status != "ready" ||
 			ws.TmuxSession == "" ||
@@ -4472,6 +4517,19 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 		if m.usesPtyOwnerForWorkspace(&ws) || ws.TerminalBackend == TerminalBackendRex {
 			continue
 		}
+		unlock, err := m.terminalLocks.acquire(ctx, ws.ID)
+		if err != nil {
+			return changed, err
+		}
+		exists, err := m.tmuxSessionExists(ctx, ws.TmuxSession)
+		if err != nil {
+			unlock()
+			return changed, err
+		}
+		if exists {
+			unlock()
+			continue
+		}
 		msg := "tmux session is no longer running: " + ws.TmuxSession
 		slog.Debug(
 			"mark workspace missing tmux session",
@@ -4479,6 +4537,7 @@ func (m *Manager) PruneMissingTmuxSessions(ctx context.Context, hooks TmuxPruneH
 			"tmux_session", ws.TmuxSession,
 		)
 		updated, err := m.db.MarkReadyWorkspaceError(ctx, ws.ID, msg)
+		unlock()
 		if err != nil {
 			return changed, err
 		}
@@ -6122,6 +6181,13 @@ func (m *Manager) updateWorkspaceStatus(
 func (m *Manager) updateWorkspaceStatusWithContext(
 	ctx context.Context, id, status string, errMsg *string,
 ) error {
+	if status == "ready" {
+		unlock, err := m.terminalLocks.acquire(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	return m.db.UpdateWorkspaceStatus(
 		ctx, id, status, errMsg,
 	)
@@ -6142,6 +6208,11 @@ func (m *Manager) completeRecoveredWorkspaceSetup(
 ) error {
 	persistCtx, cancel := m.persistenceContext(ctx)
 	defer cancel()
+	unlock, err := m.terminalLocks.acquire(persistCtx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return m.db.CompleteRecoveredWorkspaceSetup(persistCtx, id, branch)
 }
 
@@ -6241,7 +6312,7 @@ func workspaceGitCommand(
 	// kit's automation defaults: no inherited GIT_* hook state, no global or
 	// system config, and no terminal prompts. Callers remain responsible for
 	// wrapping commands in procutil when they need the shared capacity guard.
-	runner := gitcmd.New()
+	runner := procutil.GitRunner()
 	runner.Env = procutil.RemoveEnvironmentVariable(runner.Env, "KENN_FORGE_ROBOREV_AUTH_KEY")
 	return runner.Command(ctx, dir, args...)
 }

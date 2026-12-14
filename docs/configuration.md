@@ -126,6 +126,21 @@ Setting `token_file` or `token_env` on an exact repository overrides broader
 credentials. Forge skips any empty file or variable. Because Forge reads token
 files on each request, replacing a file atomically rotates that credential.
 
+Forge reads a secret file only if other users cannot read or change it. This
+covers token files, GitHub App private keys, fleet enrollment secrets, devbox
+worker tokens, and activity relay credentials. The file must be 64 KiB or less
+and meet one of these rules:
+
+- **Linux and macOS.** You own it and its mode is `0600` or `0400`
+  (`chmod 600 <file>`), or root owns it and only root can write it. No folder
+  above it may be writable by other users. On Linux, Forge also refuses a file
+  on a network file system (such as NFS) or a FUSE mount.
+- **Windows.** Only your account has access:
+  `icacls <file> /inheritance:r /grant:r "%USERNAME%:F"`.
+
+A GitHub App key saved by an earlier `kenn-forge github-app create` on Windows
+needs that `icacls` command once.
+
 If you do not set a token source for a host, Forge reuses the credential the
 provider's CLI stores for that host:
 
@@ -543,19 +558,31 @@ agents can find work by meaning instead of keywords, for example when building
 a worklist about "flaky CI" or looking for duplicates of a bug. Code and diffs
 are never embedded.
 
-To enable local search, run `kenn-forge embeddings local`. Forge prefers a
-running Ollama with Nomic, then the shared built-in server. With your consent,
-setup downloads missing shared assets. Run setup again if you want to switch
-from automatic discovery or a configured endpoint to the built-in server; a
-configured endpoint takes precedence over `local_embeddings = "builtin"`.
-Restart Forge after setup.
+To enable local search, open **Settings → Search by meaning**, click
+**Turn on**, then **Restart now**. You can also run
+`kenn-forge embeddings local` and restart Forge. The built-in model is Granite
+30M; Intel Macs use Nomic through Ollama. Forge downloads missing shared assets
+once you approve.
+If the local model later goes missing, the same panel offers **Turn on**
+again. Run the command again if you want to switch from automatic discovery
+or a configured endpoint to the built-in server; a configured endpoint takes
+precedence over `local_embeddings = "builtin"`.
+An existing stock local Nomic configuration moves to Granite on the next start
+and rebuilds its index. Set `[embeddings] base_url` to keep using another server.
+
+To turn search by meaning off, click **Turn off** in the same panel, then
+**Restart now**. Forge saves `search_by_meaning_off = true` and stays off on
+every later start, even with an `[embeddings]` endpoint, a listed shared server,
+or the shared choice. Other apps' search by meaning, the shared choice, and the
+downloaded model are left as they are. **Turn on** or
+`kenn-forge embeddings local` clears the setting.
 
 Turning on the built-in server records a shared choice. When another Kenn app
 records that choice, the Forge that syncs providers enables the built-in server
 at its next launch if it has no embeddings configuration. Ollama setup stays
 local to Forge, and a saved built-in configuration enables Forge without
 recording shared consent. Forge has no setting or command to clear the shared
-choice.
+choice; **Turn off** keeps only Forge off.
 
 The shared choice can also name an embedding server and the apps allowed to
 send text there. When it lists `kenn-forge` and Forge has no embeddings
@@ -593,11 +620,14 @@ endpoints and discovered Ollama default to 32 inputs and a 30-second timeout.
 
 The Forge that syncs providers builds the index in `semantic.db` under
 `data_dir` after each sync and serves searches for its whole fleet. Changing
-`[embeddings]` or `local_embeddings` requires a restart. If you switch a
+`[embeddings]`, `local_embeddings`, or `search_by_meaning_off` requires a
+restart. If you switch a
 compatible Nomic recipe to the built-in server, Forge keeps the existing index.
 Changing the model, width, fingerprint salt, or prefix rebuilds the index, and
-searches return partial results while the backfill runs. The index is derived
-data. Deleting `semantic.db` only costs a rebuild.
+searches return partial results while the backfill runs. After you first turn
+on search by meaning, results are also incomplete until Forge finishes indexing
+existing pull requests and issues. The index is derived data. Deleting
+`semantic.db` only costs a rebuild.
 
 ## Workspace agents
 
@@ -945,7 +975,11 @@ one Kata daemon.
 
 Forge reads Kata daemon definitions from `$KATA_HOME/config.toml`, or from
 `~/.kata/config.toml` when `KATA_HOME` is unset. Daemon credentials and URLs
-stay in Kata's catalog rather than in Forge configuration.
+stay in Kata's catalog rather than in Forge configuration. Without a catalog
+file, or with one that lists no daemons, Forge uses the Kata running on this
+computer on its default storage, named `local`. The local fallback and `local = true` entries find the running Kata through
+its runtime directory, which follows `KATA_HOME` and `KATA_DB` when set and
+ignores `KATA_DSN` and `[storage].dsn`.
 
 To see which repository each Kata project uses for workspace creation, open
 **Settings → Kata mappings**. When automatic matching does not pick the right

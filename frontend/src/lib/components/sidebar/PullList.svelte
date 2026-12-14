@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NoCodeHostRepos from "./NoCodeHostRepos.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
@@ -157,6 +158,17 @@
   const useCompactFilters = $derived(
     sidebarWidth <= COMPACT_FILTER_MAX_WIDTH,
   );
+  // Only animate compact/expanded swaps after the mode changes on resize;
+  // playing the collapse-in transform on initial mount shifts the compact
+  // trigger and its anchored dropdown for the first 120ms.
+  let lastCompactFilters: boolean | undefined;
+  function trackCompactFilterTransition(node: HTMLElement): void {
+    const compact = useCompactFilters;
+    if (lastCompactFilters !== undefined && compact !== lastCompactFilters) {
+      node.dataset.animateFilterMode = "true";
+    }
+    lastCompactFilters = compact;
+  }
   const useIconOnlyLocalFilters = $derived(
     sidebarWidth <= LOCAL_FILTER_ICON_ONLY_MAX_WIDTH,
   );
@@ -450,7 +462,11 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="pull-list" onkeydown={handleSelectionKeys}>
-  <div class="filter-bar" class:filter-bar--compact={useCompactFilters}>
+  <div
+    class="filter-bar"
+    class:filter-bar--compact={useCompactFilters}
+    {@attach trackCompactFilterTransition}
+  >
     <ListCountChip count={visiblePulls.length} capped={pulls.isListCapped()} noun="PRs" />
     <div class="state-toggle">
       {#each filterMenu.state.items as item (item.id)}
@@ -464,8 +480,8 @@
     </div>
     <div class="compact-filter-menu">
       <FilterDropdown
-        label="Filters"
-        title="Filters"
+        label="Filter"
+        title="Filter"
         active={filterMenu.changed}
         badgeCount={filterMenu.filterCount}
         sections={filterMenu.sections}
@@ -479,8 +495,8 @@
       class:local-filter-menu--icon-only={useIconOnlyLocalFilters}
     >
       <FilterDropdown
-        label="PR filters"
-        title="PR filters"
+        label="Filter"
+        title="Filter"
         active={filterMenu.filterCount > 0}
         badgeCount={filterMenu.filterCount}
         sections={filterMenu.filterSections}
@@ -547,8 +563,7 @@
     ]}
   >
     {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <p class="state-message">No repositories configured.<br />
-        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button></p>
+      <NoCodeHostRepos />
     {:else if pulls.isLoading() && pulls.getPulls().length === 0}
       <p class="state-message">Loading…</p>
     {:else if pulls.getError() !== null && pulls.getPulls().length === 0}
@@ -750,18 +765,6 @@
     color: var(--accent-red);
   }
 
-  .settings-link {
-    color: var(--accent-blue);
-    cursor: pointer;
-    font-size: var(--font-size-md);
-    margin-top: 4px;
-    display: inline-block;
-  }
-
-  .settings-link:hover {
-    text-decoration: underline;
-  }
-
   .sync-message {
     display: flex;
     align-items: center;
@@ -793,7 +796,6 @@
     background: var(--bg-inset);
     border-radius: 6px;
     padding: 2px;
-    animation: sidebar-filter-pop-out 120ms ease-out;
     transform-origin: right center;
   }
 
@@ -870,7 +872,6 @@
     background: var(--bg-inset);
     border-radius: 6px;
     padding: 2px;
-    animation: sidebar-filter-pop-out 120ms ease-out;
     transform-origin: right center;
   }
   .group-btn {
@@ -900,6 +901,14 @@
 
   .filter-bar--compact .compact-filter-menu {
     display: block;
+  }
+
+  .filter-bar:global([data-animate-filter-mode]) .state-toggle,
+  .filter-bar:global([data-animate-filter-mode]) .group-toggle {
+    animation: sidebar-filter-pop-out 120ms ease-out;
+  }
+
+  .filter-bar:global([data-animate-filter-mode]).filter-bar--compact .compact-filter-menu {
     animation: sidebar-filter-collapse-in 120ms ease-out;
   }
 
@@ -926,9 +935,9 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .state-toggle,
-    .group-toggle,
-    .filter-bar--compact .compact-filter-menu {
+    .filter-bar:global([data-animate-filter-mode]) .state-toggle,
+    .filter-bar:global([data-animate-filter-mode]) .group-toggle,
+    .filter-bar:global([data-animate-filter-mode]).filter-bar--compact .compact-filter-menu {
       animation: none;
     }
   }

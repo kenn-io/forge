@@ -73,6 +73,16 @@ func (s *Handler) admitWorkerRepository(ctx context.Context, repository db.Works
 	return credential, nil
 }
 
+func checkServiceLaunchSpec(credential *devbox.Credential, spec *db.WorkspaceLaunchSpec) error {
+	if credential == nil || !credential.Service || spec == nil || spec.ItemType != db.WorkspaceItemTypePullRequest {
+		return nil
+	}
+	if spec.Pull == nil || spec.Pull.HeadRepoKind != "same_repo" {
+		return httpapi.Forbidden("service accounts cannot open workspaces for cross-repository pull requests", nil)
+	}
+	return nil
+}
+
 func (s *Handler) createWorkerWorkspace(ctx context.Context, input *struct{ Body WorkerCreateRequest }) (*createWorkspaceOutput, error) {
 	request := input.Body
 	if request.SourceRevision != "" && (request.LaunchSpec != nil || request.ReuseExistingBranch || !db.ValidSourceRevision(request.SourceRevision)) {
@@ -86,7 +96,11 @@ func (s *Handler) createWorkerWorkspace(ctx context.Context, input *struct{ Body
 			return nil, workspaceLaunchSpecProblem(err)
 		}
 	}
-	if _, err := s.admitWorkerRepository(ctx, request.Repository); err != nil {
+	credential, err := s.admitWorkerRepository(ctx, request.Repository)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkServiceLaunchSpec(credential, request.LaunchSpec); err != nil {
 		return nil, err
 	}
 	if request.LaunchSpec == nil {
@@ -105,7 +119,6 @@ func (s *Handler) createWorkerWorkspace(ctx context.Context, input *struct{ Body
 		return &createWorkspaceOutput{Status: http.StatusAccepted, Body: result.Workspace}, nil
 	}
 	var ws *workspace.Workspace
-	var err error
 	if request.LaunchSpec.ItemType == db.WorkspaceItemTypePullRequest {
 		if request.LaunchSpec.Pull == nil || request.LaunchSpec.Pull.BaseBranch == "" {
 			return nil, httpapi.Validation("launch_spec.pull", "worker context requires the pull request base branch")
@@ -141,7 +154,11 @@ func (s *Handler) refreshWorkerContext(ctx context.Context, input *struct {
 	if err := input.Body.RequireVisible(s.now().UTC()); err != nil {
 		return nil, workspaceLaunchSpecProblem(err)
 	}
-	if _, err := s.admitWorkerRepository(ctx, input.Body.Repository); err != nil {
+	credential, err := s.admitWorkerRepository(ctx, input.Body.Repository)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkServiceLaunchSpec(credential, &input.Body); err != nil {
 		return nil, err
 	}
 	if _, err := s.db.PutRefreshedWorkspaceLaunchSpec(ctx, input.ID, input.Body); err != nil {

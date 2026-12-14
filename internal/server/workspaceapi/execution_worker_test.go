@@ -90,8 +90,9 @@ func TestExecutionWorkerLocalProjectRoutes(t *testing.T) {
 
 // serveWorkerCredential answers broker credential requests on a Unix socket
 // with a credential for the given integer GitHub repository ID.
-func serveWorkerCredential(t *testing.T, repositoryID int64) string {
+func serveWorkerCredential(t *testing.T, repositoryID int64, service ...bool) string {
 	t.Helper()
+	isService := len(service) > 0 && service[0]
 	dir, err := os.MkdirTemp("/tmp", "forge-broker-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
@@ -103,7 +104,7 @@ func serveWorkerCredential(t *testing.T, repositoryID int64) string {
 			w.Header().Set("Content-Type", "application/json")
 			assert.NoError(t, json.NewEncoder(w).Encode(devbox.Credential{
 				Token: "fixture-token", ExpiresAt: time.Now().Add(time.Hour),
-				Writable: true, GitHubUserID: 1234, RepositoryID: repositoryID,
+				Writable: true, Service: isService, GitHubUserID: 1234, RepositoryID: repositoryID,
 				DefaultBranch: "main",
 			}))
 		}),
@@ -167,6 +168,82 @@ func TestAdmitWorkerRepositoryUsesIntegerRepositoryID(t *testing.T) {
 			assert.Equal("acme", entry.Repository.Owner)
 			assert.Equal("widget", entry.Repository.Name)
 			assert.Equal("main", entry.Repository.DefaultBranch)
+		})
+	}
+}
+
+func TestExecutionWorkerServiceAccountRefusesForkPullRequestLaunchSpec(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC)
+	newSpec := func(kind, cloneURL string) db.WorkspaceLaunchSpec {
+		return db.WorkspaceLaunchSpec{
+			Version: db.WorkspaceLaunchSpecVersion,
+			Repository: db.WorkspaceLaunchRepository{
+				Provider: "github", PlatformHost: "github.com",
+				Key: platform.RepositoryIDKey(4242), Owner: "acme", Name: "widget",
+				CloneURL: "https://github.com/acme/widget.git", DefaultBranch: "main",
+			},
+			ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 7, ItemKey: "7",
+			GitHeadRef: "feature", SourceTitle: "Test PR", SourceURL: "https://github.com/acme/widget/pull/7",
+			Pull: &db.WorkspaceLaunchPull{
+				BaseBranch: "main", HeadBranch: "feature", HeadRepoKind: kind,
+				HeadRepoCloneURL: cloneURL, SnapshotRevision: 1,
+			},
+			SourceVisible: true, IssuedAt: now, SourceVisibleUntil: now.Add(db.WorkspaceLaunchSpecVisibilityLease),
+		}
+	}
+
+	for _, tc := range []struct {
+		name         string
+		service      bool
+		headRepoKind string
+		cloneURL     string
+		wantStatus   int
+	}{
+		{name: "service account refuses fork PR", service: true, headRepoKind: "fork", cloneURL: "https://github.com/contributor/widget.git", wantStatus: http.StatusForbidden},
+		{name: "service account refuses unknown head PR", service: true, headRepoKind: "unknown", wantStatus: http.StatusForbidden},
+		{name: "service account admits same_repo PR", service: true, headRepoKind: "same_repo", wantStatus: http.StatusAccepted},
+		{name: "developer account admits fork PR", service: false, headRepoKind: "fork", cloneURL: "https://github.com/contributor/widget.git", wantStatus: http.StatusAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.Open(t)
+			manager := workspacetest.NewManager(t, database, t.TempDir())
+			manager.SetNow(func() time.Time { return now })
+			socket := serveWorkerCredential(t, 4242, tc.service)
+			workerCfg := config.ExecutionWorker{Enabled: true, GitHubUserID: 1234, BrokerSocket: socket}
+			manager.SetExecutionWorker(workerCfg, "/opt/example/forge")
+			handler := New(Deps{DB: database, Workspaces: manager, ExecutionWorker: workerCfg, Now: func() time.Time { return now }, EnrichmentDisabled: true})
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+				defer cancel()
+				require.NoError(t, handler.Shutdown(ctx))
+			})
+			spec := newSpec(tc.headRepoKind, tc.cloneURL)
+			output, err := handler.createWorkerWorkspace(t.Context(), &struct{ Body WorkerCreateRequest }{
+				Body: WorkerCreateRequest{Repository: spec.Repository, LaunchSpec: &spec},
+			})
+			if tc.wantStatus == http.StatusForbidden {
+				var problem *httpapi.ProblemError
+				require.ErrorAs(t, err, &problem)
+				assert.Equal(t, http.StatusForbidden, problem.Status)
+				assert.Contains(t, problem.Detail, "cross-repository pull requests")
+				assert.Nil(t, output)
+
+				// Refresh must reject the same cross-repository launch spec too.
+				_, refreshErr := handler.refreshWorkerContext(t.Context(), &struct {
+					ID   string `path:"id"`
+					Body db.WorkspaceLaunchSpec
+				}{ID: "ws-1", Body: spec})
+				var refreshProblem *httpapi.ProblemError
+				require.ErrorAs(t, refreshErr, &refreshProblem)
+				assert.Equal(t, http.StatusForbidden, refreshProblem.Status)
+				assert.Contains(t, refreshProblem.Detail, "cross-repository pull requests")
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, output)
+			assert.Equal(t, tc.wantStatus, output.Status)
 		})
 	}
 }

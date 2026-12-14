@@ -1,6 +1,7 @@
 package kata
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/kballard/go-shellquote"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -55,6 +57,7 @@ type KataWorkspaceTargetResponse struct {
 }
 
 type kataResolvedWorkspaceRepo struct {
+	Project      *db.Project
 	Provider     string
 	PlatformHost string
 	Owner        string
@@ -75,6 +78,7 @@ type kataProjectMappingDiagnostic struct {
 	Status      string                   `json:"status"`
 	Source      string                   `json:"source,omitempty"`
 	Repo        *httpapi.RepoRefResponse `json:"repo,omitempty"`
+	ProjectPath string                   `json:"project_path,omitempty"`
 }
 
 type kataProjectMappingsInput struct {
@@ -132,12 +136,18 @@ func (h *Handler) kataWorkspaceTargetForMetadata(
 	}
 	resolution, err := h.resolveKataWorkspaceRepoResolution(ctx, metadata)
 	if err != nil {
-		return unavailableKataWorkspaceTarget("error", ""), err
+		return unavailableKataWorkspaceTarget("error", "", ""), err
 	}
 	if resolution.Status != "mapped" {
-		return unavailableKataWorkspaceTarget(resolution.Status, resolution.Source), nil
+		return unavailableKataWorkspaceTarget(resolution.Status, resolution.Source, metadata.ProjectName), nil
 	}
 	target := resolution.Target
+	if target.Project != nil {
+		return KataWorkspaceTargetResponse{
+			Available: true, ResolutionStatus: resolution.Status, ResolutionSource: resolution.Source,
+			ItemType: db.WorkspaceItemTypeKataTask, ItemKey: db.KataWorkspaceItemKey(metadata),
+		}, nil
+	}
 	repoRef := h.repoRefFromParts(
 		target.Provider, target.PlatformHost, target.Owner, target.Name,
 	)
@@ -182,13 +192,13 @@ func (h *Handler) kataExistingWorkspaceTargetForIssue(
 	return &target, nil
 }
 
-func unavailableKataWorkspaceTarget(status, source string) KataWorkspaceTargetResponse {
+func unavailableKataWorkspaceTarget(status, source, projectName string) KataWorkspaceTargetResponse {
 	reason := "Workspace creation is unavailable. Check the Kata project mapping in Settings."
 	switch status {
 	case "unmapped":
-		reason = "No repository mapping matches this Kata project. Configure a mapping in Settings."
+		reason = fmt.Sprintf("Link %s to a repository in Settings, Kata mappings, or run kata init --project %s in its local folder added to Forge.", projectName, shellquote.Join(projectName))
 	case "ambiguous":
-		reason = "Multiple repositories match this Kata project. Configure an explicit mapping in Settings."
+		reason = "Multiple repositories or local projects match this Kata project. For local projects, remove extra registrations from Forge; otherwise, configure an explicit mapping in Settings."
 	case "invalid":
 		reason = "The configured Kata project mapping is invalid. Update it in Settings."
 	case "error":
@@ -200,6 +210,13 @@ func unavailableKataWorkspaceTarget(status, source string) KataWorkspaceTargetRe
 }
 
 func (h *Handler) kataExistingWorkspaceTarget(existing *db.Workspace) KataWorkspaceTargetResponse {
+	if existing.ProjectID != "" {
+		return KataWorkspaceTargetResponse{
+			Available: true, ResolutionStatus: "mapped", ResolutionSource: "existing_workspace",
+			ItemType: db.WorkspaceItemTypeKataTask, ItemKey: existing.ItemKey,
+			ExistingWorkspace: &workspaceapi.WorkspaceRef{ID: existing.ID, Status: existing.Status},
+		}
+	}
 	repoRef := h.repoRefFromParts(
 		existing.Platform, existing.PlatformHost, existing.RepoOwner, existing.RepoName,
 	)
@@ -255,11 +272,25 @@ func (h *Handler) createKataWorkspace(
 	}
 	target := resolution.Target
 	if resolution.Status != "mapped" {
+		reason := unavailableKataWorkspaceTarget(resolution.Status, resolution.Source, metadata.ProjectName).UnavailableReason
 		return nil, httpapi.NotFound(
 			httpapi.CodeNotFound,
-			"no repository mapping for Kata project",
+			reason,
 			map[string]any{"project_uid": metadata.ProjectUID},
 		)
+	}
+
+	if target.Project != nil {
+		ws, err := h.workspaces.CreateKataTaskFromProject(ctx, target.Project, metadata)
+		if err != nil {
+			return nil, kataWorkspaceCreateError(err)
+		}
+		output, err := h.kataWorkspaceCreateOutput(ctx, ws.ID, true)
+		if err != nil {
+			return nil, err
+		}
+		h.workspaceAPI.RunWorkspaceSetupWithBasePath(ws, target.BasePath)
+		return output, nil
 	}
 
 	existing, err = h.workspaces.GetByItemKeyForProvider(
@@ -300,15 +331,8 @@ func (h *Handler) createKataWorkspace(
 			if getErr == nil && existing != nil {
 				return h.kataWorkspaceCreateOutput(ctx, existing.ID, false)
 			}
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this Kata task", nil)
 		}
-		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, err.Error(), nil)
-		}
-		if errors.Is(err, workspace.ErrInvalidBranchName) {
-			return nil, httpapi.Validation("body.short_id", err.Error())
-		}
-		return nil, httpapi.Internal("create Kata workspace: " + err.Error())
+		return nil, kataWorkspaceCreateError(err)
 	}
 
 	output, err := h.kataWorkspaceCreateOutput(ctx, ws.ID, true)
@@ -317,6 +341,19 @@ func (h *Handler) createKataWorkspace(
 	}
 	h.workspaceAPI.RunWorkspaceSetupWithBasePath(ws, target.BasePath)
 	return output, nil
+}
+
+func kataWorkspaceCreateError(err error) error {
+	if errors.Is(err, workspace.ErrWorkspaceDuplicate) {
+		return httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this Kata task", nil)
+	}
+	if errors.Is(err, workspace.ErrWorkspaceNotFound) {
+		return httpapi.NotFound(httpapi.CodeNotFound, err.Error(), nil)
+	}
+	if errors.Is(err, workspace.ErrInvalidBranchName) {
+		return httpapi.Validation("body.short_id", err.Error())
+	}
+	return httpapi.Internal("create Kata workspace: " + err.Error())
 }
 
 func (h *Handler) canonicalKataWorkspaceMetadata(
@@ -408,12 +445,8 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 	if matches > 1 {
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "configured_clone"}, nil
 	}
-	if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(
-		projects, metadata.ProjectUID, metadata.ProjectName,
-	); matches == 1 {
-		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "registered_project"}, nil
-	} else if matches > 1 {
-		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "registered_project"}, nil
+	if resolution, found := kataRegisteredProjectResolution(projects, metadata); found {
+		return resolution, nil
 	}
 	tracked, err := h.db.ListRepos(ctx)
 	if err != nil {
@@ -425,6 +458,25 @@ func (h *Handler) resolveKataWorkspaceRepoResolution(
 		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "tracked_repo"}, nil
 	}
 	return kataWorkspaceRepoResolution{Status: "unmapped"}, nil
+}
+
+func kataRegisteredProjectResolution(projects []db.Project, metadata db.WorkspaceKataMetadata) (kataWorkspaceRepoResolution, bool) {
+	for _, candidate := range []struct {
+		local  bool
+		source string
+	}{{false, "registered_project"}, {true, "local_project"}} {
+		if target, matches := kataAutomaticWorkspaceRepoByRegisteredProjects(projects, metadata.ProjectUID, metadata.ProjectName, candidate.local); matches == 1 {
+			return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: candidate.source}, true
+		} else if matches > 1 {
+			return kataWorkspaceRepoResolution{Status: "ambiguous", Source: candidate.source}, true
+		}
+	}
+	if target, matches := kataRegisteredProjectNameGuess(projects, metadata.ProjectName); matches == 1 {
+		return kataWorkspaceRepoResolution{Target: target, Status: "mapped", Source: "registered_project"}, true
+	} else if matches > 1 {
+		return kataWorkspaceRepoResolution{Status: "ambiguous", Source: "registered_project"}, true
+	}
+	return kataWorkspaceRepoResolution{}, false
 }
 
 func (h *Handler) kataManualWorkspaceTarget(
@@ -498,8 +550,9 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 	projects []db.Project,
 	projectUID string,
 	projectName string,
+	local bool,
 ) (kataResolvedWorkspaceRepo, int) {
-	if target, matches := kataRegisteredProjectRepoMatches(projects, func(project db.Project) bool {
+	if target, matches := kataRegisteredProjectRepoMatches(projects, local, func(project db.Project) bool {
 		metadata, ok := readKataProjectTOML(project.LocalPath)
 		return ok && metadata.matchesProjectUID(projectUID)
 	}); matches != 0 {
@@ -510,14 +563,22 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 	if name == "" {
 		return kataResolvedWorkspaceRepo{}, 0
 	}
-	if target, matches := kataRegisteredProjectRepoMatches(projects, func(project db.Project) bool {
+	if target, matches := kataRegisteredProjectRepoMatches(projects, local, func(project db.Project) bool {
 		metadata, ok := readKataProjectTOML(project.LocalPath)
 		return ok && !metadata.hasIdentifier() && strings.EqualFold(metadata.Name, name)
 	}); matches != 0 {
 		return target, matches
 	}
 
-	return kataRegisteredProjectRepoMatches(projects, func(project db.Project) bool {
+	return kataResolvedWorkspaceRepo{}, 0
+}
+
+func kataRegisteredProjectNameGuess(projects []db.Project, projectName string) (kataResolvedWorkspaceRepo, int) {
+	name := strings.TrimSpace(projectName)
+	if name == "" {
+		return kataResolvedWorkspaceRepo{}, 0
+	}
+	return kataRegisteredProjectRepoMatches(projects, false, func(project db.Project) bool {
 		if metadata, ok := readKataProjectTOML(project.LocalPath); ok && metadata.hasAnyProjectMetadata() {
 			return false
 		}
@@ -530,15 +591,21 @@ func kataAutomaticWorkspaceRepoByRegisteredProjects(
 
 func kataRegisteredProjectRepoMatches(
 	projects []db.Project,
+	local bool,
 	matches func(db.Project) bool,
 ) (kataResolvedWorkspaceRepo, int) {
 	matched := make(map[string]kataResolvedWorkspaceRepo)
 	for _, project := range projects {
-		if project.IsStale || project.PlatformIdentity == nil || !matches(project) {
+		if project.IsStale || (project.PlatformIdentity == nil) != local || !matches(project) {
 			continue
 		}
-		target := kataResolvedRepoFromProject(project)
-		matched[kataResolvedRepoKey(target)+"\x00"+filepath.Clean(project.LocalPath)] = target
+		target := kataResolvedWorkspaceRepo{Project: &project, BasePath: project.LocalPath}
+		key := filepath.Clean(project.LocalPath)
+		if !local {
+			target = kataResolvedRepoFromProject(project)
+			key = kataResolvedRepoKey(target) + "\x00" + key
+		}
+		matched[key] = target
 	}
 	if len(matched) != 1 {
 		return kataResolvedWorkspaceRepo{}, len(matched)
@@ -714,12 +781,11 @@ func (project kataProjectTOML) matchesProjectUID(projectUID string) bool {
 }
 
 func (project kataProjectTOML) hasIdentifier() bool {
-	return strings.TrimSpace(project.UID) != "" ||
-		strings.TrimSpace(project.Identity) != ""
+	return strings.TrimSpace(project.UID) != ""
 }
 
 func (project kataProjectTOML) hasAnyProjectMetadata() bool {
-	return project.hasIdentifier() || strings.TrimSpace(project.Name) != ""
+	return project.hasIdentifier() || strings.TrimSpace(project.Identity) != "" || strings.TrimSpace(project.Name) != ""
 }
 
 func readKataProjectTOML(root string) (kataProjectTOML, bool) {
@@ -761,7 +827,7 @@ func readKataProjectTOML(root string) (kataProjectTOML, bool) {
 	return kataProjectTOML{
 		UID:      strings.TrimSpace(doc.Project.UID),
 		Identity: strings.TrimSpace(doc.Project.Identity),
-		Name:     strings.TrimSpace(doc.Project.Name),
+		Name:     cmp.Or(strings.TrimSpace(doc.Project.Name), strings.TrimSpace(doc.Project.Identity[strings.LastIndexAny(doc.Project.Identity, "/:")+1:])),
 	}, true
 }
 
@@ -851,12 +917,14 @@ func (h *Handler) getKataProjectMappings(
 			DaemonID: daemon.ID, ProjectUID: uid, ProjectName: strings.TrimSpace(project.Name),
 			Status: resolution.Status, Source: resolution.Source,
 		}
-		if resolution.Status == "mapped" {
+		if resolution.Status == "mapped" && resolution.Target.Project == nil {
 			repo := h.repoRefFromParts(
 				resolution.Target.Provider, resolution.Target.PlatformHost,
 				resolution.Target.Owner, resolution.Target.Name,
 			)
 			diagnostic.Repo = &repo
+		} else if resolution.Status == "mapped" {
+			diagnostic.ProjectPath = resolution.Target.Project.LocalPath
 		}
 		out.Body.Projects = append(out.Body.Projects, diagnostic)
 	}

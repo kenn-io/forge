@@ -46,17 +46,32 @@ allow_insecure = true
 	}, catalog.Daemons[1])
 }
 
-func TestLoadCatalogAbsentReturnsEmpty(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
+func TestLoadCatalogFallsBackToLocal(t *testing.T) {
+	tests := []struct {
+		name string
+		body string // empty means no config file
+	}{
+		{name: "missing file"},
+		{name: "no daemon tables", body: "active_daemon = \"\"\n[storage]\ndsn = \"x\"\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
 
-	t.Setenv("KATA_HOME", t.TempDir())
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			if tt.body != "" {
+				writeCatalog(t, home, tt.body)
+			}
 
-	catalog, err := LoadCatalog()
-	require.NoError(err)
+			catalog, err := LoadCatalog()
+			require.NoError(err)
 
-	assert.Empty(catalog.Source)
-	assert.Empty(catalog.Daemons)
+			assert.Equal("kata runtime dir", catalog.Source)
+			assert.Equal([]Daemon{{ID: "local", Local: true}}, catalog.Daemons)
+		})
+	}
 }
 
 func TestLoadCatalogRejectsDuplicateNames(t *testing.T) {

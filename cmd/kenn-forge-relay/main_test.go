@@ -9,8 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
+
+	"go.kenn.io/forge/internal/testutil/secrettest"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/activityrelay"
@@ -19,7 +22,7 @@ import (
 func TestShutdownEndsOpenSubscriptionsPromptly(t *testing.T) {
 	require := require.New(t)
 	t.Parallel()
-	dir := t.TempDir()
+	dir := secrettest.Dir(t)
 	secret := filepath.Join(dir, "team")
 	require.NoError(os.WriteFile(secret, []byte("fixture-secret"), 0o600))
 	config := filepath.Join(dir, "relay.toml")
@@ -58,4 +61,25 @@ func TestShutdownEndsOpenSubscriptionsPromptly(t *testing.T) {
 		require.FailNow("subscriber read did not end after shutdown")
 	}
 	require.NoError(stream.Close())
+}
+
+func TestRunRejectsReadableSecretFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits do not restrict access on Windows")
+	}
+	require := require.New(t)
+	dir := secrettest.Dir(t)
+	secret := filepath.Join(dir, "team")
+	require.NoError(os.WriteFile(secret, []byte("fixture-secret"), 0o600))
+	require.NoError(os.Chmod(secret, 0o644))
+	config := filepath.Join(dir, "relay.toml")
+	require.NoError(os.WriteFile(config, fmt.Appendf(nil,
+		"[sources.team]\nsecret_file = %q\nrepository_ids = [1]\n", secret), 0o600))
+
+	// Cancelled so that run returns, rather than serves, if it accepts the file.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := run(ctx, config, io.Discard)
+	require.ErrorContains(err, `could not read source "team" verification credential: secretref`)
+	require.NotContains(err.Error(), secret)
 }

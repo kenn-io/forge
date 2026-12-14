@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
+	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/embedfake"
 	"go.kenn.io/forge/internal/testutil/reposeed"
@@ -42,22 +43,31 @@ func TestSemanticStartup(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
-		indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir()}, database, localEmbeddingDeps{})
+		indexer, selection, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir()}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		assert.Nil(t, indexer)
+		assert.False(t, selection.Selected)
 	})
 	t.Run("recorded choice", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
 		require.NoError(t, embedlocal.RecordChoice())
-		indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir(), SyncInterval: "1h"}, database, deps)
+		topics := make([]string, config.DefaultLocalEmbeddingRecipe().Dims-1)
+		topics[0] = "cache"
+		endpoint := embedfake.New(t, topics...)
+		deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+			assert.Equal(t, config.LocalEmbeddingModel(config.DefaultLocalEmbeddingRecipe()), opts.Model)
+			return endpoint.Embedder("").BaseURL, nil
+		}, install: fakeLocalEmbeddingInstall}
+		indexer, selection, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir(), SyncInterval: "1h"}, database, deps)
 		require.NoError(t, err)
 		require.NotNil(t, indexer)
+		assert.Equal(t, server.SearchByMeaningSelection{Selected: true, Local: true, Builtin: true, Model: config.LocalEmbeddingModel(config.DefaultLocalEmbeddingRecipe())}, selection)
 		defer func() { assert.NoError(t, indexer.Close()) }()
 		require.NoError(t, indexer.Refresh(t.Context()))
-		assert.Contains(t, endpoint.Inputs(), "search_document: Cache is slow")
-		assert.Equal(t, "nomic-embed-text", endpoint.LastModel())
+		assert.Contains(t, endpoint.Inputs(), config.DefaultLocalEmbeddingRecipe().DocumentPrefix+"Cache is slow")
+		assert.Equal(t, config.DefaultLocalEmbeddingRecipe().Model, endpoint.LastModel())
 	})
 	t.Run("named server", func(t *testing.T) {
 		home := t.TempDir()
@@ -67,9 +77,10 @@ func TestSemanticStartup(t *testing.T) {
 		named := embedfake.New(t, "cache")
 		recipe := named.Embedder("org-model")
 		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{"other-app", "kenn-forge"}}))
-		indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
+		indexer, selection, err := openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		require.NotNil(t, indexer)
+		assert.Equal(t, server.SearchByMeaningSelection{Selected: true}, selection)
 		require.NoError(t, indexer.Refresh(t.Context()))
 		assert.Contains(t, named.Inputs(), "Cache is slow")
 		assert.Equal(t, "org-model", named.LastModel())
@@ -86,7 +97,7 @@ func TestSemanticStartup(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, listed)
 		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{"kenn-forge"}, Revision: current.Revision}))
-		indexer, err = openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
+		indexer, _, err = openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		require.NoError(t, indexer.Refresh(t.Context()))
 		assert.Contains(t, named.Inputs(), "Cache is slow")
@@ -94,7 +105,7 @@ func TestSemanticStartup(t *testing.T) {
 		require.NoError(t, indexer.Close())
 
 		named.ResetInputs()
-		indexer, err = openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
+		indexer, _, err = openSemanticSearch(t.Context(), &config.Config{DataDir: dataDir, SyncInterval: "1h"}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, indexer.Close()) }()
 		require.NoError(t, indexer.Refresh(t.Context()))
@@ -108,7 +119,7 @@ func TestSemanticStartup(t *testing.T) {
 		dir, err := embedlocal.DefaultDir()
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "search-by-meaning-server.json"), []byte(`{"url":"http://127.0.0.1:4600/v1","model":"org-model","dimensions":2,"apps":["kenn-forge"],"policy":"newer"}`), 0o600))
-		indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir()}, database, deps)
+		indexer, _, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir()}, database, deps)
 		require.ErrorContains(t, err, "read shared embedding server")
 		assert.Nil(t, indexer)
 	})
@@ -119,7 +130,7 @@ func TestSemanticStartup(t *testing.T) {
 		named := embedfake.New(t, "cache")
 		recipe := named.Embedder("org-model")
 		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{"other-app"}}))
-		indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir()}, database, localEmbeddingDeps{})
+		indexer, _, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir()}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		assert.Nil(t, indexer)
 	})
@@ -131,7 +142,7 @@ func TestSemanticStartup(t *testing.T) {
 		recipe := named.Embedder("org-model")
 		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{sharedServerApp}}))
 		own := embedfake.New(t, "cache")
-		indexer, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir(), Embeddings: own.Embedder("custom-model")}, database, localEmbeddingDeps{})
+		indexer, _, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir(), Embeddings: own.Embedder("custom-model")}, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		require.NotNil(t, indexer)
 		defer func() { assert.NoError(t, indexer.Close()) }()
@@ -146,7 +157,7 @@ func TestSemanticStartup(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn"), []byte("block"), 0o600))
 		endpoint := embedfake.New(t, "cache")
 		cfg := &config.Config{DataDir: t.TempDir(), Embeddings: endpoint.Embedder("custom-model")}
-		indexer, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
+		indexer, _, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
 		require.NoError(t, err)
 		require.NotNil(t, indexer)
 		defer func() { assert.NoError(t, indexer.Close()) }()
@@ -158,7 +169,7 @@ func TestSemanticStartup(t *testing.T) {
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
 		cfg := &config.Config{DataDir: t.TempDir(), LocalEmbeddings: "builtin", Embeddings: embedconfig.Embedder{Model: "nomic-embed-text", Dims: 768}}
-		indexer, err := openSemanticSearch(t.Context(), cfg, database, deps)
+		indexer, _, err := openSemanticSearch(t.Context(), cfg, database, deps)
 		require.NoError(t, err)
 		require.NotNil(t, indexer)
 		defer func() { assert.NoError(t, indexer.Close()) }()
@@ -167,8 +178,60 @@ func TestSemanticStartup(t *testing.T) {
 		inputs := endpoint.Inputs()
 		require.Greater(t, len(inputs), before)
 		assert.Contains(t, inputs[before:], "Cache is slow")
+		assert.Equal(t, "nomic-embed-text", endpoint.LastModel())
 		recorded, err := embedlocal.ChoiceRecorded()
 		require.NoError(t, err)
 		assert.False(t, recorded)
 	})
+}
+
+func TestSemanticStartupTurnedOff(t *testing.T) {
+	database := dbtest.Open(t)
+	configured := embedfake.New(t, "cache").Embedder("custom-model")
+	for _, tt := range []struct {
+		name                                   string
+		recorded, listed, ownModel, localModel bool
+	}{
+		{name: "shared choice", recorded: true},
+		{name: "listed shared server", listed: true},
+		{name: "configured model", ownModel: true},
+		{name: "configured local model", localModel: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			cfg := &config.Config{DataDir: t.TempDir(), SyncInterval: "1h", SearchByMeaningOff: true}
+			if tt.recorded {
+				require.NoError(t, embedlocal.RecordChoice())
+			}
+			if tt.listed {
+				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: configured.BaseURL, Model: configured.Model, Dimensions: configured.Dims, Apps: []string{sharedServerApp}}))
+			}
+			if tt.ownModel {
+				cfg.Embeddings = configured
+			}
+			if tt.localModel {
+				cfg.Embeddings = config.DefaultLocalEmbeddingRecipe()
+			}
+
+			indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
+			require.NoError(t, err)
+			assert.Nil(t, indexer)
+			// ownModel and listed have a server address; a recorded choice is local.
+			assert.Equal(t, tt.listed || tt.ownModel, selection.Selected)
+		})
+	}
+}
+
+func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	deps := localEmbeddingDeps{endpoint: func(ctx context.Context, _ embedlocal.Options) (string, error) {
+		return "", ctx.Err()
+	}}
+	_, _, err := deps.resolveSemantic(ctx, true, "")
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotErrorIs(t, err, semantic.ErrModelUnavailable)
 }

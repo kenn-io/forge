@@ -183,9 +183,7 @@ func (h *Handler) ServeHTTP(
 		return
 	}
 
-	if tmuxErr := h.Workspaces.EnsureTmux(
-		ctx, ws.TmuxSession, ws.WorktreePath,
-	); tmuxErr != nil {
+	if tmuxErr := h.Workspaces.EnsureWorkspaceTmux(ctx, ws); tmuxErr != nil {
 		slog.Error("ensure tmux", "err", tmuxErr)
 		attachSpan.SetAttributes(attribute.Bool("error", true))
 		reason := "failed to start tmux"

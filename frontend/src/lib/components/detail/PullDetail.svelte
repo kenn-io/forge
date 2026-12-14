@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { buildItemRoute, getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { Effect } from "effect";
@@ -58,7 +59,8 @@
   import { buildPullRequestFilesRoute } from "../../routes.js";
   import { moveTaskListItem, toggleTaskListItem } from "../../utils/task-list.js";
   import type { ApplySuggestionRequest } from "../../utils/markdown-suggestions.js";
-  import { displayedCapabilities, firstUnavailableGate, operationGate } from "./operation-gates.js";
+  import { displayedCapabilities, firstUnavailableGate, operationGate, showsCredentialNotice } from "./operation-gates.js";
+  import CredentialNotice from "../accounts/CredentialNotice.svelte";
   import { bucketForCheck, parseCIChecks } from "../../utils/ci-buckets.js";
   import { autoMergeCancelTitle, autoMergeDetailNotice } from "../../utils/auto-merge.js";
   import {
@@ -885,6 +887,25 @@
     labelCatalog = [];
   });
 
+  // Reopen the editors for unsent title and body edits when a PR is selected
+  // or its repository key resolves after load.
+  $effect(() => {
+    const titleKey = prDraftKey(mutationRef, number, "title");
+    const bodyKey = prDraftKey(mutationRef, number, "body");
+    const storedTitle = readPRDraft(titleKey);
+    const storedBody = readPRDraft(bodyKey);
+    untrack(() => {
+      if (!editingTitle && storedTitle !== undefined) {
+        titleDraft = storedTitle;
+        editingTitle = true;
+      }
+      if (!editingBody && storedBody !== undefined) {
+        bodyDraft = storedBody;
+        editingBody = true;
+      }
+    });
+  });
+
 
   let copiedBranch = $state<string | null>(null);
   let branchCopyExecution: AppExecution<void, never> | undefined;
@@ -925,21 +946,24 @@
   let editingTitle = $state(false);
   let titleDraft = $state("");
   let savingTitle = $state(false);
+  const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
+  const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
 
   function currentPR() {
     return detailStore.getDetail()?.merge_request;
   }
 
   function startEditTitle(): void {
-    if (stalePR || contentGate.unavailable) return;
+    if (stalePR || contentGate.unavailable || titleSending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    titleDraft = mr.Title;
+    titleDraft = readPRDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
     editingTitle = true;
   }
 
   function cancelEditTitle(): void {
+    takePRDraft(prDraftKey(mutationRef, number, "title"));
     editingTitle = false;
     titleDraft = "";
   }
@@ -956,23 +980,29 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     const trimmed = titleDraft.trim();
-    if (!trimmed || trimmed === mr?.Title) {
+    if (!trimmed) return;
+    if (trimmed === mr?.Title) {
       cancelEditTitle();
       return;
     }
     const requestGeneration = mutationRouteGeneration;
+    const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
-    detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
-      onSuccess: () => {
-        if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
-        editingTitle = false;
-        titleDraft = "";
-      },
-      onSettled: () => {
-        if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
-        savingTitle = false;
-      },
-    });
+    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+      detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
+        onSuccess: () => {
+          resolve();
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          editingTitle = false;
+          titleDraft = "";
+        },
+        onFailure: () => reject(new Error("title save failed")),
+        onSettled: () => {
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          savingTitle = false;
+        },
+      });
+    }));
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
@@ -990,15 +1020,16 @@
   let savingBody = $state(false);
 
   function startEditBody(): void {
-    if (stalePR || contentGate.unavailable) return;
+    if (stalePR || contentGate.unavailable || bodySending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    bodyDraft = mr.Body;
+    bodyDraft = readPRDraft(prDraftKey(mutationRef, number, "body")) ?? mr.Body;
     editingBody = true;
   }
 
   function cancelEditBody(): void {
+    takePRDraft(prDraftKey(mutationRef, number, "body"));
     editingBody = false;
     bodyDraft = "";
   }
@@ -1012,18 +1043,23 @@
       return;
     }
     const requestGeneration = mutationRouteGeneration;
+    const key = prDraftKey(mutationRef, number, "body");
     savingBody = true;
-    detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
-      onSuccess: () => {
-        if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
-        editingBody = false;
-        bodyDraft = "";
-      },
-      onSettled: () => {
-        if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
-        savingBody = false;
-      },
-    });
+    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+      detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
+        onSuccess: () => {
+          resolve();
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          editingBody = false;
+          bodyDraft = "";
+        },
+        onFailure: () => reject(new Error("body save failed")),
+        onSettled: () => {
+          if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
+          savingBody = false;
+        },
+      });
+    }));
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {
@@ -1077,7 +1113,11 @@
   let repoSettingsAttempt = $state(0);
   let showMergeModal = $state(false);
   let confirmDequeue = $state(false);
-  let mergeModalSettings = $state<RepoSettings | null>(null);
+  // Snapshot taken when the merge dialog opens. The workspace is fixed here so a
+  // refresh cannot move the user's deletion choice to a replacement workspace.
+  let mergeModalSettings = $state<
+    (RepoSettings & { countHeadSha: string; workspaceId: string | undefined }) | null
+  >(null);
 
   // Head-pinning conflict state (context/provider-architecture.md
   // "Head binding"). Merge echoes the rendered reviewed head, while
@@ -1204,7 +1244,7 @@
     if (headPinMissing) {
       return "The reviewed head commit has not been synced yet; merging is disabled until the next sync records it";
     }
-    return gate.unavailable ? gate.reason : undefined;
+    return gate.unavailable && !showsCredentialNotice(repoOperations?.merge_pr, credentialHost) ? gate.reason : undefined;
   }
 
   function handleStateConflict(
@@ -1340,6 +1380,36 @@
     return execution.interrupt;
   });
 
+  // What deleting the workspace would lose, counted each time the merge
+  // dialog opens against the reviewed head, or else the latest synced one.
+  let mergeCommitsNotInPR = $state<number>();
+  const mergeModalWorkspaceId = $derived(
+    showMergeModal ? mergeModalSettings?.workspaceId : undefined,
+  );
+  $effect(() => {
+    const id = mergeModalWorkspaceId;
+    mergeCommitsNotInPR = undefined;
+    const headSha = untrack(() => mergeModalSettings?.countHeadSha);
+    if (!id || !headSha) return;
+    const execution = runtime.runCommand(
+      executeGeneratedApiRequest("GET workspace commits not in pull request", (client, signal) =>
+        client.WorkspacesService.getWorkspace({ id }, { pr_head: headSha }, { signal }),
+      ).pipe(
+        retryIdempotentRead,
+        Effect.tap((found) => Effect.sync(() => {
+          mergeCommitsNotInPR = found.commits_not_in_pr_head;
+        })),
+      ),
+      {
+        operation: "count workspace commits before merge",
+        safeContext: { workspaceId: id },
+        // The count stays unknown, which leaves the workspace kept.
+        onFailure: () => {},
+      },
+    );
+    return execution.interrupt;
+  });
+
   const workflowApproval = $derived(
     detailStore.getDetail()?.workflow_approval,
   );
@@ -1352,6 +1422,10 @@
   const repoOperations = $derived(
     detailStore.getDetail()?.repo?.operations ?? (repoSettingsValidated ? repoSettings?.operations : undefined),
   );
+  const credentialHost = $derived(
+    detailStore.getDetail()?.repo?.platform_host ?? detailStore.getDetail()?.platform_host ?? platformHost ?? "",
+  );
+  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some((op) => showsCredentialNotice(op, credentialHost)));
   const addCommentGate = $derived(operationGate(repoOperations?.add_comment));
   const editCommentGate = $derived(operationGate(repoOperations?.edit_comment));
   const deleteCommentGate = $derived(operationGate(repoOperations?.delete_comment));
@@ -1582,7 +1656,11 @@
         if (open) {
           if (repoSettings === null) return;
           if (enqueueWithoutDialog()) return;
-          mergeModalSettings = { ...repoSettings };
+          mergeModalSettings = {
+            ...repoSettings,
+            countHeadSha: detailHeadSha || latestPlatformHeadSha,
+            workspaceId: detailStore.getDetail()?.workspace?.id,
+          };
         }
         showMergeModal = open;
       },
@@ -1776,7 +1854,7 @@
   );
 
   function openWorkflowDialog(workflow: WorkflowDefinition): void {
-    if (stalePR || !workflowCatalogDemandEnabled || !workflow.available) return;
+    if (stalePR || !workflowCatalogDemandEnabled) return;
     workflowDialogWorkflowId = workflow.id;
     closeActionMenu();
   }
@@ -2729,6 +2807,7 @@
           {name}
           {repoPath}
           {number}
+          repositoryKey={detailRepositoryKey}
           diffHeadSHA={detail.diff_head_sha}
           {capabilities}
           operations={repoOperations}
@@ -2768,6 +2847,13 @@
               </Button>
             {/snippet}
 
+      {#if credentialNotice}
+        <CredentialNotice
+          host={credentialHost}
+          message="Merging, reviewing, and commenting need your GitHub account."
+          onReady={retryDetailLoad}
+        />
+      {/if}
       <!-- Header -->
       <div class="detail-header">
         {#if editingTitle}
@@ -2777,6 +2863,7 @@
               type="text"
               class="title-edit-input"
               bind:value={titleDraft}
+              oninput={(event) => writePRDraft(prDraftKey(mutationRef, number, "title"), event.currentTarget.value)}
               onkeydown={onTitleKeydown}
               disabled={savingTitle}
               autofocus
@@ -2804,7 +2891,7 @@
               <button
                 class="edit-title-btn"
                 onclick={startEditTitle}
-                disabled={contentGate.unavailable}
+                disabled={contentGate.unavailable || titleSending}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >Edit</button>
             {/if}
@@ -3477,7 +3564,6 @@
             <button
               type="button"
               class="workflow-actions-menu__item"
-              disabled={!workflow.available}
               title={!workflow.available ? workflow.unavailable_reason || "Unavailable" : undefined}
               onclick={() => openWorkflowDialog(workflow)}
             >
@@ -3997,9 +4083,11 @@
           allowMerge={settings.allowMerge}
           allowRebase={settings.allowRebase}
           expectedHeadSha={detailHeadSha}
+          commitsNotInPR={mergeCommitsNotInPR}
           requireHeadPin={capabilities.mutation_head_binding}
           routeGeneration={mutationRouteGeneration}
           {...mergeDialogContent(d)}
+          workspaceId={settings.workspaceId}
           mergeQueue={d.merge_queue_target !== undefined}
           onstateconflict={handleStateConflict}
           onclose={() => { showMergeModal = false; }}
@@ -4023,6 +4111,7 @@
             <textarea
               class="body-edit-textarea"
               bind:value={bodyDraft}
+              oninput={(event) => writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value)}
               onkeydown={onBodyKeydown}
               disabled={savingBody}
               autofocus
@@ -4057,7 +4146,7 @@
                   <button
                     class="edit-body-btn"
                     onclick={startEditBody}
-                    disabled={contentGate.unavailable}
+                    disabled={contentGate.unavailable || bodySending}
                     title={contentGate.unavailable ? contentGate.reason : undefined}
                   >
                     Edit
@@ -4094,7 +4183,7 @@
               <button
                 class="edit-body-btn"
                 onclick={startEditBody}
-                disabled={contentGate.unavailable}
+                disabled={contentGate.unavailable || bodySending}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
                 Edit
@@ -4126,7 +4215,7 @@
           repoPath={detail.repo.repo_path}
           disabled={stalePR || !capabilities.comment_mutation || addCommentGate.unavailable}
           editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable ? addCommentGate.reason : undefined}
+          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment, credentialHost) ? addCommentGate.reason : undefined}
         />
       </div>
 

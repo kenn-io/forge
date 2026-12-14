@@ -196,7 +196,7 @@ test("narrows Ready for review to pull requests without merge conflicts", async 
   const conflicted = rail.getByRole("button", { name: "Mirror host stub PR" });
   const issue = rail.getByRole("button", { name: "Theme toggle does not stick" });
 
-  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("button", { name: "Ready for review" }).click();
   await expect(clean).toBeVisible();
   await expect(conflicted).toBeVisible();

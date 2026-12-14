@@ -22,7 +22,7 @@ it("switches light/dark and restores the selected contrast", async () => {
   await render(AppearanceSettings);
   await page.getByRole("combobox", { name: "Color theme: Light" }).click();
   await page.getByRole("option", { name: "Dark", exact: true }).click();
-  await page.getByRole("switch", { name: "High contrast" }).click();
+  await page.getByText("High contrast").click();
   cleanupTheme();
   initTheme();
   expect(document.documentElement.classList.contains("dark")).toBe(true);

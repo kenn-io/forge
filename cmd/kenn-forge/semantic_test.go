@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -28,12 +29,81 @@ func TestResolveSemanticEndpoint(t *testing.T) {
 				}
 				return tc.preferred, nil
 			}}
-			endpoint, builtin, err := deps.resolveSemantic(t.Context(), tc.forced)
+			endpoint, builtin, err := deps.resolveSemantic(t.Context(), tc.forced, "")
 			require.NoError(t, err)
 			assert.Equal(t, tc.preferred, endpoint)
 			assert.Equal(t, tc.wantBuiltin, builtin)
 		})
 	}
+}
+
+func TestResolveSemanticInstallConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		approved    bool
+	}{
+		{"default model", "", false},
+		{"Granite", embedlocal.Granite30MModel, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installed := false
+			deps := localEmbeddingDeps{
+				endpoint: func(context.Context, embedlocal.Options) (string, error) {
+					if !installed {
+						return "", embedlocal.ErrNotFound
+					}
+					return "http://127.0.0.1:1234/v1", nil
+				},
+				install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+					assert.Equal(t, tc.model, opts.Model)
+					if tc.approved {
+						require.NotNil(t, opts.Confirm)
+						approved, err := opts.Confirm(ctx, 100)
+						require.NoError(t, err)
+						assert.True(t, approved)
+					} else {
+						assert.Nil(t, opts.Confirm)
+					}
+					installed = true
+					return embedlocal.Installation{}, nil
+				},
+			}
+			_, _, err := deps.resolveSemantic(t.Context(), true, tc.model)
+			require.NoError(t, err)
+			assert.True(t, installed)
+		})
+	}
+}
+
+func TestSearchByMeaningOptionsUseSelectedModel(t *testing.T) {
+	selection := server.SearchByMeaningSelection{Model: embedlocal.Granite30MModel}
+	installed := false
+	deps := localEmbeddingDeps{
+		endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+			if !installed {
+				return "", embedlocal.ErrNotFound
+			}
+			return "http://127.0.0.1:1234/v1", nil
+		},
+		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+			installed = true
+			return embedlocal.Installation{}, nil
+		},
+	}
+	inspected := false
+	options := searchByMeaningOptions(selection, deps, func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+		inspected = true
+		assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+		return embedlocal.Status{}, nil
+	})
+	_, err := options.Inspect(t.Context(), false)
+	require.NoError(t, err)
+	_, err = options.Install(t.Context(), false, nil, nil)
+	require.NoError(t, err)
+	assert.True(t, inspected)
+	assert.True(t, installed)
 }
 
 func TestResolveSemanticIgnoresBuiltinDiscoveryFailure(t *testing.T) {
@@ -43,7 +113,7 @@ func TestResolveSemanticIgnoresBuiltinDiscoveryFailure(t *testing.T) {
 		}
 		return "http://127.0.0.1:11434/v1", nil
 	}}
-	endpoint, builtin, err := deps.resolveSemantic(t.Context(), false)
+	endpoint, builtin, err := deps.resolveSemantic(t.Context(), false, "")
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:11434/v1", endpoint)
 	assert.False(t, builtin)
@@ -58,6 +128,6 @@ func TestResolveSemanticPropagatesProbeCancellation(t *testing.T) {
 		}
 		return "http://127.0.0.1:11434/v1", nil
 	}}
-	_, _, err := deps.resolveSemantic(ctx, false)
+	_, _, err := deps.resolveSemantic(ctx, false, "")
 	require.ErrorIs(t, err, context.Canceled)
 }

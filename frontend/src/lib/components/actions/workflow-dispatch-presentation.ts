@@ -7,7 +7,7 @@ import type {
 } from "../../stores/workflow-actions.svelte.js";
 
 export type WorkflowDispatchPresentationState =
-  | { readonly kind: "idle" }
+  | { readonly kind: "idle"; readonly reloadError?: string }
   | { readonly kind: "pending" }
   | { readonly kind: "locating" }
   | { readonly kind: "succeeded"; readonly run?: WorkflowRun; readonly message?: string }
@@ -32,8 +32,10 @@ export function workflowDispatchPresentation(
   workflowId: string | null,
 ): WorkflowDispatchPresentationState {
   if (!workflowId) return { kind: "idle" };
+  const refreshError = snapshot?.catalogRefreshErrors[workflowId];
+  const reloadError = refreshError && workflowActionsErrorMessage(refreshError, reloadFallback);
   const dispatch = snapshot?.dispatches[workflowId];
-  if (!dispatch) return { kind: "idle" };
+  if (!dispatch) return reloadError ? { kind: "idle", reloadError } : { kind: "idle" };
   switch (dispatch.kind) {
     case "pending":
       return { kind: "pending" };
@@ -59,10 +61,7 @@ export function workflowDispatchPresentation(
         error.problem.code === ProblemCodes.conflict &&
         error.problem.details?.["reason"] === "workflow_definition_changed"
       ) {
-        const reloadError = snapshot?.catalogRefreshErrors[workflowId];
-        return reloadError
-          ? { kind: "conflict", reloadError: workflowActionsErrorMessage(reloadError, reloadFallback) }
-          : { kind: "conflict" };
+        return reloadError ? { kind: "conflict", reloadError } : { kind: "conflict" };
       }
       return { kind: "failed", message: workflowActionsErrorMessage(error, outcomeFallback) };
     }

@@ -23,6 +23,12 @@ import type {
   GetWorkspaceFilePreviewPathParameters,
   GetWorkspaceFilesParams,
   GetWorkspaceFilesPathParameters,
+  GetWorkspaceGitCredentialHeaders,
+  GetWorkspaceGitCredentialInputBody,
+  GetWorkspaceGitCredentialOutputBody,
+  GetWorkspaceGitCredentialPathParameters,
+  GetWorkspaceLocalOnlyCommitsParams,
+  GetWorkspaceParams,
   GetWorkspacePathParameters,
   GetWorkspaceRuntimeParams,
   GetWorkspaceRuntimePathParameters,
@@ -39,6 +45,7 @@ import type {
   ListWorkspaceAgentSessionsPathParameters,
   ListWorkspaceTargetsPathParameters,
   ListWorkspacesOutputBody,
+  LocalOnlyCommitsResponse,
   PullWorkspaceBranchPathParameters,
   PushWorkspaceBranchPathParameters,
   RefreshWorkspacePathParameters,
@@ -216,6 +223,44 @@ export const createWorkspace = async (
   });
 };
 
+export const getGetWorkspaceLocalOnlyCommitsUrl = (params?: GetWorkspaceLocalOnlyCommitsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["id"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? "null" : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/workspaces/local-only-commits?${stringifiedParams}`
+    : `/workspaces/local-only-commits`;
+};
+
+/**
+ * @summary Count commits that only these workspaces hold
+ */
+export const getWorkspaceLocalOnlyCommits = async (
+  params?: GetWorkspaceLocalOnlyCommitsParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<LocalOnlyCommitsResponse> => {
+  return orvalFetch<LocalOnlyCommitsResponse>(getGetWorkspaceLocalOnlyCommitsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export const getDeleteWorkspaceUrl = ({ id }: DeleteWorkspacePathParameters, params?: DeleteWorkspaceParams) => {
   const normalizedParams = new URLSearchParams();
 
@@ -246,8 +291,20 @@ export const deleteWorkspace = async (
   });
 };
 
-export const getGetWorkspaceUrl = ({ id }: GetWorkspacePathParameters) => {
-  return `/workspaces/${encodeURIComponent(String(id))}`;
+export const getGetWorkspaceUrl = ({ id }: GetWorkspacePathParameters, params?: GetWorkspaceParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/workspaces/${encodeURIComponent(String(id))}?${stringifiedParams}`
+    : `/workspaces/${encodeURIComponent(String(id))}`;
 };
 
 /**
@@ -255,9 +312,10 @@ export const getGetWorkspaceUrl = ({ id }: GetWorkspacePathParameters) => {
  */
 export const getWorkspace = async (
   { id }: GetWorkspacePathParameters,
+  params?: GetWorkspaceParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<WorkspaceResponse> => {
-  return orvalFetch<WorkspaceResponse>(getGetWorkspaceUrl({ id }), {
+  return orvalFetch<WorkspaceResponse>(getGetWorkspaceUrl({ id }, params), {
     ...options,
     method: "GET",
   });
@@ -420,6 +478,41 @@ export const getWorkspaceFiles = async (
   return orvalFetch<FilesResponse>(getGetWorkspaceFilesUrl({ id }, params), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getGetWorkspaceGitCredentialUrl = ({ id }: GetWorkspaceGitCredentialPathParameters) => {
+  return `/workspaces/${encodeURIComponent(String(id))}/git-credential`;
+};
+
+/**
+ * @summary Answer a Git credential request from a workspace
+ */
+export const getWorkspaceGitCredential = async (
+  { id }: GetWorkspaceGitCredentialPathParameters,
+  getWorkspaceGitCredentialInputBody: NonReadonly<GetWorkspaceGitCredentialInputBody>,
+  headers?: GetWorkspaceGitCredentialHeaders,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<GetWorkspaceGitCredentialOutputBody> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<GetWorkspaceGitCredentialOutputBody>(getGetWorkspaceGitCredentialUrl({ id }), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers, ...getHeaders(options?.headers) },
+    body: JSON.stringify(getWorkspaceGitCredentialInputBody),
   });
 };
 

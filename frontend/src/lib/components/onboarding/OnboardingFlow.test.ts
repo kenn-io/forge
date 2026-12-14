@@ -224,7 +224,9 @@ describe("OnboardingFlow", () => {
       return Response.json({});
     });
     vi.clearAllMocks();
-    mocks.listLocalRepositories.mockReturnValue(Effect.succeed({ home_dir: "/home/user", repositories: [] }));
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({ home_dir: "/home/user", repositories: [], searched_dirs: ["/home/user/code"] }),
+    );
     mocks.tooling.value = {
       git: { available: true, version: "2.50" },
       gh: { available: true, authenticated: true, host: "github.com", user: "maintainer" },
@@ -401,6 +403,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
       }),
     );
@@ -437,10 +440,46 @@ describe("OnboardingFlow", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/workspaces");
   });
 
+  it("names the searched folders before the next step when no repositories are found", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({
+        home_dir: "/home/user",
+        searched_dirs: ["/home/user/code", "/home/user/Documents/GitHub"],
+        repositories: [],
+      }),
+    );
+    renderFlow(storeFixture().stores);
+    const found = await screen.findByText("No repositories found.");
+    const searched = screen.getByText("Looked in ~/code, ~/Documents/GitHub.");
+    const next = screen.getByText("Add one under Other location.");
+    expect(found.compareDocumentPosition(searched)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(searched.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("describes the local list neutrally after adding a repository outside ~/code", async () => {
+    mocks.listLocalRepositories.mockReturnValue(
+      Effect.succeed({
+        home_dir: "/home/user",
+        searched_dirs: ["/home/user/code"],
+        repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
+      }),
+    );
+    renderFlow(storeFixture().stores);
+    await screen.findByRole("checkbox", { name: /alpha/ });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Other location" }), {
+      target: { value: "/home/user/proj" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByText("~/proj");
+    expect(screen.getByText("Works without an account.")).toBeTruthy();
+    expect(screen.queryByText(/Found in ~\/code/)).toBeNull();
+  });
+
   it("counts a quoted pasted path once and ignores empty quotes", async () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/home/user/code/alpha", added: false }],
       }),
     );
@@ -458,6 +497,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/code/alpha", added: false }],
       }),
     );
@@ -468,7 +508,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts")
         return Response.json({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       if (path === "/api/v1/filesystem/validate-repo")
         return Response.json({ is_valid: true, root_path: "/code/alpha" });
@@ -501,6 +540,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "missing", local_path: "/code/missing", added: false }],
       }),
     );
@@ -511,7 +551,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts")
         return Response.json({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       if (path.endsWith("/repos/preview"))
         return Response.json({
@@ -557,6 +596,7 @@ describe("OnboardingFlow", () => {
     mocks.listLocalRepositories.mockReturnValue(
       Effect.succeed({
         home_dir: "/home/user",
+        searched_dirs: ["/home/user/code"],
         repositories: [{ name: "alpha", local_path: "/code/alpha", added: true }],
       }),
     );
@@ -580,7 +620,7 @@ describe("OnboardingFlow", () => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (new URL(request.url).pathname === "/api/v1/tooling-status") {
         refreshes++;
-        return respond(mocks.tooling.value);
+        return refreshes === 1 ? problem("internal", 500, "boom") : respond(mocks.tooling.value);
       }
       return fetch(input, init);
     });
@@ -588,17 +628,22 @@ describe("OnboardingFlow", () => {
     await fireEvent.click(
       within(screen.getByText("GitHub", { selector: "strong" }).closest<HTMLElement>('[role="listitem"]')!).getByRole(
         "button",
-        { name: "Sign in with GitHub" },
+        { name: "Connect with a token" },
       ),
     );
     await fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Couldn't check GitHub status. Try again.")).toBeTruthy();
+    const retry = screen.getByRole("button", { name: "Check again" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    await fireEvent.click(retry);
     await waitFor(() =>
       expect(mocks.listUserRepositories).toHaveBeenCalledExactlyOnceWith({
         provider: "github",
         platformHost: "github.com",
       }),
     );
-    expect(refreshes).toBe(1);
+    expect(refreshes).toBe(2);
+    expect(screen.queryByText("Couldn't check GitHub status. Try again.")).toBeNull();
     expect(await screen.findByRole("heading", { name: "Choose the repositories you maintain" })).toBeTruthy();
   });
 
@@ -609,7 +654,6 @@ describe("OnboardingFlow", () => {
       if (new URL(request.url).pathname === "/api/v1/accounts") {
         return respond({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       }
       return fetch(input, init);
@@ -632,7 +676,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts") {
         return respond({
           accounts: [{ kind: "forgejo", host: "code.example.org", ready: true, credential: true }],
-          githubSignIn: false,
         });
       }
       if (path.endsWith("/repos/preview")) {
@@ -682,7 +725,6 @@ describe("OnboardingFlow", () => {
       if (path === "/api/v1/accounts") {
         return respond({
           accounts: [{ kind: "github", host: "github.com", ready: false, credential: true }],
-          githubSignIn: false,
         });
       }
       return fetch(input, init);

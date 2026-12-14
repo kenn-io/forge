@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -13,7 +14,6 @@ import (
 
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
-	gitcmd "go.kenn.io/kit/git/cmd"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/errgroup"
@@ -990,6 +990,31 @@ func worktreeMergeTargetBaseRef(
 	return "", false, nil
 }
 
+// worktreeForkPointBaseRef returns the newest commit shared by the worktree and
+// the commit checked out at projectPath. It is unavailable when that checkout
+// has no commit or shares no history with the worktree.
+func worktreeForkPointBaseRef(
+	ctx context.Context,
+	dir string,
+	projectPath string,
+) (string, bool, error) {
+	projectHead, ok, err := gitRefSHA(ctx, projectPath, "HEAD")
+	if err != nil {
+		return "", false, fmt.Errorf("git rev-parse: %w", err)
+	}
+	if !ok {
+		return "", false, nil
+	}
+	out, err := worktreeGitOutput(ctx, dir, "merge-base", projectHead, "HEAD")
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("git merge-base: %w", err)
+	}
+	return strings.TrimSpace(string(out)), true, nil
+}
+
 func worktreeGitOutput(
 	ctx context.Context,
 	dir string,
@@ -1023,12 +1048,12 @@ func worktreeGitOutputWithInput(
 	if dir == "" {
 		return nil, errors.New("empty worktree dir")
 	}
-	// gitcmd.New provides kenn-forge's required git hygiene for workspace
+	// procutil.GitRunner provides kenn-forge's required git hygiene for workspace
 	// reads: strip inherited GIT_* hook state, ignore user/system config,
 	// and disable interactive prompts. The procutil wrapper below preserves
 	// the app-wide git subprocess capacity guard for potentially expensive
 	// diff commands.
-	cmd := gitcmd.New().Command(ctx, dir, args...)
+	cmd := procutil.GitRunner().Command(ctx, dir, args...)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}

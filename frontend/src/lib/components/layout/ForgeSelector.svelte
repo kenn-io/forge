@@ -14,6 +14,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { showFlash } from "../../stores/flash.svelte.js";
+  import { isPlainPrimaryClick } from "../../stores/router.svelte.js";
   import { currentInAppPath, navigateToURL } from "../../utils/pageNavigation.js";
 
   interface Props {
@@ -84,10 +85,6 @@
         onFailure: () => {},
       },
     );
-  }
-
-  function isPlainPrimaryClick(event: MouseEvent): boolean {
-    return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
   }
 
   // Plain clicks sign the browser into the destination Forge before opening

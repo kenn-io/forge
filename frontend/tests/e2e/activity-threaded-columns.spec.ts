@@ -200,7 +200,7 @@ test.describe("threaded activity columns", () => {
     await expect(repoLabel).toHaveText("acme/widgets");
 
     // Toggle "Hide org name" via Filters.
-    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     await page.locator(".kit-filter-dropdown__item", { hasText: "Hide org name" }).click();
     await page.keyboard.press("Escape");
 
@@ -658,6 +658,7 @@ test.describe("threaded activity columns", () => {
     test(`flat Activity at ${width}px keeps the time and link inside the window`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await mockApi(page);
+      await mockActivity(page, []);
       await page.addInitScript(() => localStorage.setItem("kenn-forge:groupingMode", "flat"));
       await page.goto("/?desktop=1&view=flat");
       const table = page.locator(".activity-table");

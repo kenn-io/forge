@@ -115,12 +115,18 @@ func writeFleetSetupPlan(writer io.Writer, plan fleetsetup.Plan) error {
 }
 
 func confirmFleetSetup(stdin io.Reader, stderr io.Writer) (bool, error) {
-	if _, err := fmt.Fprint(stderr, "Apply this setup? [y/N] "); err != nil {
+	return confirmYesNo(stdin, stderr, "Apply this setup?", "setup confirmation")
+}
+
+// confirmYesNo asks question on stderr and reports whether the answer is yes.
+// what names the answer in a read error.
+func confirmYesNo(stdin io.Reader, stderr io.Writer, question, what string) (bool, error) {
+	if _, err := fmt.Fprintf(stderr, "%s [y/N] ", question); err != nil {
 		return false, err
 	}
 	answer, err := bufio.NewReader(stdin).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
-		return false, fmt.Errorf("read setup confirmation: %w", err)
+		return false, fmt.Errorf("read %s: %w", what, err)
 	}
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes", nil

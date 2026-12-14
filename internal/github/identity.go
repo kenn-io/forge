@@ -222,20 +222,20 @@ func (r HTTPIdentityResolver) ResolvePAT(
 	if err != nil {
 		return GitHubIdentity{}, "", fmt.Errorf(
 			"resolve GitHub identity for %s via %s: %w",
-			host, source.Descriptor().SafeString(), err,
+			host, source.Descriptor().DisplayString(), err,
 		)
 	}
 	if user == nil || user.GetID() <= 0 {
 		return GitHubIdentity{}, "", fmt.Errorf(
 			"resolve GitHub identity for %s via %s: response lacks a positive numeric user id",
-			host, source.Descriptor().SafeString(),
+			host, source.Descriptor().DisplayString(),
 		)
 	}
 	verifiedToken := recording.resolvedToken()
 	if verifiedToken == "" {
 		return GitHubIdentity{}, "", fmt.Errorf(
 			"resolve GitHub identity for %s via %s: authenticated lookup used no token",
-			host, source.Descriptor().SafeString(),
+			host, source.Descriptor().DisplayString(),
 		)
 	}
 	return GitHubIdentity{

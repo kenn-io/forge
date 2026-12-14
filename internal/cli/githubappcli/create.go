@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -16,14 +17,17 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 	appfiles "go.kenn.io/forge/internal/githubapp"
+	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/githubapp/ui"
+	"go.kenn.io/forge/internal/secretfile"
 )
 
 type createOptions struct {
@@ -134,7 +138,7 @@ func runCreate(ctx context.Context, opts createOptions, env *appEnv) error {
 		return err
 	}
 
-	keyPath, err := writePrivateKey(env.configPath, h, creds.Slug, creds.PEM)
+	keyPath, err := writePrivateKey(env.stdout, env.configPath, h, creds.Slug, creds.PEM)
 	if err != nil {
 		return err
 	}
@@ -696,7 +700,7 @@ var validKeyFileHost = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]+)?$`)
 // The slug is untrusted input from the manifest conversion response;
 // a malicious GHES host must not be able to steer the write outside
 // the config directory.
-func writePrivateKey(configPath, host, slug, pem string) (string, error) {
+func writePrivateKey(out io.Writer, configPath, host, slug, pem string) (string, error) {
 	if !validAppSlug.MatchString(slug) {
 		return "", fmt.Errorf(
 			"refusing to use app slug %q as a filename: slugs contain only letters, digits, and hyphens",
@@ -708,37 +712,53 @@ func writePrivateKey(configPath, host, slug, pem string) (string, error) {
 	}
 	dir, err := filepath.Abs(filepath.Dir(configPath))
 	if err != nil {
-		return "", fmt.Errorf("resolving config directory: %w", err)
+		return "", fmt.Errorf("resolving config directory: %w", pathless(err))
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("creating config directory: %w", err)
+		return "", fmt.Errorf("creating config directory: %w", pathless(err))
 	}
 	name := "github-app-" + strings.ReplaceAll(host, ":", "_") + "-" + slug + ".pem"
 	path := filepath.Join(dir, name)
 	if filepath.Dir(path) != dir {
 		return "", fmt.Errorf("app key path %q escapes the config directory", path)
 	}
-	// Exclusive create: a pre-existing file at this path is another
-	// app's key (or stale state) that must not be silently replaced,
-	// and O_EXCL also refuses to write through a planted symlink.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return "", fmt.Errorf(
-				"app private key %s already exists; refusing to overwrite it (remove the file first if it is stale)",
-				path,
+	// WriteNew never replaces an entry: a pre-existing file at this path is
+	// another app's key (or stale state), and a planted symlink is refused too.
+	err = atomicfile.WriteNew(path, []byte(pem), atomicfile.WithPrivate())
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		return "", fmt.Errorf(
+			"app private key %s already exists in the config directory; "+
+				"refusing to overwrite it (remove the file first if it is stale)",
+			name,
+		)
+	case errors.Is(err, atomicfile.ErrPublished):
+		// The key is in place. GitHub returns it only once, so keep going.
+		if errors.Is(err, atomicfile.ErrStagingLeft) {
+			fmt.Fprintf(out,
+				"warning: a second copy of the app private key was left behind; delete it: %v\n", err,
 			)
 		}
-		return "", fmt.Errorf("writing app private key: %w", err)
+	case err != nil:
+		return "", fmt.Errorf("writing app private key: %w", pathless(err))
 	}
-	if _, err := f.WriteString(pem); err != nil {
-		_ = f.Close()
-		return "", fmt.Errorf("writing app private key: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("writing app private key: %w", err)
+	// The key is kept either way, since GitHub returns it only once.
+	if _, err := secretfile.Read(path); err != nil {
+		fmt.Fprintf(out,
+			"warning: kenn-forge will reject the app private key until you fix its permissions "+
+				"(remove group and other write access from the config directory and its parents): %v\n", err,
+		)
 	}
 	return path, nil
+}
+
+// pathless reduces a file error to its cause, so that key locations do not
+// reach logs.
+func pathless(err error) error {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno
+	}
+	return errors.New("file operation failed")
 }
 
 func randomToken() (string, error) {

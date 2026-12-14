@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/platform"
-	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 type WorkspacePRAssociation struct {
@@ -451,7 +451,7 @@ func gitOutput(
 	dir string,
 	args ...string,
 ) (string, error) {
-	cmd := gitcmd.New().Command(ctx, dir, args...)
+	cmd := procutil.GitRunner().Command(ctx, dir, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))

@@ -148,6 +148,7 @@ func (s *Server) buildLocalSettingsResponse(
 		Roborev: spokeapi.RoborevSettingsResponse{
 			InitManagedClones: roborev.InitManagedClones,
 		},
+		SearchByMeaningRestartRequired: s.searchByMeaningRestartRequired(),
 	}, nil
 }
 
@@ -235,7 +236,7 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 	if err != nil {
 		return false, httpapi.Internal("save provider settings")
 	}
-	event := s.configreload.HandleConfigFileChangedLocked()
+	event := s.configreload.HandleAccountSavedLocked()
 	if !event.Valid {
 		if err := previous.Save(s.cfgPath); err != nil {
 			return false, httpapi.Internal("restore provider settings")
@@ -243,6 +244,10 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, tokenPa
 		return false, httpapi.BadRequest(httpapi.CodeBadRequest, event.Error, nil)
 	}
 	s.toolingStatus.Invalidate()
+	// The routed write-credential cache key can't tell the new identity from the old one.
+	s.writeCredProbeMu.Lock()
+	clear(s.writeCredProbes)
+	s.writeCredProbeMu.Unlock()
 	s.authapi.InvalidateAuthenticatedViewerLogins(platform.Kind(kind), host)
 	// Other pending restarts (event.RestartRequired) do not stop this host's
 	// token from taking effect, so scope the answer to the host's own wiring.

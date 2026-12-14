@@ -150,7 +150,7 @@ describe("StatusBar Activity counts", () => {
     activityState.pulls = Array.from({ length: 200 }, () => ({ State: "open", repo }));
     render(StatusBar);
     expect(screen.getByText("200+ PRs")).toBeTruthy();
-    expect(screen.getByText("1+ repos")).toBeTruthy();
+    expect(screen.getByText("1+ code-host repos")).toBeTruthy();
   });
 
   it("counts open parent-only subjects from the authoritative snapshot", () => {
@@ -160,7 +160,7 @@ describe("StatusBar Activity counts", () => {
 
     expect(screen.getByText("1 PRs")).toBeTruthy();
     expect(screen.getByText("1 issues")).toBeTruthy();
-    expect(screen.getByText("1 repos")).toBeTruthy();
+    expect(screen.getByText("1 code-host repos")).toBeTruthy();
   });
 
   it.each(["parents", "events"])("marks flat activity totals as incomplete when %s are capped", (kind) => {
@@ -172,7 +172,7 @@ describe("StatusBar Activity counts", () => {
     render(StatusBar);
     expect(screen.getByText("100+ PRs")).toBeTruthy();
     expect(screen.getByText("100+ issues")).toBeTruthy();
-    expect(screen.getByText("1+ repos")).toBeTruthy();
+    expect(screen.getByText("1+ code-host repos")).toBeTruthy();
   });
 
   it("deduplicates subjects represented by events, parents, and workspaces", () => {
@@ -184,7 +184,7 @@ describe("StatusBar Activity counts", () => {
 
     expect(screen.getByText("1 PRs")).toBeTruthy();
     expect(screen.getByText("1 issues")).toBeTruthy();
-    expect(screen.getByText("1 repos")).toBeTruthy();
+    expect(screen.getByText("1 code-host repos")).toBeTruthy();
   });
 
   it("uses authoritative parent lifecycle state over an event snapshot", () => {
@@ -194,7 +194,7 @@ describe("StatusBar Activity counts", () => {
     render(StatusBar);
 
     expect(screen.getByText("0 PRs")).toBeTruthy();
-    expect(screen.getByText("0 repos")).toBeTruthy();
+    expect(screen.getByText("0 code-host repos")).toBeTruthy();
   });
 
   it("excludes bot-authored parent and workspace-only subjects", () => {
@@ -209,7 +209,7 @@ describe("StatusBar Activity counts", () => {
 
     expect(screen.getByText("1 PRs")).toBeTruthy();
     expect(screen.getByText("0 issues")).toBeTruthy();
-    expect(screen.getByText("1 repos")).toBeTruthy();
+    expect(screen.getByText("1 code-host repos")).toBeTruthy();
   });
 
   it("counts only the pull requests From fork keeps and the items Has workspace keeps", () => {

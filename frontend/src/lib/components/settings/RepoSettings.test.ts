@@ -254,6 +254,19 @@ describe("RepoSettings", () => {
     expect(screen.queryByRole("img", { name: "GitHub" })).toBeNull();
   });
 
+  it("links to the Add project page for a local repository", async () => {
+    renderRepoSettings({
+      repos: [],
+      onUpdate: vi.fn(),
+    });
+
+    const link = screen.getByRole("link", { name: "Add a local repository" });
+    expect(link.getAttribute("href")).toBe("/project-intake");
+    await fireEvent.click(link);
+
+    expect(window.location.pathname).toBe("/project-intake");
+  });
+
   it("opens the repository import modal and restores focus on close", async () => {
     renderRepoSettings({
       repos: [],

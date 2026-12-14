@@ -26,6 +26,7 @@ import type {
   GetDevboxFilesPathParameters,
   GetDevboxRuntimeParams,
   GetDevboxRuntimePathParameters,
+  GetDevboxWorkspaceParams,
   GetDevboxWorkspacePathParameters,
   GetDevboxWorkspaceViewStatePathParameters,
   GetWorkerWorkspaceSourcePathParameters,
@@ -329,8 +330,23 @@ export const deleteDevboxWorkspace = async (
   });
 };
 
-export const getGetDevboxWorkspaceUrl = ({ connectionId, id }: GetDevboxWorkspacePathParameters) => {
-  return `/devboxes/${encodeURIComponent(String(connectionId))}/workspaces/${encodeURIComponent(String(id))}`;
+export const getGetDevboxWorkspaceUrl = (
+  { connectionId, id }: GetDevboxWorkspacePathParameters,
+  params?: GetDevboxWorkspaceParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/devboxes/${encodeURIComponent(String(connectionId))}/workspaces/${encodeURIComponent(String(id))}?${stringifiedParams}`
+    : `/devboxes/${encodeURIComponent(String(connectionId))}/workspaces/${encodeURIComponent(String(id))}`;
 };
 
 /**
@@ -338,9 +354,10 @@ export const getGetDevboxWorkspaceUrl = ({ connectionId, id }: GetDevboxWorkspac
  */
 export const getDevboxWorkspace = async (
   { connectionId, id }: GetDevboxWorkspacePathParameters,
+  params?: GetDevboxWorkspaceParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<WorkspaceResponse> => {
-  return orvalFetch<WorkspaceResponse>(getGetDevboxWorkspaceUrl({ connectionId, id }), {
+  return orvalFetch<WorkspaceResponse>(getGetDevboxWorkspaceUrl({ connectionId, id }, params), {
     ...options,
     method: "GET",
   });

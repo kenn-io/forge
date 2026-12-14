@@ -322,8 +322,8 @@
         <IconButton
           size="md"
           tone="info"
-          ariaLabel={filterMenu.count > 0 ? `Filters (${filterMenu.count} on)` : "Filters"}
-          title="Filters"
+          ariaLabel={filterMenu.count > 0 ? `Filter (${filterMenu.count} on)` : "Filter"}
+          title="Filter"
           ariaExpanded={filtersExpanded}
           ariaControls="mobile-worklist-filters"
           ariaPressed={filtersExpanded || filterMenu.count > 0}

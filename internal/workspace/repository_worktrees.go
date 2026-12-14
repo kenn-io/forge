@@ -34,7 +34,7 @@ func (m *Manager) openRepositoryWorktrees(ctx context.Context, path string) (*wo
 
 func openItemWorktreeRepository(ctx context.Context, coordinator *worktree.Coordinator, path string) (*worktree.Repository, error) {
 	return coordinator.Open(ctx, worktree.RepositoryOptions{
-		Path: path, Runner: gitcmd.New().WithConfig("core.hooksPath", "/dev/null"), RunGit: runRepositoryWorktreeGit,
+		Path: path, Runner: procutil.GitRunner().WithConfig("core.hooksPath", "/dev/null"), RunGit: runRepositoryWorktreeGit,
 	})
 }
 

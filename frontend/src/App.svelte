@@ -69,9 +69,10 @@
     searchKataReferences,
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
-  import { listLocalRepositories } from "./lib/api/project-intake.js";
+  import { listProjects } from "./lib/api/project-intake.js";
   import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
+  import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
   import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
   import ItemReferencePopover from "./lib/components/shared/ItemReferencePopover.svelte";
@@ -249,14 +250,17 @@
   const appIconSrc = __FORGE_APP_ICON__;
 
   const docsAPI = createDocsAPI();
-  $effect(() => {
-    const page = untrack(getPage);
+  // Runs before render so a repository added elsewhere in the app is seen
+  // before the next page can reopen setup.
+  $effect.pre(() => {
+    const page = getPage();
     if (!appReady || onboardingState !== "complete" || stores?.settings.hasConfiguredRepos()) return;
+    if (untrack(() => onboardingHasLocalProjects)) return;
     onboardingHasLocalProjects = null;
     const execution = untrack(() => appRuntime.runCommand(
-      listLocalRepositories().pipe(
+      listProjects().pipe(
         Effect.match({
-          onSuccess: (result) => { onboardingHasLocalProjects = result.repositories.some((repository) => repository.added); },
+          onSuccess: (result) => { onboardingHasLocalProjects = result.projects.some((project) => !project.is_stale); },
           onFailure: () => {},
         }),
       ),
@@ -348,13 +352,15 @@
       showFlash("Connect this Docs folder to a Kata daemon before opening task links.", { tone: "danger" });
       return;
     }
-    const pendingWindow = window.open("about:blank", "_blank");
-    if (!pendingWindow) {
+    // An app that opens kenn:// links shows the task itself, so no popup is reserved.
+    const hostLinks = kataTaskLinksEnabled();
+    const pendingWindow = hostLinks ? null : window.open("about:blank", "_blank");
+    if (!hostLinks && !pendingWindow) {
       showFlash("Allow pop-ups to open linked Kata issues.", { tone: "danger" });
       return;
     }
-    pendingWindow.opener = null;
-    const popupDocument = pendingWindow.document;
+    if (pendingWindow) pendingWindow.opener = null;
+    const popupDocument = pendingWindow?.document;
     if (popupDocument?.head) {
       const referrerPolicy = popupDocument.createElement("meta");
       referrerPolicy.name = "referrer";
@@ -366,12 +372,16 @@
         ? await resolveKataIssueReference(daemonID, reference)
         : await resolveKataTextReference(daemonID, project, reference);
       if (token !== kataLaunchToken) {
-        pendingWindow.close();
+        pendingWindow?.close();
         return;
       }
       if (!match) {
-        pendingWindow.close();
+        pendingWindow?.close();
         showFlash("Could not resolve this Kata issue.", { tone: "danger" });
+        return;
+      }
+      if (!pendingWindow) {
+        openKataTaskLink(match.uid);
         return;
       }
       const target = await resolveKataLaunchTarget(daemonID, match.uid);
@@ -391,7 +401,7 @@
       }
       navigateKataPopup(pendingWindow, target.url);
     } catch {
-      pendingWindow.close();
+      pendingWindow?.close();
       if (token !== kataLaunchToken) return;
       showFlash("Could not open linked task", { tone: "danger" });
     }
@@ -1428,8 +1438,7 @@
       <main class="mobile-main">
         {#if !appReady}
           <div class="loading-state">
-            <Spinner size={18} />
-            Loading
+            <Spinner label="Loading" />
           </div>
         {:else}
           {#if providerUnavailable()}
@@ -1492,7 +1501,7 @@
         {:else if getPage() === "mobile-worklists"}
           {@const route = getRoute()}
           {#await import("./lib/views/MobileWorklistView.svelte")}
-            <div class="loading-state" role="status"><Spinner size={18} />Loading worklists</div>
+            <div class="loading-state"><Spinner label="Loading worklists" /></div>
           {:then { default: MobileWorklistView }}
             {#if route.page === "mobile-worklists"}
               <MobileWorklistView worklistId={route.worklistId} />
@@ -1521,7 +1530,7 @@
     <main class="app-main">
       {#if getPage() === "design-system"}
         {#await import("./lib/components/design-system/DesignSystemPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading design system</div>
+          <div class="loading-state"><Spinner label="Loading design system" /></div>
         {:then { default: DesignSystemPage }}
           <DesignSystemPage />
         {:catch}
@@ -1532,8 +1541,7 @@
         {/await}
       {:else if !appReady}
         <div class="loading-state">
-          <Spinner size={18} />
-          Loading
+          <Spinner label="Loading" />
         </div>
       {:else}
         {#if providerUnavailable()}
@@ -1541,7 +1549,7 @@
         {/if}
         {#if getPage() === "settings"}
         {#await import("./lib/components/settings/SettingsPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading settings</div>
+          <div class="loading-state"><Spinner label="Loading settings" /></div>
         {:then { default: SettingsPage }}
           <SettingsPage />
         {:catch}
@@ -1570,7 +1578,7 @@
         {@const route = getRoute()}
         {#if route.page === "worklists" && route.importFragment !== undefined}
           {#await import("./lib/views/WorklistImportView.svelte")}
-            <div class="loading-state" role="status"><Spinner size={18} />Loading worklists</div>
+            <div class="loading-state"><Spinner label="Loading worklists" /></div>
           {:then { default: WorklistImportView }}
             <WorklistImportView fragment={route.importFragment} phone={useFocusLayoutClass() && !shouldUseDesktopOnPhone()} />
           {:catch}
@@ -1581,7 +1589,7 @@
           {/await}
         {:else if route.page === "worklists"}
           {#await import("./lib/views/WorklistView.svelte")}
-            <div class="loading-state" role="status"><Spinner size={18} />Loading worklists</div>
+            <div class="loading-state"><Spinner label="Loading worklists" /></div>
           {:then { default: WorklistView }}
             <WorklistView
               worklistId={route.worklistId}
@@ -1606,7 +1614,7 @@
       {:else if getPage() === "queues"}
         {@const queuesRoute = getRoute()}
         {#await import("./lib/components/merge-queues/MergeQueuesPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading merge queues</div>
+          <div class="loading-state"><Spinner label="Loading merge queues" /></div>
         {:then { default: MergeQueuesPage }}
           <MergeQueuesPage
             selectedPR={queuesRoute.page === "queues" ? (queuesRoute.selected ?? null) : null}
@@ -1628,7 +1636,7 @@
         && stores.settings.isSettingsLoaded()
         && stores.settings.isModeVisible("actions")}
         {#await import("./lib/components/actions/ActionsPage.svelte")}
-          <div class="loading-state" role="status"><Spinner size={18} />Loading Actions</div>
+          <div class="loading-state"><Spinner label="Loading Actions" /></div>
         {:then { default: ActionsPage }}
           <ActionsPage />
         {:catch}
@@ -1654,8 +1662,7 @@
           </div>
         {:else if !DocsFeature}
           <div class="loading-state">
-            <Spinner size={18} />
-            Loading Docs
+            <Spinner label="Loading Docs" />
           </div>
         {/if}
       {:else if getPage() === "pulls"}

@@ -16,6 +16,12 @@ vi.mock("../app/runtime-context.js", () => ({
   },
 }));
 
+vi.mock("../utils/render-budget.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/render-budget.js")>()),
+  INITIAL_RENDER_BUDGET: 2,
+  RENDER_BUDGET_STEP: 4,
+}));
+
 import ActivityFeed from "./ActivityFeed.svelte";
 
 beforeEach(() => {
@@ -147,6 +153,7 @@ const itemActivityCapped = vi.hoisted(() => ({ value: false }));
 const olderItemsAvailable = vi.hoisted(() => ({ value: false }));
 const canLoadMore = vi.hoisted(() => ({ value: false }));
 const loadingMore = vi.hoisted(() => ({ value: false }));
+const activityLoading = vi.hoisted(() => ({ value: false }));
 const loadMoreActivity = vi.hoisted(() => vi.fn());
 const loadOlderItems = vi.hoisted(() => vi.fn());
 const savedPosition = vi.hoisted(() => ({
@@ -157,8 +164,10 @@ const involvesMe = vi.hoisted(() => ({ value: undefined as "require" | "exclude"
 const unassigned = vi.hoisted(() => ({ value: undefined as "require" | "exclude" | undefined }));
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
+const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
+const activitySearch = vi.hoisted(() => ({ value: "" }));
 const retryFailedThreadLoads = vi.hoisted(() => vi.fn());
 const selectedAuthor = vi.hoisted(() => ({ value: undefined as string | undefined }));
 const setActivityAuthor = vi.hoisted(() =>
@@ -167,8 +176,11 @@ const setActivityAuthor = vi.hoisted(() =>
   }),
 );
 
+const navigate = vi.hoisted(() => vi.fn());
+const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
+
 vi.mock("../context.js", () => ({
-  getNavigate: () => vi.fn(),
+  getNavigate: () => navigate,
   getStores: () => ({
     activity: {
       initializeFromMount: vi.fn(),
@@ -177,9 +189,10 @@ vi.mock("../context.js", () => ({
       setActivityPageLimit: vi.fn(),
       startActivityPolling: vi.fn(),
       stopActivityPolling: vi.fn(),
-      getActivitySearch: () => "",
+      getActivitySearch: () => activitySearch.value,
       getActivityAuthor: () => selectedAuthor.value,
       getActivityAuthors: () => ["Alice", "Bob"],
+      loadActivityAuthors,
       isActivityAuthorsLoading: () => false,
       getActivityAuthorsError: () => null,
       getEnabledEvents: () => enabledEvents.value,
@@ -214,10 +227,14 @@ vi.mock("../context.js", () => ({
       getItemActivity: () => itemActivity.value,
       getWorkspaceActivity: () => workspaceActivity.value,
       getActivityError: () => activityError.value,
+      getActivityLoadError: () =>
+        activityError.value === null
+          ? null
+          : { message: activityError.value, serverText: "database is locked", code: 500, unreachable: false },
       getThreadLoadError: () => threadLoadError.value,
       getViewMode: () => viewMode.value,
       getTimeRange: () => "7d",
-      isActivityLoading: () => false,
+      isActivityLoading: () => activityLoading.value,
       isActivityCapped: () => activityCapped.value,
       isItemActivityCapped: () => itemActivityCapped.value,
       getActivityScopeKey: () => "scope",
@@ -292,7 +309,7 @@ vi.mock("../context.js", () => ({
     settings: {
       getWorkspaceSettings: () => ({ show_agent_status_in_lists: false }),
       isSettingsLoaded: () => true,
-      hasConfiguredRepos: () => true,
+      hasConfiguredRepos: () => hasConfiguredRepos.value,
     },
     sync: {
       subscribeSyncCompleteWithoutLiveUpdates: vi.fn(() => () => undefined),
@@ -323,6 +340,8 @@ describe("ActivityFeed compact mode", () => {
       },
     );
     viewMode.value = "flat";
+    hasConfiguredRepos.value = true;
+    navigate.mockClear();
     collapseThreads.value = false;
     rollUpCommits.value = false;
     hideDefaultBranchActivity.value = false;
@@ -342,6 +361,7 @@ describe("ActivityFeed compact mode", () => {
     olderItemsAvailable.value = false;
     canLoadMore.value = false;
     loadingMore.value = false;
+    activityLoading.value = false;
     loadMoreActivity.mockClear();
     loadOlderItems.mockClear();
     savedPosition.value = undefined;
@@ -350,8 +370,10 @@ describe("ActivityFeed compact mode", () => {
     setActivityAuthor.mockClear();
     setActivityFilterTypes.mockClear();
     loadActivity.mockClear();
+    loadActivityAuthors.mockClear();
     threadLoadError.value = null;
     activityError.value = null;
+    activitySearch.value = "";
     retryFailedThreadLoads.mockClear();
     items.value = [
       activityItem("selected"),
@@ -368,13 +390,18 @@ describe("ActivityFeed compact mode", () => {
     cleanup();
   });
 
-  it.each([80, 0])("restores a saved position when the threaded list shrinks to %i entries", async (count) => {
+  it.each([
+    [1, 2],
+    [0, 2],
+    [7, 7],
+  ])("restores a saved position in a threaded list of %i entries", async (count, mounted) => {
     viewMode.value = "threaded";
-    savedPosition.value = { scope: "scope", top: 600, mounted: 100 };
+    savedPosition.value = { scope: "scope", top: 600, mounted };
     items.value = Array.from({ length: count }, (_, i) => activityItem(String(i), { item_number: i + 1 }));
-    render(ActivityFeed, { props: { compact: false, onSelectItem: vi.fn() } });
+    const { container } = render(ActivityFeed, { props: { compact: false, onSelectItem: vi.fn() } });
     const viewport = await screen.findByRole("region", { name: "Threaded activity" });
     await vi.waitFor(() => expect(viewport.scrollTop).toBe(600));
+    expect(container.querySelectorAll(".item-row")).toHaveLength(count);
     viewport.scrollTop = 300;
     await fireEvent.scroll(viewport);
     expect(setScrollPosition).toHaveBeenLastCalledWith(300, count);
@@ -453,15 +480,75 @@ describe("ActivityFeed compact mode", () => {
     expect(container.querySelector(".kit-list-end")).toBeNull();
   });
 
-  it.each(["flat", "threaded"] as const)("shows a failed load in %s view without calling it empty", (mode) => {
+  it.each(["flat", "threaded"] as const)("shows a failed load in %s view without calling it empty", async (mode) => {
     viewMode.value = mode;
-    items.value = [];
     activityError.value = "Could not reach Kenn Forge";
 
+    // Rows already loaded stay on screen under a banner.
+    items.value = [activityItem("loaded")];
+    render(ActivityFeed);
+    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
+    expect(screen.queryByText("Can't load activity")).toBeNull();
+    cleanup();
+
+    items.value = [];
     render(ActivityFeed);
 
-    expect(screen.getByRole("alert").textContent).toContain("Could not reach Kenn Forge");
+    const status = screen.getByText("Can't load activity").closest('[role="status"]')!;
+    expect(status.textContent).toContain("Error code: 500");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("No activity found")).toBeNull();
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await fireEvent.click(screen.getByRole("button", { name: /Copy details/ }));
+    expect(writeText).toHaveBeenCalledWith("Can't load activity\nError code: 500\ndatabase is locked");
+    vi.unstubAllGlobals();
+    loadActivity.mockClear();
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(loadActivity).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["nothing narrows the list", "", false, ["pr", "issue"], "No activity found"],
+    ["a search matches nothing", "missing", false, ["pr", "issue"], "No activity matches"],
+    ["a filter matches nothing", "", true, ["pr", "issue"], "No activity matches"],
+    ["an item type is off", "", false, ["pr"], "No activity matches"],
+  ] as const)("words an empty list when %s", (_name, search, filtered, itemTypes, title) => {
+    for (const mode of ["flat", "threaded"] as const) {
+      viewMode.value = mode;
+      items.value = [];
+      activitySearch.value = search;
+      unassigned.value = filtered ? "require" : undefined;
+      enabledItemTypes.value = new Set(itemTypes);
+
+      render(ActivityFeed);
+
+      expect(screen.getByText(title)).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("tells a local-only user that no code-host repositories are tracked and links to Workspaces", async () => {
+    hasConfiguredRepos.value = false;
+
+    render(ActivityFeed, { props: { compact: true } });
+
+    expect(screen.getByText("No code-host repositories tracked.")).toBeTruthy();
+    expect(screen.getByText(/Start a workspace from a local repository in Workspaces\./)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Open Workspaces" }));
+    expect(navigate).toHaveBeenCalledWith("/workspaces");
+    await fireEvent.click(screen.getByRole("button", { name: "Add one in Settings" }));
+    expect(navigate).toHaveBeenCalledWith("/settings?section=settings-repositories");
+  });
+
+  it("shows a spinner while the empty flat view loads", () => {
+    activityLoading.value = true;
+    items.value = [];
+
+    const { container } = render(ActivityFeed, { props: { compact: true } });
+
+    expect(screen.getByLabelText("Loading activity")).toBeTruthy();
+    expect(container.querySelector(".activity-table, .activity-compact-list")).toBeNull();
   });
 
   it("offers to retry a failed thread history load", async () => {
@@ -537,8 +624,10 @@ describe("ActivityFeed compact mode", () => {
 
   it("selects a single PR or issue author from the Author flyout", async () => {
     render(ActivityFeed, { props: { compact: false } });
+    expect(loadActivityAuthors).not.toHaveBeenCalled();
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
+    expect(loadActivityAuthors).toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
     const flyout = screen.getByRole("dialog", { name: "Author" });
     expect(within(flyout).getByRole("button", { name: "Anyone" }).getAttribute("aria-pressed")).toBe("true");
@@ -556,7 +645,7 @@ describe("ActivityFeed compact mode", () => {
     ];
     render(ActivityFeed, { props: { compact: false } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: /^Labels/ }));
     const flyout = screen.getByRole("dialog", { name: "Labels" });
     expect(within(flyout).getByRole("button", { name: /^bug/ }).textContent).toContain("2");
@@ -578,7 +667,7 @@ describe("ActivityFeed compact mode", () => {
     selectedAuthor.value = "Alice";
     render(ActivityFeed, { props: { compact: true } });
 
-    expect(screen.getByRole("button", { name: "Filters · Alice" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Filter · Alice" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear author filter Alice" })).toBeNull();
   });
 
@@ -589,7 +678,7 @@ describe("ActivityFeed compact mode", () => {
     enabledItemTypes.value = new Set(["pr"]);
     render(ActivityFeed, { props: { compact: false } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
 
     expect(setActivityAuthor).toHaveBeenCalledWith(undefined);
@@ -601,7 +690,7 @@ describe("ActivityFeed compact mode", () => {
   it("exposes whether each choice and filter is on", async () => {
     render(ActivityFeed, { props: { compact: false } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
 
     expect(screen.getByRole("button", { name: "Flat" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Threaded" }).getAttribute("aria-pressed")).toBe("false");
@@ -616,7 +705,7 @@ describe("ActivityFeed compact mode", () => {
     render(ActivityFeed, { props: { compact: false } });
     const mountedReads = loadActivity.mock.calls.length;
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(hideClosedMerged.value).toBe(true);
     expect(loadActivity).toHaveBeenCalledTimes(mountedReads + 1);
@@ -688,7 +777,7 @@ describe("ActivityFeed compact mode", () => {
     pullAttributeFilters.value = [];
     render(ActivityFeed, { props: { compact: false } });
     const mountedReads = loadActivity.mock.calls.length;
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "From fork" }));
     expect(pullAttributeFilters.value).toEqual(["fork"]);
     await fireEvent.click(screen.getByRole("button", { name: "Has workspace" }));
@@ -718,7 +807,7 @@ describe("ActivityFeed compact mode", () => {
 
   it("cycles Involves me, Unassigned, and Merge queued through required, excluded, and off", async () => {
     render(ActivityFeed, { props: { compact: false } });
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
 
     for (const [label, state] of [
       ["Involves me", involvesMe],
@@ -744,7 +833,7 @@ describe("ActivityFeed compact mode", () => {
     unassigned.value = "exclude";
     render(ActivityFeed, { props: { compact: false } });
 
-    const trigger = screen.getByRole("button", { name: /^Filters/ });
+    const trigger = screen.getByRole("button", { name: /^Filter\b/ });
     expect(trigger.textContent).toContain("1");
     await fireEvent.click(trigger);
     expect(screen.getByRole("button", { name: "Unassigned , left out of results" }).getAttribute("aria-pressed")).toBe(
@@ -759,7 +848,7 @@ describe("ActivityFeed compact mode", () => {
     viewMode.value = "threaded";
     render(ActivityFeed, { props: { compact: false } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
 
     expect(screen.getByRole("button", { name: "By repo" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Flat list" }).getAttribute("aria-pressed")).toBe("false");
@@ -1084,7 +1173,7 @@ describe("ActivityFeed compact mode", () => {
   it("deselecting Commits hides default-branch and PR commits", async () => {
     render(ActivityFeed, { props: { compact: true } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Commits" }));
 
     expect(setActivityFilterTypes).toHaveBeenCalledWith([
@@ -1101,7 +1190,7 @@ describe("ActivityFeed compact mode", () => {
   it("deselecting Force pushes also hides default-branch force pushes", async () => {
     render(ActivityFeed, { props: { compact: true } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Force pushes" }));
 
     expect(setActivityFilterTypes).toHaveBeenCalledWith([
@@ -1118,7 +1207,7 @@ describe("ActivityFeed compact mode", () => {
   it("can hide default-branch activity from the filter dropdown", async () => {
     render(ActivityFeed, { props: { compact: true } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(
       screen.getByRole("button", {
         name: "Hide default-branch activity",
@@ -1140,7 +1229,7 @@ describe("ActivityFeed compact mode", () => {
   it("deselecting Notifications drops the notification type from the request", async () => {
     render(ActivityFeed, { props: { compact: true } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
     expect(showNotifications.value).toBe(false);
@@ -1159,7 +1248,7 @@ describe("ActivityFeed compact mode", () => {
   it("can enable commit roll-up from the view dropdown", async () => {
     render(ActivityFeed, { props: { compact: true } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Roll up commits" }));
 
     expect(rollUpCommits.value).toBe(true);
@@ -1169,7 +1258,7 @@ describe("ActivityFeed compact mode", () => {
     enabledEvents.value = new Set(["comment"]);
     render(ActivityFeed, { props: { compact: true } });
 
-    await fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Comments" }));
 
     // Removing the last event type leaves only notifications, which have their own toggle.

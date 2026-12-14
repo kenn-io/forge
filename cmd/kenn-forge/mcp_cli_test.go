@@ -140,3 +140,47 @@ func TestLoadMCPQuickstartMissingConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadMCPQuickstartPendingLegacyConfig(t *testing.T) {
+	t.Run("stopped", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("KENN_FORGE_HOME", "")
+		t.Setenv("KENN_FORGE_DATA_DIR", "")
+		require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+		legacy := filepath.Join(home, ".config", "middleman")
+		require.NoError(t, os.MkdirAll(legacy, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), []byte("[mcp]\nenabled = false\n"), 0o600))
+
+		info, err := loadMCPQuickstart(t.Context(), config.DefaultConfigPath(), time.Second)
+		require.NoError(t, err)
+		assert.False(t, info.Enabled)
+		// Forge Settings is only reachable once the daemon has started, and a
+		// headless user can edit the config before starting.
+		require.Len(t, info.NextSteps, 2)
+		assert.Contains(t, info.NextSteps[0], "kenn-forge daemon start")
+		assert.Contains(t, info.NextSteps[1], "Forge Settings")
+		assert.Contains(t, info.NextSteps[1], "set `[mcp].enabled = true`")
+	})
+	t.Run("running", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("KENN_FORGE_HOME", "")
+		t.Setenv("KENN_FORGE_DATA_DIR", "")
+		require.NoError(t, os.Unsetenv("KENN_FORGE_DATA_DIR"))
+		path := config.DefaultConfigPath()
+		require.NoError(t, config.EnsureDefault(path))
+		serveAgentSetupDaemon(t, config.DefaultDataDir())
+		legacy := filepath.Join(home, ".config", "middleman")
+		require.NoError(t, os.MkdirAll(legacy, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(legacy, "config.toml"), fmt.Appendf(nil, "data_dir = %q\n[mcp]\nenabled = false\n", filepath.Join(home, "old-data")), 0o600))
+
+		info, err := loadMCPQuickstart(t.Context(), path, time.Second)
+		require.NoError(t, err)
+		assert.True(t, info.Active)
+		assert.Equal(t, agentSetupTestMCPURL, info.Endpoint)
+		target, err := resolveAgentHookTarget(path, "forge")
+		require.NoError(t, err)
+		assert.Equal(t, config.DefaultDataDir(), target.home)
+	})
+}

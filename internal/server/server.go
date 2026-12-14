@@ -134,6 +134,9 @@ type ServerOptions struct {
 	// SemanticSearch is the provider owner's embedding index. Nil disables
 	// semantic list ranking on this node; a spoke forwards it to its hub.
 	SemanticSearch *semantic.Indexer
+	// SearchByMeaning lets Settings turn on search by meaning. Nil on a node
+	// that doesn't sync providers.
+	SearchByMeaning *SearchByMeaningOptions
 	// TerminalClipboard overrides native clipboard integration in tests.
 	TerminalClipboard systemclipboard.Writer
 	// HostCheck overrides the Host validation middleware options.
@@ -183,6 +186,7 @@ type Server struct {
 	// config-file watcher reload can detect when those changed and
 	// surface restart_required to the UI without ever mutating them.
 	bootCfgSnapshot     configreload.StartupConfigSnapshot
+	searchByMeaning     *searchByMeaning
 	fleetEnabledAtBoot  bool
 	runtimeStripEnvVars []string
 	ptyOwnerClient      *ptyowner.Client
@@ -592,6 +596,7 @@ func newServer(
 		streamCancel:            streamCancel,
 		bgDeadline:              bgDeadline,
 		workspaceDependentsDone: make(chan struct{}),
+		searchByMeaning:         newSearchByMeaning(options.SearchByMeaning),
 	}
 	// The T3 Code client must exist before wireHandlers and the runtime
 	// manager capture it. Execution workers never serve the embedded chat.
@@ -866,6 +871,18 @@ func newServer(
 				panic(fmt.Errorf("resolve worker executable: %w", err))
 			}
 			s.workspaces.SetExecutionWorker(cfg.ExecutionWorker, executable)
+		} else if cfg != nil && cfgPath != "" {
+			executable, err := os.Executable()
+			if err != nil {
+				panic(fmt.Errorf("resolve executable: %w", err))
+			}
+			// Git runs the helper from the worktree, not from this process's
+			// directory.
+			configPath, err := filepath.Abs(cfgPath)
+			if err != nil {
+				panic(fmt.Errorf("resolve config path: %w", err))
+			}
+			s.workspaces.SetGitCredentialHelper(executable, configPath, cfg.DataDir)
 		}
 		s.workspaces.SetNow(workspaceNow)
 		s.workspaces.SetLaunchSpecResolver(launchSpecResolver)
@@ -911,6 +928,9 @@ func newServer(
 			s.workspaces.SetPtyOwnerFallbackClient(ptyOwnerClient)
 		}
 		if clones != nil {
+			if options.ExecutionWorker {
+				clones.SetSkipPullRefspecs(true)
+			}
 			s.workspaces.SetClones(clones)
 		}
 		if tmuxAvailable {
@@ -990,6 +1010,7 @@ func newServer(
 	s.workspaceAPI = workspaceapi.New(workspaceapi.Deps{
 		RepositoryWorktrees: repositoryWorktrees,
 		ExecutionWorker:     executionWorker,
+		DaemonToken:         options.DaemonAccess.Token,
 		DB:                  database,
 		Resolver:            repoResolver,
 		Syncer:              syncer,

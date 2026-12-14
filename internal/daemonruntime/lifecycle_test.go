@@ -2,10 +2,12 @@ package daemonruntime
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -170,4 +172,28 @@ func newProofRuntime(
 	_, err = store.Write(identity.Record)
 	require.NoError(t, err)
 	return store, dataDir
+}
+
+func TestEnsureStartsDaemonOverExposedAuthToken(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX mode bits")
+	}
+	require := require.New(t)
+	dataDir := t.TempDir()
+	path := runtimelock.AuthTokenPath(dataDir)
+	require.NoError(os.WriteFile(path, []byte("old-secret\n"), 0o600))
+	require.NoError(os.Chmod(path, 0o644))
+	started := errors.New("server startup reached")
+	manager, err := NewManager(
+		daemon.RuntimeStore{Dir: t.TempDir()}, dataDir, "dev",
+		func(context.Context) error { return started },
+	)
+	require.NoError(err)
+
+	_, _, err = manager.Ensure(t.Context(), time.Second)
+
+	require.ErrorIs(err, started)
+	token, err := runtimelock.ReadAuthToken(dataDir)
+	require.NoError(err)
+	require.Equal("old-secret", token)
 }

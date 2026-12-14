@@ -273,6 +273,7 @@ test.describe("workspace create-and-launch full stack", () => {
       });
       await page.setViewportSize({ width: 1000, height: 900 });
       const workspace = await createPullRequestWorkspaceWithAgent(page, server.info.base_url);
+      await waitForWorkspaceReady(api, workspace.id);
       await expect.poll(() => runtimeTargets(api!, workspace.id)).toEqual([agentKey]);
       const terminal = page.locator(".detail-pane-workspace-slot .terminal-container");
       await expect(terminal).toBeVisible();
@@ -315,8 +316,8 @@ test.describe("workspace create-and-launch full stack", () => {
       const createResponseRelease = new Promise<void>((resolve) => {
         createResponseGate.release = resolve;
       });
-      let markCreateResponseHeld!: () => void;
-      const createResponseHeld = new Promise<void>((resolve) => {
+      let markCreateResponseHeld!: (held: { status: number; bodyText: string }) => void;
+      const createResponseHeld = new Promise<{ status: number; bodyText: string }>((resolve) => {
         markCreateResponseHeld = resolve;
       });
       await page.route("**/api/v1/workspaces", async (route) => {
@@ -325,9 +326,10 @@ test.describe("workspace create-and-launch full stack", () => {
           return;
         }
         const response = await route.fetch();
-        markCreateResponseHeld();
+        const body = await response.body();
+        markCreateResponseHeld({ status: response.status(), bodyText: body.toString("utf8") });
         await createResponseRelease;
-        await route.fulfill({ response });
+        await route.fulfill({ response, body });
       });
 
       const launchResponseRelease = new Promise<void>((resolve) => {
@@ -402,9 +404,18 @@ test.describe("workspace create-and-launch full stack", () => {
       await expect(page.getByRole("menuitem", { name: agentLabel })).toBeVisible();
       await page.getByRole("menuitem", { name: agentLabel }).click();
 
-      await createResponseHeld;
+      const heldCreate = await createResponseHeld;
+      expect(heldCreate.status, heldCreate.bodyText).toBe(202);
+      const heldWorkspace = JSON.parse(heldCreate.bodyText) as WorkspaceResponse;
+      expect(heldWorkspace.created).toBe(true);
+      expect(heldWorkspace.mr_head_repo_kind).toBe("same_repo");
+      // The pane hides "Launch session" until backend setup reaches "ready".
+      // Wait for setup while the create response is still held so slow clone or
+      // worktree creation cannot outrun the ready-state assertions below.
+      await waitForWorkspaceReady(api, heldWorkspace.id);
       await expect(page.locator(".detail-pane-workspace-slot")).toBeVisible();
       await expect(page.getByRole("button", { name: "Launch session" })).toBeVisible();
+      await expect(page.locator(".detail-pane-workspace-slot")).toContainText(`Launching ${agentLabel}...`);
       await page.evaluate(
         () =>
           new Promise<void>((resolve) => {
@@ -420,9 +431,9 @@ test.describe("workspace create-and-launch full stack", () => {
       const createResponse = await createResponsePromise;
       expect(createResponse.status(), await createResponse.text()).toBe(202);
       const created = (await createResponse.json()) as WorkspaceResponse;
+      expect(created.id).toBe(heldWorkspace.id);
       expect(created.created).toBe(true);
       expect(created.mr_head_repo_kind).toBe("same_repo");
-      await waitForWorkspaceReady(api, created.id);
       await expect(page.locator(".detail-pane-workspace-slot")).toBeVisible();
       await expect(page.getByRole("button", { name: "Launch session" })).toBeVisible();
 

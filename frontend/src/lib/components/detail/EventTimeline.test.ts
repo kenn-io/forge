@@ -248,14 +248,14 @@ function findCompiledStyleRule(selector: string, exclude: string[] = []): CSSSty
 
 async function expectPierreTimelineText(pattern: RegExp): Promise<void> {
   await waitFor(() => {
-    const host = document.querySelector(".thread-code .pierre-diff");
+    const host = document.querySelector(".thread-code .kit-pierre-diff__container");
     expect(host?.shadowRoot?.textContent).toMatch(pattern);
   });
 }
 
 async function expectSuggestionPierreText(pattern: RegExp): Promise<void> {
   await waitFor(() => {
-    const host = document.querySelector(".review-suggestion .pierre-diff");
+    const host = document.querySelector(".review-suggestion .kit-pierre-diff__container");
     expect(host?.shadowRoot?.textContent).toMatch(pattern);
   });
 }
@@ -1937,6 +1937,8 @@ describe("EventTimeline", () => {
 
     await fireEvent.click(container.querySelector<HTMLButtonElement>(".thread-reply-action--inline")!);
     expect(container.querySelectorAll(".thread-reply-panel")).toHaveLength(1);
+    const replyEditor = container.querySelector(".thread-reply-panel .comment-editor-input");
+    expect(replyEditor?.getAttribute("data-placeholder")).toContain("Enter to submit");
 
     await rerender({ ...props, events: [rootComment, replyComment] });
 

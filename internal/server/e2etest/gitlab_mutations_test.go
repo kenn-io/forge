@@ -879,7 +879,7 @@ func TestGitLabMutationReviewDraftPartialStaleApproveCleansPublishedComment(t *t
 	assert.Equal("stale_state", problem.Details["reason"])
 	assert.Equal(true, problem.Details["partialPublish"])
 	assert.EqualValues(1, problem.Details["publishedCommentCount"])
-	assert.Equal("the review summary was already posted; retrying will repeat it", problem.Details["context"])
+	assert.NotContains(problem.Details, "context")
 
 	_, created := recorder.find(http.MethodPost, "/api/v4/projects/4242/merge_requests/7/draft_notes")
 	if !created {
@@ -896,6 +896,9 @@ func TestGitLabMutationReviewDraftPartialStaleApproveCleansPublishedComment(t *t
 		_, approved = recorder.find(http.MethodPost, "/api/v4/projects/acme%2Fwidget/merge_requests/7/approve")
 	}
 	assert.True(approved, "stale approval path should still reach the sha-bound approvals API after publishing")
+	_, summaryAtID := recorder.find(http.MethodPost, "/api/v4/projects/4242/merge_requests/7/notes")
+	_, summaryAtPath := recorder.find(http.MethodPost, "/api/v4/projects/acme%2Fwidget/merge_requests/7/notes")
+	assert.False(summaryAtID || summaryAtPath, "summary must remain unsent when approval fails")
 	storedDraft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	assert.Nil(storedDraft, "published local draft comment should be removed after partial publish")

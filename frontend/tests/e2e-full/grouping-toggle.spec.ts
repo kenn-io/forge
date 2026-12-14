@@ -24,7 +24,7 @@ async function selectPullGrouping(page: Page, label: string | RegExp): Promise<v
   }
 
   const compactLabel = compactPullGroupingLabel(label);
-  await page.getByRole("button", { name: "Filters" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.locator(".kit-filter-dropdown__panel .kit-filter-dropdown__item", { hasText: compactLabel }).click();
 }
 

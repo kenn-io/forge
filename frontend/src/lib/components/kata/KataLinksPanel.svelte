@@ -6,6 +6,7 @@
 
   import * as runtimeClient from "../../api/generated/index.js";
   import type { GeneratedClient } from "../../api/generated-api.js";
+  import { kataTaskLinksEnabled, openKataTaskLink } from "../../browser/kenn-links.js";
   import { getNavigate } from "../../context.js";
   import {
     createKataLinksStore,
@@ -24,6 +25,7 @@
   import { isSafeExternalHTTPURL } from "../../utils/safe-external-url.js";
   import KataIssueDetailView from "./KataIssueDetailView.svelte";
   import KataLinkDialog from "./KataLinkDialog.svelte";
+  import UnbrokenFlags from "./UnbrokenFlags.svelte";
 
   interface Props {
     subject: KataLinksSubject;
@@ -177,6 +179,11 @@
 
   async function openInKata(): Promise<void> {
     if (!selected || actionPending !== null) return;
+    if (kataTaskLinksEnabled()) {
+      actionError = null;
+      openKataTaskLink(selected.issue_uid);
+      return;
+    }
     const popup = reserveKataPopup();
     if (!popup) {
       actionError = "Allow popups to open this issue in Kata.";
@@ -424,7 +431,14 @@
           </div>
 
           {#if !effectiveWorkspace && selected.workspace && !selected.workspace.available && selected.workspace.unavailable_reason}
-            <p class="detail-message">{selected.workspace.unavailable_reason}</p>
+            <p class="detail-message">
+              <UnbrokenFlags text={selected.workspace.unavailable_reason} />
+              {#if selected.workspace.resolution_status === "error"}
+                <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Retry</Button>
+              {:else}
+                <Button size="sm" onclick={() => navigate("/settings?section=settings-kata-projects")}>Open Kata mappings</Button>
+              {/if}
+            </p>
           {/if}
 
           {#if selected.unavailable_reason}

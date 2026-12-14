@@ -114,6 +114,7 @@ type reloadArchiveLifecycleRecorder struct {
 	ensuredCtx context.Context
 	ensured    []platform.RepoRef
 	retried    []platform.RepoRef
+	err        error
 }
 
 func (*reloadArchiveLifecycleRecorder) RunPass(context.Context) (bool, error) { return false, nil }
@@ -121,7 +122,7 @@ func (*reloadArchiveLifecycleRecorder) RunPass(context.Context) (bool, error) { 
 func (r *reloadArchiveLifecycleRecorder) EnsureConfigured(ctx context.Context, refs []platform.RepoRef) ([]platform.RepoRef, error) {
 	r.ensuredCtx = ctx
 	r.ensured = append([]platform.RepoRef(nil), refs...)
-	return refs, nil
+	return refs, r.err
 }
 
 func (r *reloadArchiveLifecycleRecorder) RetryAuthentication(_ context.Context, refs []platform.RepoRef) error {

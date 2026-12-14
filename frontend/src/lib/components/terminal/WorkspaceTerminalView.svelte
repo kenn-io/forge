@@ -29,6 +29,7 @@
   import SessionTerminalSlot from "./SessionTerminalSlot.svelte";
   import Modal from "../shared/Modal.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
+  import WorkspaceDeleteDialog from "./WorkspaceDeleteDialog.svelte";
   import DialogButton from "../shared/DialogButton.svelte";
   import WorkspaceLauncher, { type AcpResumeList } from "./WorkspaceLauncher.svelte";
   import WorkspaceInfo from "./WorkspaceInfo.svelte";
@@ -2682,10 +2683,10 @@
       recordWorkspaceSwitchPhase("workspace-request-start", id, hostKey);
       const data = hostKey
         ? yield* executeOpaqueGeneratedApiRequest<unknown>("load fleet workspace", (generatedClient, signal) =>
-            (hostKey.startsWith("devbox:") ? generatedClient.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7),  id }, { signal }) : generatedClient.FleetService.getFleetWorkspace({ hostKey, id }, { signal })),
+            (hostKey.startsWith("devbox:") ? generatedClient.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7),  id }, undefined, { signal }) : generatedClient.FleetService.getFleetWorkspace({ hostKey, id }, { signal })),
           )
         : yield* executeGeneratedApiRequest("load workspace", (generatedClient, signal) =>
-            generatedClient.WorkspacesService.getWorkspace({ id }, { signal }),
+            generatedClient.WorkspacesService.getWorkspace({ id }, undefined, { signal }),
           );
       const nextWorkspace = yield* decodeWorkspaceDetail(data, hostKey);
       return yield* Effect.sync(() => {
@@ -2742,6 +2743,10 @@
     viewing?: boolean;
   }
 
+  function runtimeLaunchInFlight(): boolean {
+    return terminalLaunching || launchingKey !== null;
+  }
+
   function fetchRuntimeProgram(
     options: FetchRuntimeOptions = {},
   ) {
@@ -2762,6 +2767,12 @@
           sessions: data.sessions.length,
         });
         if (!isCurrentWorkspace(id, hostKey)) return null;
+        // A launch owns placing and activating its new session; applying a
+        // mid-launch background poll first would expose the session in a
+        // default group before the launch handler switches the active leaf or
+        // splits it. Explicit forced refreshes (such as preset finalization or
+        // session stop) still apply.
+        if (options.force !== true && runtimeLive && runtimeLaunchInFlight() && admission === undefined) return null;
         const fingerprint = JSON.stringify(data);
         const acceptedLaunch = pendingWorkspaceLaunch(id, hostKey);
         if (
@@ -2966,13 +2977,14 @@
           return Effect.sync(() => {
             const session = state.session;
             clearClosedSession(session);
-            const group = terminalLayout.terminalGroups.find((candidate) => candidate.id === placement.groupID);
+            const groupsWithoutSession = closeSessionInTerminalGroups(terminalLayout.terminalGroups, session.key);
+            const group = groupsWithoutSession.find((candidate) => candidate.id === placement.groupID);
             const groups = group === undefined
               ? [
-                  ...terminalLayout.terminalGroups,
+                  ...groupsWithoutSession,
                   createTerminalGroup(session.key, placement.groupID),
                 ]
-              : updateTerminalGroupTree(terminalLayout.terminalGroups, placement.groupID, (candidate) => ({
+              : updateTerminalGroupTree(groupsWithoutSession, placement.groupID, (candidate) => ({
                   ...candidate,
                   activeSessionKey: session.key,
                   tree: splitPane(candidate.tree, placement.targetLeafID ?? null, session.key, placement.direction),
@@ -3025,7 +3037,10 @@
           const sessionsWithLaunch = upsertRuntimeSession(session);
           if (placement.insertIntoTree) {
             const groups = addTerminalGroup(terminalLayout.terminalGroups, session.key);
-            const activeGroupID = groups.at(-1)?.id ?? terminalLayout.activeTerminalGroupID;
+            const activeGroupID =
+              terminalGroupForSession(groups, session.key)?.id ??
+              groups.at(-1)?.id ??
+              terminalLayout.activeTerminalGroupID;
             terminalLayout = normalizeLayoutForSessions(
               sessionsWithLaunch,
               layoutWithTerminalGroups(
@@ -4137,7 +4152,7 @@
     const execution = appRuntime.runCommand(
       pollWhileVisible(
         Effect.suspend(() =>
-          isCurrentWorkspace(id, hostKey)
+          isCurrentWorkspace(id, hostKey) && !runtimeLaunchInFlight()
             ? fetchRuntimeProgram({ viewing: true }).pipe(Effect.asVoid)
             : Effect.void,
         ),
@@ -5519,6 +5534,7 @@
                     commitsAhead: workspace.commits_ahead,
                     commitsVsPRHead: workspace.commits_vs_pr_head,
                     branchUpstreamMissing: workspace.branch_upstream_missing,
+                    projectBacked: Boolean(workspace.project_id),
                   }}
                 />
               {:else}
@@ -5671,13 +5687,16 @@
     onConfirm={() => void confirmStopSession()}
   />
 
-  <ConfirmDialog
+  <WorkspaceDeleteDialog
+    workspaceIds={workspaceHostKey === undefined ? [workspaceId] : []}
     open={deletePromptOpen && interactionVisible}
     title="Delete workspace?"
     message={workspace
       ? `This removes the worktree and tmux session for ${workspace.git_head_ref}.`
       : "This removes the worktree and tmux session."}
-    hint="Commits that exist nowhere but this worktree are lost with it. Uncommitted changes are refused and prompt again."
+    hint={workspaceHostKey === undefined
+      ? "Uncommitted changes are refused and prompt again."
+      : "Commits that exist nowhere but this worktree are lost with it. Uncommitted changes are refused and prompt again."}
     confirmLabel="Delete workspace"
     tone="danger"
     frameId="workspace-delete"
@@ -5685,7 +5704,8 @@
     onConfirm={confirmDeletePrompt}
   />
 
-  <ConfirmDialog
+  <WorkspaceDeleteDialog
+    workspaceIds={forcePromptForId !== null && forcePromptHostKey === undefined ? [forcePromptForId] : []}
     open={forcePromptMessage !== null && interactionVisible}
     title="Force delete workspace?"
     message={forcePromptMessage ?? ""}

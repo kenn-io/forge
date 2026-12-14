@@ -28,6 +28,12 @@ branch) or any local repository added during setup (branching from its current
 share a name, the picker and workspace list show their paths. Local-only
 repositories stay on this computer and do not offer provider **Push** actions.
 
+In a workspace for a same-repository pull request, `git push` over HTTP(S) can
+use Forge's token when your own Git sign-ins give none. This fallback needs Git
+2.46 or newer. A workspace built from your own checkout doesn't get it, and
+neither does a setup with `GIT_ASKPASS` or Git's `core.askPass` set. A sign-in supplied only by `SSH_ASKPASS` comes after Forge's
+token; setting `GIT_ASKPASS` to the same program keeps it first.
+
 The **New workspace** dialog also searches a selected Kata daemon. A Kata task
 needs a repository mapping before Forge can create its worktree.
 
@@ -90,9 +96,12 @@ remote fleet workspace has no **Workspace** tab and shows only tabs for its
 launched agent or shell sessions.
 The right-hand panel has buttons for:
 
-- **Diff.** The workspace's changes compared with **HEAD** or the pushed
-  **Branch**. Both are always available. The merge **Target** appears only when
-  the workspace has a linked pull request.
+- **Diff.** The workspace's changes compared with **HEAD** or **Branch**. Both
+  are always available. **Branch** compares with the pushed branch. For a
+  workspace on a local repository whose branch was never pushed, it compares
+  with the branch start instead: the merge base with the commit checked out in
+  the repository. The merge **Target** appears only when the workspace has a
+  linked pull request.
 - **PR** or **Issue.** The linked pull request or issue.
 - **Kata.** The linked Kata task (local workspaces only, not remote fleet
   workspaces).

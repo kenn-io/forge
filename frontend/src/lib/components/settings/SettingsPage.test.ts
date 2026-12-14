@@ -86,11 +86,8 @@ vi.mock("./RepoSettings.svelte", async () => ({
 vi.mock("../../api/generated/accounts/accounts.js", () => ({
   listAccounts: vi.fn().mockResolvedValue({
     accounts: [{ kind: "forgejo", host: "code.example.org", ready: false, credential: false }],
-    githubSignIn: false,
   }),
   connectAccount: vi.fn(),
-  exchangeGithubDevice: vi.fn(),
-  startGithubDevice: vi.fn(),
 }));
 vi.mock("./TerminalSettings.svelte", async () => ({
   default: (await import("../../testing/AppViewStub.svelte")).default,
@@ -381,6 +378,17 @@ describe("SettingsPage", () => {
     await waitFor(() => {
       expect(setDetailSettings).toHaveBeenCalledWith(settings.detail);
     });
+  });
+
+  it("labels each appearance control and leaves categories and cards without subtitles", async () => {
+    loadSettings.mockReturnValue(Effect.succeed(makeSettings()));
+
+    const { container } = renderWithAppRuntime(SettingsPage, {});
+
+    for (const label of ["Color theme", "PR list layout"]) {
+      expect(await screen.findByText(label, { selector: ".setting-label" })).toBeTruthy();
+    }
+    expect(container.querySelector(".kit-settings__nav-summary, .kit-settings-section__description")).toBeNull();
   });
 
   it("keeps the declared settings groups on a fleet spoke", async () => {

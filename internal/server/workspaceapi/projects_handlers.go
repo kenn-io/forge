@@ -561,6 +561,9 @@ func (s *Handler) createProjectWorkspace(ctx context.Context, input *createProje
 		}
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "workspace already exists for this branch", nil)
 	}
+	if errors.Is(err, workspace.ErrRepositoryHasNoCommits) {
+		return nil, httpapi.Conflict(httpapi.CodeConflict, "Make a first commit in "+project.DisplayName+", then try again.", nil)
+	}
 	if err != nil {
 		return s.adHocWorkspaceCreateError(ctx, nil, "", "", err)
 	}

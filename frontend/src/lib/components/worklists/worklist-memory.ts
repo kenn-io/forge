@@ -1,3 +1,5 @@
+import { visitSetting } from "../../stores/visit-setting.js";
+
 // Browser-local memory of the last open worklist and, per list, the last open
 // item, so returning to Worklists reopens where the maintainer left off.
 
@@ -9,19 +11,26 @@ interface WorklistMemory {
   items: Record<string, string>;
 }
 
+const memorySetting = visitSetting<WorklistMemory | null>(STORAGE_KEY, null, {
+  parse(raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null) return undefined;
+      const { listId, items } = parsed as Partial<WorklistMemory>;
+      return {
+        listId: typeof listId === "number" ? listId : null,
+        items: typeof items === "object" && items !== null ? items : {},
+      };
+    } catch {
+      return undefined;
+    }
+  },
+  format: (value) => JSON.stringify(value),
+});
+
 function readMemory(): WorklistMemory {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (typeof parsed !== "object" || parsed === null) return { listId: null, items: {} };
-    const { listId, items } = parsed as Partial<WorklistMemory>;
-    return {
-      listId: typeof listId === "number" ? listId : null,
-      items: typeof items === "object" && items !== null ? items : {},
-    };
-  } catch {
-    return { listId: null, items: {} };
-  }
+  const memory = memorySetting.value;
+  return memory ? { listId: memory.listId, items: { ...memory.items } } : { listId: null, items: {} };
 }
 
 export function lastWorklistId(): number | null {
@@ -47,9 +56,5 @@ export function rememberWorklist(listId: number, itemKey: string | null, liveLis
     items = Object.fromEntries(Object.entries(items).filter(([id]) => live.has(id)));
   }
   if (itemKey !== null) items[String(listId)] = itemKey;
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ listId, items }));
-  } catch {
-    // localStorage can be unavailable in restricted browser contexts.
-  }
+  memorySetting.set({ listId, items });
 }

@@ -3,6 +3,7 @@ import type { AppRuntime } from "../app/runtime.js";
 import type { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import { executeGeneratedApiRequest, type GeneratedApi } from "../api/generated-api.js";
 import { retryIdempotentRead } from "../api/retry-policy.js";
+import { InvalidGeneratedErrorResponse } from "../api/runtime.js";
 import type { ListProblem } from "@kenn-io/kit-ui";
 import type {
   ActivityItem,
@@ -214,6 +215,27 @@ function readErrorMessage(
   return "Could not reach Kenn Forge";
 }
 
+export interface ActivityLoadError {
+  readonly message: string;
+  /** What Copy details carries: the server's own words when it answered. */
+  readonly serverText?: string | undefined;
+  readonly code?: number | undefined;
+  /** The server never answered. */
+  readonly unreachable: boolean;
+}
+
+function activityLoadError(error: ApiProblemError | TransientTransportError, fallback?: string): ActivityLoadError {
+  const message = readErrorMessage(error, fallback);
+  if (error._tag === "ApiProblemError") {
+    return { message, serverText: message, code: error.httpStatus, unreachable: false };
+  }
+  if (!(error.cause instanceof InvalidGeneratedErrorResponse))
+    return { message, serverText: message, unreachable: true };
+  const { body, status } = error.cause;
+  const serverText = typeof body === "string" ? body : JSON.stringify(body);
+  return { message, serverText, code: status, unreachable: false };
+}
+
 export function createActivityStore(opts: ActivityStoreOptions) {
   const runtime = opts.runtime;
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
@@ -225,7 +247,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let itemActivity = $state.raw<ActivitySubject[]>([]);
   let workspaceActivity = $state.raw<WorkspaceActivitySubject[]>([]);
   let loading = $state(false);
-  let storeError = $state<string | null>(null);
+  let loadError = $state.raw<ActivityLoadError | null>(null);
   let capped = $state(false);
   let itemActivityCapped = $state(false);
   let subjectCursor = $state("");
@@ -273,6 +295,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let authorRequestVersion = 0;
   let authorScopeKey: string | null = null;
   let authorCandidatesScopeKey: string | null = null;
+  let authorsRequested = false;
   let pollCount = 0;
   let pollingStarted = false;
   let retainedFeedStale = false;
@@ -343,7 +366,10 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     return loading;
   }
   function getActivityError(): string | null {
-    return storeError;
+    return loadError?.message ?? null;
+  }
+  function getActivityLoadError(): ActivityLoadError | null {
+    return loadError;
   }
   function getThreadLoadError(): string | null {
     return threadLoadError;
@@ -897,12 +923,13 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     bulkRequestToken = undefined;
   }
 
-  // The author list gains a name only when someone new authors an item in the
-  // scope, so it is read once per repository and time range: on a fresh Activity
-  // load, a scope change, or a retry after a failed read. Polls and provider
-  // events do not reread it.
+  // The author list is read only once a picker asks for it. It gains a name only
+  // when someone new authors an item in the scope, so it is then read once per
+  // repository and time range: on the ask, a scope change, or a retry after a
+  // failed read. Polls and provider events do not reread it.
   function loadActivityAuthorsEffect(force = false) {
     return Effect.suspend(() => {
+      if (!authorsRequested) return Effect.void;
       const repo = getGlobalRepo();
       const scopeKey = `${repo ?? ""}\0${timeRange}`;
       if (!force && scopeKey === authorScopeKey) return Effect.void;
@@ -948,6 +975,11 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   }
 
   function loadActivityAuthors(force = false): void {
+    authorsRequested = true;
+    refreshActivityAuthors(force);
+  }
+
+  function refreshActivityAuthors(force: boolean): void {
     runtime.runCommand(loadActivityAuthorsEffect(force), {
       operation: "load activity authors",
       safeContext: {},
@@ -1135,7 +1167,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     threadLoadError = null;
     projectedChildInvalidationGeneration = childProjectionInvalidationGeneration;
     loading = false;
-    storeError = null;
+    loadError = null;
     if (params.projection === "collapsed" && activityPageLimit === undefined) {
       for (const subject of itemActivity) {
         const key = stableParentKey(subject);
@@ -1307,7 +1339,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       restartBulkActivity = false;
     }
     loading = bulkRequestToken !== undefined;
-    storeError = null;
+    loadError = null;
     if (restartBulkActivity) loadBulkActivity();
   }
 
@@ -1350,7 +1382,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       if (authoritative || (failure && sameScope)) projectAuthoritativeActivitySnapshot(projected, params);
       else projectActivitySnapshot(projected, params);
       if (failure) {
-        storeError = readErrorMessage(failure);
+        loadError = activityLoadError(failure);
         return yield* Effect.fail(failure);
       }
     });
@@ -1433,7 +1465,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       Effect.flatMap((current) => {
         if (!current) return Effect.void;
         if (!page) loading = true;
-        if (!page) storeError = null;
+        if (!page) loadError = null;
         return loadActivityProgram(params, "foreground", ownsProjection, page);
       }),
       Effect.tapError((failure) =>
@@ -1443,7 +1475,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
           if (page) olderItemsProblem = problem;
           else {
             loading = false;
-            if (!flatPaging.rollback(activityPageQuery(params), undefined, problem)) storeError = problem.detail;
+            if (!flatPaging.rollback(activityPageQuery(params), undefined, problem))
+              loadError = activityLoadError(failure);
           }
           if (requestedSubjectDepth === depth) requestedSubjectDepth = displayedSubjectDepth;
         }),
@@ -1651,7 +1684,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       requestScope === pagedActivityScopeKey() &&
       bulkRequestToken === requestToken;
     loading = true;
-    storeError = null;
+    loadError = null;
     const program = Effect.gen(function* () {
       let before = "";
       const pageResults: OwnedActivityResponse[] = [];
@@ -1678,7 +1711,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       Effect.tapError((failure) =>
         Effect.sync(() => {
           if (!isCurrentRequest()) return;
-          storeError = readErrorMessage(failure, "could not load full activity");
+          loadError = activityLoadError(failure, "could not load full activity");
         }),
       ),
       Effect.ensuring(
@@ -1722,13 +1755,13 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const params = buildParams();
     restoreRepositoryActivity(params);
     const scope = activityProjectionScope(params);
-    loadActivityAuthors(forceAuthors || authorsLoading);
+    refreshActivityAuthors(forceAuthors || authorsLoading);
     runtime.runCommand(loadActivityEffect(params, generation, scope), {
       operation: "load activity",
       safeContext: {},
       onFailure: (failure) => {
         if (!ownsForegroundSnapshot(generation, scope)) return;
-        storeError = readErrorMessage(failure);
+        loadError = activityLoadError(failure);
         loading = false;
       },
     });
@@ -2027,6 +2060,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     getWorkspaceActivity,
     isActivityLoading,
     getActivityError,
+    getActivityLoadError,
     getThreadLoadError,
     isActivityCapped,
     isItemActivityCapped,

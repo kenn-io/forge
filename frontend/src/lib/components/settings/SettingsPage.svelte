@@ -23,6 +23,7 @@
   import QuickActionSettings from "./QuickActionSettings.svelte";
   import FleetSettings from "./FleetSettings.svelte";
   import MCPSettings from "./MCPSettings.svelte";
+  import SearchByMeaningSettings from "./SearchByMeaningSettings.svelte";
   import MobileAppSettings from "./MobileAppSettings.svelte";
   import KataProjectMappingsSettings from "./KataProjectMappingsSettings.svelte";
   import PullRequestSettings from "./PullRequestSettings.svelte";
@@ -102,7 +103,7 @@
         : SETTINGS_PANELS.filter((p) =>
             `${p.label} ${p.group} ${p.description} ${p.keywords}`.toLowerCase().includes(query),
           );
-    return visible.map((p) => ({ id: p.id, label: p.label, group: p.group, summary: p.description }));
+    return visible.map((p) => ({ id: p.id, label: p.label, group: p.group }));
   });
 
   let interruptSettingsLoad: (() => void) | undefined;
@@ -296,7 +297,7 @@
         {#each SETTINGS_PANELS as meta (meta.id)}
           {@const panelVisible = categories.some((panel) => panel.id === meta.id)}
           <div class="settings-panel" hidden={!panelVisible || meta.id !== activeId}>
-            <SettingsSection title={meta.title} description={meta.description}>
+            <SettingsSection title={meta.title}>
               {#if providerOwner === "hub" && !providerReady && providerPanels.has(meta.id)}
                 <p class="state-msg">
                   {providerError ?? "Loading settings from the hub..."}
@@ -371,15 +372,18 @@
           {:else if meta.id === "settings-appearance"}
             <div class="appearance-group">
               <AppearanceSettings />
-              <SelectDropdown
-                title="PR list layout"
-                value={pulls.getListLayout()}
-                options={[
-                  { value: "rows", label: "Two-line rows" },
-                  { value: "table", label: "Table in a wide sidebar" },
-                ]}
-                onchange={(value) => pulls.setListLayout(value === "table" ? "table" : "rows")}
-              />
+              <div class="setting-row">
+                <span class="setting-label">PR list layout</span>
+                <SelectDropdown
+                  title="PR list layout"
+                  value={pulls.getListLayout()}
+                  options={[
+                    { value: "rows", label: "Two-line rows" },
+                    { value: "table", label: "Table in a wide sidebar" },
+                  ]}
+                  onchange={(value) => pulls.setListLayout(value === "table" ? "table" : "rows")}
+                />
+              </div>
               <fieldset class="table-parts">
                 <legend>Shown in the PR table</legend>
                 {#each PULL_TABLE_PARTS as part (part)}
@@ -476,6 +480,12 @@
             />
           {:else if meta.id === "settings-mobile"}
             <MobileAppSettings mobile={loaded.mobile} />
+          {:else if meta.id === "settings-search-by-meaning"}
+            <SearchByMeaningSettings
+              onRestarted={applyRestarted}
+              bind:restarting
+              restartRequired={loaded.search_by_meaning_restart_required ?? false}
+            />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
               mcp={loaded.mcp}
@@ -498,6 +508,24 @@
   .appearance-group {
     display: grid;
     gap: 0.75rem;
+  }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    min-height: 32px;
+  }
+
+  .setting-label {
+    flex-shrink: 0;
+    color: var(--text-primary);
+    font-size: var(--font-size-md);
+  }
+
+  .setting-row > :global(.kit-select-dropdown) {
+    width: min(240px, 60%);
   }
 
   .table-parts {

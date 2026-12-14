@@ -1749,3 +1749,127 @@ func TestIntegrationEnsureCloneRecoversReportedLocks(t *testing.T) {
 		})
 	}
 }
+
+func TestIntegrationEnsureCloneSkipPullRefspecs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("fresh clone skips pull refspec and refs/pull", func(t *testing.T) {
+		t.Parallel()
+		assert, require := assert.New(t), require.New(t)
+		remote, work := setupTestRepo(t)
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/42/head")
+
+		mgr := New(t.TempDir(), nil)
+		mgr.SetSkipPullRefspecs(true)
+		require.NoError(mgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+
+		clonePath, err := mgr.ClonePath("github", "github.com", "testowner", "testrepo")
+		require.NoError(err)
+		refspecs := getFetchRefspecs(t, clonePath)
+		assert.Equal([]string{remoteTrackingRefspec}, refspecs)
+		_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", "refs/pull/42/head")
+		require.Error(err, "skip-pull-refspecs must not fetch refs/pull/*")
+	})
+
+	t.Run("migrates existing clone by removing pull refspec and pruning stale pull refs", func(t *testing.T) {
+		t.Parallel()
+		assert, require := assert.New(t), require.New(t)
+		remote, work := setupTestRepo(t)
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/42/head")
+
+		clonesDir := t.TempDir()
+		defaultMgr := New(clonesDir, nil)
+		require.NoError(defaultMgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+		clonePath, err := defaultMgr.ClonePath("github", "github.com", "testowner", "testrepo")
+		require.NoError(err)
+		require.Contains(getFetchRefspecs(t, clonePath), pullRefspec)
+		_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", "refs/pull/42/head")
+		require.NoError(err)
+
+		workerMgr := New(clonesDir, nil)
+		workerMgr.SetSkipPullRefspecs(true)
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/43/head")
+		require.NoError(workerMgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+
+		assert.Equal([]string{remoteTrackingRefspec}, getFetchRefspecs(t, clonePath))
+		for _, ref := range []string{"refs/pull/42/head", "refs/pull/43/head"} {
+			_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", ref)
+			require.Error(err, "stale or new %s must not exist after migration", ref)
+		}
+
+		// After migration, an explicitly fetched PR head ref is preserved across EnsureClone.
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/99/head")
+		require.NoError(workerMgr.FetchMergeRequestHead(ctx, "github", "github.com", "testowner", "testrepo", 99))
+		require.NoError(workerMgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+		_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", "refs/pull/99/head")
+		require.NoError(err)
+	})
+
+	t.Run("migration fails closed on lock and retries pruning before unsetting pull refspec", func(t *testing.T) {
+		t.Parallel()
+		assert, require := assert.New(t), require.New(t)
+		remote, work := setupTestRepo(t)
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/42/head")
+
+		clonesDir := t.TempDir()
+		defaultMgr := New(clonesDir, nil)
+		require.NoError(defaultMgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+		clonePath, err := defaultMgr.ClonePath("github", "github.com", "testowner", "testrepo")
+		require.NoError(err)
+		run(t, clonePath, "git", "pack-refs", "--all")
+
+		// Push a new remote PR ref that must not be fetched while migration is blocked.
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/43/head")
+
+		workerMgr := New(clonesDir, nil)
+		workerMgr.SetSkipPullRefspecs(true)
+
+		// Lock packed-refs so prunePullRefs fails: EnsureClone must fail before fetching
+		// and retain pullRefspec so cleanup retries on the next run.
+		packedLock := filepath.Join(clonePath, "packed-refs.lock")
+		require.NoError(os.WriteFile(packedLock, nil, 0o600))
+		require.ErrorContains(workerMgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote), "delete pull refs")
+		assert.Contains(getFetchRefspecs(t, clonePath), pullRefspec, "pullRefspec stays until pruning succeeds")
+		_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", "refs/pull/43/head")
+		require.Error(err, "blocked migration must not fetch new refs/pull/*")
+		require.NoError(os.Remove(packedLock))
+
+		// Lock config so unsetting pullRefspec fails: EnsureClone must still fail closed before fetching.
+		configLock := filepath.Join(clonePath, "config.lock")
+		require.NoError(os.WriteFile(configLock, nil, 0o600))
+		require.ErrorContains(workerMgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote), "remove pull refspec")
+		_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", "refs/pull/43/head")
+		require.Error(err, "config lock failure must abort before fetching refs/pull/*")
+		require.NoError(os.Remove(configLock))
+
+		// Once locks clear, migration finishes cleanly and fetches only branch refs.
+		require.NoError(workerMgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+		assert.Equal([]string{remoteTrackingRefspec}, getFetchRefspecs(t, clonePath))
+		for _, ref := range []string{"refs/pull/42/head", "refs/pull/43/head"} {
+			_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", ref)
+			require.Error(err, "%s must not exist after retry completes", ref)
+		}
+	})
+
+	t.Run("migrates vanilla bare clone with no fetch refspec", func(t *testing.T) {
+		t.Parallel()
+		assert, require := assert.New(t), require.New(t)
+		remote, work := setupTestRepo(t)
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/42/head")
+
+		clonesDir := t.TempDir()
+		mgr := New(clonesDir, nil)
+		mgr.SetSkipPullRefspecs(true)
+		clonePath, err := mgr.ClonePath("github", "github.com", "testowner", "testrepo")
+		require.NoError(err)
+		require.NoError(os.MkdirAll(filepath.Dir(clonePath), 0o755))
+		run(t, clonesDir, "git", "clone", "--bare", remote, clonePath)
+		require.Empty(getFetchRefspecs(t, clonePath))
+
+		require.NoError(mgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+		assert.Equal([]string{remoteTrackingRefspec}, getFetchRefspecs(t, clonePath))
+		_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", "refs/pull/42/head")
+		require.Error(err)
+	})
+}

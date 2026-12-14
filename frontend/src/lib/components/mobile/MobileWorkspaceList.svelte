@@ -29,7 +29,7 @@
   import { openNewWorkspaceDialog } from "../../stores/new-workspace.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
-  import ConfirmDialog from "../shared/ConfirmDialog.svelte";
+  import WorkspaceDeleteDialog from "../terminal/WorkspaceDeleteDialog.svelte";
   import {
     WorkspaceListWorkflow,
     makeWorkspaceRefreshHub,
@@ -520,7 +520,7 @@
         aria-label="Workspace filters"
         onclick={() => (viewOpen = true)}
       >
-        Filters
+        Filter
         {#if viewBadgeCount > 0}<span>{viewBadgeCount}</span>{/if}
       </button>
       <button
@@ -741,7 +741,8 @@
   </Modal>
 {/if}
 
-<ConfirmDialog
+<WorkspaceDeleteDialog
+  workspaceIds={deleteWorkspace && !deleteWorkspace.fleet_host_key ? [deleteWorkspace.id] : []}
   open={deleteWorkspace !== null}
   title={deleteForce ? "Force delete workspace?" : deleteWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
   message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?` : ""}

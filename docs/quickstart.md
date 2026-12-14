@@ -46,14 +46,44 @@ Get-FileHash .\forge_<version>_windows_amd64.zip -Algorithm SHA256
 Select-String -Path .\SHA256SUMS -Pattern 'forge_<version>_windows_amd64.zip'
 ```
 
-On Linux, macOS, and Windows, extract the archive and move `kenn-forge` or
-`kenn-forge.exe` into a directory on your `PATH`.
+When upgrading on Windows, first run `kenn-forge daemon stop` for each running
+daemon, passing its `--config` path if it uses a custom configuration, and wait
+for each command to finish successfully. Stop any foreground
+Forge servers in their terminals. Rename the installed `kenn-forge.exe` to an
+unused name. Extract the new archive and move `kenn-forge.exe` into its place.
+Run `kenn-forge daemon start` for each daemon you stopped, passing the same
+`--config` path for any custom configuration. Restart each foreground server
+with its original command, flags, and environment. Delete the renamed file once
+nothing is using it; if it is still in use at your next upgrade, choose another
+name.
+
+For a first installation on Windows, or an installation on Linux or macOS,
+extract the archive and move `kenn-forge` or `kenn-forge.exe` into a directory
+on your `PATH`.
 
 For phones and tablets, the Android APK installs a client app that connects to
 a Forge server you already run. Install the APK, open the app, and enter the
 server's full URL along with its auth token if the server requires one.
 
 If the Releases page has no published version, build from source instead.
+
+## Install from PyPI
+
+On Linux, macOS, and Windows, you can install the release binary from
+[PyPI](https://pypi.org/project/kenn-forge/) with `uv` or `pip`:
+
+```sh
+uv tool install kenn-forge   # or: pip install kenn-forge
+```
+
+PyPI has wheels for macOS 14 or newer, glibc-based Linux, and Windows, each
+on x86-64 and ARM64. They need Python 3.9 or newer.
+
+Upgrade with the same tool:
+
+```sh
+uv tool upgrade kenn-forge   # or: pip install --upgrade kenn-forge
+```
 
 ## Build from source
 

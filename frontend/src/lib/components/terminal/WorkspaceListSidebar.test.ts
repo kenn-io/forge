@@ -1537,7 +1537,7 @@ describe("WorkspaceListSidebar", () => {
     });
     const { container, rerender } = render(WorkspaceListSidebar, { props: { selectedId: "ws-alice" } });
     await screen.findByText("First change");
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
     await fireEvent.click(
       within(screen.getByRole("dialog", { name: "Author" })).getByRole("button", { name: "alice" }),
@@ -1603,7 +1603,7 @@ describe("WorkspaceListSidebar", () => {
     const { container } = render(WorkspaceListSidebar, { props: { selectedId: "ws-open" } });
     await screen.findByText("Open change");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Merged or closed PRs" }));
     expect(rowTitles(container)).toEqual(["Merged change", "Closed change", "Ad hoc merged change"]);
     expect(container.querySelector(".sidebar-header-count")?.textContent).toBe("3/6");
@@ -1657,7 +1657,7 @@ describe("WorkspaceListSidebar", () => {
     const { container } = render(WorkspaceListSidebar, { props: { selectedId: "ws-pr" } });
     await screen.findByText("From pull request");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const originRow = () => screen.getByRole("button", { name: /^Created from issue/ });
     await fireEvent.click(originRow());
     expect(rowTitles(container)).toEqual(["From issue", "From Kata task"]);
@@ -2255,7 +2255,7 @@ describe("WorkspaceListSidebar", () => {
     });
     await screen.findByText("Newest created");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
 
     expect(screen.getByText("Sorting")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Org / repo" })).toBeTruthy();
@@ -2277,7 +2277,7 @@ describe("WorkspaceListSidebar", () => {
     });
     await screen.findByText("kenn-io/kenn-forge");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const hideOrgName = screen.getByRole("button", { name: "Hide org name" });
     await fireEvent.click(hideOrgName);
     expect(hideOrgName.classList.contains("active")).toBe(true);
@@ -2334,7 +2334,7 @@ describe("WorkspaceListSidebar", () => {
     });
     await screen.findByText("GitHub acme widgets");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Hide org name" }));
 
     expect(
@@ -2487,7 +2487,7 @@ describe("WorkspaceListSidebar", () => {
 
     expect(container.querySelector(".workspace-diff-stats")).toBeTruthy();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     await fireEvent.click(screen.getByRole("button", { name: "Show PR diff stats" }));
 
     expect(container.querySelector(".workspace-diff-stats")).toBeNull();
@@ -2878,7 +2878,7 @@ describe("WorkspaceListSidebar", () => {
   });
 
   it("opens a failed issue workspace for retry and confirmed force-delete recovery", async () => {
-    mockGet.mockResolvedValue({
+    const list = {
       data: {
         workspaces: [
           workspaceFixture({
@@ -2894,7 +2894,10 @@ describe("WorkspaceListSidebar", () => {
           }),
         ],
       },
-    });
+    };
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve(path === "/workspaces/local-only-commits" ? { data: { count: 0 } } : list),
+    );
     mockDelete.mockResolvedValue({
       data: undefined,
       error: undefined,
@@ -2916,7 +2919,7 @@ describe("WorkspaceListSidebar", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Force delete workspace..." }));
 
     const dialog = await screen.findByRole("dialog", { name: "Force delete workspace?" });
-    expect(dialog.textContent).toContain("This discards uncommitted changes");
+    await waitFor(() => expect(dialog.textContent).toContain("This discards uncommitted changes"));
     await fireEvent.click(within(dialog).getByRole("button", { name: "Force delete workspace" }));
 
     await waitFor(() => {
@@ -3688,7 +3691,7 @@ describe("WorkspaceListSidebar", () => {
           },
         });
       }
-      return Promise.resolve({ data: {} });
+      return Promise.resolve(path === "/workspaces/local-only-commits" ? { data: { count: 0 } } : { data: {} });
     });
     mockDelete.mockResolvedValue({
       data: undefined,
@@ -3706,7 +3709,9 @@ describe("WorkspaceListSidebar", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
     expect(dialog.textContent).toContain('Delete workspace "Delete me"?');
-    expect(dialog.textContent).toContain("This removes its managed worktree and runtime sessions.");
+    await waitFor(() =>
+      expect(dialog.textContent).toContain("This removes its managed worktree and runtime sessions."),
+    );
     expect(window.confirm).not.toHaveBeenCalled();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Delete workspace" }));
 
@@ -3716,7 +3721,7 @@ describe("WorkspaceListSidebar", () => {
         signal: expect.any(AbortSignal),
       });
     });
-    expect(mockNavigate).toHaveBeenCalledWith("/workspaces");
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/workspaces"));
   });
 
   it("keeps a confirmed deletion out of the remounted list while preserving the same ID on another host", async () => {
@@ -3734,7 +3739,9 @@ describe("WorkspaceListSidebar", () => {
     mockDelete.mockResolvedValue({ response: { ok: true, status: 204 } });
     const view = render(WorkspaceListSidebar, { props: { selectedId: "" } });
     await screen.findByText("Local workspace");
-    mockGet.mockReturnValue(new Promise(() => {}));
+    mockGet.mockImplementation((path: string) =>
+      path === "/workspaces/local-only-commits" ? Promise.resolve({ data: { count: 0 } }) : new Promise(() => {}),
+    );
 
     await fireEvent.contextMenu(screen.getByText("Local workspace").closest(".ws-row")!);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace..." }));
@@ -3834,6 +3841,69 @@ describe("WorkspaceListSidebar", () => {
     });
     expect(screen.queryByRole("dialog", { name: "Delete 2 workspaces?" })).toBeNull();
     expect(selectedTitles()).toEqual([]);
+  });
+
+  it("counts commits across a bulk delete, leaving out workspaces with uncommitted changes", async () => {
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/workspaces/local-only-commits" ? { data: { count: 0 } } : { data: { workspaces: sortFixtures() } },
+      ),
+    );
+    render(WorkspaceListSidebar, { props: { selectedId: "ws-new" } });
+    const row = async (title: string) =>
+      (await screen.findByText(title, { selector: ".ws-name" })).closest<HTMLElement>(".ws-row")!;
+
+    await fireEvent.click(await row("Oldest without activity"), { shiftKey: true });
+    await fireEvent.contextMenu(await row("Oldest without activity"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2 workspaces..." }));
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenCalledWith("/workspaces/local-only-commits", {
+        params: { query: { id: ["ws-new", "ws-old"], skip_dirty: true } },
+        signal: expect.any(AbortSignal),
+      }),
+    );
+  });
+
+  it("says remote workspaces were not checked when bulk-deleting them with local ones", async () => {
+    const local = workspaceFixture({
+      id: "ws-local",
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widgets",
+      number: 42,
+      title: "Local workspace",
+    });
+    const remote = { ...local, id: "ws-remote", mr_title: "Remote workspace", fleet_host_key: "peer-a" };
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/workspaces/local-only-commits"
+          ? { data: { count: 1 } }
+          : {
+              data: {
+                workspaces: [local, remote],
+                hosts: [
+                  {
+                    configKey: "peer-a",
+                    kind: "remote",
+                    name: "peer-a",
+                    operationAvailability: { workspaceWrite: { available: true } },
+                  },
+                ],
+              },
+            },
+      ),
+    );
+    render(WorkspaceListSidebar, { props: { selectedId: "" } });
+    const row = async (title: string) => (await screen.findByText(title)).closest<HTMLElement>(".ws-row")!;
+
+    await fireEvent.click(await row("Local workspace"), { ctrlKey: true });
+    await fireEvent.click(await row("Remote workspace"), { ctrlKey: true });
+    await fireEvent.contextMenu(await row("Remote workspace"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2 workspaces..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete 2 workspaces?" });
+
+    await waitFor(() => expect(dialog.textContent).toContain("remote workspaces were not checked"));
   });
 
   it("closes the bulk delete dialog while rows keep deleting in the background", async () => {

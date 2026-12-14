@@ -39,7 +39,7 @@ for a pull request, changed files.
 - Filter rows by title, `owner/name#number`, author (including `@org/team`,
   `@org`, and `@user` mentions), label, section, note, or caveat. The search
   box uses the same syntax as the pull request list.
-- Open **Filters** to narrow rows by labels, **Involves me**, **Unassigned**
+- Open **Filter** to narrow rows by labels, **Involves me**, **Unassigned**
   (cycling through off, unassigned only, and assigned only for both pull
   requests and issues), review state, CI, and conflicts.
 - Switch between **Open**, **Closed**, and **All**. Merged and closed items
@@ -59,7 +59,7 @@ selection.
 
 Forge remembers the list and item you had open, and reopening **Worklists**
 returns you there. On a phone, open `/m/worklists` to search items and apply
-the same **Filters** menu as desktop (including labels, Involves me,
+the same **Filter** menu as desktop (including labels, Involves me,
 Unassigned, review state, CI, and conflicts) from the funnel button beside
 search.
 

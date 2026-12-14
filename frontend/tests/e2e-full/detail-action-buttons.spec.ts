@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { access, writeFile } from "node:fs/promises";
 import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
+import { isolatedGitEnv } from "../../../scripts/test-git-fixture.mjs";
 import {
   startIsolatedE2EServer,
   startIsolatedE2EServerWithOptions,
@@ -37,6 +38,7 @@ function gitOutput(dir: string, args: string[]): string {
   return execFileSync("git", args, {
     cwd: dir,
     encoding: "utf8",
+    env: isolatedGitEnv(),
   }).trim();
 }
 
@@ -59,6 +61,16 @@ async function waitForWorkspaceReady(api: APIRequestContext, workspaceId: string
   }
 
   throw new Error(`workspace ${workspaceId} did not become ready`);
+}
+
+// The fixture's head branch runs past widgets #1's reviewed head. Move a new
+// workspace back to that head so it holds nothing the pull request lacks, which
+// is when the merge dialog ticks workspace deletion itself.
+async function resetToReviewedHead(api: APIRequestContext, worktreePath: string): Promise<void> {
+  const response = await api.get("/api/v1/pulls/github/acme/widgets/1");
+  expect(response.ok()).toBe(true);
+  const detail = (await response.json()) as { reviewed_head_sha: string };
+  gitOutput(worktreePath, ["reset", "--hard", detail.reviewed_head_sha]);
 }
 
 test.describe("detail action buttons", () => {
@@ -226,7 +238,8 @@ test.describe("detail action buttons", () => {
       const createResponse = await createResponsePromise;
       expect(createResponse.status()).toBe(202);
       const createdWorkspace = (await createResponse.json()) as WorkspaceStatusResponse;
-      await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      const readyWorkspace = await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      await resetToReviewedHead(apiContext, readyWorkspace.worktree_path);
 
       const launcher = page.getByRole("dialog", { name: "Launch a session" });
       await expect(launcher).toBeVisible();
@@ -284,7 +297,8 @@ test.describe("detail action buttons", () => {
       const createResponse = await createResponsePromise;
       expect(createResponse.status()).toBe(202);
       const createdWorkspace = (await createResponse.json()) as WorkspaceStatusResponse;
-      await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      const readyWorkspace = await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      await resetToReviewedHead(apiContext, readyWorkspace.worktree_path);
 
       const launcher = page.getByRole("dialog", { name: "Launch a session" });
       await expect(launcher).toBeVisible();
@@ -342,7 +356,8 @@ test.describe("detail action buttons", () => {
       );
       await page.getByRole("button", { name: "Create Workspace", exact: true }).filter({ visible: true }).click();
       const createdWorkspace = (await (await createResponsePromise).json()) as WorkspaceStatusResponse;
-      await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      const readyWorkspace = await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      await resetToReviewedHead(apiContext, readyWorkspace.worktree_path);
       const launcher = page.getByRole("dialog", { name: "Launch a session" });
       await expect(launcher).toBeVisible();
       await launcher.getByRole("button", { name: "Close" }).click();
@@ -413,6 +428,7 @@ test.describe("detail action buttons", () => {
       const createResponse = await createResponsePromise;
       const createdWorkspace = (await createResponse.json()) as WorkspaceStatusResponse;
       const readyWorkspace = await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      await resetToReviewedHead(apiContext, readyWorkspace.worktree_path);
       await writeFile(`${readyWorkspace.worktree_path}/uncommitted-review-note.txt`, "keep this workspace\n", "utf8");
 
       const launcher = page.getByRole("dialog", { name: "Launch a session" });
@@ -513,7 +529,8 @@ test.describe("detail action buttons", () => {
       );
       await page.getByRole("button", { name: "Create Workspace", exact: true }).filter({ visible: true }).click();
       const createdWorkspace: WorkspaceStatusResponse = await (await createResponsePromise).json();
-      await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      const readyWorkspace = await waitForWorkspaceReady(apiContext, createdWorkspace.id);
+      await resetToReviewedHead(apiContext, readyWorkspace.worktree_path);
 
       const launcher = page.getByRole("dialog", { name: "Launch a session" });
       await expect(launcher).toBeVisible();
@@ -528,6 +545,7 @@ test.describe("detail action buttons", () => {
         const url = new URL(response.url());
         return response.request().method() === "POST" && url.pathname === "/api/v1/pulls/github/acme/widgets/1/merge";
       });
+      await expect(modal.getByRole("checkbox", { name: "Delete workspace after merge" })).toBeChecked();
       await modal.getByRole("button", { name: "Merge now" }).click();
 
       const mergeResponse = await mergeResponsePromise;

@@ -226,31 +226,22 @@ func rejectTrackedOrSymlinkedSnapshotDir(
 	return nil
 }
 
-func ensureManagedCloneExclude(
-	ctx context.Context, commonDir, workspacePath, relativeDir string,
-) error {
-	gitDir, err := gitCombinedOutput(
-		ctx, workspacePath, "rev-parse", "--path-format=absolute", "--git-dir",
+// enableWorktreeConfig turns on per-worktree Git settings for the repository
+// at commonDir. A bare clone's core.bare would then apply to its linked
+// worktrees, so each of them records core.bare=false first. Once on, this does
+// nothing: kwt records the override for each worktree it adds later.
+func enableWorktreeConfig(ctx context.Context, commonDir string) error {
+	enabled, err := gitCombinedOutput(
+		ctx, commonDir, "config", "--local", "--bool", "--get", "extensions.worktreeConfig",
 	)
 	if err != nil {
-		return fmt.Errorf("resolve managed worktree Git directory: %w", err)
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 1 {
+			return fmt.Errorf("inspect managed clone worktree configuration: %w", err)
+		}
 	}
-	gitDir = strings.TrimSpace(gitDir)
-	if gitDir == "" || !filepath.IsAbs(gitDir) {
-		return fmt.Errorf("resolve managed worktree Git directory: invalid path %q", gitDir)
+	if strings.TrimSpace(enabled) == "true" {
+		return nil
 	}
-	canonicalGitDir, err := canonicalFilesystemPath(gitDir)
-	if err != nil {
-		return fmt.Errorf("resolve managed worktree Git directory: %w", err)
-	}
-	canonicalCommonDir, err := canonicalFilesystemPath(commonDir)
-	if err != nil {
-		return fmt.Errorf("resolve managed clone common directory: %w", err)
-	}
-	if canonicalGitDir == canonicalCommonDir {
-		return errors.New("managed workspace must be a linked worktree")
-	}
-
 	sharedBare, err := gitCombinedOutput(
 		ctx, commonDir, "config", "--local", "--bool", "--get", "core.bare",
 	)
@@ -288,6 +279,37 @@ func ensureManagedCloneExclude(
 		ctx, commonDir, "config", "--local", "extensions.worktreeConfig", "true",
 	); err != nil {
 		return fmt.Errorf("enable managed clone worktree configuration: %w", err)
+	}
+	return nil
+}
+
+func ensureManagedCloneExclude(
+	ctx context.Context, commonDir, workspacePath, relativeDir string,
+) error {
+	gitDir, err := gitCombinedOutput(
+		ctx, workspacePath, "rev-parse", "--path-format=absolute", "--git-dir",
+	)
+	if err != nil {
+		return fmt.Errorf("resolve managed worktree Git directory: %w", err)
+	}
+	gitDir = strings.TrimSpace(gitDir)
+	if gitDir == "" || !filepath.IsAbs(gitDir) {
+		return fmt.Errorf("resolve managed worktree Git directory: invalid path %q", gitDir)
+	}
+	canonicalGitDir, err := canonicalFilesystemPath(gitDir)
+	if err != nil {
+		return fmt.Errorf("resolve managed worktree Git directory: %w", err)
+	}
+	canonicalCommonDir, err := canonicalFilesystemPath(commonDir)
+	if err != nil {
+		return fmt.Errorf("resolve managed clone common directory: %w", err)
+	}
+	if canonicalGitDir == canonicalCommonDir {
+		return errors.New("managed workspace must be a linked worktree")
+	}
+
+	if err := enableWorktreeConfig(ctx, commonDir); err != nil {
+		return err
 	}
 
 	excludePath := filepath.Join(canonicalGitDir, "forge-roborev-exclude")

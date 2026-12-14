@@ -35,7 +35,14 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
     () =>
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        for (const testCase of ["fleet", "sync", "notifications", "lost response", "read errors"] as const) {
+        for (const testCase of [
+          "fleet",
+          "sync",
+          "notifications",
+          "search by meaning",
+          "lost response",
+          "read errors",
+        ] as const) {
           const settings = makeSettings();
           let posts = 0;
           let reads = 0;
@@ -59,6 +66,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
               },
               sync: { ...settings.sync, restart_required: testCase === "sync" && pending },
               notifications: { ...settings.notifications, restart_required: testCase === "notifications" && pending },
+              search_by_meaning_restart_required: testCase === "search by meaning" && pending,
             });
           });
           const result = yield* workflow.restart;
@@ -66,6 +74,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
           assert.strictEqual(reads, testCase === "read errors" ? 5 : 2);
           assert.isFalse(result.fleet.restart_required);
           assert.isFalse(result.mcp.restart_required);
+          assert.isNotTrue(result.search_by_meaning_restart_required);
         }
       }),
     20000,

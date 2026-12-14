@@ -1368,3 +1368,38 @@ func TestE2EServerBlocksRemoteGitClonesAndHydratesToolsPR2(t *testing.T) {
 		return json.Unmarshal(getRec.Body.Bytes(), &detail) == nil && detail.DetailLoaded
 	}, 5*time.Second, 20*time.Millisecond, "acme/tools#2 should hydrate locally without remote git network access")
 }
+
+func TestOpenE2EDatabaseUsesEphemeralSyncAndIsolatesCopies(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err := openE2EDatabase(canceledCtx, filepath.Join(t.TempDir(), "canceled.db"))
+	require.ErrorIs(err, context.Canceled)
+
+	first, err := openE2EDatabase(ctx, filepath.Join(t.TempDir(), "first.db"))
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(first.Close()) })
+
+	var syncMode int64
+	require.NoError(first.WriteDB().QueryRowContext(ctx, "PRAGMA synchronous").Scan(&syncMode))
+	assert.Zero(syncMode, "e2e fixture database must run with PRAGMA synchronous=OFF")
+
+	identity := db.GitHubRepoIdentity("github.com", "acme", "isolated-template")
+	identity.Key = platform.RepositoryIDKey(987654)
+	_, err = e2eObserveRepo(ctx, first, identity)
+	require.NoError(err)
+
+	second, err := openE2EDatabase(ctx, filepath.Join(t.TempDir(), "second.db"))
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(second.Close()) })
+
+	require.NoError(second.WriteDB().QueryRowContext(ctx, "PRAGMA synchronous").Scan(&syncMode))
+	assert.Zero(syncMode, "copied e2e fixture database must also run with PRAGMA synchronous=OFF")
+
+	leaked, err := second.GetRepoByIdentity(ctx, identity)
+	require.NoError(err)
+	assert.Nil(leaked, "mutations in one fixture database must not appear in another copy")
+}

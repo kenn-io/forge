@@ -602,7 +602,7 @@
 
   .actions-page__state--error,
   .pane-state--error {
-    color: var(--status-danger-text, var(--text-danger));
+    color: var(--accent-red);
   }
 
   .unsupported-list {
@@ -812,7 +812,7 @@
     border: 1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border-default));
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--accent-red) 8%, var(--bg-surface));
-    color: var(--status-danger-text, var(--text-danger));
+    color: var(--accent-red);
     font-size: var(--font-size-sm);
   }
 

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/agentprocess"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/atomicfile"
@@ -430,8 +431,29 @@ type agentHookTarget struct {
 	home       string
 }
 
+func loadAgentConfig(configPath string) (*config.Config, error) {
+	cfg, err := config.Load(configPath)
+	if err == nil {
+		_, statErr := os.Stat(runtimelock.LockPath(cfg.DataDir))
+		if statErr == nil {
+			status, readErr := runtimelock.Read(cfg.DataDir)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if status.Running {
+				return cfg, nil
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return nil, statErr
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return config.LoadPending(configPath)
+}
+
 func resolveAgentHookTarget(configPath, binary string) (agentHookTarget, error) {
-	cfg, err := config.LoadPending(configPath)
+	cfg, err := loadAgentConfig(configPath)
 	if err != nil {
 		return agentHookTarget{}, err
 	}

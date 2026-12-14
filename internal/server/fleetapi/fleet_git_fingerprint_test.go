@@ -31,41 +31,6 @@ func seedFingerprintRepo(t *testing.T) (string, string) {
 	return repoDir, wtDir
 }
 
-func TestResolveGitDirsLayouts(t *testing.T) {
-	repoDir, wtDir := seedFingerprintRepo(t)
-	require := require.New(t)
-	assert := assert.New(t)
-
-	root, err := resolveGitDirs(repoDir)
-	require.NoError(err)
-	assert.Equal(filepath.Join(repoDir, ".git"), root.gitDir)
-	assert.Equal(root.gitDir, root.commonDir, "a main checkout shares one directory")
-
-	// git records symlink-resolved absolute paths in the worktree pointer
-	// files, so compare in resolved space.
-	linked, err := resolveGitDirs(wtDir)
-	require.NoError(err)
-	assert.Equal(
-		resolvedPathKey(filepath.Join(repoDir, ".git", "worktrees", "feature")),
-		resolvedPathKey(linked.gitDir),
-	)
-	assert.Equal(
-		resolvedPathKey(filepath.Join(repoDir, ".git")),
-		resolvedPathKey(linked.commonDir),
-		"a linked worktree's refs live in the main repository",
-	)
-
-	bareDir := t.TempDir()
-	runGit(t, bareDir, "init", "-q", "--bare")
-	bare, err := resolveGitDirs(bareDir)
-	require.NoError(err)
-	assert.Equal(bareDir, bare.gitDir)
-	assert.Equal(bareDir, bare.commonDir)
-
-	_, err = resolveGitDirs(t.TempDir())
-	assert.Error(err, "a plain directory is not a checkout")
-}
-
 func TestWorktreeStatsFingerprintTracksGitDirectoryChanges(t *testing.T) {
 	repoDir, wtDir := seedFingerprintRepo(t)
 	require := require.New(t)

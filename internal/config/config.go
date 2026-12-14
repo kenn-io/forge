@@ -23,6 +23,7 @@ import (
 	"uuid"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedconfig"
 
@@ -1203,6 +1204,9 @@ type Config struct {
 	// search. The zero value disables it.
 	Embeddings      embedconfig.Embedder `toml:"embeddings"`
 	LocalEmbeddings string               `toml:"local_embeddings"`
+	// SearchByMeaningOff keeps search by meaning off whatever else would
+	// turn it on: a configured model or a shared server or choice.
+	SearchByMeaningOff bool `toml:"search_by_meaning_off"`
 
 	// parsedAllowedHosts is the canonicalised form of AllowedHosts,
 	// populated by Validate so the server constructor does not have
@@ -1520,6 +1524,7 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	if err != nil {
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
 	}
+	upgradeStockNomic(cfg)
 	if err := rejectUnsupportedConfigKeys(meta); err != nil {
 		// The decode succeeded, so return the populated config with the
 		// rejection: a reload must still see a rejected candidate's
@@ -2410,9 +2415,11 @@ func ExpandTilde(path string) (string, error) {
 
 func (c *Config) validatePlatforms() error {
 	seen := make(map[string]tokenauth.Descriptor, len(c.Platforms))
-	for _, p := range c.Platforms {
+	entries := make(map[string]string, len(c.Platforms))
+	for i, p := range c.Platforms {
 		key := p.Type + "\x00" + p.Host
 		display := p.Type + "/" + p.Host
+		entry := tokenEntryName(fmt.Sprintf("platforms[%d].", i), p.TokenFile, p.TokenEnv)
 		desc := tokenauth.Descriptor{Key: tokenauth.Key{Platform: p.Type, Host: p.Host}}
 		if p.TokenFile != "" {
 			desc.Candidates = append(desc.Candidates, tokenauth.Candidate{
@@ -2431,13 +2438,30 @@ func (c *Config) validatePlatforms() error {
 				return fmt.Errorf("config: duplicate platform %q", display)
 			}
 			return fmt.Errorf(
-				"config: conflicting token source for platform %q (conflicting token_env): %s vs %s",
-				display, prev.SafeString(), desc.SafeString(),
+				"config: conflicting token source for platform %q: %s vs %s",
+				display, entries[key], entry,
 			)
 		}
 		seen[key] = desc
+		entries[key] = entry
 	}
 	return nil
+}
+
+// tokenEntryName names a config entry's token keys for conflict errors. It
+// omits token_file values so local paths stay out of error text.
+func tokenEntryName(prefix, tokenFile, tokenEnv string) string {
+	var keys []string
+	if tokenFile != "" {
+		keys = append(keys, prefix+"token_file")
+	}
+	if tokenEnv != "" {
+		keys = append(keys, prefix+"token_env "+tokenEnv)
+	}
+	if len(keys) == 0 {
+		return prefix + "inherited token"
+	}
+	return strings.Join(keys, " and ")
 }
 
 // validateTokenEnvNamesNotTerminalVars rejects token env names that
@@ -3153,8 +3177,8 @@ func descriptorCredentialAvailable(desc tokenauth.Descriptor) bool {
 				return true
 			}
 		case tokenauth.SourceKindFile, tokenauth.SourceKindGitHubApp:
-			data, err := os.ReadFile(candidate.FilePath)
-			if err == nil && len(bytes.TrimSpace(data)) > 0 {
+			secret, err := secretfile.Read(candidate.FilePath)
+			if err == nil && strings.TrimSpace(secret.Value) != "" {
 				return true
 			}
 		case tokenauth.SourceKindGitHubCLI, tokenauth.SourceKindGitLabCLI, tokenauth.SourceKindForgejoCLI:
@@ -3610,7 +3634,8 @@ func (c *Config) ValidateRepoTokenSourceConsistency() error {
 		return nil
 	}
 	repoSources := make(map[tokenauth.Key]tokenauth.Descriptor, len(c.Repos))
-	for _, r := range c.Repos {
+	entries := make(map[tokenauth.Key]string, len(c.Repos))
+	for i, r := range c.Repos {
 		if r.PlatformOrDefault() == defaultPlatform {
 			continue
 		}
@@ -3618,18 +3643,22 @@ func (c *Config) ValidateRepoTokenSourceConsistency() error {
 		if effective.Key.Host == "" {
 			continue
 		}
+		entry := tokenEntryName(
+			fmt.Sprintf("repos[%d] (%s/%s) ", i, r.Owner, r.Name), r.TokenFile, r.TokenEnv,
+		)
 		prev, ok := repoSources[effective.Key]
 		if !ok {
 			repoSources[effective.Key] = effective
+			entries[effective.Key] = entry
 			continue
 		}
 		if prev.EqualSource(effective) {
 			continue
 		}
 		return fmt.Errorf(
-			"conflicting token source for %s host %q (conflicting token_env): %s vs %s",
+			"conflicting token source for %s host %q: %s vs %s",
 			r.PlatformOrDefault(), r.PlatformHostOrDefault(),
-			prev.SafeString(), effective.SafeString(),
+			entries[effective.Key], entry,
 		)
 	}
 	return nil
@@ -4219,6 +4248,7 @@ type configFile struct {
 	Devboxes                    Devboxes                 `toml:"devboxes,omitempty"`
 	Embeddings                  *embedconfig.Embedder    `toml:"embeddings,omitempty"`
 	LocalEmbeddings             string                   `toml:"local_embeddings,omitempty"`
+	SearchByMeaningOff          bool                     `toml:"search_by_meaning_off,omitempty"`
 }
 
 // CheckSavable reports whether Save could replace the config at path. It
@@ -4310,6 +4340,7 @@ func (c *Config) Save(path string) error {
 		ExecutionWorker:             cfg.ExecutionWorker,
 		Devboxes:                    cfg.Devboxes,
 		LocalEmbeddings:             cfg.LocalEmbeddings,
+		SearchByMeaningOff:          cfg.SearchByMeaningOff,
 	}
 	if cfg.Embeddings != (embedconfig.Embedder{}) {
 		embeddings := cfg.Embeddings

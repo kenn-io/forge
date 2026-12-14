@@ -90,7 +90,7 @@ test.describe("Involves me standard filters", () => {
 
     await page.goto(`${baseURL}/m/pulls`);
     await expect(page.locator(".focus-list .pull-item").first()).toBeVisible();
-    await page.getByRole("button", { name: "Filters" }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     // The phone shows a three-way filter as an Any/Yes/No select.
     const pullsResponse = waitForInvolvesMeRequest(page, "/api/v1/pulls");
     await page.getByRole("combobox", { name: /Involves me/ }).click();
@@ -100,7 +100,7 @@ test.describe("Involves me standard filters", () => {
 
     await page.goto(`${baseURL}/m/issues`);
     await expect(page.locator(".focus-list .issue-item").first()).toBeVisible();
-    await page.getByRole("button", { name: "Filters" }).click();
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
     const issuesResponse = waitForInvolvesMeRequest(page, "/api/v1/issues");
     await page.getByRole("combobox", { name: /Involves me/ }).click();
     await page.getByRole("option", { name: "Yes" }).click();

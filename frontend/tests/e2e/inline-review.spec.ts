@@ -602,7 +602,7 @@ async function mockInlineReviewAPI(
 
 async function firstDiffGutterRight(page: Page): Promise<number> {
   return page
-    .locator(".diff-area .pierre-diff")
+    .locator(".diff-area .kit-pierre-diff__container")
     .first()
     .evaluate((host) => {
       const gutter = host.shadowRoot?.querySelector("[data-gutter]");
@@ -627,7 +627,7 @@ async function selectReviewLine(page: Page, line: number, side: "new" | "old" = 
     .poll(async () => {
       await control.press(extend ? "Shift+Enter" : "Enter");
       return control.evaluate((target) =>
-        target.closest("[data-column-number]")?.hasAttribute("data-active-review-range-line"),
+        target.closest("[data-column-number]")?.hasAttribute("data-kit-diff-active-range-line"),
       );
     })
     .toBe(true);
@@ -853,13 +853,13 @@ test("keeps split-mode inline composers on trailing right-side hunk lines", asyn
     await expect(control).toBeVisible();
     await expect(
       page
-        .locator(".pierre-diff")
+        .locator(".kit-pierre-diff__container")
         .first()
         .evaluate((host, lineNumber) => {
           const root = host.shadowRoot;
-          const control = Array.from(
-            root?.querySelectorAll<HTMLElement>("[data-kenn-forge-review-line-number]") ?? [],
-          ).find((candidate) => candidate.getAttribute("aria-label") === `Select new line ${lineNumber} for review`);
+          const control = Array.from(root?.querySelectorAll<HTMLElement>("[data-kit-diff-line-number]") ?? []).find(
+            (candidate) => candidate.getAttribute("aria-label") === `Select new line ${lineNumber} for review`,
+          );
           return control ? pierreCodeSide(root, control) : null;
 
           function pierreCodeSide(
@@ -885,7 +885,7 @@ test("keeps split-mode inline composers on trailing right-side hunk lines", asyn
 
     await openReviewComposer(page, line);
     await expect(page.getByPlaceholder("Leave a comment")).toBeVisible();
-    const diff = page.locator(".pierre-diff").first();
+    const diff = page.locator(".kit-pierre-diff__container").first();
     const composerSide = () =>
       diff.evaluate((host, lineNumber) => {
         const root = host.shadowRoot;
@@ -933,7 +933,7 @@ test("keeps final added-file line visible when opening an inline composer", asyn
     await expect(page.getByPlaceholder("Leave a comment")).toBeVisible();
     await expect(page.getByText(lineText)).toBeVisible();
 
-    const diff = page.locator(".pierre-diff").first();
+    const diff = page.locator(".kit-pierre-diff__container").first();
     const readLayout = () =>
       diff.evaluate(
         (host, { lineNumber, lineText, followingText }) => {
@@ -1234,6 +1234,34 @@ test("drags across line numbers to create a multiline draft", async ({ page }) =
   });
 });
 
+test("restores an unsent review summary after reload", async ({ page }) => {
+  await mockInlineReviewAPI(page, baseCapabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
+    initialDraftComments: [
+      {
+        id: "1",
+        body: "Draft comment",
+        path: "src/main.ts",
+        side: "right",
+        line: 2,
+        new_line: 2,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  });
+  await page.route("**/api/v1/pulls/gitlab/acme/widgets/42", async (route) => {
+    const detail = pullDetail(false, baseCapabilities, "gitlab", "gitlab.com");
+    await fulfillJson(route, { ...detail, repo: { ...detail.repo, platform_repo_id: 1001 } });
+  });
+  await page.goto("/pulls/gitlab/acme/widgets/42/files");
+  const summary = page.getByPlaceholder("Review summary");
+  await summary.fill("Unsent review summary");
+  await page.reload();
+  await expect(summary).toHaveValue("Unsent review summary");
+});
+
 test("keeps remaining GitLab draft state visible after a partial publish", async ({ page }) => {
   await mockInlineReviewAPI(page, baseCapabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
     publishStatus: "partially_published",
@@ -1259,10 +1287,10 @@ test("keeps remaining GitLab draft state visible after a partial publish", async
   await page.getByRole("button", { name: "Add comment", exact: true }).click();
 
   const summary = page.getByPlaceholder("Review summary");
-  await summary.fill("Summary should not stay in the composer.");
+  await summary.fill("Review summary to keep.");
   await page.getByRole("button", { name: "Publish review" }).click();
 
-  await expect(summary).toHaveValue("");
+  await expect(summary).toHaveValue("Review summary to keep.");
   await expect(page.locator(".review-warning")).toContainText("Review was partially published");
   await expect(page.getByText("1 draft comment")).toBeVisible();
   await expect(page.locator(".inline-draft-comment")).toContainText("Still needs follow-up.");

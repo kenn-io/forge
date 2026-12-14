@@ -57,6 +57,7 @@ import (
 	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
 )
 
 type splitLogHandler struct {
@@ -192,10 +193,24 @@ func runMain() int {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			return exitCodeForAPIVerb(err)
 		}
-		slog.Error("fatal", "err", err)
-		return 1
+		return reportFatal(os.Stderr, err)
 	}
 	return 0
+}
+
+// reportFatal prints a daemon version mismatch as plain text: its message ends
+// in the command to run, which the slog wrapper pushes off narrow consoles.
+func reportFatal(stderr io.Writer, err error) int {
+	if _, ok := errors.AsType[*daemonruntime.VersionMismatchError](err); ok {
+		_, _ = fmt.Fprintln(stderr, tokenauth.RedactKnownSecrets(err.Error()))
+		// configureLogging puts stderr first; send the structured error to the other handlers.
+		if handler, ok := slog.Default().Handler().(splitLogHandler); ok && len(handler.handlers) > 0 {
+			slog.New(splitLogHandler{handlers: handler.handlers[1:]}).Error("fatal", "err", err)
+		}
+		return 1
+	}
+	slog.Error("fatal", "err", err)
+	return 1
 }
 
 func configureLogging(stderr io.Writer) (func() error, error) {
@@ -870,6 +885,9 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	cloneMgr := gitclone.New(
 		filepath.Join(cfg.DataDir, "clones"), controlPlanes.Git,
 	)
+	if cfg.ExecutionWorker.Enabled {
+		cloneMgr.SetSkipPullRefspecs(true)
+	}
 	if broker, ok := controlPlanes.Git.(*devbox.BrokerClient); ok {
 		defer broker.Close()
 	}
@@ -977,11 +995,15 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 
 	// Only the provider owner syncs pull requests and issues, so only it
 	// embeds them; spokes forward semantic list requests to their hub.
+	var searchByMeaning *server.SearchByMeaningOptions
 	if syncer != nil {
-		semanticIndexer, err = openSemanticSearch(ctx, cfg, database, defaultLocalEmbeddingDeps())
+		deps := defaultLocalEmbeddingDeps()
+		var selection server.SearchByMeaningSelection
+		semanticIndexer, selection, err = openSemanticSearch(ctx, cfg, database, deps)
 		if err != nil {
 			slog.Warn("semantic search disabled", "err", err)
 		}
+		searchByMeaning = searchByMeaningOptions(selection, deps, embedlocal.Inspect)
 	}
 
 	var devboxConnections *devbox.Connections
@@ -1019,6 +1041,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 			TokenSources:                    tokenSources,
 			Archive:                         archiveService,
 			SemanticSearch:                  semanticIndexer,
+			SearchByMeaning:                 searchByMeaning,
 			DetachRuntimeSessionsForRestart: detachRuntimeSessionsForRestart(cfg.ExecutionWorker.Enabled),
 		},
 	)

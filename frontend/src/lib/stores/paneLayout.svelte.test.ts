@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { TabbedPanelNode } from "../components/shared/tabbed-panel-layout.js";
 import { pushModalFrame, resetModalStack } from "./keyboard/modal-stack.svelte.js";
 import {
@@ -72,6 +72,18 @@ describe("pane layout store", () => {
     first.toggleZoom(leafID);
 
     expect(store().zoomedLeafID()).toBe(leafID);
+  });
+
+  it("restores a layout after a blocked write and reopening", () => {
+    const first = store();
+    const leafID = first.leafIDForTab("workspace")!;
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    first.toggleZoom(leafID);
+    expect(store().zoomedLeafID()).toBe(leafID);
+    write.mockRestore();
+    first.toggleZoom(leafID);
   });
 
   it("falls back to the default tree when the stored value is malformed", () => {

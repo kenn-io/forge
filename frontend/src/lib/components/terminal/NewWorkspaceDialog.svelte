@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AddLocalRepositoryLink from "../shared/AddLocalRepositoryLink.svelte";
   import ErrorShown from "../shared/ErrorShown.svelte";
   import { Effect, Result } from "effect";
   import { untrack } from "svelte";
@@ -41,6 +42,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { queueWorkspaceLaunch } from "../../stores/workspace-create-pending.svelte.js";
   import Modal from "../shared/Modal.svelte";
+  import UnbrokenFlags from "../kata/UnbrokenFlags.svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
   import {
     createOrOpenKataWorkspace,
@@ -792,8 +794,9 @@
             <Button size="sm" onclick={() => { if (activeSession) loadRepositories(activeSession); }}>Retry</Button>
           </div>
         {:else if !reposLoading && repos.length === 0}
-          <div class="field-hint">
+          <div class="field-hint empty-actions">
             <Button size="sm" onclick={() => { onClose(); navigate("/settings?section=settings-repositories"); }}>Open Settings</Button>
+            <AddLocalRepositoryLink onNavigate={onClose} />
           </div>
         {/if}
       </div>
@@ -923,7 +926,7 @@
         <ErrorShown kind="workspace_opened" scope="new-workspace" />
       {/if}
       <p class="form-error" role="alert">
-        {error}
+        <UnbrokenFlags text={error} />
         {#if suggestedBranch}
           <Button size="sm" onclick={useSuggestedBranch}>
             Use {suggestedBranch}
@@ -1030,6 +1033,8 @@
     color: var(--text-muted);
     font-size: var(--font-size-xs);
   }
+
+  .empty-actions { align-items: baseline; gap: 12px; }
 
   .field-message {
     display: flex;

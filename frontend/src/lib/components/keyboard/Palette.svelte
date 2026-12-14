@@ -8,7 +8,7 @@
   import type { ModalFrameAction } from "../../stores/keyboard/keyspec.js";
   import { getStores } from "../../context.js";
   import ItemStateChip from "../shared/ItemStateChip.svelte";
-  import { formatRelativeTime, overlayScrollbars, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
+  import { formatRelativeTime, overlayScrollbars, SearchByMeaningHint, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
   import type { Issue, PullRequest } from "../../api/types.js";
   import {
@@ -38,8 +38,10 @@
   import {
     rankByMeaning,
     readSearchMode,
+    SEARCH_BY_MEANING_SETTINGS,
     semanticFailureMessage,
     semanticQueryFor,
+    semanticSearchOff,
     writeSearchMode,
     type PaletteSearchMode,
     type SemanticMatches,
@@ -70,7 +72,7 @@
 
   type SemanticSearchResult =
     | ({ ok: true } & SemanticMatches)
-    | { ok: false; error: string };
+    | { ok: false; error: string; off: boolean };
 
   type TitleSearchResult =
     | { ok: true; pulls: PullRequest[] }
@@ -213,7 +215,7 @@
         operation: "rank command palette items by meaning",
         safeContext: { queryLength: semantic.query.length, scope: semantic.scope },
         onFailure: (failure) => {
-          semanticResult = { ok: false, error: semanticFailureMessage(failure) };
+          semanticResult = { ok: false, error: semanticFailureMessage(failure), off: semanticSearchOff(failure) };
         },
       },
     ));
@@ -535,6 +537,11 @@
     navigate(buildIssueRoute(result.ref));
   }
 
+  function openSearchByMeaningSettings(): void {
+    closePalette();
+    navigate(SEARCH_BY_MEANING_SETTINGS);
+  }
+
   function runCommandAfterClose(
     action: Action,
     ctx: ReturnType<typeof buildContext>,
@@ -703,7 +710,13 @@
           {:else if semanticResult?.ok === false}
             <div class="palette-group">
               <div class="palette-group-header">Pull requests and issues</div>
-              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticResult.error}</div>
+              {#if semanticResult.off}
+                <div class="palette-row palette-row-disabled">
+                  <SearchByMeaningHint labels={{ turnOn: "Set up" }} onturnon={openSearchByMeaningSettings} />
+                </div>
+              {:else}
+                <div class="palette-row palette-row-disabled palette-row-wrap">{semanticResult.error}</div>
+              {/if}
             </div>
           {/if}
           {#if shownPulls.length > 0 || titleLoading || titleResult?.ok === false}

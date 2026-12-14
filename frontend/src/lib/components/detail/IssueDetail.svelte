@@ -32,7 +32,8 @@
   import type { CommentReactionContent } from "./comment-reactions.js";
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
   import { moveTaskListItem, toggleTaskListItem } from "../../utils/task-list.js";
-  import { displayedCapabilities, firstUnavailableGate, operationGate } from "./operation-gates.js";
+  import { displayedCapabilities, firstUnavailableGate, operationGate, showsCredentialNotice } from "./operation-gates.js";
+  import CredentialNotice from "../accounts/CredentialNotice.svelte";
   import { copyToClipboard, formatRelativeTime, StatusDot } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
@@ -684,6 +685,8 @@
 
   // Per-operation mutation availability from the issue detail payload.
   const repoOperations = $derived(issues.getIssueDetail()?.repo?.operations);
+  const credentialHost = $derived(issues.getIssueDetail()?.repo?.platform_host ?? platformHost ?? "");
+  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some((op) => showsCredentialNotice(op, credentialHost)));
   const addCommentGate = $derived(operationGate(repoOperations?.add_comment));
   const editCommentGate = $derived(operationGate(repoOperations?.edit_comment));
   const deleteCommentGate = $derived(operationGate(repoOperations?.delete_comment));
@@ -1499,6 +1502,13 @@
           <span aria-hidden="true">Refreshing...</span>
         </div>
       {/if}
+      {#if credentialNotice}
+        <CredentialNotice
+          host={credentialHost}
+          message="Commenting and editing this issue need your GitHub account."
+          onReady={retryDetailLoad}
+        />
+      {/if}
       <!-- Header -->
       <div class="detail-header">
         <h2 class="detail-title">{issue.Title}</h2>
@@ -1862,7 +1872,7 @@
           repoPath={detail.repo.repo_path}
           disabled={staleIssue || !capabilities.comment_mutation || addCommentGate.unavailable}
           editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable ? addCommentGate.reason : undefined}
+          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment, credentialHost) ? addCommentGate.reason : undefined}
         />
       </div>
 

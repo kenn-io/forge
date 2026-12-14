@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
@@ -6,6 +7,7 @@
   import { parseSearchQuery } from "../utils/search-query.js";
   import {
     EmptyState,
+    LoadError,
     Spinner,
     Toggle,
     type TypeaheadOption,
@@ -191,6 +193,7 @@
   function setFiltersOpen(open: boolean): void {
     popFilterFrame?.();
     popFilterFrame = open ? pushModalFrame(filterFrameId, []) : undefined;
+    if (open) activity.loadActivityAuthors();
   }
   onDestroy(() => popFilterFrame?.());
 
@@ -276,6 +279,13 @@
     rollUpCommits: activity.getRollUpCommits(),
     rollUpNonCommitActivity: false,
   }));
+
+  const viewEmpty = $derived(
+    activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0,
+  );
+
+  // A failed load replaces the view only when there are no rows left to show.
+  const failedLoad = $derived(viewEmpty ? activity.getActivityLoadError() : null);
 
   const repoLabelFormatter = $derived.by(() =>
     createRepoLabelFormatter(
@@ -455,7 +465,7 @@
 
     <div class="filters-wrap">
       <FilterDropdown
-        label={compactAuthor ? `Filters · ${compactAuthor}` : "Filters"}
+        label={compactAuthor ? `Filter · ${compactAuthor}` : "Filter"}
         title="View and filter activity"
         detail={compactAuthor ? "" : currentViewDetail}
         badgeCount={filterMenu.filterCount}
@@ -516,10 +526,12 @@
   </div>
 
   {#if activity.getActivityError()}
-    <div class="error-banner error-banner--action" role="alert">
-      <span>{activity.getActivityError()}</span>
-      <button type="button" onclick={() => activity.loadActivity()}>Retry</button>
-    </div>
+    {#if !failedLoad}
+      <div class="error-banner error-banner--action" role="alert">
+        <span>{activity.getActivityError()}</span>
+        <button type="button" onclick={() => activity.loadActivity()}>Retry</button>
+      </div>
+    {/if}
   {:else if includedSearchTeams.length > 0}
     <SearchTeamStatus teams={includedSearchTeams} banner />
   {/if}
@@ -530,43 +542,48 @@
     </div>
   {/if}
 
-  {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
+  {#if failedLoad}
+    <LoadError
+      title="Can't load activity"
+      code={failedLoad.code}
+      unreachable={failedLoad.unreachable}
+      message={failedLoad.serverText}
+      onretry={() => activity.loadActivity()}
+    />
+  {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
     <ScrollBox label="Activity feed">
     <div class="table-container">
-      <EmptyState title="No repositories configured.">
+      <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
         <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+        <span class="settings-link-separator" aria-hidden="true">&middot;</span>
+        <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
       </EmptyState>
     </div>
     </ScrollBox>
+  {:else if viewEmpty && activity.isActivityLoading()}
+    <div class="loading-placeholder">
+      <Spinner size={24} label="Loading activity" />
+    </div>
   {:else if activity.getViewMode() === "threaded"}
-    {#if threadedEmpty && activity.isActivityLoading()}
-      <ScrollBox label="Activity feed">
-      <div class="table-container">
-        <div class="loading-placeholder">
-          <Spinner size={14} label="Loading activity" />
-          Loading...
-        </div>
-      </div>
-      </ScrollBox>
-    {:else if !(threadedEmpty && activity.getActivityError())}
-      <ActivityThreaded
-        bind:viewport={threadedViewport}
-        bind:mountedCount
-        bind:totalEntryCount
-        items={displayItems}
-        itemActivity={visibleItemActivity}
-        workspaceActivity={visibleWorkspaceActivity}
-        {onSelectItem}
-        {onSelectBranchCommit}
-        {compact}
-        {selectedItem}
-        {selectedBranchCommit}
-      >
-        {#if activity.canLoadOlderItems()}
-          <ListEndItem rows={activity.getOlderItems()} more={activity.canLoadOlderItems()} idle={!activity.isActivityLoading()} label="older items" onmore={activity.loadOlderItems} />
-        {/if}
-      </ActivityThreaded>
-    {/if}
+    <ActivityThreaded
+      bind:viewport={threadedViewport}
+      bind:mountedCount
+      bind:totalEntryCount
+      restoreCount={pendingPosition?.mounted ?? 0}
+      items={displayItems}
+      itemActivity={visibleItemActivity}
+      workspaceActivity={visibleWorkspaceActivity}
+      {onSelectItem}
+      {onSelectBranchCommit}
+      {compact}
+      {selectedItem}
+      {selectedBranchCommit}
+      emptyText={filterMenu.emptyText}
+    >
+      {#if activity.canLoadOlderItems()}
+        <ListEndItem rows={activity.getOlderItems()} more={activity.canLoadOlderItems()} idle={!activity.isActivityLoading()} label="older items" onmore={activity.loadOlderItems} />
+      {/if}
+    </ActivityThreaded>
   {:else}
     <ScrollBox label="Activity feed" bind:viewport={flatViewport}>
     <div class="table-container">
@@ -803,8 +820,8 @@
         </div>
       {/if}
 
-      {#if flatRows.length === 0 && !activity.isActivityLoading() && !activity.getActivityError()}
-        <EmptyState title={activity.canLoadMoreActivity() ? "No matches in loaded activity" : "No activity found"}>
+      {#if flatRows.length === 0}
+        <EmptyState align="top" {...activity.canLoadMoreActivity() ? { title: "No matches in loaded activity" } : filterMenu.emptyText}>
           {#if activity.canLoadMoreActivity()}
             <ListEndItem rows={activity.getMoreActivity()} more={activity.canLoadMoreActivity()} idle={!activity.isActivityLoading()} label="events" onmore={activity.loadMoreActivity} />
           {/if}
@@ -841,12 +858,9 @@
 
   .loading-placeholder {
     display: flex;
+    flex: 1;
     align-items: center;
     justify-content: center;
-    gap: var(--space-3);
-    padding: var(--space-8) var(--space-6);
-    color: var(--text-muted);
-    font-size: var(--font-size-md);
   }
 
   .controls-bar {
@@ -1196,6 +1210,13 @@
 
   .settings-link:hover {
     text-decoration: underline;
+  }
+
+  .settings-link-separator {
+    color: var(--text-muted);
+    font-size: var(--font-size-md);
+    margin: 4px 8px 0;
+    display: inline-block;
   }
 
   .error-banner {

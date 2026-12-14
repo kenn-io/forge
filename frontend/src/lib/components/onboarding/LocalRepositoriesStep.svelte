@@ -14,9 +14,17 @@
 </script>
 
 <div class="local-list">
-  <div class="heading"><LaptopIcon size={18} /><div><h2>On this computer</h2><span>Found in ~/code. Works without an account.</span></div></div>
+  <div class="heading"><LaptopIcon size={18} /><div><h2>On this computer</h2><span>Works without an account.</span></div></div>
   {#if local.loading}<p role="status"><Spinner size={16} /> Looking in your code folders…</p>{/if}
-  {#if !local.loading && local.rows.length === 0}<p>No repositories found.</p>{/if}
+  {#if !local.loading && local.rows.length === 0}
+    <div class="empty">
+      <p>No repositories found.</p>
+      {#if local.searchedDirs.length}
+        <p class="searched">Looked in {local.searchedDirs.map(displayPath).join(", ")}.</p>
+        <p>Add one under Other&nbsp;location.</p>
+      {/if}
+    </div>
+  {/if}
   {#if local.error}<p role="alert">{local.error}</p>{/if}
   {#each local.rows as row (row.path)}
     <div class="row">
@@ -38,12 +46,19 @@
   .heading { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); background: var(--bg-inset); border-bottom: 1px solid var(--border-muted); }
   .heading :global(svg), .heading span { color: var(--text-muted); }
   .heading span { font-size: var(--font-size-sm); }
-  .local-list > p, .row, .path { padding: var(--space-4) var(--space-5); margin: 0; }
+  .local-list > p, .empty, .row, .path { padding: var(--space-4) var(--space-5); margin: 0; }
+  .empty { display: grid; gap: var(--space-2); }
+  .empty p { margin: 0; }
+  .empty .searched { font-size: var(--font-size-sm); color: var(--text-muted); overflow-wrap: anywhere; }
   .row { border-bottom: 1px solid var(--border-muted); }
   .row p { color: var(--text-danger); overflow-wrap: anywhere; }
+  .row :global(.kit-checkbox) { align-items: flex-start; }
   .copy { display: grid; grid-template-columns: minmax(100px, 140px) minmax(0, 1fr); gap: var(--space-3); overflow-wrap: anywhere; }
   .copy span { color: var(--text-muted); font-family: var(--font-mono); }
   .path { display: flex; align-items: center; gap: var(--space-3); }
   .path > span { flex: none; }
   .path-input { flex: 1; min-width: 0; }
+  @media (max-width: 640px) {
+    .copy { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  }
 </style>

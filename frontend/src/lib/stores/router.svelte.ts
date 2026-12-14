@@ -633,6 +633,11 @@ export function buildItemRoute(ref: RoutableItemRef): string {
   return buildRoutedItemRoute(ref, { focus: isFocusMode() });
 }
 
+// Modified and middle clicks on a link keep the browser's own behavior.
+export function isPlainPrimaryClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
 export function navigate(path: string, state?: Record<string, unknown>): void {
   // route still reflects the page being left; capture its live URL first.
   rememberActivityRoute();

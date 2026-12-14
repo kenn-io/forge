@@ -32,7 +32,10 @@ kenn-forge daemon stop
 Both `daemon start` and `daemon stop` are idempotent. `daemon start` returns
 after the daemon publishes its ready identity. If a compatible process is
 already running, `daemon start` safely reuses it. After you change startup
-configuration or replace the binary, run `daemon restart`.
+configuration, run `daemon restart`. For Windows archive upgrades, follow the
+[upgrade steps](quickstart.md#install-a-release). On other systems, replace the
+binary and run `daemon restart`. At a terminal, if the running daemon is from
+an older release, `daemon start` offers to replace it.
 
 On Unix, `daemon stop` sends SIGTERM once. If the daemon does not exit within
 2 minutes 16 seconds, which the CLI prints as `2m16s`, the command leaves it
@@ -197,11 +200,12 @@ kenn-forge mcp quickstart
 ```
 
 `agent setup` installs lifecycle hooks for installed agents and registers
-Forge's MCP endpoint when the daemon is running with MCP active. Pass
-`--agent NAME` to limit setup to one client. When you run it in a terminal and
-it writes new or changed Codex hooks, it lists them and asks whether to trust
-them in Codex. The default is no. If you decline, or setup doesn't ask,
-review new or changed hooks in Codex's `/hooks`.
+Forge's MCP endpoint when the daemon is running with MCP active. If Forge is
+off and MCP is enabled in its settings, setup starts it. `--check` and
+`--print` don't. Pass `--agent NAME` to limit setup to one client. When you
+run it in a terminal and it writes new or changed Codex hooks, it lists them
+and asks whether to trust them in Codex. The default is no. If you decline, or
+setup doesn't ask, review new or changed hooks in Codex's `/hooks`.
 
 `mcp serve` relays newline-delimited JSON-RPC over stdin and stdout to the
 running Forge daemon's `/mcp` endpoint. It discovers the active listener and

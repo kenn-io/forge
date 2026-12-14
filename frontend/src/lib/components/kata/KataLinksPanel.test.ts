@@ -149,6 +149,8 @@ describe("KataLinksPanel", () => {
   });
 
   afterEach(() => {
+    delete window.__KENN_EMBEDDED_KENN_LINKS__;
+    delete window.ReactNativeWebView;
     resetKataWorkspaceCreateForTest();
     cleanup();
     vi.restoreAllMocks();
@@ -269,6 +271,40 @@ describe("KataLinksPanel", () => {
     expect(screen.queryByRole("button", { name: "Create workspace" })).toBeNull();
   });
 
+  it.each([
+    ["unmapped", "No repository mapping matches this Kata project. Configure a mapping in Settings."],
+    ["ambiguous", "Multiple repositories match this Kata project. Configure an explicit mapping in Settings."],
+    ["invalid", "The configured Kata project mapping is invalid. Update it in Settings."],
+  ] as const)("links a %s workspace to the Kata mapping settings", async (status, reason) => {
+    const unavailableWorkspace: NonNullable<Link["workspace"]> = {
+      available: false,
+      resolution_status: status,
+      unavailable_reason: reason,
+    };
+    const { client } = listAndDetailClient([link({ workspace: unavailableWorkspace })]);
+    const panel = renderPanel(client);
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Open Kata mappings" }));
+
+    expect(panel.navigate).toHaveBeenCalledWith("/settings?section=settings-kata-projects");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("retries a workspace that could not be resolved", async () => {
+    const failed: NonNullable<Link["workspace"]> = {
+      available: false,
+      resolution_status: "error",
+      unavailable_reason: "Could not resolve a repository for this Kata project.",
+    };
+    const { client, methods } = listAndDetailClient([link({ workspace: failed })]);
+    renderPanel(client);
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(methods.listLinks).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "Open Kata mappings" })).toBeNull();
+  });
+
   it("opens an existing workspace when live workspace creation is unavailable", async () => {
     const existing = link({
       unavailable_reason: "daemon unavailable",
@@ -357,29 +393,75 @@ describe("KataLinksPanel", () => {
     expect(methods.getDetail).toHaveBeenCalledTimes(2);
   });
 
-  it("opens the selected issue with the pinned daemon launch target", async () => {
-    const { popup, popupDocument, replace } = popupFixture();
-    const open = vi.spyOn(window, "open").mockReturnValue(popup);
+  it.each(["plain browser", "Android app"])(
+    "opens the selected issue with the pinned daemon launch target in the %s",
+    async (host) => {
+      if (host === "Android app") {
+        window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+        window.ReactNativeWebView = { postMessage: vi.fn() };
+      }
+      const { popup, popupDocument, replace } = popupFixture();
+      const open = vi.spyOn(window, "open").mockReturnValue(popup);
+      renderPanel(
+        forgeClient({
+          listLinks: vi.fn().mockResolvedValue(response([link()])),
+          getDetail: vi.fn().mockResolvedValue(detail()),
+          getLaunchTarget: vi.fn().mockResolvedValue({ available: true, url: "http://127.0.0.1:4222/issues/issue-1" }),
+        }),
+      );
+      await screen.findByLabelText("Kata issue detail");
+
+      await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
+
+      expect(open.mock.calls).toEqual([["about:blank", "_blank"]]);
+      await waitFor(() => expect(popupDocument.body.querySelector("a")).not.toBeNull());
+      const launch = popupDocument.body.querySelector("a");
+      expect(launch?.href).toBe("http://127.0.0.1:4222/issues/issue-1");
+      expect(launch?.referrerPolicy).toBe("no-referrer");
+      expect(launch?.rel).toBe("noreferrer");
+      expect(popupDocument.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
+      expect(replace).not.toHaveBeenCalled();
+      expect(popup.opener).toBeNull();
+    },
+  );
+
+  it("opens the selected issue by link in an app that opens kenn:// links", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    // Such an app routes the link and denies the popup.
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
     renderPanel(
       forgeClient({
         listLinks: vi.fn().mockResolvedValue(response([link()])),
         getDetail: vi.fn().mockResolvedValue(detail()),
-        getLaunchTarget: vi.fn().mockResolvedValue({ available: true, url: "http://127.0.0.1:4222/issues/issue-1" }),
       }),
     );
     await screen.findByLabelText("Kata issue detail");
 
     await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
 
-    expect(open).toHaveBeenCalledWith("about:blank", "_blank");
-    await waitFor(() => expect(popupDocument.body.querySelector("a")).not.toBeNull());
-    const launch = popupDocument.body.querySelector("a");
-    expect(launch?.href).toBe("http://127.0.0.1:4222/issues/issue-1");
-    expect(launch?.referrerPolicy).toBe("no-referrer");
-    expect(launch?.rel).toBe("noreferrer");
-    expect(popupDocument.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
-    expect(replace).not.toHaveBeenCalled();
-    expect(popup.opener).toBeNull();
+    expect(open.mock.calls).toEqual([["kenn://kata?issue=issue-1", "_blank", "noopener"]]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("leaves the project out of the link, so a moved task opens before its detail loads", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const moved = link({ issue_uid: "issue-2", reference: "KT-2", title: "Moved task", direct_link_id: 42 });
+    renderPanel(
+      forgeClient({
+        listLinks: vi.fn().mockResolvedValue(response([link(), moved])),
+        getDetail: vi
+          .fn()
+          .mockResolvedValueOnce(detail())
+          .mockReturnValue(new Promise(() => {})),
+      }),
+    );
+    await screen.findByLabelText("Kata issue detail");
+
+    await fireEvent.click(screen.getByRole("button", { name: /Moved task/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Open in Kata" }));
+
+    expect(open.mock.calls).toEqual([["kenn://kata?issue=issue-2", "_blank", "noopener"]]);
   });
 
   it("rejects an unsafe daemon launch target before navigating the popup", async () => {

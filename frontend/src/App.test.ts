@@ -229,6 +229,8 @@ describe("App feature routes", () => {
   });
 
   afterEach(() => {
+    delete window.__KENN_EMBEDDED_KENN_LINKS__;
+    delete window.ReactNativeWebView;
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -238,24 +240,55 @@ describe("App feature routes", () => {
     await Effect.runPromise(appRuntime.disposeEffect);
   });
 
-  it("does not rescan local repositories on navigation", async () => {
+  it("does not reread projects on navigation", async () => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    const listFilesystemRepositories = vi.fn(async () => ({
-      repositories: [{ name: "repo", local_path: "/code/repo", added: true }],
-      home_dir: "/home/user",
+    const listProjects = vi.fn(async () => ({
+      projects: [{ id: "p1", display_name: "repo", local_path: "/code/repo", created_at: "", updated_at: "" }],
     }));
-    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
     const { default: App } = await import("./App.svelte");
     const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
     try {
       render(App, { target: createAppTarget(), props: { runtime } });
-      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalledOnce());
+      await waitFor(() => expect(listProjects).toHaveBeenCalledOnce());
       for (const page of ["/issues", "/pulls", "/issues"]) {
         replaceUrl(page);
         await tick();
       }
-      expect(listFilesystemRepositories).toHaveBeenCalledOnce();
+      expect(listProjects).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      await Effect.runPromise(runtime.disposeEffect);
+    }
+  });
+
+  it("sees a project added after load before reopening setup", async () => {
+    localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
+    startup.emptyConfiguredRepos = true;
+    const project = { id: "p1", display_name: "repo", local_path: "/code/repo", created_at: "", updated_at: "" };
+    let projects: Array<typeof project> = [];
+    const listProjects = vi.fn(async () => ({ projects }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
+    let projectRead: Promise<unknown> | undefined;
+    const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
+      const execution = runtime.runCommand(program, options);
+      if (options.operation === "list onboarding projects") projectRead = execution.exit;
+      return execution;
+    };
+    const { default: App } = await import("./App.svelte");
+    const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
+    replaceUrl("/workspaces");
+    try {
+      render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
+      await waitFor(() => expect(listProjects).toHaveBeenCalled());
+      await projectRead;
+      projects = [project];
+      replaceUrl("/pulls");
+      await tick();
+      await projectRead;
+      await tick();
+      expect(screen.queryByRole("region", { name: "Kenn Forge first-run setup" })).toBeNull();
     } finally {
       cleanup();
       await Effect.runPromise(runtime.disposeEffect);
@@ -263,17 +296,21 @@ describe("App feature routes", () => {
   });
 
   it.each([
-    { added: false, opens: true },
-    { added: true, opens: false },
-    { added: null, opens: false },
-  ])("reopens completed setup only without available registered projects", async ({ added, opens }) => {
+    { stale: true, opens: true },
+    { stale: false, opens: false },
+    { stale: null, opens: false },
+  ])("reopens completed setup only without available registered projects", async ({ stale, opens }) => {
     localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
     startup.emptyConfiguredRepos = true;
-    const listFilesystemRepositories = vi.fn(async () => {
-      if (added === null) throw new Error("unavailable");
-      return { repositories: [{ name: "repo", local_path: "/code/repo", added }], home_dir: "/home/user" };
+    const listProjects = vi.fn(async () => {
+      if (stale === null) throw new Error("unavailable");
+      return {
+        projects: [
+          { id: "p1", display_name: "repo", local_path: "/code/repo", is_stale: stale, created_at: "", updated_at: "" },
+        ],
+      };
     });
-    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ ProjectsService: { listProjects } }));
     let projectRead: Promise<unknown> | undefined;
     const runCommand: OwnedAppRuntime["runCommand"] = (program, options) => {
       const execution = runtime.runCommand(program, options);
@@ -283,7 +320,7 @@ describe("App feature routes", () => {
     const { default: App } = await import("./App.svelte");
     try {
       render(App, { target: createAppTarget(), props: { runtime: { ...runtime, runCommand } } });
-      await waitFor(() => expect(listFilesystemRepositories).toHaveBeenCalled());
+      await waitFor(() => expect(listProjects).toHaveBeenCalled());
       await projectRead;
       await tick();
       await waitFor(() =>
@@ -314,7 +351,7 @@ describe("App feature routes", () => {
   it("loads infrequent screens only when their route is opened", async () => {
     const { default: App } = await import("./App.svelte");
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading" })).toBeNull());
     expect(featureImports.coldScreens).toEqual([]);
 
     const { navigate } = await import("./lib/stores/router.svelte.ts");
@@ -349,7 +386,7 @@ describe("App feature routes", () => {
     const { default: App } = await import("./App.svelte");
 
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.getByText("Loading")).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy());
     await waitFor(() => expect(featureImports.docs).toBe(1));
 
     expect(screen.queryByTestId("docs-feature")).toBeNull();
@@ -364,7 +401,7 @@ describe("App feature routes", () => {
     const { default: App } = await import("./App.svelte");
 
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading" })).toBeNull());
 
     const { navigate } = await import("./lib/stores/router.svelte.ts");
 
@@ -386,7 +423,7 @@ describe("App feature routes", () => {
   it("renders flashes raised through the shared store in the app-mounted kit banner", async () => {
     const { default: App } = await import("./App.svelte");
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading" })).toBeNull());
 
     // Import through the same facade every caller uses. This guards the
     // single-module-instance invariant the flash unification depends on: if
@@ -407,19 +444,53 @@ describe("App feature routes", () => {
     }
   });
 
-  it("opens a Docs Kata reference through its pinned daemon launch target", async () => {
+  it.each(["plain browser", "Android app"])(
+    "opens a Docs Kata reference through its pinned daemon launch target in the %s",
+    async (host) => {
+      if (host === "Android app") {
+        window.__KENN_EMBEDDED_KENN_LINKS__ = true;
+        window.ReactNativeWebView = { postMessage: vi.fn() };
+      }
+      kataIntegration.resolveReference.mockResolvedValueOnce({
+        uid: "issue-solo",
+        project_uid: "project-a",
+      });
+      kataIntegration.launch.mockResolvedValueOnce({
+        available: true,
+        url: "https://kata.example.test/kata?issue=issue-solo#direct=1",
+      });
+      const replace = vi.fn();
+      const close = vi.fn();
+      const popup = { opener: window, close, location: { replace } } as unknown as Window;
+      const open = vi.spyOn(window, "open").mockReturnValue(popup);
+      const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
+      replaceUrl("/docs?folder=notes&doc=README.md");
+      const { default: App } = await import("./App.svelte");
+
+      render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
+      await waitFor(() => expect(screen.getByTestId("docs-feature")).toBeTruthy());
+      await fireEvent.click(screen.getByRole("button", { name: "Open Kata reference" }));
+
+      await waitFor(() =>
+        expect(replace).toHaveBeenCalledWith("https://kata.example.test/kata?issue=issue-solo#direct=1"),
+      );
+      expect(open.mock.calls).toEqual([["about:blank", "_blank"]]);
+      expect(popup.opener).toBeNull();
+      expect(close).not.toHaveBeenCalled();
+      expect(kataIntegration.resolveReference).toHaveBeenCalledWith("docs-daemon", undefined, "solo");
+      expect(kataIntegration.search).not.toHaveBeenCalled();
+      expect(kataIntegration.launch).toHaveBeenCalledWith("docs-daemon", "issue-solo");
+    },
+  );
+
+  it("opens a Docs Kata reference by link in an app that opens kenn:// links", async () => {
+    window.__KENN_EMBEDDED_KENN_LINKS__ = true;
     kataIntegration.resolveReference.mockResolvedValueOnce({
       uid: "issue-solo",
       project_uid: "project-a",
     });
-    kataIntegration.launch.mockResolvedValueOnce({
-      available: true,
-      url: "https://kata.example.test/kata?issue=issue-solo#direct=1",
-    });
-    const replace = vi.fn();
-    const close = vi.fn();
-    const popup = { opener: window, close, location: { replace } } as unknown as Window;
-    const open = vi.spyOn(window, "open").mockReturnValue(popup);
+    // Such an app routes the link and denies the popup.
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
     const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
     replaceUrl("/docs?folder=notes&doc=README.md");
     const { default: App } = await import("./App.svelte");
@@ -428,15 +499,10 @@ describe("App feature routes", () => {
     await waitFor(() => expect(screen.getByTestId("docs-feature")).toBeTruthy());
     await fireEvent.click(screen.getByRole("button", { name: "Open Kata reference" }));
 
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("https://kata.example.test/kata?issue=issue-solo#direct=1"),
-    );
-    expect(open).toHaveBeenCalledWith("about:blank", "_blank");
-    expect(popup.opener).toBeNull();
-    expect(close).not.toHaveBeenCalled();
-    expect(kataIntegration.resolveReference).toHaveBeenCalledWith("docs-daemon", undefined, "solo");
-    expect(kataIntegration.search).not.toHaveBeenCalled();
-    expect(kataIntegration.launch).toHaveBeenCalledWith("docs-daemon", "issue-solo");
+    await waitFor(() => expect(open.mock.calls).toEqual([["kenn://kata?issue=issue-solo", "_blank", "noopener"]]));
+    const { getFlashes } = await import("./lib/stores/flash.svelte.js");
+    expect(getFlashes()).toEqual([]);
+    expect(kataIntegration.launch).not.toHaveBeenCalled();
   });
 
   it("opens a completed qualified Docs Kata reference through exact resolution", async () => {
@@ -738,5 +804,30 @@ describe("App feature routes", () => {
     await waitFor(() => expect(reportFailure).toHaveBeenCalledOnce());
     expect(Cause.hasDies(reportFailure.mock.calls[0]?.[0])).toBe(true);
     expect(target.querySelector('[role="alert"]')?.textContent).toContain("Kenn Forge could not start");
+  });
+
+  it("does not scan the filesystem on navigation without registered projects", async () => {
+    localStorage.setItem("kenn-forge:first-run-onboarding", "complete");
+    startup.emptyConfiguredRepos = true;
+    const listFilesystemRepositories = vi.fn(async () => ({
+      repositories: [],
+      home_dir: "/home/user",
+      searched_dirs: [],
+    }));
+    const runtime = makeTestAppRuntime(makeGeneratedClient({ SystemService: { listFilesystemRepositories } }));
+    const { default: App } = await import("./App.svelte");
+    const { replaceUrl } = await import("./lib/stores/router.svelte.ts");
+    replaceUrl("/workspaces");
+    try {
+      render(App, { target: createAppTarget(), props: { runtime } });
+      for (const path of ["/workspaces", "/settings", "/workspaces"]) {
+        replaceUrl(path);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(listFilesystemRepositories).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      await Effect.runPromise(runtime.disposeEffect);
+    }
   });
 });

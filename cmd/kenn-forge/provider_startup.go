@@ -583,7 +583,7 @@ func providerTokenSources(
 						}
 						return nil, nil, fmt.Errorf(
 							"no token for %s via %s: %w",
-							label, archiveDesc.SafeString(), err,
+							label, archiveDesc.DisplayString(), err,
 						)
 					}
 				}
@@ -624,11 +624,11 @@ func providerTokenSources(
 					label = fmt.Sprintf("%s owner %s", label, plan.GitHubOwner)
 				}
 				if plan.Required {
-					return nil, nil, fmt.Errorf("no token for %s via %s: %w", label, desc.SafeString(), err)
+					return nil, nil, fmt.Errorf("no token for %s via %s: %w", label, desc.DisplayString(), err)
 				}
 				return nil, nil, fmt.Errorf(
 					"read optional token for %s via %s: %w",
-					label, desc.SafeString(), err,
+					label, desc.DisplayString(), err,
 				)
 			}
 		}
@@ -1035,7 +1035,7 @@ func buildGitHubIdentityRuntimes(
 					host:         desc.Key.Host,
 					err: fmt.Errorf(
 						"resolve GitHub identity for %s via %s: %w",
-						desc.Key.Scope, desc.SafeString(), err,
+						desc.Key.Scope, desc.DisplayString(), err,
 					),
 				}
 			} else {
@@ -1064,7 +1064,7 @@ func buildGitHubIdentityRuntimes(
 						slog.Warn(
 							"skipping implicit GitHub host fallback; ownerless APIs stay unrouted until it resolves",
 							"host", desc.Key.Host,
-							"source", desc.SafeString(),
+							"source", desc.DisplayString(),
 							"error", err,
 						)
 						continue
@@ -1074,7 +1074,7 @@ func buildGitHubIdentityRuntimes(
 							host:         desc.Key.Host,
 							err: fmt.Errorf(
 								"resolve GitHub identity for %s via %s: %w",
-								desc.Key.Scope, desc.SafeString(), err,
+								desc.Key.Scope, desc.DisplayString(), err,
 							),
 						}
 					}
@@ -1090,7 +1090,7 @@ func buildGitHubIdentityRuntimes(
 				if app.InstallationID <= 0 {
 					return fmt.Errorf(
 						"resolve GitHub identity for %s via %s: invalid installation id %d",
-						desc.Key.Scope, desc.SafeString(), app.InstallationID,
+						desc.Key.Scope, desc.DisplayString(), app.InstallationID,
 					)
 				}
 				readIdentity = github.InstallationIdentity(
@@ -1154,7 +1154,7 @@ func buildGitHubIdentityRuntimes(
 					return fmt.Errorf(
 						"resolve GitHub archive identity for %s via %s: invalid installation id %d",
 						plan.ArchiveDescriptor.Key.Scope,
-						plan.ArchiveDescriptor.SafeString(), archiveApp.InstallationID,
+						plan.ArchiveDescriptor.DisplayString(), archiveApp.InstallationID,
 					)
 				}
 				archiveIdentity = github.InstallationIdentity(

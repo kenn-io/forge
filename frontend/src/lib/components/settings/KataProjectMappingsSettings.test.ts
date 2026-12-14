@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { defaultProviderCapabilities } from "../repositories/repoSummary.js";
@@ -75,6 +75,14 @@ describe("KataProjectMappingsSettings", () => {
               capabilities: defaultProviderCapabilities,
             },
           },
+          {
+            daemon_id: "work",
+            project_uid: "project-local",
+            project_name: "Widget",
+            status: "mapped",
+            source: "local_project",
+            project_path: "/projects/widget",
+          },
         ],
         targets: [
           {
@@ -100,7 +108,12 @@ describe("KataProjectMappingsSettings", () => {
       expect(screen.getByText("Registered project")).toBeTruthy();
       expect(screen.getByText("kenn-io/middleman")).toBeTruthy();
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Add override" }));
+    expect(screen.getAllByText("Local project")).toHaveLength(2);
+    expect(screen.getByText("/projects/widget")).toBeTruthy();
+    expect(screen.queryByText("No inferred project")).toBeNull();
+    await fireEvent.click(
+      within(screen.getByRole("row", { name: /Kata project-kata/ })).getByRole("button", { name: "Add override" }),
+    );
 
     expect((screen.getByLabelText("Kata project project-kata daemon ID") as HTMLInputElement).value).toBe("work");
     expect((screen.getByLabelText("Kata project project-kata UID") as HTMLInputElement).value).toBe("project-kata");

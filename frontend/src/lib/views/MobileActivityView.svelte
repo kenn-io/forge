@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "../components/shared/RepoPrivateIcon.svelte";
   import {
     activityFilterMenu,
@@ -20,11 +21,14 @@
   import { observeIntersection } from "../browser/observers.js";
   import type { AppExecution } from "../app/runtime.js";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
-  import { getStores } from "../context.js";
+  import { getNavigate, getStores } from "../context.js";
   import {
     Button,
     Card,
     Chip,
+    EmptyState,
+    LoadError,
+    Spinner,
     ScrollBox,
     Timeline,
     TimelineItem,
@@ -64,6 +68,7 @@
   import { repositoryKeyFromWire } from "../api/repository-key.js";
 
   const { activity, settings, sync, grouping, issues } = getStores();
+  const navigate = getNavigate();
   const runtime = getAppRuntime();
 
   interface Props {
@@ -118,8 +123,7 @@
     activity.setActivityPageLimit(activityPageLimit);
     activity.ensureActivityLoaded();
     unsubSync = sync.subscribeSyncCompleteWithoutLiveUpdates(() => {
-      activity.loadActivity();
-      activity.loadActivityAuthors(true);
+      activity.loadActivity(true);
     });
   });
 
@@ -300,6 +304,8 @@
   });
 
   const visibleGroups = $derived(activityPageLimit < 500 ? groups.slice(0, activityPageLimit) : groups);
+  // A failed load replaces the inbox only when there are no cards left to show.
+  const failedLoad = $derived(visibleGroups.length === 0 ? activity.getActivityLoadError() : null);
 
   const authorOptions = $derived.by<TypeaheadOption[]>(() =>
     activity.getActivityAuthors().map((author) => ({
@@ -658,13 +664,16 @@
         placeholder="Search activity"
         searchAriaLabel="Search activity"
         filterAriaLabel={activity.getActivityAuthor()
-          ? `Filters · ${activity.getActivityAuthor()}`
-          : "Filters"}
+          ? `Filter · ${activity.getActivityAuthor()}`
+          : "Filter"}
         filterControls="mobile-activity-filters"
         {filtersExpanded}
         filtersActive={filtersExpanded || activeFilterCount > 0}
         oninput={handleSearchInput}
-        ontoggle={() => filtersExpanded = !filtersExpanded}
+        ontoggle={() => {
+          filtersExpanded = !filtersExpanded;
+          if (filtersExpanded) activity.loadActivityAuthors();
+        }}
       />
     </div>
 
@@ -692,21 +701,37 @@
     </div>
 
     {#if activity.getActivityError()}
-      <div class="mobile-activity-error" role="alert">
-        <span>{activity.getActivityError()}</span>
-        <Button onclick={() => activity.loadActivity()}>Retry</Button>
-      </div>
+      {#if !failedLoad}
+        <div class="mobile-activity-error" role="alert">
+          <span>{activity.getActivityError()}</span>
+          <Button onclick={() => activity.loadActivity()}>Retry</Button>
+        </div>
+      {/if}
     {:else if includedSearchTeams.length > 0}
       <SearchTeamStatus teams={includedSearchTeams} banner />
     {/if}
 
-    {#if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <div class="mobile-activity-empty">No repositories configured.</div>
+    {#if failedLoad}
+      <LoadError
+        title="Can't load activity"
+        code={failedLoad.code}
+        unreachable={failedLoad.unreachable}
+        message={failedLoad.serverText}
+        onretry={() => activity.loadActivity()}
+      />
+    {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
+      <div class="mobile-activity-empty">
+        <span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
+        <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
+        <button class="settings-link" onclick={() => navigate("/m/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
+      </div>
     {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
-      <div class="mobile-activity-empty">Loading activity…</div>
-    {:else if visibleGroups.length === 0 && !activity.getActivityError()}
-      <div class="mobile-activity-empty">No activity found</div>
-    {:else if visibleGroups.length > 0}
+      <div class="mobile-activity-spinner">
+        <Spinner size={24} label="Loading activity" />
+      </div>
+    {:else if visibleGroups.length === 0}
+      <EmptyState align="top" {...filterMenu.emptyText} />
+    {:else}
       <div class="mobile-activity-card-list">
         {#each visibleGroups as group (group.key)}
           {@const item = group.representative}
@@ -836,7 +861,16 @@
     background: var(--bg-primary);
   }
 
+  /* Stretch the page to the viewport so the loading spinner can sit in its middle. */
+  .mobile-activity-inbox :global(.kit-scrollbox__content) {
+    display: flex;
+    flex-direction: column;
+  }
+
   .mobile-activity-scroll {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
     padding:
       var(--mobile-space-md)
       var(--mobile-space-sm)
@@ -1116,6 +1150,21 @@
     font-weight: 750;
   }
 
+  .mobile-activity-empty .settings-link {
+    color: var(--accent-blue);
+    cursor: pointer;
+    font-size: var(--font-size-sm);
+    margin-top: var(--mobile-space-sm);
+    display: inline-block;
+  }
+
+  .mobile-activity-spinner {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+  }
+
   .mobile-activity-empty {
     padding: var(--mobile-space-lg);
     border: thin solid var(--border-default);
@@ -1124,6 +1173,22 @@
     background: var(--bg-surface);
     font-size: var(--font-size-sm);
     text-align: center;
+  }
+
+  .state-title,
+  .state-guidance {
+    display: block;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+
+  .state-title {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .state-guidance {
+    margin-top: var(--mobile-space-xs);
   }
 
   .mobile-activity-error {

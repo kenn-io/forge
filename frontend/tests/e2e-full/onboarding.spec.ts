@@ -133,7 +133,7 @@ for (const recovery of [false, true])
           },
         }),
       );
-      await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
+      await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [] } }));
       if (recovery) {
         await page.route("**/api/v1/platform/user-repositories**", (route) =>
           route.fulfill({ json: { repositories: [] } }),
@@ -144,7 +144,7 @@ for (const recovery of [false, true])
       await page.getByRole("checkbox", { name: /alpha/ }).check();
       if (recovery) {
         const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });
-        await github.getByRole("button", { name: "Sign in with GitHub" }).click();
+        await github.getByRole("button", { name: "Connect with a token" }).click();
         await github.getByRole("button", { name: "Check again" }).click();
         await expect(page.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeVisible();
       } else {
@@ -189,7 +189,7 @@ test("shows the Enterprise sign-in command on its own row", async ({ page }) => 
         },
       }),
     );
-    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [], githubSignIn: false } }));
+    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [] } }));
     await page.setViewportSize({ width: 375, height: 900 });
     await page.goto(`${server.info.base_url}/`);
     const github = page.getByRole("listitem").filter({ has: page.getByText("GitHub", { exact: true }) });

@@ -20,9 +20,16 @@
     onclick = undefined,
     children,
   }: Props = $props();
+
+  let element: HTMLButtonElement | undefined = $state();
+
+  export function focus(): void {
+    element?.focus();
+  }
 </script>
 
 <button
+  bind:this={element}
   {type}
   {form}
   class:dialog-button-secondary={tone === "secondary"}

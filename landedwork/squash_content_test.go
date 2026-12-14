@@ -193,3 +193,56 @@ func TestRebaseOfOmittedCommitIsNotContentSquash(t *testing.T) {
 		})
 	}
 }
+
+// A stacked branch merges a sibling into its reported base. Both branches
+// land by squash before the child edits the same file again.
+func TestSquashAfterStackUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		skipSibling, extra bool
+	}{
+		{name: "both parents landed"},
+		{name: "sibling work missing", skipSibling: true},
+		{name: "unrelated landing edit", extra: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gittest.NewRepo(t, gittest.Options{Dir: gitfixture.ScratchDir(t), InitArgs: []string{"init", "-b", "main"}, ConfigureUser: true})
+			r.Runner = gitsafe.Runner()
+			r.CommitFile("shared.txt", "start\n", "base")
+			r.Checkout("-b", "parent")
+			base := r.CommitFile("parent.txt", "parent\n", "parent work")
+			r.Checkout("-b", "sibling", "main")
+			first := r.CommitFile("shared.txt", "middle\n", "sibling work")
+			sibling := r.CommitFile("sibling.txt", "keep\n", "another sibling file")
+			r.Checkout("-b", "child", "parent")
+			r.Run("merge", "--no-ff", "sibling", "-m", "combine branches")
+			update := r.Head()
+			head := r.CommitFile("shared.txt", "final\n", "child work")
+			r.Checkout("main")
+			r.CommitFile("other.txt", "keep\n", "independent change")
+			r.Run("merge", "--squash", "parent")
+			r.Run("checkout", sibling, "--", "shared.txt")
+			if !tc.skipSibling {
+				r.Run("checkout", sibling, "--", "sibling.txt")
+			}
+			r.Run("commit", "-m", "land parent changes")
+			before := r.Head()
+			r.Run("checkout", head, "--", "shared.txt")
+			if tc.extra {
+				r.Run("rm", "other.txt")
+			}
+			r.Run("commit", "-m", "land child")
+			f := fixture{r, before, r.Head(), []string{first, sibling, update, head}}
+			ctx, p := f.prepare(t)
+			got, err := landedwork.Analyze(ctx, p, contentEvidence(f, p, "", base), fixtureLimits())
+			require.NoError(t, err)
+			if tc.extra || tc.skipSibling {
+				assert.False(t, got.Coverage.Complete)
+				assert.Empty(t, got.Landings)
+				return
+			}
+			assert.True(t, got.Coverage.Complete)
+			assert.Equal(t, []landedwork.Landing{contentLanding(f)}, got.Landings)
+		})
+	}
+}

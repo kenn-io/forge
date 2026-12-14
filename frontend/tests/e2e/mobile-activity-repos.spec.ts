@@ -83,7 +83,7 @@ test.describe("mobile activity repository selector", () => {
     const activityRepos = await mockMobileRepoSettings(page);
 
     await page.goto("/m?range=30d&view=threaded");
-    await page.getByRole("button", { name: /Filters/ }).click();
+    await page.getByRole("button", { name: /^Filter\b/ }).click();
     const repoSelect = page.getByRole("button", { name: "Select repository: Global" });
     await expect(repoSelect).toBeVisible();
     await expect(repoSelect).toContainText("All repositories");

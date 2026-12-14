@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OperationAvailability, ProviderCapabilities, RepoOperations } from "../../api/types.js";
-import { displayedCapabilities, operationGate } from "./operation-gates.js";
+import { displayedCapabilities, operationGate, showsCredentialNotice } from "./operation-gates.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -68,5 +68,15 @@ describe("displayedCapabilities", () => {
     const operations = { merge_pr: outage, add_comment: outage } as RepoOperations;
 
     expect(displayedCapabilities({ capabilities: reported, operations }, fallback)).toBe(fallback);
+  });
+});
+
+describe("showsCredentialNotice", () => {
+  const missing: OperationAvailability = { available: false, code: "missing_write_credential" };
+
+  it("shows the notice only for a missing credential on github.com", () => {
+    expect(showsCredentialNotice(missing, "github.com")).toBe(true);
+    expect(showsCredentialNotice(missing, "github.example.com")).toBe(false);
+    expect(showsCredentialNotice({ available: false, code: "rate_limited" }, "github.com")).toBe(false);
   });
 });

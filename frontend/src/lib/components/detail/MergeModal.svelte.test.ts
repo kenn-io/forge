@@ -369,7 +369,9 @@ describe("MergeModal acknowledged merge commands", () => {
   });
 
   it("offers workspace cleanup by default and includes the workspace in an immediate merge", async () => {
-    renderModal({ workspaceId: "ws-1" });
+    const view = renderModal({ workspaceId: "ws-1" });
+
+    await view.rerender({ commitsNotInPR: 0 });
 
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspace after merge" }).checked).toBe(true);
     await confirmMerge();
@@ -377,27 +379,40 @@ describe("MergeModal acknowledged merge commands", () => {
     expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({ delete_workspace_id: "ws-1" });
   });
 
-  it("omits workspace cleanup when the user turns it off", async () => {
-    renderModal({ workspaceId: "ws-1" });
+  it.each([
+    { count: 2, note: "2 commits in this workspace aren't in the pull request" },
+    { count: 1, note: "1 commit in this workspace isn't in the pull request" },
+    { count: undefined, note: null },
+  ])("keeps the workspace by default when its count is $count", async ({ count, note }) => {
+    renderModal({ workspaceId: "ws-1", commitsNotInPR: count });
 
-    await fireEvent.click(screen.getByRole("checkbox", { name: "Delete workspace after merge" }));
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspace after merge" }).checked).toBe(
+      false,
+    );
+    expect(screen.queryByRole("status")?.textContent?.trim() ?? null).toBe(note);
     await confirmMerge();
 
     expect(mockMergePull.mock.calls[0]?.[2]).not.toHaveProperty("delete_workspace_id");
   });
 
-  it("includes the workspace when scheduling a deferred merge", async () => {
-    renderModal({ workspaceId: "ws-1", deferUntilChecksPass: true });
+  it("keeps the user's untick when a zero count arrives afterwards", async () => {
+    const view = renderModal({ workspaceId: "ws-1" });
+    const checkbox = screen.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspace after merge" });
+    await fireEvent.click(checkbox);
+    await fireEvent.click(checkbox);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Merge after CI" }));
+    await view.rerender({ commitsNotInPR: 0 });
 
-    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({ delete_workspace_id: "ws-1" });
+    expect(checkbox.checked).toBe(false);
+    await confirmMerge();
+
+    expect(mockMergePull.mock.calls[0]?.[2]).not.toHaveProperty("delete_workspace_id");
   });
 
   it("closes on submission without waiting for acknowledgement or claiming cleanup finished", async () => {
     mockMergePull.mockImplementation(() => {});
     const onclose = vi.fn();
-    renderModal({ workspaceId: "ws-1", onclose });
+    renderModal({ workspaceId: "ws-1", commitsNotInPR: 0, onclose });
 
     await confirmMerge();
 
@@ -673,7 +688,7 @@ describe("MergeModal acknowledged merge commands", () => {
     });
 
     it("asks to delete the workspace once the queue merges the pull request", async () => {
-      renderModal({ mergeQueue, workspaceId: "ws-1", expectedHeadSha: "abc123" });
+      renderModal({ mergeQueue, workspaceId: "ws-1", commitsNotInPR: 0, expectedHeadSha: "abc123" });
 
       expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspace after merge" }).checked).toBe(
         true,
@@ -686,15 +701,6 @@ describe("MergeModal acknowledged merge commands", () => {
         expected_head_sha: "abc123",
         delete_workspace_id: "ws-1",
       });
-    });
-
-    it("keeps the workspace when deletion is unchecked", async () => {
-      renderModal({ mergeQueue, workspaceId: "ws-1" });
-
-      await fireEvent.click(screen.getByRole("checkbox", { name: "Delete workspace after merge" }));
-      await fireEvent.click(screen.getByRole("button", { name: "Add to merge queue" }));
-
-      expect(mockMergePull.mock.calls[0]?.[2]).not.toHaveProperty("delete_workspace_id");
     });
 
     it("offers queueing after CI with an immediate queue override while CI is pending", async () => {

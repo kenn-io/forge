@@ -284,7 +284,7 @@ func (h *Handler) hydrateKataDaemonLinks(
 		})
 		if err != nil {
 			if workspace.ResolutionStatus == "" {
-				workspace = unavailableKataWorkspaceTarget("error", "")
+				workspace = unavailableKataWorkspaceTarget("error", "", "")
 			}
 			response.State = "partial"
 			response.Diagnostics = append(response.Diagnostics, kataLinkDiagnostic{

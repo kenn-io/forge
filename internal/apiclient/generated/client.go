@@ -42,31 +42,6 @@ func (o *ConnectAccountRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
-// ExchangeGithubDeviceRequestOptions is the options needed to make a request to ExchangeGithubDevice.
-type ExchangeGithubDeviceRequestOptions struct {
-	Body *ExchangeGithubDeviceBody
-}
-
-// GetPathParams returns the path params as a map.
-func (o *ExchangeGithubDeviceRequestOptions) GetPathParams() (map[string]any, error) {
-	return nil, nil
-}
-
-// GetQuery returns the query params as a map.
-func (o *ExchangeGithubDeviceRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
-}
-
-// GetBody returns the payload in any type that can be marshalled to JSON by the client.
-func (o *ExchangeGithubDeviceRequestOptions) GetBody() any {
-	return o.Body
-}
-
-// GetHeader returns the headers as a map.
-func (o *ExchangeGithubDeviceRequestOptions) GetHeader() (map[string]string, error) {
-	return nil, nil
-}
-
 // ListWorkflowRunsRequestOptions is the options needed to make a request to ListWorkflowRuns.
 type ListWorkflowRunsRequestOptions struct {
 	PathParams *ListWorkflowRunsPath
@@ -680,6 +655,7 @@ func (o *DeleteDevboxWorkspaceRequestOptions) GetHeader() (map[string]string, er
 // GetDevboxWorkspaceRequestOptions is the options needed to make a request to GetDevboxWorkspace.
 type GetDevboxWorkspaceRequestOptions struct {
 	PathParams *GetDevboxWorkspacePath
+	Query      *GetDevboxWorkspaceQuery
 }
 
 // GetPathParams returns the path params as a map.
@@ -696,7 +672,7 @@ func (o *GetDevboxWorkspaceRequestOptions) GetPathParams() (map[string]any, erro
 
 // GetQuery returns the query params as a map.
 func (o *GetDevboxWorkspaceRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
+	return paramcodec.Map(o.Query)
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -11847,6 +11823,31 @@ func (o *UpdateRepoPresetRequestOptions) GetHeader() (map[string]string, error) 
 	return nil, nil
 }
 
+// TurnOnSearchByMeaningRequestOptions is the options needed to make a request to TurnOnSearchByMeaning.
+type TurnOnSearchByMeaningRequestOptions struct {
+	Body *TurnOnSearchByMeaningBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *TurnOnSearchByMeaningRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *TurnOnSearchByMeaningRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *TurnOnSearchByMeaningRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *TurnOnSearchByMeaningRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetTerminalRexStatusRequestOptions is the options needed to make a request to GetTerminalRexStatus.
 type GetTerminalRexStatusRequestOptions struct {
 	Query *GetTerminalRexStatusQuery
@@ -12121,6 +12122,31 @@ func (o *StoreTerminalPasteImageRequestOptions) GetBody() any {
 // GetHeader returns the headers as a map.
 func (o *StoreTerminalPasteImageRequestOptions) GetHeader() (map[string]string, error) {
 	return runtime.AsMap[string](o.Header)
+}
+
+// GetToolingStatusRequestOptions is the options needed to make a request to GetToolingStatus.
+type GetToolingStatusRequestOptions struct {
+	Query *GetToolingStatusQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetToolingStatusRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetToolingStatusRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetToolingStatusRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetToolingStatusRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
 }
 
 // SetActiveWorktreeRequestOptions is the options needed to make a request to SetActiveWorktree.
@@ -12508,6 +12534,31 @@ func (o *CreateWorkspaceRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// GetWorkspaceLocalOnlyCommitsRequestOptions is the options needed to make a request to GetWorkspaceLocalOnlyCommits.
+type GetWorkspaceLocalOnlyCommitsRequestOptions struct {
+	Query *GetWorkspaceLocalOnlyCommitsQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetWorkspaceLocalOnlyCommitsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // DeleteWorkspaceRequestOptions is the options needed to make a request to DeleteWorkspace.
 type DeleteWorkspaceRequestOptions struct {
 	PathParams *DeleteWorkspacePath
@@ -12544,6 +12595,7 @@ func (o *DeleteWorkspaceRequestOptions) GetHeader() (map[string]string, error) {
 // GetWorkspaceRequestOptions is the options needed to make a request to GetWorkspace.
 type GetWorkspaceRequestOptions struct {
 	PathParams *GetWorkspacePath
+	Query      *GetWorkspaceQuery
 }
 
 // GetPathParams returns the path params as a map.
@@ -12560,7 +12612,7 @@ func (o *GetWorkspaceRequestOptions) GetPathParams() (map[string]any, error) {
 
 // GetQuery returns the query params as a map.
 func (o *GetWorkspaceRequestOptions) GetQuery() (map[string]any, error) {
-	return nil, nil
+	return paramcodec.Map(o.Query)
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -12767,6 +12819,40 @@ func (o *GetWorkspaceFilesRequestOptions) GetBody() any {
 // GetHeader returns the headers as a map.
 func (o *GetWorkspaceFilesRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
+}
+
+// GetWorkspaceGitCredentialRequestOptions is the options needed to make a request to GetWorkspaceGitCredential.
+type GetWorkspaceGitCredentialRequestOptions struct {
+	PathParams *GetWorkspaceGitCredentialPath
+	Body       *GetWorkspaceGitCredentialBody
+	Header     *GetWorkspaceGitCredentialHeaders
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetWorkspaceGitCredentialRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
 }
 
 // ListWorkspaceKataLinksRequestOptions is the options needed to make a request to ListWorkspaceKataLinks.
@@ -13725,8 +13811,6 @@ func NewDefaultClient(baseURL string, opts ...runtime.APIClientOption) (*Client,
 type ClientInterface interface {
 	ListAccountsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListAccountsResp, error)
 	ConnectAccountWithResponse(ctx context.Context, options *ConnectAccountRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ConnectAccountResp, error)
-	StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error)
-	ExchangeGithubDeviceWithResponse(ctx context.Context, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExchangeGithubDeviceResp, error)
 	ListWorkflowRunsWithResponse(ctx context.Context, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunsResp, error)
 	ListWorkflowRunJobsWithResponse(ctx context.Context, options *ListWorkflowRunJobsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowRunJobsResp, error)
 	ListWorkflowsWithResponse(ctx context.Context, options *ListWorkflowsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkflowsResp, error)
@@ -14128,6 +14212,9 @@ type ClientInterface interface {
 	DeleteRepoPresetWithResponse(ctx context.Context, options *DeleteRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteRepoPresetResp, error)
 	UpdateRepoPresetWithResponse(ctx context.Context, options *UpdateRepoPresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateRepoPresetResp, error)
 	RestartServerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartServerResp, error)
+	TurnOffSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*TurnOffSearchByMeaningResp, error)
+	GetSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSearchByMeaningResp, error)
+	TurnOnSearchByMeaningWithResponse(ctx context.Context, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TurnOnSearchByMeaningResp, error)
 	GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error)
 	GetSnapshotWithResponse(ctx context.Context, options *GetSnapshotRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotResp, error)
 	GetSnapshotAggregateWithResponse(ctx context.Context, options *GetSnapshotAggregateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSnapshotAggregateResp, error)
@@ -14142,7 +14229,7 @@ type ClientInterface interface {
 	ExportBrowserTracesWithResponse(ctx context.Context, options *ExportBrowserTracesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExportBrowserTracesResp, error)
 	WriteTerminalClipboardWithResponse(ctx context.Context, options *WriteTerminalClipboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*WriteTerminalClipboardResp, error)
 	StoreTerminalPasteImageWithResponse(ctx context.Context, options *StoreTerminalPasteImageRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StoreTerminalPasteImageResp, error)
-	GetToolingStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error)
+	GetToolingStatusWithResponse(ctx context.Context, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error)
 	SetActiveWorktreeWithResponse(ctx context.Context, options *SetActiveWorktreeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SetActiveWorktreeResp, error)
 	GetVersionWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetVersionResp, error)
 	GetExecutionWorkerWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetExecutionWorkerResp, error)
@@ -14160,6 +14247,7 @@ type ClientInterface interface {
 	UndismissWorklistWithResponse(ctx context.Context, options *UndismissWorklistRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UndismissWorklistResp, error)
 	ListWorkspacesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListWorkspacesResp, error)
 	CreateWorkspaceWithResponse(ctx context.Context, options *CreateWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateWorkspaceResp, error)
+	GetWorkspaceLocalOnlyCommitsWithResponse(ctx context.Context, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceLocalOnlyCommitsResp, error)
 	DeleteWorkspaceWithResponse(ctx context.Context, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteWorkspaceResp, error)
 	GetWorkspaceWithResponse(ctx context.Context, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceResp, error)
 	ListWorkspaceAgentSessionsWithResponse(ctx context.Context, options *ListWorkspaceAgentSessionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkspaceAgentSessionsResp, error)
@@ -14168,6 +14256,7 @@ type ClientInterface interface {
 	WatchWorkspaceDiffWithResponse(ctx context.Context, options *WatchWorkspaceDiffRequestOptions, reqEditors ...runtime.RequestEditorFn) (*WatchWorkspaceDiffResp, error)
 	GetWorkspaceFilePreviewWithResponse(ctx context.Context, options *GetWorkspaceFilePreviewRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceFilePreviewResp, error)
 	GetWorkspaceFilesWithResponse(ctx context.Context, options *GetWorkspaceFilesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceFilesResp, error)
+	GetWorkspaceGitCredentialWithResponse(ctx context.Context, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceGitCredentialResp, error)
 	ListWorkspaceKataLinksWithResponse(ctx context.Context, options *ListWorkspaceKataLinksRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListWorkspaceKataLinksResp, error)
 	CreateWorkspaceKataLinkWithResponse(ctx context.Context, options *CreateWorkspaceKataLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CreateWorkspaceKataLinkResp, error)
 	DeleteWorkspaceKataLinkWithResponse(ctx context.Context, options *DeleteWorkspaceKataLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteWorkspaceKataLinkResp, error)
@@ -14322,142 +14411,6 @@ func (c *Client) ConnectAccountWithResponse(ctx context.Context, options *Connec
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "ConnectAccountErrorResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
-	}
-}
-
-// StartGithubDevice Start GitHub sign in
-func (c *Client) StartGithubDeviceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*StartGithubDeviceResp, error) {
-	var err error
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "POST",
-	}
-
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-
-	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device")
-	if err != nil {
-		return nil, fmt.Errorf("error executing request: %w", err)
-	}
-
-	out := &StartGithubDeviceResp{
-		HTTPResponse: resp.Raw,
-		Body:         resp.Content,
-		StatusCode:   resp.StatusCode,
-	}
-	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
-		problem := new(StartGithubDeviceErrorResponse)
-		if err := json.Unmarshal(resp.Content, problem); err != nil {
-			return out, fmt.Errorf("decode API error response: %w", err)
-		}
-		out.Error = problem
-	}
-	switch resp.StatusCode {
-	case 200:
-		out.JSON200 = new(StartGithubDeviceResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "StartGithubDeviceResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, nil
-	default:
-		out.ApplicationProblemPlusJSONDefault = new(StartGithubDeviceErrorResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "StartGithubDeviceErrorResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
-	}
-}
-
-// ExchangeGithubDevice Exchange GitHub device code
-func (c *Client) ExchangeGithubDeviceWithResponse(ctx context.Context, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExchangeGithubDeviceResp, error) {
-	var err error
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
-		Method:      "POST",
-		Options:     options,
-		ContentType: "application/json",
-	}
-
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-
-	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/accounts/github/device/token")
-	if err != nil {
-		return nil, fmt.Errorf("error executing request: %w", err)
-	}
-
-	out := &ExchangeGithubDeviceResp{
-		HTTPResponse: resp.Raw,
-		Body:         resp.Content,
-		StatusCode:   resp.StatusCode,
-	}
-	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
-		problem := new(ExchangeGithubDeviceErrorResponse)
-		if err := json.Unmarshal(resp.Content, problem); err != nil {
-			return out, fmt.Errorf("decode API error response: %w", err)
-		}
-		out.Error = problem
-	}
-	switch resp.StatusCode {
-	case 200:
-		out.JSON200 = new(ExchangeGithubDeviceResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "ExchangeGithubDeviceResponse",
-					Body:          bodyBytes,
-					Err:           err,
-				}
-			}
-		}
-		return out, nil
-	default:
-		out.ApplicationProblemPlusJSONDefault = new(ExchangeGithubDeviceErrorResponse)
-		bodyBytes := resp.Content
-		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
-				return out, &runtime.ResponseDecodeError{
-					StatusCode:    resp.StatusCode,
-					ContentType:   resp.Headers.Get("Content-Type"),
-					ContentLength: len(bodyBytes),
-					TargetType:    "ExchangeGithubDeviceErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -16093,10 +16046,14 @@ func (c *Client) DeleteDevboxWorkspaceWithResponse(ctx context.Context, options 
 func (c *Client) GetDevboxWorkspaceWithResponse(ctx context.Context, options *GetDevboxWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetDevboxWorkspaceResp, error) {
 	var err error
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -40474,6 +40431,209 @@ func (c *Client) RestartServerWithResponse(ctx context.Context, reqEditors ...ru
 	}
 }
 
+// TurnOffSearchByMeaning Turn off search by meaning on this Forge
+func (c *Client) TurnOffSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*TurnOffSearchByMeaningResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "DELETE",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/search-by-meaning")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &TurnOffSearchByMeaningResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(TurnOffSearchByMeaningErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(TurnOffSearchByMeaningResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOffSearchByMeaningResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(TurnOffSearchByMeaningErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOffSearchByMeaningErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetSearchByMeaning Get search by meaning status on this Forge
+func (c *Client) GetSearchByMeaningWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSearchByMeaningResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/search-by-meaning")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetSearchByMeaningResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetSearchByMeaningErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetSearchByMeaningResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetSearchByMeaningResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetSearchByMeaningErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetSearchByMeaningErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// TurnOnSearchByMeaning Turn on search by meaning on this Forge
+func (c *Client) TurnOnSearchByMeaningWithResponse(ctx context.Context, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TurnOnSearchByMeaningResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/settings/search-by-meaning")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &TurnOnSearchByMeaningResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(TurnOnSearchByMeaningErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(TurnOnSearchByMeaningResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOnSearchByMeaningResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(TurnOnSearchByMeaningErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "TurnOnSearchByMeaningErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetTerminalRexStatus Check Rex terminal server readiness on this host
 func (c *Client) GetTerminalRexStatusWithResponse(ctx context.Context, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetTerminalRexStatusResp, error) {
 	var err error
@@ -41402,12 +41562,17 @@ func (c *Client) StoreTerminalPasteImageWithResponse(ctx context.Context, option
 }
 
 // GetToolingStatus Report git/gh/glab availability, CLI auth, and active GitHub token readiness
-func (c *Client) GetToolingStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error) {
+func (c *Client) GetToolingStatusWithResponse(ctx context.Context, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetToolingStatusResp, error) {
 	var err error
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"refresh": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/tooling-status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/tooling-status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -42593,6 +42758,78 @@ func (c *Client) CreateWorkspaceWithResponse(ctx context.Context, options *Creat
 	}
 }
 
+// GetWorkspaceLocalOnlyCommits Count commits that only these workspaces hold
+func (c *Client) GetWorkspaceLocalOnlyCommitsWithResponse(ctx context.Context, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceLocalOnlyCommitsResp, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"skip_dirty": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/local-only-commits",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/workspaces/local-only-commits")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetWorkspaceLocalOnlyCommitsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetWorkspaceLocalOnlyCommitsErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetWorkspaceLocalOnlyCommitsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceLocalOnlyCommitsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetWorkspaceLocalOnlyCommitsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceLocalOnlyCommitsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // DeleteWorkspace Delete workspace
 func (c *Client) DeleteWorkspaceWithResponse(ctx context.Context, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteWorkspaceResp, error) {
 	var err error
@@ -42655,10 +42892,14 @@ func (c *Client) DeleteWorkspaceWithResponse(ctx context.Context, options *Delet
 func (c *Client) GetWorkspaceWithResponse(ctx context.Context, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceResp, error) {
 	var err error
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -43151,6 +43392,75 @@ func (c *Client) GetWorkspaceFilesWithResponse(ctx context.Context, options *Get
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetWorkspaceFilesErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetWorkspaceGitCredential Answer a Git credential request from a workspace
+func (c *Client) GetWorkspaceGitCredentialWithResponse(ctx context.Context, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetWorkspaceGitCredentialResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/workspaces/{id}/git-credential",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/workspaces/{id}/git-credential")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetWorkspaceGitCredentialResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(GetWorkspaceGitCredentialErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetWorkspaceGitCredentialResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceGitCredentialResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(GetWorkspaceGitCredentialErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetWorkspaceGitCredentialErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -44858,36 +45168,6 @@ func (c *Client) ConnectAccountRaw(ctx context.Context, httpClient *http.Client,
 	return httpClient.Do(req)
 }
 
-// StartGithubDeviceRaw returns an unread response. The caller must close its body.
-func (c *Client) StartGithubDeviceRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "POST",
-	}
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return httpClient.Do(req)
-}
-
-// ExchangeGithubDeviceRaw returns an unread response. The caller must close its body.
-func (c *Client) ExchangeGithubDeviceRaw(ctx context.Context, httpClient *http.Client, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
-		Method:      "POST",
-		Options:     options,
-		ContentType: "application/json",
-	}
-	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return httpClient.Do(req)
-}
-
 // ListWorkflowRunsRaw returns an unread response. The caller must close its body.
 func (c *Client) ListWorkflowRunsRaw(ctx context.Context, httpClient *http.Client, options *ListWorkflowRunsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -45336,10 +45616,14 @@ func (c *Client) DeleteDevboxWorkspaceRaw(ctx context.Context, httpClient *http.
 // GetDevboxWorkspaceRaw returns an unread response. The caller must close its body.
 func (c *Client) GetDevboxWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetDevboxWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -51505,6 +51789,50 @@ func (c *Client) RestartServerRaw(ctx context.Context, httpClient *http.Client, 
 	return httpClient.Do(req)
 }
 
+// TurnOffSearchByMeaningRaw returns an unread response. The caller must close its body.
+func (c *Client) TurnOffSearchByMeaningRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "DELETE",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// GetSearchByMeaningRaw returns an unread response. The caller must close its body.
+func (c *Client) GetSearchByMeaningRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "GET",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// TurnOnSearchByMeaningRaw returns an unread response. The caller must close its body.
+func (c *Client) TurnOnSearchByMeaningRaw(ctx context.Context, httpClient *http.Client, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // GetTerminalRexStatusRaw returns an unread response. The caller must close its body.
 func (c *Client) GetTerminalRexStatusRaw(ctx context.Context, httpClient *http.Client, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -51748,11 +52076,16 @@ func (c *Client) StoreTerminalPasteImageRaw(ctx context.Context, httpClient *htt
 }
 
 // GetToolingStatusRaw returns an unread response. The caller must close its body.
-func (c *Client) GetToolingStatusRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+func (c *Client) GetToolingStatusRaw(ctx context.Context, httpClient *http.Client, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"refresh": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/tooling-status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/tooling-status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -52027,6 +52360,25 @@ func (c *Client) CreateWorkspaceRaw(ctx context.Context, httpClient *http.Client
 	return httpClient.Do(req)
 }
 
+// GetWorkspaceLocalOnlyCommitsRaw returns an unread response. The caller must close its body.
+func (c *Client) GetWorkspaceLocalOnlyCommitsRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"skip_dirty": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/local-only-commits",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // DeleteWorkspaceRaw returns an unread response. The caller must close its body.
 func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -52049,10 +52401,14 @@ func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client
 // GetWorkspaceRaw returns an unread response. The caller must close its body.
 func (c *Client) GetWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -52176,6 +52532,22 @@ func (c *Client) GetWorkspaceFilesRaw(ctx context.Context, httpClient *http.Clie
 		Method:        "GET",
 		Options:       options,
 		QueryEncoding: queryEncoding,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// GetWorkspaceGitCredentialRaw returns an unread response. The caller must close its body.
+func (c *Client) GetWorkspaceGitCredentialRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/workspaces/{id}/git-credential",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -52606,38 +52978,6 @@ func NewConnectAccountRequest(ctx context.Context, baseURL string, options *Conn
 
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:  c.apiClient.GetBaseURL() + "/accounts",
-		Method:      "POST",
-		Options:     options,
-		ContentType: "application/json",
-	}
-	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-}
-
-// NewStartGithubDeviceRequest constructs a typed request for a caller-owned transport.
-func NewStartGithubDeviceRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
-	apiClient, err := runtime.NewAPIClient(baseURL)
-	if err != nil {
-		return nil, err
-	}
-	c := NewClient(apiClient)
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/accounts/github/device",
-		Method:     "POST",
-	}
-	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
-}
-
-// NewExchangeGithubDeviceRequest constructs a typed request for a caller-owned transport.
-func NewExchangeGithubDeviceRequest(ctx context.Context, baseURL string, options *ExchangeGithubDeviceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
-	apiClient, err := runtime.NewAPIClient(baseURL)
-	if err != nil {
-		return nil, err
-	}
-	c := NewClient(apiClient)
-
-	reqParams := runtime.RequestOptionsParameters{
-		RequestURL:  c.apiClient.GetBaseURL() + "/accounts/github/device/token",
 		Method:      "POST",
 		Options:     options,
 		ContentType: "application/json",
@@ -53121,10 +53461,14 @@ func NewGetDevboxWorkspaceRequest(ctx context.Context, baseURL string, options *
 	}
 	c := NewClient(apiClient)
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -59661,6 +60005,53 @@ func NewRestartServerRequest(ctx context.Context, baseURL string, reqEditors ...
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewTurnOffSearchByMeaningRequest constructs a typed request for a caller-owned transport.
+func NewTurnOffSearchByMeaningRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "DELETE",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewGetSearchByMeaningRequest constructs a typed request for a caller-owned transport.
+func NewGetSearchByMeaningRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:     "GET",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewTurnOnSearchByMeaningRequest constructs a typed request for a caller-owned transport.
+func NewTurnOnSearchByMeaningRequest(ctx context.Context, baseURL string, options *TurnOnSearchByMeaningRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/settings/search-by-meaning",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewGetTerminalRexStatusRequest constructs a typed request for a caller-owned transport.
 func NewGetTerminalRexStatusRequest(ctx context.Context, baseURL string, options *GetTerminalRexStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -59918,16 +60309,21 @@ func NewStoreTerminalPasteImageRequest(ctx context.Context, baseURL string, opti
 }
 
 // NewGetToolingStatusRequest constructs a typed request for a caller-owned transport.
-func NewGetToolingStatusRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+func NewGetToolingStatusRequest(ctx context.Context, baseURL string, options *GetToolingStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
 	if err != nil {
 		return nil, err
 	}
 	c := NewClient(apiClient)
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"refresh": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/tooling-status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/tooling-status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -60215,6 +60611,26 @@ func NewCreateWorkspaceRequest(ctx context.Context, baseURL string, options *Cre
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewGetWorkspaceLocalOnlyCommitsRequest constructs a typed request for a caller-owned transport.
+func NewGetWorkspaceLocalOnlyCommitsRequest(ctx context.Context, baseURL string, options *GetWorkspaceLocalOnlyCommitsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"skip_dirty": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/local-only-commits",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewDeleteWorkspaceRequest constructs a typed request for a caller-owned transport.
 func NewDeleteWorkspaceRequest(ctx context.Context, baseURL string, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -60243,10 +60659,14 @@ func NewGetWorkspaceRequest(ctx context.Context, baseURL string, options *GetWor
 	}
 	c := NewClient(apiClient)
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/workspaces/{id}",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -60376,6 +60796,23 @@ func NewGetWorkspaceFilesRequest(ctx context.Context, baseURL string, options *G
 		Method:        "GET",
 		Options:       options,
 		QueryEncoding: queryEncoding,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewGetWorkspaceGitCredentialRequest constructs a typed request for a caller-owned transport.
+func NewGetWorkspaceGitCredentialRequest(ctx context.Context, baseURL string, options *GetWorkspaceGitCredentialRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/workspaces/{id}/git-credential",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -61225,6 +61662,19 @@ const (
 	RexStatusStateUnsupportedVersion RexStatusState = "unsupported_version"
 )
 
+// SearchByMeaningStatusState Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+type SearchByMeaningStatusState string
+
+const (
+	SearchByMeaningStatusStateDownloading SearchByMeaningStatusState = "downloading"
+	SearchByMeaningStatusStateFailed      SearchByMeaningStatusState = "failed"
+	SearchByMeaningStatusStateHub         SearchByMeaningStatusState = "hub"
+	SearchByMeaningStatusStateOff         SearchByMeaningStatusState = "off"
+	SearchByMeaningStatusStateOn          SearchByMeaningStatusState = "on"
+	SearchByMeaningStatusStateRestart     SearchByMeaningStatusState = "restart"
+	SearchByMeaningStatusStateUnavailable SearchByMeaningStatusState = "unavailable"
+)
+
 type SyncSettingsUpdateBranchRetentionDays int64
 
 const (
@@ -61631,6 +62081,10 @@ type GetMarkdownMediaHeaders struct {
 
 type StoreTerminalPasteImageHeaders struct {
 	ContentType *string `json:"Content-Type,omitempty"`
+}
+
+type GetWorkspaceGitCredentialHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
 }
 
 type ListWorkflowRunsPath struct {
@@ -63699,6 +64153,10 @@ type GetWorkspaceFilesPath struct {
 	ID string `json:"id"`
 }
 
+type GetWorkspaceGitCredentialPath struct {
+	ID string `json:"id"`
+}
+
 type ListWorkspaceKataLinksPath struct {
 	ID string `json:"id"`
 }
@@ -63805,8 +64263,6 @@ type UpdateWorkspaceViewStatePath struct {
 }
 
 type ConnectAccountBody = ConnectInputBody
-
-type ExchangeGithubDeviceBody = DeviceExchangeInputBody
 
 type DispatchWorkflowBody = WorkflowDispatchBody
 
@@ -64162,6 +64618,8 @@ type CreateRepoPresetBody = RepoPreset
 
 type UpdateRepoPresetBody = UpdateRepoPresetInputBody
 
+type TurnOnSearchByMeaningBody = TurnOnSearchByMeaningInputBody
+
 type SetStarredBody = StarredRequest
 
 type CaptureTelemetryEventBody = TelemetryEventInputBody
@@ -64181,6 +64639,8 @@ type RefreshWorkerContextBody = WorkspaceLaunchSpec
 type UpdateWorkerWorkspaceTargetBody = WorkerWorkspaceTargetRequest
 
 type CreateWorkspaceBody = CreateWorkspaceInputBody
+
+type GetWorkspaceGitCredentialBody = GetWorkspaceGitCredentialInputBody
 
 type CreateWorkspaceKataLinkBody = KataCreateLinkRequest
 
@@ -64382,6 +64842,11 @@ type DiscoverDevboxesQuery struct {
 
 type DeleteDevboxWorkspaceQuery struct {
 	Force *bool `json:"force,omitempty"`
+}
+
+type GetDevboxWorkspaceQuery struct {
+	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
+	PrHead *string `json:"pr_head,omitempty"`
 }
 
 type GetDevboxDiffQuery struct {
@@ -65052,6 +65517,11 @@ type TriggerSyncQuery struct {
 	OnlyRepo []string `json:"only_repo,omitempty"`
 }
 
+type GetToolingStatusQuery struct {
+	// Refresh Probe again instead of serving a status cached in the last 30 seconds
+	Refresh *bool `json:"refresh,omitempty"`
+}
+
 type ListWorklistsQuery struct {
 	// IncludeDismissed Include dismissed worklists.
 	IncludeDismissed *bool `json:"include_dismissed,omitempty"`
@@ -65062,8 +65532,21 @@ type GetWorklistQuery struct {
 	InvolvesMe *bool `json:"involves_me,omitempty"`
 }
 
+type GetWorkspaceLocalOnlyCommitsQuery struct {
+	// ID Repeated IDs of the workspaces about to be deleted.
+	ID []string `json:"id,omitempty"`
+
+	// SkipDirty Leave out the workspaces a delete without force keeps.
+	SkipDirty *bool `json:"skip_dirty,omitempty"`
+}
+
 type DeleteWorkspaceQuery struct {
 	Force *bool `json:"force,omitempty"`
+}
+
+type GetWorkspaceQuery struct {
+	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
+	PrHead *string `json:"pr_head,omitempty"`
 }
 
 type GetWorkspaceDiffQuery struct {
@@ -65162,14 +65645,6 @@ type ListAccountsErrorResponse = ProblemError
 type ConnectAccountResponse = ConnectOutputBody
 
 type ConnectAccountErrorResponse = ProblemError
-
-type StartGithubDeviceResponse = DeviceStartOutputBody
-
-type StartGithubDeviceErrorResponse = ProblemError
-
-type ExchangeGithubDeviceResponse = DeviceExchangeOutputBody
-
-type ExchangeGithubDeviceErrorResponse = ProblemError
 
 type ListWorkflowRunsResponse = WorkflowRunsResponse
 
@@ -66595,6 +67070,18 @@ type UpdateRepoPresetErrorResponse = ProblemError
 
 type RestartServerErrorResponse = ProblemError
 
+type TurnOffSearchByMeaningResponse = SearchByMeaningStatus
+
+type TurnOffSearchByMeaningErrorResponse = ProblemError
+
+type GetSearchByMeaningResponse = SearchByMeaningStatus
+
+type GetSearchByMeaningErrorResponse = ProblemError
+
+type TurnOnSearchByMeaningResponse = SearchByMeaningStatus
+
+type TurnOnSearchByMeaningErrorResponse = ProblemError
+
 type GetTerminalRexStatusResponse = RexStatus
 
 type GetTerminalRexStatusErrorResponse = ProblemError
@@ -66709,6 +67196,10 @@ type CreateWorkspaceResponse = WorkspaceResponse
 
 type CreateWorkspaceErrorResponse = ProblemError
 
+type GetWorkspaceLocalOnlyCommitsResponse = LocalOnlyCommitsResponse
+
+type GetWorkspaceLocalOnlyCommitsErrorResponse = ProblemError
+
 type DeleteWorkspaceErrorResponse = ProblemError
 
 type GetWorkspaceResponse = WorkspaceResponse
@@ -66738,6 +67229,10 @@ type GetWorkspaceFilePreviewErrorResponse = ProblemError
 type GetWorkspaceFilesResponse = FilesResponse
 
 type GetWorkspaceFilesErrorResponse = ProblemError
+
+type GetWorkspaceGitCredentialResponse = GetWorkspaceGitCredentialOutputBody
+
+type GetWorkspaceGitCredentialErrorResponse = ProblemError
 
 type ListWorkspaceKataLinksResponse = KataEffectiveLinksResponse
 
@@ -66847,24 +67342,6 @@ type ConnectAccountResp struct {
 	Error                             *ConnectAccountErrorResponse
 	JSON200                           *ConnectAccountResponse
 	ApplicationProblemPlusJSONDefault *ConnectAccountErrorResponse
-}
-
-type StartGithubDeviceResp struct {
-	HTTPResponse                      *http.Response
-	Body                              []byte
-	StatusCode                        int
-	Error                             *StartGithubDeviceErrorResponse
-	JSON200                           *StartGithubDeviceResponse
-	ApplicationProblemPlusJSONDefault *StartGithubDeviceErrorResponse
-}
-
-type ExchangeGithubDeviceResp struct {
-	HTTPResponse                      *http.Response
-	Body                              []byte
-	StatusCode                        int
-	Error                             *ExchangeGithubDeviceErrorResponse
-	JSON200                           *ExchangeGithubDeviceResponse
-	ApplicationProblemPlusJSONDefault *ExchangeGithubDeviceErrorResponse
 }
 
 type ListWorkflowRunsResp struct {
@@ -70350,6 +70827,33 @@ type RestartServerResp struct {
 	ApplicationProblemPlusJSONDefault *RestartServerErrorResponse
 }
 
+type TurnOffSearchByMeaningResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *TurnOffSearchByMeaningErrorResponse
+	JSON200                           *TurnOffSearchByMeaningResponse
+	ApplicationProblemPlusJSONDefault *TurnOffSearchByMeaningErrorResponse
+}
+
+type GetSearchByMeaningResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetSearchByMeaningErrorResponse
+	JSON200                           *GetSearchByMeaningResponse
+	ApplicationProblemPlusJSONDefault *GetSearchByMeaningErrorResponse
+}
+
+type TurnOnSearchByMeaningResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *TurnOnSearchByMeaningErrorResponse
+	JSON200                           *TurnOnSearchByMeaningResponse
+	ApplicationProblemPlusJSONDefault *TurnOnSearchByMeaningErrorResponse
+}
+
 type GetTerminalRexStatusResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -70631,6 +71135,15 @@ type CreateWorkspaceResp struct {
 	ApplicationProblemPlusJSONDefault *CreateWorkspaceErrorResponse
 }
 
+type GetWorkspaceLocalOnlyCommitsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetWorkspaceLocalOnlyCommitsErrorResponse
+	JSON200                           *GetWorkspaceLocalOnlyCommitsResponse
+	ApplicationProblemPlusJSONDefault *GetWorkspaceLocalOnlyCommitsErrorResponse
+}
+
 type DeleteWorkspaceResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -70700,6 +71213,15 @@ type GetWorkspaceFilesResp struct {
 	Error                             *GetWorkspaceFilesErrorResponse
 	JSON200                           *GetWorkspaceFilesResponse
 	ApplicationProblemPlusJSONDefault *GetWorkspaceFilesErrorResponse
+}
+
+type GetWorkspaceGitCredentialResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *GetWorkspaceGitCredentialErrorResponse
+	JSON200                           *GetWorkspaceGitCredentialResponse
+	ApplicationProblemPlusJSONDefault *GetWorkspaceGitCredentialErrorResponse
 }
 
 type ListWorkspaceKataLinksResp struct {
@@ -71572,15 +72094,18 @@ type BulkAddReposResult struct {
 	Notifications NotificationsSettingsResponse `json:"notifications"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
-	ProviderSettingsLoaded bool                      `json:"provider_settings_loaded"`
-	PullRequests           PullRequests              `json:"pull_requests"`
-	QuickActions           []QuickAction             `json:"quick_actions"`
-	RepoPresets            []RepoPreset              `json:"repo_presets"`
-	Repos                  []ConfiguredRepoStatus    `json:"repos"`
-	Roborev                RoborevSettingsResponse   `json:"roborev"`
-	Sync                   SyncSettingsResponse      `json:"sync"`
-	Terminal               Terminal                  `json:"terminal"`
-	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
+	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
+	PullRequests           PullRequests            `json:"pull_requests"`
+	QuickActions           []QuickAction           `json:"quick_actions"`
+	RepoPresets            []RepoPreset            `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus  `json:"repos"`
+	Roborev                RoborevSettingsResponse `json:"roborev"`
+
+	// SearchByMeaningRestartRequired Whether a search by meaning change waits for a restart.
+	SearchByMeaningRestartRequired *bool                     `json:"search_by_meaning_restart_required,omitempty"`
+	Sync                           SyncSettingsResponse      `json:"sync"`
+	Terminal                       Terminal                  `json:"terminal"`
+	Workspaces                     WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type CICheck struct {
@@ -71938,36 +72463,6 @@ type Detail struct {
 	CollapseSingleLineBreaks       bool  `json:"collapse_single_line_breaks"`
 	InitialTimelineEntryLimit      int64 `json:"initial_timeline_entry_limit"`
 	RenderCommitMessagesAsMarkdown bool  `json:"render_commit_messages_as_markdown"`
-}
-
-type DeviceExchangeInputBody struct {
-	// Schema A URL to the JSON Schema for this object.
-	Schema     *string `json:"$schema,omitempty"`
-	DeviceCode string  `json:"device_code"`
-	ExpiresIn  int64   `json:"expires_in"`
-	Interval   int64   `json:"interval"`
-}
-
-type DeviceExchangeOutputBody struct {
-	// Schema A URL to the JSON Schema for this object.
-	Schema          *string `json:"$schema,omitempty"`
-	Host            string  `json:"host"`
-	Kind            string  `json:"kind"`
-	Login           string  `json:"login"`
-	Ready           bool    `json:"ready"`
-	Reason          *string `json:"reason,omitempty"`
-	RestartRequired bool    `json:"restartRequired"`
-	State           string  `json:"state"`
-}
-
-type DeviceStartOutputBody struct {
-	// Schema A URL to the JSON Schema for this object.
-	Schema          *string `json:"$schema,omitempty"`
-	DeviceCode      string  `json:"device_code"`
-	ExpiresIn       int64   `json:"expires_in"`
-	Interval        int64   `json:"interval"`
-	UserCode        string  `json:"user_code"`
-	VerificationURI string  `json:"verification_uri"`
 }
 
 type DiffDescriptor struct {
@@ -72495,6 +72990,7 @@ type FilesystemRepositoriesOutputBody struct {
 	Schema       *string           `json:"$schema,omitempty"`
 	HomeDir      string            `json:"home_dir"`
 	Repositories []LocalRepository `json:"repositories"`
+	SearchedDirs []string          `json:"searched_dirs"`
 }
 
 type FilesystemValidateRepoOutputBody struct {
@@ -72547,6 +73043,20 @@ type GetPullsInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string        `json:"$schema,omitempty"`
 	Items  []ItemIdentity `json:"items"`
+}
+
+type GetWorkspaceGitCredentialInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema   *string `json:"$schema,omitempty"`
+	Host     string  `json:"host"`
+	Protocol string  `json:"protocol"`
+}
+
+type GetWorkspaceGitCredentialOutputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema   *string `json:"$schema,omitempty"`
+	Password string  `json:"password"`
+	Username string  `json:"username"`
 }
 
 type GhShimResponse struct {
@@ -73174,6 +73684,7 @@ type KataMappingTargetResponse struct {
 type KataProjectMappingDiagnostic struct {
 	DaemonID    string           `json:"daemon_id"`
 	ProjectName string           `json:"project_name"`
+	ProjectPath *string          `json:"project_path,omitempty"`
 	ProjectUID  string           `json:"project_uid"`
 	Repo        *RepoRefResponse `json:"repo,omitempty"`
 	Source      *string          `json:"source,omitempty"`
@@ -73336,9 +73847,8 @@ type ListLaunchTargetsOutputBody struct {
 
 type ListOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema       *string   `json:"$schema,omitempty"`
-	Accounts     []Account `json:"accounts"`
-	GithubSignIn bool      `json:"githubSignIn"`
+	Schema   *string   `json:"$schema,omitempty"`
+	Accounts []Account `json:"accounts"`
 }
 
 type ListProjectBranchesOutputBody struct {
@@ -73413,6 +73923,14 @@ type LocalJoinInputBody struct {
 	HubBaseURL      string  `json:"hub_base_url"`
 	Name            *string `json:"name,omitempty"`
 	SpokeBaseURL    string  `json:"spoke_base_url"`
+}
+
+type LocalOnlyCommitsResponse struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// Count Commits that deleting these workspaces would leave unreachable.
+	Count int64 `json:"count"`
 }
 
 type LocalPreparationSeal struct {
@@ -75065,6 +75583,32 @@ type SealSpokePreparationInputBody struct {
 	ReceiptsDigest       string  `json:"receipts_digest"`
 }
 
+type SearchByMeaningStatus struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// DownloadBytes Bytes Turn on would download, about; zero when nothing is missing.
+	DownloadBytes int64 `json:"download_bytes"`
+
+	// Downloaded Bytes downloaded so far while downloading.
+	Downloaded int64 `json:"downloaded"`
+
+	// ErrorData What stopped the last Turn on.
+	ErrorData *string `json:"error,omitempty"`
+
+	// OllamaAvailable Whether Turn on would use Ollama on this computer instead of downloading.
+	OllamaAvailable bool `json:"ollama_available"`
+
+	// Repairable Whether Turn on can download the unavailable model again.
+	Repairable bool `json:"repairable"`
+
+	// State Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+	State SearchByMeaningStatusState `json:"state"`
+
+	// Total Total bytes to download while downloading; zero when unknown.
+	Total int64 `json:"total"`
+}
+
 type SecurityAlertIdentifierResponse struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -75174,15 +75718,18 @@ type SettingsResponse struct {
 	Notifications NotificationsSettingsResponse `json:"notifications"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
-	ProviderSettingsLoaded bool                      `json:"provider_settings_loaded"`
-	PullRequests           PullRequests              `json:"pull_requests"`
-	QuickActions           []QuickAction             `json:"quick_actions"`
-	RepoPresets            []RepoPreset              `json:"repo_presets"`
-	Repos                  []ConfiguredRepoStatus    `json:"repos"`
-	Roborev                RoborevSettingsResponse   `json:"roborev"`
-	Sync                   SyncSettingsResponse      `json:"sync"`
-	Terminal               Terminal                  `json:"terminal"`
-	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
+	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
+	PullRequests           PullRequests            `json:"pull_requests"`
+	QuickActions           []QuickAction           `json:"quick_actions"`
+	RepoPresets            []RepoPreset            `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus  `json:"repos"`
+	Roborev                RoborevSettingsResponse `json:"roborev"`
+
+	// SearchByMeaningRestartRequired Whether a search by meaning change waits for a restart.
+	SearchByMeaningRestartRequired *bool                     `json:"search_by_meaning_restart_required,omitempty"`
+	Sync                           SyncSettingsResponse      `json:"sync"`
+	Terminal                       Terminal                  `json:"terminal"`
+	Workspaces                     WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type SiblingBrowserLoginTicketBody struct {
@@ -75633,6 +76180,14 @@ type TriggerSyncResponse struct {
 	Schema     *string    `json:"$schema,omitempty"`
 	Generation *int64     `json:"generation,omitempty"`
 	InstanceID *uuid.UUID `json:"instance_id,omitempty"`
+}
+
+type TurnOnSearchByMeaningInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+
+	// ShownBytes The download size Settings showed; a clearly larger download stops before it starts.
+	ShownBytes int64 `json:"shown_bytes"`
 }
 
 type UnpreparedWorkspace struct {
@@ -76338,6 +76893,9 @@ type WorkspaceResponse struct {
 	CommitAttribution     *Attribution `json:"commit_attribution,omitempty"`
 	CommitsAhead          *int64       `json:"commits_ahead,omitempty"`
 	CommitsBehind         *int64       `json:"commits_behind,omitempty"`
+
+	// CommitsNotInPrHead Commits on the worktree's HEAD or on a branch deleting the workspace removes that the requested pr_head lacks. Omitted unless pr_head was requested and git could count them.
+	CommitsNotInPrHead *int64 `json:"commits_not_in_pr_head,omitempty"`
 
 	// CommitsVsPrHead True when the current branch has no upstream and commits_ahead/commits_behind instead compare against the provider's locally fetched pull-request head ref, as for fork pull requests. The counts name no push or pull target, so clients must not offer branch sync for them.
 	CommitsVsPrHead *bool `json:"commits_vs_pr_head,omitempty"`

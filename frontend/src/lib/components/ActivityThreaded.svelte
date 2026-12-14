@@ -2,7 +2,7 @@
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import { EmptyState } from "@kenn-io/kit-ui";
   import { ScrollBox } from "@kenn-io/kit-ui";
-  import { onDestroy, untrack } from "svelte";
+  import { untrack } from "svelte";
   import type { Snippet } from "svelte";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { getStores } from "../context.js";
@@ -32,7 +32,12 @@
   import ItemKindChip from "./shared/ItemKindChip.svelte";
   import ItemTableCells from "./shared/ItemTableCells.svelte";
   import ItemTableHeaders, { itemTableColumns } from "./shared/ItemTableHeaders.svelte";
-  import { createProgressiveMountController } from "../utils/progressive-mount.js";
+  import {
+    INITIAL_RENDER_BUDGET,
+    RENDER_BUDGET_STEP,
+    effectiveRenderBudget,
+    revealWhenNear,
+  } from "../utils/render-budget.js";
 
   const { grouping, activity } = getStores();
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -44,6 +49,8 @@
     viewport?: HTMLDivElement | undefined;
     mountedCount?: number;
     totalEntryCount?: number;
+    /** Rows to build at once when returning to a saved scroll position. */
+    restoreCount?: number;
     children?: Snippet;
     items: ActivityItem[];
     itemActivity?: ActivitySubject[];
@@ -53,6 +60,7 @@
     compact?: boolean;
     selectedItem?: SelectedActivityRef | null;
     selectedBranchCommit?: SelectedBranchCommitRef | null;
+    emptyText?: { title: string; description?: string };
   }
 
   type SelectedActivityRef = {
@@ -78,6 +86,7 @@
     viewport = $bindable(),
     mountedCount = $bindable(0),
     totalEntryCount = $bindable(0),
+    restoreCount = 0,
     children,
     items,
     itemActivity = [],
@@ -87,6 +96,7 @@
     compact = false,
     selectedItem = null,
     selectedBranchCommit = null,
+    emptyText = { title: "No activity found" },
   }: Props = $props();
 
   interface ItemGroup {
@@ -385,14 +395,32 @@
     return repoGroups;
   });
 
-  const progressiveMountBatchSize = 25;
-  const mountController = createProgressiveMountController({ batchSize: progressiveMountBatchSize });
-  let lastMountProjectionKey = "";
-  $effect(() => {
-    totalEntryCount = grouped.reduce((count, group) => count + group.items.length, 0);
+  const entryCount = $derived(grouped.reduce((count, group) => count + group.items.length, 0));
+  const selectedIndex = $derived.by(() => {
+    if (!selectedItem && !selectedBranchCommit) return -1;
+    return grouped.flatMap((group) => group.items).findIndex((entry) =>
+      entry.kind === "item" ? isSelectedItemGroup(entry.group) : isSelectedBranchRow(entry.row));
+  });
+  // Build rows only as the user scrolls: thousands of them block the main
+  // thread for seconds. The budget resets with the range, filters, and repository.
+  let renderBudget = $derived.by(() => {
+    void activity.getActivityScopeKey();
+    return INITIAL_RENDER_BUDGET;
+  });
+  const mountBudget = $derived(
+    Math.max(effectiveRenderBudget(renderBudget, selectedIndex), restoreCount),
+  );
+  // Keep rows built for a selection or restore once it changes or closes. While
+  // loading, the rows shown may belong to the previous scope, so none are kept.
+  $effect.pre(() => {
+    if (!activity.isActivityLoading() && mountBudget > untrack(() => renderBudget)) {
+      renderBudget = mountBudget;
+    }
+    totalEntryCount = entryCount;
+    mountedCount = Math.min(mountBudget, entryCount);
   });
   const visibleGrouped = $derived.by(() => {
-    let remaining = mountedCount;
+    let remaining = mountBudget;
     const visible: RepoGroup[] = [];
     for (const group of grouped) {
       if (remaining <= 0) break;
@@ -403,26 +431,9 @@
     return visible;
   });
 
-  $effect(() => {
-    const first = grouped[0]?.items[0];
-    const lastGroup = grouped[grouped.length - 1];
-    const last = lastGroup?.items[lastGroup.items.length - 1];
-    const projectionKey = `${totalEntryCount}\u0000${first ? entryKeyOf(first) : ""}\u0000${last ? entryKeyOf(last) : ""}`;
-    if (projectionKey === lastMountProjectionKey) return;
-    untrack(() => {
-      lastMountProjectionKey = projectionKey;
-      mountController.cancel();
-      mountedCount = Math.min(
-        Math.max(mountedCount, progressiveMountBatchSize),
-        totalEntryCount,
-      );
-      mountController.start(mountedCount, totalEntryCount, (count) => {
-        mountedCount = count;
-      });
-    });
-  });
-
-  onDestroy(() => mountController.cancel());
+  function revealMoreRows(): void {
+    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+  }
 
   function branchEntryFromRow(row: ActivityRow): BranchEntry {
     const item = branchRowRepresentative(row);
@@ -944,10 +955,17 @@
   {/each}
 
   {#if grouped.length === 0}
-    <EmptyState title="No activity found" />
+    <EmptyState align="top" {...emptyText} />
   {/if}
 </div>
-{#if mountedCount >= totalEntryCount}{@render children?.()}{/if}
+{#if entryCount > mountBudget}
+  <!-- Re-created per budget so a sentinel that stays visible fires again. -->
+  {#key mountBudget}
+    <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+  {/key}
+{:else}
+  {@render children?.()}
+{/if}
 </ScrollBox>
 
 <style>
@@ -1170,6 +1188,10 @@
     color: var(--accent-blue);
   }
 
+
+  .render-sentinel {
+    height: 1px;
+  }
 
   :global(.threaded-scrollbox) {
     container-type: inline-size;

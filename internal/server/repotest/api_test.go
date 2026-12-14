@@ -3027,6 +3027,7 @@ func TestAPILocalReadEndpointsServeDuringTokenRotationE2E(t *testing.T) {
 	ctx := t.Context()
 
 	dir := t.TempDir()
+	require.NoError(os.Chmod(dir, 0o700))
 	database := dbtest.Open(t)
 
 	bareDir := filepath.Join(dir, "clones")

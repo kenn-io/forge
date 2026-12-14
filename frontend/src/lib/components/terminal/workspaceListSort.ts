@@ -1,3 +1,4 @@
+import { sharedStoredText } from "../../utils/stored-text.js";
 import { Schema } from "effect";
 import type { WorkspaceListItem } from "./workspace-list-schema.js";
 
@@ -49,8 +50,14 @@ export const defaultWorkspaceListDisplayOptions: WorkspaceListDisplayOptions = {
 
 const sortStorageKey = "kenn-forge:workspaceListSort";
 const displayStorageKey = "kenn-forge:workspaceListDisplayOptions";
+const displayOptionsSchema = Schema.Struct({
+  showOrgNames: Schema.optionalKey(Schema.Boolean),
+  showDiffStats: Schema.optionalKey(Schema.Boolean),
+});
 const pinsStorageKey = "kenn-forge:pinnedWorkspaces";
 const orderStorageKey = "kenn-forge:workspaceOrder";
+const pinsSetting = sharedStoredText(pinsStorageKey);
+const orderSetting = sharedStoredText(orderStorageKey);
 
 const validSorts = new Set<WorkspaceListSort>(workspaceListSortOptions.map((option) => option.value));
 
@@ -110,17 +117,9 @@ export function workspaceAgentStateSortTime(workspace: WorkspaceListItem): strin
   return workspaceAgentStateTimestamp(workspace).at;
 }
 
-function getStorage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
 export function loadPinnedWorkspaces(): readonly string[] {
   try {
-    const raw = getStorage()?.getItem(pinsStorageKey);
+    const raw = pinsSetting.read();
     return raw ? Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(raw)) : [];
   } catch {
     return [];
@@ -128,11 +127,7 @@ export function loadPinnedWorkspaces(): readonly string[] {
 }
 
 export function savePinnedWorkspaces(keys: readonly string[]): void {
-  try {
-    getStorage()?.setItem(pinsStorageKey, JSON.stringify(keys));
-  } catch {
-    // Storage blocked - pins still apply for the current page instance.
-  }
+  pinsSetting.write(JSON.stringify(keys));
 }
 
 // Repo groups keep their manual order as one list of workspace row keys:
@@ -140,7 +135,7 @@ export function savePinnedWorkspaces(keys: readonly string[]): void {
 // need their own (mutable owner/name) storage key.
 export function loadWorkspaceOrder(): readonly string[] {
   try {
-    const raw = getStorage()?.getItem(orderStorageKey);
+    const raw = orderSetting.read();
     return raw ? Schema.decodeUnknownSync(Schema.Array(Schema.String))(JSON.parse(raw)) : [];
   } catch {
     return [];
@@ -148,11 +143,7 @@ export function loadWorkspaceOrder(): readonly string[] {
 }
 
 export function saveWorkspaceOrder(keys: readonly string[]): void {
-  try {
-    getStorage()?.setItem(orderStorageKey, JSON.stringify(keys));
-  } catch {
-    // Storage blocked - the order still applies for the current page instance.
-  }
+  orderSetting.write(JSON.stringify(keys));
 }
 
 /**
@@ -189,57 +180,26 @@ export function moveOrderKey(
 }
 
 export function loadWorkspaceListSort(): WorkspaceListSort {
-  const storage = getStorage();
-  if (!storage) return defaultWorkspaceListSort;
-
-  try {
-    const value = storage.getItem(sortStorageKey) as WorkspaceListSort | null;
-    return value && validSorts.has(value) ? value : defaultWorkspaceListSort;
-  } catch {
-    return defaultWorkspaceListSort;
-  }
+  const value = sharedStoredText(sortStorageKey).read() as WorkspaceListSort | null;
+  return value && validSorts.has(value) ? value : defaultWorkspaceListSort;
 }
 
 export function saveWorkspaceListSort(sort: WorkspaceListSort): void {
-  const storage = getStorage();
-  if (!storage) return;
-
-  try {
-    storage.setItem(sortStorageKey, sort);
-  } catch {
-    // Storage blocked - the sort still applies for the current page instance.
-  }
+  sharedStoredText(sortStorageKey).write(sort);
 }
 
 export function loadWorkspaceListDisplayOptions(): WorkspaceListDisplayOptions {
-  const storage = getStorage();
-  if (!storage) return { ...defaultWorkspaceListDisplayOptions };
-
   try {
-    const raw = storage.getItem(displayStorageKey);
+    const raw = sharedStoredText(displayStorageKey).read();
     if (!raw) return { ...defaultWorkspaceListDisplayOptions };
 
-    const value = JSON.parse(raw) as Partial<WorkspaceListDisplayOptions>;
-    return {
-      showOrgNames:
-        typeof value.showOrgNames === "boolean" ? value.showOrgNames : defaultWorkspaceListDisplayOptions.showOrgNames,
-      showDiffStats:
-        typeof value.showDiffStats === "boolean"
-          ? value.showDiffStats
-          : defaultWorkspaceListDisplayOptions.showDiffStats,
-    };
+    const value = Schema.decodeUnknownSync(displayOptionsSchema)(JSON.parse(raw));
+    return { ...defaultWorkspaceListDisplayOptions, ...value };
   } catch {
     return { ...defaultWorkspaceListDisplayOptions };
   }
 }
 
 export function saveWorkspaceListDisplayOptions(options: WorkspaceListDisplayOptions): void {
-  const storage = getStorage();
-  if (!storage) return;
-
-  try {
-    storage.setItem(displayStorageKey, JSON.stringify(options));
-  } catch {
-    // Storage blocked - the display options still apply for this page instance.
-  }
+  sharedStoredText(displayStorageKey).write(JSON.stringify(options));
 }

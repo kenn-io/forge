@@ -328,6 +328,7 @@ func TestWorkspaceCommitsFlagsUnpushedCommitsE2E(t *testing.T) {
 	ctx := t.Context()
 	ws := createReadyWorkspace(t, ctx, fixture.client)
 	require.NotEmpty(ws.WorktreePath)
+	prHead := gitfixture.SHA(t, ws.WorktreePath, "HEAD")
 
 	// Commit locally without pushing. A brand-new commit is unpushed no matter
 	// how the worktree tracks its upstream, so the commits endpoint must flag
@@ -353,6 +354,23 @@ func TestWorkspaceCommitsFlagsUnpushedCommitsE2E(t *testing.T) {
 	assert.Equal(localSHA, top.Sha, "newest commit should be the local-only commit")
 	require.NotNil(top.Pushed, "workspace commits should carry push status")
 	assert.False(*top.Pushed, "freshly committed local commit must be unpushed")
+
+	count := func(query *generated.GetWorkspaceQuery) *int64 {
+		t.Helper()
+		resp, err := fixture.client.HTTP.GetWorkspaceWithResponse(ctx, &generated.GetWorkspaceRequestOptions{
+			PathParams: &generated.GetWorkspacePath{ID: ws.ID}, Query: query,
+		})
+		require.NoError(err)
+		require.Equal(http.StatusOK, resp.StatusCode, string(resp.Body))
+		require.NotNil(resp.JSON200)
+		return resp.JSON200.CommitsNotInPrHead
+	}
+
+	got := count(&generated.GetWorkspaceQuery{PrHead: &prHead})
+	require.NotNil(got)
+	assert.EqualValues(1, *got)
+	malformed := "HEAD"
+	assert.Nil(count(&generated.GetWorkspaceQuery{PrHead: &malformed}))
 }
 
 func TestWorkspaceCommitsOmitsPushStatusWithoutUpstreamE2E(t *testing.T) {

@@ -26,6 +26,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/tracing"
 )
 
@@ -122,11 +123,10 @@ func discoverMCPTarget(
 		if info.Authentication.TokenPath == "" {
 			return mcpRelayTarget{}, errors.New("kenn-forge MCP requires authentication, but no token path was published")
 		}
-		rawToken, err := os.ReadFile(info.Authentication.TokenPath)
+		token, err := runtimelock.ReadAuthTokenFile(info.Authentication.TokenPath)
 		if err != nil {
-			return mcpRelayTarget{}, fmt.Errorf("read kenn-forge MCP auth token: %w", err)
+			return mcpRelayTarget{}, fmt.Errorf("kenn-forge MCP: %w", err)
 		}
-		token := strings.TrimSpace(string(rawToken))
 		if token == "" {
 			return mcpRelayTarget{}, errors.New("kenn-forge MCP auth token is empty")
 		}

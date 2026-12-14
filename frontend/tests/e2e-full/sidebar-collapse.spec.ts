@@ -128,12 +128,19 @@ async function setPersistedSidebarWidth(
   return page.locator(".kit-sidebar-layout__sidebar").first().locator(".filter-bar").first();
 }
 
-async function expectCompactFilterBar(filterBar: Locator): Promise<void> {
+async function expectCompactFilterBar(
+  filterBar: Locator,
+  { animated = false }: { animated?: boolean } = {},
+): Promise<void> {
   await expect(filterBar.locator(".compact-filter-menu .kit-filter-dropdown__btn")).toBeVisible();
   await expect(filterBar.locator(".local-filter-menu .kit-filter-dropdown__btn")).toBeHidden();
   await expect(filterBar.locator(".state-toggle")).toBeHidden();
   await expect(filterBar.locator(".group-toggle")).toBeHidden();
-  await expectFastAnimation(filterBar.locator(".compact-filter-menu"));
+  if (animated) {
+    await expectFastAnimation(filterBar.locator(".compact-filter-menu"));
+  } else {
+    await expectNoAnimation(filterBar.locator(".compact-filter-menu"));
+  }
 }
 
 async function openCompactFilters(filterBar: Locator): Promise<Locator> {
@@ -143,11 +150,18 @@ async function openCompactFilters(filterBar: Locator): Promise<Locator> {
   return dropdown;
 }
 
-async function expectExpandedFilterBar(filterBar: Locator): Promise<void> {
+async function expectExpandedFilterBar(
+  filterBar: Locator,
+  { animated = false }: { animated?: boolean } = {},
+): Promise<void> {
   await expect(filterBar.locator(".compact-filter-menu .kit-filter-dropdown__btn")).toBeHidden();
   await expect(filterBar.locator(".state-toggle")).toBeVisible();
   await expect(filterBar.locator(".group-toggle")).toBeVisible();
-  await expectFastAnimation(filterBar.locator(".state-toggle"));
+  if (animated) {
+    await expectFastAnimation(filterBar.locator(".state-toggle"));
+  } else {
+    await expectNoAnimation(filterBar.locator(".state-toggle"));
+  }
   const filterMetrics = await filterBar.evaluate((node) => ({
     clientWidth: node.clientWidth,
     scrollWidth: node.scrollWidth,
@@ -177,8 +191,13 @@ async function expectPullLocalFilterIconOnly(filterBar: Locator): Promise<void> 
 async function expectPullLocalFilterLabeled(filterBar: Locator): Promise<void> {
   await expectExpandedFilterBar(filterBar);
   const localFilter = filterBar.locator(".local-filter-menu");
-  await expect(localFilter.locator(".kit-filter-dropdown__trigger-label")).toHaveText("PR filters");
+  await expect(localFilter.locator(".kit-filter-dropdown__trigger-label")).toHaveText("Filter");
   await expect(localFilter.locator(".kit-filter-dropdown__trigger-label")).not.toHaveCSS("display", "none");
+}
+
+async function expectNoAnimation(locator: Locator): Promise<void> {
+  const animationName = await locator.evaluate((node) => getComputedStyle(node).animationName);
+  expect(animationName).toBe("none");
 }
 
 async function expectFastAnimation(locator: Locator): Promise<void> {
@@ -273,7 +292,16 @@ test.describe("collapsible sidebar", () => {
   });
 
   test("pull filters switch at the buffered 431px fit point", async ({ page }) => {
-    await expectCompactFilterBar(await setPersistedSidebarWidth(page, "/pulls", 430, waitForPRList));
+    const compactBar = await setPersistedSidebarWidth(page, "/pulls", 430, waitForPRList);
+    await expectCompactFilterBar(compactBar);
+
+    const handle = sidebarResizeHandle(page);
+    await dragResizeHandle(page, handle, 20);
+    await expectExpandedFilterBar(compactBar, { animated: true });
+
+    await dragResizeHandle(page, handle, -20);
+    await expectCompactFilterBar(compactBar, { animated: true });
+
     await expectExpandedFilterBar(await setPersistedSidebarWidth(page, "/pulls", 431, waitForPRList));
   });
 
@@ -283,7 +311,16 @@ test.describe("collapsible sidebar", () => {
   });
 
   test("issue filters switch at the buffered 442px fit point", async ({ page }) => {
-    await expectCompactFilterBar(await setPersistedSidebarWidth(page, "/issues", 441, waitForIssueList));
+    const compactBar = await setPersistedSidebarWidth(page, "/issues", 441, waitForIssueList);
+    await expectCompactFilterBar(compactBar);
+
+    const handle = sidebarResizeHandle(page);
+    await dragResizeHandle(page, handle, 20);
+    await expectExpandedFilterBar(compactBar, { animated: true });
+
+    await dragResizeHandle(page, handle, -20);
+    await expectCompactFilterBar(compactBar, { animated: true });
+
     await expectExpandedFilterBar(await setPersistedSidebarWidth(page, "/issues", 442, waitForIssueList));
   });
 

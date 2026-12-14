@@ -35,6 +35,17 @@ func TestWorkspaceKataTargetAvailability(t *testing.T) {
 	}
 }
 
+func TestWorkspaceKataTargetsAvailableWithImplicitLocalCatalog(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_DB", "")
+	h := New(Deps{})
+	require.False(t, h.WorkspaceKataTargetsAvailable())
+
+	writeKataProxyRuntimeRecord(t, "http://127.0.0.1:9876")
+	assert.True(t, h.WorkspaceKataTargetsAvailable())
+}
+
 func TestWorkspaceKataTargetsReuseTaskLinks(t *testing.T) {
 	daemon := newKataLinkTestDaemon(t)
 	configureKataLinkTestDaemon(t, daemon.URL)

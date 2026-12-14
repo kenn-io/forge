@@ -110,7 +110,7 @@ test("compact activity controls stay in two rows with the author summarized in F
 
   await page.locator(".item-row").first().locator(".item-title").click();
   await expect(page.locator(".activity-feed--compact")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Filters · long-author-name" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Filter · long-author-name" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Clear author filter long-author-name" })).toHaveCount(0);
 
   const metrics = await page.locator(".activity-feed--compact .controls-bar").evaluate((controls) => {
@@ -227,7 +227,7 @@ for (const [width, expectLabelVisible, expectDetailVisible] of [
 
     await page.locator(".item-row").first().locator(".item-title").click();
     await expect(page.locator(".activity-feed--compact")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filter", exact: true })).toBeVisible();
     await expect(page.locator(".filters-wrap .kit-filter-dropdown__badge")).toHaveText("4");
     await page.evaluate(() => document.fonts.ready);
 

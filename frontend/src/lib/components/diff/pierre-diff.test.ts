@@ -267,7 +267,7 @@ describe("Pierre diff parsing", () => {
   });
 
   it("keeps Pierre diff debug logging disabled by default", () => {
-    window.localStorage.removeItem("kenn-forge:debug:diff");
+    window.localStorage.removeItem("kit-ui:debug:diff");
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
     try {
       parsePierreFileDiff(makeFile("src/foo.ts", "-old line\n+new line"), {
@@ -281,7 +281,7 @@ describe("Pierre diff parsing", () => {
   });
 
   it("emits Pierre diff debug logging when explicitly enabled", () => {
-    window.localStorage.setItem("kenn-forge:debug:diff", "1");
+    window.localStorage.setItem("kit-ui:debug:diff", "1");
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
     try {
       parsePierreFileDiff(makeFile("src/foo.ts", "-old line\n+new line"), {
@@ -289,7 +289,7 @@ describe("Pierre diff parsing", () => {
       });
 
       expect(debug).toHaveBeenCalledWith(
-        "[kenn-forge:diff]",
+        "[kit-ui:diff]",
         "parse sparse context diff",
         expect.objectContaining({
           kind: "sparse",
@@ -297,7 +297,7 @@ describe("Pierre diff parsing", () => {
         }),
       );
     } finally {
-      window.localStorage.removeItem("kenn-forge:debug:diff");
+      window.localStorage.removeItem("kit-ui:debug:diff");
       debug.mockRestore();
     }
   });

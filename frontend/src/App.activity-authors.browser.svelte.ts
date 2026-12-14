@@ -26,7 +26,7 @@ it("keeps the author picker selectable across a live update without rereading ca
       ({ url }) => (url.pathname === "/api/v1/activity/authors" ? jsonResponse({ authors: ["Alice", "Bob"] }) : null),
     ],
   });
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByRole("button", { name: /^Author/ }).click();
   const authors = page.getByRole("dialog", { name: "Author" });
   await expect.element(authors.getByRole("button", { name: "Alice", exact: true })).toBeVisible();

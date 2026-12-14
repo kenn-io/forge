@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/secrettest"
+
 	"go.kenn.io/forge/githubapp"
 
 	"github.com/stretchr/testify/assert"
@@ -92,7 +94,7 @@ func TestMintInstallationToken(t *testing.T) {
 	installID, err := fake.Install(creds.ID, "kenn-io")
 	require.NoError(err)
 
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	keyPath := filepath.Join(secrettest.Dir(t), "app.pem")
 	require.NoError(os.WriteFile(keyPath, []byte(creds.PEM), 0o600))
 
 	token, expires, err := mintInstallationToken(

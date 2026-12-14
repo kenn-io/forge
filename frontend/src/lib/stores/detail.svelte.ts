@@ -2235,11 +2235,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     const update = preparePRContentUpdate(routeRef, number, fields, callbacks, true);
     if (update === undefined) {
       invokeMutationFailure(callbacks.onFailure, "The selected pull request changed before the edit started.");
-      try {
-        callbacks.onSettled?.();
-      } catch {
-        // Presentation callbacks do not own command acceptance.
-      }
+      Effect.runSync(invokeMutationCallback(callbacks.onSettled));
       return;
     }
     let admitted = false;
@@ -2271,7 +2267,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
                 admitted = true;
               }).pipe(Effect.andThen(update.program), Effect.provideService(ProviderMutations, mutations)),
             );
-            if (!admitted) yield* invokeMutationCallback(callbacks.onSettled);
+            if (!admitted) {
+              invokeMutationFailure(callbacks.onFailure, "A newer save replaced this edit.");
+              yield* invokeMutationCallback(callbacks.onSettled);
+            }
           });
     runtime.runCommand(program, {
       operation: "update pull request content",

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AddLocalRepositoryLink from "../shared/AddLocalRepositoryLink.svelte";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { Effect } from "effect";
   import { tick } from "svelte";
@@ -328,14 +329,17 @@
 <SettingsOwnerNotice {owner} subject="Repository sync inventory" />
 
 <div class="repo-import-entry">
-  <Button
-    tone="info"
-    surface="solid"
-    onclick={(event) => {
-      if (event.currentTarget instanceof HTMLButtonElement) importTrigger = event.currentTarget;
-      importOpen = true;
-    }}
-  >Add repositories…</Button>
+  <div class="repo-import-actions">
+    <Button
+      tone="info"
+      surface="solid"
+      onclick={(event) => {
+        if (event.currentTarget instanceof HTMLButtonElement) importTrigger = event.currentTarget;
+        importOpen = true;
+      }}
+    >Add repositories…</Button>
+    <AddLocalRepositoryLink />
+  </div>
   <p>Preview a glob, filter results, and add selected repositories as exact entries.</p>
 </div>
 
@@ -544,6 +548,7 @@
 
 <style>
   .repo-import-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border-muted); }
+  .repo-import-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
   .repo-import-entry p { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .repo-suggestions { display: flex; flex-direction: column; padding-bottom: 12px; border-bottom: 1px solid var(--border-muted); }
   .repo-suggestions > p { margin: 8px 0 0; color: var(--text-muted); font-size: var(--font-size-sm); }

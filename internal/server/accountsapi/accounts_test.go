@@ -19,7 +19,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
-	"golang.org/x/oauth2"
 )
 
 func accountMux(h *Handler) *http.ServeMux {
@@ -27,6 +26,14 @@ func accountMux(h *Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	h.Register(humago.New(mux, huma.DefaultConfig("test", "1")))
 	return mux
+}
+
+// privateTempDir is a data directory no other user can write, whatever the umask.
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	return dir
 }
 
 func accountRequest(t *testing.T, mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
@@ -54,7 +61,7 @@ func (l *contentionLock) Unlock() { l.mu.Unlock() }
 
 func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 	const kind, host = "forgejo", "code.example.org"
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	h := &Handler{
 		List: func(string, string) ([]Account, string) {
 			return []Account{{Kind: kind, Host: host}}, dir
@@ -101,7 +108,7 @@ func TestConnectAccountValidatesAndWritesTokenPerHost(t *testing.T) {
 		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
 	t.Run("separate hosts", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := privateTempDir(t)
 		paths := map[string]string{}
 		h := &Handler{
 			List:     func(string, string) ([]Account, string) { return nil, dir },
@@ -132,7 +139,7 @@ func TestConnectAccountRestartResultIsScopedToReadyHost(t *testing.T) {
 		{"app github", "github", "github.com", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := privateTempDir(t)
 			connected := false
 			h := &Handler{
 				List: func(string, string) ([]Account, string) {
@@ -165,7 +172,7 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 		existing bool
 	}{{"new token", false}, {"existing token", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := privateTempDir(t)
 			path := filepath.Join(dir, "provider-tokens", "github-github.com.token")
 			if tc.existing {
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -196,7 +203,7 @@ func TestConnectAccountFailureRestoresToken(t *testing.T) {
 }
 
 func TestConcurrentConnectRejectsDifferentGitHubIdentity(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	firstStarted, releaseFirst := make(chan struct{}), make(chan struct{})
 	defer close(releaseFirst)
 	var published atomic.Bool
@@ -244,9 +251,39 @@ func TestConcurrentConnectRejectsDifferentGitHubIdentity(t *testing.T) {
 	require.Equal(t, "first", string(data))
 }
 
-func TestGitHubSignInUnavailableWithoutClientID(t *testing.T) {
-	h := &Handler{List: func(string, string) ([]Account, string) { return nil, t.TempDir() }, Device: &oauth2.Config{}}
-	mux := accountMux(h)
-	require.Contains(t, accountRequest(t, mux, http.MethodGet, "/accounts", "").Body.String(), `"githubSignIn":false`)
-	require.Equal(t, http.StatusServiceUnavailable, accountRequest(t, mux, http.MethodPost, "/accounts/github/device", "").Code)
+func TestConnectAccountRejectsUnreadableSavedToken(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX mode bits")
+	}
+	for _, tc := range []struct{ name, writable string }{
+		{"data directory", "."},
+		{"token folder", "provider-tokens"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := privateTempDir(t)
+			tokens := filepath.Join(dir, "provider-tokens")
+			require.NoError(t, os.Mkdir(tokens, 0o700))
+			path := filepath.Join(tokens, "forgejo-code.example.org.token")
+			require.NoError(t, os.WriteFile(path, []byte("old-token"), 0o600))
+			require.NoError(t, os.Chmod(filepath.Join(dir, tc.writable), 0o770))
+			connects := 0
+			h := &Handler{
+				List:     func(string, string) ([]Account, string) { return nil, dir },
+				Validate: func(context.Context, string, string, string) (string, error) { return "user", nil },
+				Connect:  func(context.Context, string, string, string) (bool, error) { connects++; return false, nil },
+			}
+
+			res := accountRequest(t, accountMux(h), http.MethodPost, "/accounts",
+				`{"kind":"forgejo","host":"code.example.org","token":"new-token"}`)
+
+			require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
+			require.Contains(t, res.Body.String(), "token file")
+			require.Contains(t, res.Body.String(), "provider-tokens")
+			require.NotContains(t, res.Body.String(), dir)
+			require.Zero(t, connects)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "old-token", string(data))
+		})
+	}
 }

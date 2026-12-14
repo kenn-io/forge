@@ -51,6 +51,7 @@
   } from "../../stores/sidebar.svelte.js";
   import { openPalette } from "../../stores/keyboard/palette-state.svelte.js";
   import { syncRepoForRoute } from "../../utils/repoSelectionSync.js";
+  import { hasHostTheme } from "../../stores/theme.svelte.js";
 
   interface Props {
     onheightchange?: ((height: number) => void) | undefined;
@@ -107,7 +108,7 @@
     | "pulls"
     | "issues"
     | "workspaces";
-  type NavValue = NavDestination | "queues" | "worklists" | "settings" | "design-system";
+  type NavValue = NavDestination | "queues" | "worklists" | "design-system";
 
   const modeNavOptions: { value: NavDestination; label: string; mode: ModeKey }[] = [
     { value: "activity", label: "Activity", mode: "activity" },
@@ -252,9 +253,8 @@
     navigate("/settings");
   }
 
-  // Settings and the design-system gallery are not modes, but while one of
-  // those pages is current it needs a tab entry: the collapsed dropdown
-  // otherwise presents the first mode as the current page.
+  // The design-system gallery is not a mode, but while it is current it needs
+  // a tab entry: the collapsed dropdown otherwise has no name for the page.
   const tabs: TopBarTab[] = $derived.by(() => {
     const entries: TopBarTab[] = modeNavOptions
       .filter((option) => settings.isModeVisible(option.mode))
@@ -266,9 +266,6 @@
     entries.push({ id: "worklists", label: "Worklists" });
     if (getPage() === "design-system") {
       entries.push({ id: "design-system", label: "Design system" });
-    }
-    if (getPage() === "settings") {
-      entries.push({ id: "settings", label: "Settings" });
     }
 
     return entries;
@@ -345,7 +342,6 @@
     else if (destination === "worklists") {
       if (getPage() !== "worklists") navigate(buildWorklistsRoute());
     }
-    else if (destination === "settings") navigate("/settings");
     else if (destination === "design-system") navigate("/design-system");
   }
 
@@ -359,7 +355,6 @@
     else if (value === "workspaces") navigateTab("workspaces");
     else if (value === "queues") navigateTab("queues");
     else if (value === "worklists") navigateTab("worklists");
-    else if (value === "settings") navigateTab("settings");
     else if (value === "design-system") navigateTab("design-system");
   }
 </script>
@@ -375,6 +370,7 @@
     bind:collapsed={tabsCollapsed}
     centerTabs
     ariaLabel="Page"
+    {...getPage() === "settings" ? { noCurrentLabel: "Settings" } : {}}
     onchange={handleTabChange}
   >
   {#snippet left()}
@@ -390,10 +386,13 @@
         />
       </HeaderIconButton>
     {/if}
-    <span class="brand">
-      <img class="app-icon" src={appIconSrc} alt="" aria-hidden="true" />
-      <span class="logo">kenn-forge</span>
-    </span>
+    <!-- A host app's tab already names the app. -->
+    {#if !hasHostTheme()}
+      <span class="brand">
+        <img class="app-icon" src={appIconSrc} alt="" aria-hidden="true" />
+        <span class="logo">kenn-forge</span>
+      </span>
+    {/if}
     <div class="header-selectors">
       <ForgeSelector />
       {#if showProviderRepoSelector}

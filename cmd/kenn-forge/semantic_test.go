@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -37,43 +37,50 @@ func TestResolveSemanticEndpoint(t *testing.T) {
 	}
 }
 
-func TestResolveSemanticCustomizedNomicRequiresConsent(t *testing.T) {
-	installed := false
-	deps := localEmbeddingDeps{
-		endpoint: func(context.Context, embedlocal.Options) (string, error) {
-			if !installed {
-				return "", embedlocal.ErrNotFound
+func TestResolveSemanticInstallConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		approved    bool
+	}{
+		{"default model", "", false},
+		{"Granite", embedlocal.Granite30MModel, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installed := false
+			deps := localEmbeddingDeps{
+				endpoint: func(context.Context, embedlocal.Options) (string, error) {
+					if !installed {
+						return "", embedlocal.ErrNotFound
+					}
+					return "http://127.0.0.1:1234/v1", nil
+				},
+				install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+					assert.Equal(t, tc.model, opts.Model)
+					if tc.approved {
+						require.NotNil(t, opts.Confirm)
+						approved, err := opts.Confirm(ctx, 100)
+						require.NoError(t, err)
+						assert.True(t, approved)
+					} else {
+						assert.Nil(t, opts.Confirm)
+					}
+					installed = true
+					return embedlocal.Installation{}, nil
+				},
 			}
-			return "http://127.0.0.1:1234/v1", nil
-		},
-		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			assert.Equal(t, "nomic-embed-text", opts.Model)
-			assert.Nil(t, opts.Confirm)
-			installed = true
-			return embedlocal.Installation{}, nil
-		},
+			_, _, err := deps.resolveSemantic(t.Context(), true, tc.model)
+			require.NoError(t, err)
+			assert.True(t, installed)
+		})
 	}
-	_, _, err := deps.resolveSemantic(t.Context(), true, "nomic-embed-text")
-	require.NoError(t, err)
-	assert.True(t, installed)
 }
 
 func TestSearchByMeaningOptionsUseSelectedModel(t *testing.T) {
-	if config.DefaultLocalEmbeddingRecipe().Model != embedlocal.Granite30MModel {
-		t.Skip("Granite is unavailable on Intel Macs")
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	_, selection, err := openSemanticSearch(t.Context(), &config.Config{}, nil, localEmbeddingDeps{})
-	require.NoError(t, err)
+	selection := server.SearchByMeaningSelection{Model: embedlocal.Granite30MModel}
 	installed := false
 	deps := localEmbeddingDeps{
 		endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
-			if !installed {
-				return "", embedlocal.ErrNotFound
-			}
 			return "http://127.0.0.1:1234/v1", nil
 		},
 		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
@@ -88,7 +95,7 @@ func TestSearchByMeaningOptionsUseSelectedModel(t *testing.T) {
 		assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
 		return embedlocal.Status{}, nil
 	})
-	_, err = options.Inspect(t.Context(), false)
+	_, err := options.Inspect(t.Context(), false)
 	require.NoError(t, err)
 	_, err = options.Install(t.Context(), false, nil, nil)
 	require.NoError(t, err)

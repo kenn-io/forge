@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,14 +18,22 @@ func TestUpgradeStockNomic(t *testing.T) {
 	}{
 		{"builtin", "builtin", stock, true},
 		{"auto", "auto", stock, true},
+		{"no local mode", "", stock, false},
 		{"endpoint", "auto", stock + "base_url = \"http://127.0.0.1:11434/v1\"\n", false},
 		{"prefix", "builtin", "model = \"nomic-embed-text\"\ndims = 768\ndocument_prefix = \"custom\"\nquery_prefix = \"search_query: \"\n", false},
 		{"width", "builtin", "model = \"nomic-embed-text\"\ndims = 512\nrequest_dimensions = true\n", false},
 		{"alias", "builtin", "model = \"nomic-embed-text:latest\"\ndims = 768\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, saved := roundTripConfigString(t, fmt.Sprintf("local_embeddings = %q\n[embeddings]\n%s", tc.mode, tc.recipe))
-			if tc.upgrade && graniteServed() {
+			content := fmt.Sprintf("local_embeddings = %q\n[embeddings]\n%s", tc.mode, tc.recipe)
+			if tc.mode == "" {
+				cfg, err := decodeConfig("", []byte("[embeddings]\n"+tc.recipe), Overrides{})
+				require.NoError(t, err)
+				assert.Equal(t, stockNomicRecipe, cfg.Embeddings)
+				return
+			}
+			cfg, saved := roundTripConfigString(t, content)
+			if tc.upgrade && (runtime.GOOS != "darwin" || runtime.GOARCH != "amd64") {
 				assert.Equal(t, DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
 			} else {
 				assert.NotEqual(t, embedlocal.Granite30MModel, cfg.Embeddings.Model)
@@ -32,9 +41,6 @@ func TestUpgradeStockNomic(t *testing.T) {
 			assert.Equal(t, cfg.Embeddings, saved.Embeddings)
 		})
 	}
-	cfg, err := decodeConfig("", []byte("[embeddings]\n"+stock), Overrides{})
-	require.NoError(t, err)
-	assert.Equal(t, stockNomicRecipe, cfg.Embeddings)
 }
 
 func TestLocalEmbeddingCompatibility(t *testing.T) {

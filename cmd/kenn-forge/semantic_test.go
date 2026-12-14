@@ -81,6 +81,9 @@ func TestSearchByMeaningOptionsUseSelectedModel(t *testing.T) {
 	deps := localEmbeddingDeps{
 		endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+			if !installed {
+				return "", embedlocal.ErrNotFound
+			}
 			return "http://127.0.0.1:1234/v1", nil
 		},
 		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {

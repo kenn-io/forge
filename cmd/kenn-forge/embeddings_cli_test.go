@@ -25,6 +25,9 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 	installed := false
 	deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.False(t, opts.SkipOllama)
+		if !installed {
+			return "", embedlocal.ErrNotFound
+		}
 		return "http://127.0.0.1:1234/v1", nil
 	}, install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		assert.Equal(t, config.LocalEmbeddingModel(config.DefaultLocalEmbeddingRecipe()), opts.Model)
@@ -212,10 +215,9 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 func TestLocalEmbeddingsCachedResolution(t *testing.T) {
 	for _, tc := range []struct {
 		name, model string
-		calls       int
 	}{
-		{"default model", "", 2},
-		{"Granite", embedlocal.Granite30MModel, 1},
+		{"default model", ""},
+		{"Granite", embedlocal.Granite30MModel},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -225,7 +227,7 @@ func TestLocalEmbeddingsCachedResolution(t *testing.T) {
 					assert.True(t, opts.SkipOllama)
 					assert.Equal(t, tc.model, opts.Model)
 					calls++
-					if !installed && tc.model == "" {
+					if !installed {
 						return "", embedlocal.ErrNotFound
 					}
 					assert.True(t, installed)
@@ -242,9 +244,30 @@ func TestLocalEmbeddingsCachedResolution(t *testing.T) {
 			endpoint, err := deps.resolve(t.Context(), true, tc.model, nil, nil)
 			require.NoError(t, err)
 			assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
-			assert.Equal(t, tc.calls, calls)
+			assert.Equal(t, 2, calls)
 		})
 	}
+}
+
+func TestLocalEmbeddingsReuseRunningGranite(t *testing.T) {
+	installs := 0
+	deps := localEmbeddingDeps{
+		endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+			assert.True(t, opts.SkipOllama)
+			return "http://127.0.0.1:1234/v1", nil
+		},
+		install: func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			installs++
+			return embedlocal.Installation{}, nil
+		},
+	}
+	for range 3 {
+		endpoint, err := deps.resolve(t.Context(), true, embedlocal.Granite30MModel, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
+	}
+	assert.Zero(t, installs)
 }
 
 func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
@@ -361,6 +384,9 @@ func TestLocalEmbeddingsMigratesStockNomic(t *testing.T) {
 	deps := localEmbeddingDeps{
 		endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+			if !installed {
+				return "", embedlocal.ErrNotFound
+			}
 			return "http://127.0.0.1:1234/v1", nil
 		},
 		install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {

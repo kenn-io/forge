@@ -275,7 +275,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.8.0"
+          version: "1.9.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -344,7 +344,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.8.0"
+          version: "1.9.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -583,7 +583,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.8.0"
+          version: "1.9.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -1134,7 +1134,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.8.0"
+          version: "1.9.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -1463,7 +1463,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          version: "1.8.0"
+          version: "1.9.0"
           node-version-file: package.json
           cache: false
           run-install: false

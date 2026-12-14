@@ -38,9 +38,8 @@
   // Open the clicked link itself, keeping a fragment such as a comment anchor,
   // only when it is the item's canonical URL, so a crafted link can't open elsewhere.
   const providerURL = $derived(
-    offer?.ref.externalUrl && /^https?:\/\//.test(offer.ref.externalUrl) &&
-      offer.ref.externalUrl.split("#")[0]?.replace(/^https?:\/\//, "") === canonicalURL?.replace(/^https?:\/\//, "")
-      ? offer.ref.externalUrl
+    offer?.ref.externalUrl?.split("#")[0]?.replace(/^https?:/, "") === canonicalURL?.replace(/^https?:/, "")
+      ? offer?.ref.externalUrl
       : canonicalURL,
   );
 

@@ -10,8 +10,6 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Upload from "@lucide/svelte/icons/upload";
   import { Effect, Option } from "effect";
-  import { listAccounts } from "../../api/generated/accounts/accounts.js";
-  import type { Account } from "../../api/generated/models/account.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { DocsRoute } from "../../api/docs/route.js";
   import {
@@ -34,7 +32,7 @@
   import { buildFolderIndex, type FolderIndex } from "../../api/docs/folderLinks";
   import { docsHref } from "../../api/docs/route.js";
   import { withBasePath } from "../../stores/router.svelte.js";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { createKataDaemonsStore } from "../../stores/kata-daemons.svelte.js";
   import DocMarkdownView, { type DocMarkdownState, type HeadingEntry } from "./DocMarkdownView.svelte";
   import DocOutline from "./DocOutline.svelte";
@@ -81,16 +79,6 @@
   const runtime = getAppRuntime();
   const { settings } = getStores();
   const kataDaemons = createKataDaemonsStore();
-  // Connected accounts name provider hosts that no configured repository does yet.
-  let accounts = $state<readonly Account[]>([]);
-  let accountsLoad: symbol | null = null;
-  onMount(() => {
-    const load = (accountsLoad = Symbol());
-    listAccounts()
-      .then((result) => { if (accountsLoad === load) accounts = result.accounts; })
-      .catch(() => {});
-    return () => { accountsLoad = null; };
-  });
   const docsOwner = makeDocsOwner("docs-workspace");
   const docsPresentationSurface = "docs-workspace";
 
@@ -1750,13 +1738,10 @@
                 index: folderIndex,
                 buildDocURL,
                 buildBlobURL,
-                providerContexts: [
-                  ...settings.getConfiguredRepos().map((repo) => ({
-                    provider: repo.provider,
-                    platformHost: repo.platform_host,
-                  })),
-                  ...accounts.map((account) => ({ provider: account.kind, platformHost: account.host })),
-                ],
+                providerContexts: settings.getConfiguredRepos().map((repo) => ({
+                  provider: repo.provider,
+                  platformHost: repo.platform_host,
+                })),
               }}
               onState={handleMarkdownState}
               onSelectDoc={selectDoc}

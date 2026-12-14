@@ -174,6 +174,7 @@ func (s *Syncer) SetRepos(repos []RepoRef) {
 		s.reposMu.Lock()
 		s.repos = slices.Clone(repos)
 		s.reposMu.Unlock()
+		s.notifyRelayReposChanged()
 		s.refreshRepoProblemStatus()
 		s.WakeArchive()
 	}
@@ -203,6 +204,7 @@ func (s *Syncer) SetReposWithContext(ctx context.Context, repos []RepoRef, retry
 	s.reposMu.Lock()
 	s.repos = slices.Clone(repos)
 	s.reposMu.Unlock()
+	s.notifyRelayReposChanged()
 	s.refreshRepoProblemStatus()
 	s.WakeArchive()
 	return nil

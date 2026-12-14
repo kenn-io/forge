@@ -173,3 +173,24 @@ func TestEmbeddingsChangeRequiresRestart(t *testing.T) {
 	local.LocalEmbeddings = "auto"
 	require.True(t, snapshot.RestartRequiredFor(&local))
 }
+
+func TestRelayChangesRequireRestartAndDetachOnClone(t *testing.T) {
+	require := require.New(t)
+	boot := &config.Config{
+		Relays: []config.Relay{
+			{URL: "https://relay-acme.example.com", Owners: []string{"acme"}},
+			{URL: "https://relay-widgets.example.com", Owners: []string{"widgets"}},
+		},
+	}
+	snapshot := SnapshotStartupConfig(boot)
+	require.False(snapshot.RestartRequiredFor(boot))
+
+	cloned := CloneReloadedConfig(boot)
+	cloned.Relays[0].Owners[0] = "mutated"
+	require.Equal("acme", boot.Relays[0].Owners[0], "cloning must detach relay owner slices")
+	require.True(snapshot.RestartRequiredFor(&cloned), "changing relay owners requires a restart")
+
+	added := CloneReloadedConfig(boot)
+	added.Relays = append(added.Relays, config.Relay{URL: "https://relay-other.example.com"})
+	require.True(snapshot.RestartRequiredFor(&added), "adding a relay requires a restart")
+}

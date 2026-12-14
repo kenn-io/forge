@@ -1184,7 +1184,7 @@ type Config struct {
 	Workspaces        Workspaces               `toml:"workspaces"`
 	Issues            Issues                   `toml:"issues"`
 	Notifications     Notifications            `toml:"notifications"`
-	Relay             Relay                    `toml:"relay"`
+	Relays            []Relay                  `toml:"relay"`
 	Terminal          Terminal                 `toml:"terminal"`
 	ACP               ACP                      `toml:"acp"`
 	Modes             ModeVisibility           `toml:"modes"`
@@ -1220,6 +1220,9 @@ type Config struct {
 	// upgradedRepositoryIDs records that load converted text repository
 	// IDs from an older release, so the file should be saved once.
 	upgradedRepositoryIDs bool
+	// upgradedRelay records that load converted a single [relay] table into
+	// [[relay]], so startup saves the file once.
+	upgradedRelay bool
 }
 
 // API configures the HTTP API surface.
@@ -1520,6 +1523,11 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
 	}
 	cfg.upgradedRepositoryIDs = upgraded
+	text, upgradedRelay, err := upgradeLegacyRelay(text)
+	if err != nil {
+		return nil, fmt.Errorf("parsing config %s: %w", path, err)
+	}
+	cfg.upgradedRelay = upgradedRelay
 	meta, err := toml.Decode(text, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
@@ -1657,7 +1665,7 @@ func (c *Config) validate() error {
 	if err := c.validateDevboxes(); err != nil {
 		return err
 	}
-	if err := c.Relay.Validate(); err != nil {
+	if err := c.validateRelays(); err != nil {
 		return err
 	}
 	if c.LocalEmbeddings != "" && c.LocalEmbeddings != "auto" && c.LocalEmbeddings != "builtin" {
@@ -4226,7 +4234,7 @@ type configFile struct {
 	GitHubApps                  []GitHubAppConfig        `toml:"github_apps,omitempty"`
 	Activity                    Activity                 `toml:"activity"`
 	Notifications               Notifications            `toml:"notifications,omitempty"`
-	Relay                       Relay                    `toml:"relay,omitempty"`
+	Relays                      []Relay                  `toml:"relay,omitempty"`
 	Terminal                    Terminal                 `toml:"terminal,omitempty"`
 	ACP                         ACP                      `toml:"acp,omitempty"`
 	Modes                       ModeVisibility           `toml:"modes,omitempty"`
@@ -4319,7 +4327,7 @@ func (c *Config) Save(path string) error {
 		GitHubApps:                  cfg.GitHubApps,
 		Activity:                    cfg.Activity,
 		Notifications:               cfg.Notifications,
-		Relay:                       cfg.Relay,
+		Relays:                      cfg.Relays,
 		Terminal:                    cfg.Terminal,
 		ACP:                         cfg.ACP,
 		Modes:                       cfg.Modes,
@@ -4406,6 +4414,7 @@ func (c *Config) copyForSave() Config {
 	for i := range cfg.ExternalContext {
 		cfg.ExternalContext[i].Command = slices.Clone(c.ExternalContext[i].Command)
 	}
+	cfg.Relays = CloneRelays(c.Relays)
 	cfg.API.TailscaleServe.AllowedUsers = slices.Clone(c.API.TailscaleServe.AllowedUsers)
 	if c.Fleet.Hub != nil {
 		hub := *c.Fleet.Hub

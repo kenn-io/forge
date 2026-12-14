@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,11 +19,21 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-// RelayStatus is a process-local view of the subscription, carried with sync status.
+// RelayEndpointStatus is a process-local view of one relay subscription.
+type RelayEndpointStatus struct {
+	URL          string   `json:"url"`
+	Owners       []string `json:"owners,omitempty"`
+	Connected    bool     `json:"connected"`
+	Incompatible bool     `json:"incompatible,omitempty"`
+}
+
+// RelayStatus is a process-local view of the active relay subscriptions,
+// carried with sync status.
 type RelayStatus struct {
-	Connected    bool            `json:"connected"`
-	Incompatible bool            `json:"incompatible,omitempty"`
-	Recent       []RelayActivity `json:"recent"`
+	Connected    bool                  `json:"connected"`
+	Incompatible bool                  `json:"incompatible,omitempty"`
+	Endpoints    []RelayEndpointStatus `json:"endpoints,omitempty"`
+	Recent       []RelayActivity       `json:"recent"`
 }
 
 type RelayActivity struct {
@@ -35,6 +47,7 @@ type RelayActivity struct {
 // RelayOptions configures one relay subscription owned by RunRelay.
 type RelayOptions struct {
 	URL    string
+	Owners []string
 	Client *http.Client
 	// Backoff paces reconnect attempts. Nil selects jittered exponential
 	// backoff from one second to a 30-second ceiling.
@@ -54,17 +67,105 @@ const (
 	relayWorkflowReserve = 256
 )
 
-func (s *Syncer) updateRelayStatus(update func(*RelayStatus)) {
+type relayEndpointState struct {
+	gen          uint64
+	connected    bool
+	incompatible bool
+}
+
+type relayRunState struct {
+	relays []RelayOptions
+	active map[int]relayEndpointState
+	recent []RelayActivity
+}
+
+func (s *Syncer) notifyRelayReposChanged() {
+	if s.relayReposCh == nil {
+		return
+	}
+	select {
+	case s.relayReposCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Syncer) activeRelaySet(relays []RelayOptions) map[int]bool {
+	trackedOwners := make(map[string]struct{})
+	for _, repo := range s.TrackedRepos() {
+		if repo.Archived || repoPlatform(repo) != platform.KindGitHub || !strings.EqualFold(repoHost(repo), "github.com") {
+			continue
+		}
+		trackedOwners[strings.ToLower(strings.TrimSpace(repo.Owner))] = struct{}{}
+	}
+	wanted := make(map[int]bool, len(relays))
+	for i, relay := range relays {
+		if len(relay.Owners) == 0 {
+			wanted[i] = true
+			continue
+		}
+		for _, owner := range relay.Owners {
+			if _, ok := trackedOwners[strings.ToLower(strings.TrimSpace(owner))]; ok {
+				wanted[i] = true
+				break
+			}
+		}
+	}
+	return wanted
+}
+
+func (s *Syncer) publishRelayStateLocked(state *relayRunState) {
+	if len(state.active) == 0 {
+		if s.Status().Relay != nil {
+			status := *s.Status()
+			status.Relay = nil
+			s.storeStatusLocked(&status)
+		}
+		return
+	}
+	endpoints := make([]RelayEndpointStatus, 0, len(state.active))
+	allConnected := true
+	anyIncompatible := false
+	for i, relay := range state.relays {
+		ep, ok := state.active[i]
+		if !ok {
+			continue
+		}
+		if !ep.connected {
+			allConnected = false
+		}
+		if ep.incompatible {
+			anyIncompatible = true
+		}
+		endpoints = append(endpoints, RelayEndpointStatus{
+			URL:          relay.URL,
+			Owners:       slices.Clone(relay.Owners),
+			Connected:    ep.connected,
+			Incompatible: ep.incompatible,
+		})
+	}
+	recent := make([]RelayActivity, len(state.recent))
+	copy(recent, state.recent)
+	status := *s.Status()
+	status.Relay = &RelayStatus{
+		Connected:    allConnected,
+		Incompatible: anyIncompatible,
+		Endpoints:    endpoints,
+		Recent:       recent,
+	}
+	s.storeStatusLocked(&status)
+}
+
+func (s *Syncer) updateRelayEndpointState(state *relayRunState, index int, gen uint64, connected, incompatible bool) {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
-	status := *s.Status()
-	relay := RelayStatus{Recent: []RelayActivity{}}
-	if status.Relay != nil {
-		relay = *status.Relay
+	ep, ok := state.active[index]
+	if !ok || ep.gen != gen {
+		return
 	}
-	update(&relay)
-	status.Relay = &relay
-	s.publishStatusLocked(&status)
+	ep.connected = connected
+	ep.incompatible = incompatible
+	state.active[index] = ep
+	s.publishRelayStateLocked(state)
 }
 
 // SetOnRelayRefresh installs the callback before the subscription starts.
@@ -72,25 +173,121 @@ func (s *Syncer) SetOnRelayRefresh(fn func(context.Context, int64, string, int))
 	s.onRelayRefresh = fn
 }
 
-// RunRelay keeps one subscription open until ctx ends, reconnecting with
-// backoff. Hints are refreshed in arrival order by a single worker so a slow
-// provider call never stalls the connection.
-func (s *Syncer) RunRelay(ctx context.Context, options RelayOptions) {
+// RunRelay keeps configured relay subscriptions open until ctx ends, routing
+// hints through their per-owner partitions and refreshing hints in arrival
+// order via a single worker so slow provider calls never stall any connection.
+// Relays with explicit Owners connect only while at least one active
+// github.com repository under those owners is tracked.
+func (s *Syncer) RunRelay(ctx context.Context, relays ...RelayOptions) {
+	if len(relays) == 0 {
+		return
+	}
+	assigned := make(map[string]int)
+	for i, relay := range relays {
+		for _, owner := range relay.Owners {
+			lower := strings.ToLower(strings.TrimSpace(owner))
+			if lower == "" {
+				continue
+			}
+			if _, exists := assigned[lower]; !exists {
+				assigned[lower] = i
+			}
+		}
+	}
+	allowsFor := func(index int) func(string) bool {
+		scoped := len(relays[index].Owners) > 0
+		return func(owner string) bool {
+			if ownerIndex, ok := assigned[strings.ToLower(strings.TrimSpace(owner))]; ok {
+				return ownerIndex == index
+			}
+			return !scoped
+		}
+	}
+
+	state := &relayRunState{
+		relays: relays,
+		active: make(map[int]relayEndpointState, len(relays)),
+	}
+	queue := &relayQueue{signal: make(chan struct{}, 1)}
+	var workers sync.WaitGroup
+	workers.Go(func() { s.drainRelayQueue(ctx, queue) })
+	defer workers.Wait()
+
+	running := make(map[int]context.CancelFunc, len(relays))
+	defer func() {
+		for _, cancel := range running {
+			cancel()
+		}
+	}()
+	var nextGen uint64
+	reconcile := func() {
+		wanted := s.activeRelaySet(relays)
+		changed := false
+		for i, cancel := range running {
+			if wanted[i] {
+				continue
+			}
+			cancel()
+			delete(running, i)
+			s.statusMu.Lock()
+			delete(state.active, i)
+			s.statusMu.Unlock()
+			changed = true
+		}
+		for i, relay := range relays {
+			if !wanted[i] || running[i] != nil {
+				continue
+			}
+			subCtx, subCancel := context.WithCancel(ctx)
+			running[i] = subCancel
+			nextGen++
+			gen := nextGen
+			s.statusMu.Lock()
+			state.active[i] = relayEndpointState{gen: gen}
+			s.statusMu.Unlock()
+			allows := allowsFor(i)
+			workers.Go(func() {
+				s.runRelaySubscription(subCtx, i, gen, relay, allows, queue, state)
+			})
+			changed = true
+		}
+		if changed {
+			s.statusMu.Lock()
+			s.publishRelayStateLocked(state)
+			s.statusMu.Unlock()
+		}
+	}
+
+	reconcile()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.relayReposCh:
+			reconcile()
+		}
+	}
+}
+
+func (s *Syncer) runRelaySubscription(
+	ctx context.Context,
+	index int,
+	gen uint64,
+	options RelayOptions,
+	allows func(string) bool,
+	queue *relayQueue,
+	state *relayRunState,
+) {
 	policy := options.Backoff
 	if policy == nil {
 		exponential := backoff.NewExponentialBackOff()
 		exponential.InitialInterval = time.Second
 		exponential.MaxInterval = maxRelayRetryDelay
 		exponential.RandomizationFactor = 0.2
+		exponential.Reset()
 		policy = exponential
 	}
-	policy.Reset()
-	queue := &relayQueue{signal: make(chan struct{}, 1)}
-	var workers sync.WaitGroup
-	workers.Go(func() { s.drainRelayQueue(ctx, queue) })
-	defer workers.Wait()
-	s.updateRelayStatus(func(status *RelayStatus) { status.Connected = false })
-	var sequence int64
+	connected, incompatible := false, false
 	// An outage logs one warning and, once a subscription is accepted again,
 	// one reconnect notice. Only a stream that stays up ends the outage, so a
 	// relay that accepts and drops at once cannot fill the log.
@@ -101,17 +298,29 @@ func (s *Syncer) RunRelay(ctx context.Context, options RelayOptions) {
 		// Test err itself: NilAway cannot see through accepted that stream is set.
 		if err == nil {
 			if warned && !announced {
-				slog.Info("relay subscription reconnected")
+				slog.Info("relay subscription reconnected", "url", options.URL)
 				announced = true
 			}
 			opened := time.Now()
-			s.updateRelayStatus(func(status *RelayStatus) { status.Connected = true })
+			connected = true
+			s.updateRelayEndpointState(state, index, gen, true, incompatible)
 			err = stream.Read(func(hint activityrelay.Hint) {
-				if s.Status().Relay.Incompatible {
-					s.updateRelayStatus(func(status *RelayStatus) { status.Incompatible = false })
+				if incompatible {
+					incompatible = false
+					s.updateRelayEndpointState(state, index, gen, true, false)
 				}
-				sequence++
-				s.receiveRelayHint(hint, sequence, queue)
+				s.receiveRelayHint(hint, allows, func(activity RelayActivity) {
+					s.statusMu.Lock()
+					defer s.statusMu.Unlock()
+					ep, ok := state.active[index]
+					if !ok || ep.gen != gen {
+						return
+					}
+					s.relaySeq++
+					activity.ID = s.relaySeq
+					state.recent = append([]RelayActivity{activity}, state.recent[:min(maxRelayRecent-1, len(state.recent))]...)
+					s.publishRelayStateLocked(state)
+				}, queue)
 			})
 			_ = stream.Close()
 			// An accepted stream that dies at once is still a failure; only a
@@ -122,15 +331,15 @@ func (s *Syncer) RunRelay(ctx context.Context, options RelayOptions) {
 				warned, announced = false, false
 			}
 		}
-		incompatible := errors.Is(err, activityrelay.ErrIncompatible)
-		if incompatible && !s.Status().Relay.Incompatible {
-			slog.Warn("relay message format is incompatible; update Forge and the relay to compatible versions")
+		errIncompatible := errors.Is(err, activityrelay.ErrIncompatible)
+		if errIncompatible && !incompatible {
+			slog.Warn("relay message format is incompatible; update Forge and the relay to compatible versions", "url", options.URL)
 		}
-		if status := s.Status().Relay; status.Connected || (incompatible && !status.Incompatible) {
-			s.updateRelayStatus(func(status *RelayStatus) {
-				status.Connected = false
-				status.Incompatible = status.Incompatible || incompatible
-			})
+		nextIncompatible := incompatible || errIncompatible
+		if connected || nextIncompatible != incompatible {
+			connected = false
+			incompatible = nextIncompatible
+			s.updateRelayEndpointState(state, index, gen, false, incompatible)
 		}
 		if ctx.Err() != nil {
 			return
@@ -138,19 +347,19 @@ func (s *Syncer) RunRelay(ctx context.Context, options RelayOptions) {
 		if !warned {
 			warned = true
 			switch {
-			case incompatible:
+			case errIncompatible:
 				// The incompatibility warning covers this outage.
 			case accepted:
-				slog.Warn("relay subscription dropped; reconnecting, normal syncing continues", "err", err)
+				slog.Warn("relay subscription dropped; reconnecting, normal syncing continues", "url", options.URL, "err", err)
 			default:
-				slog.Warn("cannot reach relay; retrying, normal syncing continues", "err", err)
+				slog.Warn("cannot reach relay; retrying, normal syncing continues", "url", options.URL, "err", err)
 			}
 		}
 		delay := policy.NextBackOff()
 		if delay == backoff.Stop {
 			delay = maxRelayRetryDelay
 		}
-		slog.Debug("retrying relay subscription", "next", delay, "err", err)
+		slog.Debug("retrying relay subscription", "url", options.URL, "next", delay, "err", err)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -161,21 +370,27 @@ func (s *Syncer) RunRelay(ctx context.Context, options RelayOptions) {
 	}
 }
 
-func (s *Syncer) receiveRelayHint(hint activityrelay.Hint, id int64, queue *relayQueue) {
+func (s *Syncer) receiveRelayHint(
+	hint activityrelay.Hint,
+	allows func(string) bool,
+	record func(RelayActivity),
+	queue *relayQueue,
+) {
 	if !s.SyncEnabled() {
 		return
 	}
 	repo, ok := s.trackedRepoByProviderKey(platform.KindGitHub, hint.Host, platform.RepositoryIDKey(hint.RepositoryID))
-	if !ok || repo.Archived {
+	if !ok || repo.Archived || (allows != nil && !allows(repo.Owner)) {
 		return
 	}
-	activity := RelayActivity{
-		ID: id, Repository: repo.Owner + "/" + repo.Name,
-		Target: hint.Target, Number: hint.Number, ReceivedAt: s.now().UTC(),
+	if record != nil {
+		record(RelayActivity{
+			Repository: repo.Owner + "/" + repo.Name,
+			Target:     hint.Target,
+			Number:     hint.Number,
+			ReceivedAt: s.now().UTC(),
+		})
 	}
-	s.updateRelayStatus(func(status *RelayStatus) {
-		status.Recent = append([]RelayActivity{activity}, status.Recent[:min(maxRelayRecent-1, len(status.Recent))]...)
-	})
 	queue.push(hint)
 }
 

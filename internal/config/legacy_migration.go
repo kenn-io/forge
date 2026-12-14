@@ -35,15 +35,16 @@ func LoadOrCreateWithOverrides(path string, overrides Overrides) (*Config, error
 		return nil, err
 	}
 	cfg, err := LoadWithOverrides(path, overrides)
-	if err != nil || !cfg.upgradedRepositoryIDs {
+	if err != nil || (!cfg.upgradedRepositoryIDs && !cfg.upgradedRelay) {
 		return cfg, err
 	}
-	// Persist the integer IDs so later releases can read the file without
-	// the text conversion.
+	// Persist in-place schema upgrades (integer repository IDs and [[relay]])
+	// so later releases read the canonical file directly.
 	if err := cfg.Save(path); err != nil {
-		return nil, fmt.Errorf("save upgraded repository IDs: %w", err)
+		return nil, fmt.Errorf("save upgraded config: %w", err)
 	}
 	cfg.upgradedRepositoryIDs = false
+	cfg.upgradedRelay = false
 	return cfg, nil
 }
 

@@ -97,10 +97,12 @@ type Syncer struct {
 	exclusiveRun             bool // guarded by runMu
 	fullGeneration           uint64
 	fullSync                 FullSyncStatus       // guarded by statusMu
+	relaySeq                 int64                // guarded by statusMu
 	pendingRun               *pendingSyncRun      // guarded by runMu
 	startupRepoSyncTimes     map[string]time.Time // one-shot credential completions, guarded by runMu
 	status                   atomic.Value         // stores *SyncStatus
 	stopCh                   chan struct{}
+	relayReposCh             chan struct{}
 	notificationSyncMu       sync.RWMutex
 	notificationSync         NotificationSyncStatus
 	// notificationValidators holds the Last-Modified validator of the last
@@ -301,13 +303,17 @@ func (s *Syncer) publishStatus(status *SyncStatus) {
 }
 
 func (s *Syncer) publishStatusLocked(status *SyncStatus) {
+	if status.Relay == nil {
+		status.Relay = s.Status().Relay
+	}
+	s.storeStatusLocked(status)
+}
+
+func (s *Syncer) storeStatusLocked(status *SyncStatus) {
 	fullSync := s.fullSync
 	status.FullSync = &fullSync
 	if status.Running {
 		status.DetailRefreshOverdue = s.Status().DetailRefreshOverdue
-	}
-	if status.Relay == nil {
-		status.Relay = s.Status().Relay
 	}
 	status.GitAccess = s.gitAccessProblems()
 	status.RepoErrors = s.repoSyncProblems()
@@ -382,6 +388,7 @@ func NewSyncerWithRegistry(
 		nextSyncAfter:            make(map[string]time.Time),
 		nextWatchSyncAfter:       make(map[string]time.Time),
 		stopCh:                   make(chan struct{}),
+		relayReposCh:             make(chan struct{}, 1),
 		archiveWake:              make(chan struct{}, 1),
 		archivePollInterval:      time.Second,
 		now:                      time.Now,

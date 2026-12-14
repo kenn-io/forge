@@ -22,14 +22,34 @@ fetches the changed items with its own GitHub credentials. To enable it, add
 the private feed URL from the person running the relay and restart Forge:
 
 ```toml
-[relay]
+[[relay]]
 url = "https://relay.example.com"
 ```
 
+To partition multiple relays by GitHub organization or owner, add a `[[relay]]`
+entry per relay with `owners`:
+
+```toml
+[[relay]]
+url = "https://relay-acme.example.com"
+owners = ["acme"]
+
+[[relay]]
+url = "https://relay-widgets.example.com"
+owners = ["widgets", "gadgets"]
+```
+
+Each owner may appear in at most one relay entry, and hints for that owner are
+accepted only from its assigned relay. Relays with `owners` connect only while
+Forge tracks at least one active `github.com` repository for those owners,
+reconciling automatically when tracked repositories change. A `[[relay]]` entry
+with no `owners` always connects and handles any owner unassigned to another
+relay. Older `[relay]` tables migrate automatically to `[[relay]]` at startup.
+
 Use the HTTPS origin without `/activity` or a webhook path. In a fleet, add
-this setting on the hub. Leaving the URL empty disables the relay while normal
-syncing continues. For setup, access, and a walkthrough to check that it works,
-see [Faster GitHub updates](activity-relay.md).
+this setting on the hub. Leaving relays unconfigured disables relay updates
+while normal syncing continues. For setup, access, and a walkthrough to check
+that it works, see [Faster GitHub updates](activity-relay.md).
 
 The relay supports GitHub.com. When `workflow_run` and `check_run` webhooks are
 enabled, the relay batches Actions updates once per minute, and Forge refreshes

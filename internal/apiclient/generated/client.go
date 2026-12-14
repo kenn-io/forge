@@ -74929,10 +74929,18 @@ type RelayActivity struct {
 	Target     RelayActivityTarget `json:"target"`
 }
 
+type RelayEndpointStatus struct {
+	Connected    bool     `json:"connected"`
+	Incompatible *bool    `json:"incompatible,omitempty"`
+	Owners       []string `json:"owners,omitempty"`
+	URL          string   `json:"url"`
+}
+
 type RelayStatus struct {
-	Connected    bool            `json:"connected"`
-	Incompatible *bool           `json:"incompatible,omitempty"`
-	Recent       []RelayActivity `json:"recent"`
+	Connected    bool                  `json:"connected"`
+	Endpoints    []RelayEndpointStatus `json:"endpoints,omitempty"`
+	Incompatible *bool                 `json:"incompatible,omitempty"`
+	Recent       []RelayActivity       `json:"recent"`
 }
 
 type RemoveStaleWorktreeInputBody struct {

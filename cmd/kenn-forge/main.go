@@ -1083,9 +1083,18 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		if semanticIndexer != nil {
 			backgroundLoops.start(semanticIndexer.Run)
 		}
-		if !opts.DisableSync && cfg.Relay.URL != "" {
+		if !opts.DisableSync && len(cfg.Relays) > 0 {
+			client := relayHTTPClient()
+			relayOptions := make([]ghclient.RelayOptions, len(cfg.Relays))
+			for i, relay := range cfg.Relays {
+				relayOptions[i] = ghclient.RelayOptions{
+					URL:    relay.URL,
+					Owners: relay.Owners,
+					Client: client,
+				}
+			}
 			backgroundLoops.start(func(runCtx context.Context) {
-				syncer.RunRelay(runCtx, ghclient.RelayOptions{URL: cfg.Relay.URL, Client: relayHTTPClient()})
+				syncer.RunRelay(runCtx, relayOptions...)
 			})
 		}
 		if !opts.DisableSync && cfg.NotificationsEnabled() {

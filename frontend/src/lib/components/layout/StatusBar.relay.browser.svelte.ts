@@ -136,3 +136,83 @@ it("shows an incompatible relay warning through reconnects until decoding recove
   await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
   await expect.element(dialog.getByText("Connected. Changes arrive as GitHub reports them.")).toBeVisible();
 });
+
+it("shows per-org relay partitions and partial outage status", async () => {
+  await page.viewport(1280, 900);
+  mounted = await mountBrowserApp("/pulls", {
+    overrides: [
+      (req) =>
+        req.url.pathname === "/api/v1/sync/status"
+          ? jsonResponse({
+              running: false,
+              relay: {
+                connected: true,
+                endpoints: [
+                  { url: "https://relay-acme.example.com", owners: ["acme"], connected: true },
+                  { url: "https://relay-widgets.example.com", owners: ["widgets", "gadgets"], connected: true },
+                  { url: "https://relay-default.example.com", connected: true },
+                ],
+                recent: [
+                  {
+                    id: 1,
+                    repository: "acme/api",
+                    target: "pull_request",
+                    number: 4,
+                    received_at: new Date().toISOString(),
+                  },
+                ],
+              },
+            })
+          : null,
+    ],
+  });
+  const trigger = page.getByRole("button", { name: "Show relay activity" });
+  await expect.element(trigger).toMatchTextContent("Relays");
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Recent relay activity" });
+  const endpointsList = dialog.getByRole("list", { name: "Configured relays" });
+  await expect.element(endpointsList.getByText("acme")).toBeVisible();
+  await expect.element(endpointsList.getByText("relay-acme.example.com")).toBeVisible();
+  await expect.element(endpointsList.getByText("widgets, gadgets")).toBeVisible();
+  await expect.element(endpointsList.getByText("Other orgs")).toBeVisible();
+
+  emitBrowserEventSource("sync_status", {
+    running: false,
+    relay: {
+      connected: false,
+      endpoints: [
+        { url: "https://relay-acme.example.com", owners: ["acme"], connected: true },
+        { url: "https://relay-widgets.example.com", owners: ["widgets", "gadgets"], connected: false },
+        { url: "https://relay-default.example.com", connected: true },
+      ],
+      recent: [],
+    },
+  });
+  await expect.element(trigger).toMatchTextContent("Relays (2/3)");
+  await expect
+    .element(dialog.getByText("2 of 3 relays connected. Reconnecting; normal syncing continues."))
+    .toBeVisible();
+  await expect.element(endpointsList.getByText("disconnected")).toBeVisible();
+
+  emitBrowserEventSource("sync_status", {
+    running: false,
+    relay: {
+      connected: false,
+      incompatible: true,
+      endpoints: [
+        { url: "https://relay-acme.example.com", owners: ["acme"], connected: true },
+        {
+          url: "https://relay-widgets.example.com",
+          owners: ["widgets", "gadgets"],
+          connected: false,
+          incompatible: true,
+        },
+        { url: "https://relay-default.example.com", connected: true },
+      ],
+      recent: [],
+    },
+  });
+  await expect.element(trigger).toMatchTextContent("Relay incompatible");
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+  await expect.element(endpointsList.getByText("incompatible")).toBeVisible();
+});

@@ -36,7 +36,7 @@ describe("AddFolderDialog in dark mode", () => {
     await render(AddFolderDialogTestHarness, { props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn() } });
 
     const listing = await vi.waitFor(() => {
-      const node = document.querySelector(".picker-msg.error");
+      const node = document.querySelector(".picker-error");
       expect(node?.textContent).toContain("folder listing unavailable");
       return node!;
     });
@@ -51,5 +51,33 @@ describe("AddFolderDialog in dark mode", () => {
     });
     expect(backgroundLuminance(alert)).toBeLessThan(0.3);
     expect(textLuminance(alert)).toBeGreaterThan(0.4);
+  });
+
+  it("collapses the folder list while a listing error shows, so the dialog's actions stay in view", async () => {
+    await page.viewport(390, 664);
+    const api = createMockDocsBackend();
+    vi.spyOn(api, "browseDirectories").mockRejectedValue(new Error("folder listing unavailable"));
+    await render(AddFolderDialogTestHarness, { props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn() } });
+
+    await vi.waitFor(() => expect(document.querySelector(".picker-error")).not.toBeNull());
+
+    const list = document.querySelector(".kit-folder-browser__scroll")!;
+    expect(list.getBoundingClientRect().height).toBeLessThan(120);
+    const cancel = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!;
+    expect(cancel.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+
+  it.each([390, 600])("fits a loaded folder list and the dialog's actions on a %ipx-wide screen", async (width) => {
+    await page.viewport(width, 664);
+    const api = createMockDocsBackend();
+    await render(AddFolderDialogTestHarness, {
+      props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn(), daemonRoster: ["home", "work"] },
+    });
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Documents"));
+
+    const cancel = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!;
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(cancel.getBoundingClientRect().bottom).toBeLessThanOrEqual(dialog.getBoundingClientRect().bottom);
   });
 });

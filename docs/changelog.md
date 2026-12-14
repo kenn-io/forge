@@ -31,17 +31,20 @@ and release notes are published on
   [Devboxes](devboxes.md#github-app-and-branch-rules).
 - **Turn search by meaning on or off in Settings.** See [Settings](settings.md).
 - **Set up the Android app by scanning a QR code** in **Settings → Mobile
-  app**. See [Settings](settings.md).
+  app**. This needs an Android app build from this release or later. See
+  [Settings](settings.md).
 - **The `kenn-forge gh` shim answers `gh issue view`.** See
   [GitHub CLI shim](gh-shim.md).
-- **Agents can push from pull request workspaces with Forge's token.** See
+- **Agents can push from same-repository pull request workspaces with Forge's
+  token.** See
   [Work in local sessions](workflows/workspaces.md#create-the-right-workspace).
 - **Filter workspaces by origin and worklists by repository.** See
   [Workspaces](workflows/workspaces.md#use-the-workspace-view) and
   [Worklists](workflows/worklists.md#work-the-list).
-- **`kenn-forge daemon start` offers to replace an older running daemon,** and
-  `kenn-forge agent setup` starts Forge when it is stopped. See
+- **`kenn-forge daemon start` offers to replace an older running daemon.** See
   [Manage the daemon](commands.md#manage-the-daemon).
+- **`kenn-forge agent setup` starts a stopped Forge when MCP is enabled.** See
+  [Connect agents and MCP](commands.md#connect-agents-and-mcp).
 
 ### Improvements
 

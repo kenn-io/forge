@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -20,7 +21,21 @@ func (s *Server) applyBulkExactRepos(
 	s.configReloadMu.Lock()
 	s.cfgMu.Lock()
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
-	addConfigs, addRefs := repoapi.NewBulkRepos(existing, resolved)
+	addConfigs := make([]config.Repo, 0, len(resolved))
+	addRefs := make([]ghclient.RepoRef, 0, len(resolved))
+	for i, repo := range resolved {
+		if _, ok := existing[repoapi.ConfiguredRepoImportKey(repo.Input)]; ok {
+			continue
+		}
+		resolved[i].Ref.ConfiguredRepoPath = cmp.Or(repo.Config.RepoPath, repo.Config.FullName())
+		key := repoapi.ConfiguredRepoImportKey(repo.Config)
+		if _, ok := existing[key]; ok {
+			continue
+		}
+		existing[key] = struct{}{}
+		addConfigs = append(addConfigs, repo.Config)
+		addRefs = append(addRefs, resolved[i].Ref)
+	}
 	if len(addConfigs) == 0 {
 		refs := repoapi.ResolvedBulkRefs(resolved)
 		err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), refs)

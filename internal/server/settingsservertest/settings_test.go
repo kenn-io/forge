@@ -2627,9 +2627,10 @@ func TestBulkAddRenamedRepositoryKeepsTrackingAfterRemovingAnother(t *testing.T)
 	mock := &serverfake.MockGH{
 		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
 			id := int64(4242)
-			if repo == "old-name" {
+			switch repo {
+			case "old-name":
 				repo = "new-name"
-			} else if repo == "other" {
+			case "other":
 				id = 4243
 			}
 			return &gh.Repository{ID: new(id), Name: new(repo), Owner: &gh.User{Login: new(owner)}, Archived: new(false)}, nil

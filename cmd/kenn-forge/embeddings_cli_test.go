@@ -38,7 +38,7 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, recorded)
 	assert.Equal(t, "auto", cfg.LocalEmbeddings)
-	assert.Equal(t, embedconfig.Embedder{Model: "nomic-embed-text", Dims: 768, DocumentPrefix: "search_document: ", QueryPrefix: "search_query: "}, cfg.Embeddings)
+	assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
 	t.Run("Ollama", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -112,8 +112,7 @@ func TestLocalEmbeddingsSwitchPreservesSelectionDuringConcurrentEdit(t *testing.
 				expected.BaseURL = ""
 				assert.Equal(t, expected, cfg.Embeddings)
 			} else {
-				assert.Contains(t, output.String(), "rebuild")
-				assert.Equal(t, "search_document: ", cfg.Embeddings.DocumentPrefix)
+				assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
 			}
 		})
 	}
@@ -146,7 +145,6 @@ func TestLocalEmbeddingsDownloadFailureAndNoninteractiveRefusal(t *testing.T) {
 				require.ErrorContains(t, err, "non-interactive setup requires --yes")
 			}
 			assert.Contains(t, output.String(), "12 MB")
-			assert.Contains(t, output.String(), "rebuild")
 			saved, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, original, string(saved))
@@ -213,7 +211,7 @@ func TestLocalEmbeddingsCachedResolution(t *testing.T) {
 			return embedlocal.Installation{DataDir: "/cache", Executable: "/cache/kennembed"}, nil
 		},
 	}
-	endpoint, err := deps.resolve(t.Context(), true, nil, nil)
+	endpoint, err := deps.resolve(t.Context(), true, "", nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
 	assert.Equal(t, 2, calls)
@@ -236,7 +234,6 @@ func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
 			}
 			cmd.SetArgs(args)
 			err := cmd.ExecuteContext(t.Context())
-			assert.Contains(t, output.String(), "will rebuild the semantic index")
 			if !yes {
 				require.ErrorContains(t, err, "non-interactive setup requires --yes")
 				assert.NoFileExists(t, path)
@@ -246,6 +243,50 @@ func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
 			cfg, err := config.Load(path)
 			require.NoError(t, err)
 			assert.Equal(t, "builtin", cfg.LocalEmbeddings)
+			assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
+		})
+	}
+}
+
+func TestLocalEmbeddingsInstallGranite(t *testing.T) {
+	if config.DefaultLocalEmbeddingRecipe().Model != embedlocal.Granite30MModel {
+		t.Skip("Granite is unavailable on Intel Macs")
+	}
+	for _, existing := range []bool{false, true} {
+		t.Run(strconv.FormatBool(existing), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if existing {
+				require.NoError(t, os.WriteFile(path, []byte("local_embeddings = \"auto\"\n[embeddings]\nmodel = \"nomic-embed-text\"\ndims = 768\ndocument_prefix = \"search_document: \"\nquery_prefix = \"search_query: \"\n"), 0o600))
+			}
+			installed := false
+			deps := localEmbeddingDeps{
+				endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+					assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+					if !installed {
+						return "", embedlocal.ErrNotFound
+					}
+					return "http://127.0.0.1:1234/v1", nil
+				},
+				install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+					assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+					approved, err := opts.Confirm(ctx, 100)
+					require.NoError(t, err)
+					require.True(t, approved)
+					installed = true
+					return embedlocal.Installation{}, nil
+				},
+			}
+			var output bytes.Buffer
+			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
+			cmd.SetArgs([]string{"local", "--config", path, "--yes"})
+			require.NoError(t, cmd.ExecuteContext(t.Context()))
+			assert.True(t, installed)
+			assert.NotContains(t, output.String(), "semantic index")
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
 			assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
 		})
 	}

@@ -560,12 +560,15 @@ are never embedded.
 
 To enable local search, open **Settings → Search by meaning**, click
 **Turn on**, then **Restart now**. You can also run
-`kenn-forge embeddings local` and restart Forge. Forge prefers a running Ollama with Nomic, then the
-shared built-in server, and downloads missing shared assets once you approve.
+`kenn-forge embeddings local` and restart Forge. The built-in model is Granite
+30M; Intel Macs use Nomic through Ollama. Forge downloads missing shared assets
+once you approve.
 If the local model later goes missing, the same panel offers **Turn on**
 again. Run the command again if you want to switch from automatic discovery
 or a configured endpoint to the built-in server; a configured endpoint takes
 precedence over `local_embeddings = "builtin"`.
+An existing stock local Nomic configuration moves to Granite on the next start
+and rebuilds its index. Set `[embeddings] base_url` to keep using another server.
 
 To turn search by meaning off, click **Turn off** in the same panel, then
 **Restart now**. Forge saves `search_by_meaning_off = true` and stays off on

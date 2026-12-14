@@ -1,12 +1,39 @@
 package config
 
 import (
+	"runtime"
+
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
 func DefaultLocalEmbeddingRecipe() embedconfig.Embedder {
-	return embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768, DocumentPrefix: "search_document: ", QueryPrefix: "search_query: "}
+	if !graniteServed() {
+		return stockNomicRecipe
+	}
+	info, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
+	return embedconfig.Embedder{Model: info.Name, Dims: info.Dimensions}
+}
+
+var stockNomicRecipe = embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768, DocumentPrefix: "search_document: ", QueryPrefix: "search_query: "}
+
+func graniteServed() bool { return runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" }
+
+func upgradeStockNomic(c *Config) {
+	if graniteServed() && (c.LocalEmbeddings == "builtin" || c.LocalEmbeddings == "auto") && c.Embeddings == stockNomicRecipe {
+		c.Embeddings = DefaultLocalEmbeddingRecipe()
+	}
+}
+
+// LocalEmbeddingModel selects the model for local discovery and installation.
+func LocalEmbeddingModel(e embedconfig.Embedder) string {
+	if !e.Enabled() {
+		e = DefaultLocalEmbeddingRecipe()
+	}
+	if e.Model == embedlocal.Granite30MModel {
+		return embedlocal.Granite30MModel
+	}
+	return ""
 }
 
 // LocalEmbeddingRecipe supplies a temporary URL for an endpointless recipe.
@@ -22,6 +49,9 @@ func LocalEmbeddingCompatible(e embedconfig.Embedder) bool {
 		return false
 	}
 	m := parts.Model
+	if m.Name == embedlocal.Granite30MModel {
+		return m.Revision == "" && m.Dimensions == 384
+	}
 	return (m.Name == embedlocal.TextModel || m.Name == "nomic-embed-text:latest" || m.Name == "nomic-embed-text:v1.5") && m.Revision == "" && m.Dimensions <= 768 && (m.Dimensions == 768 || m.RequestDimensions)
 }
 

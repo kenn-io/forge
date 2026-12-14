@@ -23,8 +23,8 @@ func defaultLocalEmbeddingDeps() localEmbeddingDeps {
 	return localEmbeddingDeps{embedlocal.Endpoint, embedlocal.Install}
 }
 
-func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, confirm func(context.Context, int64) (bool, error), progress func(downloaded, total int64)) (string, error) {
-	opts := embedlocal.Options{SkipOllama: builtin}
+func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, model string, confirm func(context.Context, int64) (bool, error), progress func(downloaded, total int64)) (string, error) {
+	opts := embedlocal.Options{SkipOllama: builtin, Model: model}
 	endpoint, err := d.endpoint(ctx, opts)
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
@@ -33,7 +33,7 @@ func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, confirm f
 	if err != nil {
 		return "", err
 	}
-	installation, err := d.install(ctx, embedlocal.InstallOptions{DataDir: dir, Confirm: confirm, Progress: progress})
+	installation, err := d.install(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, Confirm: confirm, Progress: progress})
 	if err != nil {
 		return "", err
 	}
@@ -77,11 +77,11 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 		}
 		confirmed := false
 		confirm := func(_ context.Context, size int64) (bool, error) {
-			if rebuild {
+			if rebuild && recipe.Model != embedlocal.Granite30MModel {
 				if _, err := fmt.Fprintln(stderr, "Switching to the built-in server will rebuild the semantic index."); err != nil {
 					return false, err
 				}
-			} else if switching {
+			} else if switching && recipe.Model != embedlocal.Granite30MModel {
 				if _, err := fmt.Fprintln(stderr, "Switching to the built-in server keeps the semantic index."); err != nil {
 					return false, err
 				}
@@ -103,7 +103,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 			return ok, err
 		}
 		// Discover first, so a switch and any download share one confirmation.
-		endpoint, err := deps.resolve(cmd.Context(), local == "builtin", confirm, nil)
+		endpoint, err := deps.resolve(cmd.Context(), local == "builtin", config.LocalEmbeddingModel(recipe), confirm, nil)
 		if err != nil {
 			return err
 		}

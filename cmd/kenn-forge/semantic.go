@@ -79,7 +79,11 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 }
 
 func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool, model string) (string, bool, error) {
-	endpoint, err := d.resolve(ctx, builtin, model, func(context.Context, int64) (bool, error) { return true, nil }, nil)
+	var confirm func(context.Context, int64) (bool, error)
+	if model == embedlocal.Granite30MModel {
+		confirm = func(context.Context, int64) (bool, error) { return true, nil }
+	}
+	endpoint, err := d.resolve(ctx, builtin, model, confirm, nil)
 	if err != nil {
 		return "", false, discoveryError(ctx, err)
 	}

@@ -41,6 +41,27 @@ func TestResolveSemanticEndpoint(t *testing.T) {
 	}
 }
 
+func TestResolveSemanticCustomizedNomicRequiresConsent(t *testing.T) {
+	installed := false
+	deps := localEmbeddingDeps{
+		endpoint: func(context.Context, embedlocal.Options) (string, error) {
+			if !installed {
+				return "", embedlocal.ErrNotFound
+			}
+			return "http://127.0.0.1:1234/v1", nil
+		},
+		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			assert.Equal(t, "nomic-embed-text", opts.Model)
+			assert.Nil(t, opts.Confirm)
+			installed = true
+			return embedlocal.Installation{}, nil
+		},
+	}
+	_, _, err := deps.resolveSemantic(t.Context(), true, "nomic-embed-text")
+	require.NoError(t, err)
+	assert.True(t, installed)
+}
+
 func TestSearchByMeaningOptionsUseSelectedModel(t *testing.T) {
 	if config.DefaultLocalEmbeddingRecipe().Model != embedlocal.Granite30MModel {
 		t.Skip("Granite is unavailable on Intel Macs")

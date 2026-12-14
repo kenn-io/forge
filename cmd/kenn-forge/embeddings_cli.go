@@ -77,11 +77,11 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 		}
 		confirmed := false
 		confirm := func(_ context.Context, size int64) (bool, error) {
-			if rebuild && recipe.Model != embedlocal.Granite30MModel {
+			if rebuild {
 				if _, err := fmt.Fprintln(stderr, "Switching to the built-in server will rebuild the semantic index."); err != nil {
 					return false, err
 				}
-			} else if switching && recipe.Model != embedlocal.Granite30MModel {
+			} else if switching {
 				if _, err := fmt.Fprintln(stderr, "Switching to the built-in server keeps the semantic index."); err != nil {
 					return false, err
 				}

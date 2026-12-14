@@ -234,6 +234,7 @@ func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
 			}
 			cmd.SetArgs(args)
 			err := cmd.ExecuteContext(t.Context())
+			assert.Contains(t, output.String(), "will rebuild the semantic index")
 			if !yes {
 				require.ErrorContains(t, err, "non-interactive setup requires --yes")
 				assert.NoFileExists(t, path)
@@ -284,7 +285,11 @@ func TestLocalEmbeddingsInstallGranite(t *testing.T) {
 			cmd.SetArgs([]string{"local", "--config", path, "--yes"})
 			require.NoError(t, cmd.ExecuteContext(t.Context()))
 			assert.True(t, installed)
-			assert.NotContains(t, output.String(), "semantic index")
+			if existing {
+				assert.Contains(t, output.String(), "keeps the semantic index")
+			} else {
+				assert.NotContains(t, output.String(), "semantic index")
+			}
 			cfg, err := config.Load(path)
 			require.NoError(t, err)
 			assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)

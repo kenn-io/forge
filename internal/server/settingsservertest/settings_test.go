@@ -2577,7 +2577,7 @@ func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testin
 					}, nil
 				},
 			}
-			srv, _, _, _ := servertest.SetupTestServerWithConfigContent(t, `
+			srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
 sync_interval = "5m"
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"
 host = "127.0.0.1"
@@ -2606,6 +2606,16 @@ name = "`+tc.configured+`"
 			assert.Len(resp.Repos, tc.wantRepos)
 			assert.Equal(tc.wantRepos == 2, resp.Created)
 			assert.Greater(apiCalls.Load(), callsAfterSetup)
+			if tc.requested == "old-name" && tc.configured != "old-name" {
+				found := false
+				for _, ref := range syncer.TrackedRepos() {
+					if ref.Name == "new-name" {
+						found = true
+						assert.Equal("acme/new-name", ref.ConfiguredRepoPath)
+					}
+				}
+				assert.True(found, "resolved repository is tracked")
+			}
 		})
 	}
 }

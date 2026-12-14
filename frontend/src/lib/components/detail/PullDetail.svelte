@@ -2696,6 +2696,10 @@
 <svelte:window onkeydown={onActionMenuKeydown} />
 <svelte:document onmousedown={onDocumentMousedown} />
 
+{#snippet retryButton()}
+  <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+{/snippet}
+
 {#if !detailStore.isDetailLoading() && detailStore.getDetailError() !== null && (detailStore.getDetail() === null || detailMismatch)}
   <ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:detail`} shown={visible} />
 {/if}
@@ -2714,12 +2718,13 @@
             label={`Add ${repoPath}`}
             onResolved={openAddedItem}
             centered
+            otherActions={retryButton}
           />
         </div>
       {/key}
     {:else}
       <p class="state-msg state-msg--error">Error: {detailStore.getDetailError()}</p>
-      <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+      {@render retryButton()}
     {/if}
   </div>
 {:else}
@@ -2765,12 +2770,13 @@
                 message={detailMismatch ? `Couldn't load this pull request: ${detailStore.getDetailError()}` : (detailStore.getDetailError() ?? "")}
                 label={`Add ${repoPath}`}
                 onResolved={openAddedItem}
+                otherActions={retryButton}
               />
             {/key}
           {:else}
             {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
             {detailStore.getDetailError()}
-            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+            {@render retryButton()}
           {/if}
         </div>
       {/if}

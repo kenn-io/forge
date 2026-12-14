@@ -1440,6 +1440,10 @@
 
 <svelte:document onmousedown={onDocumentMousedown} />
 
+{#snippet retryButton()}
+  <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+{/snippet}
+
 {#if issues.isIssueDetailLoading() && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center"><p class="state-msg">Loading...</p></div>
 {:else if issues.getIssueDetailError() !== null && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
@@ -1454,12 +1458,13 @@
             label={`Add ${repoPath}`}
             onResolved={openAddedItem}
             centered
+            otherActions={retryButton}
           />
         </div>
       {/key}
     {:else}
       <p class="state-msg state-msg--error">Error: {issues.getIssueDetailError()}</p>
-      <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+      {@render retryButton()}
     {/if}
   </div>
 {:else}
@@ -1484,12 +1489,13 @@
                 message={detailMismatch ? `Couldn't load this issue: ${issues.getIssueDetailError()}` : (issues.getIssueDetailError() ?? "")}
                 label={`Add ${repoPath}`}
                 onResolved={openAddedItem}
+                otherActions={retryButton}
               />
             {/key}
           {:else}
             {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
             {issues.getIssueDetailError()}
-            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+            {@render retryButton()}
           {/if}
         </div>
       {/if}

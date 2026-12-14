@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Effect, Result } from "effect";
-  import { onDestroy } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import { Button } from "@kenn-io/kit-ui";
   import { resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { AddedRepo } from "../../api/generated/models/index.js";
@@ -20,15 +20,17 @@
     /** False when the caller draws the button, such as in a dialog footer, and calls run. */
     showButton?: boolean;
     centered?: boolean;
+    /** Buttons drawn beside the add button. */
+    otherActions?: Snippet;
   }
 
-  let { ref, message, label, onResolved, showButton = true, centered = false }: Props = $props();
+  let { ref, message, label, onResolved, showButton = true, centered = false, otherActions }: Props = $props();
 
   const runtime = getAppRuntime();
   const { settings, sync } = getStores();
 
   let phase = $state<"adding" | "resolving" | null>(null);
-  // Set once the server reports the added repository, so Retry only opens the item. It carries the owner
+  // Set once the server reports the added repository, so running again only opens the item. It carries the owner
   // and name the provider reports now, which differ from the link's when the repository was renamed.
   let added = $state<ResolvableItemReference | null>(null);
   // Set once the add succeeds, even when the response names no single repository, so the message and dialog show it.
@@ -88,8 +90,8 @@
           settings.setConfiguredRepos(result.success.repos);
           saved = true;
           sync.refreshSyncStatus();
-          // Links to the repository go to Forge again once the catalog has it.
-          yield* (yield* RepositoryReads).refresh.pipe(Effect.ignore);
+          // Links to the repository go to Forge again once the catalog has it. Opening doesn't wait for that.
+          yield* Effect.forkDetach((yield* RepositoryReads).refresh.pipe(Effect.ignore));
           added = addedReference(target, result.success.added);
           if (destroyed) return;
           phase = "resolving";
@@ -119,10 +121,13 @@
     <p class="add-repository-error" role="alert">{errorSentence}</p>
   {/if}
   {#if showButton}
-    <!-- Matches the dialog's busy style: the label changes and no spinner covers it. run ignores clicks while busy. -->
-    <Button size="sm" tone="info" surface="solid" onclick={run}>
-      {#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if error}Retry{:else}{label}{/if}
-    </Button>
+    <div class="add-repository-buttons">
+      <!-- Matches the dialog's busy style: the label changes and no spinner covers it. run ignores clicks while busy. -->
+      <Button size="sm" tone="info" surface="solid" onclick={run}>
+        {#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if saved}Open{:else}{label}{/if}
+      </Button>
+      {@render otherActions?.()}
+    </div>
   {/if}
 </div>
 
@@ -137,6 +142,16 @@
   /* A banner's tight padding would crowd the button against its edge. */
   .banner {
     padding-block: var(--space-3);
+  }
+
+  .add-repository-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  .centered .add-repository-buttons {
+    justify-content: center;
   }
 
   .centered {

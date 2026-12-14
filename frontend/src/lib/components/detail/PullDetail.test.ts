@@ -6690,6 +6690,20 @@ describe("PullDetail adding an untracked repository", () => {
     expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
   });
 
+  it.each([
+    { label: "full page", showingDetail: false },
+    { label: "stale content", showingDetail: true },
+  ])("offers Retry beside Add on the $label, for a repository added elsewhere", async ({ showingDetail }) => {
+    const repo = { name: "widget", repo_path: "acme/widget" };
+    const { store } = renderUntracked("acme/widget", repo, showingDetail);
+    await screen.findByRole("button", { name: "Add acme/widget" });
+    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
+  });
+
   it("loads the pull request again when the name is unchanged", async () => {
     const { navigate, store } = renderUntracked("acme/old-name", { name: "old-name", repo_path: "acme/old-name" });
     const loads = vi.mocked(store.loadDetail).mock.calls.length;

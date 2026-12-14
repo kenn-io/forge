@@ -20,7 +20,11 @@ const renamed = {
 };
 
 function setup(
-  services: { bulkAddRepos?: () => Promise<unknown>; resolveRepoItem?: (params: { name: string }) => Promise<unknown> },
+  services: {
+    bulkAddRepos?: () => Promise<unknown>;
+    resolveRepoItem?: (params: { name: string }) => Promise<unknown>;
+    listRepos?: () => Promise<unknown>;
+  },
   props: Record<string, unknown> = {},
 ) {
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
@@ -29,7 +33,11 @@ function setup(
     services.resolveRepoItem ?? (async () => ({ number: 77, item_type: "pr", repo_tracked: true })),
   );
   const client = makeGeneratedClient({
-    RepositoriesService: { bulkAddRepos: bulkAddRepos as never, resolveRepoItem: resolveRepoItem as never },
+    RepositoriesService: {
+      bulkAddRepos: bulkAddRepos as never,
+      resolveRepoItem: resolveRepoItem as never,
+      ...(services.listRepos && { listRepos: services.listRepos as never }),
+    },
   });
   render(Harness, {
     props: {
@@ -103,7 +111,7 @@ it.each([
   },
 );
 
-it("shows why an add failed, and Retry adds again before opening", async () => {
+it("shows why an add failed, and the add button adds again before opening", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     { bulkAddRepos: async () => badRequest("repository not found") },
@@ -115,12 +123,12 @@ it("shows why an add failed, and Retry adds again before opening", async () => {
   await screen.findByRole("alert");
   expect(resolveRepoItem).not.toHaveBeenCalled();
   bulkAddRepos.mockResolvedValue(bulkAdded);
-  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it("shows the lookup error after an add and Retry opens the item without adding again", async () => {
+it("shows the lookup error after an add and Open opens the item without adding again", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     { resolveRepoItem: async () => ({ number: 77, repo_tracked: false }) },
@@ -135,13 +143,13 @@ it("shows the lookup error after an add and Retry opens the item without adding 
   expect(resolveRepoItem).toHaveBeenCalledTimes(1);
   expect(onResolved).not.toHaveBeenCalled();
   resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Open" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
-it("Retry adds again when a recovered add reported no repository, then opens the current name", async () => {
+it("Open adds again when a recovered add reported no repository, then opens the current name", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     {
@@ -159,8 +167,19 @@ it("Retry adds again when a recovered add reported no repository, then opens the
   await screen.findByRole("alert");
   expect(screen.getByText("other/old-name was added.")).toBeTruthy();
   bulkAddRepos.mockResolvedValue({ repos: addedRepos, added: [renamed] });
-  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Open" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
   expect(resolveRepoItem.mock.lastCall?.[0]).toEqual(expect.objectContaining({ name: renamed.name }));
+});
+
+it("opens the item while the repository catalog is still loading", async () => {
+  const onResolved = vi.fn();
+  const listRepos = vi.fn(() => new Promise<never>(() => {}));
+  setup({ listRepos }, { onResolved });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
+
+  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(listRepos).toHaveBeenCalled());
 });

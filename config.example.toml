@@ -116,8 +116,8 @@ name = "ops"
 # timeout = "10s"
 
 # Optional GitHub activity relays (see docs/activity-relay.md). Partition
-# multiple relays by GitHub owner with [[relays]], or configure a single
-# fallback relay with [relay]. Changing relays requires a daemon restart.
-# [[relays]]
+# multiple relays by GitHub owner with `owners`, or omit `owners` for a
+# fallback relay. Changing relays requires a daemon restart.
+# [[relay]]
 # url = "https://relay-acme.example.com"
 # owners = ["acme"]

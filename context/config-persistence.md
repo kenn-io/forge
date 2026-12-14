@@ -16,8 +16,9 @@ back to TOML.
   but write the file's own values for overridden fields so pending file edits survive
   (`internal/config/runtime_overrides.go::Config.restoreRuntimeFileValues`).
 - Never make users hand-edit config after a field changes type: older text `platform_repo_id`
-  values convert on load and startup saves the file once
-  (`internal/config/legacy_repository_ids.go::upgradeRepositoryIDs`).
+  values and single-table `[relay]` entries convert on load and startup saves the file once
+  (`internal/config/legacy_repository_ids.go::upgradeRepositoryIDs`,
+  `internal/config/relay.go::upgradeLegacyRelay`).
 - Legacy database migration moves into the effective runtime `data_dir`, including
   `KENN_FORGE_DATA_DIR`; an empty winning override fails before moving anything
   (`internal/config/legacy_migration.go::migrateLegacyDatabase`).

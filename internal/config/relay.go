@@ -1,11 +1,14 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"net"
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 // Relay configures one optional activity relay subscription. When Owners is
@@ -74,51 +77,63 @@ func (r *Relay) validate(prefix string) error {
 	return nil
 }
 
-// EffectiveRelays returns all configured relays from [relay] and [[relays]]
-// with cloned owner slices. Returns nil when no relays are configured.
-func (c *Config) EffectiveRelays() []Relay {
-	if c == nil {
+// CloneRelays returns a deep copy of relays (or nil when empty).
+func CloneRelays(relays []Relay) []Relay {
+	if len(relays) == 0 {
 		return nil
 	}
-	var out []Relay
-	if c.Relay.URL != "" {
-		out = append(out, Relay{URL: c.Relay.URL, Owners: slices.Clone(c.Relay.Owners)})
-	}
-	for _, r := range c.Relays {
-		if r.URL != "" {
-			out = append(out, Relay{URL: r.URL, Owners: slices.Clone(r.Owners)})
-		}
+	out := slices.Clone(relays)
+	for i := range out {
+		out[i].Owners = slices.Clone(out[i].Owners)
 	}
 	return out
 }
 
+// upgradeLegacyRelay converts an older single-table [relay] section into a
+// [[relay]] array-of-tables entry so existing configs load and save cleanly
+// under the unified [[relay]] schema. An empty [relay] table (or one with only
+// an empty url = "") is removed because that previously disabled the relay.
+func upgradeLegacyRelay(data string) (string, bool, error) {
+	if !strings.Contains(data, "relay") {
+		return data, false, nil
+	}
+	doc := make(map[string]any)
+	if _, err := toml.Decode(data, &doc); err != nil {
+		return data, false, err
+	}
+	table, ok := doc["relay"].(map[string]any)
+	if !ok {
+		return data, false, nil
+	}
+	if isDisabledLegacyRelay(table) {
+		delete(doc, "relay")
+	} else {
+		doc["relay"] = []map[string]any{table}
+	}
+	var out bytes.Buffer
+	if err := toml.NewEncoder(&out).Encode(doc); err != nil {
+		return data, false, err
+	}
+	return out.String(), true, nil
+}
+
+func isDisabledLegacyRelay(table map[string]any) bool {
+	if len(table) == 0 {
+		return true
+	}
+	if len(table) == 1 {
+		if rawURL, ok := table["url"].(string); ok && strings.TrimSpace(rawURL) == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Config) validateRelays() error {
-	if err := c.Relay.validate("relay"); err != nil {
-		return err
-	}
-	seenURLs := make(map[string]struct{}, len(c.Relays)+1)
+	seenURLs := make(map[string]struct{}, len(c.Relays))
 	seenOwners := make(map[string]struct{})
-	record := func(prefix string, r Relay) error {
-		if _, dup := seenURLs[r.URL]; dup {
-			return fmt.Errorf("config: %s: duplicate relay url %q", prefix, r.URL)
-		}
-		seenURLs[r.URL] = struct{}{}
-		for _, owner := range r.Owners {
-			lower := strings.ToLower(owner)
-			if _, dup := seenOwners[lower]; dup {
-				return fmt.Errorf("config: %s: duplicate relay owner %q", prefix, owner)
-			}
-			seenOwners[lower] = struct{}{}
-		}
-		return nil
-	}
-	if c.Relay.URL != "" {
-		if err := record("relay", c.Relay); err != nil {
-			return err
-		}
-	}
 	for i := range c.Relays {
-		prefix := fmt.Sprintf("relays[%d]", i)
+		prefix := fmt.Sprintf("relay[%d]", i)
 		c.Relays[i].URL = strings.TrimSpace(c.Relays[i].URL)
 		if c.Relays[i].URL == "" {
 			return fmt.Errorf("config: %s: url is required", prefix)
@@ -126,8 +141,16 @@ func (c *Config) validateRelays() error {
 		if err := c.Relays[i].validate(prefix); err != nil {
 			return err
 		}
-		if err := record(prefix, c.Relays[i]); err != nil {
-			return err
+		if _, dup := seenURLs[c.Relays[i].URL]; dup {
+			return fmt.Errorf("config: %s: duplicate relay url %q", prefix, c.Relays[i].URL)
+		}
+		seenURLs[c.Relays[i].URL] = struct{}{}
+		for _, owner := range c.Relays[i].Owners {
+			lower := strings.ToLower(owner)
+			if _, dup := seenOwners[lower]; dup {
+				return fmt.Errorf("config: %s: duplicate relay owner %q", prefix, owner)
+			}
+			seenOwners[lower] = struct{}{}
 		}
 	}
 	return nil

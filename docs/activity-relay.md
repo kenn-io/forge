@@ -29,21 +29,23 @@ Connecting a relay does not add repositories or grant GitHub access.
 1. Add the supplied URL to your Forge configuration:
 
    ```toml
-   [relay]
+   [[relay]]
    url = "https://relay.example.com"
    ```
 
-   Use the HTTPS origin only, without `/activity` or a webhook path.
+   Use the HTTPS origin only, without `/activity` or a webhook path. Older
+   single-table `[relay]` entries migrate automatically to `[[relay]]` at
+   startup.
 
    To connect to multiple relays partitioned by GitHub organization or owner,
-   list each relay in `[[relays]]` with its `owners`:
+   add a `[[relay]]` entry for each relay with its `owners`:
 
    ```toml
-   [[relays]]
+   [[relay]]
    url = "https://relay-acme.example.com"
    owners = ["acme"]
 
-   [[relays]]
+   [[relay]]
    url = "https://relay-widgets.example.com"
    owners = ["widgets", "gadgets"]
    ```
@@ -53,13 +55,12 @@ Connecting a relay does not add repositories or grant GitHub access.
    assigned relay. A relay with `owners` connects only while Forge tracks at
    least one active `github.com` repository under those owners, starting and
    stopping automatically as tracked repositories change. An entry without
-   `owners` (including `[relay]`) always connects and handles any owner
-   unassigned to another relay. Every relay URL must be unique.
+   `owners` always connects and handles any owner unassigned to another relay.
+   Every relay URL must be unique.
 
 2. Restart Forge after changing relay settings.
 
-To disable relays, remove `[relay]` and `[[relays]]` (or set `relay.url` to an
-empty string) and restart Forge.
+To disable relays, remove all `[[relay]]` entries and restart Forge.
 
 To see whether Forge is connected and check recent changes for your
 repositories, click **Relay** (or **Relays** when more than one is configured)

@@ -120,7 +120,7 @@ func SnapshotStartupConfig(cfg *config.Config) StartupConfigSnapshot {
 	snap := StartupConfigSnapshot{
 		ExecutionWorker:                 cfg.ExecutionWorker,
 		Devboxes:                        cfg.Devboxes,
-		Relays:                          cfg.EffectiveRelays(),
+		Relays:                          config.CloneRelays(cfg.Relays),
 		SyncInterval:                    cfg.SyncInterval,
 		NotificationSyncInterval:        cfg.Notifications.SyncInterval,
 		NotificationPollingEnabled:      cfg.NotificationPollingEnabled(),
@@ -956,11 +956,7 @@ func CloneReloadedConfig(in *config.Config) config.Config {
 	for i := range out.ExternalContext {
 		out.ExternalContext[i].Command = slices.Clone(in.ExternalContext[i].Command)
 	}
-	out.Relay.Owners = slices.Clone(in.Relay.Owners)
-	out.Relays = slices.Clone(in.Relays)
-	for i := range out.Relays {
-		out.Relays[i].Owners = slices.Clone(in.Relays[i].Owners)
-	}
+	out.Relays = config.CloneRelays(in.Relays)
 	out.DocFolders = slices.Clone(in.DocFolders)
 	out.Tmux.Command = slices.Clone(in.Tmux.Command)
 	if in.Tmux.AgentSessions != nil {

@@ -15,6 +15,7 @@ function renderOffer(
     client?: ReturnType<typeof makeGeneratedClient>;
     onNavigate?: (item: unknown) => void;
     provider?: string;
+    platformHost?: string;
   } = {},
 ) {
   render(Harness, {
@@ -24,7 +25,7 @@ function renderOffer(
       stores: { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } },
       offer: {
         provider: extra.provider ?? "github",
-        platformHost: extra.provider === "bitbucket" ? "bitbucket.org" : "github.com",
+        platformHost: extra.platformHost ?? (extra.provider === "bitbucket" ? "bitbucket.org" : "github.com"),
         owner: "acme",
         name: "widget",
         repoPath: "acme/widget",
@@ -35,6 +36,16 @@ function renderOffer(
     },
   });
 }
+
+it("opens the original HTTP Gitea item link including its fragment", async () => {
+  const open = vi.fn();
+  vi.stubGlobal("open", open);
+  const url = "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123";
+  renderOffer(url, "issue", { provider: "gitea", platformHost: "gitea.example:3000" });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Open on Gitea" }));
+  expect(open).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+});
 
 it.each([
   {

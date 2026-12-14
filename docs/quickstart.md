@@ -62,8 +62,10 @@ extract the archive and move `kenn-forge` or `kenn-forge.exe` into a directory
 on your `PATH`.
 
 For phones and tablets, the Android APK installs a client app that connects to
-a Forge server you already run. Install the APK, open the app, and enter the
-server's full URL along with its auth token if the server requires one.
+a Forge server you already run. Install the APK, then scan the QR code in
+**Settings → Mobile app** with your phone's camera (or enter the server's full
+URL and auth token manually) and tap **Connect**. On subsequent launches, the
+app opens your saved connection automatically.
 
 If the Releases page has no published version, build from source instead.
 
@@ -126,7 +128,7 @@ sync pull requests and start a workspace from one.
   <figcaption>First run starts with repositories on this computer.</figcaption>
 </figure>
 
-1. **Choose local repositories.** Select the checkouts Forge finds, or add another path. Finish here to open Workspaces without connecting an account.
+1. **Choose local repositories.** Select the checkouts Forge finds, or add another path. Finish here to open Workspaces without connecting an account; you can also add local repositories later from **Settings → Repositories** (or from **New workspace** when no repositories are configured yet).
 2. **Connect a code host.** Choose GitHub, GitLab, Forgejo, or Gitea to add pull requests and reviews. The GitHub and GitLab rows show when `gh` or `glab` is not installed or not signed in, and while no code host is ready, setup offers a copyable prompt to hand setup to a coding agent.
 3. **Choose host repositories.** Select the repositories to sync.
 4. **Run the first sync.** Forge loads pull requests, issues, and activity.
@@ -161,7 +163,8 @@ detail remain desktop-first. To connect the Android app, scan the QR code in
 ## Connect your coding agents
 
 Run one command to install lifecycle hooks for Claude Code and Codex and
-register Forge's [MCP companion](kenn-forge-mcp.md) when the daemon is running:
+register Forge's [MCP companion](kenn-forge-mcp.md) (starting Forge
+automatically when it is stopped and MCP is enabled):
 
 ```sh
 kenn-forge agent setup
@@ -192,11 +195,11 @@ kenn-forge docs add-folder --name Notes ~/notes
 To connect to a Roborev daemon, open **Reviews** in a pull request's workspace.
 The default endpoint is `http://127.0.0.1:7373`.
 
-Kata has no top-level mode. Once Forge finds a Kata daemon in
-`$KATA_HOME/config.toml` or `~/.kata/config.toml`, you can link Kata issues
-from pull requests, provider issues, and local workspaces, or pick a Kata issue
-in the **New workspace** dialog. Remote fleet workspaces do not show Kata
-controls.
+Kata has no top-level mode. Forge uses a local Kata daemon automatically even
+when `$KATA_HOME/config.toml` or `~/.kata/config.toml` is absent or lists no
+daemons, and also reads any daemons declared there. Once a Kata daemon is available, you can link Kata issues from pull requests, provider
+issues, and local workspaces, or pick a Kata issue in the **New workspace**
+dialog. Remote fleet workspaces do not show Kata controls.
 
 See [Integrations](integrations.md) for Roborev endpoints, Kata repository
 mappings, and Docs folder bindings.

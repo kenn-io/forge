@@ -39,7 +39,8 @@ matches.
 To find pull requests and issues by topic, such as "flaky CI" or "login
 redirect loops", switch the palette from **Title** to **Meaning**. Forge ranks
 titles, descriptions, and comments across open and closed items. Meaning
-requires [semantic search](configuration.md#semantic-search) to be configured.
+requires [semantic search](configuration.md#semantic-search); when it is off,
+the palette offers **Set up** to open **Settings → Search by meaning**.
 
 Press `?` to see keyboard shortcuts for the current view.
 
@@ -67,7 +68,9 @@ convert to draft, close, reopen, or merge when the provider and your credential
 allow it. Actions a provider does not support remain visible but unavailable.
 Queued **Merge after CI** requests handled by Forge survive daemon restarts,
 and provider auto-merge notices show who enabled auto-merge and any remaining
-blockers once CI finishes.
+blockers once CI finishes. When merging a pull request whose linked workspace
+holds commits not in the pull request, Forge warns you and leaves **Delete
+workspace after merge** unticked.
 
 To merge several pull requests at once, Shift- or Cmd/Ctrl-click them in the
 list, right-click, and choose **Merge**. Ready pull requests merge right away,
@@ -164,8 +167,10 @@ Each workspace creates a Git worktree. To create a workspace and launch an
 agent in one step, pick the agent from the create menu.
 
 New workspaces can start from any tracked repository or any local repository
-added during setup. Pick a branch name or let Forge create one from the
-repository's default branch (or current `HEAD` for a local repository).
+added during setup or through **Add a local repository** in **Settings →
+Repositories** (or in **New workspace** when no repositories are configured
+yet). Pick a branch name or let Forge create one from the repository's default
+branch (or current `HEAD` for a local repository).
 
 Workspaces support native ACP agent chats, embedded T3 Code threads (when T3
 Code runs on the same host), and tmux- or Rex-backed terminal sessions for
@@ -198,9 +203,11 @@ deletion, and recovery.
 
 Link a Kata issue from a pull request, provider issue, or workspace to view its
 read-only detail inline. To search a selected daemon and create or reopen a mapped
-workspace, use **New workspace → Kata issue**. If Forge cannot match the Kata
-project to a configured repository, open **Settings → Kata mappings** and add
-an override. Open the task in Kata when you need to edit it.
+workspace, use **New workspace → Kata issue**. Forge automatically matches
+tracked repositories and registered local projects whose `.kata.toml` matches
+the Kata project name. If Forge cannot match the Kata project to a repository,
+open **Settings → Kata mappings** and add an override. Open the task in Kata
+when you need to edit it.
 
 Kata remains the source of truth for task data. Forge owns only the links to
 pull requests, issues, and workspaces, and there is no separate Kata mode.

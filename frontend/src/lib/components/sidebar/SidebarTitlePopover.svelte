@@ -19,6 +19,7 @@
 <script lang="ts">
   import { autoReposition, floatingPopoverStyle } from "@kenn-io/kit-ui";
   import { tick, type Snippet } from "svelte";
+  import { getRoute } from "../../stores/router.svelte.js";
 
   interface Props {
     target: HTMLElement | undefined;
@@ -135,6 +136,12 @@
     if (open) startHandoff();
     hide();
   }
+
+  // A row can survive navigation without receiving mouseleave or focusout.
+  $effect(() => {
+    getRoute();
+    return hide;
+  });
 
   function handleKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape") hide();

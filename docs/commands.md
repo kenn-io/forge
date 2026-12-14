@@ -286,9 +286,10 @@ subcommands accept `--config` and `--json`. See
 kenn-forge gh pr list --json number,title | cat
 ```
 
-`kenn-forge gh` answers supported `gh` pull request queries from Forge data
-and passes everything else to the real `gh`. A `gh` link to `kenn-forge`
-behaves the same way. For details, see [GitHub CLI shim](gh-shim.md).
+`kenn-forge gh` answers supported `gh` pull request and issue queries (`gh pr
+list`, `gh pr view`, and `gh issue view`) from Forge data and passes everything
+else to the real `gh`. A `gh` link to `kenn-forge` behaves the same way. For
+details, see [GitHub CLI shim](gh-shim.md).
 
 ## Manage GitHub App credentials
 

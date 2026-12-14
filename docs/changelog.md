@@ -4,6 +4,60 @@ Notable changes across Kenn Forge releases. Full release archives, checksums,
 and release notes are published on
 [GitHub Releases](https://github.com/kenn-io/forge/releases).
 
+## Unreleased
+
+### Breaking changes and upgrade notes
+
+- **Devbox broker config moved to `[[installations]]`.** Move top-level
+  `broker.toml` fields into `[[installations]]` and remove `[[repositories]]`;
+  the old top-level keys are now rejected. See
+  [Devboxes](devboxes.md#github-app-and-branch-rules).
+- **Stricter secret-file permissions.** Forge refuses secret files that other
+  accounts can read or write. Fix them with `chmod 600` or `icacls`. See
+  [Credentials](configuration.md#credentials).
+- **Granite Embedding 30M replaces Nomic.** Stock local setups switch on the
+  next start, except on Intel Macs, and rebuild the search-by-meaning index in
+  the background. See [Semantic search](configuration.md#semantic-search).
+- **Activity relay config is now `[[relay]]`.** Existing `[relay]` tables are
+  migrated on startup. See [Faster GitHub updates](activity-relay.md).
+- **Devbox service accounts can no longer work on fork pull requests.** See
+  [Service accounts](devboxes.md#service-accounts).
+
+### New features
+
+- **Multiple activity relays,** one per organization. See
+  [Faster GitHub updates](activity-relay.md).
+- **One devbox broker for several GitHub organizations and user accounts.** See
+  [Devboxes](devboxes.md#github-app-and-branch-rules).
+- **Turn search by meaning on or off in Settings.** See [Settings](settings.md).
+- **Set up the Android app by scanning a QR code** in **Settings → Mobile
+  app**. This needs an Android app build from this release or later. See
+  [Settings](settings.md).
+- **The `kenn-forge gh` shim answers `gh issue view`.** See
+  [GitHub CLI shim](gh-shim.md).
+- **Agents can push from same-repository pull request workspaces with Forge's
+  token.** See
+  [Work in local sessions](workflows/workspaces.md#create-the-right-workspace).
+- **Filter workspaces by origin and worklists by repository.** See
+  [Workspaces](workflows/workspaces.md#use-the-workspace-view) and
+  [Worklists](workflows/worklists.md#work-the-list).
+- **`kenn-forge daemon start` offers to replace an older running daemon.** See
+  [Manage the daemon](commands.md#manage-the-daemon).
+- **`kenn-forge agent setup` starts a stopped Forge when MCP is enabled.** See
+  [Connect agents and MCP](commands.md#connect-agents-and-mcp).
+
+### Improvements
+
+- **Large Activity feeds open about 40 times faster.**
+
+### Bug fixes
+
+- **Deleting a workspace no longer silently loses unpushed commits.** Forge
+  asks again before deleting local-only commits. See
+  [Delete or recover a workspace](workflows/workspaces.md#delete-or-recover-a-workspace).
+- **The daemon starts with `trust_reverse_proxy = true`** instead of timing out
+  after 90 seconds.
+
 ## [v0.11.0](https://github.com/kenn-io/forge/releases/tag/v0.11.0) (2026-12-08)
 
 ### Breaking changes and upgrade notes

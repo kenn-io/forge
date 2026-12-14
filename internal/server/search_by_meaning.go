@@ -18,6 +18,7 @@ import (
 
 // SearchByMeaningSelection is the model startup selected for search by meaning.
 type SearchByMeaningSelection struct {
+	Model string
 	// Selected reports a saved model, a recorded local choice, or a listed
 	// shared server. When search by meaning is turned off, it reports only a
 	// model at a server address, which Turn on returns to without installing.

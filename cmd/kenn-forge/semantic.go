@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -17,12 +18,24 @@ import (
 // sharedServerApp is the name a shared embedding server lists to let Forge use it.
 const sharedServerApp = "kenn-forge"
 
+func searchByMeaningOptions(selection server.SearchByMeaningSelection, deps localEmbeddingDeps, inspect func(context.Context, embedlocal.Options) (embedlocal.Status, error)) *server.SearchByMeaningOptions {
+	return &server.SearchByMeaningOptions{
+		Selection: selection,
+		Inspect: func(ctx context.Context, skipOllama bool) (embedlocal.Status, error) {
+			return inspect(ctx, embedlocal.Options{SkipOllama: skipOllama, Model: selection.Model})
+		},
+		Install: func(ctx context.Context, builtin bool, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
+			return deps.resolve(ctx, builtin, selection.Model, confirm, progress)
+		},
+	}
+}
+
 // openSemanticSearch opens the embedding index for the configured endpoint,
 // and reports which model startup selected, even when the index fails to open.
 // The caller closes the index after the indexer and every search have stopped.
 func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB, deps localEmbeddingDeps) (*semantic.Indexer, server.SearchByMeaningSelection, error) {
 	recipe := cfg.Embeddings
-	selection := server.SearchByMeaningSelection{Builtin: cfg.LocalEmbeddings == "builtin"}
+	selection := server.SearchByMeaningSelection{Builtin: cfg.LocalEmbeddings == "builtin", Model: config.LocalEmbeddingModel(recipe)}
 	if !recipe.Enabled() {
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
@@ -47,6 +60,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 		selection.Selected = strings.TrimSpace(recipe.BaseURL) != ""
 		return nil, selection, nil
 	}
+	selection.Model = config.LocalEmbeddingModel(recipe)
 	selection.Selected = true
 	builtin := selection.Builtin
 	var resolve func(context.Context) (string, bool, error)
@@ -54,7 +68,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 		selection.Local = true
 		recipe = config.LocalEmbeddingRecipe(recipe)
 		resolve = func(ctx context.Context) (string, bool, error) {
-			return deps.resolveSemantic(ctx, builtin)
+			return deps.resolveSemantic(ctx, builtin, selection.Model)
 		}
 	}
 	encoder, err := semantic.NewEncoder(recipe, resolve)
@@ -65,15 +79,22 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 	return indexer, selection, err
 }
 
-func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool) (string, bool, error) {
-	endpoint, err := d.resolve(ctx, builtin, nil, nil)
+func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool, model string) (string, bool, error) {
+	var confirm func(context.Context, int64) (bool, error)
+	if model == embedlocal.Granite30MModel {
+		confirm = func(context.Context, int64) (bool, error) { return true, nil }
+	}
+	endpoint, err := d.endpoint(ctx, embedlocal.Options{SkipOllama: builtin, Model: model})
+	if errors.Is(err, embedlocal.ErrNotFound) {
+		endpoint, err = d.resolve(ctx, builtin, model, confirm, nil)
+	}
 	if err != nil {
 		return "", false, discoveryError(ctx, err)
 	}
 	if builtin {
 		return endpoint, true, nil
 	}
-	local, err := d.endpoint(ctx, embedlocal.Options{SkipOllama: true})
+	local, err := d.endpoint(ctx, embedlocal.Options{SkipOllama: true, Model: model})
 	if ctx.Err() != nil {
 		return "", false, ctx.Err()
 	}

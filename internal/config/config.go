@@ -1524,6 +1524,7 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	if err != nil {
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
 	}
+	upgradeStockNomic(cfg)
 	if err := rejectUnsupportedConfigKeys(meta); err != nil {
 		// The decode succeeded, so return the populated config with the
 		// rejection: a reload must still see a rejected candidate's

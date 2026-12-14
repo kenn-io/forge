@@ -1000,13 +1000,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		if err != nil {
 			slog.Warn("semantic search disabled", "err", err)
 		}
-		searchByMeaning = &server.SearchByMeaningOptions{
-			Selection: selection,
-			Inspect: func(ctx context.Context, skipOllama bool) (embedlocal.Status, error) {
-				return embedlocal.Inspect(ctx, embedlocal.Options{SkipOllama: skipOllama})
-			},
-			Install: deps.resolve,
-		}
+		searchByMeaning = searchByMeaningOptions(selection, deps, embedlocal.Inspect)
 	}
 
 	var devboxConnections *devbox.Connections

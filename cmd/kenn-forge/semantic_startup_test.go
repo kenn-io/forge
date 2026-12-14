@@ -53,14 +53,21 @@ func TestSemanticStartup(t *testing.T) {
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
 		require.NoError(t, embedlocal.RecordChoice())
+		topics := make([]string, config.DefaultLocalEmbeddingRecipe().Dims-1)
+		topics[0] = "cache"
+		endpoint := embedfake.New(t, topics...)
+		deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+			assert.Equal(t, config.LocalEmbeddingModel(config.DefaultLocalEmbeddingRecipe()), opts.Model)
+			return endpoint.Embedder("").BaseURL, nil
+		}, install: fakeLocalEmbeddingInstall}
 		indexer, selection, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir(), SyncInterval: "1h"}, database, deps)
 		require.NoError(t, err)
 		require.NotNil(t, indexer)
-		assert.Equal(t, server.SearchByMeaningSelection{Selected: true, Local: true, Builtin: true}, selection)
+		assert.Equal(t, server.SearchByMeaningSelection{Selected: true, Local: true, Builtin: true, Model: config.LocalEmbeddingModel(config.DefaultLocalEmbeddingRecipe())}, selection)
 		defer func() { assert.NoError(t, indexer.Close()) }()
 		require.NoError(t, indexer.Refresh(t.Context()))
-		assert.Contains(t, endpoint.Inputs(), "search_document: Cache is slow")
-		assert.Equal(t, "nomic-embed-text", endpoint.LastModel())
+		assert.Contains(t, endpoint.Inputs(), config.DefaultLocalEmbeddingRecipe().DocumentPrefix+"Cache is slow")
+		assert.Equal(t, config.DefaultLocalEmbeddingRecipe().Model, endpoint.LastModel())
 	})
 	t.Run("named server", func(t *testing.T) {
 		home := t.TempDir()
@@ -171,6 +178,7 @@ func TestSemanticStartup(t *testing.T) {
 		inputs := endpoint.Inputs()
 		require.Greater(t, len(inputs), before)
 		assert.Contains(t, inputs[before:], "Cache is slow")
+		assert.Equal(t, "nomic-embed-text", endpoint.LastModel())
 		recorded, err := embedlocal.ChoiceRecorded()
 		require.NoError(t, err)
 		assert.False(t, recorded)
@@ -222,7 +230,7 @@ func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {
 	deps := localEmbeddingDeps{endpoint: func(ctx context.Context, _ embedlocal.Options) (string, error) {
 		return "", ctx.Err()
 	}}
-	_, _, err := deps.resolveSemantic(ctx, true)
+	_, _, err := deps.resolveSemantic(ctx, true, "")
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotErrorIs(t, err, semantic.ErrModelUnavailable)

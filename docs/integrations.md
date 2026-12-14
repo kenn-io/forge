@@ -119,13 +119,18 @@ hide Kata controls. To edit the task, click **Open in Kata**.
 
 From the **New workspace** dialog, you can search a selected Kata daemon and
 create or reopen the worktree for a task. Forge reads the daemon catalog from
-`$KATA_HOME/config.toml`, or `~/.kata/config.toml` when `KATA_HOME` is unset.
-The selected daemon must be connected and use a supported API schema.
+`$KATA_HOME/config.toml`, or `~/.kata/config.toml` when `KATA_HOME` is unset,
+and automatically uses the local Kata daemon (`local`) when that file is absent
+or lists no daemons. The selected daemon must be connected and use a supported
+API schema.
 
 Before Forge can create workspaces for a Kata project, the project needs a
-repository mapping. Open **Settings → Kata mappings** to inspect automatic
-matches and add an override if a project points at the wrong repository. A
-manual mapping looks like this:
+repository match or mapping. Automatic matching resolves tracked repositories
+and registered local projects whose `.kata.toml` matches the Kata project name
+(shown as **Local project** with its path in **Settings → Kata mappings**).
+Open **Settings → Kata mappings** to inspect automatic matches and add an
+override if a project points at the wrong repository. A manual mapping looks
+like this:
 
 ```toml
 [[kata_projects]]

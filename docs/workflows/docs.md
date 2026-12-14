@@ -23,6 +23,9 @@ docs = true
 kenn-forge docs add-folder --name Notes ~/notes
 ```
 
+You can also add a folder from the **Docs** page with **Add folder**, using the
+folder browser or typing a path directly.
+
 Once you register more than one folder, the folder switcher appears. Each
 folder opens its `README.md` or `index.md` when one exists.
 

@@ -46,6 +46,10 @@ show.
   action row to add an emoji reaction without leaving Forge. The state badge is
   a plain status label; use **Convert to draft** below it when moving a pull
   request back to draft.
+- When merging a pull request with a linked workspace, Forge checks whether the
+  workspace holds commits that are not in the pull request, warns how many
+  would be lost, and leaves **Delete workspace after merge** unticked if
+  unpushed commits exist or while the check is loading or fails.
 - When you queue **Merge after CI** through Forge (for stacked pull requests,
   rule-bypass merges, or repositories that disallow GitHub auto-merge), the
   queued merge survives daemon restarts. For pull requests using provider

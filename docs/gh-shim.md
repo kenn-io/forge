@@ -1,11 +1,11 @@
 # GitHub CLI shim
 
-Coding agents often run the same `gh pr list` and `gh pr view` commands many
-times in a session, and each call costs a GitHub API request and adds network
-latency. The `kenn-forge` binary can stand in for `gh`. It answers supported
-pull request queries from data Kenn Forge has already synced, and passes every
-other command to the real `gh` unchanged. You do not need a separate binary; a
-`gh` link to `kenn-forge` is the whole shim.
+Coding agents often run the same `gh pr list`, `gh pr view`, and `gh issue view`
+commands many times in a session, and each call costs a GitHub API request and
+adds network latency. The `kenn-forge` binary can stand in for `gh`. It answers
+supported pull request and issue queries from data Kenn Forge has already
+synced, and passes every other command to the real `gh` unchanged. You do not
+need a separate binary; a `gh` link to `kenn-forge` is the whole shim.
 
 You decide which tools use the shim. Any tool without the shim on its `PATH`
 keeps calling `gh` directly.

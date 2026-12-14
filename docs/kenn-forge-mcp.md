@@ -5,11 +5,12 @@ running daemon. The companion reads the same in-process repository, activity,
 workflow, and workspace services as the UI. It does not force provider refreshes
 or add provider mutations.
 
-To connect installed Claude Code and Codex clients, run `kenn-forge agent setup`.
-To verify the connection, run `kenn-forge agent setup --check`, or pass
-`--print` to print manual registration commands. Outside Forge-launched
-terminals, export `KENN_FORGE_API_TOKEN` from the reported `token_path` when
-authentication is enabled.
+To connect installed Claude Code and Codex clients, run `kenn-forge agent setup`
+(which starts Forge automatically if it is stopped and MCP is enabled). To
+verify the connection, run `kenn-forge agent setup --check`, or pass `--print`
+to print manual registration commands (neither starts Forge). Outside
+Forge-launched terminals, export `KENN_FORGE_API_TOKEN` from the reported
+`token_path` when authentication is enabled.
 
 After you upgrade Forge, rerun setup to update existing hooks. In a terminal,
 setup lists new or changed Codex hooks and asks whether to trust them; the

@@ -16,13 +16,14 @@ category.
 | --- | --- |
 | Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
 | Visible modes | Choose which pages appear in the app header. |
+| Mobile app | Generate a QR code (`kenn://kenn-forge/connect`) for the Android app from suggested reachable server URLs or a custom address, with an opt-in auth token field (not needed when Tailscale Serve signs you in). |
 | Accounts | Connect GitHub, GitLab, Forgejo, and Gitea accounts with a token, inspect account readiness, or replace a saved token. On a fleet spoke, this panel links to the hub's Accounts page. |
-| Repositories | Import repositories, review untracked repositories you opened by link with one-click Add, refresh tracking globs, choose local clones, and hide repositories from the app. |
+| Repositories | Import repositories, link to **Add a local repository** to register an existing local checkout or clone one, review untracked repositories you opened by link with one-click Add, refresh tracking globs, choose local clones, and hide repositories from the app. |
 | Sync | Choose how often Forge syncs and how much default-branch history it keeps, pause automatic background sync with airplane mode, and adjust the hourly sync budget. |
 | Pull requests | Choose whether Forge may merge a pull request from the middle of a detected stack. |
 | Detail views and Activity | Set the initial timeline size, the defaults used when Activity opens, and whether Forge checks your provider for notifications. |
 | Workspaces | Choose the default workspace machine (local, fleet member, or devbox), issue branch names, when idle sessions stop, whether to adopt agents started outside Forge, the terminal multiplexer (`tmux` or `Rex`), optional Roborev initialization for managed clones, the default right sidebar, ACP fonts, and terminal appearance and retention. |
-| Kata mappings | Override the repository matched to a Kata project. |
+| Kata mappings | Inspect automatic matches (including local Forge projects matched through `.kata.toml`, shown as **Local project** with their path) and override the repository matched to a Kata project. |
 | Workspace agents | Enable agents and edit the command, arguments, and environment used to launch each one. |
 | Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. Multiple quick actions can share a label when each targets a different agent. |
 | Fleet federation | Connect remote Forge hosts and control which sessions they share. |

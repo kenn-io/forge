@@ -1,6 +1,7 @@
 package repoapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -533,11 +534,9 @@ func ValidateBulkExactRepos(
 			continue
 		}
 		seenResolved[resolvedKey] = struct{}{}
-		resolved = append(resolved, ResolvedBulkRepo{
-			Input:  candidate,
-			Config: configFromResolvedRepo(candidate, ref),
-			Ref:    ref,
-		})
+		cfg := configFromResolvedRepo(candidate, ref)
+		ref.ConfiguredRepoPath = cmp.Or(cfg.RepoPath, cfg.FullName())
+		resolved = append(resolved, ResolvedBulkRepo{Input: candidate, Config: cfg, Ref: ref})
 	}
 	return resolved, nil
 }

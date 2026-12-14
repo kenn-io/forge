@@ -532,6 +532,12 @@ describe("MobileWorkspaceList", () => {
   });
 
   it("requires separate confirmation before forcing a dirty workspace deletion", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/snapshot") {
+        return Promise.resolve({ data: { hosts: [], workspaces: [fixture] } });
+      }
+      return Promise.resolve(path === "/workspaces/local-only-commits" ? { data: { count: 0 } } : { data: {} });
+    });
     mockDelete
       .mockResolvedValueOnce({
         error: {
@@ -564,7 +570,7 @@ describe("MobileWorkspaceList", () => {
     );
 
     const forceConfirmation = await screen.findByRole("dialog", { name: "Force delete workspace?" });
-    expect(forceConfirmation.textContent).toContain("discards uncommitted changes");
+    await waitFor(() => expect(forceConfirmation.textContent).toContain("discards uncommitted changes"));
     expect(mockDelete).toHaveBeenNthCalledWith(1, "/workspaces/{id}", {
       params: { path: { id: "ws-1" } },
       signal: expect.any(AbortSignal),
@@ -576,6 +582,30 @@ describe("MobileWorkspaceList", () => {
         params: { path: { id: "ws-1" }, query: { force: true } },
         signal: expect.any(AbortSignal),
       });
+    });
+  });
+
+  it("names commits that exist only in the workspace before deleting it", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/snapshot") {
+        return Promise.resolve({ data: { hosts: [], workspaces: [fixture] } });
+      }
+      return Promise.resolve(path === "/workspaces/local-only-commits" ? { data: { count: 3 } } : { data: {} });
+    });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+    await screen.findByText("Build mobile workspaces");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Workspace actions for Build mobile workspaces" }));
+    await fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Workspace actions" })).getByRole("button", {
+        name: "Delete workspace…",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    await waitFor(() => expect(dialog.textContent).toContain("3 commits on this branch exist only in this workspace."));
+    expect(mockGet).toHaveBeenCalledWith("/workspaces/local-only-commits", {
+      params: { query: { id: ["ws-1"] } },
+      signal: expect.any(AbortSignal),
     });
   });
 

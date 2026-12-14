@@ -3,6 +3,8 @@ package apitest
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,8 +13,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
+
+func TestMain(m *testing.M) {
+	// The external-context fixture reruns this binary and exits inside its test,
+	// so suite setup would never be cleaned up and would hold its stdout open.
+	if slices.Contains(os.Args, "--context-fixture") {
+		os.Exit(m.Run())
+	}
+	os.Exit(serverfake.RunMain(m, func() int { return gitsafe.RunIsolatedMain(m) }))
+}
 
 func TestAPIListPullsSearchZeroPaddedNumber(t *testing.T) {
 	t.Parallel()

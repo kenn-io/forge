@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
     launchWorkspaceAgentHandoff: vi.fn(),
     retryWorkspace: vi.fn(),
     deleteWorkspace: vi.fn(),
+    getWorkspaceLocalOnlyCommits: vi.fn(),
     getFleetWorkspace: vi.fn(),
     getFleetWorkspaceRuntime: vi.fn(),
     launchFleetWorkspaceRuntimeSession: vi.fn(),
@@ -112,6 +113,7 @@ describe("MobileWorkspaceTerminal", () => {
     for (const mock of Object.values(mocks.runtimeClient)) mock.mockReset();
     mocks.runtimeClient.getWorkspace.mockResolvedValue(workspace);
     mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue(runtime);
+    mocks.runtimeClient.getWorkspaceLocalOnlyCommits.mockResolvedValue({ count: 0 });
     mocks.runtimeClient.getFleetWorkspace.mockResolvedValue(workspace);
     mocks.runtimeClient.getFleetWorkspaceRuntime.mockResolvedValue(runtime);
     events.subscribeWorkspaceEvents.mockReset().mockReturnValue(() => {});
@@ -981,9 +983,54 @@ describe("MobileWorkspaceTerminal", () => {
     await confirmDeleteFromOptions("Delete workspace?", "Delete workspace");
 
     const forceConfirmation = await screen.findByRole("dialog", { name: "Force delete workspace?" });
-    expect(forceConfirmation.textContent).toContain("discards uncommitted changes");
+    await waitFor(() => expect(forceConfirmation.textContent).toContain("discards uncommitted changes"));
     expect(window.location.pathname).toBe(buildMobileWorkspaceRoute("ws-a"));
     await fireEvent.click(within(forceConfirmation).getByRole("button", { name: "Force delete workspace" }));
+
+    await waitFor(() => expect(window.location.pathname).toBe("/m/workspaces"));
+    expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(
+      2,
+      { id: "ws-a" },
+      { force: true },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("asks from the start again when a dirty refusal turns deletion into force delete", async () => {
+    mocks.runtimeClient.getWorkspaceLocalOnlyCommits.mockResolvedValue({ count: 2 });
+    mocks.runtimeClient.deleteWorkspace
+      .mockRejectedValueOnce(
+        new GeneratedProblemResponse(
+          {
+            type: "about:blank",
+            title: "Conflict",
+            status: 409,
+            detail: "worktree has uncommitted changes; retry with force",
+            code: "worktreeDirty",
+          },
+          new Response(null, { status: 409 }),
+        ),
+      )
+      .mockResolvedValueOnce(undefined);
+    navigate(buildMobileWorkspaceRoute("ws-a"));
+    render(MobileWorkspaceTerminal, { props });
+
+    // Each pass asks about the two commits before it sends the request.
+    async function confirmTwice(dialogName: string, confirmLabel: string): Promise<void> {
+      const dialog = await screen.findByRole("dialog", { name: dialogName });
+      await waitFor(() => expect(dialog.textContent).toContain("2 commits on this branch exist only"));
+      await confirmDeleteFromOptions(dialogName, confirmLabel);
+      await confirmDeleteFromOptions("Delete 2 commits?", "Delete workspace and commits");
+    }
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+    await fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+        name: "Delete workspace…",
+      }),
+    );
+    await confirmTwice("Delete workspace?", "Delete workspace");
+    await confirmTwice("Force delete workspace?", "Force delete workspace");
 
     await waitFor(() => expect(window.location.pathname).toBe("/m/workspaces"));
     expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(

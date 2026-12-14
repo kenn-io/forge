@@ -5851,6 +5851,23 @@ components:
         - spoke_base_url
         - enrollment_token
       type: object
+    LocalOnlyCommitsResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/LocalOnlyCommitsResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        count:
+          description: Commits that deleting these workspaces would leave unreachable.
+          format: int64
+          type: integer
+      required:
+        - count
+      type: object
     LocalPreparationSeal:
       additionalProperties: false
       properties:
@@ -31751,6 +31768,42 @@ paths:
                 $ref: "#/components/schemas/ProblemError"
           description: Error
       summary: Create workspace
+      tags:
+        - Workspaces
+  /workspaces/local-only-commits:
+    get:
+      operationId: get-workspace-local-only-commits
+      parameters:
+        - description: Repeated IDs of the workspaces about to be deleted.
+          explode: true
+          in: query
+          name: id
+          schema:
+            description: Repeated IDs of the workspaces about to be deleted.
+            items:
+              type: string
+            type: array
+        - description: Leave out the workspaces a delete without force keeps.
+          explode: false
+          in: query
+          name: skip_dirty
+          schema:
+            description: Leave out the workspaces a delete without force keeps.
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalOnlyCommitsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Count commits that only these workspaces hold
       tags:
         - Workspaces
   /workspaces/{id}:

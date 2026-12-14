@@ -20,7 +20,7 @@
     width?: number;
     frameId?: string | undefined;
     onCancel: () => void;
-    onConfirm: () => void;
+    onConfirm: (event: MouseEvent) => void;
     /** Choices the confirmation needs, shown between the message and hint. */
     children?: Snippet | undefined;
   }
@@ -42,6 +42,12 @@
     children = undefined,
   }: Props = $props();
 
+  let cancelButton: ReturnType<typeof DialogButton> | undefined = $state();
+
+  export function focusCancel(): void {
+    cancelButton?.focus();
+  }
+
   function closeDialog(): void {
     if (busy) return;
     onCancel();
@@ -58,7 +64,7 @@
   </div>
 
   {#snippet footer()}
-    <DialogButton disabled={busy} onclick={onCancel}>
+    <DialogButton bind:this={cancelButton} disabled={busy} onclick={onCancel}>
       Cancel
     </DialogButton>
     <DialogButton

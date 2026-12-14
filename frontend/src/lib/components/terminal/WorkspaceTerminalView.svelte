@@ -28,6 +28,7 @@
   import SessionTerminalSlot from "./SessionTerminalSlot.svelte";
   import Modal from "../shared/Modal.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
+  import WorkspaceDeleteDialog from "./WorkspaceDeleteDialog.svelte";
   import DialogButton from "../shared/DialogButton.svelte";
   import WorkspaceLauncher, { type AcpResumeList } from "./WorkspaceLauncher.svelte";
   import WorkspaceInfo from "./WorkspaceInfo.svelte";
@@ -5677,13 +5678,16 @@
     onConfirm={() => void confirmStopSession()}
   />
 
-  <ConfirmDialog
+  <WorkspaceDeleteDialog
+    workspaceIds={workspaceHostKey === undefined ? [workspaceId] : []}
     open={deletePromptOpen && interactionVisible}
     title="Delete workspace?"
     message={workspace
       ? `This removes the worktree and tmux session for ${workspace.git_head_ref}.`
       : "This removes the worktree and tmux session."}
-    hint="Commits that exist nowhere but this worktree are lost with it. Uncommitted changes are refused and prompt again."
+    hint={workspaceHostKey === undefined
+      ? "Uncommitted changes are refused and prompt again."
+      : "Commits that exist nowhere but this worktree are lost with it. Uncommitted changes are refused and prompt again."}
     confirmLabel="Delete workspace"
     tone="danger"
     frameId="workspace-delete"
@@ -5691,7 +5695,8 @@
     onConfirm={confirmDeletePrompt}
   />
 
-  <ConfirmDialog
+  <WorkspaceDeleteDialog
+    workspaceIds={forcePromptForId !== null && forcePromptHostKey === undefined ? [forcePromptForId] : []}
     open={forcePromptMessage !== null && interactionVisible}
     title="Force delete workspace?"
     message={forcePromptMessage ?? ""}

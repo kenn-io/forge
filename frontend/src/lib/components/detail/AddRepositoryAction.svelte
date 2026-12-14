@@ -36,8 +36,6 @@
   // Set once the add succeeds, even when the response names no single repository, so running again only opens the item.
   let saved = $state(false);
   let error = $state<string | null>(null);
-  // Error text from other layers can end without a period.
-  const errorSentence = $derived(error && !/[.!?]$/.test(error) ? `${error}.` : error);
   let destroyed = false;
   onDestroy(() => {
     destroyed = true;
@@ -128,7 +126,7 @@
 <div class="add-repository-action" class:centered class:banner={showButton && !centered}>
   <p class="add-repository-message">{saved ? `${(added ?? ref).repoPath} was added.` : message}</p>
   {#if error}
-    <p class="add-repository-error" role="alert">{errorSentence}</p>
+    <p class="add-repository-error" role="alert">{error}</p>
   {/if}
   {#if showButton}
     <div class="add-repository-buttons">

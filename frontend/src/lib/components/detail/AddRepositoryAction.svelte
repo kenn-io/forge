@@ -50,6 +50,24 @@
     return { ...target, owner: repo.owner, name: repo.name, repoPath: repo.repo_path };
   }
 
+  const refreshAfterAdd = Effect.gen(function* () {
+    sync.refreshSyncStatus();
+    // Links to the repository go to Forge again once the catalog has it. Opening doesn't wait for that.
+    yield* Effect.forkDetach((yield* RepositoryReads).refresh.pipe(Effect.ignore));
+  });
+
+  // The server can fail after it has saved and tracked the repository.
+  const openIfTracked = (target: ResolvableItemReference, addError: string) =>
+    Effect.gen(function* () {
+      const lookup = yield* Effect.result(resolveItemReferenceEffect(target));
+      const item = Result.isSuccess(lookup) && lookup.success.kind === "item" ? lookup.success.item : null;
+      if (item) yield* refreshAfterAdd;
+      if (destroyed) return;
+      phase = null;
+      if (item) onResolved(item);
+      else error = addError;
+    });
+
   export function getPhase(): "adding" | "resolving" | null {
     return phase;
   }
@@ -80,18 +98,10 @@
               repo_path: target.repoPath,
             },
           ]));
-          if (Result.isFailure(result)) {
-            if (!destroyed) {
-              phase = null;
-              error = settingsErrorMessage(result.failure);
-            }
-            return;
-          }
+          if (Result.isFailure(result)) return yield* openIfTracked(target, settingsErrorMessage(result.failure));
           settings.setConfiguredRepos(result.success.repos);
           saved = true;
-          sync.refreshSyncStatus();
-          // Links to the repository go to Forge again once the catalog has it. Opening doesn't wait for that.
-          yield* Effect.forkDetach((yield* RepositoryReads).refresh.pipe(Effect.ignore));
+          yield* refreshAfterAdd;
           added = addedReference(target, result.success.added);
           if (destroyed) return;
           phase = "resolving";

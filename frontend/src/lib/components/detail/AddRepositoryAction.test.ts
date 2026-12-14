@@ -117,15 +117,41 @@ it("shows why an add failed, and the add button adds again before opening", asyn
     { bulkAddRepos: async () => badRequest("repository not found") },
     { onResolved },
   );
+  resolveRepoItem.mockResolvedValueOnce({ number: 77, repo_tracked: false });
 
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
-  await screen.findByRole("alert");
-  expect(resolveRepoItem).not.toHaveBeenCalled();
+  expect((await screen.findByRole("alert")).textContent).toContain("repository not found");
+  expect(onResolved).not.toHaveBeenCalled();
   bulkAddRepos.mockResolvedValue(bulkAdded);
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
+});
+
+it("opens the item when the add fails after Forge started tracking the repository", async () => {
+  const onResolved = vi.fn();
+  const { stores, bulkAddRepos } = setup(
+    {
+      bulkAddRepos: async () => {
+        const problem = {
+          status: 500,
+          code: "internalError" as const,
+          title: "Internal Server Error",
+          detail: "read repos",
+        };
+        throw new GeneratedProblemResponse(problem, Response.json(problem, { status: 500 }));
+      },
+    },
+    { onResolved },
+  );
+
+  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
+
+  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
+  expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
 it("shows the lookup error after an add and Open opens the item without adding again", async () => {

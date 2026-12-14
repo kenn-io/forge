@@ -34,8 +34,9 @@ after the daemon publishes its ready identity. If a compatible process is
 already running, `daemon start` safely reuses it. After you change startup
 configuration, run `daemon restart`. For Windows archive upgrades, follow the
 [upgrade steps](quickstart.md#install-a-release). On other systems, replace the
-binary and run `daemon restart`. At a terminal, if the running daemon is from
-an older release, `daemon start` offers to replace it.
+binary and run `daemon restart`. At a terminal, if the running daemon is from an older release, `daemon start`
+offers to replace it (and names both directories if the running daemon uses a
+different `data_dir`). It never offers to replace a newer daemon.
 
 On Unix, `daemon stop` sends SIGTERM once. If the daemon does not exit within
 2 minutes 16 seconds, which the CLI prints as `2m16s`, the command leaves it
@@ -286,9 +287,10 @@ subcommands accept `--config` and `--json`. See
 kenn-forge gh pr list --json number,title | cat
 ```
 
-`kenn-forge gh` answers supported `gh` pull request queries from Forge data
-and passes everything else to the real `gh`. A `gh` link to `kenn-forge`
-behaves the same way. For details, see [GitHub CLI shim](gh-shim.md).
+`kenn-forge gh` answers supported `gh` pull request and issue queries (`gh pr
+list`, `gh pr view`, and `gh issue view`) from Forge data and passes everything
+else to the real `gh`. A `gh` link to `kenn-forge` behaves the same way. For
+details, see [GitHub CLI shim](gh-shim.md).
 
 ## Manage GitHub App credentials
 

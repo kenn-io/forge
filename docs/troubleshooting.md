@@ -113,13 +113,17 @@ If an issue workspace row is missing while its expected Forge worktree is still 
 
 ## Kata actions show no daemons
 
-Forge does not store Kata daemon definitions. Check Kata's own configuration file at `~/.kata/config.toml`, or set `KATA_HOME` before starting Forge.
+Forge does not store Kata daemon definitions. It reads Kata's own configuration
+file at `~/.kata/config.toml` (or `$KATA_HOME/config.toml`), and falls back to
+a local Kata daemon (`local`) on default storage when that file is absent or
+lists no daemons. If Kata is stopped, `local` appears as down with a `kata
+daemon start` hint; custom storage still needs a catalog entry with a URL.
 
 The catalog entry must be connected and report a supported Kata API schema. If a daemon is incompatible, the UI keeps it visible and tells you whether Kata or Forge needs an upgrade.
 
 ## A Kata workspace has no repository
 
-Open **Settings → Kata mappings** to check the effective mappings table, which shows how each project resolves and whether Forge found an automatic match. If a project has no repository or points to the wrong one, add a manual override.
+Open **Settings → Kata mappings** to check the effective mappings table, which shows how each project resolves and whether Forge found an automatic match (including local Forge projects matched through `.kata.toml`, shown as **Local project** with their path). If a project has no repository or points to the wrong one, add a manual override—or run `kata init --project <name>` inside a local folder registered in Forge.
 
 Select an exact repository identity from the list available in Settings. That list can include repositories found through configured patterns, tracked repositories, and registered projects. Glob expressions are not valid mapping targets.
 

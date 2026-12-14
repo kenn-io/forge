@@ -85,8 +85,10 @@ uv tool install kenn-forge   # or: pip install kenn-forge
 ```
 
 The Android APK installs a client app for phones and tablets that connects to a
-Forge server you already run. Install the APK, open the app, and enter the
-server's full URL and its auth token if the server requires one.
+Forge server you already run. Install the APK, then scan the QR code in
+**Settings → Mobile app** with your phone's camera (or enter the server's full
+URL and its auth token manually) and tap **Connect**. On subsequent launches,
+the app opens your saved connection automatically.
 
 Build the current source when no release is published:
 
@@ -130,9 +132,10 @@ sessions.
 ## GitHub CLI shim
 
 A `gh` symlink to `kenn-forge` (or `kenn-forge gh ...`) is an opt-in stand-in
-for `gh` that answers piped `gh pr list` and `gh pr view <number>` JSON queries
-from synced Forge data and passes everything else to the real `gh`. See the [GitHub CLI shim guide](docs/gh-shim.md) for
-setup, supported queries, and debug logging.
+for `gh` that answers piped `gh pr list`, `gh pr view <number>`, and `gh issue
+view <number>` JSON queries from synced Forge data and passes everything else
+to the real `gh`. See the [GitHub CLI shim guide](docs/gh-shim.md) for setup,
+supported queries, and debug logging.
 
 ## Documentation
 

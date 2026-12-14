@@ -4,6 +4,8 @@ Open **Repos** to inspect the repositories Kenn Forge tracks. Each card
 summarizes open work and recent repository state. Select **View repo** on a
 card, or run **View repository source** from the command palette when a pull
 request, issue, activity item, or workspace provides the repository context.
+If you have only registered local repositories with no code-host repositories
+tracked, **Repos** explains that and offers **Open Workspaces**.
 
 <figure class="workflow-shot">
   <img class="workflow-shot__image workflow-shot__image--light" src="../assets/generated/repository-source-light.svg" alt="Forge repository source browser showing a Markdown file, file tree, and history in light mode">

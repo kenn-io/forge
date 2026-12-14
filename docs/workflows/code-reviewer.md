@@ -42,10 +42,18 @@ show.
   Forgejo, Gitea, and Bitbucket.
 - Read the description and latest discussion, and inspect the diff and file tree.
 - Comment, approve, mark ready, convert to draft, close, reopen, or merge when
-  supported. On GitHub pull requests, select **Add reaction** in a comment's
-  action row to add an emoji reaction without leaving Forge. The state badge is
-  a plain status label; use **Convert to draft** below it when moving a pull
-  request back to draft.
+  supported. Unsent pull request title and body edits and review messages
+  persist per pull request across switching items and reloads (and **Request
+  changes** drafts stay open across worklist reloads). On GitHub pull requests,
+  select **Add reaction** in a comment's action row to add an emoji reaction
+  without leaving Forge. When a `github.com` pull request reports a missing
+  write credential, you can add a token directly from the notice (or jump to
+  the hub on a fleet spoke). The state badge is a plain status label; use
+  **Convert to draft** below it when moving a pull request back to draft.
+- When merging a pull request with a linked workspace, Forge checks whether the
+  workspace holds commits that are not in the pull request, warns how many
+  would be lost, and leaves **Delete workspace after merge** unticked if
+  unpushed commits exist or while the check is loading or fails.
 - When you queue **Merge after CI** through Forge (for stacked pull requests,
   rule-bypass merges, or repositories that disallow GitHub auto-merge), the
   queued merge survives daemon restarts. For pull requests using provider

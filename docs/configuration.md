@@ -641,13 +641,14 @@ endpoints and discovered Ollama default to 32 inputs and a 30-second timeout.
 The Forge that syncs providers builds the index in `semantic.db` under
 `data_dir` after each sync and serves searches for its whole fleet. Changing
 `[embeddings]`, `local_embeddings`, or `search_by_meaning_off` requires a
-restart. If you switch a
-compatible Nomic recipe to the built-in server, Forge keeps the existing index.
-Changing the model, width, fingerprint salt, or prefix rebuilds the index, and
-searches return partial results while the backfill runs. After you first turn
-on search by meaning, results are also incomplete until Forge finishes indexing
-existing pull requests and issues. The index is derived data. Deleting
-`semantic.db` only costs a rebuild.
+restart. If you switch a compatible Granite 30M recipe (or a compatible
+non-stock Nomic recipe, or Nomic on an Intel Mac) to the built-in server, Forge
+keeps the existing index; an unchanged stock Nomic recipe on other platforms
+upgrades to Granite 30M and rebuilds it. Changing the model, width, fingerprint
+salt, or prefix rebuilds the index, and searches return partial results while
+the backfill runs. After you first turn on search by meaning, results are also
+incomplete until Forge finishes indexing existing pull requests and issues. The
+index is derived data. Deleting `semantic.db` only costs a rebuild.
 
 ## Workspace agents
 
@@ -1002,8 +1003,10 @@ its runtime directory, which follows `KATA_HOME` and `KATA_DB` when set and
 ignores `KATA_DSN` and `[storage].dsn`.
 
 To see which repository each Kata project uses for workspace creation, open
-**Settings → Kata mappings**. When automatic matching does not pick the right
-configured repository, add a manual mapping:
+**Settings → Kata mappings**. Automatic matching resolves tracked repositories
+and registered local projects whose `.kata.toml` matches the Kata project name
+(shown as **Local project** with their path). When automatic matching does not
+pick the right configured repository, add a manual mapping:
 
 ```toml
 [[kata_projects]]

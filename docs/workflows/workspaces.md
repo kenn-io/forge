@@ -23,8 +23,11 @@ that host while you supervise them from your usual Forge.
 From a pull request, Forge checks out the pull request branch. From an issue,
 it starts from the repository's default branch and creates an issue branch. An
 ad-hoc workspace starts from any tracked repository (branching from its default
-branch) or any local repository added during setup (branching from its current
-`HEAD`) and uses the branch name you choose. When multiple local repositories
+branch) or any local repository (added during setup or anytime through **Add a
+local repository** in **Settings → Repositories** or the empty repository picker
+in **New workspace**, branching from its current `HEAD`) and uses the branch
+name you choose. An empty repository with no commits yet prompts you to make a
+first commit before creating a workspace. When multiple local repositories
 share a name, the picker and workspace list show their paths. Local-only
 repositories stay on this computer and do not offer provider **Push** actions.
 
@@ -35,7 +38,8 @@ neither does a setup with `GIT_ASKPASS` or Git's `core.askPass` set. A sign-in s
 token; setting `GIT_ASKPASS` to the same program keeps it first.
 
 The **New workspace** dialog also searches a selected Kata daemon. A Kata task
-needs a repository mapping before Forge can create its worktree.
+needs a repository mapping (or a registered local project whose `.kata.toml`
+matches the Kata project name) before Forge can create its worktree.
 
 To create a workspace and launch an agent in one step, pick the agent from the
 create menu. Creating the same item or ad-hoc branch again reopens the existing
@@ -85,10 +89,14 @@ workflow.
 
 ## Use the workspace view
 
-In the workspace sidebar, you can search, sort, and group workspaces. Put `!`
-or `NOT` before a search word to hide matching workspaces. Each row shows the
-repository, branch, linked item, changed-line counts, and current agent state
-when lifecycle hooks report one.
+In the workspace sidebar, you can search, sort, filter, and group workspaces.
+Put `!` or `NOT` before a search word to hide matching workspaces. In the
+**Filter** menu, use the three-state **Created from issue** control to show
+only workspaces started from a provider issue or Kata task (tick) or only
+workspaces started from a pull request or merge request (cross); ad-hoc
+workspaces match neither active state. Each row shows the repository, branch,
+linked item, changed-line counts, and current agent state when lifecycle hooks
+report one.
 
 When you select a local workspace, the main area shows the base shell in a tab
 labeled **Workspace** next to a tab for each launched agent or shell session. A
@@ -99,8 +107,9 @@ The right-hand panel has buttons for:
 - **Diff.** The workspace's changes compared with **HEAD** or **Branch**. Both
   are always available. **Branch** compares with the pushed branch. For a
   workspace on a local repository whose branch was never pushed, it compares
-  with the branch start instead: the merge base with the commit checked out in
-  the repository. The merge **Target** appears only when the workspace has a
+  with the branch start instead (the merge base with the commit checked out in
+  the repository), and **Diff** opens on **Branch** automatically when nothing
+  is uncommitted. The merge **Target** appears only when the workspace has a
   linked pull request.
 - **PR** or **Issue.** The linked pull request or issue.
 - **Kata.** The linked Kata task (local workspaces only, not remote fleet
@@ -151,8 +160,9 @@ kenn-forge agent setup
 ```
 
 This command installs lifecycle hooks for each client it finds and registers
-[Forge MCP](../kenn-forge-mcp.md) when the daemon is running with MCP on. Run
-`kenn-forge agent setup --check` to see what is connected, and add
+[Forge MCP](../kenn-forge-mcp.md) when the daemon is running with MCP on; if
+Forge is stopped and MCP is enabled in its settings, setup starts Forge first.
+Run `kenn-forge agent setup --check` to see what is connected, and add
 `--agent NAME` to set up a single agent. After upgrading Forge, rerun setup so
 existing hooks pick up changes. In a terminal, setup lists new or changed Codex
 hooks and asks whether to trust them; the default is no. If you decline, or
@@ -236,15 +246,22 @@ attach to the same durable session.
 ## Delete or recover a workspace
 
 Deleting a workspace removes the Forge-managed worktree and its workspace
-record. A dirty worktree blocks normal deletion so uncommitted work is not
-discarded. Review the files first; force deletion becomes available only after
-that warning.
+record. Before deleting a local workspace, Forge checks for commits on its
+branch that exist nowhere else, shows how many commits would be lost, and asks
+a second time (**Delete N commits?**) before discarding them (asking once when
+nothing is at risk, and asking twice if the check fails). Only workspaces on
+this computer are checked. A dirty worktree blocks normal deletion so
+uncommitted work is not discarded. Review the files first; force deletion
+becomes available only after that warning.
 
 To delete several workspaces at once, Shift- or Cmd/Ctrl-click them in the
-list, right-click, and choose **Delete N workspaces...**. The dialog closes
-when you confirm, and each row shows **Deleting workspace** until its delete
-finishes. Bulk deletion never forces, so workspaces with uncommitted changes
-stay. When it finishes, Forge names each workspace it could not delete and why.
+list, right-click, and choose **Delete N workspaces...**. Bulk delete totals
+local-only commits across the selected local workspaces (counting shared
+commits once and excluding workspaces kept for uncommitted changes) and asks a
+second confirmation when commits are at risk. The dialog closes when you
+confirm, and each row shows **Deleting workspace** until its delete finishes.
+Bulk deletion never forces, so workspaces with uncommitted changes stay. When
+it finishes, Forge names each workspace it could not delete and why.
 
 If issue workspace creation finds the expected directory already present, Forge
 can recover it after verifying that it belongs to the managed repository. A

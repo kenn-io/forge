@@ -36,6 +36,10 @@ for a pull request, changed files.
 - Press `d` to mark the open item handled and move to the next one. A handled
   row stays in place, dimmed, with a check.
 - Use **Mark handled** in the item's context strip to toggle the mark.
+- Use the repository selector in the desktop header to narrow the rail, closed
+  count, label choices, and `j` / `k` navigation to specific repositories
+  (**N of M done** progress still counts the whole list, and the phone view has
+  no repository selector).
 - Filter rows by title, `owner/name#number`, author (including `@org/team`,
   `@org`, and `@user` mentions), label, section, note, or caveat. The search
   box uses the same syntax as the pull request list.

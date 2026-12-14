@@ -23,6 +23,11 @@ docs = true
 kenn-forge docs add-folder --name Notes ~/notes
 ```
 
+You can also add a folder from the **Docs** page with **Add folder**. Its
+folder browser works with keyboard navigation and on phones: click a folder to
+open it, then select **Use this folder** to fill **Folder path** (or type a
+path directly).
+
 Once you register more than one folder, the folder switcher appears. Each
 folder opens its `README.md` or `index.md` when one exists.
 
@@ -77,7 +82,10 @@ that daemon:
 kenn-forge docs add-folder --id project --daemon kata-main ~/project-docs
 ```
 
-Recognized references can open the task in Kata. Docs does not show inline Kata
-task detail, and Kata remains responsible for edits to the task.
+Recognized references can open the task in Kata. When Forge runs inside an app
+that embeds Forge and opens `kenn://` links, task links open in that app's Kata
+view; in a browser tab or the Android app, they open Kata in a new tab. Docs
+does not show inline Kata task detail, and Kata remains responsible for edits
+to the task.
 
 Docs is currently a desktop-first view and has no dedicated `/m` route.

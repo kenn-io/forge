@@ -150,7 +150,8 @@ func TestBuildProviderControlPlaneDoesNotRequirePATForArchiveOnlyApp(t *testing.
 		GitHubApps: []config.GitHubAppConfig{{
 			Host: "github.com", AppID: 2, Role: config.GitHubAppRoleArchive,
 			PrivateKeyPath: "/keys/archive.pem", InstallationID: 20,
-			InstallationAccount: "acme", RepositorySelection: "all",
+			InstallationAccount: "acme", RepositorySelection: "selected",
+			SelectedRepos: []string{"acme/widget"},
 		}},
 	}
 	require.NoError(cfg.Validate())
@@ -170,12 +171,15 @@ func TestBuildProviderControlPlaneDoesNotRequirePATForArchiveOnlyApp(t *testing.
 	)
 	require.NoError(err)
 	route := startup.githubRoutes[tokenauth.Key{
-		Platform: "github", Host: "github.com", Scope: "owner:acme",
+		Platform: "github", Host: "github.com", Scope: "repo:acme/widget",
 	}]
 	assert.Equal("installation:20", route.archiveReadIdentity.Principal)
 	assert.Equal("github.com", route.readIdentity.Host)
 	assert.Empty(route.writeIdentity.Principal)
 	assert.NotNil(startup.githubClients["github.com"])
+	repoRoute, err := startup.githubRouters["github.com"].RouteForRepo("acme", "widget")
+	require.NoError(err)
+	assert.False(repoRoute.RepoTokenOverride)
 }
 
 func TestCollectProviderTokenSourcesDegradedKeepsOrdinaryHostWhenArchiveFails(t *testing.T) {
@@ -230,7 +234,8 @@ func TestBuildProviderControlPlaneRetainsVerifiedPATForExactRoutes(t *testing.T)
 	t.Setenv("SHARED_PAT", "shared-secret")
 	cfg := &config.Config{
 		SyncInterval: "5m", Host: "127.0.0.1", Port: 8091, BasePath: "/",
-		Activity: config.Activity{ViewMode: "flat", TimeRange: "7d"},
+		Activity:       config.Activity{ViewMode: "flat", TimeRange: "7d"},
+		GitHubTokenEnv: "SHARED_PAT",
 		Repos: []config.Repo{
 			{Owner: "org-a", Name: "one", TokenEnv: "SHARED_PAT"},
 			{Owner: "org-a", Name: "two", TokenEnv: "SHARED_PAT"},
@@ -258,6 +263,9 @@ func TestBuildProviderControlPlaneRetainsVerifiedPATForExactRoutes(t *testing.T)
 	gitRoutes := gitRoutesForProviderControlPlaneTest(t, cfg, set, &startup)
 
 	for _, repo := range []string{"one", "two"} {
+		route, routeErr := startup.githubRouters["github.com"].RouteForRepo("org-a", repo)
+		require.NoError(routeErr)
+		assert.True(route.RepoTokenOverride)
 		source := gitRoutes.SourceForRepo("github", "github.com", "org-a", repo)
 		require.NotNil(source)
 		token, tokenErr := source.Token(t.Context())

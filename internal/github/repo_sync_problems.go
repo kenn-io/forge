@@ -126,11 +126,7 @@ func (s *Syncer) organizationTokenCanServe(repo RepoRef) bool {
 	if strings.HasPrefix(route.ReadIdentity.Principal, "installation:") {
 		return false
 	}
-	if route.Key.Name != "" {
-		ownerRoute, err := router.RouteForOwner(repo.Owner)
-		return err == nil && ownerRoute != nil && route.CredentialKey == ownerRoute.CredentialKey
-	}
-	return true
+	return !route.RepoTokenOverride
 }
 
 // moveRepoSyncProblem keeps a failure recorded under the previous route or

@@ -206,12 +206,13 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 	}
 	github := RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "github.com"}
 	ownerRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a"}, CredentialKey: "owner-token"}
-	repoRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}}
+	repoRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, RepoTokenOverride: true}
 	sharedRoute := &Route{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, CredentialKey: "owner-token"}
 	archiveOverride := &Route{
-		Key:           RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
-		ArchiveKey:    RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
-		CredentialKey: "repository-token",
+		Key:               RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
+		ArchiveKey:        RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"},
+		CredentialKey:     "repository-token",
+		RepoTokenOverride: true,
 	}
 	appRoute := &Route{
 		Key:          RouteKey{Host: "github.com", Owner: "org-a"},
@@ -244,6 +245,8 @@ func TestRepoSyncProblemOffersOwnerTokenOnlyWhereItCanServeTheRepository(t *test
 		{"network error", github, errors.New("connection reset"), nil, nil, ""},
 		{"enterprise host", RepoRef{Owner: "org-a", Name: "widget", PlatformHost: "ghe.example.com"}, status(http.StatusForbidden), nil, nil, ""},
 		{"owner token", github, status(http.StatusNotFound), []*Route{ownerRoute}, nil, "org-a"},
+		{"repository override sharing host fallback", github, status(http.StatusNotFound), []*Route{{Key: RouteKey{Host: "github.com"}, CredentialKey: "shared"}, {Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, CredentialKey: "shared", RepoTokenOverride: true}}, nil, ""},
+		{"archive selection without ordinary fallback", github, status(http.StatusNotFound), []*Route{{Key: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}, ArchiveKey: RouteKey{Host: "github.com", Owner: "org-a", Name: "widget"}}}, nil, "org-a"},
 		{"repository token", github, status(http.StatusNotFound), []*Route{ownerRoute, repoRoute}, nil, ""},
 		{"repository token without fallback", github, status(http.StatusNotFound), []*Route{repoRoute}, nil, ""},
 		{"repository route sharing owner credential", github, status(http.StatusNotFound), []*Route{ownerRoute, sharedRoute}, nil, "org-a"},

@@ -25,6 +25,8 @@ type RouteKey struct {
 // configured credential route, plus the identities whose capacity they use.
 type Route struct {
 	Key RouteKey
+	// RepoTokenOverride means a repository token takes precedence over an owner token.
+	RepoTokenOverride bool
 	// CredentialKey names the token source behind Client. Routes sharing a
 	// credential share one source, which distinguishes many routes on one
 	// credential from the "same account, different token" case where a broken

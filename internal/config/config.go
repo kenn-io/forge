@@ -3444,6 +3444,7 @@ type ProviderTokenSource struct {
 	Descriptor        tokenauth.Descriptor
 	ArchiveDescriptor tokenauth.Descriptor
 	Required          bool
+	RepoTokenOverride bool
 	// ArchiveOnly marks a route whose ordinary credential chain is not
 	// required for archive work. The startup path still registers the ordinary
 	// source so the host provider exists, but it must not make an absent PAT
@@ -3491,6 +3492,7 @@ func (c *Config) ProviderTokenSources() []ProviderTokenSource {
 			Descriptor:        desc,
 			ArchiveDescriptor: archiveDesc,
 			Required:          !c.globServedBySelectedApp(repo),
+			RepoTokenOverride: repo.PlatformOrDefault() == defaultPlatform && (repo.TokenFile != "" || repo.TokenEnv != ""),
 			ArchiveOnly:       archiveDesc.Key.Host != "" && !desc.HasActiveGitHubApp(),
 		}
 		if repo.PlatformOrDefault() == defaultPlatform {

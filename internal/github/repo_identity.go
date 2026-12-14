@@ -268,6 +268,12 @@ func (s *Syncer) publishResolvedRepository(
 	s.aliasRenamedCredentialRoute(previous, resolved)
 	s.moveRepoSyncProblem(previous, resolved)
 	defer s.refreshRepoProblemStatus()
+	notifyRelay := false
+	defer func() {
+		if notifyRelay {
+			s.notifyRelayReposChanged()
+		}
+	}()
 	s.reposMu.Lock()
 	defer s.reposMu.Unlock()
 	i, ok := s.trackedRepoSlotLocked(previous, resolved)
@@ -307,7 +313,12 @@ func (s *Syncer) publishResolvedRepository(
 	// resolution; a publication built from an older snapshot must
 	// not overwrite a value a concurrent reload just updated.
 	resolved.ConfiguredRepoPath = s.repos[i].ConfiguredRepoPath
+	prev := s.repos[i]
 	s.repos[i] = resolved
+	notifyRelay = prev.Archived != resolved.Archived ||
+		!strings.EqualFold(prev.Owner, resolved.Owner) ||
+		repoPlatform(prev) != repoPlatform(resolved) ||
+		!strings.EqualFold(repoHost(prev), repoHost(resolved))
 	return resolved, true
 }
 

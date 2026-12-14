@@ -809,21 +809,36 @@ func TestMultiRelayConnectsDynamicallyForTrackedOwners(t *testing.T) {
 	})
 	assert.Equal("widgets/web", withHint.Relay.Recent[0].Repository)
 
-	// Archiving the last acme repo disconnects acme while keeping widgets active.
+	// Archiving the last acme repo via provider metadata observation disconnects
+	// acme while keeping widgets active, without reloading configuration.
 	acmeArchived := acmeRepo
 	acmeArchived.Archived = true
-	syncer.SetRepos([]RepoRef{acmeArchived, widgetsActive})
+	_, ok := syncer.publishResolvedRepository(acmeRepo, acmeArchived, true)
+	require.True(ok)
 	onlyWidgets := awaitSyncStatus(func(s *SyncStatus) bool {
 		return s.Relay != nil && s.Relay.Connected && len(s.Relay.Endpoints) == 1 && s.Relay.Endpoints[0].URL == widgetsServer.URL
 	})
 	assert.Equal([]string{"widgets"}, onlyWidgets.Relay.Endpoints[0].Owners)
 	require.Eventually(func() bool { return acmeFeed.Subscribers() == 0 }, 5*time.Second, 10*time.Millisecond)
 
+	// Unarchiving acme via provider metadata reconnects its relay without reload.
+	_, ok = syncer.publishResolvedRepository(acmeArchived, acmeRepo, true)
+	require.True(ok)
+	bothAgain := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && s.Relay.Connected && len(s.Relay.Endpoints) == 2
+	})
+	assert.Equal(acmeServer.URL, bothAgain.Relay.Endpoints[0].URL)
+	acmeFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 3001, Target: activityrelay.Issue, Number: 42}})
+	afterUnarchive := awaitSyncStatus(func(s *SyncStatus) bool {
+		return s.Relay != nil && len(s.Relay.Recent) >= 1 && s.Relay.Recent[0].Number == 42
+	})
+	assert.Equal("acme/api", afterUnarchive.Relay.Recent[0].Repository)
+
 	// Removing all matching repos stops every scoped relay and clears status.Relay.
 	syncer.SetRepos(nil)
 	cleared := awaitSyncStatus(func(s *SyncStatus) bool { return s.Relay == nil })
 	assert.Nil(cleared.Relay)
-	require.Eventually(func() bool { return widgetsFeed.Subscribers() == 0 }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(func() bool { return acmeFeed.Subscribers() == 0 && widgetsFeed.Subscribers() == 0 }, 5*time.Second, 10*time.Millisecond)
 
 	// Re-adding acme restarts its subscription cleanly.
 	syncer.SetRepos([]RepoRef{acmeRepo})
@@ -831,9 +846,9 @@ func TestMultiRelayConnectsDynamicallyForTrackedOwners(t *testing.T) {
 		return s.Relay != nil && s.Relay.Connected && len(s.Relay.Endpoints) == 1 && s.Relay.Endpoints[0].URL == acmeServer.URL
 	})
 	assert.Equal([]string{"acme"}, restarted.Relay.Endpoints[0].Owners)
-	acmeFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 3001, Target: activityrelay.Issue, Number: 42}})
+	acmeFeed.Publish([]activityrelay.Hint{{Provider: "github", Host: "github.com", RepositoryID: 3001, Target: activityrelay.Issue, Number: 43}})
 	afterRestart := awaitSyncStatus(func(s *SyncStatus) bool {
-		return s.Relay != nil && len(s.Relay.Recent) >= 1 && s.Relay.Recent[0].Number == 42
+		return s.Relay != nil && len(s.Relay.Recent) >= 1 && s.Relay.Recent[0].Number == 43
 	})
 	assert.Equal("acme/api", afterRestart.Relay.Recent[0].Repository)
 }

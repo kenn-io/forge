@@ -7,6 +7,7 @@ import { __resetCIWarnings } from "../../utils/ci-buckets-warn.js";
 import { hashColor } from "@kenn-io/kit-ui";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import { finishPullMerge, pullMergeKey, startPullMerge } from "../../stores/pull-merges.svelte.js";
+import { navigate } from "../../stores/router.svelte.js";
 import PullItem from "./PullItem.svelte";
 
 const mkPR = (overrides: Record<string, unknown>): PullRequest =>
@@ -507,6 +508,27 @@ describe("PullItem compact layout", () => {
 
       await fireEvent.mouseLeave(row);
       expect(screen.queryByRole("tooltip")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([599, 600])("dismisses a hover after %i ms when navigating without mouseleave", async (elapsed) => {
+    vi.useFakeTimers();
+    try {
+      navigate("/pulls/github/o/n/1");
+      renderItem(mkPR({ Number: 1, Title: "Truncated title" }));
+      const row = screen.getByRole("button", { name: /Truncated title/ });
+      setElementWidths(row.querySelector(".title-text")!, { scrollWidth: 320, clientWidth: 160 });
+
+      await fireEvent.mouseEnter(row);
+      await vi.advanceTimersByTimeAsync(elapsed);
+      expect(Boolean(screen.queryByRole("tooltip"))).toBe(elapsed === 600);
+
+      navigate("/pulls/github/o/n/2");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      expect(row.hasAttribute("aria-describedby")).toBe(false);
     } finally {
       vi.useRealTimers();
     }

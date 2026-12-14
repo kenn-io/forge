@@ -189,7 +189,7 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 			assert.Equal(t, "builtin", cfg.LocalEmbeddings)
 			assert.Equal(t, "custom: ", cfg.Embeddings.DocumentPrefix)
 			if mode == "auto" {
-				assert.Contains(t, output.String(), "keeps the semantic index")
+				assert.NotContains(t, output.String(), "keeps the semantic index")
 			}
 		})
 	}
@@ -285,11 +285,7 @@ func TestLocalEmbeddingsInstallGranite(t *testing.T) {
 			cmd.SetArgs([]string{"local", "--config", path, "--yes"})
 			require.NoError(t, cmd.ExecuteContext(t.Context()))
 			assert.True(t, installed)
-			if existing {
-				assert.Contains(t, output.String(), "keeps the semantic index")
-			} else {
-				assert.NotContains(t, output.String(), "semantic index")
-			}
+			assert.NotContains(t, output.String(), "semantic index")
 			cfg, err := config.Load(path)
 			require.NoError(t, err)
 			assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)

@@ -81,7 +81,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 				if _, err := fmt.Fprintln(stderr, "Switching to the built-in server will rebuild the semantic index."); err != nil {
 					return false, err
 				}
-			} else if switching {
+			} else if strings.TrimSpace(cfg.Embeddings.BaseURL) != "" {
 				if _, err := fmt.Fprintln(stderr, "Switching to the built-in server keeps the semantic index."); err != nil {
 					return false, err
 				}

@@ -1837,6 +1837,16 @@ func TestSaveRoundTripTokenFile(t *testing.T) {
 	assert.Equal("/tokens/repo", loaded.Repos[0].TokenFile)
 }
 
+func TestSetGitHubOwnerTokenFile(t *testing.T) {
+	cfg := &Config{GitHubOwnerTokens: []GitHubOwnerTokenConfig{{Owner: "Org-A", TokenEnv: "ORG_TOKEN"}}}
+	cfg.SetGitHubOwnerTokenFile("org-a", "/tokens/org-a")
+	cfg.SetGitHubOwnerTokenFile("org-b", "/tokens/org-b")
+	assert.Equal(t, []GitHubOwnerTokenConfig{
+		{Owner: "Org-A", TokenFile: "/tokens/org-a"},
+		{Host: "github.com", Owner: "org-b", TokenFile: "/tokens/org-b"},
+	}, cfg.GitHubOwnerTokens)
+}
+
 func TestSetPlatformTokenFile(t *testing.T) {
 	cfg := &Config{
 		SyncInterval: defaultSyncInterval, GitHubTokenEnv: defaultGitHubTokenEnv,

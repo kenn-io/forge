@@ -143,6 +143,7 @@ func (missingRouteTokenSource) Descriptor() tokenauth.Descriptor {
 type githubCredentialRoute struct {
 	key                 tokenauth.Key
 	source              tokenauth.Source
+	repoTokenOverride   bool
 	client              github.Client
 	fetcher             *github.GraphQLFetcher
 	discoveryOwner      string
@@ -1174,6 +1175,7 @@ func buildGitHubIdentityRuntimes(
 		startup.githubRoutes[desc.Key] = githubCredentialRoute{
 			key:                 desc.Key,
 			source:              source,
+			repoTokenOverride:   plan.RepoTokenOverride,
 			discoveryOwner:      discoveryOwner,
 			readIdentity:        readIdentity.Key,
 			writeIdentity:       writeIdentity.Key,
@@ -1354,6 +1356,7 @@ func buildGitHubRouteClients(startup *providerControlPlane) error {
 		credentialKey := descriptor.CanonicalSourceString()
 		byHost[key.Host] = append(byHost[key.Host], &github.Route{
 			Key:                github.RouteKey{Host: key.Host, Owner: owner, Name: name},
+			RepoTokenOverride:  configured.repoTokenOverride,
 			CredentialKey:      credentialKey,
 			WriteCredentialKey: writeCredentialKey(descriptor),
 			Client:             client, DiscoveryClient: discoveryClient,

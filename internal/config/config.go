@@ -338,6 +338,25 @@ func (c *Config) SetPlatformTokenFile(kind, host, path string) {
 	c.Platforms = append(c.Platforms, PlatformConfig{Type: kind, Host: host, TokenFile: path})
 }
 
+// SetGitHubOwnerTokenFile records the token file for one github.com owner.
+func (c *Config) SetGitHubOwnerTokenFile(owner, path string) {
+	for i := range c.GitHubOwnerTokens {
+		item := &c.GitHubOwnerTokens[i]
+		if (item.Host == "" || strings.EqualFold(item.Host, "github.com")) && strings.EqualFold(item.Owner, owner) {
+			item.TokenEnv = ""
+			item.TokenFile = path
+			return
+		}
+	}
+	c.GitHubOwnerTokens = append(c.GitHubOwnerTokens, GitHubOwnerTokenConfig{Host: "github.com", Owner: owner, TokenFile: path})
+}
+
+// ExactGitHubOwner reports whether owner names one GitHub owner rather than a
+// repository path or a pattern.
+func ExactGitHubOwner(owner string) bool {
+	return owner != "" && !strings.Contains(owner, "/") && !strings.ContainsAny(owner, "*?[")
+}
+
 // GitHubOwnerTokenConfig maps one exact GitHub resource owner to a PAT
 // source. The host defaults to github.com during validation.
 type GitHubOwnerTokenConfig struct {
@@ -2504,7 +2523,7 @@ func (c *Config) validateGitHubOwnerTokens() error {
 				"config: github_owner_tokens[%d]: owner is required", i,
 			)
 		}
-		if strings.Contains(item.Owner, "/") || strings.ContainsAny(item.Owner, "*?[") {
+		if !ExactGitHubOwner(item.Owner) {
 			return fmt.Errorf(
 				"config: github_owner_tokens[%d]: owner must be one exact GitHub owner", i,
 			)
@@ -3425,6 +3444,7 @@ type ProviderTokenSource struct {
 	Descriptor        tokenauth.Descriptor
 	ArchiveDescriptor tokenauth.Descriptor
 	Required          bool
+	RepoTokenOverride bool
 	// ArchiveOnly marks a route whose ordinary credential chain is not
 	// required for archive work. The startup path still registers the ordinary
 	// source so the host provider exists, but it must not make an absent PAT
@@ -3472,6 +3492,7 @@ func (c *Config) ProviderTokenSources() []ProviderTokenSource {
 			Descriptor:        desc,
 			ArchiveDescriptor: archiveDesc,
 			Required:          !c.globServedBySelectedApp(repo),
+			RepoTokenOverride: repo.PlatformOrDefault() == defaultPlatform && (repo.TokenFile != "" || repo.TokenEnv != ""),
 			ArchiveOnly:       archiveDesc.Key.Host != "" && !desc.HasActiveGitHubApp(),
 		}
 		if repo.PlatformOrDefault() == defaultPlatform {

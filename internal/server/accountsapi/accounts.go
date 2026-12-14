@@ -24,10 +24,12 @@ type Account struct {
 	Reason     string `json:"reason,omitempty"`
 }
 
+// Handler serves the accounts API. An empty owner means the host's account;
+// otherwise the token is for that one GitHub organization.
 type Handler struct {
 	List     func(string, string) ([]Account, string)
-	Validate func(context.Context, string, string, string) (string, error)
-	Connect  func(context.Context, string, string, string) (bool, error)
+	Validate func(ctx context.Context, kind, host, owner, token string) (string, error)
+	Connect  func(ctx context.Context, kind, host, owner, tokenPath string) (bool, error)
 	Lock     sync.Locker
 }
 
@@ -38,9 +40,10 @@ type listOutput struct {
 }
 type connectInput struct {
 	Body struct {
-		Kind  string `json:"kind"`
-		Host  string `json:"host"`
-		Token string `json:"token"`
+		Kind  string  `json:"kind"`
+		Host  string  `json:"host"`
+		Owner *string `json:"owner,omitempty" doc:"GitHub organization this token is for. Omit to connect the host account."`
+		Token string  `json:"token"`
 	}
 }
 type connectOutput struct {
@@ -79,13 +82,25 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 	if !config.AccountConnectable(kind, host) {
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "unsupported provider host", nil)
 	}
+	owner := ""
+	if input.Body.Owner != nil {
+		owner = strings.TrimSpace(*input.Body.Owner)
+		switch {
+		case kind != "github":
+			return nil, httpapi.Validation("body.owner", "Organization tokens are for GitHub only")
+		case owner == "":
+			return nil, httpapi.Validation("body.owner", "Enter an organization")
+		case !config.ExactGitHubOwner(owner):
+			return nil, httpapi.Validation("body.owner", "Enter one GitHub organization name")
+		}
+	}
 	token := strings.TrimSpace(input.Body.Token)
 	if token == "" {
 		return nil, httpapi.Validation("body.token", "Enter a token")
 	}
 	h.Lock.Lock()
 	defer h.Lock.Unlock()
-	login, err := h.Validate(ctx, kind, host, token)
+	login, err := h.Validate(ctx, kind, host, owner, token)
 	if err != nil {
 		if problem, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, problem
@@ -93,7 +108,7 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "provider rejected the account or could not be reached", nil)
 	}
 	_, dataDir := h.List(kind, host)
-	restartRequired, err := h.connectWithToken(ctx, kind, host, token, dataDir)
+	restartRequired, err := h.connectWithToken(ctx, kind, host, owner, token, dataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -111,12 +126,16 @@ func (h *Handler) connect(ctx context.Context, input *connectInput) (*connectOut
 	return out, nil
 }
 
-func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataDir string) (bool, error) {
+func (h *Handler) connectWithToken(ctx context.Context, kind, host, owner, token, dataDir string) (bool, error) {
 	dir := filepath.Join(dataDir, "provider-tokens")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, httpapi.Internal("create token directory")
 	}
-	path := filepath.Join(dir, kind+"-"+url.QueryEscape(host)+".token")
+	name := kind + "-" + url.QueryEscape(host)
+	if owner != "" {
+		name += "@" + url.QueryEscape(strings.ToLower(owner))
+	}
+	path := filepath.Join(dir, name+".token")
 	previousToken, readErr := os.ReadFile(path)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return false, httpapi.Internal("read provider token")
@@ -133,7 +152,7 @@ func (h *Handler) connectWithToken(ctx context.Context, kind, host, token, dataD
 			"the saved token file is not safe to read; remove other users' write access to the provider-tokens folder, the data directory, and its parents: "+
 				readBackErr.Error(), nil)
 	} else {
-		restartRequired, err = h.Connect(ctx, kind, host, path)
+		restartRequired, err = h.Connect(ctx, kind, host, owner, path)
 	}
 	if err != nil {
 		var rollbackErr error

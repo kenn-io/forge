@@ -34,6 +34,45 @@ describe("ProviderConnect", () => {
     expect(token.value).toBe("");
   });
 
+  it("validates and saves an organization token", async () => {
+    vi.mocked(connectAccount).mockResolvedValue({
+      kind: "github",
+      host: "github.com",
+      login: "other-user",
+      ready: true,
+      restartRequired: false,
+    });
+    const onConnected = vi.fn();
+    render(ProviderConnect, {
+      props: {
+        provider: "github",
+        initialHost: "github.com",
+        fixedHost: true,
+        organization: "",
+        submitLabel: "Save token",
+        onConnected,
+      },
+    });
+    expect(
+      screen.getByText("Add a token for one organization. Saving replaces any token it already has."),
+    ).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Host" }).textContent).toContain("github.com");
+    const save = screen.getByRole("button", { name: "Save token" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Token"), { target: { value: "org-token" } });
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: "   " } });
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(screen.getByLabelText("Organization"), { target: { value: " org-a " } });
+    expect(save.disabled).toBe(false);
+    await fireEvent.click(save);
+    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("github.com", "other-user", false));
+    expect(connectAccount).toHaveBeenCalledWith(
+      { kind: "github", host: "github.com", owner: "org-a", token: "org-token" },
+      { signal: expect.any(AbortSignal) as AbortSignal },
+    );
+  });
+
   it("says which scopes a GitHub token needs and links to GitHub's token page", () => {
     const forgejo = render(ProviderConnect, { props: { provider: "forgejo", onConnected: vi.fn() } });
     expect(screen.queryByRole("link", { name: "Create one on GitHub" })).toBeNull();

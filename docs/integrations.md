@@ -115,17 +115,14 @@ operations stay hook-disabled.
 Kata is contextual rather than a separate page in the main navigation. Pull
 requests, provider issues, and local workspaces each have a **Kata** tab where
 you can link an issue and read its current details. Remote fleet workspaces
-hide Kata controls. To edit the task, click **Open in Kata**. Inside an app
-that embeds Forge and opens `kenn://` links, **Open in Kata** and Kata task
-links in Docs open the task in the app's Kata view; in a browser tab or the
-Android app, they open Kata in a new tab.
+hide Kata controls. To edit the task, click **Open in Kata**.
 
 From the **New workspace** dialog, you can search a selected Kata daemon and
 create or reopen the worktree for a task. Forge reads the daemon catalog from
 `$KATA_HOME/config.toml`, or `~/.kata/config.toml` when `KATA_HOME` is unset,
-and automatically uses the local Kata daemon (`local`) on its default storage
-when that file is absent or lists no daemons. The selected daemon must be
-connected and use a supported API schema.
+and automatically uses the local Kata daemon (`local`) when that file is absent
+or lists no daemons. The selected daemon must be connected and use a supported
+API schema.
 
 Before Forge can create workspaces for a Kata project, the project needs a
 repository match or mapping. Automatic matching resolves tracked repositories

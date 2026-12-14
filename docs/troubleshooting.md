@@ -115,9 +115,10 @@ If an issue workspace row is missing while its expected Forge worktree is still 
 
 Forge does not store Kata daemon definitions. It reads Kata's own configuration
 file at `~/.kata/config.toml` (or `$KATA_HOME/config.toml`), and falls back to
-a local Kata daemon (`local`) on default storage when that file is absent or
-lists no daemons. If Kata is stopped, `local` appears as down with a `kata
-daemon start` hint; custom storage still needs a catalog entry with a URL.
+a local Kata daemon (`local`) when that file is absent or lists no daemons.
+Local discovery follows `KATA_HOME` and `KATA_DB`, while storage configured
+through `KATA_DSN` or `[storage].dsn` requires a catalog entry with a URL. If
+Kata is stopped, `local` appears as down with a `kata daemon start` hint.
 
 The catalog entry must be connected and report a supported Kata API schema. If a daemon is incompatible, the UI keeps it visible and tells you whether Kata or Forge needs an upgrade.
 

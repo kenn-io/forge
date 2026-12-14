@@ -128,8 +128,8 @@ sync pull requests and start a workspace from one.
   <figcaption>First run starts with repositories on this computer.</figcaption>
 </figure>
 
-1. **Choose local repositories.** Select the checkouts Forge finds across common repository folders (including `~/code`, `~/Documents/GitHub`, `~/source/repos`, IDE project folders, and owner subfolders), or add another path (quoted paths from Windows Explorer's **Copy as path** work as pasted). When Forge finds nothing, it lists every folder it checked and points to **Other location**. Finish here to open Workspaces without connecting an account; you can also add a local repository anytime from **Settings → Repositories** or **New workspace**.
-2. **Connect a code host.** Choose GitHub, GitLab, Forgejo, or Gitea to add pull requests and reviews. The GitHub and GitLab rows show when `gh` or `glab` is not installed or not signed in, **Connect with a token** on GitHub lists the classic-token scopes (`repo` and `read:org`) and links to GitHub's token page, and while no code host is ready, setup offers a copyable prompt to hand setup to a coding agent.
+1. **Choose local repositories.** Select the checkouts Forge finds, or add another path. Finish here to open Workspaces without connecting an account; you can also add local repositories later from **Settings → Repositories** (or from **New workspace** when no repositories are configured yet).
+2. **Connect a code host.** Choose GitHub, GitLab, Forgejo, or Gitea to add pull requests and reviews. The GitHub and GitLab rows show when `gh` or `glab` is not installed or not signed in, and while no code host is ready, setup offers a copyable prompt to hand setup to a coding agent.
 3. **Choose host repositories.** Select the repositories to sync.
 4. **Run the first sync.** Forge loads pull requests, issues, and activity.
 5. **Open a pull request and start a workspace.** Create a local worktree and open its working session.
@@ -195,10 +195,9 @@ kenn-forge docs add-folder --name Notes ~/notes
 To connect to a Roborev daemon, open **Reviews** in a pull request's workspace.
 The default endpoint is `http://127.0.0.1:7373`.
 
-Kata has no top-level mode. Forge uses a local Kata daemon on its default
-storage automatically even when `$KATA_HOME/config.toml` or `~/.kata/config.toml`
-is absent or lists no daemons, and also reads any daemons declared there. Once a
-Kata daemon is available, you can link Kata issues from pull requests, provider
+Kata has no top-level mode. Forge uses a local Kata daemon automatically even
+when `$KATA_HOME/config.toml` or `~/.kata/config.toml` is absent or lists no
+daemons, and also reads any daemons declared there. Once a Kata daemon is available, you can link Kata issues from pull requests, provider
 issues, and local workspaces, or pick a Kata issue in the **New workspace**
 dialog. Remote fleet workspaces do not show Kata controls.
 

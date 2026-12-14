@@ -26,8 +26,7 @@ ad-hoc workspace starts from any tracked repository (branching from its default
 branch) or any local repository (added during setup or anytime through **Add a
 local repository** in **Settings → Repositories** or the empty repository picker
 in **New workspace**, branching from its current `HEAD`) and uses the branch
-name you choose. An empty repository with no commits yet prompts you to make a
-first commit before creating a workspace. When multiple local repositories
+name you choose. When multiple local repositories
 share a name, the picker and workspace list show their paths. Local-only
 repositories stay on this computer and do not offer provider **Push** actions.
 

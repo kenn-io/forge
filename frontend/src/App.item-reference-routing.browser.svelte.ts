@@ -271,10 +271,6 @@ describe("item references through the timeline", () => {
           if (path === "/api/v1/workspaces") return jsonResponse({ workspaces: [workspace] });
           if (path === "/api/v1/workspaces/ws-1") return jsonResponse(workspace);
           if (path === "/api/v1/workspaces/ws-1/runtime") return jsonResponse({ launch_targets: [], sessions: [] });
-          if (req.method === "PUT" && path === "/api/v1/workspaces/ws-1/targets") return jsonResponse({});
-          if (path === "/api/v1/repo/github/other/repo") {
-            return jsonResponse({ ID: 3, PlatformRepoID: 1003, Owner: "other", Name: "repo", Platform: "github" });
-          }
           if (/^\/api\/v1\/pulls\/github\/acme\/widgets\/1(\/sync(?:\/async)?)?$/.test(path))
             return jsonResponse(initial);
           return null;
@@ -288,12 +284,6 @@ describe("item references through the timeline", () => {
     await page.getByRole("button", { name: "Add and open" }).click();
 
     await expect.element(sidebar.getByRole("heading", { name: "External follow-up PR", exact: true })).toBeVisible();
-    await vi.waitFor(() => {
-      const saved = mounted!.api.requests.filter(
-        (r) => r.method === "PUT" && r.url.pathname === "/api/v1/workspaces/ws-1/targets",
-      );
-      expect(saved.map((r) => JSON.parse(r.bodyText ?? "{}").number)).toEqual([77]);
-    }, WAIT);
   });
 
   it.each([

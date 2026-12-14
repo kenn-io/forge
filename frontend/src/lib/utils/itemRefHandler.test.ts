@@ -279,27 +279,70 @@ describe("itemRefHandler", () => {
     "data-external-url": "https://github.com/other/repo/issues/77",
   };
 
-  it("opens a hidden tracked repository missing from the repository list", async () => {
+  it.each([
+    { tracked: true, routes: [["/issues/github/other/repo/77"]], offers: [] },
+    { tracked: false, routes: [], offers: [[expect.objectContaining({ repoPath: "other/repo", number: 77 })]] },
+  ])("routes or offers a repository missing from the list (tracked=$tracked)", async ({ tracked, routes, offers }) => {
     const onNotTracked = vi.fn();
-    mocks.post.mockResolvedValue({ repo_tracked: true, item_type: "issue" });
+    mocks.post.mockResolvedValue({ repo_tracked: tracked, item_type: "issue" });
 
     await clickItemRef(untrackedReference, [], undefined, onNotTracked);
 
-    await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/issues/github/other/repo/77"));
-    expect(onNotTracked).not.toHaveBeenCalled();
+    expect(mocks.navigate.mock.calls).toEqual(routes);
+    expect(onNotTracked.mock.calls).toEqual(offers);
   });
 
   it.each([
-    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true, false],
-    ["cmd-click", "click", { button: 0, metaKey: true }, true, false],
-    ["shift-click", "click", { button: 0, shiftKey: true }, true, false],
-    ["middle click", "auxclick", { button: 1 }, true, false],
-    ["context menu", "contextmenu", { button: 2 }, false, false],
-    ["ctrl-click with an unsafe URL", "click", { button: 0, ctrlKey: true }, false, true],
-  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records, unsafe) => {
-    const reference = unsafe
-      ? { ...untrackedReference, "data-external-url": "javascript:alert(1)" }
-      : untrackedReference;
+    [
+      "ctrl-click",
+      "click",
+      { button: 0, ctrlKey: true },
+      true,
+      "https://github.com/other/repo/issues/77",
+      "https://github.com/other/repo/issues/77",
+    ],
+    [
+      "cmd-click",
+      "click",
+      { button: 0, metaKey: true },
+      true,
+      "https://github.com/other/repo/issues/77",
+      "https://github.com/other/repo/issues/77",
+    ],
+    [
+      "shift-click",
+      "click",
+      { button: 0, shiftKey: true },
+      true,
+      "https://github.com/other/repo/issues/77",
+      "https://github.com/other/repo/issues/77",
+    ],
+    [
+      "middle click",
+      "auxclick",
+      { button: 1 },
+      true,
+      "https://github.com/other/repo/issues/77",
+      "https://github.com/other/repo/issues/77",
+    ],
+    [
+      "context menu",
+      "contextmenu",
+      { button: 2 },
+      false,
+      "https://github.com/other/repo/issues/77",
+      "https://github.com/other/repo/issues/77",
+    ],
+    [
+      "ctrl-click with an unsafe URL",
+      "click",
+      { button: 0, ctrlKey: true },
+      false,
+      "javascript:alert(1)",
+      "http://localhost:3000/issues/github/acme/widgets/12",
+    ],
+  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records, externalUrl, href) => {
+    const reference = { ...untrackedReference, "data-external-url": externalUrl };
     const click = await clickItemRef(reference, [], { type, init });
 
     expect(mocks.recordOpen).toHaveBeenCalledTimes(records ? 1 : 0);
@@ -310,7 +353,7 @@ describe("itemRefHandler", () => {
       );
     expect(click).toEqual({
       captured: false,
-      href: unsafe ? "http://localhost:3000/issues/github/acme/widgets/12" : "https://github.com/other/repo/issues/77",
+      href,
       target: "",
     });
     expect(mocks.post).not.toHaveBeenCalled();

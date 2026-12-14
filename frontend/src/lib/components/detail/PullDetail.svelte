@@ -6,7 +6,8 @@
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
-  import { buildItemRoute, getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
+  import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
+  import { openAfterAdd } from "./open-after-add.js";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, tick, untrack } from "svelte";
@@ -707,15 +708,8 @@
     });
   }
 
-  // Opens the pull request once its repository is in Forge. A renamed
-  // repository resolves to its current route; an unchanged route has no
-  // effect to rerun, so the detail loads again directly.
-  function openAfterAdd(item: RoutableItemRef): void {
-    if (item.repoPath !== repoPath || item.itemType !== "pr") {
-      navigate(buildItemRoute(item));
-      return;
-    }
-    retryDetailLoad();
+  function openAddedItem(item: RoutableItemRef): void {
+    openAfterAdd(item, repoPath, "pr", navigate, retryDetailLoad);
   }
 
   let lastDetailLoadIdentity: WorkspaceItemIdentity | null = null;
@@ -2718,7 +2712,7 @@
             ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
             message={detailStore.getDetailError() ?? ""}
             label={`Add ${repoPath}`}
-            onResolved={openAfterAdd}
+            onResolved={openAddedItem}
             centered
           />
         </div>
@@ -2770,7 +2764,7 @@
                 ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
                 message={detailMismatch ? `Couldn't load this pull request: ${detailStore.getDetailError()}` : (detailStore.getDetailError() ?? "")}
                 label={`Add ${repoPath}`}
-                onResolved={openAfterAdd}
+                onResolved={openAddedItem}
               />
             {/key}
           {:else}

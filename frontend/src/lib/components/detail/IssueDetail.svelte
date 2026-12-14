@@ -20,7 +20,8 @@
   } from "../../context.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import { buildItemRoute, type RoutableItemRef } from "../../stores/router.svelte.js";
+  import type { RoutableItemRef } from "../../stores/router.svelte.js";
+  import { openAfterAdd } from "./open-after-add.js";
   import {
     runReturnedWorkspaceQuickAction,
     runWorkspaceQuickAction,
@@ -900,15 +901,8 @@
     hostChoice?: WorkspaceHostChoice;
   };
 
-  // Opens the issue once its repository is in Forge. A renamed repository
-  // resolves to its current route; an unchanged route has no effect to
-  // rerun, so the detail loads again directly.
-  function openAfterAdd(item: RoutableItemRef): void {
-    if (item.repoPath !== repoPath || item.itemType !== "issue") {
-      navigate(buildItemRoute(item));
-      return;
-    }
-    retryDetailLoad();
+  function openAddedItem(item: RoutableItemRef): void {
+    openAfterAdd(item, repoPath, "issue", navigate, retryDetailLoad);
   }
 
   // Re-checks the identity at call time (not just at the caller's check)
@@ -1458,7 +1452,7 @@
             ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
             message={issues.getIssueDetailError() ?? ""}
             label={`Add ${repoPath}`}
-            onResolved={openAfterAdd}
+            onResolved={openAddedItem}
             centered
           />
         </div>
@@ -1489,7 +1483,7 @@
                 ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
                 message={detailMismatch ? `Couldn't load this issue: ${issues.getIssueDetailError()}` : (issues.getIssueDetailError() ?? "")}
                 label={`Add ${repoPath}`}
-                onResolved={openAfterAdd}
+                onResolved={openAddedItem}
               />
             {/key}
           {:else}

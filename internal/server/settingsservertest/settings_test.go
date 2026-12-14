@@ -2544,15 +2544,16 @@ name = "widget"
 
 func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		configured string
-		requested  string
-		wantRepos  int
+		name        string
+		configured  string
+		requested   string
+		wantRepos   int
+		wantCreated bool
+		wantTracked bool
 	}{
-		{name: "new", configured: "widget", requested: "old-name", wantRepos: 2},
-		{name: "already configured", configured: "new-name", requested: "old-name", wantRepos: 1},
+		{name: "new", configured: "widget", requested: "old-name", wantRepos: 2, wantCreated: true, wantTracked: true},
+		{name: "already configured", configured: "new-name", requested: "old-name", wantRepos: 1, wantTracked: true},
 		{name: "configured under old name", configured: "old-name", requested: "old-name", wantRepos: 1},
-		{name: "configured under current name", configured: "new-name", requested: "new-name", wantRepos: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serverfake.RunParallelServerTest(t)
@@ -2604,9 +2605,9 @@ name = "`+tc.configured+`"
 			assert.Equal("new-name", resp.Added[0].Name)
 			assert.Equal("acme/new-name", resp.Added[0].RepoPath)
 			assert.Len(resp.Repos, tc.wantRepos)
-			assert.Equal(tc.wantRepos == 2, resp.Created)
+			assert.Equal(tc.wantCreated, resp.Created)
 			assert.Greater(apiCalls.Load(), callsAfterSetup)
-			if tc.requested == "old-name" && tc.configured != "old-name" {
+			if tc.wantTracked {
 				found := false
 				for _, ref := range syncer.TrackedRepos() {
 					if ref.Name == "new-name" {

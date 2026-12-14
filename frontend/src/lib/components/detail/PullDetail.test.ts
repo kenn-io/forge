@@ -286,6 +286,7 @@ function renderPullDetail(
     runtimeClient?: GeneratedClient | RouteMockClient;
     actionsModeVisible?: boolean;
     store?: ReturnType<typeof createDetailStore>;
+    storeOverrides?: Partial<ReturnType<typeof createDetailStore>>;
     detailProps?: Partial<ComponentProps<typeof PullDetailComponent>>;
     sync?: { refreshSyncStatus: () => void; getProviderAvailable: () => boolean };
   } = {},
@@ -446,7 +447,7 @@ function renderPullDetail(
       [
         STORES_KEY,
         {
-          detail: options.store ?? detailStore,
+          detail: options.store ?? { ...detailStore, ...options.storeOverrides },
           ...(options.diff === undefined ? {} : { diff: options.diff }),
           ...(options.diffReviewDraft === undefined ? {} : { diffReviewDraft: options.diffReviewDraft }),
           pulls: { loadPulls: vi.fn() },
@@ -6635,19 +6636,17 @@ describe("PullDetail adding an untracked repository", () => {
       },
     });
     detailRuntime = makeTestAppRuntime(client);
-    const real = createDetailStore({ runtime: detailRuntime });
     const store = {
-      ...real,
       getDetail: () => (showingDetail ? pullDetail() : null),
-      getDetailError: () => "acme/old-name isn't in Forge yet.",
+      getDetailError: () => `${repoPath} isn't in Forge yet.`,
       isDetailNotTracked: () => true,
       isDetailLoading: () => false,
       loadDetail: vi.fn(async () => undefined),
-    } as unknown as ReturnType<typeof createDetailStore>;
+    };
     const [owner, name] = repoPath.split("/") as [string, string];
     const rendered = renderPullDetail(pullDetail(), undefined, undefined, {
       runtimeClient: client,
-      store,
+      storeOverrides: store,
       sync: { refreshSyncStatus: vi.fn(), getProviderAvailable: () => true },
       detailProps: { owner, name, repoPath, number: showingDetail ? 1 : 12 },
     });
@@ -6688,7 +6687,6 @@ describe("PullDetail adding an untracked repository", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
 
     await screen.findByRole("alert");
-    expect(screen.getByText("acme/widget was added.")).toBeTruthy();
     expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
   });
 

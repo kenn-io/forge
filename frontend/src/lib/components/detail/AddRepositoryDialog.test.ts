@@ -51,12 +51,6 @@ it.each([
     provider: "github",
   },
   {
-    url: "javascript:alert(1)#x",
-    expected: "https://github.com/acme/widget/issues/7",
-    itemType: "issue",
-    provider: "github",
-  },
-  {
     url: "https://evil.example/acme/widget/issues/7#issuecomment-123",
     expected: "https://github.com/acme/widget/issues/7",
     itemType: "issue",

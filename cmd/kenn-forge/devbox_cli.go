@@ -188,9 +188,24 @@ func devboxServiceGitHubArgs(
 		return nil, false, errors.New("service accounts can only access the admitted repository")
 	}
 	if action == "create" {
+		hasHead := false
 		for _, flag := range actionFlags {
-			if head, ok := strings.CutPrefix(flag, "--head="); ok && strings.Contains(head, ":") {
-				return nil, false, errors.New("service accounts cannot create cross-repository pull requests")
+			if head, ok := strings.CutPrefix(flag, "--head="); ok {
+				if strings.Contains(head, ":") {
+					return nil, false, errors.New("service accounts cannot create cross-repository pull requests")
+				}
+				if head != "" {
+					hasHead = true
+				}
+			}
+		}
+		if !hasHead {
+			head, err := devboxServiceCreateHead(ctx, repoOwner, repoName)
+			if err != nil {
+				return nil, false, err
+			}
+			if head != "" {
+				actionFlags = append(actionFlags, "--head="+head)
 			}
 		}
 		return append([]string{"pr", "create"}, actionFlags...), false, nil
@@ -327,6 +342,52 @@ func devboxMatchesRepository(raw, wantOwner, wantName string) bool {
 		return false
 	}
 	return strings.EqualFold(owner, wantOwner) && strings.EqualFold(name, wantName)
+}
+
+func devboxMatchesGitRemote(raw, wantOwner, wantName string) bool {
+	value := strings.TrimSpace(raw)
+	if after, ok := strings.CutPrefix(strings.ToLower(value), "git@github.com:"); ok {
+		value = value[len(value)-len(after):]
+		return devboxMatchesRepository(value, wantOwner, wantName)
+	}
+	if strings.HasPrefix(strings.ToLower(value), "ssh://") {
+		parsed, err := url.Parse(value)
+		if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return false
+		}
+		return devboxMatchesRepository(strings.TrimPrefix(parsed.Path, "/"), wantOwner, wantName)
+	}
+	return devboxMatchesRepository(value, wantOwner, wantName)
+}
+
+// devboxServiceCreateHead resolves the current Git branch for `pr create` when
+// --head is omitted and ensures its configured push/tracking remote does not
+// point at a fork or another repository. Returning the bare branch name lets
+// the caller pin --head=<branch> so gh never resolves a fork head.
+func devboxServiceCreateHead(ctx context.Context, repoOwner, repoName string) (string, error) {
+	branchOut, _ := procutil.CommandContext(ctx, "git", "symbolic-ref", "--short", "HEAD").Output()
+	branch := strings.TrimSpace(string(branchOut))
+	if branch == "" {
+		return "", nil
+	}
+	remote := ""
+	for _, key := range []string{"branch." + branch + ".pushRemote", "remote.pushDefault", "branch." + branch + ".remote"} {
+		out, err := procutil.CommandContext(ctx, "git", "config", "--get", key).Output()
+		if err == nil && strings.TrimSpace(string(out)) != "" {
+			remote = strings.TrimSpace(string(out))
+			break
+		}
+	}
+	if remote == "" {
+		remote = "origin"
+	}
+	urlOut, err := procutil.CommandContext(ctx, "git", "config", "--get", "remote."+remote+".url").Output()
+	if err == nil {
+		if remoteURL := strings.TrimSpace(string(urlOut)); remoteURL != "" && !devboxMatchesGitRemote(remoteURL, repoOwner, repoName) {
+			return "", errors.New("service accounts cannot create cross-repository pull requests")
+		}
+	}
+	return branch, nil
 }
 
 func devboxMatchesPullRequestURL(raw, wantOwner, wantName string, strict bool) bool {

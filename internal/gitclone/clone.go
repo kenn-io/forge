@@ -1015,7 +1015,9 @@ func (m *Manager) ensureCloneNowInNamespace(
 	if err := m.validateCloneOrigin(ctx, clonePath, platform, host, owner, name); err != nil {
 		return err
 	}
-	m.ensureRefspecs(ctx, clonePath)
+	if err := m.ensureRefspecs(ctx, clonePath); err != nil {
+		return err
+	}
 	return m.fetch(ctx, platform, host, owner, name, clonePath)
 }
 
@@ -1077,18 +1079,18 @@ func (m *Manager) configuredRefspecs() []string {
 	return defaultRefspecs()
 }
 
-func (m *Manager) prunePullRefs(ctx context.Context, clonePath string) {
+func (m *Manager) prunePullRefs(ctx context.Context, clonePath string) error {
 	out, err := m.git(ctx, clonePath, "for-each-ref", "--format=delete %(refname)", "refs/pull/")
 	if err != nil {
-		slog.Warn("failed to list pull refs for cleanup", "path", clonePath, "err", err)
-		return
+		return fmt.Errorf("list pull refs for cleanup: %w", err)
 	}
 	if len(bytes.TrimSpace(out)) == 0 {
-		return
+		return nil
 	}
 	if _, err := m.gitWithInput(ctx, clonePath, out, "update-ref", "--stdin"); err != nil {
-		slog.Warn("failed to delete pull refs from clone", "path", clonePath, "err", err)
+		return fmt.Errorf("delete pull refs from clone: %w", err)
 	}
+	return nil
 }
 
 // ensureRefspecs idempotently adds any missing fetch refspecs to an
@@ -1097,13 +1099,17 @@ func (m *Manager) prunePullRefs(ctx context.Context, clonePath string) {
 // no configured fetch refspec at all.
 func (m *Manager) ensureRefspecs(
 	ctx context.Context, clonePath string,
-) {
+) error {
+	skipPulls := m.skipsPullRefspecs()
 	// `git config --get-all` exits 1 with no output when the key is unset.
-	// Treat any read failure as "no existing refspecs" and fall through to
-	// the add loop, which is idempotent on its own and will log its own
-	// warnings if the add commands fail for a real reason.
-	out, _ := m.git(ctx, clonePath,
+	out, err := m.git(ctx, clonePath,
 		"config", "--get-all", "remote.origin.fetch")
+	if err != nil && !gitcmd.IsExitCode(err, 1) {
+		if skipPulls {
+			return fmt.Errorf("read clone fetch refspecs: %w", err)
+		}
+		out = nil
+	}
 	existing := make(map[string]bool)
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
@@ -1134,18 +1140,21 @@ func (m *Manager) ensureRefspecs(
 			delete(existing, gitlabMergeRequestRefspec)
 		}
 	}
-	if m.skipsPullRefspecs() && existing[pullRefspec] {
+	if skipPulls && existing[pullRefspec] {
+		// Prune stale refs/pull/* before removing the wildcard refspec so a
+		// transient lock failure retries cleanup instead of leaving old pull
+		// refs behind permanently, and fail closed before any fetch runs.
+		if err := m.prunePullRefs(ctx, clonePath); err != nil {
+			return err
+		}
 		if _, err := m.git(
 			ctx, clonePath,
 			"config", "--fixed-value", "--unset-all",
 			"remote.origin.fetch", pullRefspec,
 		); err != nil {
-			slog.Warn("failed to remove pull refspec from existing clone",
-				"path", clonePath, "refspec", pullRefspec, "err", err)
-		} else {
-			delete(existing, pullRefspec)
-			m.prunePullRefs(ctx, clonePath)
+			return fmt.Errorf("remove pull refspec from existing clone: %w", err)
 		}
+		delete(existing, pullRefspec)
 	}
 	for _, refspec := range m.configuredRefspecs() {
 		if existing[refspec] {
@@ -1157,6 +1166,7 @@ func (m *Manager) ensureRefspecs(
 				"path", clonePath, "refspec", refspec, "err", err)
 		}
 	}
+	return nil
 }
 
 func (m *Manager) cloneBare(

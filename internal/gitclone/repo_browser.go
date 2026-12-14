@@ -955,7 +955,9 @@ func (m *Manager) refreshRepoBrowserClone(
 		if err := m.validateRepoBrowserExistingOrigin(opCtx, repo, dir); err != nil {
 			return nil, err
 		}
-		m.ensureRefspecs(opCtx, dir)
+		if err := m.ensureRefspecs(opCtx, dir); err != nil {
+			return nil, err
+		}
 		shallow, err := isShallowClone(dir)
 		if err != nil {
 			return nil, err
@@ -1085,7 +1087,9 @@ func (m *Manager) RegisterExistingRepoBrowserClone(ctx context.Context, repo Rep
 	if err := m.validateRepoBrowserExistingOrigin(ctx, repo, dir); err != nil {
 		return false, err
 	}
-	m.ensureRefspecs(ctx, dir)
+	if err := m.ensureRefspecs(ctx, dir); err != nil {
+		return false, err
+	}
 	m.registerRepoBrowserRepo(repo)
 	return true, nil
 }
@@ -1114,7 +1118,9 @@ func (m *Manager) ensureRepoBrowserCloneLocal(ctx context.Context, repo RepoBrow
 		if err := m.validateRepoBrowserExistingOrigin(ctx, repo, dir); err != nil {
 			return err
 		}
-		m.ensureRefspecs(ctx, dir)
+		if err := m.ensureRefspecs(ctx, dir); err != nil {
+			return err
+		}
 		if err := m.ensureRepoBrowserOriginRefs(ctx, dir); err != nil {
 			return err
 		}
@@ -1157,8 +1163,7 @@ func (m *Manager) ensureRepoBrowserColdFlight(
 			if err := m.validateRepoBrowserExistingOrigin(opCtx, repo, dir); err != nil {
 				return err
 			}
-			m.ensureRefspecs(opCtx, dir)
-			return nil
+			return m.ensureRefspecs(opCtx, dir)
 		} else if !os.IsNotExist(err) {
 			return err
 		}

@@ -3,12 +3,26 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json/v2"
+	"encoding/pem"
 	"fmt"
+	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +30,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
 
 func TestDevboxGitHubPullRequestActions(t *testing.T) {
@@ -417,5 +432,375 @@ printf '%s|%s|%s' "$*" "$GH_TOKEN" "$GH_REPO"
 		cmd.SetOut(&output)
 		require.NoError(t, runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{"pr", "view", "--help"}))
 		assert.Equal(t, "pr view --help||", output.String())
+	})
+}
+
+type singleConnListener struct {
+	conn net.Conn
+	once sync.Once
+	done chan struct{}
+}
+
+func (l *singleConnListener) Accept() (net.Conn, error) {
+	var c net.Conn
+	l.once.Do(func() { c = l.conn })
+	if c != nil {
+		return c, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+
+func (l *singleConnListener) Close() error {
+	select {
+	case <-l.done:
+	default:
+		close(l.done)
+	}
+	return nil
+}
+
+func (l *singleConnListener) Addr() net.Addr { return l.conn.LocalAddr() }
+
+// startFakeGitHubProxy serves api.github.com over a local HTTP CONNECT proxy
+// using a self-signed test CA so tests can run the real gh CLI offline.
+func startFakeGitHubProxy(t *testing.T, handler http.Handler) (proxyURL, caFile string) {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	now := time.Now()
+	caTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "forge-test-ca"},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	require.NoError(t, err)
+	caCert, err := x509.ParseCertificate(caDER)
+	require.NoError(t, err)
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "api.github.com"},
+		DNSNames:     []string{"api.github.com", "github.com"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, caCert, &leafKey.PublicKey, caKey)
+	require.NoError(t, err)
+	tlsCert := tls.Certificate{Certificate: [][]byte{leafDER, caDER}, PrivateKey: leafKey}
+	tlsConfig := &tls.Config{Certificates: []tls.Certificate{tlsCert}, MinVersion: tls.VersionTLS12}
+
+	caFile = filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600))
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	var (
+		wg     sync.WaitGroup
+		srvMu  sync.Mutex
+		inners []*http.Server
+		conns  []net.Conn
+	)
+	proxy := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodConnect {
+				http.Error(w, "CONNECT required", http.StatusMethodNotAllowed)
+				return
+			}
+			hijacker, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+				return
+			}
+			rawConn, rw, err := hijacker.Hijack()
+			if err != nil {
+				return
+			}
+			if _, err := io.WriteString(rw, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+				_ = rawConn.Close()
+				return
+			}
+			if err := rw.Flush(); err != nil {
+				_ = rawConn.Close()
+				return
+			}
+			if rw.Reader.Buffered() > 0 {
+				rawConn = &bufferedConn{Conn: rawConn, reader: rw.Reader}
+			}
+			tlsConn := tls.Server(rawConn, tlsConfig)
+			connListener := &singleConnListener{conn: tlsConn, done: make(chan struct{})}
+			inner := &http.Server{
+				Handler:           handler,
+				ReadHeaderTimeout: 5 * time.Second,
+				ConnState: func(_ net.Conn, state http.ConnState) {
+					if state == http.StateClosed || state == http.StateHijacked {
+						_ = connListener.Close()
+					}
+				},
+			}
+			srvMu.Lock()
+			inners = append(inners, inner)
+			conns = append(conns, tlsConn)
+			srvMu.Unlock()
+			wg.Go(func() {
+				_ = inner.Serve(connListener)
+				_ = tlsConn.Close()
+			})
+		}),
+	}
+	go func() { _ = proxy.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = proxy.Close()
+		srvMu.Lock()
+		for _, inner := range inners {
+			_ = inner.Close()
+		}
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+		srvMu.Unlock()
+		wg.Wait()
+	})
+	return "http://" + listener.Addr().String(), caFile
+}
+
+type bufferedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+func TestDevboxGitHubServiceAccountWithRealGH(t *testing.T) {
+	if _, err := exec.LookPath("gh"); err != nil {
+		t.Skip("gh CLI is required")
+	}
+
+	dir, err := os.MkdirTemp("/tmp", "forge-broker-real-gh-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "broker.sock")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	broker := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/v1/credentials", r.URL.Path)
+			_, _ = fmt.Fprintf(w, `{"token":"svc-token","app_slug":"example-app","service":true,"expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		}),
+	}
+	brokerDone := make(chan struct{})
+	go func() { defer close(brokerDone); _ = broker.Serve(listener) }()
+	t.Cleanup(func() { _ = broker.Close(); <-brokerDone })
+
+	type gqlRequest struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	var mu sync.Mutex
+	var graphqlRequests []gqlRequest
+	var createdHead string
+
+	apiHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "token svc-token", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/graphql" {
+			http.NotFound(w, r)
+			return
+		}
+		var req gqlRequest
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &req)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		graphqlRequests = append(graphqlRequests, req)
+		mu.Unlock()
+
+		switch {
+		case strings.Contains(req.Query, "mutation PullRequestCreate"):
+			if input, ok := req.Variables["input"].(map[string]any); ok {
+				if head, ok := input["headRefName"].(string); ok {
+					mu.Lock()
+					createdHead = head
+					mu.Unlock()
+				}
+			}
+			_, _ = io.WriteString(w, `{"data":{"createPullRequest":{"pullRequest":{"url":"https://github.com/example/project/pull/77"}}}}`)
+		case strings.Contains(req.Query, "mutation PullRequestClose"):
+			_, _ = io.WriteString(w, `{"data":{"closePullRequest":{"pullRequest":{"id":"PR_42"}}}}`)
+		case strings.Contains(req.Query, "RepositoryInfo"):
+			_, _ = io.WriteString(w, `{"data":{"repository":{"id":"REPO_1","name":"project","owner":{"login":"example"},"defaultBranchRef":{"name":"main"},"isPrivate":true,"viewerPermission":"WRITE","mergeCommitAllowed":true,"rebaseMergeAllowed":true,"squashMergeAllowed":true,"hasIssuesEnabled":true}}}`)
+		case strings.Contains(req.Query, "PullRequestForBranch"):
+			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequests":{"nodes":[]},"defaultBranchRef":{"name":"main"}}}}`)
+		case strings.Contains(req.Query, "pullRequest(number:"):
+			num, ok := req.Variables["pr_number"].(float64)
+			if !ok {
+				num, _ = req.Variables["number"].(float64)
+			}
+			switch int(num) {
+			case 42:
+				// Same-repository PR authored by the App.
+				_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{"id":"PR_42","number":42,"url":"https://github.com/example/project/pull/42","state":"OPEN","title":"Same-repo fix","baseRefName":"main","headRefName":"fix/same-repo","headRefOid":"1111111111111111111111111111111111111111","baseRefOid":"2222222222222222222222222222222222222222","isCrossRepository":false,"author":{"__typename":"Bot","login":"example-app"},"headRepository":{"id":"REPO_1","name":"project"},"headRepositoryOwner":{"id":"ORG_1","login":"example"}}}}}`)
+			case 43:
+				// Same-repository PR authored by a human maintainer.
+				_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{"id":"PR_43","number":43,"url":"https://github.com/example/project/pull/43","state":"OPEN","title":"Maintainer fix","baseRefName":"main","headRefName":"fix/human","headRefOid":"3333333333333333333333333333333333333333","baseRefOid":"2222222222222222222222222222222222222222","isCrossRepository":false,"author":{"__typename":"User","login":"maintainer-a"},"headRepository":{"id":"REPO_1","name":"project"},"headRepositoryOwner":{"id":"ORG_1","login":"example"}}}}}`)
+			case 99:
+				// Contributor fork PR.
+				_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{"id":"PR_99","number":99,"url":"https://github.com/example/project/pull/99","state":"OPEN","title":"Fork PR title","baseRefName":"main","headRefName":"fork-branch","headRefOid":"4444444444444444444444444444444444444444","baseRefOid":"2222222222222222222222222222222222222222","isCrossRepository":true,"author":{"__typename":"User","login":"outside-user"},"headRepository":{"id":"REPO_FORK","name":"secret-fork"},"headRepositoryOwner":{"id":"USER_FORK","login":"outside-user"}}}}}`)
+			case 100:
+				// Deleted contributor fork PR.
+				_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{"id":"PR_100","number":100,"url":"https://github.com/example/project/pull/100","state":"CLOSED","title":"Deleted fork PR","baseRefName":"main","headRefName":"fork-branch","headRefOid":"5555555555555555555555555555555555555555","baseRefOid":"2222222222222222222222222222222222222222","isCrossRepository":true,"author":{"__typename":"User","login":"outside-user"},"headRepository":null,"headRepositoryOwner":null}}}}`)
+			default:
+				t.Logf("unmatched pullRequest number: query=%s vars=%#v", req.Query, req.Variables)
+				_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":null}}}`)
+			}
+		default:
+			t.Logf("unmatched GraphQL query: %s vars=%v", req.Query, req.Variables)
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		}
+	})
+
+	proxyURL, caFile := startFakeGitHubProxy(t, apiHandler)
+	t.Setenv("HTTPS_PROXY", proxyURL)
+	t.Setenv("https_proxy", proxyURL)
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("http_proxy", "")
+	t.Setenv("ALL_PROXY", "")
+	t.Setenv("all_proxy", "")
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+	t.Setenv("SSL_CERT_FILE", caFile)
+	t.Setenv("GH_NO_UPDATE_NOTIFIER", "1")
+
+	t.Run("same-repo pr view with json and jq", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
+			"pr", "view", "43", "--json", "state,baseRefName,headRefOid", "--jq", `[.state, .baseRefName, .headRefOid] | join(" ")`,
+		})
+		require.NoError(t, err, stderr.String())
+		assert.Equal(t, "OPEN main 3333333333333333333333333333333333333333\n", stdout.String())
+	})
+
+	t.Run("live and deleted fork PRs are rejected without leaking metadata or running forwarded command", func(t *testing.T) {
+		for _, num := range []string{"99", "100"} {
+			mu.Lock()
+			before := len(graphqlRequests)
+			mu.Unlock()
+			var stdout, stderr bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			err := runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{"pr", "view", num, "--json", "title,body"})
+			require.ErrorContains(t, err, "cross-repository")
+			assert.NotContains(t, err.Error(), "outside-user")
+			assert.NotContains(t, err.Error(), "secret-fork")
+			assert.Empty(t, stdout.String())
+			mu.Lock()
+			calls := len(graphqlRequests) - before
+			mu.Unlock()
+			assert.Equal(t, 1, calls, "only the pre-flight inspection query may run for rejected fork PR #%s", num)
+		}
+	})
+
+	t.Run("pr close checks both same-repo and App author with real gh JSON format", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		require.NoError(t, runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{"pr", "close", "42"}), stderr.String())
+
+		stdout.Reset()
+		stderr.Reset()
+		err := runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{"pr", "close", "43"})
+		require.ErrorContains(t, err, "maintainer-a")
+
+		stdout.Reset()
+		stderr.Reset()
+		err = runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{"pr", "close", "99"})
+		require.ErrorContains(t, err, "cross-repository")
+		assert.NotContains(t, err.Error(), "outside-user")
+	})
+
+	t.Run("pr create resolves same-repo head branch and rejects fork head syntax", func(t *testing.T) {
+		mu.Lock()
+		before := len(graphqlRequests)
+		mu.Unlock()
+		var stdout, stderr bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
+			"pr", "create", "--title", "Fix", "--body", "Details", "--base", "main", "--head", "contributor:feature",
+		})
+		require.ErrorContains(t, err, "cross-repository")
+		mu.Lock()
+		assert.Len(t, graphqlRequests, before, "rejected fork head must not call GitHub")
+		mu.Unlock()
+
+		stdout.Reset()
+		stderr.Reset()
+		err = runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
+			"pr", "create", "--title", "Fix", "--body", "Details", "--base", "main", "--head", "fix/same-repo",
+		})
+		require.NoError(t, err, stderr.String())
+		assert.Contains(t, stdout.String(), "https://github.com/example/project/pull/77")
+		mu.Lock()
+		assert.Equal(t, "fix/same-repo", createdHead)
+		mu.Unlock()
+	})
+
+	t.Run("pr create without --head resolves local same-repo branch and rejects fork remote", func(t *testing.T) {
+		sameRepo := gitfixture.NewRepository(t, false)
+		gitfixture.Run(t, sameRepo.Dir, "remote", "add", "origin", "https://github.com/example/project.git")
+		gitfixture.Run(t, sameRepo.Dir, "checkout", "-b", "fix/from-cwd")
+		t.Chdir(sameRepo.Dir)
+
+		mu.Lock()
+		createdHead = ""
+		mu.Unlock()
+		var stdout, stderr bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
+			"pr", "create", "--title", "Fix from cwd", "--body", "Details", "--base", "main",
+		})
+		require.NoError(t, err, stderr.String())
+		assert.Contains(t, stdout.String(), "https://github.com/example/project/pull/77")
+		mu.Lock()
+		assert.Equal(t, "fix/from-cwd", createdHead)
+		mu.Unlock()
+
+		forkRepo := gitfixture.NewRepository(t, false)
+		gitfixture.Run(t, forkRepo.Dir, "remote", "add", "origin", "https://github.com/contributor/project.git")
+		gitfixture.Run(t, forkRepo.Dir, "checkout", "-b", "fix/from-fork")
+		t.Chdir(forkRepo.Dir)
+
+		mu.Lock()
+		before := len(graphqlRequests)
+		mu.Unlock()
+		stdout.Reset()
+		stderr.Reset()
+		err = runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
+			"pr", "create", "--title", "Fix from fork", "--body", "Details", "--base", "main",
+		})
+		require.ErrorContains(t, err, "cross-repository")
+		mu.Lock()
+		assert.Len(t, graphqlRequests, before, "fork remote must be rejected before calling GitHub")
+		mu.Unlock()
 	})
 }

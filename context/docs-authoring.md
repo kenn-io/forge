@@ -81,13 +81,11 @@ screenshots, or the Zensical site.
   a public-input allowlist of static docs, website, favicon, and build scripts.
 - Rendered-site browser verification is separate from the static build and
   runs in Chromium and WebKit.
-- Production docs deploy when a stable GitHub Release is published; the
-  released SHA must be on `main` and still the latest release before build and
-  around promotion (`.github/workflows/deploy-docs.yml`).
-- A stale deploy attempt refuses and dispatches trusted latest-release
-  reconciliation, so production always converges on the latest release.
-- Promotion uses Vercel's project endpoint so project-scoped tokens avoid the
-  CLI's user lookup. There is no Vercel Git app or GitHub environment.
+- Production docs deploy only through the shared docs deploy workflow,
+  dispatched at a full commit SHA; this repository has no production deploy
+  workflow or Make target. Keep `scripts/build-docs.mjs`,
+  `vercel.json`, `scripts/vercel-build-docs.sh`, and `.vercelignore` working
+  without deploy credentials, because that workflow runs them.
 - Download links keep a static GitHub Releases fallback, since a release or the
   API may be unavailable, and enhance to the matching latest-release asset.
 - Pick a download platform automatically only when the browser exposes an

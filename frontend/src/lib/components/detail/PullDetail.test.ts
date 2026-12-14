@@ -6620,6 +6620,7 @@ describe("PullDetail adding an untracked repository", () => {
     added: { name: string; repo_path: string },
     showingDetail = false,
     itemType: "pr" | "issue" = "pr",
+    openFails = false,
   ) {
     const client = makeGeneratedClient({
       RepositoriesService: {
@@ -6627,7 +6628,10 @@ describe("PullDetail adding an untracked repository", () => {
           repos: [],
           added: [{ provider: "github", platform_host: "github.com", owner: "acme", ...added }],
         })) as never,
-        resolveRepoItem: (async () => ({ number: 12, item_type: itemType, repo_tracked: true })) as never,
+        resolveRepoItem: (async () => {
+          if (openFails) throw new Error("lookup failed");
+          return { number: 12, item_type: itemType, repo_tracked: true };
+        }) as never,
       },
     });
     detailRuntime = makeTestAppRuntime(client);
@@ -6682,6 +6686,15 @@ describe("PullDetail adding an untracked repository", () => {
 
     expect(await screen.findByText(/Couldn't refresh this pull request/)).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Add acme/widget" })).toBeTruthy();
+  });
+
+  it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
+    renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true, "pr", true);
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
+
+    expect(await screen.findByText("acme/widget was added.")).toBeTruthy();
+    expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
   });
 
   it("loads the pull request again when the name is unchanged", async () => {

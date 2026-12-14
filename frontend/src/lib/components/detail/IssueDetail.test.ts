@@ -186,6 +186,7 @@ function renderIssueDetail(
     quickActions?: QuickAction[];
     detailProps?: Partial<ComponentProps<typeof IssueDetailComponent>>;
     notTracked?: boolean;
+    keepDetailWhenNotTracked?: boolean;
   } = {},
   apiClient: { GET: ReturnType<typeof vi.fn>; POST: ReturnType<typeof vi.fn> } = {
     GET: vi.fn(),
@@ -199,7 +200,7 @@ function renderIssueDetail(
     endIssueVisit: vi.fn(),
     startIssueDetailPolling: vi.fn(),
     stopIssueDetailPolling: vi.fn(),
-    getIssueDetail: () => (options.notTracked || options.detailMissing ? null : detail),
+    getIssueDetail: () => ((options.notTracked && !options.keepDetailWhenNotTracked) || options.detailMissing ? null : detail),
     isIssueDetailNotTracked: () => options.notTracked ?? false,
     getIssueDetailEnvelopeTick: () => envelopeTick,
     isIssueDetailFromCache: () => options.detailFromCache ?? false,
@@ -336,6 +337,34 @@ describe("IssueDetail activity view", () => {
       await waitFor(() => expect(navigate).toHaveBeenCalledWith("/pulls/github/acme/widget/7"));
       expect(issuesStore.loadIssueDetail).toHaveBeenCalledTimes(loadsBefore);
     }
+  });
+
+  it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
+    const added = {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widget",
+      repo_path: "acme/widget",
+    };
+    const client = makeGeneratedClient({
+      RepositoriesService: {
+        bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,
+        resolveRepoItem: (async () => {
+          throw new Error("lookup failed");
+        }) as never,
+      },
+    });
+    renderIssueDetail(issueDetail(), undefined, {
+      notTracked: true,
+      keepDetailWhenNotTracked: true,
+      runtimeClient: client,
+    });
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
+
+    expect(await screen.findByText("acme/widget was added.")).toBeTruthy();
+    expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
   });
 
   it.each([false, true])("allows a cached issue draft only for the selected item (mismatch=%s)", async (mismatch) => {

@@ -1197,7 +1197,7 @@ func (m *Manager) cloneRepoBrowserCold(
 	// Install the standard managed refspecs so later sync or workspace fetches
 	// populate refs/pull/*/head on demand, while materializing origin tracking
 	// refs locally so the initial browser open avoids a second networked fetch.
-	for _, refspec := range defaultRefspecs() {
+	for _, refspec := range m.configuredRefspecs() {
 		if _, err := m.git(ctx, clonePath,
 			"config", "--add", "remote.origin.fetch", refspec); err != nil {
 			_ = os.RemoveAll(clonePath)

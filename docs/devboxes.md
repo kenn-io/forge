@@ -180,10 +180,12 @@ kenn-forge devbox github --socket /run/forge-broker/broker.sock \
 
 The wrapper supports `pr create`, `edit`, `comment`, `view`, `list`, `checks`,
 `close`, `reopen`, and `ready`, and it refuses `close`, `reopen`, and `ready` on
-pull requests authored by anyone other than the App. Its token goes only to that
-child process. When the broker rejects a request, such as when a repository is
-not admitted or you lack write permission for it, Git and the wrapper explain
-the failure.
+pull requests authored by anyone other than the App. For service accounts, it
+also refuses `pr list`, cross-repository `pr create` heads, foreign `--repo`
+targets, and any pull request whose head does not live in the admitted
+repository. Its token goes only to that child process. When the broker rejects a
+request, such as when a repository is not admitted or you lack write permission
+for it, Git and the wrapper explain the failure.
 
 ## Operator setup
 
@@ -481,7 +483,18 @@ the listed repositories:
 The broker refuses service accounts every personal user installation and every
 contributor fork outside configured organizations, for every profile, even when
 a repository ID is listed or a fork's parent is a listed repository. Erasing
-credentials for personal repositories or forks is refused too.
+credentials for personal repositories or forks is refused too. Service-account
+workers also refuse cross-repository pull request workspaces, and
+execution-worker bare clones omit the wildcard `+refs/pull/*/head` fetch
+refspec so routine clones and fetches do not download contributor fork refs.
+
+These wrapper and worker checks guard normal CLI and workspace paths inside the
+service account. Because the broker still returns repository-scoped installation
+tokens to the service account's Unix UID and Git's credential protocol carries
+no refspecs, isolating a service account against direct broker calls, explicit
+`git fetch origin refs/pull/<N>/head`, or unauthenticated reads of public
+repositories requires a broker-side Git/API proxy paired with host-level
+outbound egress restrictions for that UID.
 
 Each service account must list at least one repository in either list, and the
 broker refuses to start if both lists are empty. If an account only needs to

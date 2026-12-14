@@ -885,6 +885,9 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	cloneMgr := gitclone.New(
 		filepath.Join(cfg.DataDir, "clones"), controlPlanes.Git,
 	)
+	if cfg.ExecutionWorker.Enabled {
+		cloneMgr.SetSkipPullRefspecs(true)
+	}
 	if broker, ok := controlPlanes.Git.(*devbox.BrokerClient); ok {
 		defer broker.Close()
 	}

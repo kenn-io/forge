@@ -71,6 +71,8 @@ components:
         repository_id:
           format: int64
           type: integer
+        service:
+          type: boolean
         token:
           type: string
         writable:

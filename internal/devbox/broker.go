@@ -69,6 +69,7 @@ type Credential struct {
 	AppSlug       string    `json:"app_slug"`
 	ExpiresAt     time.Time `json:"expires_at"`
 	Writable      bool      `json:"writable"`
+	Service       bool      `json:"service,omitempty"`
 	GitHubUserID  int64     `json:"github_user_id"`
 	RepositoryID  int64     `json:"repository_id"`
 	DefaultBranch string    `json:"default_branch"`
@@ -420,7 +421,7 @@ func (b *Broker) credential(ctx context.Context, uid uint32, request CredentialR
 	}
 	return &Credential{
 		Token: token.Token, AppSlug: installation.GetAppSlug(), ExpiresAt: token.ExpiresAt, Writable: writable,
-		GitHubUserID: account.GitHubUserID, RepositoryID: repoID, DefaultBranch: repo.GetDefaultBranch(),
+		Service: account.Service, GitHubUserID: account.GitHubUserID, RepositoryID: repoID, DefaultBranch: repo.GetDefaultBranch(),
 	}, nil
 }
 

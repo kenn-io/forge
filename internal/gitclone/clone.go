@@ -102,6 +102,7 @@ type Manager struct {
 	transportPolicyMu   sync.RWMutex
 	allowInsecureHTTP   map[string]struct{}
 	blockRemoteNetwork  bool
+	skipPullRefspecs    bool
 
 	// Deterministic failure-injection hook for clone cleanup tests. Tests set
 	// this before starting goroutines.
@@ -241,6 +242,21 @@ func (m *Manager) blocksRemoteNetwork() bool {
 	m.transportPolicyMu.RLock()
 	defer m.transportPolicyMu.RUnlock()
 	return m.blockRemoteNetwork
+}
+
+// SetSkipPullRefspecs keeps bare clones from installing the wildcard
+// +refs/pull/*/head fetch refspec. Execution workers enable this so clones and
+// routine worktree fetches do not download every contributor fork PR ref.
+func (m *Manager) SetSkipPullRefspecs(skip bool) {
+	m.transportPolicyMu.Lock()
+	defer m.transportPolicyMu.Unlock()
+	m.skipPullRefspecs = skip
+}
+
+func (m *Manager) skipsPullRefspecs() bool {
+	m.transportPolicyMu.RLock()
+	defer m.transportPolicyMu.RUnlock()
+	return m.skipPullRefspecs
 }
 
 func insecureHTTPPolicyKey(platform, host string) string {
@@ -1045,12 +1061,33 @@ const (
 	gitlabMergeRequestRefspec = "+refs/merge-requests/*/head:refs/merge-requests/*/head"
 )
 
-// defaultRefspecs returns the full list of fetch refspecs every clone should
-// have. Used by both cloneBare (fresh clones) and ensureRefspecs (migration).
+// defaultRefspecs returns the full list of fetch refspecs every standard clone
+// should have.
 func defaultRefspecs() []string {
 	return []string{
 		remoteTrackingRefspec,
 		pullRefspec,
+	}
+}
+
+func (m *Manager) configuredRefspecs() []string {
+	if m.skipsPullRefspecs() {
+		return []string{remoteTrackingRefspec}
+	}
+	return defaultRefspecs()
+}
+
+func (m *Manager) prunePullRefs(ctx context.Context, clonePath string) {
+	out, err := m.git(ctx, clonePath, "for-each-ref", "--format=delete %(refname)", "refs/pull/")
+	if err != nil {
+		slog.Warn("failed to list pull refs for cleanup", "path", clonePath, "err", err)
+		return
+	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return
+	}
+	if _, err := m.gitWithInput(ctx, clonePath, out, "update-ref", "--stdin"); err != nil {
+		slog.Warn("failed to delete pull refs from clone", "path", clonePath, "err", err)
 	}
 }
 
@@ -1097,7 +1134,20 @@ func (m *Manager) ensureRefspecs(
 			delete(existing, gitlabMergeRequestRefspec)
 		}
 	}
-	for _, refspec := range defaultRefspecs() {
+	if m.skipsPullRefspecs() && existing[pullRefspec] {
+		if _, err := m.git(
+			ctx, clonePath,
+			"config", "--fixed-value", "--unset-all",
+			"remote.origin.fetch", pullRefspec,
+		); err != nil {
+			slog.Warn("failed to remove pull refspec from existing clone",
+				"path", clonePath, "refspec", pullRefspec, "err", err)
+		} else {
+			delete(existing, pullRefspec)
+			m.prunePullRefs(ctx, clonePath)
+		}
+	}
+	for _, refspec := range m.configuredRefspecs() {
 		if existing[refspec] {
 			continue
 		}
@@ -1137,7 +1187,7 @@ func (m *Manager) cloneBare(
 	// Install fetch refspecs so future fetches pull both branch heads and
 	// pull refs. git clone --bare does not install a default refspec.
 	// On failure, remove the partial clone so the next call retries.
-	for _, refspec := range defaultRefspecs() {
+	for _, refspec := range m.configuredRefspecs() {
 		if _, err := m.git(ctx, clonePath,
 			"config", "--add", "remote.origin.fetch", refspec); err != nil {
 			os.RemoveAll(clonePath)

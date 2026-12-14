@@ -75,7 +75,10 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
   UIDs and current per-user/service-account repository-ID grants before minting
   single-repo tokens (personal accounts admit only their owner; developer forks
   get git-only creds from a configured parent org; service accounts get no
-  personal or fork creds; wrapper closes/reopens only App-authored PRs).
+  personal or fork creds and receive `Credential.Service=true`; wrapper
+  closes/reopens only App-authored PRs and restricts service accounts to
+  same-repo PRs in the admitted repo with no `pr list`; service workers refuse
+  non-`same_repo` PR launch specs; worker clones skip wildcard `pullRefspec`).
 
 ## Event Replay (`EventHub`)
 

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -108,22 +110,22 @@ func runDevboxGitHub(ctx context.Context, command *cobra.Command, socket, reposi
 	if args[0] != "pr" || !strings.Contains(supportedCommands, " "+args[1]+" ") {
 		return errors.New("supported GitHub commands: pr create, edit, comment, view, list, checks, close, reopen, ready")
 	}
-	checkAuthor := strings.Contains(authorCommands, " "+args[1]+" ")
+	action := args[1]
+	checkAuthor := strings.Contains(authorCommands, " "+action+" ")
 	selector, repo, actionFlags := "", "", []string(nil)
 	if checkAuthor {
 		var help bool
 		var err error
-		selector, repo, actionFlags, help, err = devboxGitHubActionFlags(args)
+		selector, repo, actionFlags, help, err = devboxGitHubActionFlags(action, args[2:], false)
 		if err != nil {
 			return err
 		}
 		if help {
-			child := procutil.CommandContext(ctx, "gh", args...)
-			child.Stdin, child.Stdout, child.Stderr = command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr()
-			return child.Run()
+			return runDevboxGitHubHelp(ctx, command, args)
 		}
 	}
-	if _, _, err := devbox.ParseRepository(repository); err != nil {
+	repoOwner, repoName, err := devbox.ParseRepository(repository)
+	if err != nil {
 		return err
 	}
 	client := devbox.NewBrokerClient(socket)
@@ -137,17 +139,76 @@ func runDevboxGitHub(ctx context.Context, command *cobra.Command, socket, reposi
 		return err
 	}
 	defer os.RemoveAll(privateConfig)
-	if checkAuthor {
-		url, err := devboxAppPullRequest(ctx, command, devboxGitHubEnv(credential.Token, privateConfig, repository), credential.AppSlug, selector, repo)
+	env := devboxGitHubEnv(credential.Token, privateConfig, repository)
+	switch {
+	case credential.Service:
+		updatedArgs, help, err := devboxServiceGitHubArgs(ctx, command, env, credential.AppSlug, repoOwner, repoName, args, checkAuthor)
 		if err != nil {
 			return err
 		}
-		args = append([]string{"pr", args[1], url}, actionFlags...)
+		if help {
+			return runDevboxGitHubHelp(ctx, command, args)
+		}
+		args = updatedArgs
+	case checkAuthor:
+		prURL, err := devboxAppPullRequest(ctx, command, env, credential.AppSlug, selector, repo)
+		if err != nil {
+			return err
+		}
+		args = append([]string{"pr", action, prURL}, actionFlags...)
 	}
 	child := procutil.CommandContext(ctx, "gh", args...)
 	child.Stdin, child.Stdout, child.Stderr = command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr()
-	child.Env = devboxGitHubEnv(credential.Token, privateConfig, repository)
+	child.Env = env
 	return child.Run()
+}
+
+func runDevboxGitHubHelp(ctx context.Context, command *cobra.Command, args []string) error {
+	child := procutil.CommandContext(ctx, "gh", args...)
+	child.Stdin, child.Stdout, child.Stderr = command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr()
+	return child.Run()
+}
+
+func devboxServiceGitHubArgs(
+	ctx context.Context, command *cobra.Command, env []string,
+	appSlug, repoOwner, repoName string, args []string, checkAuthor bool,
+) ([]string, bool, error) {
+	action := args[1]
+	if action == "list" {
+		return nil, false, errors.New("service accounts cannot list pull requests")
+	}
+	selector, repo, actionFlags, help, err := devboxGitHubActionFlags(action, args[2:], true)
+	if err != nil {
+		return nil, false, err
+	}
+	if help {
+		return nil, true, nil
+	}
+	if repo != "" && !devboxMatchesRepository(repo, repoOwner, repoName) {
+		return nil, false, errors.New("service accounts can only access the admitted repository")
+	}
+	if action == "create" {
+		for _, flag := range actionFlags {
+			if head, ok := strings.CutPrefix(flag, "--head="); ok && strings.Contains(head, ":") {
+				return nil, false, errors.New("service accounts cannot create cross-repository pull requests")
+			}
+		}
+		return append([]string{"pr", "create"}, actionFlags...), false, nil
+	}
+	if selector != "" {
+		if strings.Contains(selector, "://") {
+			if !devboxMatchesPullRequestURL(selector, repoOwner, repoName, false) {
+				return nil, false, errors.New("service accounts can only access pull requests in the admitted repository")
+			}
+		} else if strings.Contains(selector, ":") {
+			return nil, false, errors.New("service accounts cannot access cross-repository pull requests")
+		}
+	}
+	prURL, err := devboxServicePullRequest(ctx, command, env, appSlug, repoOwner, repoName, selector, checkAuthor)
+	if err != nil {
+		return nil, false, err
+	}
+	return append([]string{"pr", action, prURL}, actionFlags...), false, nil
 }
 
 func devboxGitHubEnv(token, config, repository string) []string {
@@ -195,25 +256,198 @@ func devboxAppPullRequest(ctx context.Context, command *cobra.Command, env []str
 	return result.URL, nil
 }
 
-func devboxGitHubActionFlags(args []string) (string, string, []string, bool, error) {
-	flags := pflag.NewFlagSet("gh pr "+args[1], pflag.ContinueOnError)
+// devboxServicePullRequest returns the canonical URL of the selected pull
+// request after verifying that it belongs to the admitted repository, comes
+// from a branch in that same repository (not a fork), and—when checkAuthor is
+// set—was authored by the GitHub App.
+func devboxServicePullRequest(
+	ctx context.Context, command *cobra.Command, env []string,
+	appSlug, repoOwner, repoName, selector string, checkAuthor bool,
+) (string, error) {
+	fields := "url,isCrossRepository,headRepository,headRepositoryOwner"
+	if checkAuthor {
+		fields = "author," + fields
+	}
+	viewArgs := []string{"pr", "view", "--json", fields}
+	if selector != "" {
+		viewArgs = append(viewArgs, "--", selector)
+	}
+	view := procutil.CommandContext(ctx, "gh", viewArgs...)
+	view.Env = env
+	view.Stderr = command.ErrOrStderr()
+	output, err := view.Output()
+	if err != nil {
+		return "", fmt.Errorf("look up pull request: %w", err)
+	}
+	var result struct {
+		URL               string `json:"url"`
+		IsCrossRepository bool   `json:"isCrossRepository"`
+		Author            struct {
+			Login string `json:"login"`
+			IsBot bool   `json:"is_bot"`
+		} `json:"author"`
+		HeadRepository *struct {
+			Name string `json:"name"`
+		} `json:"headRepository"`
+		HeadRepositoryOwner *struct {
+			Login string `json:"login"`
+		} `json:"headRepositoryOwner"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return "", fmt.Errorf("read pull request metadata: %w", err)
+	}
+	if !devboxMatchesPullRequestURL(result.URL, repoOwner, repoName, true) {
+		return "", errors.New("service accounts can only access pull requests in the admitted repository")
+	}
+	if result.IsCrossRepository || result.HeadRepository == nil || result.HeadRepositoryOwner == nil ||
+		!strings.EqualFold(result.HeadRepositoryOwner.Login, repoOwner) ||
+		!strings.EqualFold(result.HeadRepository.Name, repoName) {
+		return "", errors.New("service accounts cannot access cross-repository pull requests")
+	}
+	if checkAuthor && (!result.Author.IsBot || result.Author.Login != "app/"+appSlug) {
+		return "", fmt.Errorf("pull request author %q is not GitHub App %q", result.Author.Login, appSlug)
+	}
+	return result.URL, nil
+}
+
+func devboxMatchesRepository(raw, wantOwner, wantName string) bool {
+	value := strings.TrimSpace(raw)
+	if strings.Contains(value, "://") {
+		parsed, err := url.Parse(value)
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || !strings.EqualFold(parsed.Host, "github.com") ||
+			parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return false
+		}
+		value = strings.TrimPrefix(parsed.Path, "/")
+	} else if after, ok := strings.CutPrefix(strings.ToLower(value), "github.com/"); ok {
+		value = value[len(value)-len(after):]
+	}
+	owner, name, err := devbox.ParseRepository(value)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(owner, wantOwner) && strings.EqualFold(name, wantName)
+}
+
+func devboxMatchesPullRequestURL(raw, wantOwner, wantName string, strict bool) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || !strings.EqualFold(parsed.Host, "github.com") || parsed.User != nil {
+		return false
+	}
+	if strict && (parsed.RawQuery != "" || parsed.Fragment != "") {
+		return false
+	}
+	segments := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
+	if strict && len(segments) != 4 {
+		return false
+	}
+	if len(segments) < 4 || !strings.EqualFold(segments[0], wantOwner) || !strings.EqualFold(segments[1], wantName) || segments[2] != "pull" {
+		return false
+	}
+	number, err := strconv.Atoi(segments[3])
+	return err == nil && number > 0 && strconv.Itoa(number) == segments[3]
+}
+
+func devboxGitHubActionFlags(action string, rawArgs []string, omitRepo bool) (string, string, []string, bool, error) {
+	flags := pflag.NewFlagSet("gh pr "+action, pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.BoolP("help", "h", false, "")
 	flags.StringP("repo", "R", "", "")
-	switch args[1] {
+	switch action {
 	case "close", "reopen":
 		flags.StringP("comment", "c", "", "")
+	case "create":
+		flags.StringArrayP("assignee", "a", nil, "")
+		flags.StringArray("attach", nil, "")
+		flags.StringP("base", "B", "", "")
+		flags.StringP("body", "b", "", "")
+		flags.StringP("body-file", "F", "", "")
+		flags.BoolP("draft", "d", false, "")
+		flags.Bool("dry-run", false, "")
+		flags.BoolP("editor", "e", false, "")
+		flags.BoolP("fill", "f", false, "")
+		flags.Bool("fill-first", false, "")
+		flags.Bool("fill-verbose", false, "")
+		flags.StringP("head", "H", "", "")
+		flags.StringArrayP("label", "l", nil, "")
+		flags.StringP("milestone", "m", "", "")
+		flags.Bool("no-maintainer-edit", false, "")
+		flags.StringArrayP("project", "p", nil, "")
+		flags.String("recover", "", "")
+		flags.StringArrayP("reviewer", "r", nil, "")
+		flags.StringP("template", "T", "", "")
+		flags.StringP("title", "t", "", "")
+		flags.BoolP("web", "w", false, "")
+	case "view":
+		flags.BoolP("comments", "c", false, "")
+		flags.StringP("jq", "q", "", "")
+		flags.StringArray("json", nil, "")
+		flags.StringP("template", "t", "", "")
+		flags.BoolP("web", "w", false, "")
+	case "checks":
+		flags.Bool("fail-fast", false, "")
+		flags.IntP("interval", "i", 10, "")
+		flags.StringP("jq", "q", "", "")
+		flags.StringArray("json", nil, "")
+		flags.Bool("required", false, "")
+		flags.StringP("template", "t", "", "")
+		flags.Bool("watch", false, "")
+		flags.BoolP("web", "w", false, "")
+	case "edit":
+		flags.StringArray("add-assignee", nil, "")
+		flags.StringArray("add-label", nil, "")
+		flags.StringArray("add-project", nil, "")
+		flags.StringArray("add-reviewer", nil, "")
+		flags.StringArray("attach", nil, "")
+		flags.StringP("base", "B", "", "")
+		flags.StringP("body", "b", "", "")
+		flags.StringP("body-file", "F", "", "")
+		flags.StringP("milestone", "m", "", "")
+		flags.StringArray("remove-assignee", nil, "")
+		flags.StringArray("remove-label", nil, "")
+		flags.Bool("remove-milestone", false, "")
+		flags.StringArray("remove-project", nil, "")
+		flags.StringArray("remove-reviewer", nil, "")
+		flags.StringP("title", "t", "", "")
+	case "comment":
+		flags.StringArray("attach", nil, "")
+		flags.StringP("body", "b", "", "")
+		flags.StringP("body-file", "F", "", "")
+		flags.Bool("create-if-none", false, "")
+		flags.Bool("delete-last", false, "")
+		flags.Bool("edit-last", false, "")
+		flags.BoolP("editor", "e", false, "")
+		flags.BoolP("web", "w", false, "")
+		flags.Bool("yes", false, "")
 	}
-	if err := flags.Parse(args[2:]); err != nil {
+	if err := flags.Parse(rawArgs); err != nil {
 		return "", "", nil, false, err
 	}
-	repo, _ := flags.GetString("repo")
 	help, _ := flags.GetBool("help")
+	if help {
+		return "", "", nil, true, nil
+	}
+	maxArgs := 1
+	if action == "create" {
+		maxArgs = 0
+	}
+	if flags.NArg() > maxArgs {
+		return "", "", nil, false, fmt.Errorf("gh pr %s accepts at most %d positional argument(s)", action, maxArgs)
+	}
+	repo, _ := flags.GetString("repo")
 	var actionFlags []string
 	flags.Visit(func(flag *pflag.Flag) {
-		if flag.Name != "help" {
-			actionFlags = append(actionFlags, "--"+flag.Name+"="+flag.Value.String())
+		if flag.Name == "help" || (omitRepo && flag.Name == "repo") {
+			return
 		}
+		if flag.Value.Type() == "stringArray" {
+			values, _ := flags.GetStringArray(flag.Name)
+			for _, value := range values {
+				actionFlags = append(actionFlags, "--"+flag.Name+"="+value)
+			}
+			return
+		}
+		actionFlags = append(actionFlags, "--"+flag.Name+"="+flag.Value.String())
 	})
-	return flags.Arg(0), repo, actionFlags, help, nil
+	return flags.Arg(0), repo, actionFlags, false, nil
 }

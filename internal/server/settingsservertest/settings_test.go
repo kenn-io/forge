@@ -2621,6 +2621,47 @@ name = "`+tc.configured+`"
 	}
 }
 
+func TestBulkAddRenamedRepositoryKeepsTrackingAfterRemovingAnother(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	mock := &serverfake.MockGH{
+		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
+			id := int64(4242)
+			if repo == "old-name" {
+				repo = "new-name"
+			} else if repo == "other" {
+				id = 4243
+			}
+			return &gh.Repository{ID: new(id), Name: new(repo), Owner: &gh.User{Login: new(owner)}, Archived: new(false)}, nil
+		},
+	}
+	srv, _, cfgPath, syncer := servertest.SetupTestServerWithConfigContent(t, `
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN"
+host = "127.0.0.1"
+port = 8091
+
+[[repos]]
+owner = "acme"
+name = "old-name"
+
+[[repos]]
+owner = "acme"
+name = "other"
+`, mock)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+		"repos": []map[string]string{{"provider": "github", "owner": "acme", "name": "old-name"}},
+	})
+	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+	rr = testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/repo/gh/acme/other", nil)
+	require.Equal(http.StatusNoContent, rr.Code, rr.Body.String())
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.Len(cfg.Repos, 1)
+	require.Equal("old-name", cfg.Repos[0].Name)
+	require.True(syncer.IsTrackedRepo("acme", "new-name"))
+}
+
 func TestHandleBulkAddReposTracksConfiguredRepositoryAfterLookupRecovers(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

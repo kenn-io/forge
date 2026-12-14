@@ -22,7 +22,7 @@ import { showFlash } from "../stores/flash.svelte.js";
 import { parseKnownProviderItemURL, type ProviderContext, type ResolvableItemReference } from "./item-reference.js";
 import { navigateToURL } from "./pageNavigation.js";
 
-function safeExternalURL(raw: string | undefined): string | null {
+export function safeExternalURL(raw: string | undefined): string | null {
   if (!raw) return null;
   try {
     const url = new URL(raw);
@@ -204,7 +204,6 @@ export function resolveItemReference(
 }
 
 const recordedOpenEvents = new WeakSet<Event>();
-const forgeHrefs = new WeakMap<HTMLAnchorElement, string>();
 const navigateHandlers = new WeakMap<EventTarget, Array<(ref: RoutableItemRef) => void>>();
 
 // Invokes the nearest initItemRefHandler navigation callback enclosing anchor
@@ -278,17 +277,8 @@ export function initItemRefHandler(
     // Every other way of opening an untracked item, including new-tab clicks
     // and the context menu's open and copy entries, uses the provider URL;
     // Forge has no page for it.
-    // The browser reads the address after this handler, so it stays rewritten
-    // until the next open finds the repository tracked.
     const browserURL = isTrackedItemReference(ref, getRepositories()) ? null : safeExternalURL(ref.externalUrl);
-    const forgeHref = forgeHrefs.get(anchor);
-    if (browserURL) {
-      if (forgeHref === undefined) forgeHrefs.set(anchor, anchor.href);
-      anchor.href = browserURL;
-    } else if (forgeHref !== undefined) {
-      anchor.href = forgeHref;
-      forgeHrefs.delete(anchor);
-    }
+    if (browserURL) anchor.href = browserURL;
     if (browserURL && !recordedOpenEvents.has(e) && (e.type === "click" || (e.type === "auxclick" && e.button === 1))) {
       recordedOpenEvents.add(e);
       recordUntrackedRepoOpen(runtime, {

@@ -63,13 +63,10 @@ type bulkAddReposRequest struct {
 
 type BulkAddReposOutput = httpapi.CreatedOutput[BulkAddReposResult]
 
-// BulkAddReposResult is the settings snapshot plus newly added repositories, or
-// resolved repositories when none were added. Exact configured matches are
-// filtered when the request also contains new entries. Names are current.
+// BulkAddReposResult is the settings snapshot and newly added repositories.
 type BulkAddReposResult struct {
 	spokeapi.SettingsResponse
-	Added   []AddedRepo `json:"added" nullable:"false" doc:"Newly added repositories, or resolved repositories if none were added. Exact configured matches are skipped when the request also contains new entries. Names reflect the provider's current names."`
-	Created bool        `json:"created" doc:"Whether this request created at least one repository configuration entry."`
+	Added []AddedRepo `json:"added" nullable:"false" doc:"Newly added repositories, with names reflecting the provider's current names."`
 }
 
 // AddedRepo is one repository returned by a bulk add.
@@ -79,14 +76,6 @@ type AddedRepo struct {
 	Owner        string `json:"owner"`
 	Name         string `json:"name"`
 	RepoPath     string `json:"repo_path"`
-}
-
-func ResolvedBulkRefs(resolved []ResolvedBulkRepo) []ghclient.RepoRef {
-	refs := make([]ghclient.RepoRef, 0, len(resolved))
-	for _, repo := range resolved {
-		refs = append(refs, repo.Ref)
-	}
-	return refs
 }
 
 func AddedRepos(refs []ghclient.RepoRef) []AddedRepo {
@@ -113,7 +102,6 @@ type bulkAddRepoRequest struct {
 }
 
 type ResolvedBulkRepo struct {
-	Input  config.Repo
 	Config config.Repo
 	Ref    ghclient.RepoRef
 }
@@ -534,7 +522,7 @@ func ValidateBulkExactRepos(
 		}
 		seenResolved[resolvedKey] = struct{}{}
 		cfg := configFromResolvedRepo(candidate, ref)
-		resolved = append(resolved, ResolvedBulkRepo{Input: candidate, Config: cfg, Ref: ref})
+		resolved = append(resolved, ResolvedBulkRepo{Config: cfg, Ref: ref})
 	}
 	return resolved, nil
 }

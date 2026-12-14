@@ -109,10 +109,6 @@ export class RepoPromotionRollbackError extends Data.TaggedError("RepoPromotionR
   readonly settings: SettingsSnapshot;
 }> {}
 
-export class RepoPromotionRetainedError extends Data.TaggedError("RepoPromotionRetainedError")<{
-  readonly failure: SettingsTransportError;
-}> {}
-
 export class RepoPromotionStateUncertainError extends Data.TaggedError("RepoPromotionStateUncertainError")<{
   readonly failure: SettingsTransportError;
   readonly rollbackFailure: SettingsTransportError;
@@ -134,13 +130,11 @@ export type SettingsError =
   | SettingsTransportError
   | CommandQueueClosed
   | RepoPromotionRollbackError
-  | RepoPromotionRetainedError
   | RepoPromotionStateUncertainError
   | SettingsMutationStateUncertainError;
 type RepoPromotionFailure =
   | SettingsTransportError
   | RepoPromotionRollbackError
-  | RepoPromotionRetainedError
   | RepoPromotionStateUncertainError
   | SettingsMutationStateUncertainError;
 export type SettingsReadError = ApiProblemError | TransientTransportError;
@@ -689,7 +683,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
               ),
               (snapshot) => command.repos.every((repo) => containsRepoInput(snapshot, repo)),
-              (snapshot) => ({ ...snapshot, added: [], created: false }),
+              (snapshot) => ({ ...snapshot, added: [] }),
             );
             return { _tag: "BulkAdded", result: settings } as const;
           }
@@ -703,7 +697,6 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
             const ref = repoRef(owner, name, options);
             const key = promotionKey(owner, name, options);
             let exactRepoAlreadyAdded = command.exactRepoAlreadyAdded;
-            let addResponseLost = false;
             const previousUncertainty = (yield* Ref.get(uncertainPromotions)).get(key);
             if (previousUncertainty !== undefined) {
               const reconciled = yield* readSettings("GET /settings before retrying uncertain promotion").pipe(
@@ -724,19 +717,15 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               });
             }
             if (!exactRepoAlreadyAdded) {
-              const added = yield* runRecoverableSettingsMutation(
+              yield* runRecoverableSettingsMutation(
                 "promotion repository add",
                 [repoMutationKey(owner, name, options)],
                 api.execute("POST /repos/bulk for promotion", (signal) =>
                   api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
                 ),
                 (settings) => containsExactRepo(settings, owner, name, options),
-                (settings) => {
-                  addResponseLost = true;
-                  return { ...settings, added: [], created: false };
-                },
+                (settings) => settings,
               );
-              exactRepoAlreadyAdded = !added.created;
             }
             const settings = yield* api
               .execute("PUT promoted repository worktree base", (signal) =>
@@ -754,9 +743,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               )
               .pipe(
                 Effect.catch((failure): Effect.Effect<SettingsSnapshot, RepoPromotionFailure> => {
-                  if (exactRepoAlreadyAdded) {
-                    return Effect.fail(addResponseLost ? new RepoPromotionRetainedError({ failure }) : failure);
-                  }
+                  if (exactRepoAlreadyAdded) return Effect.fail(failure);
                   return api
                     .execute("DELETE promoted repository after worktree-base failure", (signal) =>
                       providerUsesHostRoute(ref)
@@ -942,8 +929,6 @@ export function settingsErrorMessage(failure: SettingsError): string {
       return "Could not reach Kenn Forge";
     case "RepoPromotionRollbackError":
       return `${settingsErrorMessage(failure.failure)}; rollback failed: ${settingsErrorMessage(failure.rollbackFailure)}`;
-    case "RepoPromotionRetainedError":
-      return `${settingsErrorMessage(failure.failure)}; the repository remains in settings because its add response was lost`;
     case "RepoPromotionStateUncertainError":
       return `${settingsErrorMessage(failure.failure)}; repository state could not be confirmed. Reload settings before retrying`;
     case "SettingsMutationStateUncertainError":

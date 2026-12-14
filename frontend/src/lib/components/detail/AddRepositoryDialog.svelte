@@ -20,28 +20,14 @@
 
 <script lang="ts">
   import { providerDisplayLabel } from "../../api/provider-labels.js";
-  import { canonicalProvider } from "../../api/provider-routes.js";
-  import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
+  import { safeExternalURL } from "../../utils/itemRefHandler.js";
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import DialogButton from "../shared/DialogButton.svelte";
   import Modal from "../shared/Modal.svelte";
 
   let action = $state<ReturnType<typeof AddRepositoryAction> | undefined>();
   const phase = $derived(action?.getPhase() ?? null);
-  // A bare #N has no item type; /issues/N redirects to the PR on GitHub and Gitea/Forgejo,
-  // but Bitbucket numbers PRs and issues separately, so it could open the wrong item.
-  const canonicalURL = $derived(
-    offer && (offer.ref.itemType || canonicalProvider(offer.ref.provider) !== "bitbucket")
-      ? buildCanonicalProviderItemURL(offer.ref)
-      : undefined,
-  );
-  // Open the clicked link itself, keeping a fragment such as a comment anchor,
-  // only when it is the item's canonical URL, so a crafted link can't open elsewhere.
-  const providerURL = $derived(
-    offer?.ref.externalUrl?.split("#")[0]?.replace(/^https?:/, "") === canonicalURL?.replace(/^https?:/, "")
-      ? offer?.ref.externalUrl
-      : canonicalURL,
-  );
+  const providerURL = $derived(safeExternalURL(offer?.ref.externalUrl));
 
   function close(): void {
     offer = null;

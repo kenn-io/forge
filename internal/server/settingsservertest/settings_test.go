@@ -2531,7 +2531,6 @@ name = "widget"
 	require.Len(resp.Added, 2)
 	assert.Equal("api", resp.Added[0].Name)
 	assert.Equal("worker", resp.Added[1].Name)
-	assert.True(resp.Created)
 	assert.True(syncer.IsTrackedRepo("acme", "api"))
 	assert.True(syncer.IsTrackedRepo("acme", "worker"))
 
@@ -2548,12 +2547,9 @@ func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testin
 		configured  string
 		requested   string
 		wantRepos   int
-		wantCreated bool
 		wantTracked bool
 	}{
-		{name: "new", configured: "widget", requested: "old-name", wantRepos: 2, wantCreated: true, wantTracked: true},
-		{name: "already configured", configured: "new-name", requested: "old-name", wantRepos: 1, wantTracked: true},
-		{name: "configured under old name", configured: "old-name", requested: "old-name", wantRepos: 1, wantTracked: true},
+		{name: "new", configured: "widget", requested: "old-name", wantRepos: 2, wantTracked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serverfake.RunParallelServerTest(t)
@@ -2605,18 +2601,13 @@ name = "`+tc.configured+`"
 			assert.Equal("new-name", resp.Added[0].Name)
 			assert.Equal("acme/new-name", resp.Added[0].RepoPath)
 			assert.Len(resp.Repos, tc.wantRepos)
-			assert.Equal(tc.wantCreated, resp.Created)
 			assert.Greater(apiCalls.Load(), callsAfterSetup)
 			if tc.wantTracked {
 				found := false
 				for _, ref := range syncer.TrackedRepos() {
 					if ref.Name == "new-name" {
 						found = true
-						configuredPath := "acme/new-name"
-						if tc.configured == "old-name" {
-							configuredPath = "acme/old-name"
-						}
-						assert.Equal(configuredPath, ref.ConfiguredRepoPath)
+						assert.Equal("acme/new-name", ref.ConfiguredRepoPath)
 					}
 				}
 				assert.True(found, "resolved repository is tracked")
@@ -2648,10 +2639,6 @@ port = 8091
 
 [[repos]]
 owner = "acme"
-name = "old-name"
-
-[[repos]]
-owner = "acme"
 name = "other"
 `, mock)
 	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
@@ -2663,73 +2650,8 @@ name = "other"
 	cfg, err := config.Load(cfgPath)
 	require.NoError(err)
 	require.Len(cfg.Repos, 1)
-	require.Equal("old-name", cfg.Repos[0].Name)
+	require.Equal("new-name", cfg.Repos[0].Name)
 	require.True(syncer.IsTrackedRepo("acme", "new-name"))
-}
-
-func TestHandleBulkAddReposRejectsChangedPinnedIdentity(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			return &gh.Repository{ID: new(int64(9999)), Name: new(repo), Owner: &gh.User{Login: new(owner)}}, nil
-		},
-	}
-	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
-sync_interval = "5m"
-github_token_env = "KENN_FORGE_GITHUB_TOKEN"
-host = "127.0.0.1"
-port = 8091
-
-[[repos]]
-owner = "acme"
-name = "api"
-platform_repo_id = 4242
-`, mock)
-	require.False(syncer.IsTrackedRepo("acme", "api"))
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
-		"repos": []map[string]string{{"provider": "github", "owner": "acme", "name": "api"}},
-	})
-	require.NotEqual(http.StatusCreated, rr.Code, rr.Body.String())
-	require.False(syncer.IsTrackedRepo("acme", "api"))
-}
-
-func TestHandleBulkAddReposTracksConfiguredRepositoryAfterLookupRecovers(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	var available atomic.Bool
-	lookup := func(owner, repo string) (*gh.Repository, error) {
-		if !available.Load() {
-			return nil, errors.New("provider unavailable")
-		}
-		return &gh.Repository{ID: new(int64(4242)), Name: new(repo), Owner: &gh.User{Login: new(owner)}, Archived: new(false)}, nil
-	}
-	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			return lookup(owner, repo)
-		},
-		GetRepositoryByIDFn: func(_ context.Context, owner string, _ int64) (*gh.Repository, error) {
-			return lookup(owner, "api")
-		},
-	}
-	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
-sync_interval = "5m"
-github_token_env = "KENN_FORGE_GITHUB_TOKEN"
-host = "127.0.0.1"
-port = 8091
-
-[[repos]]
-owner = "acme"
-name = "api"
-platform_repo_id = 4242
-`, mock)
-	require.False(syncer.IsTrackedRepo("acme", "api"))
-	available.Store(true)
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
-		"repos": []map[string]string{{"provider": "github", "owner": "acme", "name": "api"}},
-	})
-	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	require.True(syncer.IsTrackedRepo("acme", "api"))
 }
 
 func TestHandleBulkAddReposPersistsGitLabProviderIdentity(t *testing.T) {

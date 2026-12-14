@@ -51,14 +51,9 @@ it.each([
     itemType: "issue",
     provider: "github",
   },
-  {
-    url: "https://evil.example/acme/widget/issues/7#issuecomment-123",
-    expected: "https://github.com/acme/widget/issues/7",
-    itemType: "issue",
-    provider: "github",
-  },
-  { url: undefined, expected: "https://github.com/acme/widget/issues/7", itemType: "none", provider: "github" },
+  { url: undefined, expected: undefined, itemType: "none", provider: "github" },
   { url: undefined, expected: undefined, itemType: "none", provider: "bitbucket" },
+  { url: "javascript:alert(1)", expected: undefined, itemType: "issue", provider: "github" },
 ] as const)(
   "offers the appropriate provider page for $provider $url",
   async ({ url, expected, itemType, provider }) => {

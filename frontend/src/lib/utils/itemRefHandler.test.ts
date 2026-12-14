@@ -404,43 +404,6 @@ describe("itemRefHandler", () => {
     await Effect.runPromise(runtime.disposeEffect);
   });
 
-  it("restores the Forge route once the repository of a rewritten link is tracked", async () => {
-    const { initItemRefHandler } = await import("./itemRefHandler.js");
-    const { RepositoryReads } = await import("../api/repository-reads.js");
-    const runtime = makeAppRuntime(
-      makeGeneratedClient({
-        RepositoriesService: { listRepos: mocks.repos },
-      }),
-    );
-    const anchor = document.createElement("a");
-    anchor.className = "item-ref";
-    anchor.href = "/issues/github/other/repo/77";
-    for (const [name, value] of Object.entries(untrackedReference)) anchor.setAttribute(name, value);
-    document.body.appendChild(anchor);
-    const cleanup = initItemRefHandler(runtime, undefined, document);
-    await vi.waitFor(() => expect(mocks.repos).toHaveBeenCalled());
-    const [listed] = await mocks.repos.mock.results[0]!.value;
-    const ctrlClick = () => {
-      const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
-      anchor.dispatchEvent(event);
-      event.preventDefault();
-      return anchor.href;
-    };
-
-    expect(ctrlClick()).toBe("https://github.com/other/repo/issues/77");
-    mocks.repos.mockResolvedValue([{ ...listed, Owner: "other", Name: "repo" }]);
-    await runtime.runCommand(
-      Effect.gen(function* () {
-        yield* (yield* RepositoryReads).refresh;
-      }),
-      { operation: "refresh repositories", safeContext: {}, onFailure: () => {} },
-    ).exit;
-    expect(ctrlClick()).toBe("http://localhost:3000/issues/github/other/repo/77");
-
-    cleanup();
-    await Effect.runPromise(runtime.disposeEffect);
-  });
-
   it("keeps the Forge route of a tracked reference on ctrl-click", async () => {
     const click = await clickItemRef(
       { ...untrackedReference, "data-owner": "acme", "data-name": "widgets", "data-repo-path": "acme/widgets" },

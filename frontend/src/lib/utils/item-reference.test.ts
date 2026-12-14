@@ -75,17 +75,6 @@ describe("Bitbucket item references", () => {
   });
 });
 
-describe("Gitea item references", () => {
-  it("recognizes HTTP on the configured host and port only", () => {
-    const context = { provider: "gitea", platformHost: "gitea.example.test:3000" };
-    const url = "http://gitea.example.test:3000/team/widgets/issues/7";
-    expect(parseProviderItemURL(url, context)).toMatchObject({ itemType: "issue", number: 7, externalUrl: url });
-    expect(parseProviderItemURL("http://other.example.test:3000/team/widgets/issues/7", context)).toBeNull();
-    expect(parseProviderItemURL("ftp://gitea.example.test:3000/team/widgets/issues/7", context)).toBeNull();
-    expect(parseProviderItemURL(url, { ...context, provider: "forgejo" })).toBeNull();
-  });
-});
-
 describe("item reference hrefs", () => {
   const ref = {
     provider: "github",

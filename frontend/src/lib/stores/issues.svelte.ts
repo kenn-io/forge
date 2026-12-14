@@ -372,11 +372,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   // would let pre-creation "no workspace" data masquerade as authoritative.
   // Rejecting it keeps last-started-wins consistent across every
   // detail-producing path, including sync and PATCH responses.
-  function applyEnvelopeAt(envelopeTick: number, assign: () => void): boolean {
-    if (envelopeTick < issueDetailEnvelopeTick) return false;
+  function applyEnvelopeAt(envelopeTick: number, assign: () => void): void {
+    if (envelopeTick < issueDetailEnvelopeTick) return;
     assign();
     issueDetailEnvelopeTick = envelopeTick;
-    return true;
   }
   function isIssueDetailLoading(): boolean {
     return detailLoading;
@@ -1346,11 +1345,14 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
                   supersededWhileInstalling = true;
                   return false;
                 }
-                return applyEnvelopeAt(envelopeTick, () => {
+                let applied = false;
+                applyEnvelopeAt(envelopeTick, () => {
                   issueDetail = withPreservedLocalBody(next);
                   issueDetailLoaded = data.detail_loaded ?? issueDetailLoaded;
                   detailError = null;
+                  applied = true;
                 });
+                return applied;
               });
               if (supersededWhileInstalling) return yield* Effect.fail(superseded());
             }),

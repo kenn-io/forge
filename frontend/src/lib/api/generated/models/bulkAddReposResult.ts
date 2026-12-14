@@ -28,12 +28,10 @@ export interface BulkAddReposResult {
   readonly $schema?: string;
   acp: Acp;
   activity: Activity;
-  /** Newly added repositories, or resolved repositories if none were added. Exact configured matches are skipped when the request also contains new entries. Names reflect the provider's current names. */
+  /** Newly added repositories, with names reflecting the provider's current names. */
   added: AddedRepo[];
   agents: Agent[];
   airplane_mode: boolean;
-  /** Whether this request created at least one repository configuration entry. */
-  created: boolean;
   detail: Detail;
   fleet: FleetSettingsResponse;
   issues: Issues;

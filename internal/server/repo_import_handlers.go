@@ -23,31 +23,24 @@ func (s *Server) applyBulkExactRepos(
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
 	addConfigs := make([]config.Repo, 0, len(resolved))
 	addRefs := make([]ghclient.RepoRef, 0, len(resolved))
-	for i, repo := range resolved {
-		if _, ok := existing[repoapi.ConfiguredRepoImportKey(repo.Input)]; ok {
-			continue
-		}
-		resolved[i].Ref.ConfiguredRepoPath = cmp.Or(repo.Config.RepoPath, repo.Config.FullName())
+	for _, repo := range resolved {
 		key := repoapi.ConfiguredRepoImportKey(repo.Config)
 		if _, ok := existing[key]; ok {
 			continue
 		}
 		existing[key] = struct{}{}
 		addConfigs = append(addConfigs, repo.Config)
-		addRefs = append(addRefs, resolved[i].Ref)
+		repo.Ref.ConfiguredRepoPath = cmp.Or(repo.Config.RepoPath, repo.Config.FullName())
+		addRefs = append(addRefs, repo.Ref)
 	}
 	if len(addConfigs) == 0 {
-		refs := repoapi.ResolvedBulkRefs(resolved)
-		err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), refs)
-		if err == nil {
-			s.settingsapi.MergeTrackedRepos(refs)
-		}
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		if err != nil {
-			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
-		}
-		return s.bulkAddedBody(ctx, refs, false)
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
+			httpapi.CodeBadRequest,
+			"all selected repositories are already configured",
+			nil,
+		)}
 	}
 
 	prev := slices.Clone(s.cfg.Repos)
@@ -68,7 +61,7 @@ func (s *Server) applyBulkExactRepos(
 			"save config: " + err.Error(),
 		)}
 	}
-	if err := s.settingsapi.PersistResolvedRepos(context.WithoutCancel(ctx), addRefs); err != nil {
+	if err := s.settingsapi.PersistResolvedRepos(ctx, addRefs); err != nil {
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
@@ -78,23 +71,14 @@ func (s *Server) applyBulkExactRepos(
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
-	return s.bulkAddedBody(ctx, addRefs, true)
-}
 
-// bulkAddedBody answers a bulk add with the settings snapshot and the
-// repositories the request resolved to.
-func (s *Server) bulkAddedBody(
-	ctx context.Context,
-	refs []ghclient.RepoRef,
-	created bool,
-) (repoapi.BulkAddReposResult, error) {
 	body, err := s.buildLocalSettingsResponse(ctx)
 	if err != nil {
 		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(refs), Created: created}, nil
+	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(addRefs)}, nil
 }
 
 func (s *Server) bulkAddRepos(
@@ -110,14 +94,8 @@ func (s *Server) bulkAddRepos(
 	}
 
 	candidates := make([]config.Repo, 0, len(input.Body.Repos))
-	configured := make([]config.Repo, 0, len(input.Body.Repos))
 	s.cfgMu.Lock()
-	existing := make(map[string]config.Repo, len(s.cfg.Repos))
-	for _, repo := range s.cfg.Repos {
-		if !repo.HasNameGlob() {
-			existing[repoapi.ConfiguredRepoImportKey(repo)] = repo
-		}
-	}
+	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
 	s.cfgMu.Unlock()
 	for _, raw := range input.Body.Repos {
 		repo, err := repoapi.NormalizeExactRepoInput(raw)
@@ -125,14 +103,17 @@ func (s *Server) bulkAddRepos(
 			return nil, httpapi.Validation("body.repos", err.Error())
 		}
 		key := repoapi.ConfiguredRepoImportKey(repo)
-		if stored, ok := existing[key]; ok {
-			configured = append(configured, stored)
+		if _, ok := existing[key]; ok {
 			continue
 		}
 		candidates = append(candidates, repo)
 	}
 	if len(candidates) == 0 {
-		candidates = configured
+		return nil, httpapi.BadRequest(
+			httpapi.CodeBadRequest,
+			"all selected repositories are already configured",
+			nil,
+		)
 	}
 
 	resolved, err := repoapi.ValidateBulkExactRepos(ctx, s.syncer, candidates)

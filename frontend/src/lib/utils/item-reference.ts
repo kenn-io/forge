@@ -99,12 +99,8 @@ export function parseProviderItemURL(
   } catch {
     return null;
   }
+  if (url.protocol !== "https:" || url.host.toLowerCase() !== host.toLowerCase()) return null;
   const provider = canonicalProvider(repo.provider);
-  if (
-    (url.protocol !== "https:" && !(provider === "gitea" && url.protocol === "http:")) ||
-    url.host.toLowerCase() !== host.toLowerCase()
-  )
-    return null;
   const segments = url.pathname
     .split("/")
     .filter(Boolean)

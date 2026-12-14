@@ -1730,7 +1730,7 @@ components:
         activity:
           $ref: "#/components/schemas/Activity"
         added:
-          description: Newly added repositories, or resolved repositories if none were added. Exact configured matches are skipped when the request also contains new entries. Names reflect the provider's current names.
+          description: Newly added repositories, with names reflecting the provider's current names.
           items:
             $ref: "#/components/schemas/AddedRepo"
           type: array
@@ -1739,9 +1739,6 @@ components:
             $ref: "#/components/schemas/Agent"
           type: array
         airplane_mode:
-          type: boolean
-        created:
-          description: Whether this request created at least one repository configuration entry.
           type: boolean
         detail:
           $ref: "#/components/schemas/Detail"
@@ -1795,7 +1792,6 @@ components:
           $ref: "#/components/schemas/WorkspaceSettingsResponse"
       required:
         - added
-        - created
         - airplane_mode
         - repos
         - repo_presets

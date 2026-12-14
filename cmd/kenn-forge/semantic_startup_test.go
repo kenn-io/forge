@@ -62,7 +62,7 @@ func TestSemanticStartup(t *testing.T) {
 		deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 			assert.Equal(t, config.LocalEmbeddingModel(config.DefaultLocalEmbeddingRecipe()), opts.Model)
 			return endpoint.Embedder("").BaseURL, nil
-		}}
+		}, install: fakeLocalEmbeddingInstall}
 		indexer, selection, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir(), SyncInterval: "1h"}, database, deps)
 		require.NoError(t, err)
 		require.NotNil(t, indexer)
@@ -214,7 +214,7 @@ func TestSemanticStartupMigratesStockNomic(t *testing.T) {
 					return granite.Embedder("").BaseURL, nil
 				}
 				return nomic.Embedder("").BaseURL, nil
-			}}
+			}, install: fakeLocalEmbeddingInstall}
 			indexer, _, err := openSemanticSearch(t.Context(), cfg, database, deps)
 			require.NoError(t, err)
 			require.NoError(t, indexer.Refresh(t.Context()))
@@ -290,8 +290,10 @@ func TestSemanticStartupRetriesGraniteInstall(t *testing.T) {
 		err = indexer.Refresh(t.Context())
 		if i == 0 {
 			require.Error(t, err)
+			assert.Equal(t, 1, calls)
 		} else {
 			require.NoError(t, err)
+			assert.Equal(t, 2, calls)
 			item := db.RepoItemNumber{RepoID: repoID, Number: 1}
 			rows, err := semantic.Rank(t.Context(), indexer, "cache", "pr", []db.RepoItemNumber{item}, func(row db.RepoItemNumber) db.RepoItemNumber { return row }, 0, 0)
 			require.NoError(t, err)
@@ -299,7 +301,6 @@ func TestSemanticStartupRetriesGraniteInstall(t *testing.T) {
 		}
 		require.NoError(t, indexer.Close())
 	}
-	assert.Equal(t, 2, calls)
 }
 
 func TestSemanticStartupTurnedOff(t *testing.T) {

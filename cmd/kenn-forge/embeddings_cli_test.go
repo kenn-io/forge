@@ -25,7 +25,7 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 	deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.False(t, opts.SkipOllama)
 		return "http://127.0.0.1:1234/v1", nil
-	}}
+	}, install: fakeLocalEmbeddingInstall}
 	var stdout bytes.Buffer
 	cmd := newEmbeddingsCommand(strings.NewReader(""), &stdout, &bytes.Buffer{}, deps)
 	cmd.SetArgs([]string{"local", "--config", path})
@@ -46,7 +46,7 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.toml")
 		deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) {
 			return "http://127.0.0.1:11434/v1", nil
-		}}
+		}, install: fakeLocalEmbeddingInstall}
 		cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, deps)
 		cmd.SetArgs([]string{"local", "--config", path})
 		require.NoError(t, cmd.ExecuteContext(t.Context()))
@@ -60,7 +60,7 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 		t.Setenv("USERPROFILE", home)
 		require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn"), []byte("block"), 0o600))
 		path := filepath.Join(t.TempDir(), "config.toml")
-		deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }}
+		deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }, install: fakeLocalEmbeddingInstall}
 		var stderr bytes.Buffer
 		cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &stderr, deps)
 		cmd.SetArgs([]string{"local", "--config", path})
@@ -96,7 +96,7 @@ func TestLocalEmbeddingsSwitchPreservesSelectionDuringConcurrentEdit(t *testing.
 				}
 				require.NoError(t, current.Save(path))
 				return "http://127.0.0.1:1235/v1", nil
-			}}
+			}, install: fakeLocalEmbeddingInstall}
 			var output bytes.Buffer
 			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
 			cmd.SetArgs([]string{"local", "--config", path, "--yes"})
@@ -195,6 +195,27 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsNamedModelInstalledBeforeRunningEndpoint(t *testing.T) {
+	installed := false
+	deps := localEmbeddingDeps{
+		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+			installed = true
+			return embedlocal.Installation{DataDir: "/cache", Executable: "/cache/kennembed"}, nil
+		},
+		endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+			assert.True(t, installed)
+			assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+			assert.Equal(t, "/cache", opts.DataDir)
+			assert.Equal(t, "/cache/kennembed", opts.Executable)
+			return "http://127.0.0.1:1234/v1", nil
+		},
+	}
+	endpoint, err := deps.resolve(t.Context(), true, embedlocal.Granite30MModel, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
+}
+
 func TestLocalEmbeddingsCachedResolution(t *testing.T) {
 	calls := 0
 	deps := localEmbeddingDeps{
@@ -225,7 +246,7 @@ func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
 			t.Setenv("USERPROFILE", home)
 			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:4600/v1", Model: "nomic-embed-text", Dimensions: 768, Apps: []string{"kenn-forge"}}))
 			path := filepath.Join(t.TempDir(), "config.toml")
-			deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }}
+			deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }, install: fakeLocalEmbeddingInstall}
 			var output bytes.Buffer
 			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
 			args := []string{"local", "--config", path}
@@ -247,6 +268,10 @@ func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
 			assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
 		})
 	}
+}
+
+func fakeLocalEmbeddingInstall(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+	return embedlocal.Installation{}, nil
 }
 
 func TestLocalEmbeddingsInstallGranite(t *testing.T) {

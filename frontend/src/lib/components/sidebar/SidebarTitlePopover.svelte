@@ -1,3 +1,21 @@
+<script lang="ts" module>
+  // Once one row's popover has shown, the pointer moving on to the next row
+  // opens that row's popover at once instead of waiting out the hover delay
+  // again. This stays set briefly after the pointer leaves an open popover.
+  const handoffWindowMs = 300;
+  let handoff = false;
+  let handoffTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function startHandoff(): void {
+    clearTimeout(handoffTimer);
+    handoff = true;
+    handoffTimer = setTimeout(() => {
+      handoff = false;
+      handoffTimer = undefined;
+    }, handoffWindowMs);
+  }
+</script>
+
 <script lang="ts">
   import { autoReposition, floatingPopoverStyle } from "@kenn-io/kit-ui";
   import { tick, type Snippet } from "svelte";
@@ -21,7 +39,7 @@
   const tooltipId = $props.id();
   // kit-ui-check-ignore: kit Tooltip neither portals to body nor describes the focused row button
   const tooltipRole = "tooltip";
-  const hoverDelayMs = 600;
+  const hoverDelayMs = 250;
 
   let open = $state(false);
   let side = $state<"right" | "left" | "top" | "bottom">("right");
@@ -79,14 +97,22 @@
     return false;
   }
 
+  function showNow(): void {
+    if (!hasContent()) return;
+    open = true;
+    void position();
+  }
+
   function showAfterDelay(): void {
     clearTimer();
     if (open) return;
+    if (handoff) {
+      showNow();
+      return;
+    }
     timer = setTimeout(() => {
       timer = undefined;
-      if (!hasContent()) return;
-      open = true;
-      void position();
+      showNow();
     }, hoverDelayMs);
   }
 
@@ -105,6 +131,11 @@
     open = false;
   }
 
+  function hideOnLeave(): void {
+    if (open) startHandoff();
+    hide();
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape") hide();
   }
@@ -118,7 +149,7 @@
     if (!target) return;
 
     target.addEventListener("mouseenter", showAfterDelay);
-    target.addEventListener("mouseleave", hide);
+    target.addEventListener("mouseleave", hideOnLeave);
     target.addEventListener("focusin", showOnFocus);
     target.addEventListener("focusout", hide);
     target.addEventListener("mousedown", hide);
@@ -127,7 +158,7 @@
     return () => {
       clearTimer();
       target.removeEventListener("mouseenter", showAfterDelay);
-      target.removeEventListener("mouseleave", hide);
+      target.removeEventListener("mouseleave", hideOnLeave);
       target.removeEventListener("focusin", showOnFocus);
       target.removeEventListener("focusout", hide);
       target.removeEventListener("mousedown", hide);

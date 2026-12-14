@@ -353,8 +353,15 @@
 
     clearCloseTimer();
     if (activeAnchor !== null) {
+      // A card already showing hands straight over to the next link, so
+      // moving along a run of links does not wait out the delay for each.
+      const wasVisible = visible;
       hide();
       lastPointer = pointer;
+      if (wasVisible) {
+        openForAnchor(anchor, ref);
+        return;
+      }
     }
     clearOpenTimer();
     pendingAnchor = anchor;

@@ -493,7 +493,7 @@ describe("PullItem compact layout", () => {
       setElementWidths(row.querySelector(".title-text")!, { scrollWidth: 320, clientWidth: 160 });
 
       await fireEvent.mouseEnter(row);
-      await vi.advanceTimersByTimeAsync(599);
+      await vi.advanceTimersByTimeAsync(249);
       expect(screen.queryByRole("tooltip")).toBeNull();
 
       await vi.advanceTimersByTimeAsync(1);
@@ -507,6 +507,44 @@ describe("PullItem compact layout", () => {
 
       await fireEvent.mouseLeave(row);
       expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the next row's popover at once while one is showing, and waits again after a pause", async () => {
+    vi.useFakeTimers();
+    try {
+      renderItem(mkPR({ Number: 1, Title: "First pull request title too long for the sidebar" }));
+      renderItem(mkPR({ Number: 2, Title: "Second pull request title too long for the sidebar" }));
+      const first = screen.getByRole("button", { name: /First pull request title/i });
+      const second = screen.getByRole("button", { name: /Second pull request title/i });
+      for (const row of [first, second]) {
+        setElementWidths(row.querySelector(".title-text")!, { scrollWidth: 320, clientWidth: 160 });
+      }
+
+      await fireEvent.mouseEnter(first);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(screen.getByRole("tooltip").firstElementChild?.textContent).toBe(
+        "First pull request title too long for the sidebar",
+      );
+
+      await fireEvent.mouseLeave(first);
+      await fireEvent.mouseEnter(second);
+      expect(screen.getByRole("tooltip").firstElementChild?.textContent).toBe(
+        "Second pull request title too long for the sidebar",
+      );
+
+      // After the pointer rests off the rows, the next hover waits again.
+      await fireEvent.mouseLeave(second);
+      await vi.advanceTimersByTimeAsync(1000);
+      await fireEvent.mouseEnter(first);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(screen.getByRole("tooltip")).toBeTruthy();
+      await fireEvent.mouseLeave(first);
+      await vi.advanceTimersByTimeAsync(1000);
     } finally {
       vi.useRealTimers();
     }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { tick } from "svelte";
 
 import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
 import { jsonResponse, mockSettings, type MockRouteOverride } from "./test/mockApiFetch.js";
@@ -404,6 +405,26 @@ describe("item reference hover popover", () => {
     } finally {
       cornerLink.remove();
     }
+  });
+
+  it("moves an open card straight to the next hovered link without a second hover delay", async () => {
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/205", { overrides: overrides() });
+    await vi.waitFor(() => expect(detailTitle()).toContain("Enable shared retry policy"), WAIT);
+
+    const link = document.querySelector<HTMLAnchorElement>('.markdown-body a.item-ref[data-number="104"]')!;
+    const nextLink = link.cloneNode(true) as HTMLAnchorElement;
+    link.closest("p")!.append(" ", nextLink);
+
+    dispatchPointer(link, "pointerover");
+    await vi.waitFor(() => expect(popoverEl()).not.toBeNull(), WAIT);
+    const popoverId = popoverEl()!.id;
+
+    dispatchPointer(link, "pointerout", { relatedTarget: nextLink });
+    dispatchPointer(nextLink, "pointerover", { relatedTarget: link });
+    await tick();
+    expect(popoverEl()).not.toBeNull();
+    expect(nextLink.getAttribute("aria-describedby")?.split(/\s+/)).toContain(popoverId);
+    expect(link.getAttribute("aria-describedby")?.split(/\s+/) ?? []).not.toContain(popoverId);
   });
 
   it("does not open or fetch when moving off a link before the hover delay or on touch pointers", async () => {

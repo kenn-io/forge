@@ -1104,11 +1104,15 @@ func (m *Manager) ensureRefspecs(
 	// `git config --get-all` exits 1 with no output when the key is unset.
 	out, err := m.git(ctx, clonePath,
 		"config", "--get-all", "remote.origin.fetch")
-	if err != nil && !gitcmd.IsExitCode(err, 1) {
-		if skipPulls {
-			return fmt.Errorf("read clone fetch refspecs: %w", err)
+	if err != nil {
+		if code, ok := gitExitCode(err); !ok || code != 1 {
+			if skipPulls {
+				return fmt.Errorf("read clone fetch refspecs: %w", err)
+			}
+			out = nil
+		} else {
+			out = nil
 		}
-		out = nil
 	}
 	existing := make(map[string]bool)
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {

@@ -1851,4 +1851,25 @@ func TestIntegrationEnsureCloneSkipPullRefspecs(t *testing.T) {
 			require.Error(err, "%s must not exist after retry completes", ref)
 		}
 	})
+
+	t.Run("migrates vanilla bare clone with no fetch refspec", func(t *testing.T) {
+		t.Parallel()
+		assert, require := assert.New(t), require.New(t)
+		remote, work := setupTestRepo(t)
+		run(t, work, "git", "push", "origin", "HEAD:refs/pull/42/head")
+
+		clonesDir := t.TempDir()
+		mgr := New(clonesDir, nil)
+		mgr.SetSkipPullRefspecs(true)
+		clonePath, err := mgr.ClonePath("github", "github.com", "testowner", "testrepo")
+		require.NoError(err)
+		require.NoError(os.MkdirAll(filepath.Dir(clonePath), 0o755))
+		run(t, clonesDir, "git", "clone", "--bare", remote, clonePath)
+		require.Empty(getFetchRefspecs(t, clonePath))
+
+		require.NoError(mgr.EnsureClone(ctx, "github", "github.com", "testowner", "testrepo", remote))
+		assert.Equal([]string{remoteTrackingRefspec}, getFetchRefspecs(t, clonePath))
+		_, err = gitsafe.Runner().Output(ctx, clonePath, "show-ref", "--verify", "refs/pull/42/head")
+		require.Error(err)
+	})
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 )
 
 func TestDevboxGitHubPullRequestActions(t *testing.T) {
@@ -610,6 +611,7 @@ func TestDevboxGitHubServiceAccountWithRealGH(t *testing.T) {
 	var mu sync.Mutex
 	var graphqlRequests []gqlRequest
 	var createdHead string
+	var bareRemoteDir string
 
 	apiHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "token svc-token", r.Header.Get("Authorization"))
@@ -625,17 +627,24 @@ func TestDevboxGitHubServiceAccountWithRealGH(t *testing.T) {
 		}
 		mu.Lock()
 		graphqlRequests = append(graphqlRequests, req)
+		remoteDir := bareRemoteDir
 		mu.Unlock()
 
 		switch {
 		case strings.Contains(req.Query, "mutation PullRequestCreate"):
+			head := ""
 			if input, ok := req.Variables["input"].(map[string]any); ok {
-				if head, ok := input["headRefName"].(string); ok {
-					mu.Lock()
-					createdHead = head
-					mu.Unlock()
+				head, _ = input["headRefName"].(string)
+			}
+			if remoteDir != "" {
+				if _, err := gitsafe.Runner().Output(t.Context(), remoteDir, "show-ref", "--verify", "refs/heads/"+head); err != nil {
+					_, _ = fmt.Fprintf(w, `{"errors":[{"message":"head branch %q does not exist on remote"}]}`, head)
+					return
 				}
 			}
+			mu.Lock()
+			createdHead = head
+			mu.Unlock()
 			_, _ = io.WriteString(w, `{"data":{"createPullRequest":{"pullRequest":{"url":"https://github.com/example/project/pull/77"}}}}`)
 		case strings.Contains(req.Query, "mutation PullRequestClose"):
 			_, _ = io.WriteString(w, `{"data":{"closePullRequest":{"pullRequest":{"id":"PR_42"}}}}`)
@@ -763,26 +772,76 @@ func TestDevboxGitHubServiceAccountWithRealGH(t *testing.T) {
 		mu.Unlock()
 	})
 
-	t.Run("pr create without --head resolves local same-repo branch and rejects fork remote", func(t *testing.T) {
+	t.Run("pr create without --head preserves native gh branch checks and rejects fork remotes", func(t *testing.T) {
+		remoteDir := filepath.Join(t.TempDir(), "remote.git")
+		gitfixture.Run(t, filepath.Dir(remoteDir), "init", "--bare", remoteDir)
 		sameRepo := gitfixture.NewRepository(t, false)
+		gitfixture.Run(t, sameRepo.Dir, "push", remoteDir, "HEAD:refs/heads/main")
 		gitfixture.Run(t, sameRepo.Dir, "remote", "add", "origin", "https://github.com/example/project.git")
-		gitfixture.Run(t, sameRepo.Dir, "checkout", "-b", "fix/from-cwd")
+		gitfixture.Run(t, sameRepo.Dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+		gitfixture.Run(t, sameRepo.Dir, "checkout", "-b", "fix/local-branch")
+		gitfixture.Run(t, sameRepo.Dir, "commit", "--allow-empty", "-m", "local fix")
+		t.Setenv("GIT_CONFIG_COUNT", "1")
+		t.Setenv("GIT_CONFIG_KEY_0", "url."+remoteDir+".pushInsteadOf")
+		t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/example/project.git")
 		t.Chdir(sameRepo.Dir)
 
 		mu.Lock()
 		createdHead = ""
+		bareRemoteDir = remoteDir
 		mu.Unlock()
+		t.Cleanup(func() {
+			mu.Lock()
+			bareRemoteDir = ""
+			mu.Unlock()
+		})
+
+		// An unpushed branch is not masked by an injected --head flag: with
+		// GH_PROMPT_DISABLED=1, real gh aborts before calling PullRequestCreate.
 		var stdout, stderr bytes.Buffer
 		cmd := &cobra.Command{}
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
 		err := runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
-			"pr", "create", "--title", "Fix from cwd", "--body", "Details", "--base", "main",
+			"pr", "create", "--title", "Fix unpushed", "--body", "Details", "--base", "main",
+		})
+		require.Error(t, err)
+		assert.Contains(t, stderr.String(), "must first push the current branch")
+		mu.Lock()
+		assert.Empty(t, createdHead, "unpushed branch must not create a PR")
+		mu.Unlock()
+
+		// Once pushed to the admitted repository, pr create without --head
+		// succeeds and resolves the pushed branch on the remote.
+		gitfixture.Run(t, sameRepo.Dir, "push", remoteDir, "HEAD:refs/heads/fix/local-branch")
+		gitfixture.Run(t, sameRepo.Dir, "update-ref", "refs/remotes/origin/fix/local-branch", "HEAD")
+		gitfixture.Run(t, sameRepo.Dir, "config", "branch.fix/local-branch.remote", "origin")
+		gitfixture.Run(t, sameRepo.Dir, "config", "branch.fix/local-branch.merge", "refs/heads/fix/local-branch")
+		stdout.Reset()
+		stderr.Reset()
+		err = runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
+			"pr", "create", "--title", "Fix pushed", "--body", "Details", "--base", "main",
 		})
 		require.NoError(t, err, stderr.String())
 		assert.Contains(t, stdout.String(), "https://github.com/example/project/pull/77")
 		mu.Lock()
-		assert.Equal(t, "fix/from-cwd", createdHead)
+		assert.Equal(t, "fix/local-branch", createdHead)
+		mu.Unlock()
+
+		// A branch with pushRemote pointing at a fork must be rejected even when origin matches.
+		gitfixture.Run(t, sameRepo.Dir, "remote", "add", "fork", "https://github.com/contributor/project.git")
+		gitfixture.Run(t, sameRepo.Dir, "config", "branch.fix/local-branch.pushRemote", "fork")
+		mu.Lock()
+		before := len(graphqlRequests)
+		mu.Unlock()
+		stdout.Reset()
+		stderr.Reset()
+		err = runDevboxGitHub(t.Context(), cmd, socket, "example/project", []string{
+			"pr", "create", "--title", "Fix pushRemote fork", "--body", "Details", "--base", "main",
+		})
+		require.ErrorContains(t, err, "cross-repository")
+		mu.Lock()
+		assert.Len(t, graphqlRequests, before, "fork pushRemote must be rejected before calling GitHub")
 		mu.Unlock()
 
 		forkRepo := gitfixture.NewRepository(t, false)
@@ -791,7 +850,7 @@ func TestDevboxGitHubServiceAccountWithRealGH(t *testing.T) {
 		t.Chdir(forkRepo.Dir)
 
 		mu.Lock()
-		before := len(graphqlRequests)
+		before = len(graphqlRequests)
 		mu.Unlock()
 		stdout.Reset()
 		stderr.Reset()

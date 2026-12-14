@@ -200,7 +200,8 @@ function renderIssueDetail(
     endIssueVisit: vi.fn(),
     startIssueDetailPolling: vi.fn(),
     stopIssueDetailPolling: vi.fn(),
-    getIssueDetail: () => ((options.notTracked && !options.keepDetailWhenNotTracked) || options.detailMissing ? null : detail),
+    getIssueDetail: () =>
+      (options.notTracked && !options.keepDetailWhenNotTracked) || options.detailMissing ? null : detail,
     isIssueDetailNotTracked: () => options.notTracked ?? false,
     getIssueDetailEnvelopeTick: () => envelopeTick,
     isIssueDetailFromCache: () => options.detailFromCache ?? false,

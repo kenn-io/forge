@@ -7,6 +7,9 @@ import { createMockDocsBackend } from "./docsTestBackend";
 import { defaultDocsRoute, type DocsRoute } from "../../api/docs/route";
 
 const kataRoster = vi.hoisted(() => ({ fetch: vi.fn() }));
+const accountsApi = vi.hoisted(() => ({ list: vi.fn() }));
+
+vi.mock("../../api/generated/accounts/accounts.js", () => ({ listAccounts: accountsApi.list }));
 
 vi.mock("../../api/kata/integration.js", () => ({
   fetchKataDaemons: kataRoster.fetch,
@@ -14,6 +17,7 @@ vi.mock("../../api/kata/integration.js", () => ({
 }));
 
 beforeEach(() => {
+  accountsApi.list.mockResolvedValue({ accounts: [] });
   kataRoster.fetch.mockResolvedValue([
     { id: "home", url: "http://kata.test", default: true, auth: "none", health: "connected" },
     { id: "work", url: "http://work.kata.test", default: false, auth: "none", health: "connected" },
@@ -111,6 +115,34 @@ describe("DocsWorkspace", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: /Welcome to Notes/ })).toBeTruthy();
     });
+  });
+
+  test("renders item links for a connected self-hosted account with no configured repository", async () => {
+    accountsApi.list.mockResolvedValue({ accounts: [{ kind: "forgejo", host: "git.example.com" }] });
+    const api = createMockDocsBackend({
+      folders: [
+        {
+          meta: { id: "notes", name: "Notes", path: "/notes" },
+          files: { "README.md": "See [the pull request](https://git.example.com/o/r/pulls/5).\n" },
+        },
+      ],
+    });
+    render(DocsWorkspace, {
+      props: { route: { mode: "docs", folder: "notes", doc: "README.md" }, onRouteChange: vi.fn(), api },
+    });
+
+    await waitFor(() => {
+      const link = screen.getByRole("link", { name: "the pull request" });
+      expect(link.classList.contains("item-ref")).toBe(true);
+      expect(link.getAttribute("data-platform-host")).toBe("git.example.com");
+    });
+  });
+
+  test("still renders Docs when listing accounts fails", async () => {
+    accountsApi.list.mockRejectedValue(new Error("offline"));
+    renderWorkspace({ folder: "notes", doc: "README.md" });
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Welcome to Notes/ })).toBeTruthy());
   });
 
   test("route doc identity does not collide when folder ids contain delimiters", async () => {

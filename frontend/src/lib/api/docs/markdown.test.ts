@@ -187,7 +187,10 @@ describe("renderDocsMarkdown", () => {
   });
 
   test("renders HTTP Gitea item URLs on configured hosts as item references", () => {
-    const options = { ...baseOptions, providerContexts: [{ provider: "gitea", platformHost: "gitea.example.test:3000" }] };
+    const options = {
+      ...baseOptions,
+      providerContexts: [{ provider: "gitea", platformHost: "gitea.example.test:3000" }],
+    };
     const url = "http://gitea.example.test:3000/o/r/pulls/5";
     const html = renderDocsMarkdown(`See [pull request](${url}).`, options);
     expect(html).toContain('class="item-ref"');

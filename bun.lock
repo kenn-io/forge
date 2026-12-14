@@ -56,7 +56,7 @@
         "shiki": "4.5.0",
         "simple-icons": "^16.19.0",
         "svelte-tiptap": "3.0.2",
-        "unicode-case-folding": "1.1.2",
+        "unicode-case-folding": "2.1.0",
         "uqr": "0.1.3",
       },
       "devDependencies": {
@@ -1333,7 +1333,7 @@
 
     "undici-types": ["undici-types@8.3.0", "", {}, "sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ=="],
 
-    "unicode-case-folding": ["unicode-case-folding@1.1.2", "", {}, "sha512-03vMM1kVkJbiSIPDW1D0hu42prq3Pe000yC5PaNMjhBJQxDuhAfh+R1V4TXXL21adjBqj7fUtBjZuWCRmiOQQQ=="],
+    "unicode-case-folding": ["unicode-case-folding@2.1.0", "", {}, "sha512-2eASTy6/kWvKIQbh4QSbfDN7yoT9QhV083XaOg1Yn7jFCX81R1OnuAr13G2nNYC/BOzeIDCfjj0uC39P/R5Sxw=="],
 
     "unicorn-magic": ["unicorn-magic@0.3.0", "", {}, "sha512-+QBBXBCvifc56fsbuxZQ6Sic3wqqc3WWaqxs58gvJrcOuN83HGTCwz3oS5phzU9LthRNE9VrJCFCLUgHeeFnfA=="],
 

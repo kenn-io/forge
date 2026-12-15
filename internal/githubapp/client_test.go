@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/forge/internal/githubapp/githubapptest"
 )
@@ -98,7 +99,7 @@ func TestMintInstallationToken(t *testing.T) {
 	require.NoError(os.WriteFile(keyPath, []byte(creds.PEM), 0o600))
 
 	token, expires, err := mintInstallationToken(
-		t.Context(), fake.APIBase(), creds.ID, keyPath, installID,
+		t.Context(), fake.APIBase(), creds.ID, secretref.Ref{File: keyPath}, installID,
 	)
 	require.NoError(err)
 	assert := assert.New(t)

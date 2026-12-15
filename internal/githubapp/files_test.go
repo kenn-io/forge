@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/secrettest"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/secretref"
 )
 
 func TestLoadPrivateKeyRejectsReadableFile(t *testing.T) {
@@ -19,7 +20,7 @@ func TestLoadPrivateKeyRejectsReadableFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("not-a-key"), 0o600))
 	require.NoError(t, os.Chmod(path, 0o644))
 
-	_, err := LoadPrivateKey(path)
+	_, err := LoadPrivateKey(secretref.Ref{File: path})
 	require.ErrorContains(t, err, "reading app private key")
 	require.NotContains(t, err.Error(), path)
 }

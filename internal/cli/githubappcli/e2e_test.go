@@ -245,7 +245,7 @@ func TestCreateFlowEndToEnd(t *testing.T) {
 	assert.Equal(filepath.Dir(configPath), filepath.Dir(app.PrivateKeyPath))
 	assert.Equal(os.FileMode(0o600), info.Mode().Perm())
 	// The generated key must pass the same checked read the daemon uses.
-	_, err = appfiles.LoadPrivateKey(app.PrivateKeyPath)
+	_, err = appfiles.LoadPrivateKey(app.PrivateKey())
 	require.NoError(err)
 
 	// The saved entry must put a mintable github_app candidate in the

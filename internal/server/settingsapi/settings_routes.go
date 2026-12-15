@@ -32,8 +32,9 @@ func (s *Handlers) PersistHubBinding(
 ) error {
 	return s.mutatePersistedFleet(ctx, func(fleet *config.Fleet) {
 		if fleet.Hub != nil && fleet.Hub.BaseURL == hub.BaseURL &&
-			hub.EnrollmentSecretFile == "" {
+			hub.EnrollmentSecret().IsZero() {
 			hub.EnrollmentSecretFile = fleet.Hub.EnrollmentSecretFile
+			hub.EnrollmentSecretCredential = fleet.Hub.EnrollmentSecretCredential
 		}
 		fleet.Hub = &hub
 	})

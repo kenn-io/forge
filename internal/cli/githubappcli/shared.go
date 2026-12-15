@@ -110,7 +110,7 @@ func selectApp(
 }
 
 func appJWT(app config.GitHubAppConfig, now time.Time) (string, error) {
-	key, err := appfiles.LoadPrivateKey(app.PrivateKeyPath)
+	key, err := appfiles.LoadPrivateKey(app.PrivateKey())
 	if err != nil {
 		return "", err
 	}

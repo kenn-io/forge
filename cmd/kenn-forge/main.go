@@ -859,7 +859,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		) (string, time.Time, error) {
 			return githubapp.MintInstallationToken(
 				ctx, candidate.Host, candidate.AppID,
-				candidate.FilePath, candidate.InstallationID,
+				candidate.SecretRef(), candidate.InstallationID,
 			)
 		},
 	})

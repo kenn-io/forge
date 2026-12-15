@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/kit/secretref"
 )
 
 const githubAppConfigTOML = `
@@ -76,7 +77,7 @@ private_key_path = "key.pem"
 host = "github.com"
 app_id = 1
 `,
-			wantErr: "private_key_path is required",
+			wantErr: "one of private_key_path and private_key_credential is required",
 		},
 		{
 			name: "installation id without account",
@@ -770,5 +771,84 @@ repository_selection = "all"
 				"%s/%s must not inherit the github.com app", tc.platform, tc.host,
 			)
 		}
+	}
+}
+
+// A save that dropped a credential name, or wrote an empty path beside it,
+// would leave a config Forge refuses to load at the next start.
+func TestSystemdCredentialsSurviveSave(t *testing.T) {
+	hub, err := Load(writeConfig(t, `
+[[github_apps]]
+host = "github.com"
+app_id = 4321
+private_key_credential = "app-key"
+installation_id = 99
+installation_account = "kenn-io"
+repository_selection = "all"
+
+[fleet]
+role = "hub"
+base_url = "https://hub.example"
+[[fleet.declared_spokes]]
+name = "build-box"
+base_url = "https://spoke.example"
+enrollment_secret_credential = "build-box-secret"
+`))
+	require.NoError(t, err)
+	spoke, err := Load(writeConfig(t, `
+[fleet]
+role = "spoke"
+[fleet.hub]
+base_url = "https://hub.example"
+enrollment_secret_credential = "fleet-secret"
+`))
+	require.NoError(t, err, "a credential declares a spoke that has no hub node ID yet")
+
+	hubPath, spokePath := filepath.Join(t.TempDir(), "config.toml"), filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, hub.Save(hubPath))
+	require.NoError(t, spoke.Save(spokePath))
+	hub, err = Load(hubPath)
+	require.NoError(t, err)
+	spoke, err = Load(spokePath)
+	require.NoError(t, err)
+
+	assert := assert.New(t)
+	assert.Equal(secretref.Ref{Credential: "app-key"}, hub.GitHubApps[0].PrivateKey())
+	assert.Equal(secretref.Ref{Credential: "build-box-secret"}, hub.Fleet.DeclaredSpokes[0].EnrollmentSecret())
+	assert.Equal(secretref.Ref{Credential: "fleet-secret"}, spoke.Fleet.Hub.EnrollmentSecret())
+
+	desc := hub.ResolveGitHubRepoTokenSource(Repo{Owner: "kenn-io", Name: "forge"})
+	require.NotEmpty(t, desc.Candidates)
+	assert.Equal(tokenauth.SourceKindGitHubApp, desc.Candidates[0].Kind)
+	assert.Equal(secretref.Ref{Credential: "app-key"}, desc.Candidates[0].SecretRef())
+}
+
+func TestSecretFileAndCredentialTogetherAreRejected(t *testing.T) {
+	for name, body := range map[string]string{
+		"app key": `
+[[github_apps]]
+host = "github.com"
+app_id = 1
+private_key_path = "/run/secrets/key"
+private_key_credential = "key"
+`,
+		"hub secret": `
+[fleet]
+role = "spoke"
+[fleet.hub]
+base_url = "https://hub.example"
+enrollment_secret_file = "/run/secrets/fleet"
+enrollment_secret_credential = "fleet"
+`,
+		"declared spoke secret": `
+[[fleet.declared_spokes]]
+name = "build-box"
+base_url = "https://spoke.example"
+enrollment_secret_file = "/run/secrets/fleet"
+enrollment_secret_credential = "fleet"
+`,
+	} {
+		_, err := Load(writeConfig(t, body))
+		assert.ErrorContains(t, err, "credential", name)
 	}
 }

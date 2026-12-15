@@ -556,7 +556,9 @@ Give each spoke its own enrollment secret of at least 32 characters with no
 whitespace, such as the output of `openssl rand -hex 32`. Place the same secret
 in a file on both the hub and that spoke, readable only by the Forge service
 user. Secret managers that publish files as symlinks work. Never put the secret
-itself in `config.toml`.
+itself in `config.toml`. If Forge runs as a sandboxed systemd user service, use
+`enrollment_secret_credential` in place of `enrollment_secret_file`; see
+[Credentials](configuration.md#credentials).
 
 On the hub, list each spoke by name and origin:
 

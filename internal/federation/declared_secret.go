@@ -6,17 +6,18 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/secretfile"
+	"go.kenn.io/kit/secretref"
 )
 
 // MinDeclaredSecretLength admits 128 random bits in hex, such as the output
 // of `openssl rand -hex 16`.
 const MinDeclaredSecretLength = 32
 
-// ReadDeclaredSecret reads a declared enrollment secret from path. The file
+// ReadDeclaredSecret reads a declared enrollment secret. Its file or credential
 // may end in a newline; the secret itself must be one whitespace-free token.
 // Trusted symlinks are followed because secret managers publish files that way.
-func ReadDeclaredSecret(path string) (string, error) {
-	contents, err := secretfile.Read(path)
+func ReadDeclaredSecret(ref secretref.Ref) (string, error) {
+	contents, err := secretfile.ReadRef(ref)
 	if err != nil {
 		return "", fmt.Errorf("read fleet enrollment secret: %w", err)
 	}

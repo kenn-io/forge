@@ -112,7 +112,7 @@ func enrollDeclaredFederationSpoke(
 	} else {
 		// A secret manager may publish the file after Forge starts, so a
 		// missing secret is retried by the supervisor like an absent hub.
-		secret, err := federation.ReadDeclaredSecret(hub.EnrollmentSecretFile)
+		secret, err := federation.ReadDeclaredSecret(hub.EnrollmentSecret())
 		if err != nil {
 			// A removed spoke can start local-only without its secret.
 			if revoked {
@@ -137,6 +137,7 @@ func enrollDeclaredFederationSpoke(
 			DeclaredSecretDigest: digest,
 			PersistHubBinding: func(_ context.Context, binding config.FleetHub) error {
 				binding.EnrollmentSecretFile = hub.EnrollmentSecretFile
+				binding.EnrollmentSecretCredential = hub.EnrollmentSecretCredential
 				previous := cfg.Fleet.Hub
 				cfg.Fleet.Hub = &binding
 				if err := cfg.Save(startup.configPath); err != nil {
@@ -224,11 +225,10 @@ func resolveDeclaredHubBinding(cfg *config.Config, enrollments *federation.Store
 	}
 }
 
-// declaredSpoke reports whether cfg names its hub with
-// fleet.hub.enrollment_secret_file.
+// declaredSpoke reports whether cfg names its hub with an enrollment secret.
 func declaredSpoke(cfg *config.Config) bool {
 	return cfg != nil && cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke &&
-		cfg.Fleet.Hub != nil && cfg.Fleet.Hub.EnrollmentSecretFile != ""
+		cfg.Fleet.Hub != nil && !cfg.Fleet.Hub.EnrollmentSecret().IsZero()
 }
 
 // declaredSpokeHubFailure turns a failure a later attempt can clear into a

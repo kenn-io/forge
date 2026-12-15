@@ -104,7 +104,7 @@ repository_selection = "all"
 		GitHubApp: func(
 			ctx context.Context, candidate tokenauth.Candidate,
 		) (string, time.Time, error) {
-			key, err := appfiles.LoadPrivateKey(candidate.FilePath)
+			key, err := appfiles.LoadPrivateKey(candidate.SecretRef())
 			if err != nil {
 				return "", time.Time{}, err
 			}

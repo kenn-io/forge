@@ -158,6 +158,26 @@ and meet one of these rules:
 - **Windows.** Only your account has access:
   `icacls <file> /inheritance:r /grant:r "%USERNAME%:F"`.
 
+When Forge runs as a systemd user service with sandboxing options, it cannot
+verify who owns the folders above a secret file, so it refuses every path. Load
+GitHub App keys and fleet enrollment secrets as systemd credentials and name them
+instead:
+
+```ini
+[Service]
+LoadCredential=forge-app-key:%h/.config/forge/app-key.pem
+```
+
+```toml
+[[github_apps]]
+# Replaces private_key_path.
+private_key_credential = "forge-app-key"
+```
+
+For a fleet enrollment secret, `enrollment_secret_credential` replaces
+`enrollment_secret_file`. Set only one key of each pair. Forge reads credentials
+only from the systemd user service that runs it.
+
 A GitHub App key saved by an earlier `kenn-forge github-app create` on Windows
 needs that `icacls` command once.
 

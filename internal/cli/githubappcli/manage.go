@@ -1,6 +1,7 @@
 package githubappcli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -223,7 +224,8 @@ func runDelete(ctx context.Context, opts deleteOptions, env *appEnv) error {
 			fmt.Fprintf(env.stdout, "Removed private key %s\n", app.PrivateKeyPath)
 		}
 	} else {
-		fmt.Fprintf(env.stdout, "Preserved external private key %s\n", app.PrivateKeyPath)
+		fmt.Fprintf(env.stdout, "Preserved external private key %s\n",
+			cmp.Or(app.PrivateKeyPath, app.PrivateKeyCredential))
 	}
 	fmt.Fprintf(env.stdout, "Deleted app %q for host %s from config.\n", app.Slug, app.Host)
 	return nil

@@ -34,11 +34,11 @@ func (s *Server) applyBulkExactRepos(
 	if len(addConfigs) == 0 {
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)}
+		body, err := s.buildLocalSettingsResponse(ctx)
+		if err != nil {
+			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
+		}
+		return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(nil)}, nil
 	}
 
 	prev := slices.Clone(s.cfg.Repos)
@@ -106,14 +106,6 @@ func (s *Server) bulkAddRepos(
 		}
 		candidates = append(candidates, repo)
 	}
-	if len(candidates) == 0 {
-		return nil, httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)
-	}
-
 	resolved, err := repoapi.ValidateBulkExactRepos(ctx, s.syncer, candidates)
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)

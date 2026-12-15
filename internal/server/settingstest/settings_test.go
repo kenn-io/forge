@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -470,16 +469,12 @@ func TestHandlePreviewReposRejectsInvalidPattern(t *testing.T) {
 	assert.Contains(rr.Body.String(), "invalid glob pattern")
 }
 
-func TestHandleBulkAddReposReturnsAlreadyConfiguredWhenAllSkippedBeforeValidation(t *testing.T) {
+func TestHandleBulkAddReposReturnsEmptyAddedWhenAlreadyConfigured(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
 	require := require.New(t)
-	var apiCalls atomic.Int32
 	mock := &serverfake.MockGH{
 		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			if repo == "api" {
-				apiCalls.Add(1)
-			}
 			return &gh.Repository{
 				Name:     new(repo),
 				Owner:    &gh.User{Login: new(owner)},
@@ -503,8 +498,13 @@ name = "api"
 		},
 	})
 
-	require.Equal(http.StatusBadRequest, rr.Code, rr.Body.String())
-	assert.Contains(rr.Body.String(), "all selected repositories are already configured")
+	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+	var body struct {
+		Added []json.RawMessage `json:"added"`
+	}
+	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+	assert.NotNil(body.Added)
+	assert.Empty(body.Added)
 }
 
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients

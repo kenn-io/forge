@@ -717,15 +717,15 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               });
             }
             if (!exactRepoAlreadyAdded) {
-              yield* runRecoverableSettingsMutation(
+              exactRepoAlreadyAdded = (yield* runRecoverableSettingsMutation(
                 "promotion repository add",
                 [repoMutationKey(owner, name, options)],
                 api.execute("POST /repos/bulk for promotion", (signal) =>
                   api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
                 ),
                 (settings) => containsExactRepo(settings, owner, name, options),
-                (settings) => settings,
-              );
+                (settings) => ({ ...settings, added: [] }),
+              )).added.length === 0;
             }
             const settings = yield* api
               .execute("PUT promoted repository worktree base", (signal) =>

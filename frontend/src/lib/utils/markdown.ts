@@ -87,18 +87,29 @@ function renderItemRefToken(token: Tokens.Generic): string {
   return `<a ${itemReferenceAnchorAttributes(token)}>${token.text}</a>`;
 }
 
+// Bitbucket Cloud issues and pull requests share one number space per type, so
+// "issue #8" and "pull request #8" name different items.
+function explicitItemType(word: string | undefined): ItemReferenceType | undefined {
+  if (!word) return undefined;
+  return word.toLowerCase() === "issue" ? "issue" : "pr";
+}
+
 export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRendererExtension {
-  const supportsBangMR = canonicalProvider(repo?.provider ?? "") === "gitlab";
+  const provider = canonicalProvider(repo?.provider ?? "");
+  const supportsBangMR = provider === "gitlab";
+  const typeWord = provider === "bitbucket" ? "(?:(issue|pull request) )?" : "()";
+  const bareStart = new RegExp(`(^|[^\\w])${typeWord}#\\d`, "i");
+  const bareRef = new RegExp(`^${typeWord}#(\\d+)(?!\\w)`, "i");
   return {
     name: "itemRef",
     level: "inline",
     start(src: string): number | undefined {
       const marker = supportsBangMR ? "[#!]" : "#";
       const crossIdx = src.search(new RegExp(`[\\w.-]+/[\\w./-]+${marker}\\d`));
-      // Bare: look for # preceded by start or non-word
-      const bareIdx = src.search(/(^|[^\w])#\d/);
+      // Bare: look for # (or its Bitbucket type word) preceded by start or non-word
+      const bareMatch = bareStart.exec(src);
+      const adjusted = bareMatch ? bareMatch.index + bareMatch[1]!.length : -1;
       const mrBareIdx = supportsBangMR ? src.search(/(^|[^\w])!\d/) : -1;
-      const adjusted = bareIdx >= 0 && src[bareIdx] !== "#" ? bareIdx + 1 : bareIdx;
       const adjustedMR = mrBareIdx >= 0 && src[mrBareIdx] !== "!" ? mrBareIdx + 1 : mrBareIdx;
       return [crossIdx, adjusted, adjustedMR].filter((idx) => idx >= 0).sort((a, b) => a - b)[0];
     },
@@ -149,7 +160,7 @@ export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRender
         }
       }
 
-      const bareMatch = src.match(/^#(\d+)(?!\w)/);
+      const bareMatch = src.match(bareRef);
       if (bareMatch) {
         return {
           type: "itemRef",
@@ -159,8 +170,8 @@ export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRender
           owner: repo.owner,
           name: repo.name,
           repoPath: repo.repoPath,
-          number: parseInt(bareMatch[1]!, 10),
-          itemType: supportsBangMR ? "issue" : undefined,
+          number: parseInt(bareMatch[2]!, 10),
+          itemType: explicitItemType(bareMatch[1]) ?? (supportsBangMR ? "issue" : undefined),
           text: bareMatch[0],
         };
       }

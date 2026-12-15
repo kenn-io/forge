@@ -97,17 +97,25 @@ it("adds a renamed repository, updates configured repositories, and opens the it
 
 it("opens an already configured repository through its old name", async () => {
   const onResolved = vi.fn();
-  setup({
-    bulkAddRepos: async () => ({ repos: [{ provider: "github", owner: "other", name: "new-name" }], added: [], resolved: [renamed] }),
-    resolveRepoItem: async ({ name }) => name === renamed.name
-      ? { number: 77, item_type: "pr", repo_tracked: true }
-      : { number: 77, repo_tracked: false },
-  }, { ref: oldLink, onResolved });
+  setup(
+    {
+      bulkAddRepos: async () => ({
+        repos: [{ provider: "github", owner: "other", name: "new-name" }],
+        added: [],
+        resolved: [renamed],
+      }),
+      resolveRepoItem: async ({ name }) =>
+        name === renamed.name
+          ? { number: 77, item_type: "pr", repo_tracked: true }
+          : { number: 77, repo_tracked: false },
+    },
+    { ref: oldLink, onResolved },
+  );
 
   await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
-  await waitFor(() => expect(onResolved).toHaveBeenCalledWith(
-    expect.objectContaining({ repoPath: "other/new-name", number: 77 }),
-  ));
+  await waitFor(() =>
+    expect(onResolved).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/new-name", number: 77 })),
+  );
 });
 
 it("refreshes repositories and sync status when the action unmounts during an add", async () => {

@@ -34,7 +34,10 @@ import { CommandQueueClosed, makeOrderedCommandQueue } from "../effect/ordered-c
 export type UpdateSettingsRequest = Parameters<typeof updateSettings>[0];
 export type SettingsSnapshot = SettingsResponse;
 /** A bulk add's snapshot plus the repositories it added, empty when the snapshot came from a re-read. */
-export type BulkAddResult = SettingsSnapshot & { readonly added: readonly AddedRepo[]; readonly resolved?: readonly AddedRepo[] };
+export type BulkAddResult = SettingsSnapshot & {
+  readonly added: readonly AddedRepo[];
+  readonly resolved?: readonly AddedRepo[];
+};
 export type FleetSettingsUpdate = UpdateFleetSettingsInputBody;
 export type FleetSettingsSnapshot = FleetSettingsResponse;
 export type RepoRequestOptions = Pick<AddRepoInputBody, "provider" | "host">;
@@ -717,15 +720,16 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
               });
             }
             if (!exactRepoAlreadyAdded) {
-              exactRepoAlreadyAdded = (yield* runRecoverableSettingsMutation(
-                "promotion repository add",
-                [repoMutationKey(owner, name, options)],
-                api.execute("POST /repos/bulk for promotion", (signal) =>
-                  api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
-                ),
-                (settings) => containsExactRepo(settings, owner, name, options),
-                (settings) => ({ ...settings, added: [] }),
-              )).added.length === 0;
+              exactRepoAlreadyAdded =
+                (yield* runRecoverableSettingsMutation(
+                  "promotion repository add",
+                  [repoMutationKey(owner, name, options)],
+                  api.execute("POST /repos/bulk for promotion", (signal) =>
+                    api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
+                  ),
+                  (settings) => containsExactRepo(settings, owner, name, options),
+                  (settings) => ({ ...settings, added: [] }),
+                )).added.length === 0;
             }
             const settings = yield* api
               .execute("PUT promoted repository worktree base", (signal) =>

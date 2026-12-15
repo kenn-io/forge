@@ -652,16 +652,23 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
       vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
         const request = input instanceof Request ? input : new Request(input, init);
         observedRequests.push(request.method);
-        return Promise.resolve(request.method === "POST"
-          ? Response.json({ repos: [], added: [] })
-          : Response.json({ code: "validationError", detail: "clone path does not exist", type: "about:blank" }, { status: 400 }));
+        return Promise.resolve(
+          request.method === "POST"
+            ? Response.json({ repos: [], added: [] })
+            : Response.json(
+                { code: "validationError", detail: "clone path does not exist", type: "about:blank" },
+                { status: 400 },
+              ),
+        );
       });
       const workflow = yield* SettingsWorkflow;
-      const failure = yield* Effect.flip(workflow.promoteRepo(
-        { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
-        "/missing/api",
-        false,
-      ));
+      const failure = yield* Effect.flip(
+        workflow.promoteRepo(
+          { provider: "github", host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+          "/missing/api",
+          false,
+        ),
+      );
       assert.strictEqual(failure._tag, "ApiProblemError");
       assert.deepStrictEqual(observedRequests, ["POST", "PUT"]);
     }),
@@ -674,7 +681,15 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const path = new URL(request.url).pathname;
         observedRequests.push(`${request.method} ${path}`);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [{ provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" }] }));
+        if (request.method === "POST")
+          return Promise.resolve(
+            Response.json({
+              repos: [],
+              added: [
+                { provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+              ],
+            }),
+          );
         if (request.method === "PUT") {
           return Promise.resolve(
             Response.json(
@@ -719,7 +734,15 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [{ provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" }] }));
+        if (request.method === "POST")
+          return Promise.resolve(
+            Response.json({
+              repos: [],
+              added: [
+                { provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+              ],
+            }),
+          );
         if (request.method === "GET") {
           return Promise.resolve(
             Response.json(
@@ -782,7 +805,15 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [{ provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" }] }));
+        if (request.method === "POST")
+          return Promise.resolve(
+            Response.json({
+              repos: [],
+              added: [
+                { provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+              ],
+            }),
+          );
         if (request.method === "GET") return Promise.resolve(Response.json(makeSettings()));
         if (request.method === "DELETE") {
           return Promise.resolve(
@@ -819,7 +850,15 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [{ provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" }] }));
+        if (request.method === "POST")
+          return Promise.resolve(
+            Response.json({
+              repos: [],
+              added: [
+                { provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+              ],
+            }),
+          );
         const detail =
           request.method === "PUT"
             ? "clone path does not exist"
@@ -884,7 +923,15 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const path = new URL(request.url).pathname;
         observedRequests.push(`${request.method} ${path}`);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [{ provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" }] }));
+        if (request.method === "POST")
+          return Promise.resolve(
+            Response.json({
+              repos: [],
+              added: [
+                { provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+              ],
+            }),
+          );
         if (request.method === "GET") {
           reconciliationRequests += 1;
           if (firstAttempt) {
@@ -994,7 +1041,15 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     Effect.gen(function* () {
       const fetch: typeof globalThis.fetch = (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
-        if (request.method === "POST") return Promise.resolve(Response.json({ repos: [], added: [{ provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" }] }));
+        if (request.method === "POST")
+          return Promise.resolve(
+            Response.json({
+              repos: [],
+              added: [
+                { provider: "github", platform_host: "github.com", owner: "acme", name: "api", repo_path: "acme/api" },
+              ],
+            }),
+          );
         if (request.method === "GET") {
           return Promise.resolve(
             Response.json(

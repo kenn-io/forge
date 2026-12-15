@@ -696,7 +696,7 @@ func sessionEnvironment(env []string, extraStrip []string) []string {
 		}
 		out = append(out, kv)
 	}
-	return out
+	return procutil.MergeEnvironment(out, map[string]string{"TERM": "xterm-256color"})
 }
 
 func shouldStripSessionVar(key string, extraStrip []string) bool {

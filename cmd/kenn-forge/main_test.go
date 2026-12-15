@@ -1662,9 +1662,10 @@ func TestRunCLIPtyOwnerRejectsMissingRequiredFlags(t *testing.T) {
 // the names it is given after it strips credentials.
 func TestRunCLIPtyOwnerKeepsConfiguredVariables(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "configured")
+	t.Setenv("TERM", "xterm")
 	root := t.TempDir()
 	out := filepath.Join(t.TempDir(), "token")
-	command, err := json.Marshal([]string{"sh", "-c", `printf %s "$GITHUB_TOKEN" > "$0"`, out})
+	command, err := json.Marshal([]string{"sh", "-c", `printf '%s %s' "$GITHUB_TOKEN" "$TERM" > "$0"`, out})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = (&ptyowner.Client{Root: root}).Stop(context.WithoutCancel(t.Context()), "keep-env") })
 	go func() {
@@ -1674,12 +1675,12 @@ func TestRunCLIPtyOwnerKeepsConfiguredVariables(t *testing.T) {
 			"-session", "keep-env",
 			"-cwd", t.TempDir(),
 			"-command-json", string(command),
-			"-keep-env", "GITHUB_TOKEN",
+			"-keep-env", "GITHUB_TOKEN,TERM",
 		}, &bytes.Buffer{})
 	}()
 	require.Eventually(t, func() bool {
 		data, err := os.ReadFile(out)
-		return err == nil && string(data) == "configured"
+		return err == nil && string(data) == "configured xterm"
 	}, 10*time.Second, 20*time.Millisecond)
 }
 

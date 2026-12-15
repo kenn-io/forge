@@ -143,6 +143,34 @@ func TestTmuxPaneEnvironmentConfiguredTermWins(t *testing.T) {
 	assert.NotContains(t, pane.commandEnv, "TERM=xterm-256color")
 }
 
+func TestRexPaneTerm(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pane handoff requires a POSIX shell")
+	}
+	for _, tc := range []struct {
+		name     string
+		extra    map[string]string
+		paneTerm string
+		want     string
+	}{
+		{name: "default", want: "xterm-256color"},
+		{name: "terminal provided", paneTerm: "xterm", want: "xterm"},
+		{name: "configured", extra: map[string]string{"TERM": "dumb"}, paneTerm: "xterm", want: "dumb"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pane := paneEnvironmentFromEnvWithPaneLocals(nil, tc.extra, []string{"/bin/sh", "-c", `printf '%s' "$TERM"`}, []string{"TERM", "REX_SESSION", "REX_BLOCK"})
+			argv, cleanup, err := paneHandoffArgv(t.TempDir(), pane)
+			require.NoError(t, err)
+			t.Cleanup(cleanup)
+			cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "TERM=" + tc.paneTerm}
+			output, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(output))
+			assert.Equal(t, tc.want, string(output))
+		})
+	}
+}
+
 func TestTmuxLauncherCanHideStatusOnNewSessions(t *testing.T) {
 	assert := assert.New(t)
 

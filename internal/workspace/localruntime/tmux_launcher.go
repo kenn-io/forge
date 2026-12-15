@@ -101,6 +101,9 @@ func paneEnvironmentFromEnvWithPaneLocals(
 	// the pane somehow carries none.
 	for _, key := range paneLocals {
 		if key == "TERM" {
+			if _, configured := extraEnv[key]; configured {
+				continue
+			}
 			parts = append(parts,
 				"TERM=\"${"+paneLocalCaptureVar(key)+":-xterm-256color}\"")
 			continue

@@ -280,41 +280,11 @@ describe("itemRefHandler", () => {
   };
 
   it.each([
-    [
-      "ctrl-click",
-      "click",
-      { button: 0, ctrlKey: true },
-      true,
-      "https://github.com/other/repo/issues/77",
-    ],
-    [
-      "cmd-click",
-      "click",
-      { button: 0, metaKey: true },
-      true,
-      "https://github.com/other/repo/issues/77",
-    ],
-    [
-      "shift-click",
-      "click",
-      { button: 0, shiftKey: true },
-      true,
-      "https://github.com/other/repo/issues/77",
-    ],
-    [
-      "middle click",
-      "auxclick",
-      { button: 1 },
-      true,
-      "https://github.com/other/repo/issues/77",
-    ],
-    [
-      "context menu",
-      "contextmenu",
-      { button: 2 },
-      false,
-      "https://github.com/other/repo/issues/77",
-    ],
+    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true, "https://github.com/other/repo/issues/77"],
+    ["cmd-click", "click", { button: 0, metaKey: true }, true, "https://github.com/other/repo/issues/77"],
+    ["shift-click", "click", { button: 0, shiftKey: true }, true, "https://github.com/other/repo/issues/77"],
+    ["middle click", "auxclick", { button: 1 }, true, "https://github.com/other/repo/issues/77"],
+    ["context menu", "contextmenu", { button: 2 }, false, "https://github.com/other/repo/issues/77"],
     [
       "ctrl-click with an unsafe URL",
       "click",

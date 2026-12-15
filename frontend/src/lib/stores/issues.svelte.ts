@@ -710,6 +710,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     );
   }
 
+  function isAwaitingUntrackedIssue(ref: IssueDetailRequestRef): boolean {
+    return issueDetail === null && isIssueDetailNotTracked() && activeIssueSelectionKey === issueDetailKey(ref);
+  }
+
   function currentIssueDetailRef(owner: string, name: string, number: number): IssueDetailRequestRef {
     const provider = issueDetail?.repo?.provider ?? selectedIssue?.provider;
     const repoPath = issueDetail?.repo?.repo_path ?? selectedIssue?.repoPath;
@@ -1306,9 +1310,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       const expectedGeneration = issueSyncGeneration;
       const envelopeTick = nextWorkspaceLifecycleTick();
       const ownership = (): "current" | "irrelevant" | "superseded" => {
-        const awaitingUntrackedIssue =
-          issueDetail === null && isIssueDetailNotTracked() && activeIssueSelectionKey === issueDetailKey(ref);
-        if (!isIssueDetailShowingRef(ref) && !awaitingUntrackedIssue) return "irrelevant";
+        if (!isIssueDetailShowingRef(ref) && !isAwaitingUntrackedIssue(ref)) return "irrelevant";
         return expectedGeneration === issueSyncGeneration ? "current" : "superseded";
       };
       const superseded = () =>

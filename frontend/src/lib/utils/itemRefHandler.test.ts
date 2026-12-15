@@ -293,24 +293,27 @@ describe("itemRefHandler", () => {
       "javascript:alert(1)",
       "http://localhost:3000/issues/github/acme/widgets/12",
     ],
-  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records, externalUrl, href) => {
-    const reference = { ...untrackedReference, "data-external-url": externalUrl };
-    const click = await clickItemRef(reference, [], { type, init });
+  ])(
+    "opens an untracked reference at the provider on %s",
+    async (_label, type, init, records, externalUrl, href = undefined) => {
+      const reference = { ...untrackedReference, "data-external-url": externalUrl };
+      const click = await clickItemRef(reference, [], { type, init });
 
-    expect(mocks.recordOpen).toHaveBeenCalledTimes(records ? 1 : 0);
-    if (records)
-      expect(mocks.recordOpen).toHaveBeenCalledWith(
-        expect.objectContaining({ provider: "github", host: "github.com", owner: "other", name: "repo", number: 77 }),
-        { signal: expect.anything(), keepalive: true },
-      );
-    expect(click).toEqual({
-      captured: false,
-      href: href ?? externalUrl,
-      target: "",
-    });
-    expect(mocks.post).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-  });
+      expect(mocks.recordOpen).toHaveBeenCalledTimes(records ? 1 : 0);
+      if (records)
+        expect(mocks.recordOpen).toHaveBeenCalledWith(
+          expect.objectContaining({ provider: "github", host: "github.com", owner: "other", name: "repo", number: 77 }),
+          { signal: expect.anything(), keepalive: true },
+        );
+      expect(click).toEqual({
+        captured: false,
+        href: href ?? externalUrl,
+        target: "",
+      });
+      expect(mocks.post).not.toHaveBeenCalled();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    },
+  );
 
   it("offers Add and records modified clicks once when both handlers receive them", async () => {
     const { initItemRefHandler } = await import("./itemRefHandler.js");

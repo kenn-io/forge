@@ -6,6 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type { PullDetail } from "../../api/types.js";
 import { makeAppRuntime } from "../../app/runtime.js";
 import { createMockApiFetch } from "../../../test/mockApiFetch.js";
+import { STORES_KEY } from "../../context.js";
 import Harness from "./PullDetailPaneTelemetryHarness.svelte";
 
 vi.mock("../diff/DiffFilesLayout.svelte", async () => ({
@@ -27,7 +28,10 @@ it.each(["detail", "files"])("counts PR %s when the pane and document are visibl
     pr: { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets", number: 42 },
     detail: null as PullDetail | null,
   };
-  const view = render(Harness, { props: { runtime, paneProps } });
+  const view = render(Harness, {
+    props: { runtime, paneProps },
+    context: new Map([[STORES_KEY, { detail: { isDetailNotTracked: () => false } }]]),
+  });
   const showTab = async () => {
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));

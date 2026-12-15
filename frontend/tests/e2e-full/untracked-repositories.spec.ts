@@ -58,3 +58,18 @@ test("adds an untracked repository from a reference and opens the pull request",
     await server.stop();
   }
 });
+
+test("offers Add on the Files changed tab of an untracked pull request", async ({ page }) => {
+  const server = await startIsolatedE2EServer();
+  try {
+    const filesURL = `${server.info.base_url}/pulls/github/other/repo/77/files`;
+    await page.goto(filesURL);
+    await page.getByRole("button", { name: "Add other/repo" }).click();
+
+    await expect(page.locator(".files-layout")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add other/repo" })).toHaveCount(0);
+    await expect(page).toHaveURL(filesURL);
+  } finally {
+    await server.stop();
+  }
+});

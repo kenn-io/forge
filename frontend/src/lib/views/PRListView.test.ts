@@ -99,6 +99,7 @@ function renderPRListView(options: RenderPRListViewOptions = {}) {
   const detailBox = createReactiveValue(options.detail ?? null);
   const detailStore = {
     getDetail: detailBox.get,
+    isDetailNotTracked: () => false,
     loadDetail: vi.fn(async () => undefined),
     beginDetailVisit: vi.fn(),
     endDetailVisit: vi.fn(),

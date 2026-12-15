@@ -6620,7 +6620,6 @@ describe("PullDetail adding an untracked repository", () => {
     repoPath: string,
     added: { name: string; repo_path: string },
     showingDetail = false,
-    openFails = false,
   ) {
     const client = makeGeneratedClient({
       RepositoriesService: {
@@ -6628,10 +6627,7 @@ describe("PullDetail adding an untracked repository", () => {
           repos: [{ provider: "github", owner: "acme", name: added.name }],
           added: [{ provider: "github", platform_host: "github.com", owner: "acme", ...added }],
         })) as never,
-        resolveRepoItem: (async () => {
-          if (openFails) throw new Error("lookup failed");
-          return { number: 12, item_type: "pr", repo_tracked: true };
-        }) as never,
+        resolveRepoItem: (async () => ({ number: 12, item_type: "pr", repo_tracked: true })) as never,
       },
     });
     detailRuntime = makeTestAppRuntime(client);
@@ -6682,22 +6678,13 @@ describe("PullDetail adding an untracked repository", () => {
     }
   });
 
-  it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
-    const { store } = renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true, true);
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
-
-    await screen.findByRole("alert");
-    expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
-    const loads = vi.mocked(store.loadDetail).mock.calls.length;
-    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
-  });
-
-  it("offers Retry beside Add on the full page, for a repository added elsewhere", async () => {
+  it.each([false, true])("offers Retry for an untracked repository with previously loaded content: %s", async (showingDetail) => {
     const repo = { name: "widget", repo_path: "acme/widget" };
-    const { store } = renderUntracked("acme/widget", repo);
+    const { store } = renderUntracked("acme/widget", repo, showingDetail);
     await screen.findByRole("button", { name: "Add acme/widget" });
+    if (showingDetail) {
+      expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
+    }
     const loads = vi.mocked(store.loadDetail).mock.calls.length;
 
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));

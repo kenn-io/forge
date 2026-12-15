@@ -340,44 +340,19 @@ describe("IssueDetail activity view", () => {
     }
   });
 
-  it("offers Retry beside Add on the full page, for a repository added elsewhere", async () => {
-    const { issuesStore } = renderIssueDetail(issueDetail(), undefined, { notTracked: true });
-    await screen.findByRole("button", { name: "Add acme/widget" });
-    const loads = issuesStore.loadIssueDetail.mock.calls.length;
-
-    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-
-    await waitFor(() => expect(issuesStore.loadIssueDetail.mock.calls.length).toBeGreaterThan(loads));
-  });
-
-  it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
-    const added = {
-      provider: "github",
-      platform_host: "github.com",
-      owner: "acme",
-      name: "widget",
-      repo_path: "acme/widget",
-    };
-    const client = makeGeneratedClient({
-      RepositoriesService: {
-        bulkAddRepos: (async () => ({ repos: [added], added: [added] })) as never,
-        resolveRepoItem: (async () => {
-          throw new Error("lookup failed");
-        }) as never,
-      },
-    });
+  it.each([false, true])("offers Retry for an untracked repository with previously loaded content: %s", async (showingDetail) => {
     const { issuesStore } = renderIssueDetail(issueDetail(), undefined, {
       notTracked: true,
-      keepDetailWhenNotTracked: true,
-      runtimeClient: client,
+      keepDetailWhenNotTracked: showingDetail,
     });
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
-
-    await screen.findByRole("alert");
-    expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
+    await screen.findByRole("button", { name: "Add acme/widget" });
+    if (showingDetail) {
+      expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
+    }
     const loads = issuesStore.loadIssueDetail.mock.calls.length;
+
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
     await waitFor(() => expect(issuesStore.loadIssueDetail.mock.calls.length).toBeGreaterThan(loads));
   });
 

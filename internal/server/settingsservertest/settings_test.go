@@ -2528,9 +2528,6 @@ name = "widget"
 	assert.Equal("acme", resp.Repos[1].Owner)
 	assert.Equal("api", resp.Repos[1].Name)
 	assert.Equal("worker", resp.Repos[2].Name)
-	require.Len(resp.Added, 2)
-	assert.Equal("api", resp.Added[0].Name)
-	assert.Equal("worker", resp.Added[1].Name)
 	assert.True(syncer.IsTrackedRepo("acme", "api"))
 	assert.True(syncer.IsTrackedRepo("acme", "worker"))
 

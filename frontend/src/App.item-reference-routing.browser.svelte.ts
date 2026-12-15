@@ -146,10 +146,6 @@ function overrides(): MockRouteOverride[] {
       req.method === "POST" && req.url.pathname === "/api/v1/repo/github/acme/tools/resolve/1"
         ? jsonResponse({ number: 1, item_type: "pr", repo_tracked: true })
         : null,
-    (req) =>
-      req.method === "POST" && req.url.pathname === "/api/v1/repo/github/other/repo/resolve/77"
-        ? jsonResponse({ number: 77, item_type: "pr", repo_tracked: false })
-        : null,
   ];
 }
 

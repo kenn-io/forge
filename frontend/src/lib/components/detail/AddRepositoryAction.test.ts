@@ -134,7 +134,9 @@ it("shows the lookup error after an add and Open opens the item without adding a
       getSettings: async () => ({
         repos: [{ ...addedRepos[0], platform_host: "github.com", repo_path: "other/repo" }],
       }),
-      resolveRepoItem: async () => ({ number: 77, repo_tracked: false }),
+      resolveRepoItem: async () => {
+        throw new Error("lookup failed");
+      },
     },
     { onResolved },
   );

@@ -1529,13 +1529,11 @@ describe("WorkspaceTerminalView", () => {
       mocks.offerAddRepository.mockReset();
       const repo = { ...workspaceResponse.repo, platform_repo_id: 101 };
       const saves: string[] = [];
-      const loaded: string[] = [];
       const originalFetch = globalThis.fetch;
       vi.stubGlobal("fetch", async (input: Request | URL | string, init?: RequestInit) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const path = new URL(request.url).pathname;
         if (path === "/api/v1/workspaces/ws-1" || path === "/api/v1/workspaces/ws-2") {
-          loaded.push(path.split("/").at(-1)!);
           return Response.json({
             ...workspaceResponse,
             id: path.split("/").at(-1),
@@ -1570,7 +1568,9 @@ describe("WorkspaceTerminalView", () => {
       await waitFor(() => expect(mocks.offerAddRepository).toHaveBeenCalledTimes(1));
       if (laterAction === "workspace switch") {
         await view.rerender({ workspaceId: "ws-2", hideWorkspaceList: true });
-        await waitFor(() => expect(loaded).toContain("ws-2"));
+        await waitFor(() =>
+          expect(document.querySelector(".header-branch")?.textContent).toBe("feature/second-workspace"),
+        );
       }
       const onNavigate = mocks.offerAddRepository.mock.calls[0]![1];
       onNavigate({
@@ -1583,9 +1583,6 @@ describe("WorkspaceTerminalView", () => {
         number: 7,
       });
       if (laterAction === "workspace switch") {
-        await waitFor(() =>
-          expect(document.querySelector(".header-branch")?.textContent).toBe("feature/second-workspace"),
-        );
         expect(saves).toEqual([]);
         expect(screen.queryByText("Issue acme/other#7")).toBeNull();
       } else {

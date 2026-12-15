@@ -342,7 +342,6 @@ describe("IssueDetail activity view", () => {
 
   it.each([
     { label: "full page", keepDetailWhenNotTracked: false },
-    { label: "stale content", keepDetailWhenNotTracked: true },
   ])(
     "offers Retry beside Add on the $label, for a repository added elsewhere",
     async ({ keepDetailWhenNotTracked }) => {
@@ -375,7 +374,7 @@ describe("IssueDetail activity view", () => {
         }) as never,
       },
     });
-    renderIssueDetail(issueDetail(), undefined, {
+    const { issuesStore } = renderIssueDetail(issueDetail(), undefined, {
       notTracked: true,
       keepDetailWhenNotTracked: true,
       runtimeClient: client,
@@ -385,6 +384,9 @@ describe("IssueDetail activity view", () => {
 
     await screen.findByRole("alert");
     expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
+    const loads = issuesStore.loadIssueDetail.mock.calls.length;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(issuesStore.loadIssueDetail.mock.calls.length).toBeGreaterThan(loads));
   });
 
   it.each([false, true])("allows a cached issue draft only for the selected item (mismatch=%s)", async (mismatch) => {

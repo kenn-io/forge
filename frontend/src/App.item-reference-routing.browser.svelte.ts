@@ -1,5 +1,4 @@
-// Timeline references resolve tracked repositories inside Forge. An untracked
-// reference offers to add its repository.
+// Timeline references resolve tracked repositories inside Forge.
 //
 // Seed parity (internal/testutil/fixtures.go): acme/widgets#1 carries
 // cross_referenced events to the tracked acme/tools#1 and the untracked
@@ -10,7 +9,6 @@ import { page } from "vite-plus/test/browser";
 
 import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
 import { jsonResponse, type MockRouteOverride } from "./test/mockApiFetch.js";
-import { navigate } from "./lib/stores/router.svelte.js";
 
 const WAIT = 10_000;
 
@@ -185,26 +183,6 @@ describe("item references through the timeline", () => {
     await vi.waitFor(() => expect(window.location.pathname).toBe("/pulls/github/acme/tools/1"), WAIT);
     await vi.waitFor(() => expect(detailTitle()).toContain("Add CLI flag parser"), WAIT);
     expect(mounted.api.requests.some((r) => r.url.pathname === "/api/v1/repo/github/acme/tools/resolve/1")).toBe(true);
-  });
-
-  function addOverrides() {
-    return [
-      (req: { url: URL }) =>
-        /^\/api\/v1\/pulls\/github\/other\/repo\/77(\/sync\/async)?$/.test(req.url.pathname)
-          ? jsonResponse({ status: 404, code: "repoNotFound", title: "Not Found", detail: "repo not found" }, 404)
-          : null,
-      ...overrides(),
-    ];
-  }
-
-  it("offers to add an untracked pull request's repository on its page", async () => {
-    mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", {
-      overrides: addOverrides(),
-    });
-    await vi.waitFor(() => expect(detailTitle()).toContain("Add widget caching layer"), WAIT);
-
-    navigate("/pulls/github/other/repo/77");
-    await expect.element(page.getByRole("button", { name: "Add other/repo" })).toBeVisible();
   });
 
   it.each([

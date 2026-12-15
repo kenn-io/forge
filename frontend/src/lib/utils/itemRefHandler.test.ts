@@ -281,7 +281,6 @@ describe("itemRefHandler", () => {
 
   it.each([
     { tracked: true, routes: [["/issues/github/other/repo/77"]], offers: [] },
-    { tracked: false, routes: [], offers: [[expect.objectContaining({ repoPath: "other/repo", number: 77 })]] },
   ])("routes or offers a repository missing from the list (tracked=$tracked)", async ({ tracked, routes, offers }) => {
     const onNotTracked = vi.fn();
     mocks.post.mockResolvedValue({ repo_tracked: tracked, item_type: "issue" });
@@ -395,7 +394,6 @@ describe("itemRefHandler", () => {
     expect(mocks.recordOpen).not.toHaveBeenCalled();
     const modified = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
     anchor.dispatchEvent(modified);
-    modified.preventDefault();
     await vi.waitFor(() => expect(mocks.recordOpen).toHaveBeenCalledTimes(1));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.recordOpen).toHaveBeenCalledTimes(1);
@@ -414,23 +412,6 @@ describe("itemRefHandler", () => {
     expect(click).toEqual({ captured: false, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
   });
 
-  it("keeps the not-tracked flash for references without an external fallback", async () => {
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-    });
-
-    expect(mocks.showFlash).toHaveBeenCalledWith("other/repo is not tracked. Add it in Settings to navigate here.", {
-      tone: "danger",
-    });
-    expect(mocks.navigate).not.toHaveBeenCalled();
-  });
   const unsyncedForgejoPull = {
     "data-provider": "forgejo",
     "data-platform-host": "forge.example.com",

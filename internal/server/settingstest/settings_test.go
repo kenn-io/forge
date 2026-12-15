@@ -507,53 +507,6 @@ name = "api"
 	assert.Contains(rr.Body.String(), "all selected repositories are already configured")
 }
 
-func TestHandleBulkAddRenamedRepoTwice(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-			if name == "old" {
-				name = "new"
-			}
-			return &gh.Repository{ID: new(int64(42)), Name: new(name), Owner: &gh.User{Login: new(owner)}, Archived: new(false)}, nil
-		},
-	}
-	srv, _, cfgPath := setupTestServerWithConfigContent(t, `
-sync_interval = "5m"
-host = "127.0.0.1"
-port = 8091
-
-[[repos]]
-owner = "other"
-name = "unrelated"
-`, mock)
-	body := map[string]any{"repos": []map[string]string{
-		{"provider": "github", "host": "github.com", "owner": "acme", "name": "old", "repo_path": "acme/old"},
-	}}
-	first := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", body)
-	require.Equal(http.StatusCreated, first.Code, first.Body.String())
-	before, err := os.ReadFile(cfgPath)
-	require.NoError(err)
-	// The first response may be lost after the configuration is saved.
-	second := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", body)
-	require.Equal(http.StatusCreated, second.Code, second.Body.String())
-	var result struct {
-		Added []struct {
-			Owner    string `json:"owner"`
-			Name     string `json:"name"`
-			RepoPath string `json:"repo_path"`
-		} `json:"added"`
-	}
-	require.NoError(json.NewDecoder(second.Body).Decode(&result))
-	require.Len(result.Added, 1)
-	require.Equal("acme", result.Added[0].Owner)
-	require.Equal("new", result.Added[0].Name)
-	require.Equal("acme/new", result.Added[0].RepoPath)
-	after, err := os.ReadFile(cfgPath)
-	require.NoError(err)
-	require.Equal(before, after)
-}
-
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients
 // use: PUT /api/v1/ui/active-worktree records the focused worktree
 // key, the served SPA config carries it, and an empty key clears it.

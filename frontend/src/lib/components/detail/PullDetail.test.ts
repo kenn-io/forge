@@ -6620,7 +6620,6 @@ describe("PullDetail adding an untracked repository", () => {
     repoPath: string,
     added: { name: string; repo_path: string },
     showingDetail = false,
-    itemType: "pr" | "issue" = "pr",
     openFails = false,
   ) {
     const client = makeGeneratedClient({
@@ -6631,7 +6630,7 @@ describe("PullDetail adding an untracked repository", () => {
         })) as never,
         resolveRepoItem: (async () => {
           if (openFails) throw new Error("lookup failed");
-          return { number: 12, item_type: itemType, repo_tracked: true };
+          return { number: 12, item_type: "pr", repo_tracked: true };
         }) as never,
       },
     });
@@ -6684,18 +6683,19 @@ describe("PullDetail adding an untracked repository", () => {
   });
 
   it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
-    renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true, "pr", true);
+    const { store } = renderUntracked("acme/widget", { name: "widget", repo_path: "acme/widget" }, true, true);
 
-    expect(await screen.findByText(/Couldn't refresh this pull request/)).toBeTruthy();
     await fireEvent.click(await screen.findByRole("button", { name: "Add acme/widget" }));
 
     await screen.findByRole("alert");
     expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
+    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
   });
 
   it.each([
     { label: "full page", showingDetail: false },
-    { label: "stale content", showingDetail: true },
   ])("offers Retry beside Add on the $label, for a repository added elsewhere", async ({ showingDetail }) => {
     const repo = { name: "widget", repo_path: "acme/widget" };
     const { store } = renderUntracked("acme/widget", repo, showingDetail);

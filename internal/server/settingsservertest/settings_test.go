@@ -2545,10 +2545,8 @@ func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testin
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
 	require := require.New(t)
-	var apiCalls atomic.Int32
 	mock := &serverfake.MockGH{
 		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			apiCalls.Add(1)
 			if repo == "old-name" {
 				repo = "new-name"
 			}
@@ -2574,13 +2572,13 @@ port = 8091
 owner = "acme"
 name = "widget"
 `, mock)
-	callsAfterSetup := apiCalls.Load()
 
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+	body := map[string]any{
 		"repos": []map[string]string{
 			{"provider": "github", "host": "github.com", "owner": "acme", "name": "old-name", "repo_path": "acme/old-name"},
 		},
-	})
+	}
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", body)
 
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
 	var resp repoapi.BulkAddReposResult
@@ -2591,7 +2589,16 @@ name = "widget"
 	assert.Equal("new-name", resp.Added[0].Name)
 	assert.Equal("acme/new-name", resp.Added[0].RepoPath)
 	assert.Len(resp.Repos, 2)
-	assert.Greater(apiCalls.Load(), callsAfterSetup)
+	before, err := os.ReadFile(cfgPath)
+	require.NoError(err)
+	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", body)
+	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+	var repeated repoapi.BulkAddReposResult
+	require.NoError(json.NewDecoder(rr.Body).Decode(&repeated))
+	assert.Equal(resp.Added, repeated.Added)
+	after, err := os.ReadFile(cfgPath)
+	require.NoError(err)
+	assert.Equal(before, after)
 	rr = testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/repo/gh/acme/widget", nil)
 	require.Equal(http.StatusNoContent, rr.Code, rr.Body.String())
 	cfg, err := config.Load(cfgPath)

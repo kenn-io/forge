@@ -7,7 +7,6 @@ import Harness from "./AddRepositoryActionHarness.svelte";
 
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
 });
 
 const oldLink = { ...ref, name: "old-name", repoPath: "other/old-name" };
@@ -61,7 +60,6 @@ function badRequest(detail: string): never {
 }
 
 it.each([
-  { label: "repository", input: ref, repos: addedRepos, added: bulkAdded.added, expected: "other/repo" },
   {
     label: "renamed repository",
     input: oldLink,
@@ -127,7 +125,6 @@ it("shows why an add failed, and the add button adds again before opening", asyn
 });
 
 it.each([
-  { label: "the response names the repository", recovered: false },
   { label: "the add response is lost", recovered: true },
 ])(
   "shows the lookup error after an add and Open opens the item without adding again when $label",

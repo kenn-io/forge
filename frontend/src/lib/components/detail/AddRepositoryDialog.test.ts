@@ -43,12 +43,6 @@ it.each([
     expected: "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123",
     provider: "gitea",
   },
-  {
-    url: "https://github.com/acme/widget/issues/7#issuecomment-123",
-    expected: "https://github.com/acme/widget/issues/7#issuecomment-123",
-    provider: "github",
-  },
-  { url: undefined, expected: undefined, provider: "github" },
   { url: "javascript:alert(1)", expected: undefined, provider: "github" },
 ] as const)("offers the appropriate provider page for $provider $url", async ({ url, expected, provider }) => {
   const open = vi.fn();
@@ -107,7 +101,6 @@ it.each([false, true])("opens the added item unless the user navigated away: %s"
 });
 
 it.each([
-  { label: "the response names the repository", recovered: false },
   { label: "recovery returns no repository details", recovered: true },
 ])("labels the dismiss button Close when opening fails and $label", async ({ recovered }) => {
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };

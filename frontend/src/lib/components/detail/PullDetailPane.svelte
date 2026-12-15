@@ -167,7 +167,7 @@
   <!-- Keyed on the PR because DiffFilesLayout holds per-file state that must not
        leak across pull requests. -->
   {#key scrollKey}
-    {#if detailStore.isDetailNotTracked()}
+    {#if detailStore.isDetailNotTracked(pr)}
       <!-- The diff can't load from an untracked repository, so offer to add it here too. -->
       <div class="not-tracked">
         <AddRepositoryAction

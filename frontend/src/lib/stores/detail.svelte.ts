@@ -256,7 +256,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   let syncing = $state(false);
   let storeError = $state<string | null>(null);
   // The read error naming an untracked repository; any later error replaces it.
-  let notTrackedError: string | null = null;
+  let notTracked: { error: string | null; key: string } | null = null;
   let detailLoaded = $state(false);
   let discussionLoaded = $state(false);
   let syncGeneration = 0;
@@ -341,8 +341,9 @@ export function createDetailStore(opts: DetailStoreOptions) {
     return storeError;
   }
 
-  function isDetailNotTracked(): boolean {
-    return storeError !== null && storeError === notTrackedError;
+  // ref limits the answer to the pull request whose load raised the error.
+  function isDetailNotTracked(ref?: DetailRequestRef): boolean {
+    return storeError !== null && storeError === notTracked?.error && (!ref || notTracked.key === notTrackedKey(ref));
   }
 
   function getDetailLoaded(): boolean {
@@ -1167,6 +1168,11 @@ export function createDetailStore(opts: DetailStoreOptions) {
     };
   }
 
+  // Route refs and load refs can differ in whether they know the repository key.
+  function notTrackedKey(ref: DetailRequestRef): string {
+    return prKey({ ...ref, repositoryKey: undefined });
+  }
+
   // --- writes ---
 
   function rememberDetail(): void {
@@ -1398,8 +1404,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       onFailure: (failure) => {
         if (gen !== syncGeneration) return;
         storeError = detailReadErrorMessage(failure, owner, name);
-        notTrackedError =
-          failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.repoNotFound ? storeError : null;
+        const missing = failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.repoNotFound;
+        notTracked = missing ? { error: storeError, key: notTrackedKey(requestRef) } : null;
       },
     });
     currentLoad.execution = execution;

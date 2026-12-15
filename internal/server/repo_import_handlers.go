@@ -27,7 +27,7 @@ func (s *Server) applyBulkExactRepos(
 	for _, repo := range resolved {
 		resolvedRefs = append(resolvedRefs, repo.Ref)
 		key := repoapi.ConfiguredRepoImportKey(repo.Config)
-		if _, ok := existing[key]; ok {
+		if repoapi.ConfigNamesRepo(existing, repo) {
 			continue
 		}
 		existing[key] = struct{}{}
@@ -99,13 +99,9 @@ func (s *Server) bulkAddRepos(
 		if err != nil {
 			return nil, httpapi.Validation("body.repos", err.Error())
 		}
-		key := repoapi.ConfiguredRepoImportKey(repo)
-		if _, ok := existing[key]; ok {
-			continue
-		}
 		candidates = append(candidates, repo)
 	}
-	resolved, err := repoapi.ValidateBulkExactRepos(ctx, s.syncer, candidates)
+	resolved, err := repoapi.ValidateBulkExactRepos(ctx, s.syncer, candidates, existing)
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)
 	}

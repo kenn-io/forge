@@ -27,6 +27,7 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/repoapi"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -505,10 +506,11 @@ name = "api"
 
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
 	var result struct {
-		Added []json.RawMessage `json:"added"`
+		Added []repoapi.AddedRepo `json:"added"`
 	}
 	require.NoError(json.NewDecoder(rr.Body).Decode(&result))
-	assert.Empty(result.Added)
+	require.Len(result.Added, 1)
+	assert.Equal("api", result.Added[0].Name)
 }
 
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients

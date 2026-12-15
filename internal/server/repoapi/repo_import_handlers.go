@@ -217,6 +217,16 @@ func ConfiguredRepoImportKey(repo config.Repo) string {
 	return provider + "\x00" + host + "\x00" + strings.ToLower(repoPath)
 }
 
+// ConfigNamesRepo reports whether set holds the repo under its current path or
+// under the requested path, which differs after a provider rename.
+func ConfigNamesRepo(set map[string]struct{}, repo ResolvedBulkRepo) bool {
+	requested := repo.Config
+	requested.RepoPath = repo.Ref.ConfiguredRepoPath
+	_, current := set[ConfiguredRepoImportKey(repo.Config)]
+	_, previous := set[ConfiguredRepoImportKey(requested)]
+	return current || previous
+}
+
 func repoRefImportKey(ref ghclient.RepoRef) string {
 	provider := strings.ToLower(spokeapi.RepoProvider(ref))
 	host := strings.ToLower(ref.PlatformHost)
@@ -493,7 +503,7 @@ func (s *Handlers) PreviewRepos(
 func ValidateBulkExactRepos(
 	ctx context.Context,
 	syncer *ghclient.Syncer,
-	candidates []config.Repo,
+	candidates []config.Repo, configured map[string]struct{},
 ) ([]ResolvedBulkRepo, error) {
 	seenInput := make(map[string]struct{}, len(candidates))
 	seenResolved := make(map[string]struct{}, len(candidates))
@@ -506,7 +516,9 @@ func ValidateBulkExactRepos(
 		seenInput[key] = struct{}{}
 
 		_, refs, err := syncer.ResolveConfiguredRepo(ctx, candidate)
-		if err != nil {
+		if _, ok := configured[key]; ok && err != nil {
+			continue // a stale configured entry must not fail the batch
+		} else if err != nil {
 			return nil, err
 		}
 		if len(refs) != 1 {
@@ -521,10 +533,7 @@ func ValidateBulkExactRepos(
 			continue
 		}
 		seenResolved[resolvedKey] = struct{}{}
-		resolved = append(resolved, ResolvedBulkRepo{
-			Config: configFromResolvedRepo(candidate, ref),
-			Ref:    ref,
-		})
+		resolved = append(resolved, ResolvedBulkRepo{Config: configFromResolvedRepo(candidate, ref), Ref: ref})
 	}
 	return resolved, nil
 }

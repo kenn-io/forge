@@ -31,8 +31,6 @@ import type { InlineWorkspaceController, WorkspaceItemIdentity } from "../../wor
 import { openLabelPickerFor } from "./labelPickerCommand.js";
 import { createTestController } from "../workspace/inlineWorkspaceTestController.svelte.js";
 import * as workspaceHost from "../../stores/workspace-host.svelte.js";
-import * as openAfterAdd from "./open-after-add.js";
-import { buildItemRoute } from "../../stores/router.svelte.js";
 
 const launchTargets = [
   {
@@ -6647,15 +6645,11 @@ describe("PullDetail adding an untracked repository", () => {
   }
 
   it("opens the resolved repository after Add", async () => {
-    const open = vi.spyOn(openAfterAdd, "openAfterAdd");
     const { navigate } = renderUntracked("acme/old-name", { name: "new-name", repo_path: "acme/new-name" });
 
     await fireEvent.click(await screen.findByRole("button", { name: "Add acme/old-name" }));
 
-    await waitFor(() => expect(open).toHaveBeenCalled());
-    const item = open.mock.calls[0]![0];
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith(buildItemRoute(item)));
-    open.mockRestore();
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/pulls/github/acme/new-name/12"));
   });
 
   it.each([false, true])(

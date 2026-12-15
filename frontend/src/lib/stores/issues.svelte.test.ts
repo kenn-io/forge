@@ -392,15 +392,15 @@ describe("createIssuesStore", () => {
 
   it("clears the not-tracked error when a provider event installs the issue", async () => {
     const problem: ProblemBody = { code: "repoNotFound", status: 404, title: "Not found", detail: "repo not found" };
-    const get = vi.fn().mockResolvedValue(issueDetail());
+    const get = vi
+      .fn()
+      .mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
     const store = createIssuesStore({
       client: makeGeneratedClient({
         IssuesService: { getIssue: get },
         RepositoriesService: { recordUntrackedRepoOpen: vi.fn(async () => undefined) },
       }),
     });
-    await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
-    get.mockReset().mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
     await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
     await vi.waitFor(() => expect(store.isIssueDetailNotTracked()).toBe(true));
     expect(store.getIssueDetailError()).toBe("acme/widget isn't in Forge yet.");

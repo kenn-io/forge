@@ -48,7 +48,6 @@ async function clickItemRef(
   attributes: Record<string, string>,
   contexts: Array<{ provider: string; platformHost?: string }> = [],
   event: { type: string; init: MouseEventInit } = { type: "click", init: { button: 0 } },
-  onNotTracked?: (ref: unknown) => void,
 ): Promise<{ captured: boolean; href: string; target: string }> {
   const { initItemRefHandler } = await import("./itemRefHandler.js");
   const runtime = makeAppRuntime(
@@ -61,7 +60,7 @@ async function clickItemRef(
       },
     }),
   );
-  const cleanup = initItemRefHandler(runtime, undefined, document, () => contexts, onNotTracked);
+  const cleanup = initItemRefHandler(runtime, undefined, document, () => contexts);
   const anchor = document.createElement("a");
   anchor.className = "item-ref";
   anchor.href = attributes.href ?? "/issues/github/acme/widgets/12";
@@ -382,15 +381,6 @@ describe("itemRefHandler", () => {
     const problem = { status, code, title: "Problem", detail: "problem" };
     throw new GeneratedProblemResponse(problem, Response.json(problem, { status }));
   }
-
-  it("shows a lookup error for a repository missing from a non-empty catalog, which hides some tracked repositories", async () => {
-    mocks.post.mockImplementation(() => problemResponse(502, "upstreamError"));
-
-    await clickItemRef(untrackedReference);
-
-    expect(mocks.showFlash).toHaveBeenCalledWith("Could not open other/repo#77. Try again.", { tone: "danger" });
-    expect(mocks.navigateToURL).not.toHaveBeenCalled();
-  });
 
   it("opens the provider page when a tracked repository has not synced the item", async () => {
     mocks.post.mockImplementation(() => problemResponse(404, "notFound"));

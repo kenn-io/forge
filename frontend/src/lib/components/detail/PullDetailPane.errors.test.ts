@@ -116,7 +116,7 @@ it("does not offer to add the shown PR's repository when a different PR's load f
       pr: { provider: "github", repoPath: "acme/widgets", owner: "acme", name: "widgets", number: 42 },
       autoSync: false as const,
     };
-    render(Harness, {
+    const view = render(Harness, {
       props: { runtime, paneProps },
       context: new Map<symbol, unknown>([
         [STORES_KEY, stores],
@@ -124,6 +124,14 @@ it("does not offer to add the shown PR's repository when a different PR's load f
       ]),
     });
     expect(screen.queryByRole("button", { name: "Add acme/widgets" })).toBeNull();
+    await view.rerender({
+      runtime,
+      paneProps: {
+        ...paneProps,
+        pr: { provider: "github", repoPath: "acme/unknown", owner: "acme", name: "unknown", number: 1 },
+      },
+    });
+    expect(await screen.findByRole("button", { name: "Add acme/unknown" })).toBeTruthy();
   } finally {
     cleanup();
     await Effect.runPromise(runtime.disposeEffect);

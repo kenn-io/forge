@@ -24,6 +24,7 @@ func TestClientUpdateStripEnvVarsWidensMonotonically(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"PATH=/usr/bin",
 		"KEEP=value",
+		"TERM=xterm-256color",
 	}, out)
 }
 

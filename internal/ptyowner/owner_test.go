@@ -467,7 +467,7 @@ func TestOwnerHelperEnvironmentStripsCredentials(t *testing.T) {
 func TestClientOwnerHelperEnvironmentAppliesSessionEnvironmentPolicy(t *testing.T) {
 	client := &Client{
 		StripEnvVars: []string{"WORKSPACE_TOKEN"},
-		ExtraEnv:     map[string]string{"KENN_FORGE_RUNTIME_SESSION_KEY": "runtime-1"},
+		ExtraEnv:     map[string]string{"KENN_FORGE_RUNTIME_SESSION_KEY": "runtime-1", "TERM": "xterm"},
 	}
 	out := client.ownerHelperEnvironment([]string{
 		"PATH=/usr/bin",
@@ -479,7 +479,7 @@ func TestClientOwnerHelperEnvironmentAppliesSessionEnvironmentPolicy(t *testing.
 	require.ElementsMatch(t, []string{
 		"PATH=/usr/bin",
 		"KEEP=value",
-		"TERM=xterm-256color",
+		"TERM=xterm",
 		"KENN_FORGE_RUNTIME_SESSION_KEY=runtime-1",
 	}, out)
 }

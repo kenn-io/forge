@@ -544,6 +544,8 @@ func (s *Syncer) syncMRForRepoResolved(
 		platformMR, err = mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
 		if err == nil {
 			normalized = platformdb.DBMergeRequest(repoID, platformMR)
+		} else {
+			err = s.classifyProviderItemLookupError(ctx, repo, err)
 		}
 	}
 	if err != nil {

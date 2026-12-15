@@ -1,6 +1,4 @@
-// Timeline references resolve tracked repositories inside Forge. Untracked
-// references retain native browser navigation to the provider. The browser-tier
-// test observes that uncancelled click; the ACP e2e checks the actual new tab.
+// Timeline references resolve tracked repositories inside Forge.
 //
 // Seed parity (internal/testutil/fixtures.go): acme/widgets#1 carries
 // cross_referenced events to the tracked acme/tools#1 and the untracked
@@ -148,10 +146,6 @@ function overrides(): MockRouteOverride[] {
       req.method === "POST" && req.url.pathname === "/api/v1/repo/github/acme/tools/resolve/1"
         ? jsonResponse({ number: 1, item_type: "pr", repo_tracked: true })
         : null,
-    (req) =>
-      req.method === "POST" && req.url.pathname === "/api/v1/repo/github/other/repo/resolve/77"
-        ? jsonResponse({ number: 77, item_type: "pr", repo_tracked: false })
-        : null,
   ];
 }
 
@@ -185,32 +179,6 @@ describe("item references through the timeline", () => {
     await vi.waitFor(() => expect(window.location.pathname).toBe("/pulls/github/acme/tools/1"), WAIT);
     await vi.waitFor(() => expect(detailTitle()).toContain("Add CLI flag parser"), WAIT);
     expect(mounted.api.requests.some((r) => r.url.pathname === "/api/v1/repo/github/acme/tools/resolve/1")).toBe(true);
-  });
-
-  it("opens the provider URL for an untracked cross-repository reference", async () => {
-    mounted = await mountBrowserApp("/pulls/github/acme/widgets/1", { overrides: overrides() });
-    await vi.waitFor(() => expect(detailTitle()).toContain("Add widget caching layer"), WAIT);
-
-    const link = document.querySelector<HTMLAnchorElement>('a.item-ref[data-owner="other"]')!;
-    let captured = true;
-    document.addEventListener(
-      "click",
-      (event) => {
-        captured = event.defaultPrevented;
-        // Keep the test runner iframe in place after observing Forge's handler.
-        event.preventDefault();
-      },
-      { once: true },
-    );
-    await page.getByRole("link", { name: "External follow-up PR", exact: false }).click();
-
-    expect(captured).toBe(false);
-    expect(link.href).toBe("https://github.com/other/repo/pull/77");
-    expect(link.target).toBe("_blank");
-    expect(mounted.api.requests.some((r) => r.url.pathname === "/api/v1/repo/github/other/repo/resolve/77")).toBe(
-      false,
-    );
-    expect(window.location.pathname).toBe("/pulls/github/acme/widgets/1");
   });
 
   it.each([

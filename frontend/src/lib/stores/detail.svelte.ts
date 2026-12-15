@@ -255,6 +255,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
   let loading = $state(false);
   let syncing = $state(false);
   let storeError = $state<string | null>(null);
+  // The read error naming an untracked repository; any later error replaces it.
+  let notTracked: { error: string | null; key: string } | null = null;
   let detailLoaded = $state(false);
   let discussionLoaded = $state(false);
   let syncGeneration = 0;
@@ -337,6 +339,11 @@ export function createDetailStore(opts: DetailStoreOptions) {
 
   function getDetailError(): string | null {
     return storeError;
+  }
+
+  // ref limits the answer to the pull request whose load raised the error.
+  function isDetailNotTracked(ref?: DetailRequestRef): boolean {
+    return storeError !== null && storeError === notTracked?.error && (!ref || notTracked.key === notTrackedKey(ref));
   }
 
   function getDetailLoaded(): boolean {
@@ -1161,6 +1168,11 @@ export function createDetailStore(opts: DetailStoreOptions) {
     };
   }
 
+  // Route refs and load refs can differ in whether they know the repository key.
+  function notTrackedKey(ref: DetailRequestRef): string {
+    return prKey({ ...ref, repositoryKey: undefined });
+  }
+
   // --- writes ---
 
   function rememberDetail(): void {
@@ -1300,6 +1312,9 @@ export function createDetailStore(opts: DetailStoreOptions) {
     // sidebar updates from one PR to another. Consumers that need
     // a "first load" empty state should check `detail === null`
     // alongside `loading`.
+    // A repository just added has nothing to show yet; drop the other item
+    // still on screen so the page shows loading instead.
+    if (isDetailNotTracked() && !isDetailShowingRef(requestRef)) detail = null;
     loading = true;
     syncing = false;
     storeError = null;
@@ -1389,6 +1404,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       onFailure: (failure) => {
         if (gen !== syncGeneration) return;
         storeError = detailReadErrorMessage(failure, owner, name);
+        const missing = failure._tag === "ApiProblemError" && failure.problem.code === ProblemCodes.repoNotFound;
+        notTracked = missing ? { error: storeError, key: notTrackedKey(requestRef) } : null;
       },
     });
     currentLoad.execution = execution;
@@ -1569,6 +1586,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
                   return false;
                 }
                 const didApply = applyEnvelopeAt(envelopeTick, () => {
+                  storeError = null;
                   applyRefreshedDetail(withPreservedLocalBody(next));
                 });
                 if (didApply) noteObservedFetchedAt(data.detail_fetched_at);
@@ -3028,6 +3046,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     isDetailLoading,
     isDetailSyncing,
     getDetailError,
+    isDetailNotTracked,
     getDetailLoaded,
     getDiscussionLoaded,
     clearDetail,

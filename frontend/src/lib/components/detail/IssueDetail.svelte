@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import ErrorShown from "../shared/ErrorShown.svelte";
   import { reportWorkspaceOpenError } from "../../app/telemetry.js";
@@ -19,6 +20,8 @@
   } from "../../context.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
+  import type { RoutableItemRef } from "../../stores/router.svelte.js";
+  import { openAfterAdd } from "./open-after-add.js";
   import {
     runReturnedWorkspaceQuickAction,
     runWorkspaceQuickAction,
@@ -898,6 +901,10 @@
     hostChoice?: WorkspaceHostChoice;
   };
 
+  function openAddedItem(item: RoutableItemRef): void {
+    openAfterAdd(item, repoPath, "issue", navigate, retryDetailLoad);
+  }
+
   // Re-checks the identity at call time (not just at the caller's check)
   // before refetching because the selection can move on before this
   // synchronous launcher projects the response.
@@ -1433,12 +1440,32 @@
 
 <svelte:document onmousedown={onDocumentMousedown} />
 
+{#snippet retryButton()}
+  <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+{/snippet}
+
 {#if issues.isIssueDetailLoading() && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center"><p class="state-msg">Loading...</p></div>
 {:else if issues.getIssueDetailError() !== null && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center">
-    <p class="state-msg state-msg--error">Error: {issues.getIssueDetailError()}</p>
-    <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    {#if issues.isIssueDetailNotTracked()}
+      {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+        <!-- Muted, so only a failed add shows in red. -->
+        <div class="state-msg">
+          <AddRepositoryAction
+            ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
+            message={issues.getIssueDetailError() ?? ""}
+            label={`Add ${repoPath}`}
+            onResolved={openAddedItem}
+            centered
+            otherActions={retryButton}
+          />
+        </div>
+      {/key}
+    {:else}
+      <p class="state-msg state-msg--error">Error: {issues.getIssueDetailError()}</p>
+      {@render retryButton()}
+    {/if}
   </div>
 {:else}
   {@const detail = issues.getIssueDetail()}
@@ -1452,9 +1479,24 @@
       <div class="issue-detail-content">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
-          {issues.getIssueDetailError()}
-          <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          {#if issues.isIssueDetailNotTracked()}
+            {#if !detailMismatch}
+              <div>Couldn't refresh this issue. Showing previously loaded content.</div>
+            {/if}
+            {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+              <AddRepositoryAction
+                ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
+                message={detailMismatch ? `Couldn't load this issue: ${issues.getIssueDetailError()}` : (issues.getIssueDetailError() ?? "")}
+                label={`Add ${repoPath}`}
+                onResolved={openAddedItem}
+                otherActions={retryButton}
+              />
+            {/key}
+          {:else}
+            {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
+            {issues.getIssueDetailError()}
+            {@render retryButton()}
+          {/if}
         </div>
       {/if}
       {#if issues.isIssueStaleRefreshing() && !manualRefreshPending}

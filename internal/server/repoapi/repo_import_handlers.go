@@ -61,7 +61,37 @@ type bulkAddReposRequest struct {
 	Repos []bulkAddRepoRequest `json:"repos" nullable:"false"`
 }
 
-type BulkAddReposOutput = httpapi.CreatedOutput[spokeapi.SettingsResponse]
+type BulkAddReposOutput = httpapi.CreatedOutput[BulkAddReposResult]
+
+// BulkAddReposResult is the settings snapshot and the added and resolved repositories.
+type BulkAddReposResult struct {
+	spokeapi.SettingsResponse
+	Added    []AddedRepo `json:"added" nullable:"false" doc:"Newly added repositories, with names reflecting the provider's current names."`
+	Resolved []AddedRepo `json:"resolved" nullable:"false" doc:"Provider-resolved repositories, including those already configured."`
+}
+
+// AddedRepo is one repository returned by a bulk add.
+type AddedRepo struct {
+	Provider     string `json:"provider"`
+	PlatformHost string `json:"platform_host"`
+	Owner        string `json:"owner"`
+	Name         string `json:"name"`
+	RepoPath     string `json:"repo_path"`
+}
+
+func AddedRepos(refs []ghclient.RepoRef) []AddedRepo {
+	added := make([]AddedRepo, 0, len(refs))
+	for _, ref := range refs {
+		added = append(added, AddedRepo{
+			Provider:     spokeapi.RepoProvider(ref),
+			PlatformHost: ref.PlatformHost,
+			Owner:        ref.Owner,
+			Name:         ref.Name,
+			RepoPath:     spokeapi.TrackedRepoPath(ref),
+		})
+	}
+	return added
+}
 
 type bulkAddRepoRequest struct {
 	Provider     string `json:"provider"`
@@ -75,6 +105,15 @@ type bulkAddRepoRequest struct {
 type ResolvedBulkRepo struct {
 	Config config.Repo
 	Ref    ghclient.RepoRef
+}
+
+func WithResolvedRepos(result BulkAddReposResult, repos []ResolvedBulkRepo) BulkAddReposResult {
+	refs := make([]ghclient.RepoRef, 0, len(repos))
+	for _, repo := range repos {
+		refs = append(refs, repo.Ref)
+	}
+	result.Resolved = AddedRepos(refs)
+	return result
 }
 
 func ImportRequestHost(host, platformHost string) string {

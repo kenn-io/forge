@@ -277,6 +277,21 @@ func TestPullResolvesEmbeddedSourceRepositoryAndCommit(t *testing.T) {
 	assert.False(pull.HeadRepoCloneURLUnknown)
 }
 
+func TestPullCommitExpansionNotFoundIsProviderContract(t *testing.T) {
+	c := client(t, "secret", func(r *http.Request) (int, string) {
+		if strings.Contains(r.URL.Path, "/commit/") {
+			return 404, `{"type":"error","error":{"message":"Not found"}}`
+		}
+		return 200, `{"id":7,"state":"OPEN","source":{"branch":{"name":"feature"},"commit":{"hash":"abcdef012345"}}}`
+	})
+	_, err := c.GetMergeRequest(t.Context(), ref, 7)
+	require.Error(t, err)
+	// A missing commit must not look like a missing pull request: callers fall
+	// back to the same-numbered issue on ErrNotFound.
+	require.NotErrorIs(t, err, platform.ErrNotFound)
+	require.ErrorIs(t, err, platform.ErrProviderContract)
+}
+
 func TestReviewerUpdatesPreserveExistingUsers(t *testing.T) {
 	assert := assert.New(t)
 	c := client(t, "secret", func(r *http.Request) (int, string) {

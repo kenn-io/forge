@@ -769,12 +769,14 @@ func (s *Handlers) ResolveItem(
 		diffErr *ghclient.DiffSyncError
 	)
 	switch providerKind {
-	case platform.KindForgejo, platform.KindGitea:
+	case platform.KindForgejo, platform.KindGitea, platform.KindBitbucket:
 		// Forgejo and Gitea share one number space across pull requests and
-		// issues, and their issue endpoint also returns pull requests. Try
-		// SyncMROnProvider first and fall back to SyncIssueOnProvider only when
-		// the pull-request lookup confirms absence or pull requests are disabled,
-		// so a later event/CI 404 cannot duplicate the saved PR as an issue.
+		// issues, and their issue endpoint also returns pull requests. Bitbucket
+		// numbers them separately, so without a hint the pull request wins, as
+		// it does for stored rows. Try SyncMROnProvider first and fall back to
+		// SyncIssueOnProvider only when the pull-request lookup confirms absence
+		// or pull requests are disabled, so a later event/CI 404 cannot
+		// duplicate a saved Forgejo or Gitea PR as an issue.
 		mrErr := (*s.Syncer).SyncMROnProvider(
 			ctx, providerKind, providerHost, repo.Owner, repo.Name, number,
 		)

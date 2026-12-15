@@ -12,6 +12,7 @@ import { NAVIGATE_KEY, STORES_KEY } from "../../context.js";
 import { createDetailActivityViewStore } from "../../stores/detail-activity-view.svelte.js";
 import { createDetailStore } from "../../stores/detail.svelte.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
+import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { createWorkflowActionsStore } from "../../stores/workflow-actions.svelte.js";
 import { dismissFlash, getFlashes, showFlash } from "../../stores/flash.svelte.js";
@@ -285,7 +286,9 @@ function renderPullDetail(
     runtimeClient?: GeneratedClient | RouteMockClient;
     actionsModeVisible?: boolean;
     store?: ReturnType<typeof createDetailStore>;
+    storeOverrides?: Partial<ReturnType<typeof createDetailStore>>;
     detailProps?: Partial<ComponentProps<typeof PullDetailComponent>>;
+    sync?: { refreshSyncStatus: () => void; getProviderAvailable: () => boolean };
   } = {},
 ) {
   let envelopeTick = 0;
@@ -444,7 +447,7 @@ function renderPullDetail(
       [
         STORES_KEY,
         {
-          detail: options.store ?? detailStore,
+          detail: options.store ?? { ...detailStore, ...options.storeOverrides },
           ...(options.diff === undefined ? {} : { diff: options.diff }),
           ...(options.diffReviewDraft === undefined ? {} : { diffReviewDraft: options.diffReviewDraft }),
           pulls: { loadPulls: vi.fn() },
@@ -452,6 +455,7 @@ function renderPullDetail(
           detailActivityView: createDetailActivityViewStore(),
           events: { subscribeWorkspaceEvents: options.subscribeWorkspaceEvents ?? (() => () => undefined) },
           settings,
+          ...(options.sync === undefined ? {} : { sync: options.sync }),
           workflowActions,
         },
       ],
@@ -6609,4 +6613,59 @@ describe("PullDetail task body saves", () => {
       "- [x] ship the change",
     );
   });
+});
+
+describe("PullDetail adding an untracked repository", () => {
+  function renderUntracked(repoPath: string, added: { name: string; repo_path: string }, showingDetail = false) {
+    const client = makeGeneratedClient({
+      RepositoriesService: {
+        bulkAddRepos: (async () => ({
+          repos: [{ provider: "github", owner: "acme", name: added.name }],
+          added: [{ provider: "github", platform_host: "github.com", owner: "acme", ...added }],
+        })) as never,
+        resolveRepoItem: (async () => ({ number: 12, item_type: "pr", repo_tracked: true })) as never,
+      },
+    });
+    detailRuntime = makeTestAppRuntime(client);
+    const store = {
+      getDetail: () => (showingDetail ? pullDetail() : null),
+      getDetailError: () => `${repoPath} isn't in Forge yet.`,
+      isDetailNotTracked: () => true,
+      isDetailLoading: () => false,
+      loadDetail: vi.fn(async () => undefined),
+    };
+    const [owner, name] = repoPath.split("/") as [string, string];
+    const rendered = renderPullDetail(pullDetail(), undefined, undefined, {
+      runtimeClient: client,
+      storeOverrides: store,
+      sync: { refreshSyncStatus: vi.fn(), getProviderAvailable: () => true },
+      detailProps: { owner, name, repoPath, number: showingDetail ? 1 : 12 },
+    });
+    return { ...rendered, store };
+  }
+
+  it("opens the resolved repository after Add", async () => {
+    const { navigate } = renderUntracked("acme/old-name", { name: "new-name", repo_path: "acme/new-name" });
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/old-name" }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/pulls/github/acme/new-name/12"));
+  });
+
+  it.each([false, true])(
+    "offers Retry for an untracked repository with previously loaded content: %s",
+    async (showingDetail) => {
+      const repo = { name: "widget", repo_path: "acme/widget" };
+      const { store } = renderUntracked("acme/widget", repo, showingDetail);
+      await screen.findByRole("button", { name: "Add acme/widget" });
+      if (showingDetail) {
+        expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
+      }
+      const loads = vi.mocked(store.loadDetail).mock.calls.length;
+
+      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+      await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
+    },
+  );
 });

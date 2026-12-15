@@ -162,7 +162,6 @@ describe("itemRefHandler", () => {
   });
 
   it.each([
-    ["https://github.com/other/repo/pull/12", {}],
     ["https://github.com/acme/widgets/pull/12", { ctrlKey: true }],
     ["https://github.com/acme/widgets/issues/12", { metaKey: true }],
     ["https://example.com/acme/widgets/pull/12", {}],
@@ -269,27 +268,6 @@ describe("itemRefHandler", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/issues/bitbucket/acme/widgets/5");
   });
 
-  it("preserves native navigation for an untracked reference with an external fallback", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    const click = await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-      "data-external-url": "https://github.com/other/repo/issues/77",
-    });
-
-    expect(click).toEqual({ captured: false, href: "https://github.com/other/repo/issues/77", target: "_blank" });
-    expect(mocks.post).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(mocks.showFlash).not.toHaveBeenCalled();
-  });
-
   const untrackedReference = {
     "data-provider": "github",
     "data-platform-host": "github.com",
@@ -301,43 +279,77 @@ describe("itemRefHandler", () => {
   };
 
   it.each([
-    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true],
-    ["cmd-click", "click", { button: 0, metaKey: true }, true],
-    ["shift-click", "click", { button: 0, shiftKey: true }, true],
-    ["middle click", "auxclick", { button: 1 }, true],
-    ["context menu", "contextmenu", { button: 2 }, false],
-  ])("opens an untracked reference at the provider on %s", async (_label, type, init, records) => {
-    const click = await clickItemRef(untrackedReference, [], { type, init });
+    ["ctrl-click", "click", { button: 0, ctrlKey: true }, true, "https://github.com/other/repo/issues/77"],
+    ["cmd-click", "click", { button: 0, metaKey: true }, true, "https://github.com/other/repo/issues/77"],
+    ["shift-click", "click", { button: 0, shiftKey: true }, true, "https://github.com/other/repo/issues/77"],
+    ["middle click", "auxclick", { button: 1 }, true, "https://github.com/other/repo/issues/77"],
+    ["context menu", "contextmenu", { button: 2 }, false, "https://github.com/other/repo/issues/77"],
+    [
+      "ctrl-click with an unsafe URL",
+      "click",
+      { button: 0, ctrlKey: true },
+      false,
+      "javascript:alert(1)",
+      "http://localhost:3000/issues/github/acme/widgets/12",
+    ],
+  ])(
+    "opens an untracked reference at the provider on %s",
+    async (_label, type, init, records, externalUrl, href = undefined) => {
+      const reference = { ...untrackedReference, "data-external-url": externalUrl };
+      const click = await clickItemRef(reference, [], { type, init });
 
-    expect(mocks.recordOpen).toHaveBeenCalledTimes(records ? 1 : 0);
-    if (records)
-      expect(mocks.recordOpen).toHaveBeenCalledWith(
-        expect.objectContaining({ provider: "github", host: "github.com", owner: "other", name: "repo", number: 77 }),
-        { signal: expect.anything(), keepalive: true },
-      );
-    expect(click).toEqual({ captured: false, href: "https://github.com/other/repo/issues/77", target: "" });
-    expect(mocks.post).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-  });
+      expect(mocks.recordOpen).toHaveBeenCalledTimes(records ? 1 : 0);
+      if (records)
+        expect(mocks.recordOpen).toHaveBeenCalledWith(
+          expect.objectContaining({ provider: "github", host: "github.com", owner: "other", name: "repo", number: 77 }),
+          { signal: expect.anything(), keepalive: true },
+        );
+      expect(click).toEqual({
+        captured: false,
+        href: href ?? externalUrl,
+        target: "",
+      });
+      expect(mocks.post).not.toHaveBeenCalled();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    },
+  );
 
-  it("records a worklist click once when both handlers receive it", async () => {
+  it("offers Add and records modified clicks once when both handlers receive them", async () => {
     const { initItemRefHandler } = await import("./itemRefHandler.js");
     const runtime = makeAppRuntime(
       makeGeneratedClient({
-        RepositoriesService: { listRepos: mocks.repos, recordUntrackedRepoOpen: mocks.recordOpen },
+        RepositoriesService: {
+          listRepos: mocks.repos,
+          resolveRepoItem: mocks.post,
+          recordUntrackedRepoOpen: mocks.recordOpen,
+        },
       }),
     );
+    mocks.post.mockResolvedValue({ repo_tracked: false });
+    const appOffer = vi.fn();
+    const worklistOffer = vi.fn();
     const container = document.createElement("div");
     const anchor = document.createElement("a");
     anchor.className = "item-ref";
     for (const [name, value] of Object.entries(untrackedReference)) anchor.setAttribute(name, value);
     container.appendChild(anchor);
     document.body.appendChild(container);
-    const cleanupDocument = initItemRefHandler(runtime, undefined, document);
-    const cleanupContainer = initItemRefHandler(runtime, undefined, container);
+    const cleanupDocument = initItemRefHandler(runtime, undefined, document, undefined, appOffer);
+    const cleanupContainer = initItemRefHandler(runtime, undefined, container, undefined, worklistOffer);
     await vi.waitFor(() => expect(mocks.repos).toHaveBeenCalled());
     const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     anchor.dispatchEvent(event);
+    await vi.waitFor(() => expect(worklistOffer).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(worklistOffer).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+    expect(worklistOffer).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/repo", number: 77 }));
+    expect(appOffer).not.toHaveBeenCalled();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.recordOpen).not.toHaveBeenCalled();
+    const modified = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
+    anchor.dispatchEvent(modified);
+    await vi.waitFor(() => expect(mocks.recordOpen).toHaveBeenCalledTimes(1));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.recordOpen).toHaveBeenCalledTimes(1);
     cleanupContainer();
@@ -355,44 +367,6 @@ describe("itemRefHandler", () => {
     expect(click).toEqual({ captured: false, href: "http://localhost:3000/issues/github/acme/widgets/12", target: "" });
   });
 
-  it("rejects non-http external fallbacks for untracked references", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-      "data-external-url": "javascript:alert(1)",
-    });
-
-    expect(open).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(mocks.showFlash).toHaveBeenCalledWith("other/repo is not tracked. Add it in Settings to navigate here.", {
-      tone: "danger",
-    });
-  });
-
-  it("keeps the not-tracked flash for references without an external fallback", async () => {
-    mocks.post.mockResolvedValue({ repo_tracked: false, item_type: "issue" });
-
-    await clickItemRef({
-      "data-provider": "github",
-      "data-platform-host": "github.com",
-      "data-owner": "other",
-      "data-name": "repo",
-      "data-repo-path": "other/repo",
-      "data-number": "77",
-    });
-
-    expect(mocks.showFlash).toHaveBeenCalledWith("other/repo is not tracked. Add it in Settings to navigate here.", {
-      tone: "danger",
-    });
-    expect(mocks.navigate).not.toHaveBeenCalled();
-  });
   const unsyncedForgejoPull = {
     "data-provider": "forgejo",
     "data-platform-host": "forge.example.com",

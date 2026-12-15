@@ -24,8 +24,9 @@ for backend runtime rules.
   presentation belongs in the shell. Keep compact desktop distinct from
   phone-like sizing.
 - Links: `item-ref` hrefs carry the base path while plain clicks route from data
-  attributes so prefixes apply once; explicit non-`_self` targets and untracked
-  provider links keep native navigation; late async link resolutions apply only
+  attributes so prefixes apply once; explicit non-`_self` targets keep native
+  navigation, and plain clicks on untracked links offer to add the repository;
+  late async link resolutions apply only
   while the click's URL and selection remain current (`initItemRefHandler`).
   Modified terminal links open synchronously without daemon lookup and must not
   leak to the terminal process.

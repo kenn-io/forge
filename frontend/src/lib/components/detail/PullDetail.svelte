@@ -3,9 +3,11 @@
 </script>
 
 <script lang="ts">
+  import AddRepositoryAction from "./AddRepositoryAction.svelte";
   import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
-  import { getCommentNavigation } from "../../stores/router.svelte.js";
+  import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
+  import { openAfterAdd } from "./open-after-add.js";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, tick, untrack } from "svelte";
@@ -704,6 +706,10 @@
       repositoryKey,
       repoPath,
     });
+  }
+
+  function openAddedItem(item: RoutableItemRef): void {
+    openAfterAdd(item, repoPath, "pr", navigate, retryDetailLoad);
   }
 
   let lastDetailLoadIdentity: WorkspaceItemIdentity | null = null;
@@ -2690,6 +2696,10 @@
 <svelte:window onkeydown={onActionMenuKeydown} />
 <svelte:document onmousedown={onDocumentMousedown} />
 
+{#snippet retryButton()}
+  <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+{/snippet}
+
 {#if !detailStore.isDetailLoading() && detailStore.getDetailError() !== null && (detailStore.getDetail() === null || detailMismatch)}
   <ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:detail`} shown={visible} />
 {/if}
@@ -2698,8 +2708,24 @@
   <div class="state-center"><p class="state-msg">Loading…</p></div>
 {:else if detailStore.getDetailError() !== null && (detailStore.getDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center">
-    <p class="state-msg state-msg--error">Error: {detailStore.getDetailError()}</p>
-    <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+    {#if detailStore.isDetailNotTracked()}
+      {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+        <!-- Muted, so only a failed add shows in red. -->
+        <div class="state-msg">
+          <AddRepositoryAction
+            ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
+            message={detailStore.getDetailError() ?? ""}
+            label={`Add ${repoPath}`}
+            onResolved={openAddedItem}
+            centered
+            otherActions={retryButton}
+          />
+        </div>
+      {/key}
+    {:else}
+      <p class="state-msg state-msg--error">Error: {detailStore.getDetailError()}</p>
+      {@render retryButton()}
+    {/if}
   </div>
 {:else}
   {@const detail = detailStore.getDetail()}
@@ -2734,9 +2760,24 @@
     <div class="pull-detail-wrap">
       {#if detailLoadError}
         <div class="detail-load-error" data-testid="detail-load-error">
-          {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
-          {detailStore.getDetailError()}
-          <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          {#if detailStore.isDetailNotTracked()}
+            {#if !detailMismatch}
+              <div>Couldn't refresh this pull request. Showing previously loaded content.</div>
+            {/if}
+            {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+              <AddRepositoryAction
+                ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "pr" }}
+                message={detailMismatch ? `Couldn't load this pull request: ${detailStore.getDetailError()}` : (detailStore.getDetailError() ?? "")}
+                label={`Add ${repoPath}`}
+                onResolved={openAddedItem}
+                otherActions={retryButton}
+              />
+            {/key}
+          {:else}
+            {detailMismatch ? "Couldn't load this pull request:" : "Couldn't refresh this pull request. Showing previously loaded content:"}
+            {detailStore.getDetailError()}
+            {@render retryButton()}
+          {/if}
         </div>
       {/if}
       {#if !hideTabs}

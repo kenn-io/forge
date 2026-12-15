@@ -1,0 +1,130 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import { makeGeneratedClient } from "../../testing/generated-client.js";
+import { ref, bulkAdded } from "./add-repository-fixtures.js";
+import Harness from "./AddRepositoryActionHarness.svelte";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderOffer(
+  externalUrl: string | undefined,
+  extra: {
+    client?: ReturnType<typeof makeGeneratedClient>;
+    onNavigate?: (item: unknown) => void;
+    provider?: string;
+    platformHost?: string;
+  } = {},
+) {
+  render(Harness, {
+    props: {
+      client: extra.client ?? makeGeneratedClient({}),
+      ...(extra.onNavigate ? { onNavigate: extra.onNavigate } : {}),
+      stores: { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } },
+      offer: {
+        provider: extra.provider ?? "github",
+        platformHost: extra.platformHost ?? "github.com",
+        owner: "acme",
+        name: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        itemType: "issue",
+        externalUrl,
+      },
+    },
+  });
+}
+
+it.each([
+  {
+    url: "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123",
+    expected: "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123",
+    provider: "gitea",
+  },
+  { url: "javascript:alert(1)", expected: undefined, provider: "github" },
+] as const)("offers the appropriate provider page for $provider $url", async ({ url, expected, provider }) => {
+  const open = vi.fn();
+  vi.stubGlobal("open", open);
+  renderOffer(url, { provider, ...(provider === "gitea" ? { platformHost: "gitea.example:3000" } : {}) });
+
+  if (expected !== undefined) {
+    await fireEvent.click(
+      screen.getByRole("button", { name: provider === "gitea" ? "Open on Gitea" : "Open on GitHub" }),
+    );
+    expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
+  } else {
+    await screen.findByRole("button", { name: "Add and open" });
+    expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
+  }
+});
+
+function addingClient(release: Promise<void>) {
+  return makeGeneratedClient({
+    RepositoriesService: {
+      bulkAddRepos: (async () => {
+        await release;
+        return {
+          repos: [{ provider: "github", owner: "acme", name: "widget" }],
+          added: [
+            {
+              provider: "github",
+              platform_host: "github.com",
+              owner: "acme",
+              name: "widget",
+              repo_path: "acme/widget",
+            },
+          ],
+        };
+      }) as never,
+      resolveRepoItem: (async () => ({ number: 7, item_type: "issue", repo_tracked: true })) as never,
+    },
+  });
+}
+
+it.each([false, true])("opens the added item unless the user navigated away: %s", async (navigated) => {
+  let finish: () => void = () => {};
+  const release = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const onNavigate = vi.fn();
+  renderOffer(undefined, { client: addingClient(release), onNavigate });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Add and open" }));
+  await screen.findByRole("button", { name: "Adding…" });
+  if (navigated) window.dispatchEvent(new PopStateEvent("popstate"));
+  finish();
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(onNavigate).toHaveBeenCalledTimes(navigated ? 0 : 1);
+});
+
+it("labels the dismiss button Close when opening fails after adding", async () => {
+  const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
+  let finishAdd!: () => void;
+  const release = new Promise<void>((resolve) => (finishAdd = resolve));
+  const bulkAddRepos = vi.fn(async () => {
+    await release;
+    return bulkAdded;
+  });
+  const client = makeGeneratedClient({
+    RepositoriesService: {
+      bulkAddRepos: bulkAddRepos as never,
+      resolveRepoItem: (async () => {
+        throw new Error("lookup failed");
+      }) as never,
+    },
+  });
+  render(Harness, { props: { client, stores, offer: ref } });
+
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
+  await screen.findByRole("button", { name: "Adding…" });
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  finishAdd();
+
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+});

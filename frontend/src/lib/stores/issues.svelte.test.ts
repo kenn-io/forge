@@ -390,11 +390,9 @@ describe("createIssuesStore", () => {
     await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1));
   });
 
-  it("names the untracked repository when the issue read reports it missing", async () => {
+  it("clears the not-tracked error when a provider event installs the issue", async () => {
     const problem: ProblemBody = { code: "repoNotFound", status: 404, title: "Not found", detail: "repo not found" };
-    const get = vi
-      .fn()
-      .mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
+    const get = vi.fn().mockResolvedValue(issueDetail());
     const store = createIssuesStore({
       client: makeGeneratedClient({
         IssuesService: { getIssue: get },
@@ -402,11 +400,28 @@ describe("createIssuesStore", () => {
       }),
     });
     await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
-    await vi.waitFor(() =>
-      expect(store.getIssueDetailError()).toBe(
-        "acme/widget is not tracked in Forge. Add it under Settings → Repositories, then retry.",
-      ),
+    get.mockReset().mockRejectedValue(new GeneratedProblemResponse(problem, Response.json(problem, { status: 404 })));
+    await loadIssueDetail(store, "acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
+    await vi.waitFor(() => expect(store.isIssueDetailNotTracked()).toBe(true));
+    expect(store.getIssueDetailError()).toBe("acme/widget isn't in Forge yet.");
+
+    get.mockReset().mockResolvedValue({ ...issueDetail(), issue: { ...issueDetail().issue, State: "closed" } });
+    store.startIssueDetailPolling("acme", "widget", 7, { provider: "github", repoPath: "acme/widget" });
+    expect(store.isIssueDetailNotTracked()).toBe(true);
+    await Effect.runPromise(
+      runtime!
+        .runCommand(store.refreshActiveIssueDetailEffect(), {
+          operation: "test provider refresh after add",
+          safeContext: {},
+          onFailure: () => {},
+        })
+        .await.pipe(Effect.flatMap((exit) => exit)),
     );
+
+    expect(store.getIssueDetail()?.issue.State).toBe("closed");
+    expect(store.getIssueDetailError()).toBeNull();
+    expect(store.isIssueDetailNotTracked()).toBe(false);
+    store.stopIssueDetailPolling();
   });
 
   it("does not install a response from a different repository", async () => {

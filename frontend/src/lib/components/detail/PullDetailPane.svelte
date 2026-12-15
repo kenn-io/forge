@@ -15,6 +15,10 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { reportPRViewed } from "../../app/telemetry.js";
   import { documentVisible } from "../../browser/document-visible.svelte.js";
+  import { getNavigate, getStores } from "../../context.js";
+  import { Button } from "@kenn-io/kit-ui";
+  import AddRepositoryAction from "./AddRepositoryAction.svelte";
+  import { openAfterAdd } from "./open-after-add.js";
   import PullDetail from "./PullDetail.svelte";
   import DiffFilesLayout from "../diff/DiffFilesLayout.svelte";
   import { reviewThreadsFromEvents } from "../diff/review-thread-context.js";
@@ -67,6 +71,8 @@
   }: Props = $props();
 
   const appRuntime = getAppRuntime();
+  const navigate = getNavigate();
+  const { detail: detailStore } = getStores();
   $effect(() => {
     if (visible && documentVisible() && (detail || tabKey === "files")) reportPRViewed(appRuntime, pr.provider);
   });
@@ -123,6 +129,17 @@
   function rememberFilesScroll(scrollTop: number): void {
     filesScrollPositions[scrollKey] = scrollTop;
   }
+
+  function retryDetailLoad(): void {
+    detailStore.loadDetail(pr.owner, pr.name, pr.number, {
+      sync: autoSync,
+      workflowApprovalSync,
+      provider: pr.provider,
+      platformHost: pr.platformHost,
+      repositoryKey: pr.repositoryKey,
+      repoPath: pr.repoPath,
+    });
+  }
 </script>
 
 {#if tabKey === "conversation"}
@@ -150,6 +167,22 @@
   <!-- Keyed on the PR because DiffFilesLayout holds per-file state that must not
        leak across pull requests. -->
   {#key scrollKey}
+    {#if detailStore.isDetailNotTracked(pr)}
+      <!-- The diff can't load from an untracked repository, so offer to add it here too. -->
+      <div class="not-tracked">
+        <AddRepositoryAction
+          ref={{ ...pr, itemType: "pr" }}
+          message={detailStore.getDetailError() ?? ""}
+          label={`Add ${pr.repoPath}`}
+          onResolved={(item) => openAfterAdd(item, pr.repoPath, "pr", navigate, retryDetailLoad)}
+          centered
+        >
+          {#snippet otherActions()}
+            <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
+          {/snippet}
+        </AddRepositoryAction>
+      </div>
+    {:else}
     <DiffFilesLayout
       reportErrors={true}
       owner={pr.owner}
@@ -168,5 +201,17 @@
       {keyboardActive}
       phonePresentation={phonePresentation || phoneFilesLayout}
     />
+    {/if}
   {/key}
 {/if}
+
+<style>
+  .not-tracked {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    height: 100%;
+    color: var(--text-muted);
+    font-size: var(--font-size-root);
+  }
+</style>

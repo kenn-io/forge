@@ -785,18 +785,7 @@ func (s *Handlers) ResolveItem(
 			if errors.Is(mrErr, ghclient.ErrRepoNotTracked) {
 				return nil, httpapi.Forbidden(mrErr.Error(), nil)
 			}
-			// Bitbucket reports an absent pull request as a plain not-found, as
-			// it does a 404 from a later events or checks call; a saved pull
-			// request row tells the two apart.
-			mrAbsent := errors.Is(mrErr, platform.ErrLookupNotPresent)
-			if !mrAbsent && providerKind == platform.KindBitbucket && errors.Is(mrErr, platform.ErrNotFound) {
-				_, prSaved, savedErr := s.Db.ResolveItemNumberOfType(ctx, repo.ID, number, "pr")
-				if savedErr != nil {
-					return nil, httpapi.Internal("resolve item: " + savedErr.Error())
-				}
-				mrAbsent = !prSaved
-			}
-			canFallbackToIssue := mrAbsent ||
+			canFallbackToIssue := errors.Is(mrErr, platform.ErrLookupNotPresent) ||
 				errors.Is(mrErr, platform.ErrRepositoryFeatureDisabled) ||
 				errors.Is(mrErr, platform.ErrUnsupportedCapability)
 			if !canFallbackToIssue {
@@ -814,7 +803,7 @@ func (s *Handlers) ResolveItem(
 				}
 				if (errors.Is(issueErr, platform.ErrUnsupportedCapability) ||
 					errors.Is(issueErr, platform.ErrRepositoryFeatureDisabled)) &&
-					mrAbsent {
+					errors.Is(mrErr, platform.ErrLookupNotPresent) {
 					return nil, httpapi.NotFound(httpapi.CodeNotFound, "item not found", nil)
 				}
 				return nil, httpapi.ProviderCallProblemWithDetail(

@@ -1331,6 +1331,8 @@ type resolveBitbucketProvider struct {
 	*serverfake.ApiTestGitLabProvider
 	// eventsMissing makes this pull request's events call 404 after its row saves.
 	eventsMissing int
+	probeFails    atomic.Bool
+	issueCalls    atomic.Int32
 }
 
 var (
@@ -1365,10 +1367,18 @@ func (p *resolveBitbucketProvider) GetIssue(
 	ref platform.RepoRef,
 	number int,
 ) (platform.Issue, error) {
+	p.issueCalls.Add(1)
 	if !slices.ContainsFunc(p.Issues, func(issue platform.Issue) bool { return issue.Number == number }) {
 		return platform.Issue{}, platform.ErrNotFound
 	}
 	return p.ApiTestGitLabProvider.GetIssue(ctx, ref, number)
+}
+
+func (p *resolveBitbucketProvider) GetRepository(ctx context.Context, ref platform.RepoRef) (platform.Repository, error) {
+	if p.probeFails.Load() {
+		return platform.Repository{}, errors.New("repository probe failed")
+	}
+	return p.ApiTestGitLabProvider.GetRepository(ctx, ref)
 }
 
 // TestResolveItem_SyncsUnsyncedItemsAcrossProviders verifies on-demand item
@@ -1703,7 +1713,8 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 				LastActivityAt: now,
 			}},
 		}
-		registry, err := platform.NewRegistry(&resolveBitbucketProvider{ApiTestGitLabProvider: provider, eventsMissing: 7})
+		bitbucket := &resolveBitbucketProvider{ApiTestGitLabProvider: provider, eventsMissing: 7}
+		registry, err := platform.NewRegistry(bitbucket)
 		require.NoError(err)
 		database := dbtest.Open(t)
 		repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{
@@ -1806,6 +1817,18 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 		issue, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 7)
 		require.NoError(err)
 		require.Nil(issue, "a later 404 must not save the same-numbered issue")
+
+		// An unsuccessful repository probe cannot prove the pull request is absent.
+		bitbucket.probeFails.Store(true)
+		issueCalls := bitbucket.issueCalls.Load()
+		failedProbe, err := client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
+			PathParams: &generated.ResolveRepoItemPath{
+				Provider: "bitbucket", Owner: "acme", Name: "widgets", Number: 999,
+			},
+		})
+		require.Error(err)
+		require.NotNil(failedProbe)
+		require.Equal(issueCalls, bitbucket.issueCalls.Load(), "a failed repository probe must not trigger issue lookup")
 	})
 }
 

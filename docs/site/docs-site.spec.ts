@@ -560,27 +560,38 @@ test("serves llms.txt and markdown twins for machine readers", async ({ page }) 
   expect(await changelog.text()).toContain("v0.10.0");
 });
 
-test("exposes Open Graph and Twitter social card metadata and serves the 1200x630 image", async ({ page }) => {
+test("offers wide and square Open Graph images and a wide Twitter card", async ({ page }) => {
+  const images = [
+    { path: "/og.png", width: 1200, height: 630 },
+    { path: "/og-square.png", width: 1200, height: 1200 },
+  ];
   for (const route of ["/", "/guide/"]) {
     await page.goto(route);
-    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", "https://forge.kenn.io/og.png");
-    await expect(page.locator('meta[property="og:image:width"]')).toHaveAttribute("content", "1200");
-    await expect(page.locator('meta[property="og:image:height"]')).toHaveAttribute("content", "630");
-    const alt = await page.locator('meta[property="og:image:alt"]').getAttribute("content");
-    expect(alt).toContain("Kenn Forge");
+    const metadata = await page
+      .locator('meta[property^="og:image"]')
+      .evaluateAll((tags) => tags.map((tag) => [tag.getAttribute("property"), tag.getAttribute("content")]));
+    expect(metadata).toEqual(
+      images.flatMap(({ path, width, height }) => [
+        ["og:image", `https://forge.kenn.io${path}`],
+        ["og:image:width", String(width)],
+        ["og:image:height", String(height)],
+        ["og:image:alt", expect.stringContaining("Kenn Forge")],
+      ]),
+    );
     await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute("content", "summary_large_image");
     await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute("content", "https://forge.kenn.io/og.png");
   }
 
-  const response = await page.request.get("/og.png");
-  expect(response.ok()).toBe(true);
-  expect(response.headers()["content-type"]).toMatch(/^image\/png\b/);
-
-  const dimensions = await page.evaluate(async () => {
-    const img = new Image();
-    img.src = "/og.png";
-    await img.decode();
-    return { width: img.naturalWidth, height: img.naturalHeight };
-  });
-  expect(dimensions).toEqual({ width: 1200, height: 630 });
+  for (const { path, width, height } of images) {
+    const response = await page.request.get(path);
+    expect(response.ok()).toBe(true);
+    expect(response.headers()["content-type"]).toMatch(/^image\/png\b/);
+    const dimensions = await page.evaluate(async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      return { width: img.naturalWidth, height: img.naturalHeight };
+    }, path);
+    expect(dimensions).toEqual({ width, height });
+  }
 });

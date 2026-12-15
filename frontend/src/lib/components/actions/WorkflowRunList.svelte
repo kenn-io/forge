@@ -111,7 +111,7 @@
 {/snippet}
 
 <div class="workflow-runs">
-  <Table ariaLabel="Workflow runs" scroll="page" zebra={false} class="workflow-runs__table">
+  <Table aria-label="Workflow runs" scroll="page" zebra={false} class="workflow-runs__table">
     {#snippet header()}
       <TableHeaderCell label="Run" sortable sortDirection={directionFor("run")} onsort={() => sortBy("run")} />
       <TableHeaderCell label="Branch" class="runs-col-branch" sortable sortDirection={directionFor("branch")} onsort={() => sortBy("branch")} />

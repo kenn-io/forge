@@ -9,7 +9,9 @@
   let { owner, subject }: Props = $props();
 </script>
 
-<p class="owner-notice" data-owner={owner}>{subject} is managed by {settingsOwnerName(owner)}.</p>
+{#if owner === "hub"}
+  <p class="owner-notice" data-owner={owner}>{subject} is managed by {settingsOwnerName(owner)}.</p>
+{/if}
 
 <style>
   .owner-notice {

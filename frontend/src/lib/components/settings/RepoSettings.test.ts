@@ -146,6 +146,12 @@ describe("RepoSettings", () => {
     expect(screen.getByText("Repository sync inventory is managed by the fleet hub.")).toBeTruthy();
   });
 
+  it("omits the ownership notice on a local Forge", () => {
+    renderRepoSettings({ repos: [], onUpdate: vi.fn(), owner: "local" });
+
+    expect(screen.queryByText(/managed by/)).toBeNull();
+  });
+
   it("renders the glob count and refresh action", () => {
     renderRepoSettings({
       repos: [

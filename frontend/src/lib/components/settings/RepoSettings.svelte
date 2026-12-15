@@ -340,7 +340,6 @@
     >Add repositories…</Button>
     <AddLocalRepositoryLink />
   </div>
-  <p>Preview a glob, filter results, and add selected repositories as exact entries.</p>
 </div>
 
 <RepoImportModal
@@ -549,7 +548,6 @@
 <style>
   .repo-import-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border-muted); }
   .repo-import-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-  .repo-import-entry p { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .repo-suggestions { display: flex; flex-direction: column; padding-bottom: 12px; border-bottom: 1px solid var(--border-muted); }
   .repo-suggestions > p { margin: 8px 0 0; color: var(--text-muted); font-size: var(--font-size-sm); }
   .suggestion-meta { color: var(--text-muted); font-size: var(--font-size-sm); }

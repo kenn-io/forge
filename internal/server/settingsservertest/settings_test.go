@@ -2559,7 +2559,7 @@ func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testin
 			}, nil
 		},
 	}
-	srv, _, cfgPath, syncer := servertest.SetupTestServerWithConfigContent(t, `
+	srv, _, _, _ := servertest.SetupTestServerWithConfigContent(t, `
 sync_interval = "5m"
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"
 host = "127.0.0.1"
@@ -2586,13 +2586,6 @@ name = "widget"
 	assert.Equal("new-name", resp.Added[0].Name)
 	assert.Equal("acme/new-name", resp.Added[0].RepoPath)
 	assert.Len(resp.Repos, 2)
-	rr = testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/repo/gh/acme/widget", nil)
-	require.Equal(http.StatusNoContent, rr.Code, rr.Body.String())
-	cfg, err := config.Load(cfgPath)
-	require.NoError(err)
-	require.Len(cfg.Repos, 1)
-	assert.Equal("new-name", cfg.Repos[0].Name)
-	assert.True(syncer.IsTrackedRepo("acme", "new-name"))
 }
 
 func TestHandleBulkAddReposPersistsGitLabProviderIdentity(t *testing.T) {

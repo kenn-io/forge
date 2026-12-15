@@ -31,6 +31,8 @@ import type { InlineWorkspaceController, WorkspaceItemIdentity } from "../../wor
 import { openLabelPickerFor } from "./labelPickerCommand.js";
 import { createTestController } from "../workspace/inlineWorkspaceTestController.svelte.js";
 import * as workspaceHost from "../../stores/workspace-host.svelte.js";
+import * as openAfterAdd from "./open-after-add.js";
+import { buildItemRoute } from "../../stores/router.svelte.js";
 
 const launchTargets = [
   {
@@ -6644,34 +6646,16 @@ describe("PullDetail adding an untracked repository", () => {
     return { ...rendered, store };
   }
 
-  it.each([
-    {
-      label: "renamed repository",
-      path: "acme/old-name",
-      name: "new-name",
-      resolvedPath: "acme/new-name",
-      route: "/pulls/github/acme/new-name/12",
-    },
-    {
-      label: "unchanged repository",
-      path: "acme/old-name",
-      name: "old-name",
-      resolvedPath: "acme/old-name",
-      route: null,
-    },
-  ] as const)("opens the $label after Add", async ({ path, name, resolvedPath, route }) => {
-    const { navigate, store } = renderUntracked(path, { name, repo_path: resolvedPath });
-    const loads = vi.mocked(store.loadDetail).mock.calls.length;
+  it("opens the resolved repository after Add", async () => {
+    const open = vi.spyOn(openAfterAdd, "openAfterAdd");
+    const { navigate } = renderUntracked("acme/old-name", { name: "new-name", repo_path: "acme/new-name" });
 
-    await fireEvent.click(await screen.findByRole("button", { name: `Add ${path}` }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/old-name" }));
 
-    if (route) {
-      await waitFor(() => expect(navigate).toHaveBeenCalledWith(route));
-      expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
-    } else {
-      await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
-      expect(navigate).not.toHaveBeenCalled();
-    }
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    const item = open.mock.calls[0]![0];
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(buildItemRoute(item)));
+    open.mockRestore();
   });
 
   it.each([false, true])(

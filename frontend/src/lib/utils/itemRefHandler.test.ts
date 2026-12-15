@@ -286,14 +286,12 @@ describe("itemRefHandler", () => {
       { button: 0, ctrlKey: true },
       true,
       "https://github.com/other/repo/issues/77",
-      "https://github.com/other/repo/issues/77",
     ],
     [
       "cmd-click",
       "click",
       { button: 0, metaKey: true },
       true,
-      "https://github.com/other/repo/issues/77",
       "https://github.com/other/repo/issues/77",
     ],
     [
@@ -302,7 +300,6 @@ describe("itemRefHandler", () => {
       { button: 0, shiftKey: true },
       true,
       "https://github.com/other/repo/issues/77",
-      "https://github.com/other/repo/issues/77",
     ],
     [
       "middle click",
@@ -310,14 +307,12 @@ describe("itemRefHandler", () => {
       { button: 1 },
       true,
       "https://github.com/other/repo/issues/77",
-      "https://github.com/other/repo/issues/77",
     ],
     [
       "context menu",
       "contextmenu",
       { button: 2 },
       false,
-      "https://github.com/other/repo/issues/77",
       "https://github.com/other/repo/issues/77",
     ],
     [
@@ -340,7 +335,7 @@ describe("itemRefHandler", () => {
       );
     expect(click).toEqual({
       captured: false,
-      href,
+      href: href ?? externalUrl,
       target: "",
     });
     expect(mocks.post).not.toHaveBeenCalled();

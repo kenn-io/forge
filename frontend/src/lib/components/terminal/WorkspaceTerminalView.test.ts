@@ -1529,6 +1529,7 @@ describe("WorkspaceTerminalView", () => {
       mocks.offerAddRepository.mockReset();
       const repo = { ...workspaceResponse.repo, platform_repo_id: 101 };
       const saves: string[] = [];
+      const runCommand = vi.spyOn(mocks.runtime, "runCommand");
       const originalFetch = globalThis.fetch;
       vi.stubGlobal("fetch", async (input: Request | URL | string, init?: RequestInit) => {
         const request = input instanceof Request ? input : new Request(input, init);
@@ -1573,6 +1574,7 @@ describe("WorkspaceTerminalView", () => {
         );
       }
       const onNavigate = mocks.offerAddRepository.mock.calls[0]![1];
+      const commandsBefore = runCommand.mock.results.length;
       onNavigate({
         itemType: "issue",
         provider: "github",
@@ -1582,7 +1584,10 @@ describe("WorkspaceTerminalView", () => {
         repoPath: "acme/other",
         number: 7,
       });
+      const commands = runCommand.mock.results.slice(commandsBefore).map((result) => result.value);
+      await Promise.all(commands.map((command) => command.exit));
       if (laterAction === "workspace switch") {
+        expect(commands).toHaveLength(0);
         expect(saves).toEqual([]);
         expect(screen.queryByText("Issue acme/other#7")).toBeNull();
       } else {

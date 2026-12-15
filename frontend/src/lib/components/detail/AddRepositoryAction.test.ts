@@ -59,56 +59,46 @@ function badRequest(detail: string): never {
   throw new GeneratedProblemResponse(problem, Response.json(problem, { status: 400 }));
 }
 
-it.each([
-  {
-    label: "renamed repository",
-    input: oldLink,
-    repos: [{ provider: "github", owner: "other", name: "new-name" }],
-    added: [renamed],
-    expected: "other/new-name",
-  },
-])(
-  "adds the $label, updates configured repositories, and opens the item",
-  async ({ input, repos, added, expected }) => {
-    const onResolved = vi.fn();
-    const listRepos = vi.fn(() => new Promise<never>(() => {}));
-    const { stores, bulkAddRepos, resolveRepoItem } = setup(
-      {
-        bulkAddRepos: async () => ({ repos, added }),
-        listRepos,
-        resolveRepoItem: async (params: { name: string }) =>
-          params.name === added[0]!.name
-            ? { number: 77, item_type: "pr", repo_tracked: true }
-            : { number: 77, repo_tracked: false },
-      },
-      { ref: input, label: `Add ${input.repoPath}`, onResolved },
-    );
+it("adds a renamed repository, updates configured repositories, and opens the item", async () => {
+  const repos = [{ provider: "github", owner: "other", name: "new-name" }];
+  const onResolved = vi.fn();
+  const listRepos = vi.fn(() => new Promise<never>(() => {}));
+  const { stores, bulkAddRepos, resolveRepoItem } = setup(
+    {
+      bulkAddRepos: async () => ({ repos, added: [renamed] }),
+      listRepos,
+      resolveRepoItem: async (params: { name: string }) =>
+        params.name === renamed.name
+          ? { number: 77, item_type: "pr", repo_tracked: true }
+          : { number: 77, repo_tracked: false },
+    },
+    { ref: oldLink, label: `Add ${oldLink.repoPath}`, onResolved },
+  );
 
-    await fireEvent.click(screen.getByRole("button", { name: `Add ${input.repoPath}` }));
+  await fireEvent.click(screen.getByRole("button", { name: `Add ${oldLink.repoPath}` }));
 
-    await waitFor(() =>
-      expect(onResolved).toHaveBeenCalledWith(
-        expect.objectContaining({ itemType: "pr", repoPath: expected, number: 77 }),
-      ),
-    );
-    expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(repos);
-    expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
-    await waitFor(() => expect(listRepos).toHaveBeenCalled());
-    expect(resolveRepoItem).toHaveBeenCalledWith(
-      expect.objectContaining({ owner: "other", name: added[0]!.name }),
-      expect.anything(),
-      expect.anything(),
-    );
-    expect(bulkAddRepos).toHaveBeenCalledWith(
-      {
-        repos: [
-          { provider: "github", host: "github.com", owner: "other", name: input.name, repo_path: input.repoPath },
-        ],
-      },
-      expect.anything(),
-    );
-  },
-);
+  await waitFor(() =>
+    expect(onResolved).toHaveBeenCalledWith(
+      expect.objectContaining({ itemType: "pr", repoPath: "other/new-name", number: 77 }),
+    ),
+  );
+  expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(repos);
+  expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
+  await waitFor(() => expect(listRepos).toHaveBeenCalled());
+  expect(resolveRepoItem).toHaveBeenCalledWith(
+    expect.objectContaining({ owner: "other", name: renamed.name }),
+    expect.anything(),
+    expect.anything(),
+  );
+  expect(bulkAddRepos).toHaveBeenCalledWith(
+    {
+      repos: [
+        { provider: "github", host: "github.com", owner: "other", name: oldLink.name, repo_path: oldLink.repoPath },
+      ],
+    },
+    expect.anything(),
+  );
+});
 
 it("shows why an add failed, and the add button adds again before opening", async () => {
   const onResolved = vi.fn();

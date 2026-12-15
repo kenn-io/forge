@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -30,7 +29,6 @@ func (s *Server) applyBulkExactRepos(
 		}
 		existing[key] = struct{}{}
 		addConfigs = append(addConfigs, repo.Config)
-		repo.Ref.ConfiguredRepoPath = cmp.Or(repo.Config.RepoPath, repo.Config.FullName())
 		addRefs = append(addRefs, repo.Ref)
 	}
 	if len(addConfigs) == 0 {

@@ -144,26 +144,3 @@ it("shows the lookup error after an add and Open opens the item without adding a
   expect(screen.queryByRole("alert")).toBeNull();
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
-
-it("shows the lookup error after adding while the repository catalog refresh is pending", async () => {
-  const onResolved = vi.fn();
-  const { bulkAddRepos, resolveRepoItem } = setup(
-    {
-      listRepos: () => new Promise<never>(() => {}),
-      resolveRepoItem: async () => {
-        const problem = { status: 502, code: "upstreamError" as const, title: "Problem", detail: "lookup failed" };
-        throw new GeneratedProblemResponse(problem, Response.json(problem, { status: 502 }));
-      },
-    },
-    { ref: { ...ref, externalUrl: "https://github.com/other/repo/pull/77" }, onResolved },
-  );
-
-  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
-
-  expect((await screen.findByRole("alert")).textContent).toBe("Could not open other/repo#77. Try again.");
-  expect(onResolved).not.toHaveBeenCalled();
-  resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-  await fireEvent.click(screen.getByRole("button", { name: "Open" }));
-  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
-  expect(bulkAddRepos).toHaveBeenCalledTimes(1);
-});

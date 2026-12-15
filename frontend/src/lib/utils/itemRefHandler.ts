@@ -84,9 +84,8 @@ export function isTrackedItemReference(ref: ResolvableItemReference, repos: Read
 }
 
 // A reference resolves to an in-app item, to its provider page when Forge has
-// not synced the item or cannot look up an untracked one, or to a message
-// saying why it cannot open. Callers decide whether the result is still current
-// before acting on it.
+// not synced the item, or to a message saying why it cannot open. Callers
+// decide whether the result is still current before acting on it.
 export type ItemReferenceResolution =
   | { readonly kind: "item"; readonly item: RoutableItemRef }
   | { readonly kind: "providerPage"; readonly url: string }
@@ -112,8 +111,7 @@ export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
     return yield* Effect.sync((): ItemReferenceResolution => {
       if ("problem" in result) {
         const providerURL = safeExternalURL(ref.externalUrl);
-        // The catalog omits hidden repositories, so only a 404 shows Forge has no page for the item.
-        if (providerURL && result.problem.status === 404) {
+        if (result.problem.status === 404 && providerURL) {
           return { kind: "providerPage", url: providerURL };
         }
         return {

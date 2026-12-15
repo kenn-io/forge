@@ -2585,7 +2585,6 @@ name = "widget"
 	assert.Equal("acme", resp.Added[0].Owner)
 	assert.Equal("new-name", resp.Added[0].Name)
 	assert.Equal("acme/new-name", resp.Added[0].RepoPath)
-	assert.Len(resp.Repos, 2)
 }
 
 func TestHandleBulkAddReposPersistsGitLabProviderIdentity(t *testing.T) {

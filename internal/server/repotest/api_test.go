@@ -1789,7 +1789,7 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 
 		// A 404 after PR #7 saves isn't an absent pull request, so it can't
 		// fetch and save Issue #7 in its place.
-		_, err = client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
+		failedResp, err := client.HTTP.ResolveRepoItemWithResponse(ctx, &generated.ResolveRepoItemRequestOptions{
 			PathParams: &generated.ResolveRepoItemPath{
 				Provider: "bitbucket",
 				Owner:    "acme",
@@ -1798,6 +1798,11 @@ func TestResolveItem_SyncsUnsyncedItemsAcrossProviders(t *testing.T) {
 			},
 		})
 		require.Error(err)
+		require.NotNil(failedResp)
+		require.Equal(http.StatusNotFound, failedResp.StatusCode)
+		pr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+		require.NoError(err)
+		require.NotNil(pr)
 		issue, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 7)
 		require.NoError(err)
 		require.Nil(issue, "a later 404 must not save the same-numbered issue")

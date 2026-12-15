@@ -1520,7 +1520,7 @@ describe("WorkspaceTerminalView", () => {
   });
 
   it.each(["workspace switch", "no superseding action"] as const)(
-    "opens an added repository's item when the offering workspace remains selected: %s",
+    "opens an added repository's item only while the offering workspace stays selected: %s",
     async (laterAction) => {
       const previousPath = window.location.pathname + window.location.search + window.location.hash;
       onTestFinished(() => navigate(previousPath));

@@ -114,7 +114,7 @@ it("shows why an add failed, and the add button adds again before opening", asyn
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it("shows the lookup error after an add and Open opens the item without adding again when the add response is lost", async () => {
+it("shows the lookup error after adding and opens the item without adding again", async () => {
   const onResolved = vi.fn();
   const { bulkAddRepos, resolveRepoItem } = setup(
     {
@@ -143,24 +143,4 @@ it("shows the lookup error after an add and Open opens the item without adding a
   await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
-});
-
-it("refreshes configured repositories, sync status, and the catalog when the dialog closes during a successful add", async () => {
-  let finishAdd!: (value: unknown) => void;
-  const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
-  const bulkAddRepos = vi.fn(() => new Promise((resolve) => (finishAdd = resolve)));
-  const listRepos = vi.fn(async () => []);
-  const client = makeGeneratedClient({
-    RepositoriesService: { bulkAddRepos: bulkAddRepos as never, listRepos: listRepos as never },
-  });
-  render(Harness, { props: { client, stores, offer: ref } });
-
-  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
-  await waitFor(() => expect(bulkAddRepos).toHaveBeenCalledTimes(1));
-  await fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  finishAdd(bulkAdded);
-
-  await waitFor(() => expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos));
-  expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
-  expect(listRepos).toHaveBeenCalled();
 });

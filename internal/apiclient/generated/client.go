@@ -72076,7 +72076,7 @@ type BulkAddReposResult struct {
 	Acp      ACP      `json:"acp"`
 	Activity Activity `json:"activity"`
 
-	// Added Resolved repositories, with names reflecting the provider's current names.
+	// Added Newly added repositories, with names reflecting the provider's current names.
 	Added         []AddedRepo                   `json:"added"`
 	Agents        []Agent                       `json:"agents"`
 	AirplaneMode  bool                          `json:"airplane_mode"`

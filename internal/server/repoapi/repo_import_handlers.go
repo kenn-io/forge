@@ -63,10 +63,10 @@ type bulkAddReposRequest struct {
 
 type BulkAddReposOutput = httpapi.CreatedOutput[BulkAddReposResult]
 
-// BulkAddReposResult is the settings snapshot and resolved repositories.
+// BulkAddReposResult is the settings snapshot and newly added repositories.
 type BulkAddReposResult struct {
 	spokeapi.SettingsResponse
-	Added []AddedRepo `json:"added" nullable:"false" doc:"Resolved repositories, with names reflecting the provider's current names."`
+	Added []AddedRepo `json:"added" nullable:"false" doc:"Newly added repositories, with names reflecting the provider's current names."`
 }
 
 // AddedRepo is one repository returned by a bulk add.
@@ -215,16 +215,6 @@ func ConfiguredRepoImportKey(repo config.Repo) string {
 		return ""
 	}
 	return provider + "\x00" + host + "\x00" + strings.ToLower(repoPath)
-}
-
-// ConfigNamesRepo reports whether set holds the repo under its current path or
-// under the requested path, which differs after a provider rename.
-func ConfigNamesRepo(set map[string]struct{}, repo ResolvedBulkRepo) bool {
-	requested := repo.Config
-	requested.RepoPath = repo.Ref.ConfiguredRepoPath
-	_, current := set[ConfiguredRepoImportKey(repo.Config)]
-	_, previous := set[ConfiguredRepoImportKey(requested)]
-	return current || previous
 }
 
 func repoRefImportKey(ref ghclient.RepoRef) string {
@@ -503,7 +493,7 @@ func (s *Handlers) PreviewRepos(
 func ValidateBulkExactRepos(
 	ctx context.Context,
 	syncer *ghclient.Syncer,
-	candidates []config.Repo, configured map[string]struct{},
+	candidates []config.Repo,
 ) ([]ResolvedBulkRepo, error) {
 	seenInput := make(map[string]struct{}, len(candidates))
 	seenResolved := make(map[string]struct{}, len(candidates))
@@ -516,9 +506,7 @@ func ValidateBulkExactRepos(
 		seenInput[key] = struct{}{}
 
 		_, refs, err := syncer.ResolveConfiguredRepo(ctx, candidate)
-		if _, ok := configured[key]; ok && err != nil {
-			continue // a stale configured entry must not fail the batch
-		} else if err != nil {
+		if err != nil {
 			return nil, err
 		}
 		if len(refs) != 1 {
@@ -533,7 +521,8 @@ func ValidateBulkExactRepos(
 			continue
 		}
 		seenResolved[resolvedKey] = struct{}{}
-		resolved = append(resolved, ResolvedBulkRepo{Config: configFromResolvedRepo(candidate, ref), Ref: ref})
+		cfg := configFromResolvedRepo(candidate, ref)
+		resolved = append(resolved, ResolvedBulkRepo{Config: cfg, Ref: ref})
 	}
 	return resolved, nil
 }

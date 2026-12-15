@@ -28,7 +28,7 @@ export interface BulkAddReposResult {
   readonly $schema?: string;
   acp: Acp;
   activity: Activity;
-  /** Resolved repositories, with names reflecting the provider's current names. */
+  /** Newly added repositories, with names reflecting the provider's current names. */
   added: AddedRepo[];
   agents: Agent[];
   airplane_mode: boolean;

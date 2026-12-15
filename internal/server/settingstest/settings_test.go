@@ -27,7 +27,6 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/forge/internal/server/repoapi"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -471,7 +470,7 @@ func TestHandlePreviewReposRejectsInvalidPattern(t *testing.T) {
 	assert.Contains(rr.Body.String(), "invalid glob pattern")
 }
 
-func TestHandleBulkAddReposSucceedsWhenAllAlreadyConfigured(t *testing.T) {
+func TestHandleBulkAddReposReturnsAlreadyConfiguredWhenAllSkippedBeforeValidation(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
 	require := require.New(t)
@@ -504,13 +503,8 @@ name = "api"
 		},
 	})
 
-	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	var result struct {
-		Added []repoapi.AddedRepo `json:"added"`
-	}
-	require.NoError(json.NewDecoder(rr.Body).Decode(&result))
-	require.Len(result.Added, 1)
-	assert.Equal("api", result.Added[0].Name)
+	require.Equal(http.StatusBadRequest, rr.Code, rr.Body.String())
+	assert.Contains(rr.Body.String(), "all selected repositories are already configured")
 }
 
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients

@@ -279,17 +279,18 @@ describe("itemRefHandler", () => {
     "data-external-url": "https://github.com/other/repo/issues/77",
   };
 
-  it.each([
-    { tracked: true, routes: [["/issues/github/other/repo/77"]], offers: [] },
-  ])("routes or offers a repository missing from the list (tracked=$tracked)", async ({ tracked, routes, offers }) => {
-    const onNotTracked = vi.fn();
-    mocks.post.mockResolvedValue({ repo_tracked: tracked, item_type: "issue" });
+  it.each([{ tracked: true, routes: [["/issues/github/other/repo/77"]], offers: [] }])(
+    "routes or offers a repository missing from the list (tracked=$tracked)",
+    async ({ tracked, routes, offers }) => {
+      const onNotTracked = vi.fn();
+      mocks.post.mockResolvedValue({ repo_tracked: tracked, item_type: "issue" });
 
-    await clickItemRef(untrackedReference, [], undefined, onNotTracked);
+      await clickItemRef(untrackedReference, [], undefined, onNotTracked);
 
-    expect(mocks.navigate.mock.calls).toEqual(routes);
-    expect(onNotTracked.mock.calls).toEqual(offers);
-  });
+      expect(mocks.navigate.mock.calls).toEqual(routes);
+      expect(onNotTracked.mock.calls).toEqual(offers);
+    },
+  );
 
   it.each([
     [

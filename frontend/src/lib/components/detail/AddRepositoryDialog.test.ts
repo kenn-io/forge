@@ -100,34 +100,35 @@ it.each([false, true])("opens the added item unless the user navigated away: %s"
   expect(onNavigate).toHaveBeenCalledTimes(navigated ? 0 : 1);
 });
 
-it.each([
-  { label: "recovery returns no repository details", recovered: true },
-])("labels the dismiss button Close when opening fails and $label", async ({ recovered }) => {
-  const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
-  const client = makeGeneratedClient({
-    SettingsService: {
-      getSettings: (async () => ({
-        repos: [{ ...addedRepos[0], platform_host: "github.com", repo_path: "other/repo" }],
-      })) as never,
-    },
-    RepositoriesService: {
-      bulkAddRepos: (async () => {
-        if (recovered) throw new TypeError("response lost after commit");
-        return bulkAdded;
-      }) as never,
-      listRepos: (async () => []) as never,
-      resolveRepoItem: (async () => ({ number: 77, repo_tracked: false })) as never,
-    },
-  });
-  render(Harness, { props: { client, stores, offer: ref } });
+it.each([{ label: "recovery returns no repository details", recovered: true }])(
+  "labels the dismiss button Close when opening fails and $label",
+  async ({ recovered }) => {
+    const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
+    const client = makeGeneratedClient({
+      SettingsService: {
+        getSettings: (async () => ({
+          repos: [{ ...addedRepos[0], platform_host: "github.com", repo_path: "other/repo" }],
+        })) as never,
+      },
+      RepositoriesService: {
+        bulkAddRepos: (async () => {
+          if (recovered) throw new TypeError("response lost after commit");
+          return bulkAdded;
+        }) as never,
+        listRepos: (async () => []) as never,
+        resolveRepoItem: (async () => ({ number: 77, repo_tracked: false })) as never,
+      },
+    });
+    render(Harness, { props: { client, stores, offer: ref } });
 
-  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
-  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
 
-  await screen.findByRole("alert");
-  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
-});
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  },
+);
 
 it("refreshes configured repositories, sync status, and the catalog when the dialog closes during a successful add", async () => {
   let finishAdd!: (value: unknown) => void;

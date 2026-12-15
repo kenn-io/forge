@@ -124,9 +124,7 @@ it("shows why an add failed, and the add button adds again before opening", asyn
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it.each([
-  { label: "the add response is lost", recovered: true },
-])(
+it.each([{ label: "the add response is lost", recovered: true }])(
   "shows the lookup error after an add and Open opens the item without adding again when $label",
   async ({ recovered }) => {
     const onResolved = vi.fn();

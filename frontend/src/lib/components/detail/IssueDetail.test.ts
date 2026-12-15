@@ -340,9 +340,7 @@ describe("IssueDetail activity view", () => {
     }
   });
 
-  it.each([
-    { label: "full page", keepDetailWhenNotTracked: false },
-  ])(
+  it.each([{ label: "full page", keepDetailWhenNotTracked: false }])(
     "offers Retry beside Add on the $label, for a repository added elsewhere",
     async ({ keepDetailWhenNotTracked }) => {
       const { issuesStore } = renderIssueDetail(issueDetail(), undefined, {

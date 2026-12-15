@@ -686,7 +686,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 api.client.RepositoriesService.bulkAddRepos({ repos: [...command.repos] }, { signal }),
               ),
               (snapshot) => command.repos.every((repo) => containsRepoInput(snapshot, repo)),
-              (snapshot) => ({ ...snapshot, added: [] }),
+              (snapshot) => ({ ...snapshot, added: [], resolved: [] }),
             );
             return { _tag: "BulkAdded", result: settings } as const;
           }
@@ -728,7 +728,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                     api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
                   ),
                   (settings) => containsExactRepo(settings, owner, name, options),
-                  (settings) => ({ ...settings, added: [] }),
+                  (settings) => ({ ...settings, added: [], resolved: [] }),
                 )).added.length === 0;
             }
             const settings = yield* api

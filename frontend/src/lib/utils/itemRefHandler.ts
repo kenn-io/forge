@@ -109,12 +109,11 @@ export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
       Effect.map((data) => ({ data }) as const),
       Effect.catchTag("ApiProblemError", ({ problem }) => Effect.succeed({ problem } as const)),
     );
-    const repos = (yield* RepositoryReads).snapshot ?? [];
     return yield* Effect.sync((): ItemReferenceResolution => {
       if ("problem" in result) {
         const providerURL = safeExternalURL(ref.externalUrl);
-        // Forge has no page for an untracked item; an empty catalog may be stale, so it can't show that.
-        if (providerURL && (result.problem.status === 404 || (repos.length && !isTrackedItemReference(ref, repos)))) {
+        // The catalog omits hidden repositories, so only a 404 shows Forge has no page for the item.
+        if (providerURL && result.problem.status === 404) {
           return { kind: "providerPage", url: providerURL };
         }
         return {

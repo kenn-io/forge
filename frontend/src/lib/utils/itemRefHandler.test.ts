@@ -383,13 +383,13 @@ describe("itemRefHandler", () => {
     throw new GeneratedProblemResponse(problem, Response.json(problem, { status }));
   }
 
-  it("opens an untracked provider link when the lookup fails", async () => {
+  it("shows a lookup error for a repository missing from a non-empty catalog, which hides some tracked repositories", async () => {
     mocks.post.mockImplementation(() => problemResponse(502, "upstreamError"));
 
     await clickItemRef(untrackedReference);
 
-    expect(mocks.navigateToURL).toHaveBeenCalledWith("https://github.com/other/repo/issues/77");
-    expect(mocks.showFlash).not.toHaveBeenCalled();
+    expect(mocks.showFlash).toHaveBeenCalledWith("Could not open other/repo#77. Try again.", { tone: "danger" });
+    expect(mocks.navigateToURL).not.toHaveBeenCalled();
   });
 
   it("shows a lookup error when a tracked repository is absent from the catalog", async () => {

@@ -415,6 +415,15 @@ describe("itemRefHandler", () => {
     throw new GeneratedProblemResponse(problem, Response.json(problem, { status }));
   }
 
+  it("opens an untracked provider link when the lookup fails", async () => {
+    mocks.post.mockImplementation(() => problemResponse(502, "upstreamError"));
+
+    await clickItemRef(untrackedReference);
+
+    expect(mocks.navigateToURL).toHaveBeenCalledWith("https://github.com/other/repo/issues/77");
+    expect(mocks.showFlash).not.toHaveBeenCalled();
+  });
+
   it("opens the provider page when a tracked repository has not synced the item", async () => {
     mocks.post.mockImplementation(() => problemResponse(404, "notFound"));
 

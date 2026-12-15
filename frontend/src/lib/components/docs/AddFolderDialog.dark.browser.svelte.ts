@@ -36,7 +36,7 @@ describe("AddFolderDialog in dark mode", () => {
     await render(AddFolderDialogTestHarness, { props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn() } });
 
     const listing = await vi.waitFor(() => {
-      const node = document.querySelector(".picker-error");
+      const node = document.querySelector(".kit-folder-browser__error p");
       expect(node?.textContent).toContain("folder listing unavailable");
       return node!;
     });
@@ -45,7 +45,7 @@ describe("AddFolderDialog in dark mode", () => {
     await page.getByPlaceholder("~/Notes").fill("/mock/notes");
     await page.getByRole("button", { name: "Add folder" }).click();
     const alert = await vi.waitFor(() => {
-      const node = document.querySelector('[role="alert"]');
+      const node = document.querySelector(".modal-error");
       expect(node?.textContent).toContain("already exists");
       return node!;
     });
@@ -53,16 +53,17 @@ describe("AddFolderDialog in dark mode", () => {
     expect(textLuminance(alert)).toBeGreaterThan(0.4);
   });
 
-  it("collapses the folder list while a listing error shows, so the dialog's actions stay in view", async () => {
+  it("shows a listing error and Retry inside the folder list with the dialog's actions in view", async () => {
     await page.viewport(390, 664);
     const api = createMockDocsBackend();
     vi.spyOn(api, "browseDirectories").mockRejectedValue(new Error("folder listing unavailable"));
     await render(AddFolderDialogTestHarness, { props: { open: true, api, onClose: vi.fn(), onAdded: vi.fn() } });
 
-    await vi.waitFor(() => expect(document.querySelector(".picker-error")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector(".kit-folder-browser__error")).not.toBeNull());
 
     const list = document.querySelector(".kit-folder-browser__scroll")!;
-    expect(list.getBoundingClientRect().height).toBeLessThan(120);
+    expect(list.textContent).toContain("folder listing unavailable");
+    expect(list.textContent).toContain("Retry");
     const cancel = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!;
     expect(cancel.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
   });

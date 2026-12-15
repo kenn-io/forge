@@ -1730,7 +1730,7 @@ components:
         activity:
           $ref: "#/components/schemas/Activity"
         added:
-          description: Newly added repositories, with names reflecting the provider's current names.
+          description: Resolved repositories, with names reflecting the provider's current names.
           items:
             $ref: "#/components/schemas/AddedRepo"
           type: array

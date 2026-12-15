@@ -23,7 +23,9 @@ func (s *Server) applyBulkExactRepos(
 	existing := repoapi.ExactConfiguredRepoSet(s.cfg.Repos)
 	addConfigs := make([]config.Repo, 0, len(resolved))
 	addRefs := make([]ghclient.RepoRef, 0, len(resolved))
+	resolvedRefs := make([]ghclient.RepoRef, 0, len(resolved))
 	for _, repo := range resolved {
+		resolvedRefs = append(resolvedRefs, repo.Ref)
 		key := repoapi.ConfiguredRepoImportKey(repo.Config)
 		if _, ok := existing[key]; ok {
 			continue
@@ -36,41 +38,36 @@ func (s *Server) applyBulkExactRepos(
 	if len(addConfigs) == 0 {
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)}
-	}
-
-	prev := slices.Clone(s.cfg.Repos)
-	s.cfg.Repos = append(s.cfg.Repos, addConfigs...)
-	if err := s.cfg.Validate(); err != nil {
-		s.cfg.Repos = prev
+	} else {
+		prev := slices.Clone(s.cfg.Repos)
+		s.cfg.Repos = append(s.cfg.Repos, addConfigs...)
+		if err := s.cfg.Validate(); err != nil {
+			s.cfg.Repos = prev
+			s.cfgMu.Unlock()
+			s.configReloadMu.Unlock()
+			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
+				httpapi.CodeBadRequest, err.Error(), nil,
+			)}
+		}
+		if err := s.cfg.Save(s.cfgPath); err != nil {
+			s.cfg.Repos = prev
+			s.cfgMu.Unlock()
+			s.configReloadMu.Unlock()
+			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
+				"save config: " + err.Error(),
+			)}
+		}
+		if err := s.settingsapi.PersistResolvedRepos(ctx, addRefs); err != nil {
+			s.cfg.Repos = prev
+			s.cfgMu.Unlock()
+			s.configReloadMu.Unlock()
+			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
+		}
+		s.settingsapi.MergeTrackedRepos(addRefs)
+		s.streamapi.ApplyWorkspaceConfigLocked()
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.BadRequest(
-			httpapi.CodeBadRequest, err.Error(), nil,
-		)}
 	}
-	if err := s.cfg.Save(s.cfgPath); err != nil {
-		s.cfg.Repos = prev
-		s.cfgMu.Unlock()
-		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
-			"save config: " + err.Error(),
-		)}
-	}
-	if err := s.settingsapi.PersistResolvedRepos(ctx, addRefs); err != nil {
-		s.cfg.Repos = prev
-		s.cfgMu.Unlock()
-		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
-	}
-	s.settingsapi.MergeTrackedRepos(addRefs)
-	s.streamapi.ApplyWorkspaceConfigLocked()
-	s.cfgMu.Unlock()
-	s.configReloadMu.Unlock()
 
 	body, err := s.buildLocalSettingsResponse(ctx)
 	if err != nil {
@@ -78,7 +75,7 @@ func (s *Server) applyBulkExactRepos(
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(addRefs)}, nil
+	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(resolvedRefs)}, nil
 }
 
 func (s *Server) bulkAddRepos(

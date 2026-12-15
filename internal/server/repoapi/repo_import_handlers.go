@@ -63,10 +63,10 @@ type bulkAddReposRequest struct {
 
 type BulkAddReposOutput = httpapi.CreatedOutput[BulkAddReposResult]
 
-// BulkAddReposResult is the settings snapshot and newly added repositories.
+// BulkAddReposResult is the settings snapshot and resolved repositories.
 type BulkAddReposResult struct {
 	spokeapi.SettingsResponse
-	Added []AddedRepo `json:"added" nullable:"false" doc:"Newly added repositories, with names reflecting the provider's current names."`
+	Added []AddedRepo `json:"added" nullable:"false" doc:"Resolved repositories, with names reflecting the provider's current names."`
 }
 
 // AddedRepo is one repository returned by a bulk add.

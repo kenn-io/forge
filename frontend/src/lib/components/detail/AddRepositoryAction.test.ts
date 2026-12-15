@@ -124,36 +124,31 @@ it("shows why an add failed, and the add button adds again before opening", asyn
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it.each([{ label: "the add response is lost", recovered: true }])(
-  "shows the lookup error after an add and Open opens the item without adding again when $label",
-  async ({ recovered }) => {
-    const onResolved = vi.fn();
-    const { bulkAddRepos, resolveRepoItem } = setup(
-      {
-        bulkAddRepos: recovered
-          ? async () => {
-              throw new TypeError("response lost after commit");
-            }
-          : async () => bulkAdded,
-        getSettings: async () => ({
-          repos: [{ ...addedRepos[0], platform_host: "github.com", repo_path: "other/repo" }],
-        }),
-        resolveRepoItem: async () => ({ number: 77, repo_tracked: false }),
+it("shows the lookup error after an add and Open opens the item without adding again when the add response is lost", async () => {
+  const onResolved = vi.fn();
+  const { bulkAddRepos, resolveRepoItem } = setup(
+    {
+      bulkAddRepos: async () => {
+        throw new TypeError("response lost after commit");
       },
-      { onResolved },
-    );
+      getSettings: async () => ({
+        repos: [{ ...addedRepos[0], platform_host: "github.com", repo_path: "other/repo" }],
+      }),
+      resolveRepoItem: async () => ({ number: 77, repo_tracked: false }),
+    },
+    { onResolved },
+  );
 
-    await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
-    await screen.findByRole("alert");
-    expect(screen.getByText("other/repo was added.")).toBeTruthy();
-    expect(screen.queryByText("other/repo isn't in Forge yet.")).toBeNull();
-    expect(resolveRepoItem).toHaveBeenCalledTimes(1);
-    expect(onResolved).not.toHaveBeenCalled();
-    resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-    await fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(bulkAddRepos).toHaveBeenCalledTimes(1);
-  },
-);
+  await screen.findByRole("alert");
+  expect(screen.getByText("other/repo was added.")).toBeTruthy();
+  expect(screen.queryByText("other/repo isn't in Forge yet.")).toBeNull();
+  expect(resolveRepoItem).toHaveBeenCalledTimes(1);
+  expect(onResolved).not.toHaveBeenCalled();
+  resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
+  await fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(bulkAddRepos).toHaveBeenCalledTimes(1);
+});

@@ -521,8 +521,10 @@ func ValidateBulkExactRepos(
 			continue
 		}
 		seenResolved[resolvedKey] = struct{}{}
-		cfg := configFromResolvedRepo(candidate, ref)
-		resolved = append(resolved, ResolvedBulkRepo{Config: cfg, Ref: ref})
+		resolved = append(resolved, ResolvedBulkRepo{
+			Config: configFromResolvedRepo(candidate, ref),
+			Ref:    ref,
+		})
 	}
 	return resolved, nil
 }

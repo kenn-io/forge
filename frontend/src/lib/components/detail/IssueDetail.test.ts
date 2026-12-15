@@ -340,21 +340,15 @@ describe("IssueDetail activity view", () => {
     }
   });
 
-  it.each([{ label: "full page", keepDetailWhenNotTracked: false }])(
-    "offers Retry beside Add on the $label, for a repository added elsewhere",
-    async ({ keepDetailWhenNotTracked }) => {
-      const { issuesStore } = renderIssueDetail(issueDetail(), undefined, {
-        notTracked: true,
-        keepDetailWhenNotTracked,
-      });
-      await screen.findByRole("button", { name: "Add acme/widget" });
-      const loads = issuesStore.loadIssueDetail.mock.calls.length;
+  it("offers Retry beside Add on the full page, for a repository added elsewhere", async () => {
+    const { issuesStore } = renderIssueDetail(issueDetail(), undefined, { notTracked: true });
+    await screen.findByRole("button", { name: "Add acme/widget" });
+    const loads = issuesStore.loadIssueDetail.mock.calls.length;
 
-      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-      await waitFor(() => expect(issuesStore.loadIssueDetail.mock.calls.length).toBeGreaterThan(loads));
-    },
-  );
+    await waitFor(() => expect(issuesStore.loadIssueDetail.mock.calls.length).toBeGreaterThan(loads));
+  });
 
   it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
     const added = {

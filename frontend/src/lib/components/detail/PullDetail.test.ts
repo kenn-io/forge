@@ -6694,17 +6694,14 @@ describe("PullDetail adding an untracked repository", () => {
     await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
   });
 
-  it.each([{ label: "full page", showingDetail: false }])(
-    "offers Retry beside Add on the $label, for a repository added elsewhere",
-    async ({ showingDetail }) => {
-      const repo = { name: "widget", repo_path: "acme/widget" };
-      const { store } = renderUntracked("acme/widget", repo, showingDetail);
-      await screen.findByRole("button", { name: "Add acme/widget" });
-      const loads = vi.mocked(store.loadDetail).mock.calls.length;
+  it("offers Retry beside Add on the full page, for a repository added elsewhere", async () => {
+    const repo = { name: "widget", repo_path: "acme/widget" };
+    const { store } = renderUntracked("acme/widget", repo);
+    await screen.findByRole("button", { name: "Add acme/widget" });
+    const loads = vi.mocked(store.loadDetail).mock.calls.length;
 
-      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-      await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
-    },
-  );
+    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
+  });
 });

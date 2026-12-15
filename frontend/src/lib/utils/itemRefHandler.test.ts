@@ -392,6 +392,16 @@ describe("itemRefHandler", () => {
     expect(mocks.showFlash).not.toHaveBeenCalled();
   });
 
+  it("shows a lookup error when a tracked repository is absent from the catalog", async () => {
+    mocks.repos.mockResolvedValue([]);
+    mocks.post.mockImplementation(() => problemResponse(502, "upstreamError"));
+
+    await clickItemRef({ class: "", href: "https://github.com/acme/widgets/pull/12" });
+
+    expect(mocks.showFlash).toHaveBeenCalledWith("Could not open acme/widgets#12. Try again.", { tone: "danger" });
+    expect(mocks.navigateToURL).not.toHaveBeenCalled();
+  });
+
   it("opens the provider page when a tracked repository has not synced the item", async () => {
     mocks.post.mockImplementation(() => problemResponse(404, "notFound"));
 

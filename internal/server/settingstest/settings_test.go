@@ -507,6 +507,37 @@ name = "api"
 	assert.Empty(body.Added)
 }
 
+func TestHandleBulkAddReposResolvesAlreadyConfiguredRenamedRepo(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	mock := &serverfake.MockGH{GetRepositoryFn: func(_ context.Context, owner, _ string) (*gh.Repository, error) {
+		return &gh.Repository{Name: new("new-name"), Owner: &gh.User{Login: new(owner)}, Archived: new(false)}, nil
+	}}
+	srv, _, _ := setupTestServerWithConfigContent(t, `
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN"
+host = "127.0.0.1"
+port = 8091
+
+[[repos]]
+owner = "acme"
+name = "new-name"
+`, mock)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+		"repos": []map[string]string{{"provider": "github", "host": "github.com", "owner": "acme", "name": "old-name"}},
+	})
+	require.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
+	var body struct {
+		Added    []json.RawMessage `json:"added"`
+		Resolved []struct {
+			Name string `json:"name"`
+		} `json:"resolved"`
+	}
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
+	assert.Empty(t, body.Added)
+	require.Len(t, body.Resolved, 1)
+	assert.Equal(t, "new-name", body.Resolved[0].Name)
+}
+
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients
 // use: PUT /api/v1/ui/active-worktree records the focused worktree
 // key, the served SPA config carries it, and an empty key clears it.

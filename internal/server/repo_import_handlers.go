@@ -119,5 +119,5 @@ func (s *Server) bulkAddRepos(
 	}
 
 	s.syncer.TriggerRun(context.WithoutCancel(ctx))
-	return &repoapi.BulkAddReposOutput{Status: http.StatusCreated, Body: resp}, nil
+	return &repoapi.BulkAddReposOutput{Status: http.StatusCreated, Body: repoapi.WithResolvedRepos(resp, resolved)}, nil
 }

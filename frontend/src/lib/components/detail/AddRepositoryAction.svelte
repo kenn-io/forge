@@ -41,7 +41,7 @@
     destroyed = true;
   });
 
-  // One repository was requested, so the server reports one.
+  // A single provider-resolved repository supplies its current route.
   function addedReference(target: ResolvableItemReference, added: readonly AddedRepo[]): ResolvableItemReference | null {
     const repo = added.length === 1 ? added[0] : undefined;
     if (!repo) return null;
@@ -93,7 +93,7 @@
           settings.setConfiguredRepos(result.success.repos);
           saved = true;
           yield* refreshAfterAdd;
-          added = addedReference(target, result.success.added);
+          added = addedReference(target, result.success.resolved ?? result.success.added);
           if (destroyed) return;
           phase = "resolving";
         }

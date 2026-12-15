@@ -72091,12 +72091,15 @@ type BulkAddReposResult struct {
 	Notifications NotificationsSettingsResponse `json:"notifications"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
-	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
-	PullRequests           PullRequests            `json:"pull_requests"`
-	QuickActions           []QuickAction           `json:"quick_actions"`
-	RepoPresets            []RepoPreset            `json:"repo_presets"`
-	Repos                  []ConfiguredRepoStatus  `json:"repos"`
-	Roborev                RoborevSettingsResponse `json:"roborev"`
+	ProviderSettingsLoaded bool                   `json:"provider_settings_loaded"`
+	PullRequests           PullRequests           `json:"pull_requests"`
+	QuickActions           []QuickAction          `json:"quick_actions"`
+	RepoPresets            []RepoPreset           `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus `json:"repos"`
+
+	// Resolved Provider-resolved repositories, including those already configured.
+	Resolved []AddedRepo             `json:"resolved"`
+	Roborev  RoborevSettingsResponse `json:"roborev"`
 
 	// SearchByMeaningRestartRequired Whether a search by meaning change waits for a restart.
 	SearchByMeaningRestartRequired *bool                     `json:"search_by_meaning_restart_required,omitempty"`

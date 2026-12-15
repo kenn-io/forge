@@ -1779,6 +1779,11 @@ components:
           items:
             $ref: "#/components/schemas/ConfiguredRepoStatus"
           type: array
+        resolved:
+          description: Provider-resolved repositories, including those already configured.
+          items:
+            $ref: "#/components/schemas/AddedRepo"
+          type: array
         roborev:
           $ref: "#/components/schemas/RoborevSettingsResponse"
         search_by_meaning_restart_required:
@@ -1792,6 +1797,7 @@ components:
           $ref: "#/components/schemas/WorkspaceSettingsResponse"
       required:
         - added
+        - resolved
         - airplane_mode
         - repos
         - repo_presets

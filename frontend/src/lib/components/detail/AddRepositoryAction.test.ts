@@ -126,31 +126,6 @@ it("shows why an add failed, and the add button adds again before opening", asyn
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it("opens a renamed repository after the add response is lost", async () => {
-  const onResolved = vi.fn();
-  const repos = [
-    { provider: "github", owner: "unrelated", name: "repo", platform_host: "github.com", repo_path: "unrelated/repo" },
-    { ...renamed },
-  ];
-  const { bulkAddRepos, resolveRepoItem } = setup(
-    {
-      bulkAddRepos: async () => { throw new TypeError("response lost after commit"); },
-      getSettings: async () => ({ repos }),
-    },
-    { ref: oldLink, label: "Add other/old-name", onResolved },
-  );
-
-  await fireEvent.click(screen.getByRole("button", { name: "Add other/old-name" }));
-  await screen.findByRole("alert");
-  bulkAddRepos.mockResolvedValue({ repos, added: [renamed] });
-  await fireEvent.click(screen.getByRole("button", { name: "Add other/old-name" }));
-  await waitFor(() => expect(onResolved).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "other/new-name" })));
-  expect(bulkAddRepos).toHaveBeenCalledTimes(2);
-  expect(resolveRepoItem).toHaveBeenCalledWith(
-    expect.objectContaining({ owner: "other", name: "new-name" }), expect.anything(), expect.anything(),
-  );
-});
-
 it.each([
   { label: "the response names the repository", recovered: false },
   { label: "the add response is lost", recovered: true },

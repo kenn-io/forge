@@ -154,6 +154,7 @@ func TestRexPaneTerm(t *testing.T) {
 		want     string
 	}{
 		{name: "default", want: "xterm-256color"},
+		{name: "terminal provided", paneTerm: "xterm", want: "xterm"},
 		{name: "configured", extra: map[string]string{"TERM": "dumb"}, paneTerm: "xterm", want: "dumb"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

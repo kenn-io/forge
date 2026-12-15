@@ -460,6 +460,7 @@ func TestOwnerHelperEnvironmentStripsCredentials(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"PATH=/usr/bin",
 		"KEEP=value",
+		"TERM=xterm-256color",
 	}, out)
 }
 
@@ -478,6 +479,7 @@ func TestClientOwnerHelperEnvironmentAppliesSessionEnvironmentPolicy(t *testing.
 	require.ElementsMatch(t, []string{
 		"PATH=/usr/bin",
 		"KEEP=value",
+		"TERM=xterm-256color",
 		"KENN_FORGE_RUNTIME_SESSION_KEY=runtime-1",
 	}, out)
 }
@@ -791,6 +793,34 @@ func TestOwnerDialTargetParsesTransportAddresses(t *testing.T) {
 			assert := assert.New(t)
 			assert.Equal(tt.wantNetwork, network)
 			assert.Equal(tt.wantAddr, addr)
+		})
+	}
+}
+
+func TestOwnerShellTerm(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test requires a POSIX shell")
+	}
+	t.Setenv("TERM", "")
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+		want  string
+	}{
+		{name: "default", want: "xterm-256color"},
+		{name: "configured", extra: map[string]string{"TERM": "xterm"}, want: "xterm"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &Client{Root: t.TempDir(), InProcess: true, ExtraEnv: tc.extra, Command: []string{"/bin/sh", "-c", `printf 'term=[%s]\n' "$TERM"; clear; printf 'clear-status=[%s] finished\n' "$?"; read line`}}
+			session := "shell-term"
+			require.NoError(t, client.Ensure(t.Context(), session, t.TempDir()))
+			t.Cleanup(func() { _ = client.Stop(context.WithoutCancel(t.Context()), session) })
+			attachment, err := client.Attach(t.Context(), session, ptysize.Geometry{Cols: 120, Rows: 30})
+			require.NoError(t, err)
+			t.Cleanup(attachment.Close)
+			output := readUntil(t, attachment.Output, "finished")
+			assert.Contains(t, output, "term=["+tc.want+"]")
+			assert.Contains(t, output, "clear-status=[0]")
 		})
 	}
 }

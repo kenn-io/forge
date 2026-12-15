@@ -2542,93 +2542,26 @@ name = "widget"
 }
 
 func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		configured  string
-		requested   string
-		wantRepos   int
-		wantTracked bool
-	}{
-		{name: "new", configured: "widget", requested: "old-name", wantRepos: 2, wantTracked: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			serverfake.RunParallelServerTest(t)
-			assert := assert.New(t)
-			require := require.New(t)
-			var apiCalls atomic.Int32
-			mock := &serverfake.MockGH{
-				GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-					apiCalls.Add(1)
-					if repo == "old-name" {
-						repo = "new-name"
-					}
-					id := int64(4242)
-					if repo == "widget" {
-						id = 4243
-					}
-					return &gh.Repository{
-						ID:       new(id),
-						Name:     new(repo),
-						Owner:    &gh.User{Login: new(owner)},
-						Archived: new(false),
-					}, nil
-				},
-			}
-			srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
-sync_interval = "5m"
-github_token_env = "KENN_FORGE_GITHUB_TOKEN"
-host = "127.0.0.1"
-port = 8091
-
-[[repos]]
-owner = "acme"
-name = "`+tc.configured+`"
-`, mock)
-			callsAfterSetup := apiCalls.Load()
-
-			rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
-				"repos": []map[string]string{
-					{"provider": "github", "host": "github.com", "owner": "acme", "name": tc.requested, "repo_path": "acme/" + tc.requested},
-				},
-			})
-
-			require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-			var resp repoapi.BulkAddReposResult
-			require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
-			require.Len(resp.Added, 1)
-			assert.Equal("github", resp.Added[0].Provider)
-			assert.Equal("acme", resp.Added[0].Owner)
-			assert.Equal("new-name", resp.Added[0].Name)
-			assert.Equal("acme/new-name", resp.Added[0].RepoPath)
-			assert.Len(resp.Repos, tc.wantRepos)
-			assert.Greater(apiCalls.Load(), callsAfterSetup)
-			if tc.wantTracked {
-				found := false
-				for _, ref := range syncer.TrackedRepos() {
-					if ref.Name == "new-name" {
-						found = true
-						assert.Equal("acme/new-name", ref.ConfiguredRepoPath)
-					}
-				}
-				assert.True(found, "resolved repository is tracked")
-			}
-		})
-	}
-}
-
-func TestBulkAddRenamedRepositoryKeepsTrackingAfterRemovingAnother(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
 	require := require.New(t)
+	var apiCalls atomic.Int32
 	mock := &serverfake.MockGH{
 		GetRepositoryFn: func(_ context.Context, owner, repo string) (*gh.Repository, error) {
-			id := int64(4242)
-			switch repo {
-			case "old-name":
+			apiCalls.Add(1)
+			if repo == "old-name" {
 				repo = "new-name"
-			case "other":
+			}
+			id := int64(4242)
+			if repo == "widget" {
 				id = 4243
 			}
-			return &gh.Repository{ID: new(id), Name: new(repo), Owner: &gh.User{Login: new(owner)}, Archived: new(false)}, nil
+			return &gh.Repository{
+				ID:       new(id),
+				Name:     new(repo),
+				Owner:    &gh.User{Login: new(owner)},
+				Archived: new(false),
+			}, nil
 		},
 	}
 	srv, _, cfgPath, syncer := servertest.SetupTestServerWithConfigContent(t, `
@@ -2639,19 +2572,33 @@ port = 8091
 
 [[repos]]
 owner = "acme"
-name = "other"
+name = "widget"
 `, mock)
+	callsAfterSetup := apiCalls.Load()
+
 	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
-		"repos": []map[string]string{{"provider": "github", "owner": "acme", "name": "old-name"}},
+		"repos": []map[string]string{
+			{"provider": "github", "host": "github.com", "owner": "acme", "name": "old-name", "repo_path": "acme/old-name"},
+		},
 	})
+
 	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
-	rr = testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/repo/gh/acme/other", nil)
+	var resp repoapi.BulkAddReposResult
+	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
+	require.Len(resp.Added, 1)
+	assert.Equal("github", resp.Added[0].Provider)
+	assert.Equal("acme", resp.Added[0].Owner)
+	assert.Equal("new-name", resp.Added[0].Name)
+	assert.Equal("acme/new-name", resp.Added[0].RepoPath)
+	assert.Len(resp.Repos, 2)
+	assert.Greater(apiCalls.Load(), callsAfterSetup)
+	rr = testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/repo/gh/acme/widget", nil)
 	require.Equal(http.StatusNoContent, rr.Code, rr.Body.String())
 	cfg, err := config.Load(cfgPath)
 	require.NoError(err)
 	require.Len(cfg.Repos, 1)
-	require.Equal("new-name", cfg.Repos[0].Name)
-	require.True(syncer.IsTrackedRepo("acme", "new-name"))
+	assert.Equal("new-name", cfg.Repos[0].Name)
+	assert.True(syncer.IsTrackedRepo("acme", "new-name"))
 }
 
 func TestHandleBulkAddReposPersistsGitLabProviderIdentity(t *testing.T) {

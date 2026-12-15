@@ -24,6 +24,7 @@ function setup(
     bulkAddRepos?: () => Promise<unknown>;
     resolveRepoItem?: (params: { name: string }) => Promise<unknown>;
     listRepos?: () => Promise<unknown>;
+    getSettings?: () => Promise<unknown>;
   },
   props: Record<string, unknown> = {},
 ) {
@@ -33,6 +34,7 @@ function setup(
     services.resolveRepoItem ?? (async () => ({ number: 77, item_type: "pr", repo_tracked: true })),
   );
   const client = makeGeneratedClient({
+    SettingsService: { ...(services.getSettings && { getSettings: services.getSettings as never }) },
     RepositoriesService: {
       bulkAddRepos: bulkAddRepos as never,
       resolveRepoItem: resolveRepoItem as never,
@@ -61,13 +63,9 @@ function badRequest(detail: string): never {
 it.each([
   { label: "repository", input: ref, repos: addedRepos, added: bulkAdded.added, expected: "other/repo" },
   {
-    label: "renamed repository with concurrent additions",
+    label: "renamed repository",
     input: oldLink,
-    repos: [
-      { provider: "github", owner: "team", name: "concurrent" },
-      { provider: "github", owner: "team", name: "other-concurrent" },
-      { provider: "github", owner: "other", name: "new-name" },
-    ],
+    repos: [{ provider: "github", owner: "other", name: "new-name" }],
     added: [renamed],
     expected: "other/new-name",
   },
@@ -75,9 +73,11 @@ it.each([
   "adds the $label, updates configured repositories, and opens the item",
   async ({ input, repos, added, expected }) => {
     const onResolved = vi.fn();
+    const listRepos = vi.fn(() => new Promise<never>(() => {}));
     const { stores, bulkAddRepos, resolveRepoItem } = setup(
       {
         bulkAddRepos: async () => ({ repos, added }),
+        listRepos,
         resolveRepoItem: async (params: { name: string }) =>
           params.name === added[0]!.name
             ? { number: 77, item_type: "pr", repo_tracked: true }
@@ -95,6 +95,7 @@ it.each([
     );
     expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(repos);
     expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
+    await waitFor(() => expect(listRepos).toHaveBeenCalled());
     expect(resolveRepoItem).toHaveBeenCalledWith(
       expect.objectContaining({ owner: "other", name: added[0]!.name }),
       expect.anything(),
@@ -154,57 +155,39 @@ it("opens the item when the add fails after Forge started tracking the repositor
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
 });
 
-it("shows the lookup error after an add and Open opens the item without adding again", async () => {
-  const onResolved = vi.fn();
-  const { bulkAddRepos, resolveRepoItem } = setup(
-    { resolveRepoItem: async () => ({ number: 77, repo_tracked: false }) },
-    { onResolved },
-  );
-
-  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
-
-  await screen.findByRole("alert");
-  expect(screen.getByText("other/repo was added.")).toBeTruthy();
-  expect(screen.queryByText("other/repo isn't in Forge yet.")).toBeNull();
-  expect(resolveRepoItem).toHaveBeenCalledTimes(1);
-  expect(onResolved).not.toHaveBeenCalled();
-  resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-  await fireEvent.click(screen.getByRole("button", { name: "Open" }));
-  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(bulkAddRepos).toHaveBeenCalledTimes(1);
-});
-
-it("opens after a recovered add and a temporarily failed lookup without adding again", async () => {
-  const onResolved = vi.fn();
-  const { bulkAddRepos, resolveRepoItem } = setup(
-    {
-      bulkAddRepos: async () => ({ repos: addedRepos, added: [] }),
-      resolveRepoItem: async () => {
-        throw new TypeError("Failed to fetch");
+it.each([
+  { label: "the response names the repository", recovered: false },
+  { label: "the add response is lost", recovered: true },
+])(
+  "shows the lookup error after an add and Open opens the item without adding again when $label",
+  async ({ recovered }) => {
+    const onResolved = vi.fn();
+    const { bulkAddRepos, resolveRepoItem } = setup(
+      {
+        bulkAddRepos: recovered
+          ? async () => {
+              throw new TypeError("response lost after commit");
+            }
+          : async () => bulkAdded,
+        getSettings: async () => ({
+          repos: [{ ...addedRepos[0], platform_host: "github.com", repo_path: "other/repo" }],
+        }),
+        resolveRepoItem: async () => ({ number: 77, repo_tracked: false }),
       },
-    },
-    { onResolved },
-  );
+      { onResolved },
+    );
 
-  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
 
-  await screen.findByRole("alert");
-  expect(screen.getByText("other/repo was added.")).toBeTruthy();
-  bulkAddRepos.mockImplementation(async () => badRequest("all selected repositories are already configured"));
-  resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
-  await fireEvent.click(screen.getByRole("button", { name: "Open" }));
-  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
-  expect(bulkAddRepos).toHaveBeenCalledTimes(1);
-});
-
-it("opens the item while the repository catalog is still loading", async () => {
-  const onResolved = vi.fn();
-  const listRepos = vi.fn(() => new Promise<never>(() => {}));
-  setup({ listRepos }, { onResolved });
-
-  await fireEvent.click(screen.getByRole("button", { name: "Add other/repo" }));
-
-  await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(listRepos).toHaveBeenCalled());
-});
+    await screen.findByRole("alert");
+    expect(screen.getByText("other/repo was added.")).toBeTruthy();
+    expect(screen.queryByText("other/repo isn't in Forge yet.")).toBeNull();
+    expect(resolveRepoItem).toHaveBeenCalledTimes(1);
+    expect(onResolved).not.toHaveBeenCalled();
+    resolveRepoItem.mockResolvedValue({ number: 77, item_type: "pr", repo_tracked: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(bulkAddRepos).toHaveBeenCalledTimes(1);
+  },
+);

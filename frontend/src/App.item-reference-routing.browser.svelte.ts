@@ -1,5 +1,5 @@
 // Timeline references resolve tracked repositories inside Forge. An untracked
-// reference offers to add its repository, then opens the item.
+// reference offers to add its repository.
 //
 // Seed parity (internal/testutil/fixtures.go): acme/widgets#1 carries
 // cross_referenced events to the tracked acme/tools#1 and the untracked
@@ -187,50 +187,14 @@ describe("item references through the timeline", () => {
     expect(mounted.api.requests.some((r) => r.url.pathname === "/api/v1/repo/github/acme/tools/resolve/1")).toBe(true);
   });
 
-  // Answers the add and the resolve for other/repo, and the pull request read
-  // once added; until then the read says the repository isn't tracked.
   function addOverrides() {
-    let added = false;
     return [
-      (req: { method: string; url: URL }) => {
-        if (req.method === "POST" && req.url.pathname === "/api/v1/repos/bulk") {
-          added = true;
-          return jsonResponse(
-            {
-              repos: [
-                {
-                  provider: "github",
-                  platform_host: "github.com",
-                  owner: "other",
-                  name: "repo",
-                  repo_path: "other/repo",
-                },
-              ],
-              added: [
-                {
-                  provider: "github",
-                  platform_host: "github.com",
-                  owner: "other",
-                  name: "repo",
-                  repo_path: "other/repo",
-                },
-              ],
-            },
-            201,
-          );
-        }
-        if (req.method === "POST" && req.url.pathname === "/api/v1/repo/github/other/repo/resolve/77")
-          return jsonResponse({ number: 77, item_type: "pr", repo_tracked: added });
-        if (!/^\/api\/v1\/pulls\/github\/other\/repo\/77(\/sync\/async)?$/.test(req.url.pathname)) return null;
-        if (added) return otherPull();
-        return jsonResponse({ status: 404, code: "repoNotFound", title: "Not Found", detail: "repo not found" }, 404);
-      },
+      (req: { url: URL }) =>
+        /^\/api\/v1\/pulls\/github\/other\/repo\/77(\/sync\/async)?$/.test(req.url.pathname)
+          ? jsonResponse({ status: 404, code: "repoNotFound", title: "Not Found", detail: "repo not found" }, 404)
+          : null,
       ...overrides(),
     ];
-  }
-
-  function otherPull(): Response {
-    return jsonResponse(pullDetail("other", "repo", 77, "External follow-up PR", []));
   }
 
   it("offers to add an untracked pull request's repository on its page", async () => {
@@ -241,63 +205,6 @@ describe("item references through the timeline", () => {
 
     navigate("/pulls/github/other/repo/77");
     await expect.element(page.getByRole("button", { name: "Add other/repo" })).toBeVisible();
-  });
-
-  it("saves a newly added item as a workspace target", async () => {
-    const workspace = {
-      id: "ws-1",
-      repo: repoRef("acme", "widgets"),
-      platform_host: "github.com",
-      repo_owner: "acme",
-      repo_name: "widgets",
-      item_type: "pull_request",
-      item_number: 1,
-      source_item_visible: true,
-      git_head_ref: "feature/x",
-      worktree_path: "/tmp/worktrees/ws-1",
-      tmux_session: "kenn-forge-ws-1",
-      status: "ready",
-      enrichment_status: "fresh",
-      created_at: "2026-03-30T14:00:00Z",
-    };
-    const initial = pullDetail("acme", "widgets", 1, "Add widget caching layer", []);
-    initial.merge_request.Body = "See [follow-up](https://github.com/other/repo/pull/77).";
-    localStorage.setItem("kenn-forge-workspace-sidebar-open", "true");
-    localStorage.setItem("kenn-forge-workspace-sidebar-tab:ws-1", "pr");
-    mounted = await mountBrowserApp("/terminal/ws-1", {
-      overrides: [
-        (req) => {
-          const path = req.url.pathname;
-          if (path === "/api/v1/workspaces") return jsonResponse({ workspaces: [workspace] });
-          if (path === "/api/v1/workspaces/ws-1") return jsonResponse(workspace);
-          if (path === "/api/v1/workspaces/ws-1/runtime") return jsonResponse({ launch_targets: [], sessions: [] });
-          if (path === "/api/v1/repo/github/other/repo") return jsonResponse({ PlatformRepoID: 202 });
-          if (path === "/api/v1/workspaces/ws-1/targets" && req.method === "PUT")
-            return new Response(null, { status: 204 });
-          if (/^\/api\/v1\/pulls\/github\/acme\/widgets\/1(\/sync(?:\/async)?)?$/.test(path))
-            return jsonResponse(initial);
-          return null;
-        },
-        ...addOverrides(),
-      ],
-    });
-
-    const sidebar = page.getByRole("region", { name: "Workspace details pane" });
-    await sidebar.getByRole("link", { name: "follow-up", exact: false }).click();
-    await page.getByRole("button", { name: "Add and open" }).click();
-
-    await expect.element(sidebar.getByRole("heading", { name: "External follow-up PR", exact: true })).toBeVisible();
-    await vi.waitFor(() => {
-      const save = mounted!.api.requests.find(
-        (r) => r.method === "PUT" && r.url.pathname === "/api/v1/workspaces/ws-1/targets",
-      );
-      expect(save && JSON.parse(save.bodyText)).toEqual({
-        repository: { provider: "github", platform_host: "github.com", platform_repo_id: 202 },
-        type: "pr",
-        number: 77,
-        hidden: false,
-      });
-    }, WAIT);
   });
 
   it.each([

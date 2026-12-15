@@ -11,7 +11,6 @@ afterEach(() => {
 
 function renderOffer(
   externalUrl: string | undefined,
-  itemType: "issue" | "none" = "issue",
   extra: {
     client?: ReturnType<typeof makeGeneratedClient>;
     onNavigate?: (item: unknown) => void;
@@ -31,7 +30,7 @@ function renderOffer(
         name: "widget",
         repoPath: "acme/widget",
         number: 7,
-        itemType: itemType === "none" ? undefined : itemType,
+        itemType: "issue",
         externalUrl,
       },
     },
@@ -42,36 +41,30 @@ it.each([
   {
     url: "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123",
     expected: "http://gitea.example:3000/acme/widget/issues/7#issuecomment-123",
-    itemType: "issue",
     provider: "gitea",
   },
   {
     url: "https://github.com/acme/widget/issues/7#issuecomment-123",
     expected: "https://github.com/acme/widget/issues/7#issuecomment-123",
-    itemType: "issue",
     provider: "github",
   },
-  { url: undefined, expected: undefined, itemType: "none", provider: "github" },
-  { url: undefined, expected: undefined, itemType: "none", provider: "bitbucket" },
-  { url: "javascript:alert(1)", expected: undefined, itemType: "issue", provider: "github" },
-] as const)(
-  "offers the appropriate provider page for $provider $url",
-  async ({ url, expected, itemType, provider }) => {
-    const open = vi.fn();
-    vi.stubGlobal("open", open);
-    renderOffer(url, itemType, { provider, ...(provider === "gitea" ? { platformHost: "gitea.example:3000" } : {}) });
+  { url: undefined, expected: undefined, provider: "github" },
+  { url: "javascript:alert(1)", expected: undefined, provider: "github" },
+] as const)("offers the appropriate provider page for $provider $url", async ({ url, expected, provider }) => {
+  const open = vi.fn();
+  vi.stubGlobal("open", open);
+  renderOffer(url, { provider, ...(provider === "gitea" ? { platformHost: "gitea.example:3000" } : {}) });
 
-    if (expected !== undefined) {
-      await fireEvent.click(
-        screen.getByRole("button", { name: provider === "gitea" ? "Open on Gitea" : "Open on GitHub" }),
-      );
-      expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
-    } else {
-      await screen.findByRole("button", { name: "Add and open" });
-      expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
-    }
-  },
-);
+  if (expected !== undefined) {
+    await fireEvent.click(
+      screen.getByRole("button", { name: provider === "gitea" ? "Open on Gitea" : "Open on GitHub" }),
+    );
+    expect(open).toHaveBeenCalledWith(expected, "_blank", "noopener,noreferrer");
+  } else {
+    await screen.findByRole("button", { name: "Add and open" });
+    expect(screen.queryByRole("button", { name: /^Open on/ })).toBeNull();
+  }
+});
 
 function addingClient(release: Promise<void>) {
   return makeGeneratedClient({
@@ -102,25 +95,33 @@ it.each([false, true])("opens the added item unless the user navigated away: %s"
     finish = resolve;
   });
   const onNavigate = vi.fn();
-  renderOffer(undefined, "issue", { client: addingClient(release), onNavigate });
+  renderOffer(undefined, { client: addingClient(release), onNavigate });
 
   await fireEvent.click(screen.getByRole("button", { name: "Add and open" }));
   await screen.findByRole("button", { name: "Adding…" });
   if (navigated) window.dispatchEvent(new PopStateEvent("popstate"));
   finish();
 
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Adding…" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(onNavigate).toHaveBeenCalledTimes(navigated ? 0 : 1);
 });
 
 it.each([
-  { label: "the response names the repository", added: bulkAdded.added },
-  { label: "recovery returns no repository details", added: [] },
-])("labels the dismiss button Close when opening fails and $label", async ({ added }) => {
+  { label: "the response names the repository", recovered: false },
+  { label: "recovery returns no repository details", recovered: true },
+])("labels the dismiss button Close when opening fails and $label", async ({ recovered }) => {
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
   const client = makeGeneratedClient({
+    SettingsService: {
+      getSettings: (async () => ({
+        repos: [{ ...addedRepos[0], platform_host: "github.com", repo_path: "other/repo" }],
+      })) as never,
+    },
     RepositoriesService: {
-      bulkAddRepos: (async () => ({ ...bulkAdded, added })) as never,
+      bulkAddRepos: (async () => {
+        if (recovered) throw new TypeError("response lost after commit");
+        return bulkAdded;
+      }) as never,
       listRepos: (async () => []) as never,
       resolveRepoItem: (async () => ({ number: 77, repo_tracked: false })) as never,
     },

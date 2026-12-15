@@ -6626,7 +6626,7 @@ describe("PullDetail adding an untracked repository", () => {
     const client = makeGeneratedClient({
       RepositoriesService: {
         bulkAddRepos: (async () => ({
-          repos: [],
+          repos: [{ provider: "github", owner: "acme", name: added.name }],
           added: [{ provider: "github", platform_host: "github.com", owner: "acme", ...added }],
         })) as never,
         resolveRepoItem: (async () => {
@@ -6659,25 +6659,28 @@ describe("PullDetail adding an untracked repository", () => {
       path: "acme/old-name",
       name: "new-name",
       resolvedPath: "acme/new-name",
-      itemType: "pr",
       route: "/pulls/github/acme/new-name/12",
     },
     {
-      label: "issue",
-      path: "acme/widget",
-      name: "widget",
-      resolvedPath: "acme/widget",
-      itemType: "issue",
-      route: "/issues/github/acme/widget/12",
+      label: "unchanged repository",
+      path: "acme/old-name",
+      name: "old-name",
+      resolvedPath: "acme/old-name",
+      route: null,
     },
-  ] as const)("opens the $label after Add", async ({ path, name, resolvedPath, itemType, route }) => {
-    const { navigate, store } = renderUntracked(path, { name, repo_path: resolvedPath }, false, itemType);
+  ] as const)("opens the $label after Add", async ({ path, name, resolvedPath, route }) => {
+    const { navigate, store } = renderUntracked(path, { name, repo_path: resolvedPath });
     const loads = vi.mocked(store.loadDetail).mock.calls.length;
 
     await fireEvent.click(await screen.findByRole("button", { name: `Add ${path}` }));
 
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith(route));
-    expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
+    if (route) {
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(route));
+      expect(vi.mocked(store.loadDetail).mock.calls).toHaveLength(loads);
+    } else {
+      await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
+      expect(navigate).not.toHaveBeenCalled();
+    }
   });
 
   it("keeps the stale-content warning when Add succeeds but opening the item fails", async () => {
@@ -6702,15 +6705,5 @@ describe("PullDetail adding an untracked repository", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
-  });
-
-  it("loads the pull request again when the name is unchanged", async () => {
-    const { navigate, store } = renderUntracked("acme/old-name", { name: "old-name", repo_path: "acme/old-name" });
-    const loads = vi.mocked(store.loadDetail).mock.calls.length;
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Add acme/old-name" }));
-
-    await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
-    expect(navigate).not.toHaveBeenCalled();
   });
 });

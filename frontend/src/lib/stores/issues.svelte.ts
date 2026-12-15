@@ -1306,9 +1306,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       const expectedGeneration = issueSyncGeneration;
       const envelopeTick = nextWorkspaceLifecycleTick();
       const ownership = (): "current" | "irrelevant" | "superseded" => {
-        const awaitingUntrackedIssue =
-          issueDetail === null && isIssueDetailNotTracked() && activeIssueSelectionKey === issueDetailKey(ref);
-        if (!isIssueDetailShowingRef(ref) && !awaitingUntrackedIssue) return "irrelevant";
+        if (!isIssueDetailShowingRef(ref)) return "irrelevant";
         return expectedGeneration === issueSyncGeneration ? "current" : "superseded";
       };
       const superseded = () =>

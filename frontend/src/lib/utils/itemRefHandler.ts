@@ -113,8 +113,8 @@ export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
     return yield* Effect.sync((): ItemReferenceResolution => {
       if ("problem" in result) {
         const providerURL = safeExternalURL(ref.externalUrl);
-        // Forge has no page for an untracked item, so a failed lookup still opens the provider.
-        if (providerURL && (result.problem.status === 404 || !isTrackedItemReference(ref, repos))) {
+        // Forge has no page for an untracked item; an empty catalog may be stale, so it can't show that.
+        if (providerURL && (result.problem.status === 404 || (repos.length && !isTrackedItemReference(ref, repos)))) {
           return { kind: "providerPage", url: providerURL };
         }
         return {

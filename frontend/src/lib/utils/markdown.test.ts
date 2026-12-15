@@ -145,6 +145,19 @@ describe("renderMarkdown task lists", () => {
     expect(html).toContain('data-external-url="https://github.com/acme/tools/issues/13"');
   });
 
+  it("preserves the type of Bitbucket Cloud issue and pull request references", async () => {
+    const html = await renderMarkdown("See issue #8 and pull request #8", {
+      provider: "bitbucket",
+      platformHost: "bitbucket.org",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+    });
+
+    expect(html).toContain('data-number="8" data-item-type="issue"');
+    expect(html).toContain('data-number="8" data-item-type="pr"');
+  });
+
   it("turns pasted provider item URLs into in-app item references", async () => {
     const html = await renderMarkdown(
       "See https://github.com/acme/widgets/pull/7 and [the fix](https://github.com/acme/tools/issues/13) but not https://github.com/acme/widgets/commit/abc or https://example.com/acme/widgets/pull/9",

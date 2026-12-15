@@ -92,63 +92,74 @@ export type ItemReferenceResolution =
   | { readonly kind: "providerPage"; readonly url: string }
   | { readonly kind: "unresolved"; readonly message: string; readonly reason: "not-found" | "not-tracked" | "error" };
 
-export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(function* (ref: ResolvableItemReference) {
-  const { provider, platformHost, owner, name, repoPath, number, itemType } = ref;
-  const result = yield* executeGeneratedApiRequest("resolve item reference", (client, signal) => {
-    const routeRef = { provider, platformHost, owner, name, repoPath };
-    const query = itemType === undefined ? undefined : { item_type: itemType };
-    return providerUsesHostRoute(routeRef)
-      ? client.RepositoriesService.resolveRepoItemOnHost({ ...providerHostRouteParams(routeRef), number }, query, {
-          signal,
-        })
-      : client.RepositoriesService.resolveRepoItem({ ...providerRouteParams(routeRef), number }, query, {
-          signal,
-        });
-  }).pipe(
-    Effect.map((data) => ({ data }) as const),
-    Effect.catchTags({
-      ApiProblemError: ({ problem }) => Effect.succeed({ status: problem.status, failed: "Could not open" }),
-      TransientTransportError: () => Effect.succeed({ status: 0, failed: "Could not reach Forge to open" }),
-    }),
-  );
-  const repos = (yield* RepositoryReads).snapshot ?? [];
-  return yield* Effect.sync((): ItemReferenceResolution => {
-    if ("status" in result) {
-      const url = safeExternalURL(ref.externalUrl);
-      const missing = result.status === 404;
-      // Forge has no page for an untracked item, so any failed lookup still opens the provider.
-      if (url && (missing || !isTrackedItemReference(ref, repos))) return { kind: "providerPage", url };
-      return {
-        kind: "unresolved",
-        reason: missing ? "not-found" : "error",
-        message: missing
-          ? `Item ${owner}/${name}#${number} not found.`
-          : `${result.failed} ${owner}/${name}#${number}. Try again.`,
-      };
-    }
+export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
+  function* (ref: ResolvableItemReference) {
+    const { provider, platformHost, owner, name, repoPath, number, itemType } = ref;
+    const result = yield* executeGeneratedApiRequest("resolve item reference", (client, signal) => {
+      const routeRef = { provider, platformHost, owner, name, repoPath };
+      const query = itemType === undefined ? undefined : { item_type: itemType };
+      return providerUsesHostRoute(routeRef)
+        ? client.RepositoriesService.resolveRepoItemOnHost({ ...providerHostRouteParams(routeRef), number }, query, {
+            signal,
+          })
+        : client.RepositoriesService.resolveRepoItem({ ...providerRouteParams(routeRef), number }, query, {
+            signal,
+          });
+    }).pipe(
+      Effect.map((data) => ({ data }) as const),
+      Effect.catchTag("ApiProblemError", ({ problem }) => Effect.succeed({ problem } as const)),
+    );
+    const repos = (yield* RepositoryReads).snapshot ?? [];
+    return yield* Effect.sync((): ItemReferenceResolution => {
+      if ("problem" in result) {
+        const providerURL = safeExternalURL(ref.externalUrl);
+        // Forge has no page for an untracked item, so a failed lookup still opens the provider.
+        if (providerURL && (result.problem.status === 404 || !isTrackedItemReference(ref, repos))) {
+          return { kind: "providerPage", url: providerURL };
+        }
+        return {
+          kind: "unresolved",
+          reason: result.problem.status === 404 ? "not-found" : "error",
+          message:
+            result.problem.status === 404
+              ? `Item ${owner}/${name}#${number} not found.`
+              : `Could not open ${owner}/${name}#${number}. Try again.`,
+        };
+      }
 
-    if (!result.data.repo_tracked) {
-      return {
-        kind: "unresolved",
-        reason: "not-tracked",
-        message: `${owner}/${name} is not tracked. Add it in Settings to navigate here.`,
-      };
-    }
+      if (!result.data.repo_tracked) {
+        return {
+          kind: "unresolved",
+          reason: "not-tracked",
+          message: `${owner}/${name} is not tracked. Add it in Settings to navigate here.`,
+        };
+      }
 
-    return {
-      kind: "item",
-      item: {
-        itemType: result.data.item_type === "pr" ? "pr" : "issue",
-        provider,
-        platformHost,
-        owner,
-        name,
-        repoPath,
-        number,
-      },
-    };
-  });
-});
+      return {
+        kind: "item",
+        item: {
+          itemType: result.data.item_type === "pr" ? "pr" : "issue",
+          provider,
+          platformHost,
+          owner,
+          name,
+          repoPath,
+          number,
+        },
+      };
+    });
+  },
+  (effect, ref) =>
+    effect.pipe(
+      Effect.catchTag("TransientTransportError", () =>
+        Effect.succeed<ItemReferenceResolution>({
+          kind: "unresolved",
+          reason: "error",
+          message: `Could not reach Forge to open ${ref.owner}/${ref.name}#${ref.number}. Try again.`,
+        }),
+      ),
+    ),
+);
 
 // Resolves an item reference through the repo resolve endpoint and either
 // navigates to the internal item route or reports that tracking has changed.

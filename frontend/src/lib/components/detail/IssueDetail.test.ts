@@ -340,21 +340,24 @@ describe("IssueDetail activity view", () => {
     }
   });
 
-  it.each([false, true])("offers Retry for an untracked repository with previously loaded content: %s", async (showingDetail) => {
-    const { issuesStore } = renderIssueDetail(issueDetail(), undefined, {
-      notTracked: true,
-      keepDetailWhenNotTracked: showingDetail,
-    });
-    await screen.findByRole("button", { name: "Add acme/widget" });
-    if (showingDetail) {
-      expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
-    }
-    const loads = issuesStore.loadIssueDetail.mock.calls.length;
+  it.each([false, true])(
+    "offers Retry for an untracked repository with previously loaded content: %s",
+    async (showingDetail) => {
+      const { issuesStore } = renderIssueDetail(issueDetail(), undefined, {
+        notTracked: true,
+        keepDetailWhenNotTracked: showingDetail,
+      });
+      await screen.findByRole("button", { name: "Add acme/widget" });
+      if (showingDetail) {
+        expect(screen.getByTestId("detail-load-error").textContent).toContain("Showing previously loaded content");
+      }
+      const loads = issuesStore.loadIssueDetail.mock.calls.length;
 
-    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    await waitFor(() => expect(issuesStore.loadIssueDetail.mock.calls.length).toBeGreaterThan(loads));
-  });
+      await waitFor(() => expect(issuesStore.loadIssueDetail.mock.calls.length).toBeGreaterThan(loads));
+    },
+  );
 
   it.each([false, true])("allows a cached issue draft only for the selected item (mismatch=%s)", async (mismatch) => {
     const detail = issueDetail();

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
-import { ref, addedRepos, bulkAdded } from "./add-repository-fixtures.js";
+import { ref, bulkAdded } from "./add-repository-fixtures.js";
 import Harness from "./AddRepositoryActionHarness.svelte";
 
 afterEach(() => {
@@ -100,7 +100,7 @@ it.each([false, true])("opens the added item unless the user navigated away: %s"
   expect(onNavigate).toHaveBeenCalledTimes(navigated ? 0 : 1);
 });
 
-function setupPendingAdd() {
+it("labels the dismiss button Close when opening fails after adding", async () => {
   const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
   let finishAdd!: () => void;
   const release = new Promise<void>((resolve) => (finishAdd = resolve));
@@ -108,22 +108,15 @@ function setupPendingAdd() {
     await release;
     return bulkAdded;
   });
-  const listRepos = vi.fn(async () => []);
   const client = makeGeneratedClient({
     RepositoriesService: {
       bulkAddRepos: bulkAddRepos as never,
-      listRepos: listRepos as never,
       resolveRepoItem: (async () => {
         throw new Error("lookup failed");
       }) as never,
     },
   });
   render(Harness, { props: { client, stores, offer: ref } });
-  return { stores, bulkAddRepos, listRepos, finishAdd };
-}
-
-it("labels the dismiss button Close when opening fails after adding", async () => {
-  const { finishAdd } = setupPendingAdd();
 
   expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
@@ -134,17 +127,4 @@ it("labels the dismiss button Close when opening fails after adding", async () =
   await screen.findByRole("alert");
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
-});
-
-it("refreshes configured repositories, sync status, and the catalog when the dialog closes during a successful add", async () => {
-  const { stores, bulkAddRepos, listRepos, finishAdd } = setupPendingAdd();
-
-  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
-  await waitFor(() => expect(bulkAddRepos).toHaveBeenCalledTimes(1));
-  await fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  finishAdd();
-
-  await waitFor(() => expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos));
-  expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
-  expect(listRepos).toHaveBeenCalled();
 });

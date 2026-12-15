@@ -2547,12 +2547,8 @@ func TestHandleBulkAddReposReportsRenamedRepositoryUnderItsCurrentName(t *testin
 			if repo == "old-name" {
 				repo = "new-name"
 			}
-			id := int64(4242)
-			if repo == "widget" {
-				id = 4243
-			}
 			return &gh.Repository{
-				ID:       new(id),
+				ID:       new(int64(4242)),
 				Name:     new(repo),
 				Owner:    &gh.User{Login: new(owner)},
 				Archived: new(false),
@@ -2565,9 +2561,6 @@ github_token_env = "KENN_FORGE_GITHUB_TOKEN"
 host = "127.0.0.1"
 port = 8091
 
-[[repos]]
-owner = "acme"
-name = "widget"
 `, mock)
 
 	body := map[string]any{

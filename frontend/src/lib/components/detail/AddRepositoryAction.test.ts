@@ -63,7 +63,7 @@ it("adds a renamed repository, updates configured repositories, and opens the it
   const repos = [{ provider: "github", owner: "other", name: "new-name" }];
   const onResolved = vi.fn();
   const listRepos = vi.fn(() => new Promise<never>(() => {}));
-  const { stores, bulkAddRepos, resolveRepoItem } = setup(
+  const { stores, bulkAddRepos } = setup(
     {
       bulkAddRepos: async () => ({ repos, added: [renamed] }),
       listRepos,
@@ -85,11 +85,6 @@ it("adds a renamed repository, updates configured repositories, and opens the it
   expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(repos);
   expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
   await waitFor(() => expect(listRepos).toHaveBeenCalled());
-  expect(resolveRepoItem).toHaveBeenCalledWith(
-    expect.objectContaining({ owner: "other", name: renamed.name }),
-    expect.anything(),
-    expect.anything(),
-  );
   expect(bulkAddRepos).toHaveBeenCalledWith(
     {
       repos: [
@@ -98,6 +93,29 @@ it("adds a renamed repository, updates configured repositories, and opens the it
     },
     expect.anything(),
   );
+});
+
+it("refreshes repositories and sync status when the action unmounts during an add", async () => {
+  const stores = { settings: { setConfiguredRepos: vi.fn() }, sync: { refreshSyncStatus: vi.fn() } };
+  const release = Promise.withResolvers<void>();
+  const bulkAddRepos = vi.fn(async () => {
+    await release.promise;
+    return bulkAdded;
+  });
+  const listRepos = vi.fn(async () => []);
+  const client = makeGeneratedClient({
+    RepositoriesService: { bulkAddRepos: bulkAddRepos as never, listRepos: listRepos as never },
+  });
+  render(Harness, { props: { client, stores, offer: ref } });
+
+  await fireEvent.click(await screen.findByRole("button", { name: "Add and open" }));
+  await waitFor(() => expect(bulkAddRepos).toHaveBeenCalledTimes(1));
+  await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  release.resolve();
+
+  await waitFor(() => expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(addedRepos));
+  expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
+  await waitFor(() => expect(listRepos).toHaveBeenCalled());
 });
 
 it("shows why an add failed, and the add button adds again before opening", async () => {

@@ -105,14 +105,6 @@ func (s *Server) bulkAddRepos(
 		}
 		candidates = append(candidates, repo)
 	}
-	if len(candidates) == 0 {
-		return nil, httpapi.BadRequest(
-			httpapi.CodeBadRequest,
-			"all selected repositories are already configured",
-			nil,
-		)
-	}
-
 	resolved, err := repoapi.ValidateBulkExactRepos(ctx, s.syncer, candidates)
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)

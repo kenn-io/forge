@@ -470,7 +470,7 @@ func TestHandlePreviewReposRejectsInvalidPattern(t *testing.T) {
 	assert.Contains(rr.Body.String(), "invalid glob pattern")
 }
 
-func TestHandleBulkAddReposReturnsAlreadyConfiguredWhenAllSkippedBeforeValidation(t *testing.T) {
+func TestHandleBulkAddReposSucceedsWhenAllAlreadyConfigured(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
 	require := require.New(t)
@@ -503,8 +503,12 @@ name = "api"
 		},
 	})
 
-	require.Equal(http.StatusBadRequest, rr.Code, rr.Body.String())
-	assert.Contains(rr.Body.String(), "all selected repositories are already configured")
+	require.Equal(http.StatusCreated, rr.Code, rr.Body.String())
+	var result struct {
+		Added []json.RawMessage `json:"added"`
+	}
+	require.NoError(json.NewDecoder(rr.Body).Decode(&result))
+	assert.Empty(result.Added)
 }
 
 // TestSetActiveWorktreeRoute pins the UI focus contract thin clients

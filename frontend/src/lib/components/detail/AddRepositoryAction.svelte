@@ -4,7 +4,9 @@
   import { Button } from "@kenn-io/kit-ui";
   import { resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { AddedRepo } from "../../api/generated/models/index.js";
+  import { GeneratedApi } from "../../api/generated-api.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
+  import { retryIdempotentRead } from "../../api/retry-policy.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
   import type { RoutableItemRef } from "../../stores/router.svelte.js";
@@ -54,12 +56,27 @@
     yield* Effect.forkDetach((yield* RepositoryReads).refresh.pipe(Effect.ignore));
   });
 
+  // A failed add returns no repository list, so it has to be read. Opening doesn't wait for that either.
+  const refreshAfterFailedAdd = Effect.gen(function* () {
+    const api = yield* GeneratedApi;
+    const read = api.execute("GET /settings after failed add", (signal) =>
+      api.client.SettingsService.getSettings({ signal }),
+    );
+    yield* Effect.forkDetach(
+      retryIdempotentRead(read).pipe(
+        Effect.tap((snapshot) => Effect.sync(() => settings.setConfiguredRepos(snapshot.repos))),
+        Effect.ignore,
+      ),
+    );
+    yield* refreshAfterAdd;
+  });
+
   // The server can fail after it has saved and tracked the repository.
   const openIfTracked = (target: ResolvableItemReference, addError: string) =>
     Effect.gen(function* () {
       const lookup = yield* Effect.result(resolveItemReferenceEffect(target));
       const item = Result.isSuccess(lookup) && lookup.success.kind === "item" ? lookup.success.item : null;
-      if (item) yield* refreshAfterAdd;
+      if (item) yield* refreshAfterFailedAdd;
       if (destroyed) return;
       phase = null;
       if (item) onResolved(item);

@@ -130,8 +130,13 @@ it("shows why an add failed, and the add button adds again before opening", asyn
   expect(bulkAddRepos).toHaveBeenCalledTimes(2);
 });
 
-it("opens the item when the add fails after Forge started tracking the repository", async () => {
+it.each([
+  { label: "updates configured repositories", readFails: false },
+  { label: "keeps configured repositories when they can't be read", readFails: true },
+])("opens the item and $label when the add fails after Forge started tracking", async ({ readFails }) => {
   const onResolved = vi.fn();
+  const repos = [{ provider: "github", owner: "other", name: "existing" }, ...addedRepos];
+  const getSettings = vi.fn(async () => (readFails ? badRequest("read settings") : { repos }));
   const { stores, bulkAddRepos } = setup(
     {
       bulkAddRepos: async () => {
@@ -143,6 +148,7 @@ it("opens the item when the add fails after Forge started tracking the repositor
         };
         throw new GeneratedProblemResponse(problem, Response.json(problem, { status: 500 }));
       },
+      getSettings,
     },
     { onResolved },
   );
@@ -153,6 +159,9 @@ it("opens the item when the add fails after Forge started tracking the repositor
   expect(screen.queryByRole("alert")).toBeNull();
   expect(stores.sync.refreshSyncStatus).toHaveBeenCalled();
   expect(bulkAddRepos).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(getSettings).toHaveBeenCalled());
+  if (readFails) expect(stores.settings.setConfiguredRepos).not.toHaveBeenCalled();
+  else await waitFor(() => expect(stores.settings.setConfiguredRepos).toHaveBeenCalledWith(repos));
 });
 
 it.each([

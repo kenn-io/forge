@@ -28,19 +28,16 @@ the allowlist in `scripts/build-docs.mjs`, and `docs/llms.txt`.
 
 ## Publishing
 
-The Vercel project serves production deployments at `forge.kenn.io`. A
-successful tagged release starts a default-branch workflow that verifies the
-released commit belongs to `main` and still backs GitHub's latest release. It
-builds that exact checkout on Vercel without changing the production alias,
-then rechecks the latest release tag and commit before promoting it through
-Vercel's project API.
-The workflow checks again after promotion; if a newer release was published
-during that interval, it dispatches a trusted workflow that resolves and
-deploys the actual latest release. Promotion attempts are not placed in a
-lossy GitHub concurrency group. No GitHub environment or human approval is
-required. The project has no Vercel Git integration. Each remote build installs
-Zensical, downloads the complete screenshot set, and publishes `site/`. It does
-not install Go, build the application, or run Playwright.
+The Vercel project serves production deployments at `forge.kenn.io`. This
+repository has no production deploy path of its own. Production deploys run
+only through the shared docs deploy workflow (`Deploy docs`), dispatched for
+`kenn-io/forge` at the full 40-character commit SHA to publish. That workflow
+checks out the commit, runs `scripts/build-docs.mjs` without deploy
+credentials, and uploads the checkout to Vercel, where `vercel.json` runs the
+remote build and root `.vercelignore` limits the upload. The project has no
+Vercel Git integration. Each remote build installs Zensical, downloads
+the complete screenshot set from the `docs-assets` tip, and publishes `site/`.
+It does not install Go, build the application, or run Playwright.
 
 To reproduce that remote build after installing its dependencies, run:
 
@@ -71,46 +68,25 @@ Set `OUTPUT_DIR=/tmp/kenn-forge-docs-assets` to write elsewhere.
 To publish screenshots, capture the set on the managed capture worker, review
 it there, and accept it. Accepting publishes exactly the reviewed set to the
 orphan `docs-assets` branch, so acceptance is the review gate. Then run the
-`Deploy documentation` workflow from `main`; it redeploys the latest release
-with the accepted screenshots, without a pull request on `main`.
+shared docs deploy workflow for the commit that production should describe;
+it publishes that commit's docs text with the accepted screenshots, without a
+pull request on `main`.
 
 Docs builds force-fetch `origin/docs-assets` and use its tip, so a stale local
 ref is never used. Builds without a Git checkout, such as Vercel's remote
 build, download the same tip as one archive. Either way the build rejects an
 incomplete or unsafe SVG set and keeps the previously synced set. To test an
 unpublished local `docs-assets` branch, build with
-`DOCS_ASSETS_USE_LOCAL_BRANCH=1 make docs-build`.
+`DOCS_ASSETS_USE_LOCAL_BRANCH=1 make docs-build`. Each build uses the
+checkout's own `scripts/sync-docs-assets.sh`, and release tags older than the
+tip-reading script still read a pinned screenshot commit.
 
-For a manual deployment, link a checkout to the project once from the
-repository root:
+To start a preview build, link a checkout to the project once from the
+repository root, then send the current source to Vercel:
 
 ```sh
 vercel link
-```
-
-Start a preview build with:
-
-```sh
 make docs-deploy-staging
 ```
 
-Start a production build with:
-
-```sh
-make docs-deploy
-```
-
-These targets send the current repository source to Vercel and use the same
-install and build commands as release deployments. Run production deployments
-from a tagged checkout so the site continues to describe the latest release.
-These targets take docs text from the checkout and screenshots from the
-`docs-assets` tip only when the checkout's `scripts/sync-docs-assets.sh` reads
-the tip. Release tags older than that script still read a pinned commit. The
-`Deploy documentation` workflow builds every release with the sync script
-from its own commit, so run it from `main` to deploy the latest release's text
-with the current screenshots.
-
-If an automatic build or promotion fails after the GitHub release is
-published, rerun the `Deploy documentation` workflow. The manual production
-target remains the recovery path when Vercel or GitHub cannot complete the
-automatic workflow.
+The preview uses the same install and build commands as production.

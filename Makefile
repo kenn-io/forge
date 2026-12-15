@@ -64,7 +64,7 @@ DEV_CLONE_FRONTEND_PORT ?= 5175
 
 .PHONY: ensure-embed-dir ensure-tmp-dir check-air air-install build build-release install \
         rust-pty-manager rust-test vite-plus-install frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
-        docs-build docs-check docs-screenshots docs-vercel-build docs-branding-check docs-deploy-staging docs-deploy \
+        docs-build docs-check docs-screenshots docs-vercel-build docs-branding-check docs-deploy-staging \
         dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet check-mise lint lint-check lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
         profile-workspace-switch otel-lgtm test-custom-gcl \
         frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check gh-actions-lock-install actions-lock actions-lock-check-local actions-lock-check script-tests guardrail-check race-times tidy svelte-skills svelte-skills-sync clean install-hooks help \
@@ -239,9 +239,6 @@ docs-branding-check: check-vite-plus-bin
 
 docs-deploy-staging:
 	vercel deploy
-
-docs-deploy:
-	vercel deploy --prod
 
 # Prevent production frontend code from bypassing generated API clients
 frontend-api-client-check: check-vite-plus-bin
@@ -570,7 +567,6 @@ help:
 	@echo "  docs-vercel-build - Reproduce the direct Vercel documentation build"
 	@echo "  docs-branding-check - Enforce lowercase kenn-forge documentation branding"
 	@echo "  docs-deploy-staging - Start a remote Vercel preview build"
-	@echo "  docs-deploy    - Start a remote Vercel production build"
 	@echo "  frontend-api-client-check - Prevent manual /api/v1 frontend calls outside generated clients"
 	@echo "  font-size-token-check - Enforce --font-size design tokens in frontend styles"
 	@echo "  api-generate   - Regenerate checked-in OpenAPI and TS schema"

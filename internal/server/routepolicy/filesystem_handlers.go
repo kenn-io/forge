@@ -293,12 +293,11 @@ func gitUnavailable(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	var pathErr *fs.PathError
-	if errors.Is(err, exec.ErrNotFound) || (errors.As(err, &pathErr) && pathErr.Op == "fork/exec" && !errors.Is(err, os.ErrPermission)) {
+	pathErr, isPathErr := errors.AsType[*fs.PathError](err)
+	if errors.Is(err, exec.ErrNotFound) || (isPathErr && pathErr.Op == "fork/exec" && !errors.Is(err, os.ErrPermission)) {
 		return true
 	}
-	var gitErr *gitcmd.GitError
-	if errors.As(err, &gitErr) || (errors.As(err, &pathErr) && pathErr.Op == "fork/exec") {
+	if _, isGitErr := errors.AsType[*gitcmd.GitError](err); isGitErr || (isPathErr && pathErr.Op == "fork/exec") {
 		_, probeErr := gitDiscoveryOutput(ctx, "", "--version")
 		return probeErr != nil && ctx.Err() == nil
 	}

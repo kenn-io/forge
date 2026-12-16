@@ -292,7 +292,7 @@ func (s *Handlers) ValidateFilesystemRepo(
 
 func gitUnavailableMessage(goos string) string {
 	if goos == "darwin" {
-		return "Git can't run. Install Apple's command-line developer tools with `xcode-select --install`, then try again."
+		return "Git can't run. Install Apple's command-line developer tools with xcode-select --install. If Git is already installed, make sure it's on Forge's PATH and restart Forge, then try again."
 	}
 	return "Git can't run. Install Git, then try again. If Forge still can't find it, restart Forge."
 }

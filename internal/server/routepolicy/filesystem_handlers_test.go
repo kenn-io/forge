@@ -59,5 +59,8 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(out.Body.Message, "Git can't run")
 	assert.Contains(gitUnavailableMessage("darwin"), "xcode-select --install")
+	assert.Contains(gitUnavailableMessage("darwin"), "PATH")
+	assert.Contains(gitUnavailableMessage("darwin"), "restart Forge")
+	assert.NotContains(gitUnavailableMessage("darwin"), "`")
 	assert.Contains(gitUnavailableMessage("linux"), "restart Forge")
 }

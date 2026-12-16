@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,14 +14,50 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
+	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
+	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/embedfake"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
+	"go.kenn.io/forge/internal/testutil/servertest"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
+
+func TestNamedServerSwitchStartupStatus(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, config.EnsureDefault(path))
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	cfg.DataDir = t.TempDir()
+	cfg.Embeddings = config.ServerEmbeddingRecipe("http://127.0.0.1:1234/v1", "old-model", 2)
+	require.NoError(t, cfg.Save(path))
+	named := embedfake.New(t, "cache")
+	cmd := newEmbeddingsCommand(nil, io.Discard, io.Discard, localEmbeddingDeps{})
+	cmd.SetArgs([]string{"local", "--config", path, "--embedding-server", named.Embedder("new-model").BaseURL, "--embedding-model", "new-model", "--embedding-dimensions", "2", "--yes"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	cfg, err = config.Load(path)
+	require.NoError(t, err)
+	database := dbtest.Open(t)
+	indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
+	require.NoError(t, err)
+	require.NotNil(t, indexer)
+	t.Cleanup(func() { assert.NoError(t, indexer.Close()) })
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, nil, nil, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := servertest.New(t, database, syncer, nil, "/", cfg, server.ServerOptions{SemanticSearch: indexer, SearchByMeaning: &server.SearchByMeaningOptions{Selection: selection}, HostCheckAllowLoopbackAnyPort: true})
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/settings/search-by-meaning", nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var status server.SearchByMeaningStatus
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&status))
+	assert.Equal(t, server.SearchByMeaningStatus{State: "on", Model: "new-model"}, status)
+}
 
 func TestSemanticStartup(t *testing.T) {
 	database := dbtest.Open(t)

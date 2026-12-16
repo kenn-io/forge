@@ -441,9 +441,8 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 		wantErr string
 		message string
 	}{
-		{name: "switch", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: embedconfig.Embedder{BaseURL: "http://127.0.0.1:1234/v1", Model: "old-model", Dims: 768}, message: "will rebuild the semantic index"},
-		{name: "same generation", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: config.ServerEmbeddingRecipe("http://127.0.0.1:1234/v1", "new-model", 384), message: "keeps the semantic index"},
-		{name: "partial", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--yes"}, wantErr: "must be set together"},
+		{name: "switch", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: embedconfig.Embedder{BaseURL: "http://127.0.0.1:1234/v1", Model: "old-model", Dims: 768}, message: "Switching to new-model at http://127.0.0.1:4600/v1 may rebuild the semantic index."},
+		{name: "partial", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--yes"}, wantErr: "must all be set"},
 		{name: "zero dimensions", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "0", "--yes"}, wantErr: "positive dims"},
 		{name: "invalid URL", args: []string{"--embedding-server", "bad", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, wantErr: "invalid embedding server"},
 		{name: "no confirmation", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384"}, wantErr: "non-interactive setup requires --yes"},

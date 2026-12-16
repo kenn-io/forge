@@ -40,22 +40,18 @@ test("retries a local repository when Git becomes available", async ({ page }) =
       );
       expect(response.ok()).toBe(true);
     }
-    await page.route("**/api/v1/tooling-status", (route) =>
-      route.fulfill({ json: { git: { available: true }, gh: { available: false }, glab: { available: false } } }),
-    );
     await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [] } }));
     await page.goto(`${server.info.base_url}/`);
     await page.getByLabel("Other location").fill(repoPath);
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByRole("button", { name: "Continue with 1 repository" }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText("Git can't run");
     if (process.env.REGRESS_SCREENSHOT) {
       await page
         .locator("input:focus, button:focus")
         .evaluateAll((elements) => elements.forEach((element) => (element as HTMLElement).blur()));
       await page.screenshot({ path: process.env.REGRESS_SCREENSHOT });
     }
-    await expect(page.getByRole("alert")).toContainText("Git can't run");
     rmSync(sentinel);
     await page.getByRole("button", { name: "Continue with 1 repository" }).click();
     await expect(page).toHaveURL(/\/workspaces$/);

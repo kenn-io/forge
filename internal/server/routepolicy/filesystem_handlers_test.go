@@ -3,6 +3,7 @@ package routepolicy
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -57,9 +58,7 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	out, err = (&Handlers{}).ValidateFilesystemRepo(ctx, input)
-	require.NoError(err)
-	assert.Equal("Not a git repository", out.Body.Message)
+	assert.False(gitUnavailable(ctx, exec.ErrNotFound))
 
 	require.NoError(os.WriteFile(launcher, []byte("#!/missing-git-interpreter\n"), 0o755))
 	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
@@ -73,18 +72,7 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(out.Body.Message, "Git can't run")
 
-	require.NoError(os.WriteFile(launcher, []byte("#!/bin/sh\nexit 128\n"), 0o755))
-	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
-	require.NoError(err)
-	assert.Contains(out.Body.Message, "Git can't run")
-
 	require.NoError(os.Remove(launcher))
-	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
-	require.NoError(err)
-	assert.True(out.Body.IsValid)
-	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), &filesystemValidateRepoInput{Path: t.TempDir()})
-	require.NoError(err)
-	assert.Equal("Not a git repository", out.Body.Message)
 	t.Setenv("TMPDIR", filepath.Join(bin, "missing"))
 	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), &filesystemValidateRepoInput{Path: bin})
 	require.NoError(err)

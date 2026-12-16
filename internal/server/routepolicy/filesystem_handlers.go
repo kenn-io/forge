@@ -4,13 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
 
@@ -293,11 +293,10 @@ func gitUnavailable(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	pathErr, isPathErr := errors.AsType[*fs.PathError](err)
-	if errors.Is(err, exec.ErrNotFound) || (isPathErr && pathErr.Op == "fork/exec" && !errors.Is(err, os.ErrPermission)) {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOEXEC) {
 		return true
 	}
-	if _, isGitErr := errors.AsType[*gitcmd.GitError](err); isGitErr || (isPathErr && pathErr.Op == "fork/exec") {
+	if _, isGitErr := errors.AsType[*gitcmd.GitError](err); isGitErr {
 		_, probeErr := gitDiscoveryOutput(ctx, "", "--version")
 		return probeErr != nil && ctx.Err() == nil
 	}

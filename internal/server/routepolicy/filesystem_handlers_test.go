@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -104,4 +105,9 @@ func TestGitUnavailableMessage(t *testing.T) {
 	assert.Contains(t, gitUnavailableMessage("darwin"), "xcode-select --install")
 	assert.NotContains(t, gitUnavailableMessage("linux"), "xcode-select --install")
 	assert.NotContains(t, gitUnavailableMessage("windows"), "xcode-select --install")
+}
+
+func TestGitUnavailableProcessStartResourceError(t *testing.T) {
+	err := &os.PathError{Op: "fork/exec", Path: "git", Err: syscall.EAGAIN}
+	assert.False(t, gitUnavailable(t.Context(), err))
 }

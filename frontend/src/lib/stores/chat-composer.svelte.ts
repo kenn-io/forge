@@ -7,8 +7,15 @@
 
 import { untrack } from "svelte";
 
+export interface CommentSource {
+  id: number;
+  author: string;
+  itemType: "pull" | "issue" | undefined;
+  number: number | undefined;
+}
+
 export interface ChatComposer {
-  insert: (text: string) => void;
+  insert: (text: string, source: CommentSource) => void;
   /** When the user last focused this chat; 0 if never. */
   lastFocused: () => number;
 }
@@ -40,10 +47,10 @@ export function hasChatComposer(): boolean {
 }
 
 /** Append text to the last-focused chat's composer without sending it. */
-export function addToChat(text: string): void {
+export function addToChat(text: string, source: CommentSource): void {
   const target = composers.reduce<ChatComposer | undefined>(
     (best, entry) => (best && best.lastFocused() >= entry.lastFocused() ? best : entry),
     undefined,
   );
-  target?.insert(text);
+  target?.insert(text, source);
 }

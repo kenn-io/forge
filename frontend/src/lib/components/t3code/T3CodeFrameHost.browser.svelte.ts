@@ -1,7 +1,12 @@
+import { Editor } from "@tiptap/core";
+import Document from "@tiptap/extension-document";
+import Paragraph from "@tiptap/extension-paragraph";
+import Text from "@tiptap/extension-text";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
+import { addToChat, hasChatComposer, nextChatFocus, registerChatComposer } from "../../stores/chat-composer.svelte.js";
 import {
   getSessionSlotElement,
   noteSessionDiscarded,
@@ -17,6 +22,7 @@ import SessionTerminalPool from "../terminal/SessionTerminalPoolRuntimeHarness.s
 import T3CodeSplitTreeHarness from "./T3CodeSplitTreeHarness.svelte";
 
 const WAIT = 10_000;
+const comment = { id: 7, author: "reviewer", itemType: "pull", number: 42 } as const;
 
 // vite.config.ts serves a stand-in T3 Code page under this base path. It
 // records every message the parent posts to it in `forgeMessages`.
@@ -216,7 +222,12 @@ describe("T3CodeFrameHost", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
   });
 
-  it("leaves focus where the user put it while T3 Code was loading", async () => {
+  it("remembers wrapper focus for Add to chat without taking focus back when T3 Code loads", async ({
+    onTestFinished,
+  }) => {
+    const insert = vi.fn();
+    const focused = nextChatFocus();
+    onTestFinished(registerChatComposer({ insert, lastFocused: () => focused }));
     mountT3Session(threadA, "held-moved-on");
     mountPool();
     show(threadA, slotA);
@@ -233,6 +244,71 @@ describe("T3CodeFrameHost", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(document.activeElement).toBe(field);
     field.remove();
+
+    addToChat("Review this", comment);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("pastes a review chip after selected draft text in the last focused chat", async ({ onTestFinished }) => {
+    mountT3Session(threadA, "thread-a");
+    mountPool();
+    expect(hasChatComposer()).toBe(false);
+    show(threadA, slotA);
+    const frame = await waitForShownFrame(slotA);
+    expect(hasChatComposer()).toBe(true);
+
+    const insert = vi.fn();
+    const focused = nextChatFocus();
+    const unregister = registerChatComposer({ insert, lastFocused: () => focused });
+    onTestFinished(unregister);
+    addToChat("First comment", comment);
+    expect(insert).toHaveBeenCalledWith("First comment", comment);
+
+    // Stand in for T3's composer, stopping at its clipboard import boundary.
+    const doc = frame.contentDocument!;
+    frame.contentWindow!.history.replaceState(null, "", "/env-local/thread-a");
+    doc.body.innerHTML = "<form data-chat-composer-form><div data-chat-composer-body></div></form>";
+    const paste = vi.fn();
+    const editor = new Editor({
+      element: doc.querySelector("div")!,
+      extensions: [Document, Paragraph, Text],
+      content: "Existing draft",
+      editorProps: {
+        attributes: { "data-testid": "composer-editor" },
+        handlePaste(view, event) {
+          paste(
+            view.state.selection.from,
+            event.clipboardData?.getData("text/plain"),
+            JSON.parse(event.clipboardData!.getData("web application/x-t3-context-fragment+json")),
+          );
+          return true;
+        },
+      },
+    });
+    onTestFinished(() => editor.destroy());
+    requestSessionFocus(threadA);
+    await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
+    editor.commands.selectAll();
+    addToChat("Review & fix", comment);
+    expect(paste).toHaveBeenCalledWith(
+      "Existing draft".length + 1,
+      expect.stringContaining("(t3-context://v1/review-comment/review-comment_forge_7)"),
+      expect.objectContaining({
+        source: { environmentId: "env-local", threadId: "thread-a" },
+        records: [
+          expect.objectContaining({
+            kind: "review-comment",
+            contextId: "review-comment_forge_7",
+            filePath: "@reviewer",
+            text: "Review & fix",
+          }),
+        ],
+      }),
+    );
+    expect(insert).toHaveBeenCalledTimes(1);
+    unregister();
+    hide(threadA, slotA);
+    expect(hasChatComposer()).toBe(false);
   });
 
   it("hands a draft to the shown thread as a prompt link and gives the frame the keyboard", async () => {

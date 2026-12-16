@@ -1726,7 +1726,7 @@
       <Tooltip text="Add to the chat's message box without sending">
         <IconButton
           size="sm"
-          onclick={() => addToChat(chatQuote(event))}
+          onclick={() => addToChat(chatQuote(event), { id: event.ID, author: event.Author, itemType, number })}
           ariaLabel="Add to chat"
           title=""
         >

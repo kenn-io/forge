@@ -206,7 +206,7 @@
       {:else}
         <Table
           unsorted
-          ariaLabel="Federation member status"
+          aria-label="Federation member status"
           zebra={false}
           stickyHeader={false}
           class="member-table-wrap"

@@ -425,7 +425,7 @@
     {:else}
       <Table
         unsorted
-        ariaLabel="Effective Kata project mappings"
+        aria-label="Effective Kata project mappings"
         zebra={false}
         stickyHeader={false}
         class="mapping-table-wrap effective-table"
@@ -512,7 +512,7 @@
     {:else}
       <Table
         unsorted
-        ariaLabel="Kata project mappings"
+        aria-label="Kata project mappings"
         zebra={false}
         stickyHeader={false}
         class="mapping-table-wrap"

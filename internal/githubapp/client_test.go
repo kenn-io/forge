@@ -112,6 +112,18 @@ func TestMintInstallationToken(t *testing.T) {
 	assert.Equal(5000, rate.Limit)
 }
 
+// Only systemd can pass a credential, so this checks which source the mint
+// tries to read.
+func TestMintInstallationTokenReadsNamedCredential(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	_, _, err := mintInstallationToken(
+		t.Context(), "http://127.0.0.1:1", 1, secretref.Ref{Credential: "app-key"}, 1,
+	)
+	var source *secretref.SourceError
+	require.ErrorAs(t, err, &source)
+	assert.Equal(t, "credential:app-key", source.Source)
+}
+
 func TestMintInstallationTokenRejectsWrongKey(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

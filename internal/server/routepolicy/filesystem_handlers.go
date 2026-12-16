@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -264,7 +265,7 @@ func (s *Handlers) ValidateFilesystemRepo(
 	if _, err := gitDiscoveryOutput(ctx, path, "rev-parse", "--git-dir"); err != nil {
 		out.Body.Message = "Not a git repository"
 		if gitUnavailable(ctx, err) {
-			out.Body.Message = "Git can't run. Install Git (on a Mac, run xcode-select --install in Terminal), then try again. If Git is already installed, restart Forge so it can find it."
+			out.Body.Message = gitUnavailableMessage(runtime.GOOS)
 		}
 		return out, nil
 	}
@@ -297,9 +298,16 @@ func gitUnavailable(ctx context.Context, err error) bool {
 		return true
 	}
 	var gitErr *gitcmd.GitError
-	if errors.As(err, &gitErr) {
-		code, ok := gitErr.ExitCode()
-		return ok && code > 0 && code != 128
+	if errors.As(err, &gitErr) || (errors.As(err, &pathErr) && pathErr.Op == "fork/exec") {
+		_, probeErr := gitDiscoveryOutput(ctx, "", "--version")
+		return probeErr != nil && ctx.Err() == nil
 	}
 	return false
+}
+
+func gitUnavailableMessage(goos string) string {
+	if goos == "darwin" {
+		return "Git can't run. Install Git or run xcode-select --install in Terminal, then try again. If Git is already installed, restart Forge so it can find it."
+	}
+	return "Git can't run. Install Git, then try again. If Git is already installed, restart Forge so it can find it."
 }

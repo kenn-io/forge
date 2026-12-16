@@ -48,7 +48,11 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	require.NoError(err)
 	assert.False(out.Body.IsValid)
 	assert.Contains(out.Body.Message, "Git can't run")
-	assert.Contains(out.Body.Message, "xcode-select --install")
+	if runtime.GOOS == "darwin" {
+		assert.Contains(out.Body.Message, "xcode-select --install")
+	} else {
+		assert.NotContains(out.Body.Message, "xcode-select --install")
+	}
 	assert.Contains(out.Body.Message, "restart Forge")
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -58,6 +62,18 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	assert.Equal("Not a git repository", out.Body.Message)
 
 	require.NoError(os.WriteFile(launcher, []byte("#!/missing-git-interpreter\n"), 0o755))
+	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
+	require.NoError(err)
+	assert.Contains(out.Body.Message, "Git can't run")
+
+	interpreter := filepath.Join(bin, "interpreter")
+	require.NoError(os.WriteFile(interpreter, []byte("#!/bin/sh\n"), 0o644))
+	require.NoError(os.WriteFile(launcher, []byte("#!"+interpreter+"\n"), 0o755))
+	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
+	require.NoError(err)
+	assert.Contains(out.Body.Message, "Git can't run")
+
+	require.NoError(os.WriteFile(launcher, []byte("#!/bin/sh\nexit 128\n"), 0o755))
 	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
 	require.NoError(err)
 	assert.Contains(out.Body.Message, "Git can't run")
@@ -94,4 +110,10 @@ func TestValidateFilesystemRepoInaccessibleDirectory(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, out.Body.IsValid)
 	assert.Equal(t, "Not a git repository", out.Body.Message)
+}
+
+func TestGitUnavailableMessage(t *testing.T) {
+	assert.Contains(t, gitUnavailableMessage("darwin"), "xcode-select --install")
+	assert.NotContains(t, gitUnavailableMessage("linux"), "xcode-select --install")
+	assert.NotContains(t, gitUnavailableMessage("windows"), "xcode-select --install")
 }

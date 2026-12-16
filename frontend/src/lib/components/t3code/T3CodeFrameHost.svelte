@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import { configuredT3CodeBasePath, t3CodeThreadEmbedPath } from "../../api/runtime-base.js";
+  import { nextChatFocus, registerChatComposer } from "../../stores/chat-composer.svelte.js";
   import { isTerminalPaletteShortcut } from "../../stores/keyboard/dispatch.svelte.js";
   import { isDark } from "../../stores/theme.svelte.js";
   import {
@@ -12,6 +13,7 @@
     type SessionHostKey,
   } from "../../stores/session-host.svelte.ts";
   import {
+    draftT3CodeFramePrompt,
     registerT3CodeFrame,
     setT3CodeFrameStatus,
     t3CodeFrameOwner,
@@ -235,6 +237,18 @@
     if (!(event.target instanceof Node && el?.contains(event.target))) pendingFocus = null;
   }
 
+  // The frame is shared, but each session keeps its own wrapper and focus order.
+  const lastFocused = new WeakMap<Element, number>();
+  $effect(() => {
+    if (!shown || !owner || owner.disabled || owner.status !== "running") return;
+    const key = owner.hostKey;
+    const wrapper = slot?.firstElementChild;
+    return registerChatComposer({
+      insert: (text) => draftT3CodeFramePrompt(key, text),
+      lastFocused: () => (wrapper && lastFocused.get(wrapper)) || 0,
+    });
+  });
+
   // The panes around a slot select its session and remember the focused pane
   // from focusin and focusout. Focus in the frame reaches none of them: the
   // frame sits outside their DOM, and focus inside a cross-document frame
@@ -247,6 +261,7 @@
     if (next === relayedTo) return;
     const previous = relayedTo;
     relayedTo = next;
+    if (next) lastFocused.set(next, nextChatFocus());
     previous?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: next ?? document.activeElement }));
     next?.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: previous }));
   }

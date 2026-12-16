@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { addToChat, hasChatComposer, nextChatFocus, registerChatComposer } from "../../stores/chat-composer.svelte.js";
 import { DEFAULT_TERMINAL_SETTINGS } from "../../api/types.js";
 import {
   getSessionSlotElement,
@@ -233,6 +234,34 @@ describe("T3CodeFrameHost", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(document.activeElement).toBe(field);
     field.remove();
+  });
+
+  it("offers Add to chat for the shown thread and targets the last focused chat", async () => {
+    mountT3Session(threadA, "thread-a");
+    mountPool();
+    expect(hasChatComposer()).toBe(false);
+    show(threadA, slotA);
+    const frame = await waitForShownFrame(slotA);
+    expect(hasChatComposer()).toBe(true);
+
+    const insert = vi.fn();
+    const focused = nextChatFocus();
+    const unregister = registerChatComposer({ insert, lastFocused: () => focused });
+    try {
+      addToChat("First comment");
+      expect(insert).toHaveBeenCalledWith("First comment");
+
+      requestSessionFocus(threadA);
+      await vi.waitFor(() => expect(document.activeElement).toBe(frame), WAIT);
+      addToChat("Review & fix");
+      await vi.waitFor(() => expect(navigations(frame).at(-1)).toBe("/env-local/thread-a?prompt=Review+%26+fix"), WAIT);
+      expect(insert).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
+
+    hide(threadA, slotA);
+    expect(hasChatComposer()).toBe(false);
   });
 
   it("hands a draft to the shown thread as a prompt link and gives the frame the keyboard", async () => {

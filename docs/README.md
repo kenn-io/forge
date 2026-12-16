@@ -28,12 +28,13 @@ the allowlist in `scripts/build-docs.mjs`, and `docs/llms.txt`.
 
 ## Publishing
 
-The Vercel project serves static deployments at `forge.kenn.io` from the built
-`site/` output and the runtime serving configuration in `vercel.json`. This
-repository has no production deploy workflow or Make target and no Vercel Git
-integration. Each build runs `scripts/build-docs.mjs`, downloads the complete
-screenshot set from the `docs-assets` tip, and writes `site/` without building
-the Go application or running Playwright.
+Production deploys of `forge.kenn.io` run through the external publishing
+pipeline, which builds the static site into `site/` with
+`scripts/build-docs.mjs` and publishes that prebuilt output with `vercel.json`.
+This repository has no production deploy workflow, Make target, or Vercel Git
+integration. Each build downloads the complete screenshot set from the
+`docs-assets` tip and writes `site/` without building the Go application or
+running Playwright.
 
 ## Updating workflow screenshots
 
@@ -51,10 +52,10 @@ generator inside `docs/screenshots/Dockerfile` and writes the complete set to
 
 Set `OUTPUT_DIR=/tmp/kenn-forge-docs-assets` to write elsewhere.
 
-To publish screenshots, accept a reviewed capture set so it writes to the
-orphan `docs-assets` branch, then publish the commit that production should
-describe so it pairs that commit's docs text with the accepted screenshots
-without a pull request on `main`.
+To publish screenshots, accept a reviewed capture set to write it to the
+orphan `docs-assets` branch. Then trigger the external publishing pipeline for
+the commit that production should describe; publishing pairs that commit's docs
+text with the accepted screenshots without a pull request on `main`.
 
 Docs builds force-fetch `origin/docs-assets` and use its tip, so a stale local
 ref is never used. Builds without a Git checkout download the same tip as one

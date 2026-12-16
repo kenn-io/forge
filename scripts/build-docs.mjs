@@ -56,12 +56,8 @@ export async function stageDocsSource(sourceDir, destinationDir, faviconSource, 
   });
 }
 
-export function publishedDocsFiles() {
-  return [...publishedFiles].sort();
-}
-
 export function publishedMarkdownPages() {
-  return publishedDocsFiles().filter((file) => file.endsWith(".md"));
+  return [...publishedFiles].filter((file) => file.endsWith(".md")).sort();
 }
 
 function twinPathFor(siteRoot, page) {

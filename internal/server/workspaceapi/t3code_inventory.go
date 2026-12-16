@@ -40,7 +40,7 @@ func (p *t3CodeInventoryPacer) start(now time.Time) bool {
 // runT3CodeThreadInventory gives each mappable T3 Code thread a workspace: the
 // workspace already on its worktree, or a new one on the worktree when it holds
 // exactly one open pull request. Settled and snoozed threads stay out. It also
-// keeps the requests of threads Forge holds current, even with adoption or the
+// keeps activity for threads Forge holds current, even with adoption or the
 // T3 Code agent turned off.
 func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 	if s.t3Code == nil || s.db == nil || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
@@ -78,8 +78,8 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 		return
 	}
 	for i := range held {
-		if err := s.reportT3CodeThreadRequest(ctx, &held[i], threads[held[i].T3CodeThreadID], now); err != nil && ctx.Err() == nil {
-			slog.Warn("report T3 Code thread request", "thread_id", held[i].T3CodeThreadID, "err", err)
+		if err := s.reportT3CodeThreadActivity(ctx, &held[i], threads[held[i].T3CodeThreadID], now); err != nil && ctx.Err() == nil {
+			slog.Warn("report T3 Code thread activity", "thread_id", held[i].T3CodeThreadID, "err", err)
 		}
 	}
 }
@@ -100,13 +100,10 @@ func (s *Handler) t3CodeThreadSessions(ctx context.Context) ([]db.WorkspaceRunti
 	return held, nil
 }
 
-// reportT3CodeThreadRequest makes a held thread's T3 Code session show the
-// request T3 Code's snapshot says the thread waits on, and no other. Hooks
-// report a request as soon as the agent makes it, but Forge sees only hooks
-// sent after it maps the thread, and none say a request was answered while
-// Forge was stopped or snoozed in T3 Code. A waiting state the snapshot does
-// not show is stale, whichever report holds it; other activity stays.
-func (s *Handler) reportT3CodeThreadRequest(
+// reportT3CodeThreadActivity covers runs and requests that began before
+// Forge mapped the thread or sent no hooks. The snapshot replaces stale
+// requests but leaves other hook activity intact.
+func (s *Handler) reportT3CodeThreadActivity(
 	ctx context.Context, session *db.WorkspaceRuntimeSession, thread *t3code.ThreadShell, now time.Time,
 ) error {
 	if s.agentActivity == nil {
@@ -119,14 +116,15 @@ func (s *Handler) reportT3CodeThreadRequest(
 	agent := string(localruntime.LaunchTargetT3Code)
 	var state agentactivity.State
 	if thread != nil && thread.Mappable(now) {
-		state = agentactivity.State(thread.WaitsFor())
+		state = agentactivity.State(thread.ActivityState())
 	}
 	var errs []error
 	reported := false
 	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{session.SessionKey}) {
 		switch {
 		case report.State == state:
-			reported = reported || report.Agent == agent
+			// Let a working hook's next Stop take effect immediately.
+			reported = reported || report.Agent == agent || state == agentactivity.StateWorking
 		case report.Agent == agent || report.State == agentactivity.StateApproval || report.State == agentactivity.StateInput:
 			errs = append(errs, s.agentActivity.Remove(report.Agent, report.SessionID, session.SessionKey))
 		}

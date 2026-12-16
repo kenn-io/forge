@@ -3144,36 +3144,43 @@ func TestSessionTerminalSequenceTailIsChunkingInvariant(t *testing.T) {
 		"\x1b[3\xef\xbb\xbf1m\x1b[0",
 		"\x1b[3\xed\xa0\x801m\x1b[0",
 		"x\xe2\x98\x83y\xe2\x98\x83",
-		"\x1b]" + strings.Repeat("x", maxSessionOutputReplay) + "\x1b[0",
 	} {
-		t.Run(fmt.Sprintf("%.40q", input), func(t *testing.T) {
-			var splits []int
-			if len(input) > maxSessionOutputReplay {
-				splits = []int{1, 2, maxSessionOutputReplay, maxSessionOutputReplay + 1, maxSessionOutputReplay + 2}
-			} else {
-				for split := 1; split < len(input); split++ {
-					splits = append(splits, split)
-				}
-			}
-			for i, first := range splits {
-				for _, second := range splits[i+1:] {
-					s := &session{subscribers: make(map[chan []byte]struct{})}
-					var expectedTail []byte
+		t.Run(fmt.Sprintf("%q", input), func(t *testing.T) {
+			for first := 1; first < len(input); first++ {
+				for second := first + 1; second < len(input); second++ {
+					var s session
 					start := 0
 					for _, end := range []int{first, second, len(input)} {
 						s.broadcast([]byte(input[start:end]))
-						scan := append(slices.Clone(expectedTail), input[start:end]...)
-						pendingLen := trailingIncompleteTerminalDataLen(scan)
-						if pendingLen > maxSessionOutputReplay {
-							pendingLen = 0
-						}
-						expectedTail = slices.Clone(scan[len(scan)-pendingLen:])
-						require.Equal(t, string(expectedTail), string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
+						pending := trailingIncompleteTerminalDataLen([]byte(input[:end]))
+						require.Equal(t, input[end-pending:end], string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
 						start = end
 					}
 				}
 			}
 		})
+	}
+}
+
+func TestSessionTerminalSequenceTailReplayLimit(t *testing.T) {
+	osc := "\x1b]" + strings.Repeat("x", maxSessionOutputReplay)
+	splits := []int{1, 2, maxSessionOutputReplay, maxSessionOutputReplay + 1, len(osc)}
+	for i, first := range splits {
+		for _, second := range splits[i+1:] {
+			var s session
+			start := 0
+			for _, end := range []int{first, second} {
+				s.broadcast([]byte(osc[start:end]))
+				want := osc[:end]
+				if end > maxSessionOutputReplay {
+					want = ""
+				}
+				require.Equal(t, want, string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
+				start = end
+			}
+			s.broadcast([]byte(osc[second:] + "\x1b[0"))
+			require.Equal(t, "\x1b[0", string(s.terminalSequenceTail), "splits %d/%d", first, second)
+		}
 	}
 }
 

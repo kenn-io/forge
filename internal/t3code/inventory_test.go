@@ -100,15 +100,23 @@ func TestSnoozedMatchesT3CodeWakeRules(t *testing.T) {
 }
 
 // The cases follow resolveThreadAwarenessPhaseV2 in T3 Code's agent awareness.
-func TestWaitsForMatchesT3CodeAwareness(t *testing.T) {
+func TestActivityStateMatchesT3CodeAwareness(t *testing.T) {
 	t.Parallel()
 	request := func(kind string) *RuntimeRequestSummary { return &RuntimeRequestSummary{Kind: kind} }
-	for want, thread := range map[string]ThreadShell{
-		"":         {},
-		"input":    {PendingRuntimeRequest: request("user_input")},
-		"approval": {PendingRuntimeRequest: request("command_approval")},
+	for _, tc := range []struct {
+		thread ThreadShell
+		want   string
+	}{
+		{ThreadShell{Status: "queued"}, ""},
+		{ThreadShell{Status: "preparing"}, "working"},
+		{ThreadShell{Status: "starting"}, "working"},
+		{ThreadShell{Status: "running"}, "working"},
+		{ThreadShell{Status: "waiting"}, "working"},
+		{ThreadShell{Status: "completed", ActivityRunStatus: "running"}, "working"},
+		{ThreadShell{Status: "waiting", PendingRuntimeRequest: request("user_input")}, "input"},
+		{ThreadShell{ActivityRunStatus: "running", PendingRuntimeRequest: request("command_approval")}, "approval"},
+		{ThreadShell{PendingRuntimeRequest: request("auth_refresh")}, ""},
 	} {
-		assert.Equal(t, want, thread.WaitsFor(), want)
+		assert.Equal(t, tc.want, tc.thread.ActivityState(), "%+v", tc.thread)
 	}
-	assert.Empty(t, (&ThreadShell{PendingRuntimeRequest: request("auth_refresh")}).WaitsFor())
 }

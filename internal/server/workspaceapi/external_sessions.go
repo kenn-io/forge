@@ -233,6 +233,9 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 						if hook.HookEventName == "SessionEnd" {
 							return fmt.Errorf("record forge t3code agent activity: %w", err)
 						}
+					} else if hook.HookEventName == "Stop" || hook.HookEventName == "Interrupt" ||
+						hook.HookEventName == "SessionEnd" || agentactivity.IsIdlePrompt(hook) {
+						return s.agentActivity.ClearWorking(ctx, owned.Kind, t3Thread, owned.SessionKey)
 					}
 				}
 			}

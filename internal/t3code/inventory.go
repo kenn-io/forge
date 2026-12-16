@@ -1,6 +1,7 @@
 package t3code
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -21,10 +22,11 @@ const shellSnapshotLimit = 64 << 20
 // ThreadShell is the part of T3 Code's OrchestrationV2ThreadShell that Forge
 // reads to match a thread with a workspace.
 type ThreadShell struct {
-	ID           string  `json:"id"`
-	ProjectID    string  `json:"projectId"`
-	Status       string  `json:"status"`
-	WorktreePath *string `json:"worktreePath"`
+	ID                string  `json:"id"`
+	ProjectID         string  `json:"projectId"`
+	Status            string  `json:"status"`
+	ActivityRunStatus string  `json:"activityRunStatus"`
+	WorktreePath      *string `json:"worktreePath"`
 	// Dir is the folder the thread runs in: its worktree, or its project's
 	// root when it has none, as T3 Code resolves it. ListThreadShells sets it.
 	Dir     string `json:"-"`
@@ -55,19 +57,20 @@ type RuntimeRequestSummary struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// WaitsFor reports what the thread's agent waits on, as T3 Code's own
-// awareness shows it (resolveThreadAwarenessPhaseV2): "input" for a question,
-// "approval" for any other request except an auth refresh, and empty when it
-// waits on nothing.
-func (t *ThreadShell) WaitsFor() string {
-	switch req := t.PendingRuntimeRequest; {
-	case req == nil || req.Kind == "auth_refresh":
-		return ""
-	case req.Kind == "user_input":
-		return "input"
-	default:
+// ActivityState follows T3 Code's resolveThreadAwarenessPhaseV2 for live runs
+// and requests. A waiting run is still working unless it needs the user.
+func (t *ThreadShell) ActivityState() string {
+	if req := t.PendingRuntimeRequest; req != nil && req.Kind != "auth_refresh" {
+		if req.Kind == "user_input" {
+			return "input"
+		}
 		return "approval"
 	}
+	switch cmp.Or(t.ActivityRunStatus, t.Status) {
+	case "preparing", "starting", "running", "waiting":
+		return "working"
+	}
+	return ""
 }
 
 // Settled reports whether the user or T3 Code settled the thread. T3 Code's

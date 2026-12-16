@@ -239,6 +239,24 @@ func (s *Store) Record(agent, sessionID, runtimeSessionKey, cwd string, state St
 	return s.writeReport(report)
 }
 
+// ClearWorking removes a fallback working report once a hook reports the
+// turn's outcome. A pending question or approval must survive the hook.
+func (s *Store) ClearWorking(ctx context.Context, agent, sessionID, runtimeSessionKey string) error {
+	if s == nil || strings.TrimSpace(s.root) == "" {
+		return nil
+	}
+	select {
+	case s.reportLock <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.reportLock }()
+	if report, ok := s.previousReport(agent, sessionID, runtimeSessionKey); ok && report.State == StateWorking {
+		return s.remove(agent, sessionID, runtimeSessionKey)
+	}
+	return nil
+}
+
 // Remove deletes one session's report when its runtime protocol ends it.
 func (s *Store) Remove(agent, sessionID, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {

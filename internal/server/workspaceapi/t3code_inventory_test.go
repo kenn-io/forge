@@ -462,11 +462,77 @@ func TestMappedT3CodeThreadReportsActivityFromItsHooks(t *testing.T) {
 	}
 
 	f.hook(t, t3CodeHeaders())
+	f.setThread(f.worktree, map[string]any{"status": "running"})
+	f.pass(t)
 	_, reported := f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", key)
 	require.True(t, reported)
 	f.hookEvent(t, "SessionEnd", t3CodeHeaders())
-	_, reported = f.handler.agentActivity.ReportUpdatedAt("claude", "session-1", key)
-	assert.False(t, reported, "the ended agent no longer shows as working")
+	assert.Empty(t, f.handler.agentActivity.LiveReportsForWorkspace(f.worktree, []string{key}),
+		"the snapshot must not duplicate the hook and keep the ended agent working")
+}
+
+func TestMappedT3CodeThreadShowsWorkWithoutHooks(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, map[string]any{"activityRunStatus": "running"})
+	f.pass(t)
+	require.Len(t, f.sessions(t), 1)
+
+	list, err := f.handler.listWorkspaces(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, list.Body.Workspaces, 1)
+	require.Equal(t, "working", derefString(list.Body.Workspaces[0].AgentState))
+
+	f.setThread(f.worktree, nil)
+	f.pass(t)
+	list, err = f.handler.listWorkspaces(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, list.Body.Workspaces, 1)
+	assert.Nil(t, list.Body.Workspaces[0].AgentState)
+}
+
+func TestT3CodeSnapshotWorkEnds(t *testing.T) {
+	setup := func(t *testing.T) (*t3InventoryFixture, string) {
+		t.Helper()
+		f := newT3InventoryFixture(t)
+		f.openPull(t, "feature/login", f.head)
+		f.setThread(f.worktree, map[string]any{"status": "running"})
+		f.pass(t)
+		sessions := f.sessions(t)
+		require.Len(t, sessions, 1)
+		var key string
+		for _, rows := range sessions {
+			require.Len(t, rows, 1)
+			key = rows[0].SessionKey
+		}
+		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		require.Equal(t, agentactivity.StateWorking, snapshot.State)
+		return f, key
+	}
+	t.Run("hook finishes before the next refresh", func(t *testing.T) {
+		f, key := setup(t)
+		f.hookEvent(t, "PreToolUse", t3CodeHeaders())
+		f.hookEvent(t, "Stop", t3CodeHeaders())
+		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		assert.Equal(t, agentactivity.StateDone, snapshot.State)
+	})
+	t.Run("server gone after a temporary failure", func(t *testing.T) {
+		f, key := setup(t)
+		f.mu.Lock()
+		f.shellFails = true
+		f.mu.Unlock()
+		f.pass(t)
+		_, ok := f.handler.agentActivity.ReportUpdatedAt("t3code", inventoryThreadID, key)
+		require.True(t, ok)
+		f.hookEvent(t, "PermissionRequest", t3CodeHeaders())
+		f.handler.t3Code = t3code.NewClient("", t3code.WithT3Home(t.TempDir()))
+		f.pass(t)
+		reports := f.handler.agentActivity.LiveReportsForWorkspace(f.worktree, []string{key})
+		require.Len(t, reports, 1)
+		assert.Equal(t, agentactivity.StateApproval, reports[0].State)
+	})
 }
 
 // An agent waiting on a person sends no more hooks, so a request it made

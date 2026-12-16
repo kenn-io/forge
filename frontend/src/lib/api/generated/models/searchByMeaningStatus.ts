@@ -12,6 +12,8 @@ export interface SearchByMeaningStatus {
   downloaded: number;
   /** What stopped the last Turn on. */
   error?: string;
+  /** Model used for search by meaning when on. */
+  model?: string;
   /** Whether Turn on would use Ollama on this computer instead of downloading. */
   ollama_available: boolean;
   /** Whether Turn on can download the unavailable model again. */

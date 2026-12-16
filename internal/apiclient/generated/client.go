@@ -75608,6 +75608,9 @@ type SearchByMeaningStatus struct {
 	// ErrorData What stopped the last Turn on.
 	ErrorData *string `json:"error,omitempty"`
 
+	// Model Model used for search by meaning when on.
+	Model *string `json:"model,omitempty"`
+
 	// OllamaAvailable Whether Turn on would use Ollama on this computer instead of downloading.
 	OllamaAvailable bool `json:"ollama_available"`
 

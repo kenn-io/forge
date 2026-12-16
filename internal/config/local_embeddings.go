@@ -16,6 +16,10 @@ func DefaultLocalEmbeddingRecipe() embedconfig.Embedder {
 	return embedconfig.Embedder{Model: info.Name, Dims: info.Dimensions}
 }
 
+func ServerEmbeddingRecipe(url, model string, dims int) embedconfig.Embedder {
+	return embedconfig.Embedder{BaseURL: url, Model: model, Dims: dims, InputTypeMode: string(embedconfig.InputTypeRetrieval)}
+}
+
 var stockNomicRecipe = embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768, DocumentPrefix: "search_document: ", QueryPrefix: "search_query: "}
 
 func graniteServed() bool { return runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" }

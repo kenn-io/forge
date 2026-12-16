@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedmodel"
 )
 
 type localEmbeddingDeps struct {
@@ -47,7 +48,25 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 	root := &cobra.Command{Use: "embeddings", Short: "Configure semantic search"}
 	var path string
 	var yes bool
+	var serverURL, model string
+	var dimensions int
 	local := &cobra.Command{Use: "local", Short: "Set up local embeddings", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		serverFlags := 0
+		for _, name := range []string{"embedding-server", "embedding-model", "embedding-dimensions"} {
+			if cmd.Flags().Changed(name) {
+				serverFlags++
+			}
+		}
+		if serverFlags != 0 && serverFlags != 3 {
+			return errors.New("--embedding-server, --embedding-model, and --embedding-dimensions must be set together")
+		}
+		var serverRecipe embedconfig.Embedder
+		if serverFlags == 3 {
+			serverRecipe = config.ServerEmbeddingRecipe(serverURL, model, dimensions)
+			if err := serverRecipe.Validate(); err != nil {
+				return fmt.Errorf("invalid embedding server: %w", err)
+			}
+		}
 		// Create a fresh config only after setup succeeds.
 		cfg, err := config.Load(path)
 		fresh := errors.Is(err, os.ErrNotExist)
@@ -56,6 +75,42 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 		}
 		if fresh {
 			cfg = &config.Config{}
+		}
+		if serverFlags == 3 {
+			action := "will rebuild"
+			if sameEmbeddingGeneration(cfg.Embeddings, serverRecipe) {
+				action = "keeps"
+			}
+			if _, err := fmt.Fprintf(stderr, "Switching to %s at %s %s the semantic index.\n", model, serverURL, action); err != nil {
+				return err
+			}
+			if !yes {
+				if !isTerminal(stdin) {
+					return errors.New("non-interactive setup requires --yes")
+				}
+				ok, err := confirmFleetSetup(stdin, stderr)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return errors.New("setup canceled")
+				}
+			}
+			if fresh {
+				if err := config.EnsureDefault(path); err != nil {
+					return err
+				}
+			}
+			cfg, err = config.Load(path)
+			if err != nil {
+				return err
+			}
+			cfg.Embeddings, cfg.LocalEmbeddings, cfg.SearchByMeaningOff = serverRecipe, "", false
+			if err := cfg.Save(path); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(stdout, "Embeddings configured. If Forge runs as a service, restart it through your service manager. Otherwise run%s:\n  %s\n", commandHintShell, commandHint(cmd, []string{"kenn-forge", "daemon", "restart"}, "config"))
+			return err
 		}
 		switching := strings.TrimSpace(cfg.Embeddings.BaseURL) != "" || cfg.LocalEmbeddings == "auto"
 		recipe := cfg.Embeddings
@@ -143,6 +198,29 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 	}}
 	local.Flags().StringVar(&path, "config", config.DefaultConfigPath(), "path to config file")
 	local.Flags().BoolVar(&yes, "yes", false, "accept setup and downloads")
+	local.Flags().StringVar(&serverURL, "embedding-server", "", "embedding server URL")
+	local.Flags().StringVar(&model, "embedding-model", "", "embedding model name")
+	local.Flags().IntVar(&dimensions, "embedding-dimensions", 0, "embedding dimensions")
 	root.AddCommand(local)
 	return root
+}
+
+func sameEmbeddingGeneration(a, b embedconfig.Embedder) bool {
+	if strings.TrimSpace(a.BaseURL) == "" {
+		a = config.LocalEmbeddingRecipe(a)
+	}
+	ap, err := a.Parts()
+	if err != nil {
+		return false
+	}
+	bp, err := b.Parts()
+	if err != nil {
+		return false
+	}
+	ag, err := (embedmodel.Descriptor{Model: ap.Model, Roles: ap.Roles, Deployment: ap.Deployment}).Generation()
+	if err != nil {
+		return false
+	}
+	bg, err := (embedmodel.Descriptor{Model: bp.Model, Roles: bp.Roles, Deployment: bp.Deployment}).Generation()
+	return err == nil && ag.Fingerprint() == bg.Fingerprint()
 }

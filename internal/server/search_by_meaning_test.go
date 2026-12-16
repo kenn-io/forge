@@ -193,7 +193,7 @@ func TestSearchByMeaningStatus(t *testing.T) {
 			name: "Ollama answers", inspect: embedlocal.Status{DownloadBytes: searchByMeaningTestSize, OllamaAvailable: true},
 			want: SearchByMeaningStatus{State: "off", DownloadBytes: searchByMeaningTestSize, OllamaAvailable: true},
 		},
-		{name: "index open", selection: selectedLocal, index: true, want: SearchByMeaningStatus{State: "on"}},
+		{name: "index open", selection: SearchByMeaningSelection{Selected: true, Name: "model-a"}, index: true, want: SearchByMeaningStatus{State: "on", Model: "model-a"}},
 		{name: "spoke", spoke: true, want: SearchByMeaningStatus{State: "hub"}},
 		{
 			name: "recorded local choice couldn't start", selection: SearchByMeaningSelection{Selected: true, Local: true, Builtin: true},

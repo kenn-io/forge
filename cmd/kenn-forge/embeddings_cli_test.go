@@ -432,3 +432,54 @@ func TestLocalEmbeddingsMigratesStockNomic(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
 }
+
+func TestLocalEmbeddingsNamedServer(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		initial embedconfig.Embedder
+		wantErr string
+		message string
+	}{
+		{name: "switch", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: embedconfig.Embedder{BaseURL: "http://127.0.0.1:1234/v1", Model: "old-model", Dims: 768}, message: "will rebuild the semantic index"},
+		{name: "same generation", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: config.ServerEmbeddingRecipe("http://127.0.0.1:1234/v1", "new-model", 384), message: "keeps the semantic index"},
+		{name: "partial", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--yes"}, wantErr: "must be set together"},
+		{name: "zero dimensions", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "0", "--yes"}, wantErr: "positive dims"},
+		{name: "invalid URL", args: []string{"--embedding-server", "bad", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, wantErr: "invalid embedding server"},
+		{name: "no confirmation", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384"}, wantErr: "non-interactive setup requires --yes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			require.NoError(t, config.EnsureDefault(path))
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			cfg.Embeddings, cfg.SearchByMeaningOff, cfg.Port = tt.initial, true, 9999
+			if tt.name == "switch" {
+				cfg.Embeddings.APIKey.Value = "old-secret"
+			}
+			require.NoError(t, cfg.Save(path))
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var stdout, stderr bytes.Buffer
+			cmd := newEmbeddingsCommand(strings.NewReader(""), &stdout, &stderr, localEmbeddingDeps{})
+			cmd.SetArgs(append([]string{"local", "--config", path}, tt.args...))
+			err = cmd.ExecuteContext(t.Context())
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				after, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, stderr.String(), tt.message)
+			assert.Contains(t, stdout.String(), "daemon restart")
+			cfg, err = config.Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, config.ServerEmbeddingRecipe("http://127.0.0.1:4600/v1", "new-model", 384), cfg.Embeddings)
+			assert.Empty(t, cfg.LocalEmbeddings)
+			assert.False(t, cfg.SearchByMeaningOff)
+			assert.Equal(t, 9999, cfg.Port)
+		})
+	}
+}

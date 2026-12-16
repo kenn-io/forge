@@ -121,6 +121,34 @@ describe("sync store", () => {
       expect(post).toHaveBeenCalledOnce();
     });
 
+    it.each(["onboarding", "refresh", "reconcile"])(
+      "reports a forbidden %s status read after live progress arrives",
+      async (path) => {
+        const pending = Promise.withResolvers<never>();
+        const getStatus = vi.fn().mockResolvedValue(idle);
+        if (path === "onboarding") getStatus.mockImplementationOnce(() => pending.promise);
+        const store = syncStore(
+          { triggerSync: vi.fn().mockResolvedValue(receipt), getSyncStatus: getStatus, getRateLimits: noRates() },
+          idle,
+        );
+        const failure = vi.fn();
+        const execution = firstSync(store, failure);
+        await vi.waitFor(() => expect(getStatus).toHaveBeenCalledOnce());
+        let read;
+        if (path !== "onboarding") {
+          getStatus.mockImplementationOnce(() => pending.promise);
+          read = run(path === "refresh" ? store.refreshSyncStatusEffect : store.reconcileSyncStatusEffect);
+          await vi.waitFor(() => expect(getStatus).toHaveBeenCalledTimes(2));
+        }
+        store.setSyncStatus({ ...idle, running: true, progress: "Syncing" });
+        pending.reject(problem("forbidden", 403));
+        await vi.waitFor(() => expect(failure).toHaveBeenCalledOnce());
+        await Effect.runPromise(execution.await);
+        if (read) await Effect.runPromise(read.await);
+        expect(store.getSyncState()).toMatchObject({ running: true, progress: "Syncing" });
+      },
+    );
+
     it("waits through transient status and quota failures for the matching completion", async () => {
       const getStatus = vi.fn().mockRejectedValue(problem("hubUnavailable", 503));
       const post = vi.fn().mockResolvedValue(receipt);

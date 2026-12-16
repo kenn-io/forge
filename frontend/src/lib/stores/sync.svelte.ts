@@ -170,7 +170,6 @@ export function createSyncStore(opts: SyncStoreOptions) {
 
   function syncStatusRead() {
     return Effect.suspend(() => {
-      const generation = refreshGeneration;
       const epoch = receiptEpoch;
       return executeGeneratedApiRequest("GET /sync/status", (client, signal) =>
         client.SyncService.getSyncStatus({ signal }),
@@ -178,9 +177,10 @@ export function createSyncStore(opts: SyncStoreOptions) {
         retryIdempotentRead,
         Effect.tapError((failure) =>
           Effect.sync(() => {
-            if (generation === refreshGeneration) {
-              for (const observer of statusObservers) observer(null, epoch === receiptEpoch && epoch > 0, failure);
-            }
+            // Live progress can supersede a status snapshot, but it cannot
+            // resolve an HTTP read failure. Only reads started after sync
+            // acceptance can fail the wait for that accepted sync.
+            for (const observer of statusObservers) observer(null, epoch === receiptEpoch && epoch > 0, failure);
           }),
         ),
       );

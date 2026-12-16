@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createGitTestRepository } from "../../../scripts/test-git-fixture.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -170,6 +170,48 @@ for (const recovery of [false, true])
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+test("retries a local repository when Git becomes available", async ({ page }) => {
+  test.skip(process.platform === "win32", "shell launcher fixture requires Unix");
+  const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
+  const previousHome = process.env.HOME;
+  const previousPath = process.env.PATH;
+  const cleanups: Array<() => void> = [];
+  let server: IsolatedE2EServer | null = null;
+  try {
+    const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
+    const repoPath = realpathSync(repo.root);
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const bin = path.join(home, "bin");
+    const sentinel = path.join(home, "unavailable");
+    mkdirSync(bin);
+    writeFileSync(sentinel, "");
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+    writeFileSync(path.join(bin, "git"), `#!/bin/sh\nif [ "$PWD" = ${quote(repoPath)} ] && [ -f ${quote(sentinel)} ]; then\n  echo 'xcode-select: note: No developer tools were found' >&2\n  exit 1\nfi\nexec ${quote(realGit)} "$@"\n`, { mode: 0o755 });
+    process.env.HOME = home;
+    process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ""}`;
+    server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await page.route("**/api/v1/tooling-status", (route) => route.fulfill({ json: { git: { available: true }, gh: { available: false }, glab: { available: false } } }));
+    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [] } }));
+    await page.goto(`${server.info.base_url}/`);
+    await page.getByLabel("Other location").fill(repoPath);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("button", { name: "Continue with 1 repository" }).click();
+    await expect(page.getByRole("alert")).toContainText("Git can't run");
+    rmSync(sentinel);
+    await page.getByRole("button", { name: "Continue with 1 repository" }).click();
+    await expect(page).toHaveURL(/\/workspaces$/);
+  } finally {
+    await server?.stop();
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    for (const cleanup of cleanups) cleanup();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("shows the Enterprise sign-in command on its own row", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;

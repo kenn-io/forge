@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -264,6 +265,9 @@ func (s *Handlers) ValidateFilesystemRepo(
 
 	if !filesystemPathIsGitDir(ctx, path) {
 		out.Body.Message = "Not a git repository"
+		if _, err := gitDiscoveryOutput(ctx, path, "--version"); err != nil {
+			out.Body.Message = gitUnavailableMessage(runtime.GOOS)
+		}
 		return out, nil
 	}
 
@@ -284,4 +288,11 @@ func (s *Handlers) ValidateFilesystemRepo(
 	out.Body.IsValid = true
 	out.Body.RootPath = root
 	return out, nil
+}
+
+func gitUnavailableMessage(goos string) string {
+	if goos == "darwin" {
+		return "Git can't run. Install Apple's command-line developer tools with `xcode-select --install`, then try again."
+	}
+	return "Git can't run. Install Git, then try again. If Forge still can't find it, restart Forge."
 }

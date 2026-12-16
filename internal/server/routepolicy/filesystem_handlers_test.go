@@ -1,7 +1,9 @@
 package routepolicy
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,4 +27,37 @@ func TestValidateFilesystemRepoExpandsHomePath(t *testing.T) {
 	assert.Empty(out.Body.Message)
 	assert.True(out.Body.IsValid)
 	assert.Equal("repo", filepath.Base(out.Body.RootPath))
+}
+
+func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell launcher fixture requires Unix")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	repo := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, repo, "init", "--initial-branch=main")
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, "git")
+	require.NoError(os.WriteFile(launcher, []byte("#!/bin/sh\necho 'xcode-select: note: No developer tools were found' >&2\nexit 1\n"), 0o755))
+	originalPath := os.Getenv("PATH")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+originalPath)
+	input := &filesystemValidateRepoInput{Path: repo}
+	out, err := (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
+	require.NoError(err)
+	assert.False(out.Body.IsValid)
+	assert.Contains(out.Body.Message, "Git can't run")
+	require.NoError(os.Remove(launcher))
+	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
+	require.NoError(err)
+	assert.True(out.Body.IsValid)
+	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), &filesystemValidateRepoInput{Path: t.TempDir()})
+	require.NoError(err)
+	assert.Equal("Not a git repository", out.Body.Message)
+	t.Setenv("PATH", bin)
+	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
+	require.NoError(err)
+	assert.Contains(out.Body.Message, "Git can't run")
+	assert.Contains(gitUnavailableMessage("darwin"), "xcode-select --install")
+	assert.Contains(gitUnavailableMessage("linux"), "restart Forge")
 }

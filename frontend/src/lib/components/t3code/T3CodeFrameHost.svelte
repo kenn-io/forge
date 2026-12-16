@@ -293,7 +293,10 @@
       showFlash("End the T3 Code draft outside a code block to add this comment.", { tone: "danger" });
       return;
     }
-    if (input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))) {
+    // Firefox ignores clipboardData passed to the ClipboardEvent constructor.
+    const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: clipboardData });
+    if (input.dispatchEvent(paste)) {
       showFlash("T3 Code could not add this comment.", { tone: "danger" });
     }
   }

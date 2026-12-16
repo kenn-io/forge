@@ -120,8 +120,11 @@ applies to exact repositories, not glob patterns.
 For GitHub, GitLab, Forgejo, and Gitea, the quickest way to connect a host is
 first-run setup or **Settings → Accounts**, which validates your token and
 stores it in a private token file under `provider-tokens/` in Forge's data
-directory instead of writing it into `config.toml`. On a fleet spoke,
-**Settings → Accounts** links to the hub.
+directory instead of writing it into `config.toml`. For `github.com`, use a
+classic token with the `repo` and `read:org` scopes; when Forge reports a
+missing write credential on a pull request, issue, or the team picker, you can
+also select **Add a GitHub token** in place (or follow the hub link on a fleet
+spoke). On a fleet spoke, **Settings → Accounts** links to the hub.
 
 For environment variables, custom token file paths, Bitbucket, or scoped GitHub
 owner routes, configure credentials in TOML by provider and host:

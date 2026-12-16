@@ -160,6 +160,11 @@ Worklists, and Workspaces in a touch-first layout. Docs and Kata-linked task
 detail remain desktop-first. To connect the Android app, scan the QR code in
 **Settings → Mobile app** with the phone's camera.
 
+On Android, a `kenn://kenn-forge` link tapped in a work-profile app such as
+Slack can open Forge in your personal profile when Forge is installed in both
+profiles, allowlisted by the profile admin, and enabled under Android's
+**Connected work & personal apps**.
+
 ## Connect your coding agents
 
 Run one command to install lifecycle hooks for Claude Code and Codex and

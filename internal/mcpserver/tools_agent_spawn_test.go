@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -573,6 +574,65 @@ func TestSpawnWorkspaceWithAgentRejectsKataReferenceInput(t *testing.T) {
 	})
 
 	require.True(t, err != nil || result.IsError, "a source with reference must be rejected")
+}
+
+func TestValidateSpawnWorkspaceInputTaggedSource(t *testing.T) {
+	for _, tag := range []string{"item", "adhoc", "kata"} {
+		for mask := range 8 {
+			source := &workspaceSourceInput{Type: tag}
+			var payloads []string
+			if mask&1 != 0 {
+				source.Item = prSpawnInput("start").Source.Item
+				payloads = append(payloads, "item")
+			}
+			if mask&2 != 0 {
+				source.AdHoc = &adHocWorkspaceSource{Repo: spawnRepoInput(testRepository())}
+				payloads = append(payloads, "adhoc")
+			}
+			if mask&4 != 0 {
+				source.Kata = &kataWorkspaceSource{DaemonID: "local", ProjectUID: "project-a", IssueUID: "task-a"}
+				payloads = append(payloads, "kata")
+			}
+
+			t.Run(fmt.Sprintf("%s/%v", tag, payloads), func(t *testing.T) {
+				_, _, err := validateSpawnWorkspaceInput(spawnWorkspaceWithAgentInput{
+					Source: source, AgentTarget: "codex", InitialMessage: "start",
+				})
+				if len(payloads) == 1 && payloads[0] == tag {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, "exactly one tagged "+tag)
+				}
+			})
+		}
+	}
+}
+
+func TestValidateSpawnWorkspaceInputSourceOrResume(t *testing.T) {
+	source := prSpawnInput("start").Source
+	resume := &agentHandoffResume{WorkspaceID: "ws-1", RuntimeSessionKey: "runtime-1"}
+	for _, tc := range []struct {
+		name   string
+		source *workspaceSourceInput
+		resume *agentHandoffResume
+		valid  bool
+	}{
+		{"neither", nil, nil, false},
+		{"source", source, nil, true},
+		{"resume", nil, resume, true},
+		{"both", source, resume, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := validateSpawnWorkspaceInput(spawnWorkspaceWithAgentInput{
+				Source: tc.source, Resume: tc.resume, AgentTarget: "codex", InitialMessage: "start",
+			})
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "exactly one of source or resume")
+			}
+		})
+	}
 }
 
 func TestSpawnWorkspaceWithAgentRejectsIncompleteKataSource(t *testing.T) {

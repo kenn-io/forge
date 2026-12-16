@@ -1,8 +1,10 @@
 <script lang="ts">
+  import type { TiptapEditorHTMLElement } from "@tiptap/core";
   import { untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import { configuredT3CodeBasePath, t3CodeThreadEmbedPath } from "../../api/runtime-base.js";
-  import { nextChatFocus, registerChatComposer } from "../../stores/chat-composer.svelte.js";
+  import { nextChatFocus, registerChatComposer, type CommentSource } from "../../stores/chat-composer.svelte.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { isTerminalPaletteShortcut } from "../../stores/keyboard/dispatch.svelte.js";
   import { isDark } from "../../stores/theme.svelte.js";
   import {
@@ -13,7 +15,6 @@
     type SessionHostKey,
   } from "../../stores/session-host.svelte.ts";
   import {
-    draftT3CodeFramePrompt,
     registerT3CodeFrame,
     setT3CodeFrameStatus,
     t3CodeFrameOwner,
@@ -231,20 +232,79 @@
     relayFrameFocus();
   });
 
-  function dropFocusTakenElsewhere(event: FocusEvent): void {
+  function handleFocusIn(event: FocusEvent): void {
+    // Focus Terminal focuses the wrapper while loading. The loaded frame
+    // relays its focus to that same wrapper below.
+    const wrapper = slot?.firstElementChild;
+    if (wrapper && event.target === wrapper) lastFocused.set(wrapper, nextChatFocus());
     if (pendingFocus === null) return;
     const el = getSessionSlotElement(pendingFocus);
     if (!(event.target instanceof Node && el?.contains(event.target))) pendingFocus = null;
+  }
+
+  // T3 Code v0.1.16 imports review comments through its v1 clipboard
+  // fragment. Only the reference goes in the prompt. The quoted text stays
+  // in the record, and the user's system clipboard is never touched.
+  function insertComment(text: string, source: CommentSource): void {
+    const doc = iframeEl?.contentDocument;
+    const form = doc?.querySelector('[data-chat-composer-form]:not([data-side-chat-pane] *)');
+    const input = form?.querySelector<TiptapEditorHTMLElement>('[data-chat-composer-body] [data-testid="composer-editor"]');
+    const editor = input?.editor;
+    if (
+      !owner || doc?.location.pathname !== threadPath(owner) ||
+      !input || !editor?.isEditable || form?.querySelector("[data-pending-user-input-toggle]")
+    ) {
+      showFlash("Open the T3 Code message box to add this comment.", { tone: "danger" });
+      return;
+    }
+    if (text.length > 16_000) {
+      showFlash("This comment exceeds T3 Code’s 16,000-character limit.", { tone: "danger" });
+      return;
+    }
+
+    const issue = source.itemType === "issue";
+    // T3 reuses an identical record on a second paste, so its reference
+    // must already have T3's kind-prefixed ID.
+    const contextId = `review-comment_forge_${source.id}`;
+    const record = {
+      version: 1,
+      kind: "review-comment",
+      contextId,
+      label: "Comment",
+      sectionId: `${issue ? "issue" : "pull-request"}:${source.number ?? source.id}`,
+      sectionTitle: source.number ? `${issue ? "Issue" : "PR"} #${source.number} conversation` : "Activity",
+      filePath: source.author ? `@${source.author}` : "Activity",
+      startIndex: 0,
+      endIndex: 0,
+      rangeLabel: "comment",
+      text,
+      diff: "",
+    };
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", ` [Comment](t3-context://v1/review-comment/${contextId}) `);
+    clipboardData.setData("web application/x-t3-context-fragment+json", JSON.stringify({
+      version: 1,
+      source: { environmentId: owner.t3codeEnvironmentId, threadId: owner.t3codeThreadId },
+      records: [record],
+    }));
+
+    // Move Tiptap's own selection so a paste cannot replace selected draft text.
+    if (!editor.commands.focus("end") || editor.isActive("codeBlock") || editor.isActive("code")) {
+      showFlash("End the T3 Code draft outside a code block to add this comment.", { tone: "danger" });
+      return;
+    }
+    if (input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))) {
+      showFlash("T3 Code could not add this comment.", { tone: "danger" });
+    }
   }
 
   // The frame is shared, but each session keeps its own wrapper and focus order.
   const lastFocused = new WeakMap<Element, number>();
   $effect(() => {
     if (!shown || !owner || owner.disabled || owner.status !== "running") return;
-    const key = owner.hostKey;
     const wrapper = slot?.firstElementChild;
     return registerChatComposer({
-      insert: (text) => draftT3CodeFramePrompt(key, text),
+      insert: insertComment,
       lastFocused: () => (wrapper && lastFocused.get(wrapper)) || 0,
     });
   });
@@ -261,7 +321,6 @@
     if (next === relayedTo) return;
     const previous = relayedTo;
     relayedTo = next;
-    if (next) lastFocused.set(next, nextChatFocus());
     previous?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: next ?? document.activeElement }));
     next?.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: previous }));
   }
@@ -292,7 +351,7 @@
      removed mid-drag never sends dragend here, but the browser sends no
      pointer events during a drag, so the next one means it is over. -->
 <svelte:document
-  onfocusin={dropFocusTakenElsewhere}
+  onfocusin={handleFocusIn}
   ondragstart={() => (forgeDragging = true)}
   ondragendcapture={() => (forgeDragging = false)}
   ondropcapture={() => (forgeDragging = false)}

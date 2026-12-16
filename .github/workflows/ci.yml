@@ -85,7 +85,6 @@ jobs:
               - scripts/run-roborev-e2e.sh
               - tests/integration/**
             docs:
-              - .vercelignore
               - docs/**
               - website/**
               - vercel.json
@@ -97,8 +96,6 @@ jobs:
               - scripts/generate-docs-screenshots.mjs
               - scripts/sync-docs-assets.sh
               - scripts/verify-docs-site.mjs
-              - scripts/vercel-build-docs.sh
-              - scripts/vercel-install-docs.sh
             ci:
               - .github/workflows/actions.lock
               - .github/workflows/ci.yml

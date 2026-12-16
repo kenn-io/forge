@@ -4,11 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
+
+	gitcmd "go.kenn.io/kit/git/cmd"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/gitlayout"
@@ -235,11 +238,6 @@ func completionEntryIsDir(searchDir string, entry os.DirEntry) bool {
 	return info.IsDir()
 }
 
-func filesystemPathIsGitDir(ctx context.Context, path string) bool {
-	_, err := gitDiscoveryOutput(ctx, path, "rev-parse", "--git-dir")
-	return err == nil
-}
-
 func (s *Handlers) ValidateFilesystemRepo(
 	ctx context.Context, input *filesystemValidateRepoInput,
 ) (*filesystemValidateRepoOutput, error) {
@@ -263,10 +261,10 @@ func (s *Handlers) ValidateFilesystemRepo(
 		return out, nil
 	}
 
-	if !filesystemPathIsGitDir(ctx, path) {
+	if _, err := gitDiscoveryOutput(ctx, path, "rev-parse", "--git-dir"); err != nil {
 		out.Body.Message = "Not a git repository"
-		if _, err := gitDiscoveryOutput(ctx, os.TempDir(), "--version"); err != nil {
-			out.Body.Message = gitUnavailableMessage(runtime.GOOS)
+		if gitUnavailable(ctx, err) {
+			out.Body.Message = "Git can't run. Install Git (on a Mac, run xcode-select --install in Terminal), then try again. If Git is already installed, restart Forge so it can find it."
 		}
 		return out, nil
 	}
@@ -290,9 +288,18 @@ func (s *Handlers) ValidateFilesystemRepo(
 	return out, nil
 }
 
-func gitUnavailableMessage(goos string) string {
-	if goos == "darwin" {
-		return "Git can't run. Install Apple's command-line developer tools with xcode-select --install. If Git is already installed, make sure it's on Forge's PATH and restart Forge, then try again."
+func gitUnavailable(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
 	}
-	return "Git can't run. Install Git, then try again. If Forge still can't find it, restart Forge."
+	var pathErr *fs.PathError
+	if errors.Is(err, exec.ErrNotFound) || (errors.As(err, &pathErr) && pathErr.Op == "fork/exec" && !errors.Is(err, os.ErrPermission)) {
+		return true
+	}
+	var gitErr *gitcmd.GitError
+	if errors.As(err, &gitErr) {
+		code, ok := gitErr.ExitCode()
+		return ok && code > 0 && code != 128
+	}
+	return false
 }

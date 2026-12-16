@@ -1,6 +1,7 @@
 package routepolicy
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,6 +48,20 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	require.NoError(err)
 	assert.False(out.Body.IsValid)
 	assert.Contains(out.Body.Message, "Git can't run")
+	assert.Contains(out.Body.Message, "xcode-select --install")
+	assert.Contains(out.Body.Message, "restart Forge")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out, err = (&Handlers{}).ValidateFilesystemRepo(ctx, input)
+	require.NoError(err)
+	assert.Equal("Not a git repository", out.Body.Message)
+
+	require.NoError(os.WriteFile(launcher, []byte("#!/missing-git-interpreter\n"), 0o755))
+	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
+	require.NoError(err)
+	assert.Contains(out.Body.Message, "Git can't run")
+
 	require.NoError(os.Remove(launcher))
 	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
 	require.NoError(err)
@@ -54,15 +69,14 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), &filesystemValidateRepoInput{Path: t.TempDir()})
 	require.NoError(err)
 	assert.Equal("Not a git repository", out.Body.Message)
+	t.Setenv("TMPDIR", filepath.Join(bin, "missing"))
+	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), &filesystemValidateRepoInput{Path: bin})
+	require.NoError(err)
+	assert.Equal("Not a git repository", out.Body.Message)
 	t.Setenv("PATH", bin)
 	out, err = (&Handlers{}).ValidateFilesystemRepo(t.Context(), input)
 	require.NoError(err)
 	assert.Contains(out.Body.Message, "Git can't run")
-	assert.Contains(gitUnavailableMessage("darwin"), "xcode-select --install")
-	assert.Contains(gitUnavailableMessage("darwin"), "PATH")
-	assert.Contains(gitUnavailableMessage("darwin"), "restart Forge")
-	assert.NotContains(gitUnavailableMessage("darwin"), "`")
-	assert.Contains(gitUnavailableMessage("linux"), "restart Forge")
 }
 
 func TestValidateFilesystemRepoInaccessibleDirectory(t *testing.T) {

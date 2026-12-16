@@ -56,7 +56,7 @@ func (s *Syncer) refreshPRCommentsForItem(
 	if pr == nil || pr.DetailFetchedAt == nil {
 		return false, false
 	}
-	if !commentRefreshDue(string(pr.State), pr.UpdatedAt, *pr.DetailFetchedAt, pr.Starred, time.Now()) {
+	if !commentRefreshDue(string(pr.State), pr.UpdatedAt, *pr.DetailFetchedAt, pr.Starred, s.nowUTC()) {
 		return false, false
 	}
 	if !s.canSpendCommentRefresh(repo) {
@@ -100,7 +100,7 @@ func (s *Syncer) refreshIssueCommentsForItem(
 	if issue == nil || issue.DetailFetchedAt == nil {
 		return false, false
 	}
-	if !commentRefreshDue(issue.State, issue.UpdatedAt, *issue.DetailFetchedAt, issue.Starred, time.Now()) {
+	if !commentRefreshDue(issue.State, issue.UpdatedAt, *issue.DetailFetchedAt, issue.Starred, s.nowUTC()) {
 		return false, false
 	}
 	if !s.canSpendCommentRefresh(repo) {

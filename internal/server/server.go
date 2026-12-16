@@ -120,6 +120,7 @@ type ServerOptions struct {
 	WorktreeDir                        string            // base dir for workspace worktrees
 	DisableWorkspaceBackgroundMonitors bool
 	DisableWorkspaceEnrichment         bool
+	Now                                func() time.Time
 	WorkspaceNow                       func() time.Time
 	PtyOwnerDir                        string
 	PtyOwnerExePath                    string
@@ -564,6 +565,11 @@ func newServer(
 		},
 	})
 
+	nowFn := options.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
 	s := &Server{
 		db:                     database,
 		repoResolver:           repoResolver,
@@ -582,7 +588,7 @@ func newServer(
 		options:                options,
 		daemonRequests:         authapi.NewDaemonRequestPolicy(options.DaemonAccess),
 		federationAuth:         federationauth.NewAuthenticator(options.FederationCredentials),
-		now:                    time.Now,
+		now:                    nowFn,
 		hub:                    syncevents.NewEventHubWithCapacity(cfg.SSEBufferSizeOrDefault()),
 		tunnels:                fleettunnel.NewRegistry(),
 		labelCatalogRefreshIDs: make(map[int64]struct{}),
@@ -991,6 +997,7 @@ func newServer(
 			KnownPtyOwnerSessionKeys:       s.workspaces.RuntimeSessionKeysForWorkspace,
 			DetachSessionsForServerRestart: options.DetachRuntimeSessionsForRestart,
 			T3CodeAvailable:                s.t3Code.CheckAvailable,
+			Now:                            workspaceNow,
 		})
 	}
 	var providerWorkspaceAutomation workspaceapi.ProviderWorkspaceAutomation

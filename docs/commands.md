@@ -17,7 +17,6 @@ kenn-forge embeddings local --embedding-server http://127.0.0.1:8000/v1 --embedd
 Setup asks for confirmation before downloading files, before replacing a shared
 embedding server that lists Forge, and before switching to the built-in server.
 After it finishes, restart Forge to apply the new settings.
-When a model change rebuilds the index, search returns results from the portion already indexed.
 
 ## Manage the daemon
 

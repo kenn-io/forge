@@ -5,9 +5,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
+
+	gitcmd "go.kenn.io/kit/git/cmd"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/gitlayout"
@@ -234,11 +239,6 @@ func completionEntryIsDir(searchDir string, entry os.DirEntry) bool {
 	return info.IsDir()
 }
 
-func filesystemPathIsGitDir(ctx context.Context, path string) bool {
-	_, err := gitDiscoveryOutput(ctx, path, "rev-parse", "--git-dir")
-	return err == nil
-}
-
 func (s *Handlers) ValidateFilesystemRepo(
 	ctx context.Context, input *filesystemValidateRepoInput,
 ) (*filesystemValidateRepoOutput, error) {
@@ -262,8 +262,11 @@ func (s *Handlers) ValidateFilesystemRepo(
 		return out, nil
 	}
 
-	if !filesystemPathIsGitDir(ctx, path) {
+	if _, err := gitDiscoveryOutput(ctx, path, "rev-parse", "--git-dir"); err != nil {
 		out.Body.Message = "Not a git repository"
+		if gitUnavailable(ctx, err) {
+			out.Body.Message = gitUnavailableMessage(runtime.GOOS)
+		}
 		return out, nil
 	}
 
@@ -284,4 +287,25 @@ func (s *Handlers) ValidateFilesystemRepo(
 	out.Body.IsValid = true
 	out.Body.RootPath = root
 	return out, nil
+}
+
+func gitUnavailable(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOEXEC) {
+		return true
+	}
+	if _, isGitErr := errors.AsType[*gitcmd.GitError](err); isGitErr {
+		_, probeErr := gitDiscoveryOutput(ctx, "", "--version")
+		return probeErr != nil && ctx.Err() == nil
+	}
+	return false
+}
+
+func gitUnavailableMessage(goos string) string {
+	if goos == "darwin" {
+		return "Git can't run. Install Git or run xcode-select --install in Terminal, then try again. If Git is already installed, restart Forge so it can find it."
+	}
+	return "Git can't run. Install Git, then try again. If Git is already installed, restart Forge so it can find it."
 }

@@ -354,6 +354,7 @@
         <div class="field">
           <span class="field-label">Merge up to</span>
           <SelectDropdown
+            --kit-select-dropdown-max-width="none"
             title="Merge up to"
             value={String(targetNumber)}
             options={targetOptions}

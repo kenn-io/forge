@@ -164,8 +164,8 @@ its own cache. Results are as current as Forge's normal sync.
   a number the spoke has not stored is read from the hub.
 - `gh issue view <number>` works for any issue Forge has stored locally.
 
-If a requested field is missing for any pull request in the result, the whole
-call goes to `gh`.
+If a requested field is missing for any pull request or issue in the result,
+the whole call goes to `gh`.
 
 ## Why a call was not served
 

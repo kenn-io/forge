@@ -75,6 +75,11 @@ Drafts stay local until you publish the review. If the pull request head
 changes after you start a draft, Forge rejects the draft so comments cannot
 land on the wrong revision.
 
+Unsent pull request title and body edits and review messages also stay saved
+per pull request across navigation and browser reloads once Forge has loaded
+the repository. Sending, cancelling an edit, or discarding the review draft
+clears it, and a failed send restores it.
+
 Published threads appear in the pull request timeline. Thread resolution and
 review actions depend on provider support.
 

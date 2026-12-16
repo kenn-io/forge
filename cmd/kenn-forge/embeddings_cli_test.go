@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/secretref"
 )
 
 func TestLocalEmbeddingsSetup(t *testing.T) {
@@ -463,10 +464,12 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 		name    string
 		args    []string
 		initial embedconfig.Embedder
+		local   string
 		wantErr string
 		message string
 	}{
-		{name: "switch", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: embedconfig.Embedder{BaseURL: "http://127.0.0.1:1234/v1", Model: "old-model", Dims: 768}, message: "Switching to new-model at http://127.0.0.1:4600/v1 may rebuild the semantic index."},
+		{name: "switch", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: embedconfig.Embedder{BaseURL: "http://127.0.0.1:1234/v1", Model: "old-model", Dims: 768, APIKey: secretref.Ref{Value: "old-secret"}}, message: "Switching to new-model at http://127.0.0.1:4600/v1 may rebuild the semantic index."},
+		{name: "switch from builtin", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: config.DefaultLocalEmbeddingRecipe(), local: "builtin", message: "Switching to new-model at http://127.0.0.1:4600/v1 may rebuild the semantic index."},
 		{name: "partial", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--yes"}, wantErr: "must all be set"},
 		{name: "zero dimensions", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "0", "--yes"}, wantErr: "positive dims"},
 		{name: "invalid URL", args: []string{"--embedding-server", "bad", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, wantErr: "invalid embedding server"},
@@ -477,10 +480,7 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 			require.NoError(t, config.EnsureDefault(path))
 			cfg, err := config.Load(path)
 			require.NoError(t, err)
-			cfg.Embeddings, cfg.SearchByMeaningOff, cfg.Port = tt.initial, true, 9999
-			if tt.name == "switch" {
-				cfg.Embeddings.APIKey.Value = "old-secret"
-			}
+			cfg.Embeddings, cfg.LocalEmbeddings, cfg.SearchByMeaningOff = tt.initial, tt.local, true
 			require.NoError(t, cfg.Save(path))
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -503,7 +503,6 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 			assert.Equal(t, config.ServerEmbeddingRecipe("http://127.0.0.1:4600/v1", "new-model", 384), cfg.Embeddings)
 			assert.Empty(t, cfg.LocalEmbeddings)
 			assert.False(t, cfg.SearchByMeaningOff)
-			assert.Equal(t, 9999, cfg.Port)
 		})
 	}
 }

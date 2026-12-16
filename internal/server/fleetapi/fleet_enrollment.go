@@ -356,7 +356,7 @@ func (h *Handler) beginDeclaredEnrollment(
 	if !ok {
 		return federation.Enrollment{}, federation.ErrEnrollmentTokenInvalid
 	}
-	secret, err := federation.ReadDeclaredSecret(spoke.EnrollmentSecretFile)
+	secret, err := federation.ReadDeclaredSecret(spoke.EnrollmentSecret())
 	if err != nil {
 		// A secret manager may not have published the file yet, so the
 		// spoke must retry instead of treating its secret as wrong.

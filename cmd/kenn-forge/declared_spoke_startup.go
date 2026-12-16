@@ -77,8 +77,8 @@ func startFederationSpoke(
 }
 
 // enrollDeclaredFederationSpoke joins and prepares a spoke whose config names
-// its hub with fleet.hub.enrollment_secret_file, so that startup activation
-// can run in the same start. It returns a reason when the spoke must start
+// its hub with an enrollment secret, so that startup activation can run in the
+// same start. It returns a reason when the spoke must start
 // with local execution only. It returns an error, which stops the daemon so
 // its supervisor retries, while an unsealed spoke cannot read its secret or
 // reach its hub.
@@ -112,11 +112,11 @@ func enrollDeclaredFederationSpoke(
 	} else {
 		// A secret manager may publish the file after Forge starts, so a
 		// missing secret is retried by the supervisor like an absent hub.
-		secret, err := federation.ReadDeclaredSecret(hub.EnrollmentSecretFile)
+		secret, err := federation.ReadDeclaredSecret(hub.EnrollmentSecret())
 		if err != nil {
 			// A removed spoke can start local-only without its secret.
 			if revoked {
-				return revokedDeclaredSpokeReason + "; read enrollment_secret_file: " + err.Error(), nil
+				return revokedDeclaredSpokeReason + "; read enrollment secret: " + err.Error(), nil
 			}
 			return "", err
 		}
@@ -137,6 +137,7 @@ func enrollDeclaredFederationSpoke(
 			DeclaredSecretDigest: digest,
 			PersistHubBinding: func(_ context.Context, binding config.FleetHub) error {
 				binding.EnrollmentSecretFile = hub.EnrollmentSecretFile
+				binding.EnrollmentSecretCredential = hub.EnrollmentSecretCredential
 				previous := cfg.Fleet.Hub
 				cfg.Fleet.Hub = &binding
 				if err := cfg.Save(startup.configPath); err != nil {
@@ -186,29 +187,35 @@ func enrollDeclaredFederationSpoke(
 		case report.UndrainedAcks != 0 && report.ActiveDeferredMerges != 0:
 			// A spoke never sends read marks or runs local deferred-merge workers,
 			// so only a standalone daemon finishes or cancels them before draining.
-			reason += ". To send the read marks and finish or cancel deferred merges, " +
-				"start Forge without fleet.role and fleet.hub.enrollment_secret_file, " +
-				"run kenn-forge fleet prepare-spoke, then restore the declared config and restart"
+			reason += ". To send the read marks and finish or cancel deferred merges, " + prepareStandaloneStep
 		case report.UndrainedAcks != 0:
 			// A spoke never sends read marks to the provider, so only a
 			// standalone daemon running fleet prepare-spoke drains them.
-			reason += ". To send the read marks, start Forge without fleet.role and " +
-				"fleet.hub.enrollment_secret_file, run kenn-forge fleet prepare-spoke, " +
-				"then restore the declared config and restart"
+			reason += ". To send the read marks, " + prepareStandaloneStep
 		case report.ActiveDeferredMerges != 0:
 			// A spoke never runs local deferred-merge workers, so only a
 			// standalone daemon finishes or cancels persisted deferred merges.
-			reason += ". To finish or cancel deferred merges, start Forge without fleet.role and " +
-				"fleet.hub.enrollment_secret_file, run kenn-forge fleet prepare-spoke, " +
-				"then restore the declared config and restart"
+			reason += ". To finish or cancel deferred merges, " + prepareStandaloneStep
 		}
 		return reason, nil
 	}
 	return "", nil
 }
 
+// prepareStandaloneStep names both secret keys, because a config without
+// fleet.role is rejected while either one is set.
+const prepareStandaloneStep = "start Forge without fleet.role and without " +
+	"enrollment_secret_file or enrollment_secret_credential in fleet.hub, " +
+	"run kenn-forge fleet prepare-spoke, then restore the declared config and restart"
+
+// replaceDeclaredSecretStep covers both secret sources. The hub rereads a file
+// on every join, but systemd copies a credential only when the service starts,
+// and Forge's own restart stays inside the running service.
+const replaceDeclaredSecretStep = "replace the enrollment secret on the hub and this spoke, then restart this spoke; " +
+	"where enrollment_secret_credential is set, restart the systemd service, the hub's first"
+
 const revokedDeclaredSpokeReason = "the hub revoked this fleet spoke's enrollment; run kenn-forge fleet leave, " +
-	"or write a new secret to enrollment_secret_file on the hub and this spoke, then restart this spoke"
+	"or " + replaceDeclaredSecretStep
 
 // resolveDeclaredHubBinding fills in the hub node ID and name that a
 // declared spoke learned when it joined. Config management may rewrite the
@@ -224,11 +231,10 @@ func resolveDeclaredHubBinding(cfg *config.Config, enrollments *federation.Store
 	}
 }
 
-// declaredSpoke reports whether cfg names its hub with
-// fleet.hub.enrollment_secret_file.
+// declaredSpoke reports whether cfg names its hub with an enrollment secret.
 func declaredSpoke(cfg *config.Config) bool {
 	return cfg != nil && cfg.Fleet.RoleOrDefault() == config.FleetRoleSpoke &&
-		cfg.Fleet.Hub != nil && cfg.Fleet.Hub.EnrollmentSecretFile != ""
+		cfg.Fleet.Hub != nil && !cfg.Fleet.Hub.EnrollmentSecret().IsZero()
 }
 
 // declaredSpokeHubFailure turns a failure a later attempt can clear into a
@@ -243,7 +249,7 @@ func declaredSpokeHubFailure(step string, err error) (string, error) {
 	reason := fmt.Sprintf("%s: %s", step, problem.Error())
 	switch problem.Details["reason"] {
 	case "enrollmentTokenConsumed":
-		reason += "; write a new secret to enrollment_secret_file on the hub and this spoke, then restart this spoke"
+		reason += "; " + replaceDeclaredSecretStep
 	case "enrollmentTokenInvalid":
 		reason += "; check that the hub's fleet.declared_spokes lists this spoke's fleet.base_url with the same secret, then restart this spoke"
 	case fleetapi.ReasonHubReplyWithoutProblem:

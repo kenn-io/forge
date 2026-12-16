@@ -1,4 +1,4 @@
-// Package secretfile reads a configured secret file through kit's checks.
+// Package secretfile reads configured secrets through kit's checks.
 package secretfile
 
 import (
@@ -7,14 +7,19 @@ import (
 	"go.kenn.io/kit/secretref"
 )
 
-// Read resolves the secret in path. It refuses a path with surrounding
-// whitespace, which secretref would trim and so read a different file.
-// Errors omit the path.
+// Read resolves the secret in the file at path, as ReadRef does.
 func Read(path string) (secretref.Secret, error) {
-	if strings.TrimSpace(path) != path {
+	return ReadRef(secretref.Ref{File: path})
+}
+
+// ReadRef resolves a secret from a file or a systemd credential. It refuses a
+// path with surrounding whitespace, which secretref would trim and so read a
+// different file. Errors omit the path.
+func ReadRef(ref secretref.Ref) (secretref.Secret, error) {
+	if strings.TrimSpace(ref.File) != ref.File {
 		return secretref.Secret{}, &secretref.SourceError{
 			Source: "file", Reason: "file selector has surrounding whitespace",
 		}
 	}
-	return secretref.Ref{File: path}.Resolve()
+	return ref.Resolve()
 }

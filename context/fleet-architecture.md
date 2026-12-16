@@ -98,7 +98,7 @@ enrollment and peer bearers         internal/federation, internal/federationauth
   freezes notification acks, hands off content-addressed review drafts, and
   persists a retry-safe preparation seal (once quiescing starts, the write
   barrier survives restarts until `fleet abort-preparation` or activation).
-- Declared membership (`fleet.declared_spokes` + `enrollment_secret_file`)
+- Declared membership (`fleet.declared_spokes` + an enrollment secret)
   drives the same enrollment/seal/lease protocol automatically at startup
   (single-use consumed digests, origin-bound, never revoking an existing
   enrollment before validating its replacement).

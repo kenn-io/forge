@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/forge/internal/githubapp/githubapptest"
 )
@@ -98,7 +99,7 @@ func TestMintInstallationToken(t *testing.T) {
 	require.NoError(os.WriteFile(keyPath, []byte(creds.PEM), 0o600))
 
 	token, expires, err := mintInstallationToken(
-		t.Context(), fake.APIBase(), creds.ID, keyPath, installID,
+		t.Context(), fake.APIBase(), creds.ID, secretref.Ref{File: keyPath}, installID,
 	)
 	require.NoError(err)
 	assert := assert.New(t)
@@ -109,6 +110,18 @@ func TestMintInstallationToken(t *testing.T) {
 	rate, err := client.CoreRateLimit(t.Context(), token)
 	require.NoError(err)
 	assert.Equal(5000, rate.Limit)
+}
+
+// Only systemd can pass a credential, so this checks which source the mint
+// tries to read.
+func TestMintInstallationTokenReadsNamedCredential(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	_, _, err := mintInstallationToken(
+		t.Context(), "http://127.0.0.1:1", 1, secretref.Ref{Credential: "app-key"}, 1,
+	)
+	var source *secretref.SourceError
+	require.ErrorAs(t, err, &source)
+	assert.Equal(t, "credential:app-key", source.Source)
 }
 
 func TestMintInstallationTokenRejectsWrongKey(t *testing.T) {

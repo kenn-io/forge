@@ -556,7 +556,9 @@ Give each spoke its own enrollment secret of at least 32 characters with no
 whitespace, such as the output of `openssl rand -hex 32`. Place the same secret
 in a file on both the hub and that spoke, readable only by the Forge service
 user. Secret managers that publish files as symlinks work. Never put the secret
-itself in `config.toml`.
+itself in `config.toml`. If Forge runs as a sandboxed systemd user service, use
+`enrollment_secret_credential` in place of `enrollment_secret_file`; see
+[Credentials](configuration.md#credentials).
 
 On the hub, list each spoke by name and origin:
 
@@ -604,7 +606,7 @@ Deploy the hub first, then start the spoke. On startup, the spoke:
 3. Activates, like a restart after manual preparation.
 
 Until the spoke activates for the first time, Forge exits with an error if it
-cannot read its secret file, write its config, or reach the hub, and its
+cannot read its enrollment secret, write its config, or reach the hub, and its
 service manager restarts it until all three succeed. After activation, the
 spoke behaves like any enrolled spoke: restarts keep the same enrollment, and a
 hub outage pauses only provider work. If the hub rejects the join or
@@ -630,6 +632,11 @@ secret on both machines when either of these happens:
   enrollment of the machine previously at that origin and enrolls the new one.
 - You see a join rejected because the secret was already consumed. This happens
   when the hub accepted a join but the spoke never received the reply.
+
+If the hub uses `enrollment_secret_credential`, restart its systemd service after
+you replace the secret. Until then, it accepts the old secret and rejects the new
+one. Do the same on a spoke that uses the key, after the hub. **Restart now** in
+Settings does not load a replaced credential.
 
 Removing a spoke from `fleet.declared_spokes` revokes its enrollment when the
 hub reloads its config or restarts, and the hub logs

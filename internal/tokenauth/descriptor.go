@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"go.kenn.io/kit/secretref"
 )
 
 type SourceKind string
@@ -65,13 +67,20 @@ type Candidate struct {
 	Host     string
 
 	// GitHub App installation token minting (SourceKindGitHubApp).
-	// Host carries the platform host; FilePath the private key path.
+	// Host carries the platform host. FilePath or Credential, a systemd
+	// credential name, holds the private key.
+	Credential     string
 	AppID          int64
 	InstallationID int64
 	// InstallationAccount is the GitHub owner/org account the
 	// installation belongs to. App candidates are only valid for
 	// requests scoped to this owner.
 	InstallationAccount string
+}
+
+// SecretRef names the file or systemd credential that holds the secret.
+func (c Candidate) SecretRef() secretref.Ref {
+	return secretref.Ref{File: c.FilePath, Credential: c.Credential}
 }
 
 func (c Candidate) SafeString() string {
@@ -218,6 +227,7 @@ func canonicalCandidate(candidate Candidate) Candidate {
 			Kind:                candidate.Kind,
 			Host:                candidate.Host,
 			FilePath:            candidate.FilePath,
+			Credential:          candidate.Credential,
 			AppID:               candidate.AppID,
 			InstallationID:      candidate.InstallationID,
 			InstallationAccount: candidate.InstallationAccount,

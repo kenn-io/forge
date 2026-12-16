@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/forge/internal/secretfile"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/secretref"
 
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/procutil"
@@ -382,14 +383,17 @@ type GitHubAppConfig struct {
 	Host string `toml:"host" json:"host"`
 	// Role selects which Forge workload uses this App. Empty values retain
 	// the normal sync role for backwards-compatible configuration files.
-	Role                string `toml:"role,omitempty" json:"role,omitempty"`
-	AppID               int64  `toml:"app_id" json:"app_id"`
-	Slug                string `toml:"slug,omitempty" json:"slug,omitempty"`
-	Owner               string `toml:"owner,omitempty" json:"owner,omitempty"`
-	OwnerType           string `toml:"owner_type,omitempty" json:"owner_type,omitempty"`
-	PrivateKeyPath      string `toml:"private_key_path" json:"private_key_path"`
-	InstallationID      int64  `toml:"installation_id,omitempty" json:"installation_id,omitempty"`
-	InstallationAccount string `toml:"installation_account,omitempty" json:"installation_account,omitempty"`
+	Role           string `toml:"role,omitempty" json:"role,omitempty"`
+	AppID          int64  `toml:"app_id" json:"app_id"`
+	Slug           string `toml:"slug,omitempty" json:"slug,omitempty"`
+	Owner          string `toml:"owner,omitempty" json:"owner,omitempty"`
+	OwnerType      string `toml:"owner_type,omitempty" json:"owner_type,omitempty"`
+	PrivateKeyPath string `toml:"private_key_path,omitempty" json:"private_key_path"`
+	// PrivateKeyCredential names the systemd credential that holds the key.
+	// Set it or PrivateKeyPath, not both.
+	PrivateKeyCredential string `toml:"private_key_credential,omitempty" json:"private_key_credential,omitempty"`
+	InstallationID       int64  `toml:"installation_id,omitempty" json:"installation_id,omitempty"`
+	InstallationAccount  string `toml:"installation_account,omitempty" json:"installation_account,omitempty"`
 	// RepositorySelection records whether the installation covers
 	// "all" repositories of the account or only "selected" ones, as
 	// reported by GitHub when the CLI recorded the installation.
@@ -402,6 +406,11 @@ type GitHubAppConfig struct {
 	// "kenn-forge github-app install" and restart kenn-forge to load either
 	// change into the bounded route table.
 	SelectedRepos []string `toml:"selected_repos,omitempty" json:"selected_repos,omitempty"`
+}
+
+// PrivateKey names the file or systemd credential that holds the App key.
+func (a GitHubAppConfig) PrivateKey() secretref.Ref {
+	return secretref.Ref{File: a.PrivateKeyPath, Credential: a.PrivateKeyCredential}
 }
 
 func (r *Repo) FullName() string {
@@ -1075,14 +1084,29 @@ type FleetHub struct {
 	// spoke joins the hub with the one-time secret in this file. NodeID stays
 	// empty until that join records the hub's identity.
 	EnrollmentSecretFile string `toml:"enrollment_secret_file,omitempty" json:"-"`
+	// EnrollmentSecretCredential names a systemd credential that holds the
+	// secret instead of a file.
+	EnrollmentSecretCredential string `toml:"enrollment_secret_credential,omitempty" json:"-"`
+}
+
+// EnrollmentSecret names the file or systemd credential that holds the secret.
+func (h FleetHub) EnrollmentSecret() secretref.Ref {
+	return secretref.Ref{File: h.EnrollmentSecretFile, Credential: h.EnrollmentSecretCredential}
 }
 
 // FleetDeclaredSpoke is a hub-side membership declaration. The spoke joins
-// with the one-time secret in EnrollmentSecretFile from exactly BaseURL.
+// with the one-time secret in EnrollmentSecretFile, or in the systemd
+// credential EnrollmentSecretCredential names, from exactly BaseURL.
 type FleetDeclaredSpoke struct {
-	Name                 string `toml:"name" json:"name"`
-	BaseURL              string `toml:"base_url" json:"base_url"`
-	EnrollmentSecretFile string `toml:"enrollment_secret_file" json:"-"`
+	Name                       string `toml:"name" json:"name"`
+	BaseURL                    string `toml:"base_url" json:"base_url"`
+	EnrollmentSecretFile       string `toml:"enrollment_secret_file,omitempty" json:"-"`
+	EnrollmentSecretCredential string `toml:"enrollment_secret_credential,omitempty" json:"-"`
+}
+
+// EnrollmentSecret names the file or systemd credential that holds the secret.
+func (s FleetDeclaredSpoke) EnrollmentSecret() secretref.Ref {
+	return secretref.Ref{File: s.EnrollmentSecretFile, Credential: s.EnrollmentSecretCredential}
 }
 
 type FleetMember struct {
@@ -2263,13 +2287,18 @@ func (f *Fleet) Validate() error {
 		f.Hub.Name = strings.TrimSpace(f.Hub.Name)
 		f.Hub.BaseURL = strings.TrimSpace(f.Hub.BaseURL)
 		f.Hub.EnrollmentSecretFile = strings.TrimSpace(f.Hub.EnrollmentSecretFile)
+		f.Hub.EnrollmentSecretCredential = strings.TrimSpace(f.Hub.EnrollmentSecretCredential)
+		secret := f.Hub.EnrollmentSecret()
+		if secret.Validate() != nil {
+			return errors.New("fleet.hub: set enrollment_secret_file or enrollment_secret_credential, not both")
+		}
 		// A declared spoke learns the hub's node ID when it joins.
-		if (f.Hub.NodeID != "" || f.Hub.EnrollmentSecretFile == "") &&
+		if (f.Hub.NodeID != "" || secret.IsZero()) &&
 			!validFleetNodeID(f.Hub.NodeID) {
 			return errors.New("fleet.hub.node_id must be 32 lowercase hexadecimal characters")
 		}
-		if f.Hub.EnrollmentSecretFile != "" && role != FleetRoleSpoke {
-			return errors.New("fleet.hub.enrollment_secret_file is only valid when fleet.role is spoke")
+		if !secret.IsZero() && role != FleetRoleSpoke {
+			return errors.New("a fleet.hub enrollment secret is only valid when fleet.role is spoke")
 		}
 		baseURL, err := federation.CanonicalOrigin(f.Hub.BaseURL)
 		if err != nil {
@@ -2332,11 +2361,14 @@ func (f *Fleet) validateDeclaredSpokes(role FleetRole) error {
 		spoke := &f.DeclaredSpokes[index]
 		spoke.Name = strings.TrimSpace(spoke.Name)
 		spoke.EnrollmentSecretFile = strings.TrimSpace(spoke.EnrollmentSecretFile)
+		spoke.EnrollmentSecretCredential = strings.TrimSpace(spoke.EnrollmentSecretCredential)
 		if spoke.Name == "" {
 			return fmt.Errorf("fleet.declared_spokes[%d].name is required", index)
 		}
-		if spoke.EnrollmentSecretFile == "" {
-			return fmt.Errorf("fleet.declared_spokes[%d].enrollment_secret_file is required", index)
+		if secret := spoke.EnrollmentSecret(); secret.IsZero() || secret.Validate() != nil {
+			return fmt.Errorf(
+				"fleet.declared_spokes[%d] requires one of enrollment_secret_file and enrollment_secret_credential", index,
+			)
 		}
 		baseURL, err := federation.CanonicalOrigin(spoke.BaseURL)
 		if err != nil {
@@ -2571,6 +2603,7 @@ func (c *Config) validateGitHubApps() error {
 		app.Slug = strings.TrimSpace(app.Slug)
 		app.Owner = strings.TrimSpace(app.Owner)
 		app.PrivateKeyPath = strings.TrimSpace(app.PrivateKeyPath)
+		app.PrivateKeyCredential = strings.TrimSpace(app.PrivateKeyCredential)
 		app.InstallationAccount = strings.TrimSpace(app.InstallationAccount)
 		host, err := normalizePlatformHost(defaultPlatform, app.Host)
 		if err != nil {
@@ -2582,9 +2615,9 @@ func (c *Config) validateGitHubApps() error {
 				"config: github_apps[%d]: app_id must be a positive integer", i,
 			)
 		}
-		if app.PrivateKeyPath == "" {
+		if key := app.PrivateKey(); key.IsZero() || key.Validate() != nil {
 			return fmt.Errorf(
-				"config: github_apps[%d]: private_key_path is required", i,
+				"config: github_apps[%d]: one of private_key_path and private_key_credential is required", i,
 			)
 		}
 		// An installation without its account cannot be scoped to repository
@@ -3165,7 +3198,7 @@ func (c *Config) globServedBySelectedApp(repo Repo) bool {
 	}
 	for _, app := range c.GitHubAppsForHost(host) {
 		if app.AppID <= 0 || app.InstallationID <= 0 ||
-			app.PrivateKeyPath == "" ||
+			app.PrivateKey().IsZero() ||
 			githubAppRole(app) != GitHubAppRoleSync ||
 			!strings.EqualFold(app.InstallationAccount, repo.Owner) ||
 			!strings.EqualFold(strings.TrimSpace(app.RepositorySelection), "selected") {
@@ -3204,7 +3237,7 @@ func descriptorCredentialAvailable(desc tokenauth.Descriptor) bool {
 				return true
 			}
 		case tokenauth.SourceKindFile, tokenauth.SourceKindGitHubApp:
-			secret, err := secretfile.Read(candidate.FilePath)
+			secret, err := secretfile.ReadRef(candidate.SecretRef())
 			if err == nil && strings.TrimSpace(secret.Value) != "" {
 				return true
 			}
@@ -3289,6 +3322,7 @@ func (c *Config) ResolveGitHubRepoTokenSource(r Repo) tokenauth.Descriptor {
 			Kind:                tokenauth.SourceKindGitHubApp,
 			Host:                host,
 			FilePath:            app.PrivateKeyPath,
+			Credential:          app.PrivateKeyCredential,
 			AppID:               app.AppID,
 			InstallationID:      app.InstallationID,
 			InstallationAccount: app.InstallationAccount,
@@ -3328,6 +3362,7 @@ func (c *Config) ResolveGitHubArchiveTokenSource(r Repo) tokenauth.Descriptor {
 		Kind:                tokenauth.SourceKindGitHubApp,
 		Host:                host,
 		FilePath:            app.PrivateKeyPath,
+		Credential:          app.PrivateKeyCredential,
 		AppID:               app.AppID,
 		InstallationID:      app.InstallationID,
 		InstallationAccount: app.InstallationAccount,
@@ -3340,7 +3375,7 @@ func (c *Config) gitHubAppForRepo(
 ) (GitHubAppConfig, bool) {
 	for _, app := range c.GitHubAppsForHost(host) {
 		if app.AppID <= 0 || app.InstallationID <= 0 ||
-			app.PrivateKeyPath == "" ||
+			app.PrivateKey().IsZero() ||
 			githubAppRole(app) != GitHubAppRoleSync ||
 			!strings.EqualFold(app.InstallationAccount, owner) {
 			continue
@@ -3369,7 +3404,7 @@ func (c *Config) gitHubArchiveAppForRepo(
 ) (GitHubAppConfig, bool) {
 	for _, app := range c.GitHubAppsForHost(host) {
 		if app.AppID <= 0 || app.InstallationID <= 0 ||
-			app.PrivateKeyPath == "" ||
+			app.PrivateKey().IsZero() ||
 			githubAppRole(app) != GitHubAppRoleArchive ||
 			!strings.EqualFold(app.InstallationAccount, owner) {
 			continue

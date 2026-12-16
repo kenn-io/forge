@@ -263,7 +263,7 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 		Key:        tokenauth.Key{Platform: "github", Host: host},
 		Candidates: []tokenauth.Candidate{{Kind: tokenauth.SourceKindGitHubApp, Host: host, AppID: 77, InstallationID: 42, FilePath: keyPath}},
 	}, tokenauth.Options{GitHubApp: func(ctx context.Context, candidate tokenauth.Candidate) (string, time.Time, error) {
-		return githubapp.MintInstallationToken(ctx, candidate.Host, candidate.AppID, candidate.FilePath, candidate.InstallationID)
+		return githubapp.MintInstallationToken(ctx, candidate.Host, candidate.AppID, candidate.SecretRef(), candidate.InstallationID)
 	}})
 	client, err := NewClient(source, host, nil, nil, WithBaseURLForTesting(server.URL))
 	require.NoError(t, err)

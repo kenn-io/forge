@@ -396,15 +396,16 @@ func (s *Handlers) ActiveFleetConfigSnapshotLocked() fleetapi.ConfigSnapshot {
 	if s.BootCfgSnapshot.Hub == nil {
 		snapshot.Fleet.Hub = nil
 	} else {
-		name, secretFile := "", ""
+		name, secretFile, secretCredential := "", "", ""
 		if snapshot.Fleet.Hub != nil {
 			name = snapshot.Fleet.Hub.Name
 			secretFile = snapshot.Fleet.Hub.EnrollmentSecretFile
+			secretCredential = snapshot.Fleet.Hub.EnrollmentSecretCredential
 		}
 		snapshot.Fleet.Hub = &config.FleetHub{
 			NodeID: s.BootCfgSnapshot.Hub.NodeID,
 			Name:   name, BaseURL: s.BootCfgSnapshot.Hub.BaseURL,
-			EnrollmentSecretFile: secretFile,
+			EnrollmentSecretFile: secretFile, EnrollmentSecretCredential: secretCredential,
 		}
 	}
 	return snapshot

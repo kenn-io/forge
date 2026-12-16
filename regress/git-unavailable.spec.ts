@@ -23,16 +23,16 @@ test("retries a local repository when Git becomes available", async ({ page }) =
     const bin = path.join(home, "bin");
     const sentinel = path.join(home, "unavailable");
     mkdirSync(bin);
-    writeFileSync(sentinel, "");
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
     writeFileSync(
       path.join(bin, "git"),
-      `#!/bin/sh\nif [ "$PWD" = ${quote(repoPath)} ] && [ -f ${quote(sentinel)} ]; then\n  echo 'xcode-select: note: No developer tools were found' >&2\n  exit 1\nfi\nexec ${quote(realGit)} "$@"\n`,
+      `#!/bin/sh\nif [ -f ${quote(sentinel)} ]; then\n  echo 'xcode-select: note: No developer tools were found' >&2\n  exit 1\nfi\nexec ${quote(realGit)} "$@"\n`,
       { mode: 0o755 },
     );
     process.env.HOME = home;
     process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ""}`;
     server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+    writeFileSync(sentinel, "");
     const settings = await (await page.request.get(`${server.info.base_url}/api/v1/settings`)).json();
     for (const repo of settings.repos) {
       const response = await page.request.delete(

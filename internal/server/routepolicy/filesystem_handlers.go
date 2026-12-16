@@ -265,7 +265,7 @@ func (s *Handlers) ValidateFilesystemRepo(
 
 	if !filesystemPathIsGitDir(ctx, path) {
 		out.Body.Message = "Not a git repository"
-		if _, err := gitDiscoveryOutput(ctx, path, "--version"); err != nil {
+		if _, err := gitDiscoveryOutput(ctx, os.TempDir(), "--version"); err != nil {
 			out.Body.Message = gitUnavailableMessage(runtime.GOOS)
 		}
 		return out, nil

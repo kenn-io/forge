@@ -64,3 +64,20 @@ func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	assert.NotContains(gitUnavailableMessage("darwin"), "`")
 	assert.Contains(gitUnavailableMessage("linux"), "restart Forge")
 }
+
+func TestValidateFilesystemRepoInaccessibleDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix directory permissions required")
+	}
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if f, err := os.Open(dir); err == nil {
+		f.Close()
+		t.Skip("directory permissions are not enforced")
+	}
+	out, err := (&Handlers{}).ValidateFilesystemRepo(t.Context(), &filesystemValidateRepoInput{Path: dir})
+	require.NoError(t, err)
+	assert.False(t, out.Body.IsValid)
+	assert.Equal(t, "Not a git repository", out.Body.Message)
+}

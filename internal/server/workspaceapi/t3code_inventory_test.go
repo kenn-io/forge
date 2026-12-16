@@ -278,12 +278,57 @@ func (f *t3InventoryFixture) sessions(t *testing.T) map[string][]db.WorkspaceRun
 func TestT3CodeThreadWithAnOpenPullRequestGetsAWorkspace(t *testing.T) {
 	f := newT3InventoryFixture(t)
 	f.setThread(f.worktree, nil)
-	f.pass(t)
-	assert.Empty(t, f.sessions(t), "no pull request, so no workspace")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	inventory := f.handler.runT3CodeThreadInventory(ctx, nil)
+	require.NotNil(t, inventory)
 
+	ready := make(chan struct{})
+	f.stream = func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer conn.CloseNow()
+		var req struct{ ID string }
+		if !assert.NoError(t, wsjson.Read(ctx, conn, &req)) {
+			return
+		}
+		// The reader hands off events one at a time. Acknowledging the
+		// cursor means the watcher has finished the synchronization pass.
+		chunk := map[string]any{"_tag": "Chunk", "requestId": req.ID, "values": []any{
+			map[string]any{"kind": "synchronized", "throughSequence": 7},
+			map[string]any{"kind": "cursor", "sequence": 8},
+		}}
+		var ack map[string]string
+		if !assert.NoError(t, wsjson.Write(ctx, conn, chunk)) || !assert.NoError(t, wsjson.Read(ctx, conn, &ack)) {
+			return
+		}
+		close(ready)
+		<-conn.CloseRead(ctx).Done()
+	}
+	ticks := make(chan time.Time)
+	require.True(t, f.handler.runBackground(func(context.Context) {
+		f.handler.watchT3CodeThreads(ctx, inventory, ticks)
+	}))
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	require.Empty(t, f.sessions(t), "no pull request, so no workspace")
 	f.openPull(t, "feature/login", f.head)
-	f.pass(t)
-	f.pass(t)
+	// The second tick cannot be received until the first pass completes.
+	for range 2 {
+		select {
+		case ticks <- f.now():
+		case <-ctx.Done():
+			require.NoError(t, ctx.Err())
+		}
+	}
+	f.mu.Lock()
+	assert.Equal(t, 1, f.snapshots)
+	f.mu.Unlock()
 
 	workspaces, err := f.database.ListWorkspaces(t.Context())
 	require.NoError(t, err)
@@ -445,7 +490,7 @@ func TestT3CodeThreadHooksGiveItNoWorkspace(t *testing.T) {
 			setup(f)
 			f.hook(t, t3CodeHeaders())
 			f.pass(t)
-			f.pass(t)
+			f.handler.runExternalAgentSessionPass(t.Context())
 			assert.Empty(t, f.sessions(t))
 		})
 	}
@@ -547,7 +592,7 @@ func TestT3CodeSnapshotWorkEnds(t *testing.T) {
 // no longer shows it.
 func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 	approval := map[string]any{"pendingRuntimeRequest": map[string]any{
-		"id": "request-1", "kind": "command_approval", "createdAt": "2026-01-15T11:30:00Z",
+		"id": "request-1", "kind": "command", "createdAt": "2026-01-15T11:30:00Z",
 	}}
 	state := func(t *testing.T, f *t3InventoryFixture, key string) agentactivity.State {
 		t.Helper()
@@ -682,7 +727,7 @@ func TestT3CodeSubscriptionTracksActivityAcrossReconnects(t *testing.T) {
 			},
 				map[string]any{"kind": "synchronized", "throughSequence": 8})
 			chunk(map[string]any{
-				"kind": "thread.patched", "threadId": inventoryThreadID, "sequence": 9,
+				"kind": "thread.patched", "location": "active", "threadId": inventoryThreadID, "sequence": 9,
 				"patch": map[string]any{"status": "running"},
 			})
 		case 9:
@@ -696,7 +741,7 @@ func TestT3CodeSubscriptionTracksActivityAcrossReconnects(t *testing.T) {
 				map[string]any{"kind": "synchronized", "throughSequence": 11})
 		case 11:
 			chunk(map[string]any{"kind": "synchronized"},
-				map[string]any{"kind": "thread.removed", "threadId": inventoryThreadID, "sequence": 12})
+				map[string]any{"kind": "thread.removed", "location": "active", "threadId": inventoryThreadID, "sequence": 12})
 		case 12:
 			// A cursor outside the replay window gets a new authoritative snapshot.
 			chunk(map[string]any{

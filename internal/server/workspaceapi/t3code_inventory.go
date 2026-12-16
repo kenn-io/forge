@@ -78,7 +78,7 @@ func (s *Handler) watchT3CodeThreads(ctx context.Context, inventory *t3code.Thre
 				slog.Warn("apply T3 Code thread update", "err", err)
 				return nil
 			}
-			if update.Kind == "synchronized" || (synced && update.Kind == "snapshot" && update.ResolvedRoots == nil) {
+			if update.Kind == t3code.ShellSynchronized || (synced && update.Kind == t3code.ShellSnapshot && update.ResolvedRepositoryIdentityRoots == nil) {
 				synced = true
 				if s.runT3CodeThreadInventory(ctx, inventory) == nil {
 					return nil

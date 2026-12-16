@@ -1,6 +1,8 @@
 package t3code
 
 import (
+	"encoding/json/v2"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -87,7 +89,7 @@ func TestSnoozedMatchesT3CodeWakeRules(t *testing.T) {
 		{"guest message waits", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingGuestMessageCount: 1}, false},
 		{"question from before the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("user_input", before)}, true},
 		{"question after the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("user_input", after)}, false},
-		{"approval request", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("command_approval", before)}, false},
+		{"approval request", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("command", before)}, false},
 		{"failure after the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &after}, false},
 		{"failure before the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &before}, true},
 		{"failure with no snooze time", ThreadShell{SnoozedUntil: &until, Status: "failed"}, false},
@@ -114,10 +116,32 @@ func TestActivityStateMatchesT3CodeAwareness(t *testing.T) {
 		{ThreadShell{Status: "waiting"}, "working"},
 		{ThreadShell{Status: "completed", ActivityRunStatus: "running"}, "working"},
 		{ThreadShell{Status: "waiting", PendingRuntimeRequest: request("user_input")}, "input"},
-		{ThreadShell{ActivityRunStatus: "running", PendingRuntimeRequest: request("command_approval")}, "approval"},
+		{ThreadShell{ActivityRunStatus: "running", PendingRuntimeRequest: request("command")}, "approval"},
 		{ThreadShell{PendingRuntimeRequest: request("auth_refresh")}, ""},
 	} {
 		tc.thread.Dir = "/work/demo"
 		assert.Equal(t, tc.want, tc.thread.WorkspaceActivity(time.Now()), "%+v", tc.thread)
 	}
+}
+
+// The generator checks this fixture against T3's subscription schema.
+func TestShellPatchesPreserveAbsentFieldsAndClearNulls(t *testing.T) {
+	data, err := os.ReadFile("testdata/shell-patches.json")
+	require.NoError(t, err)
+	var updates []ShellUpdate
+	require.NoError(t, json.Unmarshal(data, &updates))
+	thread := &ThreadShell{ID: "demo", Status: "completed", ProjectID: "project"}
+	inventory := ThreadInventory{
+		Threads: map[string]*ThreadShell{thread.ID: thread},
+		roots:   map[string]string{"project": "/work/demo"},
+	}
+	now := time.Now()
+	var states []string
+	for i := range updates {
+		id, err := inventory.Apply(&updates[i], now)
+		require.NoError(t, err)
+		require.Equal(t, thread.ID, id)
+		states = append(states, thread.WorkspaceActivity(now))
+	}
+	assert.Equal(t, []string{"working", "input", "working", ""}, states)
 }

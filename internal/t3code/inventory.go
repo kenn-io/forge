@@ -22,43 +22,7 @@ import (
 // large.
 const shellSnapshotLimit = 64 << 20
 
-// ThreadShell is the part of T3 Code's OrchestrationV2ThreadShell that Forge
-// reads to match a thread with a workspace.
-type ThreadShell struct {
-	ID                string  `json:"id"`
-	ProjectID         string  `json:"projectId"`
-	Status            string  `json:"status"`
-	ActivityRunStatus string  `json:"activityRunStatus"`
-	WorktreePath      *string `json:"worktreePath"`
-	// Dir is the folder the thread runs in: its worktree, or its project's
-	// root when it has none, as T3 Code resolves it. The inventory resolves it.
-	Dir     string `json:"-"`
-	Lineage struct {
-		RelationshipToParent *string `json:"relationshipToParent"`
-		SideChat             bool    `json:"sideChat,omitempty"`
-		WorkflowStep         bool    `json:"workflowStep,omitempty"`
-	} `json:"lineage"`
-	// DelegatedFrom names the linked environment that delegated the thread.
-	DelegatedFrom *struct{} `json:"delegatedFrom,omitempty"`
-	Handoff       *struct {
-		State string `json:"state"`
-	} `json:"handoff,omitempty"`
-	SettledOverride          *string                `json:"settledOverride"`
-	SnoozedUntil             *time.Time             `json:"snoozedUntil,omitempty"`
-	SnoozedAt                *time.Time             `json:"snoozedAt,omitempty"`
-	LatestRunCompletedAt     *time.Time             `json:"latestRunCompletedAt,omitempty"`
-	PendingRuntimeRequest    *RuntimeRequestSummary `json:"pendingRuntimeRequest"`
-	PendingGuestMessageCount int                    `json:"pendingGuestMessageCount,omitempty"`
-	ArchivedAt               *time.Time             `json:"archivedAt"`
-	DeletedAt                *time.Time             `json:"deletedAt"`
-}
-
-// RuntimeRequestSummary is a request the thread's agent is waiting on, such as
-// a question for the user or an approval.
-type RuntimeRequestSummary struct {
-	Kind      string    `json:"kind"`
-	CreatedAt time.Time `json:"createdAt"`
-}
+//go:generate node generate-shell.mjs
 
 // WorkspaceActivity follows T3 Code's resolveThreadAwarenessPhaseV2 for live
 // runs and requests on threads Forge maps. A waiting run can still be working.
@@ -66,14 +30,14 @@ func (t *ThreadShell) WorkspaceActivity(now time.Time) string {
 	if t == nil || !t.Mappable(now) {
 		return ""
 	}
-	if req := t.PendingRuntimeRequest; req != nil && req.Kind != "auth_refresh" {
-		if req.Kind == "user_input" {
+	if req := t.PendingRuntimeRequest; req != nil && req.Kind != RequestAuthRefresh {
+		if req.Kind == RequestUserInput {
 			return "input"
 		}
 		return "approval"
 	}
 	switch cmp.Or(t.ActivityRunStatus, t.Status) {
-	case "preparing", "starting", "running", "waiting":
+	case ThreadStatusPreparing, ThreadStatusStarting, ThreadStatusRunning, ThreadStatusWaiting:
 		return "working"
 	}
 	return ""
@@ -97,10 +61,10 @@ func (t *ThreadShell) Snoozed(now time.Time) bool {
 		return false
 	}
 	if req := t.PendingRuntimeRequest; req != nil &&
-		(req.Kind != "user_input" || t.SnoozedAt == nil || req.CreatedAt.After(*t.SnoozedAt)) {
+		(req.Kind != RequestUserInput || t.SnoozedAt == nil || req.CreatedAt.After(*t.SnoozedAt)) {
 		return false
 	}
-	wokeOnError := t.Status == "failed" &&
+	wokeOnError := t.Status == ThreadStatusFailed &&
 		(t.SnoozedAt == nil || (t.LatestRunCompletedAt != nil && t.LatestRunCompletedAt.After(*t.SnoozedAt)))
 	return !wokeOnError
 }
@@ -174,17 +138,6 @@ func (c *Client) ListThreadShells(ctx context.Context) (*ThreadInventory, error)
 	return inventory, nil
 }
 
-type shellProject struct {
-	ID            string `json:"id"`
-	WorkspaceRoot string `json:"workspaceRoot"`
-}
-
-type shellSnapshot struct {
-	Sequence int64          `json:"snapshotSequence"`
-	Threads  []ThreadShell  `json:"threads"`
-	Projects []shellProject `json:"projects"`
-}
-
 // ThreadInventory holds the rows at Sequence for one T3 Code environment.
 type ThreadInventory struct {
 	EnvironmentID string
@@ -194,7 +147,7 @@ type ThreadInventory struct {
 }
 
 func (i *ThreadInventory) replace(snapshot *shellSnapshot) {
-	i.Sequence = snapshot.Sequence
+	i.Sequence = snapshot.SnapshotSequence
 	i.roots = make(map[string]string, len(snapshot.Projects))
 	for _, project := range snapshot.Projects {
 		i.roots[project.ID] = project.WorkspaceRoot
@@ -213,27 +166,11 @@ func (i *ThreadInventory) put(thread *ThreadShell) {
 	i.Threads[thread.ID] = thread
 }
 
-// ShellUpdate is one item from orchestration.subscribeShell.
-type ShellUpdate struct {
-	environmentID   string
-	Kind            string         `json:"kind"`
-	Sequence        int64          `json:"sequence"`
-	ThroughSequence int64          `json:"throughSequence"`
-	Snapshot        *shellSnapshot `json:"snapshot"`
-	ResolvedRoots   []string       `json:"resolvedRepositoryIdentityRoots"`
-	Project         shellProject   `json:"project"`
-	ProjectID       string         `json:"projectId"`
-	Thread          *ThreadShell   `json:"thread"`
-	ThreadID        string         `json:"threadId"`
-	Location        string         `json:"location"`
-	Patch           jsontext.Value `json:"patch"`
-}
-
 // Apply returns the thread ID when its workspace activity changes. A marked snapshot only enriches
 // repository identities and must never replace rows or advance the cursor.
 func (i *ThreadInventory) Apply(update *ShellUpdate, now time.Time) (string, error) {
-	if update.Kind == "snapshot" {
-		if update.ResolvedRoots == nil {
+	if update.Kind == ShellSnapshot {
+		if update.ResolvedRepositoryIdentityRoots == nil {
 			if update.Snapshot == nil {
 				return "", errors.New("missing T3 Code shell snapshot")
 			}
@@ -244,9 +181,9 @@ func (i *ThreadInventory) Apply(update *ShellUpdate, now time.Time) (string, err
 	}
 	var id string
 	switch update.Kind {
-	case "project.updated", "project.removed":
+	case ShellProjectUpdated, ShellProjectRemoved:
 		projectID := update.ProjectID
-		if update.Kind == "project.updated" {
+		if update.Kind == ShellProjectUpdated {
 			projectID = update.Project.ID
 			i.roots[projectID] = update.Project.WorkspaceRoot
 		} else {
@@ -257,9 +194,9 @@ func (i *ThreadInventory) Apply(update *ShellUpdate, now time.Time) (string, err
 				i.put(thread)
 			}
 		}
-	case "thread.updated", "thread.patched", "thread.removed":
+	case ShellThreadUpdated, ShellThreadPatched, ShellThreadRemoved:
 		id = update.ThreadID
-		if update.Kind == "thread.updated" {
+		if update.Kind == ShellThreadUpdated {
 			if update.Thread == nil {
 				return "", errors.New("missing updated T3 Code thread")
 			}
@@ -267,9 +204,9 @@ func (i *ThreadInventory) Apply(update *ShellUpdate, now time.Time) (string, err
 		}
 		before := i.Threads[id].WorkspaceActivity(now)
 		switch {
-		case update.Kind == "thread.removed" || update.Location == "archive":
+		case update.Kind == ShellThreadRemoved || update.Location == "archive":
 			delete(i.Threads, id)
-		case update.Kind == "thread.patched":
+		case update.Kind == ShellThreadPatched:
 			thread := i.Threads[id]
 			if thread == nil {
 				return "", fmt.Errorf("missing T3 Code thread %q for patch", id)
@@ -297,16 +234,15 @@ func (c *Client) SubscribeShell(ctx context.Context, environmentID string, after
 	if err != nil {
 		return err
 	}
-	const tag = "orchestration.subscribeShell"
-	payload := map[string]any{
-		"omitIdleSubagents": true, "omitOlderSettled": true,
-		"requestCompletionMarker": true, "acceptShellDeltas": true,
+	payload := subscribeShellInput{
+		OmitIdleSubagents: true, OmitOlderSettled: true,
+		RequestCompletionMarker: true, AcceptShellDeltas: true,
 	}
 	if session.EnvironmentID == environmentID {
-		payload["afterSequence"] = after
+		payload.AfterSequence = &after
 	}
 	startCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	conn, id, err := c.startWSRPC(startCtx, session, tag, payload)
+	conn, id, err := c.startWSRPC(startCtx, session, subscribeShellMethod, payload)
 	cancel()
 	if err != nil {
 		return err

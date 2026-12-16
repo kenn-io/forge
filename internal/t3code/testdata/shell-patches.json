@@ -1,0 +1,6 @@
+[
+  {"kind":"thread.patched","sequence":8,"location":"active","threadId":"demo","patch":{"activityRunStatus":"running"}},
+  {"kind":"thread.patched","sequence":9,"location":"active","threadId":"demo","patch":{"pendingRuntimeRequest":{"id":"question","kind":"user_input","createdAt":"2026-01-15T11:30:00Z"}}},
+  {"kind":"thread.patched","sequence":10,"location":"active","threadId":"demo","patch":{"pendingRuntimeRequest":null}},
+  {"kind":"thread.patched","sequence":11,"location":"active","threadId":"demo","patch":{"activityRunStatus":null}}
+]

@@ -43,7 +43,22 @@ func (p *t3CodeInventoryPacer) start(now time.Time) bool {
 // keeps activity for threads Forge holds current, even with adoption or the
 // T3 Code agent turned off.
 func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
-	if s.t3Code == nil || s.db == nil || s.t3Code.ServerAbsent() || !s.t3Inventory.start(s.now()) {
+	if s.t3Code == nil || s.db == nil || !s.t3Inventory.start(s.now()) {
+		return
+	}
+	if s.t3Code.ServerAbsent() {
+		// Only a confirmed exit invalidates the snapshot. Hook reports belong
+		// to the underlying agents and have their own lifetimes.
+		held, err := s.t3CodeThreadSessions(ctx)
+		if err != nil {
+			slog.Warn("list T3 Code sessions", "err", err)
+			return
+		}
+		for _, session := range held {
+			if err := s.agentActivity.Remove(session.Kind, session.T3CodeThreadID, session.SessionKey); err != nil {
+				slog.Warn("clear T3 Code thread activity", "thread_id", session.T3CodeThreadID, "err", err)
+			}
+		}
 		return
 	}
 	target, adopt := s.availableT3CodeTarget()

@@ -88,6 +88,8 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 			if switching {
 				recipe.BaseURL = ""
 				recipe.APIKey = embedconfig.Embedder{}.APIKey
+				rebuild = rebuild || recipe.InputTypeMode != ""
+				recipe.InputTypeMode = ""
 				local = "builtin"
 				var upgraded bool
 				recipe, upgraded = config.UpgradeStockLocalEmbeddingRecipe(recipe)

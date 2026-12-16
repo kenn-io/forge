@@ -135,6 +135,31 @@ func TestLocalEmbeddingsSwitchPreservesSelectionDuringConcurrentEdit(t *testing.
 	}
 }
 
+func TestLocalEmbeddingsSwitchFromNamedGraniteServer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, config.EnsureDefault(path))
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	cfg.Embeddings = config.ServerEmbeddingRecipe("http://127.0.0.1:4600/v1", embedlocal.Granite30MModel, 384)
+	require.NoError(t, cfg.Save(path))
+	deps := localEmbeddingDeps{
+		endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil },
+		install:  fakeLocalEmbeddingInstall,
+	}
+	var output bytes.Buffer
+	cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
+	cmd.SetArgs([]string{"local", "--config", path, "--yes"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	cfg, err = config.Load(path)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Embeddings.InputTypeMode)
+	assert.Contains(t, output.String(), "will rebuild the semantic index")
+	assert.NotContains(t, output.String(), "keeps the semantic index")
+}
+
 func TestLocalEmbeddingsDownloadFailureAndNoninteractiveRefusal(t *testing.T) {
 	for _, yes := range []bool{false, true} {
 		t.Run(strconv.FormatBool(yes), func(t *testing.T) {

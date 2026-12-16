@@ -208,10 +208,11 @@ func enrollDeclaredFederationSpoke(
 	return "", nil
 }
 
-// replaceDeclaredSecretStep covers both secret sources: the hub rereads a file
-// on every join, but systemd copies a credential only when the service starts.
-const replaceDeclaredSecretStep = "replace the enrollment secret on the hub and this spoke, " +
-	"restart the hub if it uses enrollment_secret_credential, then restart this spoke"
+// replaceDeclaredSecretStep covers both secret sources. The hub rereads a file
+// on every join, but systemd copies a credential only when the service starts,
+// and Forge's own restart stays inside the running service.
+const replaceDeclaredSecretStep = "replace the enrollment secret on the hub and this spoke, then restart this spoke; " +
+	"where enrollment_secret_credential is set, restart the systemd service, the hub's first"
 
 const revokedDeclaredSpokeReason = "the hub revoked this fleet spoke's enrollment; run kenn-forge fleet leave, " +
 	"or " + replaceDeclaredSecretStep

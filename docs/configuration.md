@@ -179,7 +179,10 @@ For a fleet enrollment secret, `enrollment_secret_credential` replaces
 only from the systemd user service that runs it.
 
 systemd copies credentials when the service starts. After you replace a key or
-secret, restart Forge. Until then, it keeps using the old one.
+secret, restart the service, for example with
+`systemctl --user restart kenn-forge.service`. Until then, Forge keeps using the
+old one. **Restart now** in Settings does not load the new one, because the
+service keeps running.
 
 A GitHub App key saved by an earlier `kenn-forge github-app create` on Windows
 needs that `icacls` command once.

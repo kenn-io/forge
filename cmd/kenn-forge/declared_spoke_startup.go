@@ -77,8 +77,8 @@ func startFederationSpoke(
 }
 
 // enrollDeclaredFederationSpoke joins and prepares a spoke whose config names
-// its hub with fleet.hub.enrollment_secret_file, so that startup activation
-// can run in the same start. It returns a reason when the spoke must start
+// its hub with an enrollment secret, so that startup activation can run in the
+// same start. It returns a reason when the spoke must start
 // with local execution only. It returns an error, which stops the daemon so
 // its supervisor retries, while an unsealed spoke cannot read its secret or
 // reach its hub.
@@ -116,7 +116,7 @@ func enrollDeclaredFederationSpoke(
 		if err != nil {
 			// A removed spoke can start local-only without its secret.
 			if revoked {
-				return revokedDeclaredSpokeReason + "; read enrollment_secret_file: " + err.Error(), nil
+				return revokedDeclaredSpokeReason + "; read enrollment secret: " + err.Error(), nil
 			}
 			return "", err
 		}
@@ -187,26 +187,26 @@ func enrollDeclaredFederationSpoke(
 		case report.UndrainedAcks != 0 && report.ActiveDeferredMerges != 0:
 			// A spoke never sends read marks or runs local deferred-merge workers,
 			// so only a standalone daemon finishes or cancels them before draining.
-			reason += ". To send the read marks and finish or cancel deferred merges, " +
-				"start Forge without fleet.role and fleet.hub.enrollment_secret_file, " +
-				"run kenn-forge fleet prepare-spoke, then restore the declared config and restart"
+			reason += ". To send the read marks and finish or cancel deferred merges, " + prepareStandaloneStep
 		case report.UndrainedAcks != 0:
 			// A spoke never sends read marks to the provider, so only a
 			// standalone daemon running fleet prepare-spoke drains them.
-			reason += ". To send the read marks, start Forge without fleet.role and " +
-				"fleet.hub.enrollment_secret_file, run kenn-forge fleet prepare-spoke, " +
-				"then restore the declared config and restart"
+			reason += ". To send the read marks, " + prepareStandaloneStep
 		case report.ActiveDeferredMerges != 0:
 			// A spoke never runs local deferred-merge workers, so only a
 			// standalone daemon finishes or cancels persisted deferred merges.
-			reason += ". To finish or cancel deferred merges, start Forge without fleet.role and " +
-				"fleet.hub.enrollment_secret_file, run kenn-forge fleet prepare-spoke, " +
-				"then restore the declared config and restart"
+			reason += ". To finish or cancel deferred merges, " + prepareStandaloneStep
 		}
 		return reason, nil
 	}
 	return "", nil
 }
+
+// prepareStandaloneStep names both secret keys, because a config without
+// fleet.role is rejected while either one is set.
+const prepareStandaloneStep = "start Forge without fleet.role and without " +
+	"enrollment_secret_file or enrollment_secret_credential in fleet.hub, " +
+	"run kenn-forge fleet prepare-spoke, then restore the declared config and restart"
 
 // replaceDeclaredSecretStep covers both secret sources. The hub rereads a file
 // on every join, but systemd copies a credential only when the service starts,

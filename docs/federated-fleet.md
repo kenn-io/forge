@@ -606,7 +606,7 @@ Deploy the hub first, then start the spoke. On startup, the spoke:
 3. Activates, like a restart after manual preparation.
 
 Until the spoke activates for the first time, Forge exits with an error if it
-cannot read its secret file, write its config, or reach the hub, and its
+cannot read its enrollment secret, write its config, or reach the hub, and its
 service manager restarts it until all three succeed. After activation, the
 spoke behaves like any enrolled spoke: restarts keep the same enrollment, and a
 hub outage pauses only provider work. If the hub rejects the join or

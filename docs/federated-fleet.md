@@ -633,6 +633,9 @@ secret on both machines when either of these happens:
 - You see a join rejected because the secret was already consumed. This happens
   when the hub accepted a join but the spoke never received the reply.
 
+If the hub uses `enrollment_secret_credential`, restart it after you replace the
+secret. Until then, it accepts the old secret and rejects the new one.
+
 Removing a spoke from `fleet.declared_spokes` revokes its enrollment when the
 hub reloads its config or restarts, and the hub logs
 `revoke fleet spoke removed from fleet.declared_spokes`. If the hub can reach

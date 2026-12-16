@@ -178,6 +178,9 @@ For a fleet enrollment secret, `enrollment_secret_credential` replaces
 `enrollment_secret_file`. Set only one key of each pair. Forge reads credentials
 only from the systemd user service that runs it.
 
+systemd copies credentials when the service starts. After you replace a key or
+secret, restart Forge. Until then, it keeps using the old one.
+
 A GitHub App key saved by an earlier `kenn-forge github-app create` on Windows
 needs that `icacls` command once.
 

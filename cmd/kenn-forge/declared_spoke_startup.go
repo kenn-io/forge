@@ -208,8 +208,13 @@ func enrollDeclaredFederationSpoke(
 	return "", nil
 }
 
+// replaceDeclaredSecretStep covers both secret sources: the hub rereads a file
+// on every join, but systemd copies a credential only when the service starts.
+const replaceDeclaredSecretStep = "replace the enrollment secret on the hub and this spoke, " +
+	"restart the hub if it uses enrollment_secret_credential, then restart this spoke"
+
 const revokedDeclaredSpokeReason = "the hub revoked this fleet spoke's enrollment; run kenn-forge fleet leave, " +
-	"or write a new secret to enrollment_secret_file on the hub and this spoke, then restart this spoke"
+	"or " + replaceDeclaredSecretStep
 
 // resolveDeclaredHubBinding fills in the hub node ID and name that a
 // declared spoke learned when it joined. Config management may rewrite the
@@ -243,7 +248,7 @@ func declaredSpokeHubFailure(step string, err error) (string, error) {
 	reason := fmt.Sprintf("%s: %s", step, problem.Error())
 	switch problem.Details["reason"] {
 	case "enrollmentTokenConsumed":
-		reason += "; write a new secret to enrollment_secret_file on the hub and this spoke, then restart this spoke"
+		reason += "; " + replaceDeclaredSecretStep
 	case "enrollmentTokenInvalid":
 		reason += "; check that the hub's fleet.declared_spokes lists this spoke's fleet.base_url with the same secret, then restart this spoke"
 	case fleetapi.ReasonHubReplyWithoutProblem:

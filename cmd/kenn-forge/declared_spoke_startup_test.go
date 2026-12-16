@@ -570,7 +570,7 @@ func TestDeclaredSpokeRecoversLostJoinReplyWithRotatedSecret(t *testing.T) {
 	startup, err := spoke.boot(t, hub)
 	require.NoError(err)
 	assert.Equal(federationStartupActionRequired, startup.State)
-	assert.Contains(startup.Reason, "write a new secret to enrollment_secret_file on the hub and this spoke")
+	assert.Contains(startup.Reason, "replace the enrollment secret on the hub and this spoke")
 
 	writeDeclaredSecret(t, hubSecretPath, rotatedSecret)
 	writeDeclaredSecret(t, spokeSecretPath, rotatedSecret)

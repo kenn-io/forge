@@ -158,14 +158,16 @@ and meet one of these rules:
 - **Windows.** Only your account has access:
   `icacls <file> /inheritance:r /grant:r "%USERNAME%:F"`.
 
-When Forge runs as a systemd user service with sandboxing options, it cannot
-verify who owns the folders above a secret file, so it refuses every path. Load
-GitHub App keys and fleet enrollment secrets as systemd credentials and name them
-instead:
+When Forge runs as a systemd user service with sandboxing options, it can read
+secret files only in your home directory. The sandbox hides who owns folders
+elsewhere, so Forge refuses them. This also applies to tokens you save in
+**Settings → Accounts**, which Forge keeps in its data directory. For GitHub App
+keys and fleet enrollment secrets stored elsewhere, load systemd credentials and
+name them instead:
 
 ```ini
 [Service]
-LoadCredential=forge-app-key:%h/.config/forge/app-key.pem
+LoadCredential=forge-app-key:/run/secrets/forge-app-key.pem
 ```
 
 ```toml

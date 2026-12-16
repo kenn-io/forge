@@ -47,15 +47,15 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	pid.Store(4242)
 	client := f.client(t, &pid, &pairs)
 
-	shells, err := client.ListThreadShells(t.Context())
+	inventory, err := client.ListThreadShells(t.Context())
 	require.NoError(t, err)
-	dirs := make(map[string]string, len(shells))
+	dirs := make(map[string]string, len(inventory.Threads))
 	now := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	var mappable []string
-	for i := range shells {
-		dirs[shells[i].ID] = shells[i].Dir
-		if shells[i].Mappable(now) {
-			mappable = append(mappable, shells[i].ID)
+	for _, thread := range inventory.Threads {
+		dirs[thread.ID] = thread.Dir
+		if thread.Mappable(now) {
+			mappable = append(mappable, thread.ID)
 		}
 	}
 	// A thread with no worktree runs in its project's root, as T3 Code runs it.
@@ -64,7 +64,7 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	// A thread the user unsettled, whose snooze has run out, maps again, a
 	// fork the user made is a thread of its own, and a failed handoff left the
 	// thread here.
-	assert.Equal(t, []string{"open", "reopened", "fork", "project-root", "failed-handoff"}, mappable)
+	assert.ElementsMatch(t, []string{"open", "reopened", "fork", "project-root", "failed-handoff"}, mappable)
 }
 
 // The cases follow isSnoozed in T3 Code's ThreadSettlementService.
@@ -117,6 +117,7 @@ func TestActivityStateMatchesT3CodeAwareness(t *testing.T) {
 		{ThreadShell{ActivityRunStatus: "running", PendingRuntimeRequest: request("command_approval")}, "approval"},
 		{ThreadShell{PendingRuntimeRequest: request("auth_refresh")}, ""},
 	} {
-		assert.Equal(t, tc.want, tc.thread.ActivityState(), "%+v", tc.thread)
+		tc.thread.Dir = "/work/demo"
+		assert.Equal(t, tc.want, tc.thread.WorkspaceActivity(time.Now()), "%+v", tc.thread)
 	}
 }

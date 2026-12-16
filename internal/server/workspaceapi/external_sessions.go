@@ -357,7 +357,6 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 		return
 	}
 	sessions = append(sessions, ended...)
-	s.runT3CodeThreadInventory(ctx)
 	adopt := s.configSnapshot().AdoptExternalAgents
 	for i := range sessions {
 		session := &sessions[i]

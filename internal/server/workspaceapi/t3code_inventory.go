@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"go.kenn.io/forge/internal/agentactivity"
@@ -16,25 +15,85 @@ import (
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
-// t3CodeInventoryInterval bounds how often Forge reads T3 Code's threads to
-// give an open pull request's thread a workspace. An idle thread sends no
-// hooks, so this read is the only way Forge learns of it.
+// Recheck local changes (a pull request opening, a snooze expiring, or
+// settings changing) even when T3 Code sends no events.
 const t3CodeInventoryInterval = 30 * time.Second
 
-// t3CodeInventoryPacer runs at most one inventory per interval.
-type t3CodeInventoryPacer struct {
-	mu     sync.Mutex
-	lastAt time.Time
+func (s *Handler) runT3CodeInventoryLoop(ctx context.Context) {
+	if s.t3Code == nil || s.db == nil {
+		return
+	}
+	ticker := time.NewTicker(t3CodeInventoryInterval)
+	defer ticker.Stop()
+	var inventory *t3code.ThreadInventory
+	for ctx.Err() == nil {
+		if inventory == nil {
+			inventory = s.runT3CodeThreadInventory(ctx, nil)
+		}
+		if inventory != nil {
+			inventory = s.watchT3CodeThreads(ctx, inventory, ticker.C)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
-func (p *t3CodeInventoryPacer) start(now time.Time) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.lastAt.IsZero() && now.Sub(p.lastAt) < t3CodeInventoryInterval {
-		return false
+// The reader owns the socket. This loop alone owns the rows and cursor, so a
+// reconnect can resume exactly where it stopped applying changes.
+func (s *Handler) watchT3CodeThreads(ctx context.Context, inventory *t3code.ThreadInventory, ticks <-chan time.Time) *t3code.ThreadInventory {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	updates := make(chan t3code.ShellUpdate)
+	environment, sequence := inventory.EnvironmentID, inventory.Sequence
+	if !s.runBackground(func(context.Context) {
+		defer close(updates)
+		if err := s.t3Code.SubscribeShell(ctx, environment, sequence, updates); err != nil && ctx.Err() == nil && !t3CodeServerGone(err) {
+			slog.Warn("subscribe to T3 Code threads", "err", err)
+		}
+	}) {
+		return nil
 	}
-	p.lastAt = now
-	return true
+	synced := false
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticks:
+			if synced && s.runT3CodeThreadInventory(ctx, inventory) == nil {
+				return nil
+			}
+		case update, ok := <-updates:
+			if !ok {
+				if s.t3Code.ServerAbsent() {
+					s.clearT3CodeActivity(ctx)
+					return nil
+				}
+				return inventory
+			}
+			id, err := inventory.Apply(&update, s.now())
+			if err != nil {
+				slog.Warn("apply T3 Code thread update", "err", err)
+				return nil
+			}
+			if update.Kind == "synchronized" || (synced && update.Kind == "snapshot" && update.ResolvedRoots == nil) {
+				synced = true
+				if s.runT3CodeThreadInventory(ctx, inventory) == nil {
+					return nil
+				}
+			} else if synced && id != "" {
+				session, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, id)
+				if err == nil && session != nil {
+					err = s.reportT3CodeThreadActivity(ctx, session, inventory.Threads[id], s.now())
+				}
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("report T3 Code thread activity", "thread_id", id, "err", err)
+				}
+			}
+		}
+	}
 }
 
 // runT3CodeThreadInventory gives each mappable T3 Code thread a workspace: the
@@ -42,44 +101,30 @@ func (p *t3CodeInventoryPacer) start(now time.Time) bool {
 // exactly one open pull request. Settled and snoozed threads stay out. It also
 // keeps activity for threads Forge holds current, even with adoption or the
 // T3 Code agent turned off.
-func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
-	if s.t3Code == nil || s.db == nil || !s.t3Inventory.start(s.now()) {
-		return
-	}
+func (s *Handler) runT3CodeThreadInventory(ctx context.Context, inventory *t3code.ThreadInventory) *t3code.ThreadInventory {
 	if s.t3Code.ServerAbsent() {
-		// Only a confirmed exit invalidates the snapshot. Hook reports belong
-		// to the underlying agents and have their own lifetimes.
-		held, err := s.t3CodeThreadSessions(ctx)
-		if err != nil {
-			slog.Warn("list T3 Code sessions", "err", err)
-			return
-		}
-		for _, session := range held {
-			if err := s.agentActivity.Remove(session.Kind, session.T3CodeThreadID, session.SessionKey); err != nil {
-				slog.Warn("clear T3 Code thread activity", "thread_id", session.T3CodeThreadID, "err", err)
-			}
-		}
-		return
+		s.clearT3CodeActivity(ctx)
+		return nil
 	}
 	target, adopt := s.availableT3CodeTarget()
 	adopt = adopt && s.configSnapshot().AdoptExternalAgents
 	if !adopt {
 		if held, err := s.t3CodeThreadSessions(ctx); err != nil || len(held) == 0 {
-			return
+			return nil
 		}
 	}
-	shells, err := s.t3Code.ListThreadShells(ctx)
-	if err != nil {
-		if !t3CodeServerGone(err) && ctx.Err() == nil {
-			slog.Warn("list T3 Code threads", "err", err)
+	if inventory == nil {
+		var err error
+		inventory, err = s.t3Code.ListThreadShells(ctx)
+		if err != nil {
+			if !t3CodeServerGone(err) && ctx.Err() == nil {
+				slog.Warn("list T3 Code threads", "err", err)
+			}
+			return nil
 		}
-		return
 	}
 	now := s.now()
-	threads := make(map[string]*t3code.ThreadShell, len(shells))
-	for i := range shells {
-		thread := &shells[i]
-		threads[thread.ID] = thread
+	for _, thread := range inventory.Threads {
 		if !adopt || !thread.Mappable(now) || isT3CodeSubagentThread(thread.ID) {
 			continue
 		}
@@ -90,11 +135,27 @@ func (s *Handler) runT3CodeThreadInventory(ctx context.Context) {
 	held, err := s.t3CodeThreadSessions(ctx)
 	if err != nil {
 		slog.Warn("list T3 Code sessions", "err", err)
-		return
+		return inventory
 	}
 	for i := range held {
-		if err := s.reportT3CodeThreadActivity(ctx, &held[i], threads[held[i].T3CodeThreadID], now); err != nil && ctx.Err() == nil {
+		if err := s.reportT3CodeThreadActivity(ctx, &held[i], inventory.Threads[held[i].T3CodeThreadID], now); err != nil && ctx.Err() == nil {
 			slog.Warn("report T3 Code thread activity", "thread_id", held[i].T3CodeThreadID, "err", err)
+		}
+	}
+	return inventory
+}
+
+func (s *Handler) clearT3CodeActivity(ctx context.Context) {
+	// Only a confirmed exit invalidates the snapshot. Hook reports belong
+	// to the underlying agents and have their own lifetimes.
+	held, err := s.t3CodeThreadSessions(ctx)
+	if err != nil {
+		slog.Warn("list T3 Code sessions", "err", err)
+		return
+	}
+	for _, session := range held {
+		if err := s.agentActivity.Remove(session.Kind, session.T3CodeThreadID, session.SessionKey); err != nil {
+			slog.Warn("clear T3 Code thread activity", "thread_id", session.T3CodeThreadID, "err", err)
 		}
 	}
 }
@@ -129,10 +190,7 @@ func (s *Handler) reportT3CodeThreadActivity(
 		return err
 	}
 	agent := string(localruntime.LaunchTargetT3Code)
-	var state agentactivity.State
-	if thread != nil && thread.Mappable(now) {
-		state = agentactivity.State(thread.ActivityState())
-	}
+	state := agentactivity.State(thread.WorkspaceActivity(now))
 	var errs []error
 	reported := false
 	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{session.SessionKey}) {

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
@@ -54,6 +56,8 @@ type t3InventoryFixture struct {
 	settled string
 	// shellFails makes T3 Code fail to list its threads.
 	shellFails bool
+	snapshots  int
+	stream     http.HandlerFunc
 }
 
 func newT3InventoryFixture(t *testing.T) *t3InventoryFixture {
@@ -157,13 +161,16 @@ func (f *t3InventoryFixture) serveT3(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	case "/api/auth/browser-session":
 		http.SetCookie(w, &http.Cookie{Name: "t3_session", Value: "cookie-1", Path: "/"})
+	case "/ws":
+		f.stream(w, r)
 	case "/api/orchestration/shell":
 		if r.Header.Get("Cookie") != "t3_session=cookie-1" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		f.mu.Lock()
-		body, err := json.Marshal(map[string]any{"threads": f.threads, "archivedThreads": []any{}, "projects": f.projects})
+		f.snapshots++
+		body, err := json.Marshal(map[string]any{"snapshotSequence": 7, "threads": f.threads, "archivedThreads": []any{}, "projects": f.projects})
 		if f.shellFails {
 			err = errors.New("snapshot unavailable")
 		}
@@ -238,13 +245,13 @@ func (f *t3InventoryFixture) hookEventWith(t *testing.T, event string, fields, h
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 }
 
-// pass runs one external session pass once the inventory is due again.
+// pass runs a fresh inventory against the current T3 Code snapshot.
 func (f *t3InventoryFixture) pass(t *testing.T) {
 	t.Helper()
 	f.mu.Lock()
 	f.clock = f.clock.Add(t3CodeInventoryInterval)
 	f.mu.Unlock()
-	f.handler.runExternalAgentSessionPass(t.Context())
+	f.handler.runT3CodeThreadInventory(t.Context(), nil)
 }
 
 // sessions returns every workspace with its runtime sessions, waiting for a new
@@ -627,4 +634,99 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		f.pass(t)
 		assert.Equal(t, agentactivity.StateDone, state(t, f, key))
 	})
+}
+
+// The real shell stream delivers replay and live updates in acknowledged
+// chunks. Disconnect after each batch to exercise resumption from its cursor.
+func TestT3CodeSubscriptionTracksActivityAcrossReconnects(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, nil)
+	f.stream = func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer conn.CloseNow()
+		ctx := r.Context()
+		var req struct {
+			ID      string
+			Tag     string
+			Payload struct {
+				AfterSequence           int
+				AcceptShellDeltas       bool
+				RequestCompletionMarker bool
+			}
+		}
+		if !assert.NoError(t, wsjson.Read(ctx, conn, &req)) {
+			return
+		}
+		assert.Equal(t, "t3_session=cookie-1", r.Header.Get("Cookie"))
+		assert.Equal(t, "orchestration.subscribeShell", req.Tag)
+		assert.True(t, req.Payload.AcceptShellDeltas)
+		assert.True(t, req.Payload.RequestCompletionMarker)
+		chunk := func(items ...any) {
+			err := wsjson.Write(ctx, conn, map[string]any{"_tag": "Chunk", "requestId": req.ID, "values": items})
+			if !assert.NoError(t, err) {
+				return
+			}
+			var ack map[string]string
+			assert.NoError(t, wsjson.Read(ctx, conn, &ack))
+			assert.Equal(t, map[string]string{"_tag": "Ack", "requestId": req.ID}, ack)
+		}
+		switch req.Payload.AfterSequence {
+		case 7:
+			chunk(map[string]any{
+				"kind": "snapshot", "resolvedRepositoryIdentityRoots": []string{f.worktree},
+				"snapshot": map[string]any{"snapshotSequence": 100, "threads": []any{}},
+			},
+				map[string]any{"kind": "synchronized", "throughSequence": 8})
+			chunk(map[string]any{
+				"kind": "thread.patched", "threadId": inventoryThreadID, "sequence": 9,
+				"patch": map[string]any{"status": "running"},
+			})
+		case 9:
+			chunk(map[string]any{
+				"kind": "thread.updated", "sequence": 10, "location": "active",
+				"thread": map[string]any{
+					"id": inventoryThreadID, "worktreePath": f.worktree, "status": "waiting",
+					"pendingRuntimeRequest": map[string]any{"kind": "user_input"},
+				},
+			},
+				map[string]any{"kind": "synchronized", "throughSequence": 11})
+		case 11:
+			chunk(map[string]any{"kind": "synchronized"},
+				map[string]any{"kind": "thread.removed", "threadId": inventoryThreadID, "sequence": 12})
+		case 12:
+			// A cursor outside the replay window gets a new authoritative snapshot.
+			chunk(map[string]any{
+				"kind": "snapshot", "snapshot": map[string]any{
+					"snapshotSequence": 20, "threads": []any{map[string]any{
+						"id": inventoryThreadID, "worktreePath": f.worktree, "status": "running",
+					}},
+				},
+			}, map[string]any{"kind": "synchronized"})
+		default:
+			assert.Fail(t, "unexpected cursor", "%d", req.Payload.AfterSequence)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	inventory := f.handler.runT3CodeThreadInventory(ctx, nil)
+	require.NotNil(t, inventory)
+	require.Len(t, f.sessions(t), 1)
+	for _, want := range []string{"working", "input", "", "working"} {
+		inventory = f.handler.watchT3CodeThreads(ctx, inventory, nil)
+		require.NotNil(t, inventory)
+		list, err := f.handler.listWorkspaces(ctx, nil)
+		require.NoError(t, err)
+		require.Len(t, list.Body.Workspaces, 1)
+		require.Equal(t, want, derefString(list.Body.Workspaces[0].AgentState))
+	}
+	assert.Equal(t, int64(20), inventory.Sequence)
+	// Local adoption passes also use the inventory while the socket is idle.
+	require.NotNil(t, f.handler.runT3CodeThreadInventory(ctx, inventory))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Equal(t, 1, f.snapshots)
 }

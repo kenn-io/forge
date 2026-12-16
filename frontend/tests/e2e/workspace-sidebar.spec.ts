@@ -2727,9 +2727,8 @@ test.describe("terminal state icons", () => {
   test("in-flight 409 response does not surface a prompt after the user has navigated away", async ({ page }) => {
     await setupTerminalMocks(page);
 
-    // Replace the default DELETE handler with one that holds the
-    // 409 response long enough for the test to navigate before
-    // it lands.
+    const responseMayComplete = Promise.withResolvers<void>();
+    const requestStarted = Promise.withResolvers<void>();
     await page.route(
       (url) => url.pathname === "/api/v1/workspaces/ws-123",
       async (route) => {
@@ -2737,7 +2736,8 @@ test.describe("terminal state icons", () => {
           await route.fallback();
           return;
         }
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        requestStarted.resolve();
+        await responseMayComplete.promise;
         await route.fulfill({
           status: 409,
           contentType: "application/json",
@@ -2756,12 +2756,15 @@ test.describe("terminal state icons", () => {
       .getByRole("dialog", { name: "Delete workspace?" })
       .getByRole("button", { name: "Delete workspace" })
       .click();
+    await requestStarted.promise;
     await page.evaluate(() => {
       history.pushState(null, "", "/workspaces");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
 
-    // Wait past the route delay so the response settles either way.
+    responseMayComplete.resolve();
+
+    // Allow the released response to reach the UI before checking absence.
     await page.waitForTimeout(700);
 
     await expect(
@@ -2776,6 +2779,8 @@ test.describe("terminal state icons", () => {
   }) => {
     await setupTerminalMocks(page);
 
+    const responseMayComplete = Promise.withResolvers<void>();
+    const requestStarted = Promise.withResolvers<void>();
     await page.route(
       (url) => url.pathname === "/api/v1/workspaces/ws-123",
       async (route) => {
@@ -2783,9 +2788,8 @@ test.describe("terminal state icons", () => {
           await route.fallback();
           return;
         }
-        // Hold the response long enough for the test to navigate
-        // away and back before it lands.
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        requestStarted.resolve();
+        await responseMayComplete.promise;
         await route.fulfill({
           status: 409,
           contentType: "application/json",
@@ -2801,6 +2805,7 @@ test.describe("terminal state icons", () => {
       .getByRole("dialog", { name: "Delete workspace?" })
       .getByRole("button", { name: "Delete workspace" })
       .click();
+    await requestStarted.promise;
 
     // A round-trip back to the same workspace would defeat an
     // id-only guard: the captured targetId matches the current
@@ -2818,6 +2823,8 @@ test.describe("terminal state icons", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
 
+    responseMayComplete.resolve();
+
     await page.waitForTimeout(800);
 
     await expect(
@@ -2830,6 +2837,8 @@ test.describe("terminal state icons", () => {
   test("in-flight successful DELETE does not yank the user off the route they chose", async ({ page }) => {
     await setupTerminalMocks(page);
 
+    const responseMayComplete = Promise.withResolvers<void>();
+    const requestStarted = Promise.withResolvers<void>();
     await page.route(
       (url) => url.pathname === "/api/v1/workspaces/ws-123",
       async (route) => {
@@ -2837,9 +2846,8 @@ test.describe("terminal state icons", () => {
           await route.fallback();
           return;
         }
-        // Delay long enough for the user to navigate away
-        // before the 204 lands.
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        requestStarted.resolve();
+        await responseMayComplete.promise;
         await route.fulfill({ status: 204 });
       },
     );
@@ -2851,6 +2859,7 @@ test.describe("terminal state icons", () => {
       .getByRole("dialog", { name: "Delete workspace?" })
       .getByRole("button", { name: "Delete workspace" })
       .click();
+    await requestStarted.promise;
 
     // Without the post-await guard in handleDelete, the stale
     // 204 would call navigate("/workspaces") and the user would
@@ -2860,6 +2869,8 @@ test.describe("terminal state icons", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
 
+    responseMayComplete.resolve();
+
     await page.waitForTimeout(700);
 
     await expect(page).toHaveURL(/\/pulls$/);
@@ -2868,6 +2879,8 @@ test.describe("terminal state icons", () => {
   test("successful DELETE after A→B→A still navigates away from the deleted workspace", async ({ page }) => {
     await setupTerminalMocks(page);
 
+    const responseMayComplete = Promise.withResolvers<void>();
+    const requestStarted = Promise.withResolvers<void>();
     await page.route(
       (url) => url.pathname === "/api/v1/workspaces/ws-123",
       async (route) => {
@@ -2875,7 +2888,8 @@ test.describe("terminal state icons", () => {
           await route.fallback();
           return;
         }
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        requestStarted.resolve();
+        await responseMayComplete.promise;
         await route.fulfill({ status: 204 });
       },
     );
@@ -2887,6 +2901,7 @@ test.describe("terminal state icons", () => {
       .getByRole("dialog", { name: "Delete workspace?" })
       .getByRole("button", { name: "Delete workspace" })
       .click();
+    await requestStarted.promise;
 
     // Round-trip back to the same workspace before the 204 lands.
     // The generation token has advanced, but the workspace the
@@ -2901,6 +2916,8 @@ test.describe("terminal state icons", () => {
       history.pushState(null, "", "/terminal/ws-123");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
+
+    responseMayComplete.resolve();
 
     await expect(page).toHaveURL(/\/workspaces$/);
   });

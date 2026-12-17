@@ -132,6 +132,14 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
 
+      - name: Set up Playwright image builder
+        uses: step-security/setup-buildx-action@v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.34.0
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
       - name: Resolve Playwright CI image
         id: resolve
         shell: bash
@@ -864,7 +872,7 @@ jobs:
     needs: detect_changes
     if: github.event_name != 'merge_group' && needs.detect_changes.outputs.backend == 'true'
     container:
-      image: golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
+      image: mirror.gcr.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1481,8 +1489,11 @@ jobs:
         with:
           driver: docker-container
           driver-opts: |
-            image=moby/buildkit:v0.34.0
+            image=mirror.gcr.io/moby/buildkit:v0.34.0
             default-load=true
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       # Playwright's --with-deps runs apt-get update against the Ubuntu mirrors
       # on every run, and a slow mirror can stall it for tens of minutes. List

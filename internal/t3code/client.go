@@ -1450,34 +1450,27 @@ func WebSocketURL(origin string) (string, error) {
 	return u.String(), nil
 }
 
-func (c *Client) callWSRPC(
-	ctx context.Context,
-	session *Session,
-	tag string,
-	payload any,
-	dest any,
-) error {
+func (c *Client) startWSRPC(ctx context.Context, session *Session, tag string, payload any) (*websocket.Conn, string, error) {
 	wsURL, err := WebSocketURL(session.Origin)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	defer cancel()
 	headers := http.Header{}
 	headers.Set("Cookie", session.CookieHeader())
 	headers.Set("Origin", session.Origin)
-	conn, wsResp, err := websocket.Dial(rpcCtx, wsURL, &websocket.DialOptions{
+	conn, wsResp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 		HTTPClient: c.httpClient,
 		HTTPHeader: headers,
 	})
+	if wsResp != nil && wsResp.StatusCode == http.StatusUnauthorized {
+		c.InvalidateSession(session.CookieValue)
+	}
 	if wsResp != nil && wsResp.Body != nil {
 		_ = wsResp.Body.Close()
 	}
 	if err != nil {
-		return fmt.Errorf("%w: dial T3 Code websocket: %w", errRPCNotSent, err)
+		return nil, "", fmt.Errorf("%w: dial T3 Code websocket: %w", errRPCNotSent, err)
 	}
-	defer func() { _ = conn.CloseNow() }()
-	conn.SetReadLimit(16 << 20)
 
 	reqID := uuid.NewV4().String()
 	frame, err := json.Marshal(map[string]any{
@@ -1488,11 +1481,32 @@ func (c *Client) callWSRPC(
 		"headers": []any{},
 	})
 	if err != nil {
+		_ = conn.CloseNow()
+		return nil, "", err
+	}
+	if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
+		_ = conn.CloseNow()
+		return nil, "", fmt.Errorf("send T3 Code RPC %s: %w", tag, err)
+	}
+
+	return conn, reqID, nil
+}
+
+func (c *Client) callWSRPC(
+	ctx context.Context,
+	session *Session,
+	tag string,
+	payload any,
+	dest any,
+) error {
+	rpcCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+	conn, reqID, err := c.startWSRPC(rpcCtx, session, tag, payload)
+	if err != nil {
 		return err
 	}
-	if err := conn.Write(rpcCtx, websocket.MessageText, frame); err != nil {
-		return fmt.Errorf("send T3 Code RPC %s: %w", tag, err)
-	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(16 << 20)
 
 	for {
 		_, raw, err := conn.Read(rpcCtx)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/coder/websocket/wsjson"
 )
 
 // shellSnapshotLimit bounds the shell snapshot body. T3 Code sends every
@@ -19,55 +22,22 @@ import (
 // large.
 const shellSnapshotLimit = 64 << 20
 
-// ThreadShell is the part of T3 Code's OrchestrationV2ThreadShell that Forge
-// reads to match a thread with a workspace.
-type ThreadShell struct {
-	ID                string  `json:"id"`
-	ProjectID         string  `json:"projectId"`
-	Status            string  `json:"status"`
-	ActivityRunStatus string  `json:"activityRunStatus"`
-	WorktreePath      *string `json:"worktreePath"`
-	// Dir is the folder the thread runs in: its worktree, or its project's
-	// root when it has none, as T3 Code resolves it. ListThreadShells sets it.
-	Dir     string `json:"-"`
-	Lineage struct {
-		RelationshipToParent *string `json:"relationshipToParent"`
-		SideChat             bool    `json:"sideChat,omitempty"`
-		WorkflowStep         bool    `json:"workflowStep,omitempty"`
-	} `json:"lineage"`
-	// DelegatedFrom names the linked environment that delegated the thread.
-	DelegatedFrom *struct{} `json:"delegatedFrom,omitempty"`
-	Handoff       *struct {
-		State string `json:"state"`
-	} `json:"handoff,omitempty"`
-	SettledOverride          *string                `json:"settledOverride"`
-	SnoozedUntil             *time.Time             `json:"snoozedUntil,omitempty"`
-	SnoozedAt                *time.Time             `json:"snoozedAt,omitempty"`
-	LatestRunCompletedAt     *time.Time             `json:"latestRunCompletedAt,omitempty"`
-	PendingRuntimeRequest    *RuntimeRequestSummary `json:"pendingRuntimeRequest"`
-	PendingGuestMessageCount int                    `json:"pendingGuestMessageCount,omitempty"`
-	ArchivedAt               *time.Time             `json:"archivedAt"`
-	DeletedAt                *time.Time             `json:"deletedAt"`
-}
+//go:generate node generate-shell.mjs
 
-// RuntimeRequestSummary is a request the thread's agent is waiting on, such as
-// a question for the user or an approval.
-type RuntimeRequestSummary struct {
-	Kind      string    `json:"kind"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-// ActivityState follows T3 Code's resolveThreadAwarenessPhaseV2 for live runs
-// and requests. A waiting run is still working unless it needs the user.
-func (t *ThreadShell) ActivityState() string {
-	if req := t.PendingRuntimeRequest; req != nil && req.Kind != "auth_refresh" {
-		if req.Kind == "user_input" {
+// WorkspaceActivity follows T3 Code's resolveThreadAwarenessPhaseV2 for live
+// runs and requests on threads Forge maps. A waiting run can still be working.
+func (t *ThreadShell) WorkspaceActivity(now time.Time) string {
+	if t == nil || !t.Mappable(now) {
+		return ""
+	}
+	if req := t.PendingRuntimeRequest; req != nil && req.Kind != RequestAuthRefresh {
+		if req.Kind == RequestUserInput {
 			return "input"
 		}
 		return "approval"
 	}
 	switch cmp.Or(t.ActivityRunStatus, t.Status) {
-	case "preparing", "starting", "running", "waiting":
+	case ThreadStatusPreparing, ThreadStatusStarting, ThreadStatusRunning, ThreadStatusWaiting:
 		return "working"
 	}
 	return ""
@@ -91,10 +61,10 @@ func (t *ThreadShell) Snoozed(now time.Time) bool {
 		return false
 	}
 	if req := t.PendingRuntimeRequest; req != nil &&
-		(req.Kind != "user_input" || t.SnoozedAt == nil || req.CreatedAt.After(*t.SnoozedAt)) {
+		(req.Kind != RequestUserInput || t.SnoozedAt == nil || req.CreatedAt.After(*t.SnoozedAt)) {
 		return false
 	}
-	wokeOnError := t.Status == "failed" &&
+	wokeOnError := t.Status == ThreadStatusFailed &&
 		(t.SnoozedAt == nil || (t.LatestRunCompletedAt != nil && t.LatestRunCompletedAt.After(*t.SnoozedAt)))
 	return !wokeOnError
 }
@@ -124,7 +94,7 @@ func (t *ThreadShell) Mappable(now time.Time) bool {
 // ListThreadShells returns the active (non-archived) thread shells on the
 // host's T3 Code server, from its HTTP shell snapshot. The snapshot leaves out
 // idle subagents and older settled threads, which Forge never maps.
-func (c *Client) ListThreadShells(ctx context.Context) ([]ThreadShell, error) {
+func (c *Client) ListThreadShells(ctx context.Context) (*ThreadInventory, error) {
 	session, err := c.EnsureSession(ctx, false)
 	if err != nil {
 		return nil, err
@@ -158,29 +128,156 @@ func (c *Client) ListThreadShells(ctx context.Context) ([]ThreadShell, error) {
 	if len(body) > shellSnapshotLimit {
 		return nil, fmt.Errorf("T3 Code shell snapshot exceeds %d bytes", shellSnapshotLimit)
 	}
-	var snapshot struct {
-		Threads  []ThreadShell `json:"threads"`
-		Projects []struct {
-			ID            string `json:"id"`
-			WorkspaceRoot string `json:"workspaceRoot"`
-		} `json:"projects"`
-	}
-	// One bad string in a field Forge does not read, such as a lone surrogate
-	// in a title, must not hide every thread.
+	var snapshot shellSnapshot
+	// A lone surrogate in a title must not hide every thread.
 	if err := json.Unmarshal(body, &snapshot, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, fmt.Errorf("decode T3 Code shell snapshot: %w", err)
 	}
-	roots := make(map[string]string, len(snapshot.Projects))
+	inventory := &ThreadInventory{EnvironmentID: session.EnvironmentID}
+	inventory.replace(&snapshot)
+	return inventory, nil
+}
+
+// ThreadInventory holds the rows at Sequence for one T3 Code environment.
+type ThreadInventory struct {
+	EnvironmentID string
+	Sequence      int64
+	Threads       map[string]*ThreadShell
+	roots         map[string]string
+}
+
+func (i *ThreadInventory) replace(snapshot *shellSnapshot) {
+	i.Sequence = snapshot.SnapshotSequence
+	i.roots = make(map[string]string, len(snapshot.Projects))
 	for _, project := range snapshot.Projects {
-		roots[project.ID] = project.WorkspaceRoot
+		i.roots[project.ID] = project.WorkspaceRoot
 	}
-	for i := range snapshot.Threads {
-		thread := &snapshot.Threads[i]
-		if thread.WorktreePath != nil && strings.TrimSpace(*thread.WorktreePath) != "" {
-			thread.Dir = *thread.WorktreePath
+	i.Threads = make(map[string]*ThreadShell, len(snapshot.Threads))
+	for index := range snapshot.Threads {
+		i.put(&snapshot.Threads[index])
+	}
+}
+
+func (i *ThreadInventory) put(thread *ThreadShell) {
+	thread.Dir = i.roots[thread.ProjectID]
+	if thread.WorktreePath != nil && strings.TrimSpace(*thread.WorktreePath) != "" {
+		thread.Dir = *thread.WorktreePath
+	}
+	i.Threads[thread.ID] = thread
+}
+
+// Apply returns the thread ID when its workspace activity changes. A marked snapshot only enriches
+// repository identities and must never replace rows or advance the cursor.
+func (i *ThreadInventory) Apply(update *ShellUpdate, now time.Time) (string, error) {
+	if update.Kind == ShellSnapshot {
+		if update.ResolvedRepositoryIdentityRoots == nil {
+			if update.Snapshot == nil {
+				return "", errors.New("missing T3 Code shell snapshot")
+			}
+			i.EnvironmentID = update.environmentID
+			i.replace(update.Snapshot)
+		}
+		return "", nil
+	}
+	var id string
+	switch update.Kind {
+	case ShellProjectUpdated, ShellProjectRemoved:
+		projectID := update.ProjectID
+		if update.Kind == ShellProjectUpdated {
+			projectID = update.Project.ID
+			i.roots[projectID] = update.Project.WorkspaceRoot
 		} else {
-			thread.Dir = roots[thread.ProjectID]
+			delete(i.roots, projectID)
+		}
+		for _, thread := range i.Threads {
+			if thread.ProjectID == projectID {
+				i.put(thread)
+			}
+		}
+	case ShellThreadUpdated, ShellThreadPatched, ShellThreadRemoved:
+		id = update.ThreadID
+		if update.Kind == ShellThreadUpdated {
+			if update.Thread == nil {
+				return "", errors.New("missing updated T3 Code thread")
+			}
+			id = update.Thread.ID
+		}
+		before := i.Threads[id].WorkspaceActivity(now)
+		switch {
+		case update.Kind == ShellThreadRemoved || update.Location == "archive":
+			delete(i.Threads, id)
+		case update.Kind == ShellThreadPatched:
+			thread := i.Threads[id]
+			if thread == nil {
+				return "", fmt.Errorf("missing T3 Code thread %q for patch", id)
+			}
+			if err := json.Unmarshal(update.Patch, thread, jsontext.AllowInvalidUTF8(true)); err != nil {
+				return "", err
+			}
+			i.put(thread)
+		default:
+			i.put(update.Thread)
+		}
+		// Message and usage updates need no workspace database lookup.
+		if before == i.Threads[id].WorkspaceActivity(now) {
+			id = ""
 		}
 	}
-	return snapshot.Threads, nil
+	i.Sequence = max(i.Sequence, update.Sequence, update.ThroughSequence)
+	return id, nil
+}
+
+// SubscribeShell streams changes after the snapshot. T3 sends a replacement
+// snapshot on this socket if the cursor is too old for replay.
+func (c *Client) SubscribeShell(ctx context.Context, environmentID string, after int64, updates chan<- ShellUpdate) error {
+	session, err := c.EnsureSession(ctx, false)
+	if err != nil {
+		return err
+	}
+	payload := subscribeShellInput{
+		OmitIdleSubagents: true, OmitOlderSettled: true,
+		RequestCompletionMarker: true, AcceptShellDeltas: true,
+	}
+	if session.EnvironmentID == environmentID {
+		payload.AfterSequence = &after
+	}
+	startCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	conn, id, err := c.startWSRPC(startCtx, session, subscribeShellMethod, payload)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(shellSnapshotLimit)
+	for {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			return err
+		}
+		var frame struct {
+			Tag       string        `json:"_tag"`
+			RequestID string        `json:"requestId"`
+			Values    []ShellUpdate `json:"values"`
+		}
+		if err := json.Unmarshal(raw, &frame, jsontext.AllowInvalidUTF8(true)); err != nil {
+			return err
+		}
+		if frame.RequestID != id {
+			continue
+		}
+		if frame.Tag != "Chunk" {
+			return fmt.Errorf("T3 Code shell subscription ended with %s", frame.Tag)
+		}
+		for _, update := range frame.Values {
+			update.environmentID = session.EnvironmentID
+			select {
+			case updates <- update:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if err := wsjson.Write(ctx, conn, map[string]string{"_tag": "Ack", "requestId": id}); err != nil {
+			return err
+		}
+	}
 }

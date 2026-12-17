@@ -1,6 +1,8 @@
 package t3code
 
 import (
+	"encoding/json/v2"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,15 +49,15 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	pid.Store(4242)
 	client := f.client(t, &pid, &pairs)
 
-	shells, err := client.ListThreadShells(t.Context())
+	inventory, err := client.ListThreadShells(t.Context())
 	require.NoError(t, err)
-	dirs := make(map[string]string, len(shells))
+	dirs := make(map[string]string, len(inventory.Threads))
 	now := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 	var mappable []string
-	for i := range shells {
-		dirs[shells[i].ID] = shells[i].Dir
-		if shells[i].Mappable(now) {
-			mappable = append(mappable, shells[i].ID)
+	for _, thread := range inventory.Threads {
+		dirs[thread.ID] = thread.Dir
+		if thread.Mappable(now) {
+			mappable = append(mappable, thread.ID)
 		}
 	}
 	// A thread with no worktree runs in its project's root, as T3 Code runs it.
@@ -64,7 +66,7 @@ func TestListThreadShellsKeepsOnlyMappableThreadsMappable(t *testing.T) {
 	// A thread the user unsettled, whose snooze has run out, maps again, a
 	// fork the user made is a thread of its own, and a failed handoff left the
 	// thread here.
-	assert.Equal(t, []string{"open", "reopened", "fork", "project-root", "failed-handoff"}, mappable)
+	assert.ElementsMatch(t, []string{"open", "reopened", "fork", "project-root", "failed-handoff"}, mappable)
 }
 
 // The cases follow isSnoozed in T3 Code's ThreadSettlementService.
@@ -87,7 +89,7 @@ func TestSnoozedMatchesT3CodeWakeRules(t *testing.T) {
 		{"guest message waits", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingGuestMessageCount: 1}, false},
 		{"question from before the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("user_input", before)}, true},
 		{"question after the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("user_input", after)}, false},
-		{"approval request", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("command_approval", before)}, false},
+		{"approval request", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, PendingRuntimeRequest: request("command", before)}, false},
 		{"failure after the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &after}, false},
 		{"failure before the snooze", ThreadShell{SnoozedUntil: &until, SnoozedAt: &snoozedAt, Status: "failed", LatestRunCompletedAt: &before}, true},
 		{"failure with no snooze time", ThreadShell{SnoozedUntil: &until, Status: "failed"}, false},
@@ -114,9 +116,32 @@ func TestActivityStateMatchesT3CodeAwareness(t *testing.T) {
 		{ThreadShell{Status: "waiting"}, "working"},
 		{ThreadShell{Status: "completed", ActivityRunStatus: "running"}, "working"},
 		{ThreadShell{Status: "waiting", PendingRuntimeRequest: request("user_input")}, "input"},
-		{ThreadShell{ActivityRunStatus: "running", PendingRuntimeRequest: request("command_approval")}, "approval"},
+		{ThreadShell{ActivityRunStatus: "running", PendingRuntimeRequest: request("command")}, "approval"},
 		{ThreadShell{PendingRuntimeRequest: request("auth_refresh")}, ""},
 	} {
-		assert.Equal(t, tc.want, tc.thread.ActivityState(), "%+v", tc.thread)
+		tc.thread.Dir = "/work/demo"
+		assert.Equal(t, tc.want, tc.thread.WorkspaceActivity(time.Now()), "%+v", tc.thread)
 	}
+}
+
+// The generator checks this fixture against T3's subscription schema.
+func TestShellPatchesPreserveAbsentFieldsAndClearNulls(t *testing.T) {
+	data, err := os.ReadFile("testdata/shell-patches.json")
+	require.NoError(t, err)
+	var updates []ShellUpdate
+	require.NoError(t, json.Unmarshal(data, &updates))
+	thread := &ThreadShell{ID: "demo", Status: "completed", ProjectID: "project"}
+	inventory := ThreadInventory{
+		Threads: map[string]*ThreadShell{thread.ID: thread},
+		roots:   map[string]string{"project": "/work/demo"},
+	}
+	now := time.Now()
+	var states []string
+	for i := range updates {
+		id, err := inventory.Apply(&updates[i], now)
+		require.NoError(t, err)
+		require.Equal(t, thread.ID, id)
+		states = append(states, thread.WorkspaceActivity(now))
+	}
+	assert.Equal(t, []string{"working", "input", "working", ""}, states)
 }

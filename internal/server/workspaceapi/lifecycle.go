@@ -61,6 +61,7 @@ func (h *Handler) Start(parent context.Context, disableMonitors bool) {
 			h.runBackground(h.runWorkspacePRMonitorLoop)
 			h.runBackground(h.runWorkspacePushedHeadObserverLoop)
 			h.runBackground(h.runExternalAgentSessionLoop)
+			h.runBackground(h.runT3CodeInventoryLoop)
 		}
 	}
 }

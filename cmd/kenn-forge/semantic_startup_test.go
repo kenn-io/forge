@@ -40,10 +40,12 @@ func TestNamedServerSwitchStartupStatus(t *testing.T) {
 	require.NoError(t, cfg.Save(path))
 	named := embedfake.New(t, "cache")
 	cmd := newEmbeddingsCommand(nil, io.Discard, io.Discard, localEmbeddingDeps{})
-	cmd.SetArgs([]string{"local", "--config", path, "--embedding-server", named.Embedder("new-model").BaseURL, "--embedding-model", "new-model", "--embedding-dimensions", "2", "--yes"})
+	cmd.SetArgs([]string{"local", "--config", path, "--embedding-server", named.Embedder(embedlocal.Nemotron35Embed8BModel).BaseURL, "--embedding-model", embedlocal.Nemotron35Embed8BModel, "--embedding-dimensions", "2", "--yes"})
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
 	cfg, err = config.Load(path)
 	require.NoError(t, err)
+	assert.Equal(t, "query: ", cfg.Embeddings.QueryPrefix)
+	assert.Equal(t, "passage: ", cfg.Embeddings.DocumentPrefix)
 	database := dbtest.Open(t)
 	indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
 	require.NoError(t, err)
@@ -56,7 +58,7 @@ func TestNamedServerSwitchStartupStatus(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var status server.SearchByMeaningStatus
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&status))
-	assert.Equal(t, server.SearchByMeaningStatus{State: "on", Model: "new-model"}, status)
+	assert.Equal(t, server.SearchByMeaningStatus{State: "on", Model: embedlocal.Nemotron35Embed8BModel}, status)
 }
 
 func TestSemanticStartup(t *testing.T) {
@@ -149,6 +151,24 @@ func TestSemanticStartup(t *testing.T) {
 		defer func() { assert.NoError(t, indexer.Close()) }()
 		require.NoError(t, indexer.Refresh(t.Context()))
 		assert.Empty(t, named.Inputs())
+	})
+	t.Run("named server model wording", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		named := embedfake.New(t, "cache")
+		recipe := named.Embedder(embedlocal.Nemotron35Embed8BModel)
+		require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{sharedServerApp}}))
+		indexer, _, err := openSemanticSearch(t.Context(), &config.Config{DataDir: t.TempDir(), SyncInterval: "1h"}, database, localEmbeddingDeps{})
+		require.NoError(t, err)
+		require.NotNil(t, indexer)
+		t.Cleanup(func() { assert.NoError(t, indexer.Close()) })
+		require.NoError(t, indexer.Refresh(t.Context()))
+		assert.Contains(t, named.Inputs(), "passage: Cache is slow")
+		item := db.RepoItemNumber{RepoID: repoID, Number: 2}
+		_, err = semantic.Rank(t.Context(), indexer, "cache", "pr", []db.RepoItemNumber{item}, func(row db.RepoItemNumber) db.RepoItemNumber { return row }, 0, 0)
+		require.NoError(t, err)
+		assert.Contains(t, named.Inputs(), "query: cache")
 	})
 	t.Run("unreadable named server", func(t *testing.T) {
 		home := t.TempDir()

@@ -56,3 +56,18 @@ func TestLocalEmbeddingCompatibility(t *testing.T) {
 	assert.False(t, LocalEmbeddingCompatible(granite))
 	assert.True(t, LocalEmbeddingCompatible(stockNomicRecipe))
 }
+
+func TestServerEmbeddingRecipe(t *testing.T) {
+	for _, tt := range []struct{ model, query, document string }{
+		{embedlocal.TextModel, "search_query: ", "search_document: "},
+		{"nomic-embed-text:v1.5", "search_query: ", "search_document: "},
+		{embedlocal.Nemotron35Embed8BModel, "query: ", "passage: "},
+		{embedlocal.Granite30MModel, "", ""},
+		{"unknown-model", "", ""},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			recipe := ServerEmbeddingRecipe("http://127.0.0.1:4600/v1", tt.model, 384)
+			assert.Equal(t, embedconfig.Embedder{BaseURL: "http://127.0.0.1:4600/v1", Model: tt.model, Dims: 384, InputTypeMode: string(embedconfig.InputTypeRetrieval), QueryPrefix: tt.query, DocumentPrefix: tt.document}, recipe)
+		})
+	}
+}

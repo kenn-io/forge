@@ -17,7 +17,11 @@ func DefaultLocalEmbeddingRecipe() embedconfig.Embedder {
 }
 
 func ServerEmbeddingRecipe(url, model string, dims int) embedconfig.Embedder {
-	return embedconfig.Embedder{BaseURL: url, Model: model, Dims: dims, InputTypeMode: string(embedconfig.InputTypeRetrieval)}
+	e := embedconfig.Embedder{BaseURL: url, Model: model, Dims: dims, InputTypeMode: string(embedconfig.InputTypeRetrieval)}
+	if info, ok := embedlocal.TextInfoFor(model); ok {
+		e.QueryPrefix, e.DocumentPrefix = info.QueryPrefix, info.DocumentPrefix
+	}
+	return e
 }
 
 var stockNomicRecipe = embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768, DocumentPrefix: "search_document: ", QueryPrefix: "search_query: "}

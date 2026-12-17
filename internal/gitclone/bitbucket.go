@@ -41,6 +41,7 @@ func (m *Manager) FetchBitbucketMergeRequestHead(
 			return m.RunGitForRepo(ctx, "bitbucket", host, owner, name, dir, "fetch", "--no-tags", "--recurse-submodules=no", "origin", "+"+ref+":"+destination)
 		})
 		if err == nil && verify() == nil {
+			m.maybeRunMaintenance(ctx, dir)
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -67,5 +68,9 @@ func (m *Manager) FetchBitbucketMergeRequestHead(
 	if err != nil {
 		return fmt.Errorf("fetch Bitbucket source branch: %w", err)
 	}
-	return verify()
+	if err := verify(); err != nil {
+		return err
+	}
+	m.maybeRunMaintenance(ctx, dir)
+	return nil
 }

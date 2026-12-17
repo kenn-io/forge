@@ -99,10 +99,18 @@ type Manager struct {
 	// repoBrowserRefLimit overrides RepoBrowserRefLimit when positive; tests
 	// use it to exercise ref capping without creating hundreds of git refs.
 	repoBrowserRefLimit int
-	transportPolicyMu   sync.RWMutex
-	allowInsecureHTTP   map[string]struct{}
-	blockRemoteNetwork  bool
-	skipPullRefspecs    bool
+	// gcAutoPackLimit, gcAutoLooseThreshold, gcCooldown, and gcNow override
+	// bare-clone maintenance thresholds and clock in tests.
+	gcMu                 sync.Mutex
+	gcLastAttempt        map[string]time.Time
+	gcAutoPackLimit      int
+	gcAutoLooseThreshold int
+	gcCooldown           time.Duration
+	gcNow                func() time.Time
+	transportPolicyMu    sync.RWMutex
+	allowInsecureHTTP    map[string]struct{}
+	blockRemoteNetwork   bool
+	skipPullRefspecs     bool
 
 	// Deterministic failure-injection hook for clone cleanup tests. Tests set
 	// this before starting goroutines.
@@ -201,6 +209,7 @@ func New(baseDir string, routes RouteResolver) *Manager {
 		ensureFlights:          make(map[string]*ensureCloneFlight),
 		repoBrowserRepos:       make(map[string]RepoBrowserRepoRef),
 		repoBrowserUnshallowed: make(map[string]struct{}),
+		gcLastAttempt:          make(map[string]time.Time),
 		allowInsecureHTTP:      make(map[string]struct{}),
 	}
 }
@@ -895,6 +904,7 @@ func removeCloneAside(clonePath string) error {
 }
 
 func (m *Manager) removeCloneAside(clonePath string) error {
+	m.clearMaintenanceAttempt(clonePath)
 	if remove := m.removeCloneAsideForTest; remove != nil {
 		return remove(clonePath)
 	}
@@ -1252,6 +1262,7 @@ func (m *Manager) fetch(
 		slog.Warn("failed to repair origin HEAD",
 			"path", clonePath, "err", setHeadErr)
 	}
+	m.maybeRunMaintenance(ctx, clonePath)
 	return nil
 }
 
@@ -1308,6 +1319,7 @@ func (m *Manager) FetchMergeRequestHead(
 	if err != nil {
 		return fmt.Errorf("fetch merge request head %d: %w", number, err)
 	}
+	m.maybeRunMaintenance(ctx, clonePath)
 	return nil
 }
 

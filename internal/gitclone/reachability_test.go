@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -157,4 +158,68 @@ func TestCommitsReachableFromNoCandidates(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.HeadVerified)
 	assert.Empty(t, result.Live)
+}
+
+func TestCommitsReachableFromReleasesPackDescriptors(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	mgr, shas := setupAncestryClone(t)
+
+	clonePath, err := mgr.ClonePath("github", "example.com", "acme", "widgets")
+	require.NoError(err)
+
+	// Pack all loose objects so go-git must open .pack/.idx descriptors during
+	// the ancestry walk.
+	commitTestRun(t, clonePath, "git", "repack", "-a", "-d")
+	require.GreaterOrEqual(countPackFilesInClone(t, clonePath), 1)
+
+	openFDsBefore := 0
+	if runtime.GOOS == "darwin" {
+		entries, err := os.ReadDir("/dev/fd")
+		require.NoError(err)
+		openFDsBefore = len(entries)
+	}
+
+	for range 5 {
+		result, err := mgr.CommitsReachableFrom(
+			ctx, "github", "example.com", "acme", "widgets", shas["c2"],
+			[]string{shas["c1"], shas["c3"]},
+		)
+		require.NoError(err)
+		require.True(result.HeadVerified)
+		require.True(result.Live[shas["c1"]])
+		require.False(result.Live[shas["c3"]])
+	}
+
+	switch runtime.GOOS {
+	case "windows":
+		// On Windows, unclosed packfile handles block removal immediately.
+		require.NoError(os.RemoveAll(clonePath))
+	case "linux":
+		resolvedPackDir, err := filepath.EvalSymlinks(filepath.Join(clonePath, "objects", "pack"))
+		require.NoError(err)
+		entries, err := os.ReadDir("/proc/self/fd")
+		require.NoError(err)
+		prefix := resolvedPackDir + string(filepath.Separator)
+		var leaked []string
+		for _, entry := range entries {
+			target, err := os.Readlink(filepath.Join("/proc/self/fd", entry.Name()))
+			if err != nil {
+				continue
+			}
+			resolved, evalErr := filepath.EvalSymlinks(target)
+			if evalErr != nil {
+				resolved = target
+			}
+			if strings.HasPrefix(resolved, prefix) {
+				leaked = append(leaked, target)
+			}
+		}
+		assert.Empty(t, leaked, "CommitsReachableFrom must close go-git pack/index descriptors before returning")
+	case "darwin":
+		entries, err := os.ReadDir("/dev/fd")
+		require.NoError(err)
+		assert.LessOrEqual(t, len(entries), openFDsBefore,
+			"CommitsReachableFrom must close go-git pack/index descriptors before returning")
+	}
 }

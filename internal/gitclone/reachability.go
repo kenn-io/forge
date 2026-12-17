@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	gogit "github.com/go-git/go-git/v6"
@@ -69,6 +70,10 @@ func (m *Manager) CommitsReachableFrom(
 	if err != nil {
 		return CommitReachability{}, err
 	}
+	headHash, ok := commitHash(headSHA)
+	if !ok {
+		return CommitReachability{}, nil
+	}
 	repo, err := gogit.PlainOpen(clonePath)
 	if err != nil {
 		if errors.Is(err, gogit.ErrRepositoryNotExists) {
@@ -76,11 +81,11 @@ func (m *Manager) CommitsReachableFrom(
 		}
 		return CommitReachability{}, fmt.Errorf("open clone %s: %w", clonePath, err)
 	}
-
-	headHash, ok := commitHash(headSHA)
-	if !ok {
-		return CommitReachability{}, nil
-	}
+	defer func() {
+		if closeErr := repo.Close(); closeErr != nil {
+			slog.Warn("close reachability clone failed", "path", clonePath, "err", closeErr)
+		}
+	}()
 
 	live := make(map[string]bool, len(candidateSHAs))
 	remaining := make(map[plumbing.Hash]string, len(candidateSHAs))

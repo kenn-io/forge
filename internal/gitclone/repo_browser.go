@@ -1512,6 +1512,7 @@ func (m *Manager) fetchRepoBrowserBranches(
 		slog.Warn("failed to repair origin HEAD",
 			"path", clonePath, "err", setHeadErr)
 	}
+	m.maybeRunMaintenance(ctx, clonePath)
 	return nil
 }
 

@@ -132,14 +132,6 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
 
-      - name: Set up Playwright image builder
-        uses: step-security/setup-buildx-action@v4.4.1
-        with:
-          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.34.0
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-
       - name: Resolve Playwright CI image
         id: resolve
         shell: bash
@@ -174,7 +166,16 @@ jobs:
               exit 1
             fi
 
+            builder=playwright-ci
+            buildkit_config="$(mktemp)"
+            trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true; rm "$buildkit_config"' EXIT
+            printf '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]\n' > "$buildkit_config"
+            docker buildx create --name "$builder" --driver docker-container \
+              --driver-opt image=mirror.gcr.io/moby/buildkit:v0.34.0 \
+              --buildkitd-config "$buildkit_config"
+
             docker buildx build \
+              --builder "$builder" \
               --build-arg "PLAYWRIGHT_BASE_IMAGE=$playwright_base_image" \
               --file "$dockerfile" \
               --output "type=registry,compression=zstd,compression-level=3,force-compression=true,oci-mediatypes=true" \

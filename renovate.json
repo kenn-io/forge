@@ -95,6 +95,11 @@
       "enabled": false
     },
     {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mirror.gcr.io/library/golang"],
+      "overridePackageName": "golang"
+    },
+    {
       "matchManagers": ["docker-compose", "dockerfile"],
       "groupName": "Docker images",
       "groupSlug": "docker-images"

@@ -26,6 +26,12 @@
       "groupSlug": "javascript-dependencies"
     },
     {
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["golang"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
       "description": [
         "Vite+ selects these bundled versions. Update direct pins to match Vite+ toolchain upgrades, never independently."
       ],

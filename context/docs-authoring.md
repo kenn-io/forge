@@ -46,9 +46,7 @@ screenshots, or the Zensical site.
 - Markdown twins sit at `/docs/<page>.md` beside the rendered `/docs/<page>/`, not
   inside it, so their relative links resolve from the page's own directory
   (`scripts/build-docs.mjs::twinPathFor`).
-- A new page must be added to the nav, `publishedFiles`, `llms.txt`, and
-  `.vercelignore`; local builds read the whole checkout, so only the script
-  test catches a page Vercel never receives.
+- A new page must be added to the nav, `publishedFiles`, and `llms.txt`.
 
 ## Screenshots
 
@@ -74,18 +72,12 @@ screenshots, or the Zensical site.
   from a scratch root holding copies of `docs/zensical.toml` and `docs/`.
 - Check screenshot asset-path findings against rendered `site/` output;
   `use_directory_urls` rewrites raw HTML paths.
-- Vercel builds are static docs builds; Go, the application frontend,
-  screenshot capture, and browser verification stay out of them
-  (`scripts/vercel-build-docs.sh`).
-- Direct Vercel CLI deployments use root `.vercelignore`, not `.gitignore`, as
-  a public-input allowlist of static docs, website, favicon, and build scripts.
 - Rendered-site browser verification is separate from the static build and
   runs in Chromium and WebKit.
-- Production docs deploy only through the shared docs deploy workflow,
-  dispatched at a full commit SHA; this repository has no production deploy
-  workflow or Make target. Keep `scripts/build-docs.mjs`,
-  `vercel.json`, `scripts/vercel-build-docs.sh`, and `.vercelignore` working
-  without deploy credentials, because that workflow runs them.
+- Keep `scripts/build-docs.mjs` and runtime `vercel.json` working without
+  deploy credentials; `scripts/build-docs.mjs` writes the complete static site
+  to `site/` without building Go, the application frontend, or running
+  Playwright.
 - Download links keep a static GitHub Releases fallback, since a release or the
   API may be unavailable, and enhance to the matching latest-release asset.
 - Pick a download platform automatically only when the browser exposes an

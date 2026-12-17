@@ -23,7 +23,9 @@ func FuzzSessionTerminalReplay(f *testing.F) {
 		}
 	}
 	for i, unit := range units('€') {
-		f.Add([]byte{2, 0, byte(i)}, '€', []byte{1}, byte(len(unit)-1))
+		for cut := 1; cut <= len(unit); cut++ {
+			f.Add([]byte{2, 0, byte(i)}, '€', []byte{1}, byte(cut))
+		}
 	}
 	f.Add([]byte{0, 5, 3, 0}, '\U00010400', []byte{3, 5, 2}, byte(2))
 	f.Add([]byte{5, 7}, 'x', []byte{4, 1}, byte(0))
@@ -56,19 +58,28 @@ func FuzzSessionTerminalReplay(f *testing.F) {
 			before = before[n:]
 		}
 
-		ch, cancel := s.subscribeWithReplayBoundary()
-		defer cancel()
-		require := require.New(t)
 		if cut == 0 || cut == len(last) {
-			require.Len(ch, 2)
-			require.Equal(mode, string(<-ch))
+			checkTerminalReplay(t, s, mode, "")
 		} else {
-			require.Len(ch, 1)
-			require.Equal(mode+last[:cut], string(<-ch))
-			s.broadcast([]byte(last[cut:]))
-			require.Len(ch, 2)
-			require.Equal(last[cut:], string(<-ch))
+			checkTerminalReplay(t, s, mode+last[:cut], last[cut:])
 		}
-		require.Nil(<-ch)
 	})
+}
+
+func checkTerminalReplay(t *testing.T, s *session, replay, continuation string) {
+	t.Helper()
+	ch, cancel := s.subscribeWithReplayBoundary()
+	defer cancel()
+
+	require := require.New(t)
+	require.NotEmpty(ch)
+	require.Equal(replay, string(<-ch))
+	if continuation != "" {
+		require.Empty(ch, "replay boundary arrived before the continuation")
+		s.broadcast([]byte(continuation))
+		require.Len(ch, 2)
+		require.Equal(continuation, string(<-ch))
+	}
+	require.Len(ch, 1)
+	require.Nil(<-ch)
 }

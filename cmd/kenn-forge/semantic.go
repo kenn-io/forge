@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
-	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -42,7 +41,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 			return nil, selection, fmt.Errorf("read shared embedding server: %w", err)
 		}
 		if listed {
-			recipe = embedconfig.Embedder{BaseURL: named.URL, Model: named.Model, Dims: named.Dimensions, InputTypeMode: string(embedconfig.InputTypeRetrieval)}
+			recipe = config.ServerEmbeddingRecipe(named.URL, named.Model, named.Dimensions)
 		} else {
 			recorded, err := embedlocal.ChoiceRecorded()
 			if err != nil {
@@ -61,6 +60,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 		return nil, selection, nil
 	}
 	selection.Model = config.LocalEmbeddingModel(recipe)
+	selection.Name = recipe.Model
 	selection.Selected = true
 	builtin := selection.Builtin
 	var resolve func(context.Context) (string, bool, error)

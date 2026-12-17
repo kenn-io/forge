@@ -10507,6 +10507,9 @@ components:
         error:
           description: What stopped the last Turn on.
           type: string
+        model:
+          description: Model used for search by meaning when on.
+          type: string
         ollama_available:
           description: Whether Turn on would use Ollama on this computer instead of downloading.
           type: boolean

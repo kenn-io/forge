@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/secretref"
 )
 
 func TestLocalEmbeddingsSetup(t *testing.T) {
@@ -133,6 +134,31 @@ func TestLocalEmbeddingsSwitchPreservesSelectionDuringConcurrentEdit(t *testing.
 			}
 		})
 	}
+}
+
+func TestLocalEmbeddingsSwitchFromNamedGraniteServer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, config.EnsureDefault(path))
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	cfg.Embeddings = config.ServerEmbeddingRecipe("http://127.0.0.1:4600/v1", embedlocal.Granite30MModel, 384)
+	require.NoError(t, cfg.Save(path))
+	deps := localEmbeddingDeps{
+		endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil },
+		install:  fakeLocalEmbeddingInstall,
+	}
+	var output bytes.Buffer
+	cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
+	cmd.SetArgs([]string{"local", "--config", path, "--yes"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	cfg, err = config.Load(path)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Embeddings.InputTypeMode)
+	assert.Contains(t, output.String(), "will rebuild the semantic index")
+	assert.NotContains(t, output.String(), "keeps the semantic index")
 }
 
 func TestLocalEmbeddingsDownloadFailureAndNoninteractiveRefusal(t *testing.T) {
@@ -431,4 +457,52 @@ func TestLocalEmbeddingsMigratesStockNomic(t *testing.T) {
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
+}
+
+func TestLocalEmbeddingsNamedServer(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		initial embedconfig.Embedder
+		local   string
+		wantErr string
+		message string
+	}{
+		{name: "switch", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: embedconfig.Embedder{BaseURL: "http://127.0.0.1:1234/v1", Model: "old-model", Dims: 768, APIKey: secretref.Ref{Value: "old-secret"}}, message: "Switching to new-model at http://127.0.0.1:4600/v1 may rebuild the semantic index."},
+		{name: "switch from builtin", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, initial: config.DefaultLocalEmbeddingRecipe(), local: "builtin", message: "Switching to new-model at http://127.0.0.1:4600/v1 may rebuild the semantic index."},
+		{name: "partial", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--yes"}, wantErr: "must all be set"},
+		{name: "zero dimensions", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "0", "--yes"}, wantErr: "positive dims"},
+		{name: "invalid URL", args: []string{"--embedding-server", "bad", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"}, wantErr: "invalid embedding server"},
+		{name: "no confirmation", args: []string{"--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384"}, wantErr: "non-interactive setup requires --yes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			require.NoError(t, config.EnsureDefault(path))
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			cfg.Embeddings, cfg.LocalEmbeddings, cfg.SearchByMeaningOff = tt.initial, tt.local, true
+			require.NoError(t, cfg.Save(path))
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var stdout, stderr bytes.Buffer
+			cmd := newEmbeddingsCommand(strings.NewReader(""), &stdout, &stderr, localEmbeddingDeps{})
+			cmd.SetArgs(append([]string{"local", "--config", path}, tt.args...))
+			err = cmd.ExecuteContext(t.Context())
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				after, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, stderr.String(), tt.message)
+			assert.Contains(t, stdout.String(), "daemon restart")
+			cfg, err = config.Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, config.ServerEmbeddingRecipe("http://127.0.0.1:4600/v1", "new-model", 384), cfg.Embeddings)
+			assert.Empty(t, cfg.LocalEmbeddings)
+			assert.False(t, cfg.SearchByMeaningOff)
+		})
+	}
 }

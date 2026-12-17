@@ -11,6 +11,7 @@ Run local embeddings setup from the CLI:
 ```sh
 kenn-forge embeddings local
 kenn-forge embeddings local --yes --config /path/to/config.toml
+kenn-forge embeddings local --embedding-server http://127.0.0.1:8000/v1 --embedding-model model-a --embedding-dimensions 384
 ```
 
 Setup asks for confirmation before downloading files, before replacing a shared

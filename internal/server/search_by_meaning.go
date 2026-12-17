@@ -19,6 +19,7 @@ import (
 // SearchByMeaningSelection is the model startup selected for search by meaning.
 type SearchByMeaningSelection struct {
 	Model string
+	Name  string
 	// Selected reports a saved model, a recorded local choice, or a listed
 	// shared server. When search by meaning is turned off, it reports only a
 	// model at a server address, which Turn on returns to without installing.
@@ -69,6 +70,7 @@ func newSearchByMeaning(options *SearchByMeaningOptions) *searchByMeaning {
 
 type SearchByMeaningStatus struct {
 	State           string `json:"state" enum:"hub,downloading,restart,failed,unavailable,on,off" doc:"Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."`
+	Model           string `json:"model,omitempty" doc:"Model used for search by meaning when on."`
 	DownloadBytes   int64  `json:"download_bytes" doc:"Bytes Turn on would download, about; zero when nothing is missing."`
 	OllamaAvailable bool   `json:"ollama_available" doc:"Whether Turn on would use Ollama on this computer instead of downloading."`
 	Repairable      bool   `json:"repairable" doc:"Whether Turn on can download the unavailable model again."`
@@ -152,7 +154,7 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 		return SearchByMeaningStatus{State: "off"}, nil
 	}
 	if job != "failed" && !unavailable && s.options.SemanticSearch != nil {
-		return SearchByMeaningStatus{State: "on"}, nil
+		return SearchByMeaningStatus{State: "on", Model: selection.Name}, nil
 	}
 	if job != "failed" && unavailable && !selection.Local {
 		return SearchByMeaningStatus{State: "unavailable"}, nil

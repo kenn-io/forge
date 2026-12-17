@@ -560,7 +560,7 @@ test("serves llms.txt and markdown twins for machine readers", async ({ page }) 
   expect(await changelog.text()).toContain("v0.10.0");
 });
 
-test("offers wide and square Open Graph images and a wide Twitter card", async ({ page }) => {
+test("publishes one wide preview and serves both image sizes", async ({ page }) => {
   const images = [
     { path: "/og.png", width: 1200, height: 630 },
     { path: "/og-square.png", width: 1200, height: 1200 },
@@ -570,14 +570,12 @@ test("offers wide and square Open Graph images and a wide Twitter card", async (
     const metadata = await page
       .locator('meta[property^="og:image"]')
       .evaluateAll((tags) => tags.map((tag) => [tag.getAttribute("property"), tag.getAttribute("content")]));
-    expect(metadata).toEqual(
-      images.flatMap(({ path, width, height }) => [
-        ["og:image", `https://forge.kenn.io${path}`],
-        ["og:image:width", String(width)],
-        ["og:image:height", String(height)],
-        ["og:image:alt", expect.stringContaining("Kenn Forge")],
-      ]),
-    );
+    expect(metadata).toEqual([
+      ["og:image", "https://forge.kenn.io/og.png"],
+      ["og:image:width", "1200"],
+      ["og:image:height", "630"],
+      ["og:image:alt", expect.stringContaining("Kenn Forge")],
+    ]);
     await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute("content", "summary_large_image");
     await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute("content", "https://forge.kenn.io/og.png");
   }

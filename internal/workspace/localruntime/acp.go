@@ -1032,14 +1032,15 @@ var errACPQueueChanged = errors.New("the queue changed")
 // still the head of the queue: recording it as sending reserves it under the
 // same lock, so a withdrawal or a move either lands first or is refused. A
 // prompt sent at once that finds the chat busy queues instead.
-func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
+func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool, sendPausedID string) error {
 	submissionID, images, generation := prompt.ID, prompt.Images, prompt.Generation
 	a.persistMu.Lock()
 	a.mu.Lock()
 	// A queued prompt was checked when it was queued and runs whoever holds
 	// the chat now; it only needs to still be the head of a queue nobody
 	// stopped. A prompt sent at once checks its sender's generation again.
-	if queued && (a.state.QueuePaused || len(a.state.Queue) == 0 || a.state.Queue[0].ID != submissionID ||
+	paused := a.state.QueuePaused && (sendPausedID == "" || sendPausedID != submissionID)
+	if queued && (paused || len(a.state.Queue) == 0 || a.state.Queue[0].ID != submissionID ||
 		slices.Contains(a.state.Withdrawn, submissionID)) {
 		a.mu.Unlock()
 		a.persistMu.Unlock()

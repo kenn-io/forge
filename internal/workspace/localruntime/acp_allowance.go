@@ -63,7 +63,7 @@ func (a *ACP) waitingToolCallsLocked(turn []ACPMessage) map[string]bool {
 		if _, live := a.elicitations[e.ID]; !live {
 			continue
 		}
-		if i := e.questionTool(turn); i >= 0 {
+		if i := e.questionTool(turn, waiting); i >= 0 {
 			mark(turn[i].ToolCallID)
 		}
 	}

@@ -60,6 +60,15 @@ func reportACPActivity(store *agentactivity.Store, agent *ACP, runtimeSessionKey
 			// A parked chat keeps its last state, such as an unread Done,
 			// until reopening it starts a new owner.
 			if agent.Parked() {
+				// Done can win the select before the question's change.
+				agent.mu.Lock()
+				state := agent.activityLocked()
+				agent.mu.Unlock()
+				if state == agentactivity.StateInput && last != state {
+					if err := store.Record(ACPActivityAgent, agent.sessionID, runtimeSessionKey, cwd, state); err != nil {
+						slog.Warn("record parked ACP question", "session_key", runtimeSessionKey, "err", err)
+					}
+				}
 				return
 			}
 			if err := store.Remove(ACPActivityAgent, agent.sessionID, runtimeSessionKey); err != nil {

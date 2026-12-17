@@ -121,7 +121,7 @@ func (a *ACP) submit(command ACPCommand) error {
 	if a.beforePromptStart != nil {
 		a.beforePromptStart()
 	}
-	return a.startPromptLocked(prompt, false)
+	return a.startPromptLocked(prompt, false, "")
 }
 
 // submittedLocked makes retried submissions idempotent across the transcript,
@@ -277,13 +277,19 @@ func (a *ACP) resumeQueue(generation uint64) error {
 // prompt; the end of that turn drains the next. A head withdrawn or moved
 // back while drain was reading it is skipped for the new head.
 func (a *ACP) drain() {
+	a.drainQueue("")
+}
+
+// A person answering a recovered question may send that one prompt past
+// a pause. Recheck its ID when reserving the head in startPromptLocked.
+func (a *ACP) drainQueue(sendPausedID string) {
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	for {
 		a.mu.Lock()
 		dropped := a.dropUnrunnableQueueHeadLocked()
 		idle := !a.state.Connected || a.state.Busy || a.state.Configuring || a.state.Steering ||
-			a.state.QueuePaused || len(a.state.Queue) == 0
+			len(a.state.Queue) == 0 || (a.state.QueuePaused && (sendPausedID == "" || a.state.Queue[0].ID != sendPausedID))
 		var next ACPQueuedPrompt
 		if !idle {
 			next = a.state.Queue[0]
@@ -300,7 +306,7 @@ func (a *ACP) drain() {
 		if idle {
 			return
 		}
-		err := a.startPromptLocked(next, true)
+		err := a.startPromptLocked(next, true, sendPausedID)
 		if errors.Is(err, errACPQueueChanged) {
 			continue
 		}

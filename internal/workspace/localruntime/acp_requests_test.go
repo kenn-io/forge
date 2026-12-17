@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -397,4 +398,50 @@ func TestACPOtherFormsStayWithTheirOwner(t *testing.T) {
 	c.restart()
 	assert.Empty(t, c.state().Elicitations)
 	assert.ErrorIs(t, c.chat.Command(ACPCommand{Type: "elicitation", ID: form.ID, Action: "accept"}), ErrACPStaleRequest)
+}
+
+func TestACPRecoveredAnswerBypassesPausedBacklog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, peer := newScriptedACP(t)
+		agent.state.QueuePaused = true
+		agent.state.Queue = []ACPQueuedPrompt{{ID: "later", Text: "later"}}
+		agent.state.Elicitations = []ACPElicitation{{ID: "old-q1", Message: "Color?", Schema: ACPElicitationSchema{Properties: map[string]any{"question_0": map[string]any{"type": "string"}}}}}
+		require.NoError(t, agent.Command(ACPCommand{Type: "elicitation", ID: "old-q1", Action: "accept", Content: jsontext.Value(`{"question_0":"Blue"}`)}))
+		synctest.Wait()
+		require.Len(t, peer.params(acpsdk.AgentMethodSessionPrompt), 1)
+		peer.endTurn(acpsdk.StopReasonEndTurn)
+		synctest.Wait()
+		state := publishedACPState(t, agent)
+		require.Len(t, state.Messages, 1)
+		assert.Contains(t, state.Messages[0].Text, "Blue")
+		require.Len(t, state.Queue, 1)
+		assert.Equal(t, "later", state.Queue[0].ID)
+		assert.True(t, state.QueuePaused)
+	})
+}
+
+func TestACPIdenticalQuestionsBlockBothCalls(t *testing.T) {
+	agent := newDetachedACP(t)
+	agent.state.Busy = true
+	for _, id := range []string{"a", "b"} {
+		agent.state.Messages = append(agent.state.Messages,
+			ACPMessage{Role: "tool", ToolCallID: id, Status: "in_progress"},
+			ACPMessage{Role: "tool", ToolCallID: id + "-ask", ParentToolCallID: id, Status: "pending", RawInput: `{"questions":[{"question":"Color?"}]}`})
+		form := ACPElicitation{ID: id + "-q1", Message: "Color?"}
+		agent.state.Elicitations = append(agent.state.Elicitations, form)
+		agent.elicitations[form.ID] = make(chan acpsdk.UnstableCreateElicitationResponse, 1)
+	}
+	assert.True(t, agent.blockedLocked())
+}
+
+func TestACPParkedQuestionRecordsInputEvenAfterExit(t *testing.T) {
+	store := agentactivity.NewStore(t.TempDir())
+	cwd := t.TempDir()
+	agent := newDetachedACP(t)
+	agent.state.Elicitations = []ACPElicitation{{ID: "old-q1"}}
+	agent.markParked()
+	close(agent.done)
+	reportACPActivity(store, agent, "runtime", cwd)
+	snapshot, _ := store.SnapshotForWorkspace(cwd, []string{"runtime"})
+	assert.Equal(t, agentactivity.StateInput, snapshot.State)
 }

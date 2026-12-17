@@ -466,7 +466,7 @@ func TestACPQueuedPromptWithdrawnAfterDrainReadItIsNotSent(t *testing.T) {
 	require.NoError(t, agent.Command(ACPCommand{Type: "unqueue", ID: "withdrawn"}))
 
 	agent.turnMu.Lock()
-	err := agent.startPromptLocked(read, true)
+	err := agent.startPromptLocked(read, true, "")
 	agent.turnMu.Unlock()
 
 	require.ErrorIs(t, err, errACPQueueChanged)
@@ -524,7 +524,7 @@ func TestACPQueuedPromptMovedBackAfterDrainReadItIsNotSent(t *testing.T) {
 	head := publishedACPState(t, agent).Queue[0]
 	require.NoError(t, agent.Command(ACPCommand{Type: "move", ID: "b", Index: 0}))
 	agent.turnMu.Lock()
-	err := agent.startPromptLocked(head, true)
+	err := agent.startPromptLocked(head, true, "")
 	agent.turnMu.Unlock()
 	require.ErrorIs(t, err, errACPQueueChanged)
 	assert.Empty(t, peer.params(acpsdk.AgentMethodSessionPrompt), "the moved-back prompt was not sent")
@@ -606,7 +606,7 @@ func TestACPQueuedPromptStoppedAfterDrainReadItIsNotSent(t *testing.T) {
 	head := publishedACPState(t, agent).Queue[0]
 	require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
 	agent.turnMu.Lock()
-	err := agent.startPromptLocked(head, true)
+	err := agent.startPromptLocked(head, true, "")
 	agent.turnMu.Unlock()
 	require.ErrorIs(t, err, errACPQueueChanged)
 	assert.Empty(t, peer.params(acpsdk.AgentMethodSessionPrompt))

@@ -146,8 +146,10 @@ func (a *ACP) restoreTranscriptLocked(saved ACPState) {
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.state.Plan = saved.Plan
 	a.state.Answered = saved.Answered
+	matched := map[string]bool{}
 	for _, e := range saved.Elicitations {
-		if i := e.questionTool(a.state.Messages); i >= 0 {
+		if i := e.questionTool(a.state.Messages, matched); i >= 0 {
+			matched[a.state.Messages[i].ToolCallID] = true
 			a.state.Elicitations = append(a.state.Elicitations, e)
 			if a.state.Messages[i].Status != "cancelled" {
 				// session/load cannot finish the old process's tool call.

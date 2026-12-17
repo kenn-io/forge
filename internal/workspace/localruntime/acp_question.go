@@ -26,7 +26,7 @@ func (a *ACP) keepQuestionLocked(e ACPElicitation) bool {
 	}
 	select {
 	case <-a.client.Done():
-		return e.questionTool(a.state.Messages) >= 0
+		return e.questionTool(a.state.Messages, nil) >= 0
 	default:
 		return false
 	}
@@ -35,7 +35,7 @@ func (a *ACP) keepQuestionLocked(e ACPElicitation) bool {
 // The Go SDK does not expose the form's toolCallId. Claude repeats the
 // question in its tool input and in the form (the first field's description
 // for a multi-question form).
-func (e ACPElicitation) questionTool(messages []ACPMessage) int {
+func (e ACPElicitation) questionTool(messages []ACPMessage, matched map[string]bool) int {
 	if !e.isClaudeQuestion() {
 		return -1
 	}
@@ -45,7 +45,7 @@ func (e ACPElicitation) questionTool(messages []ACPMessage) int {
 		text = e.Message
 	}
 	for i, m := range slices.Backward(messages) {
-		if m.Role != "tool" || m.RawInput == "" {
+		if m.Role != "tool" || m.RawInput == "" || matched[m.ToolCallID] {
 			continue
 		}
 		switch m.Status {
@@ -106,8 +106,19 @@ func (a *ACP) answerRestoredQuestionLocked(command ACPCommand, e ACPElicitation,
 			}
 		}
 		if text.Len() > 0 {
-			a.enqueueLocked(ACPQueuedPrompt{Text: strings.TrimSpace(text.String()), Sender: ACPSender{Kind: ACPSenderUser}}, false)
-			a.goLocked(a.drain)
+			// An answer is a new send. Leave any older paused work alone.
+			idle := !a.state.Busy && !a.state.Steering && !a.state.Configuring
+			if idle && len(a.state.Queue) == 0 {
+				a.state.QueuePaused = false
+			}
+			front := idle && a.state.QueuePaused
+			a.enqueueLocked(ACPQueuedPrompt{Text: strings.TrimSpace(text.String()), Sender: ACPSender{Kind: ACPSenderUser}}, front)
+			if front {
+				id := a.state.Queue[0].ID
+				a.goLocked(func() { a.drainQueue(id) })
+			} else {
+				a.goLocked(a.drain)
+			}
 		}
 	}
 	a.state.Elicitations = slices.DeleteFunc(a.state.Elicitations, func(q ACPElicitation) bool { return q.ID == e.ID })

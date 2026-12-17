@@ -403,19 +403,21 @@ func (a *ACP) endTurnLocked(stopReason string, err error) {
 	a.changedLocked()
 }
 
-// clearPendingLocked answers every open permission and elicitation as
-// cancelled.
+// clearPendingLocked cancels pending RPCs. A lost connection leaves Claude's
+// unanswered questions in the conversation for the next owner.
 func (a *ACP) clearPendingLocked() {
 	for id, response := range a.permissions {
 		response <- acpsdk.NewRequestPermissionOutcomeCancelled()
 		delete(a.permissions, id)
 	}
 	a.state.Permissions = nil
+	a.state.Elicitations = slices.DeleteFunc(a.state.Elicitations, func(e ACPElicitation) bool {
+		return !a.keepQuestionLocked(e)
+	})
 	for id, response := range a.elicitations {
 		response <- acpsdk.NewUnstableCreateElicitationResponseCancel()
 		delete(a.elicitations, id)
 	}
-	a.state.Elicitations = nil
 	a.refreshBlockedLocked()
 }
 

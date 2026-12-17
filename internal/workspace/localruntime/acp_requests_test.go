@@ -13,6 +13,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/ptyowner"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
@@ -40,8 +41,9 @@ func launchRequestChat(t *testing.T) *requestChat {
 	require.NoError(t, err)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
 	options := Options{
-		ACPSessionsDir:  filepath.Join(dir, "acp"),
-		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
+		ACPSessionsDir:   filepath.Join(dir, "acp"),
+		AgentActivityDir: filepath.Join(dir, "activity"),
+		PtyOwnerRuntime:  ptyownerruntime.New(owner, nil),
 		Targets: ResolveLaunchTargets([]config.Agent{{
 			Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"},
 		}}, nil, nil),
@@ -83,6 +85,12 @@ func (c *requestChat) awaitIdle() ACPState {
 // replacement owner from the saved session.
 func (c *requestChat) restart() {
 	c.t.Helper()
+	c.disconnect()
+	c.restore()
+}
+
+func (c *requestChat) disconnect() {
+	c.t.Helper()
 	c.manager.Shutdown()
 	pidText, err := os.ReadFile(filepath.Join(c.dir, "pid"))
 	require.NoError(c.t, err)
@@ -92,6 +100,11 @@ func (c *requestChat) restart() {
 	require.NoError(c.t, err)
 	require.NoError(c.t, process.Kill())
 	require.Eventually(c.t, func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond)
+}
+
+func (c *requestChat) restore() {
+	c.t.Helper()
+	var err error
 	c.manager = newACPTestManager(c.t, c.options)
 	require.NoError(c.t, c.manager.RestoreRuntimeSessions(c.t.Context(), []RestoredRuntimeSession{{
 		WorkspaceID: "workspace", SessionKey: c.info.Key, TargetKey: "chat", Kind: LaunchTargetACP, CWD: c.dir, CreatedAt: c.info.CreatedAt,
@@ -317,4 +330,62 @@ func TestACPAnswersSucceedWhenTheSaveAfterThemFails(t *testing.T) {
 		assert.Contains(t, publishedACPState(t, agent).Error, "save chat after answering an elicitation")
 		require.NoError(t, agent.Command(answer), "a retry gets the same result")
 	})
+}
+
+func TestACPClaudeQuestionSurvivesDisconnect(t *testing.T) {
+	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
+	c := launchRequestChat(t)
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "ask"}))
+	state := c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 && len(s.Messages) == 3 })
+	question := state.Elicitations[0]
+	assert.True(t, state.Blocked)
+	activity := agentactivity.NewStore(c.options.AgentActivityDir)
+	status := func() agentactivity.State {
+		snapshot, _ := activity.SnapshotForWorkspace(c.dir, []string{c.info.Key})
+		return snapshot.State
+	}
+	require.Eventually(t, func() bool { return status() == agentactivity.StateInput }, 5*time.Second, 10*time.Millisecond)
+	c.disconnect()
+	assert.Equal(t, agentactivity.StateInput, status())
+	dormant, err := c.manager.DormantACP("workspace", c.info.Key, func() (ACPChat, error) {
+		c.restore()
+		return c.chat, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []ACPElicitation{question}, dormantState(t, dormant).Elicitations)
+
+	answer := ACPCommand{Type: "elicitation", ID: question.ID, Action: "accept", Content: jsontext.Value(`{"question_0":"Green"}`)}
+	require.NoError(t, dormant.Command(answer))
+	require.NoError(t, dormant.Command(answer))
+	state = c.awaitState(func(s ACPState) bool { return len(s.Messages) >= 5 && !s.Busy })
+	assert.Empty(t, state.Elicitations)
+	assert.Len(t, state.Messages, 5)
+	assert.Equal(t, "user", state.Messages[3].Role)
+	assert.Contains(t, state.Messages[3].Text, "Which color?")
+	assert.Contains(t, state.Messages[3].Text, "Green")
+	assert.Equal(t, "cancelled", state.Messages[2].Status)
+	require.Eventually(t, func() bool { return status() == agentactivity.StateDone }, 5*time.Second, 10*time.Millisecond)
+	c.restart()
+	assert.Empty(t, c.state().Elicitations)
+}
+
+func TestACPWithdrawnQuestionStaysClosed(t *testing.T) {
+	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
+	c := launchRequestChat(t)
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "ask"}))
+	c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 && s.Blocked })
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "cancel"}))
+	c.awaitIdle()
+	c.restart()
+	assert.Empty(t, c.state().Elicitations)
+}
+
+func TestACPOtherFormsStayWithTheirOwner(t *testing.T) {
+	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
+	c := launchRequestChat(t)
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "elicit"}))
+	form := c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 }).Elicitations[0]
+	c.restart()
+	assert.Empty(t, c.state().Elicitations)
+	assert.ErrorIs(t, c.chat.Command(ACPCommand{Type: "elicitation", ID: form.ID, Action: "accept"}), ErrACPStaleRequest)
 }

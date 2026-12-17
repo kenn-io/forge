@@ -925,9 +925,7 @@ func (a *ACP) wait() {
 	a.endTurnRecordLocked("", errors.New(acpExitedDuringTurn))
 	a.state.Busy = false
 	a.state.Stopping = false
-	a.state.Permissions = nil
-	a.state.Elicitations = nil
-	a.refreshBlockedLocked()
+	a.clearPendingLocked()
 	// The steering loop settles any steers when its connection closes.
 	a.external = nil
 	a.takeoverPending = false
@@ -936,15 +934,15 @@ func (a *ACP) wait() {
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.releaseHeldTextLocked()
 	a.changedLocked()
-	saveHostLoss := a.cmd == nil && !a.closing && a.loadSession && a.recordPath != ""
-	if saveHostLoss {
-		// The shared host went away with its agent. The chat parks so that
-		// reopening it loads the session on a new host, as after an idle park.
+	// Keep the saved session and its activity report on shared-host loss
+	// or when a question still needs a person's answer.
+	park := !a.closing && a.loadSession && a.recordPath != "" && (a.cmd == nil || len(a.state.Elicitations) > 0)
+	if park {
 		a.parked = true
 	}
 	a.mu.Unlock()
-	if saveHostLoss {
-		a.saveTakenEffect("losing the agent host")
+	if park {
+		a.saveTakenEffect("losing the agent connection")
 	} else {
 		_ = a.persist()
 	}

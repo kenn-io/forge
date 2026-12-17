@@ -146,6 +146,16 @@ func (a *ACP) restoreTranscriptLocked(saved ACPState) {
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.state.Plan = saved.Plan
 	a.state.Answered = saved.Answered
+	for _, e := range saved.Elicitations {
+		if i := e.questionTool(a.state.Messages); i >= 0 {
+			a.state.Elicitations = append(a.state.Elicitations, e)
+			if a.state.Messages[i].Status != "cancelled" {
+				// session/load cannot finish the old process's tool call.
+				a.state.Messages[i].Status = "cancelled"
+				a.publishMessageLocked(i)
+			}
+		}
+	}
 	a.state.Supervision = saved.Supervision
 	// Commands the agent advertised while reloading are current; otherwise
 	// keep the last set until it sends a new one.

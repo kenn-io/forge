@@ -151,6 +151,9 @@ func TestACPStdioHelper(t *testing.T) {
 				sessionCapabilities = `{"list":{}}`
 			}
 			agentInfo := ""
+			if os.Getenv("KENN_FORGE_ACP_CLAUDE") == "1" {
+				agentInfo = `"agentInfo":{"name":"@agentclientprotocol/claude-agent-acp","version":"fixture"},`
+			}
 			if version := os.Getenv("KENN_FORGE_ACP_ANTIGRAVITY_VERSION"); version != "" {
 				agentInfo = fmt.Sprintf(`"agentInfo":{"name":"Antigravity ACP Server","version":%q},`, version)
 			}
@@ -319,6 +322,9 @@ func TestACPStdioHelper(t *testing.T) {
 				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"tool_call","toolCallId":"codex-1","title":"Start subagent reviewer","kind":"other","status":"in_progress","rawInput":{"agentThreadId":"thread-2","agentPath":"reviewer","activityKind":"started"}}}}`)
 				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"agent-1","status":"completed"}}}`)
 				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", promptID)
+			} else if params.Prompt[0].Text == "ask" {
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture-session","update":{"sessionUpdate":"tool_call","toolCallId":"ask-1","title":"Which color?","kind":"other","status":"pending","_meta":{"claudeCode":{"toolName":"AskUserQuestion"}},"rawInput":{"questions":[{"question":"Which color?","options":[{"label":"Blue"},{"label":"Green"}]}]}}}}`)
+				fmt.Println(`{"jsonrpc":"2.0","id":"ask","method":"elicitation/create","params":{"sessionId":"fixture-session","toolCallId":"ask-1","mode":"form","message":"Which color?","requestedSchema":{"type":"object","properties":{"question_0":{"type":"string","oneOf":[{"const":"Blue","title":"Blue"},{"const":"Green","title":"Green"}]},"question_0_custom":{"type":"string","title":"Other"}}}}}`)
 			} else if params.Prompt[0].Text == "elicit" {
 				if !elicitationOffered {
 					os.Exit(11)
@@ -393,6 +399,10 @@ func TestACPStdioHelper(t *testing.T) {
 			promptOpen = false
 			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}`+"\n", promptID)
 		case "":
+			if string(message.ID) == `"ask"` {
+				recordFixtureResponse(fixtureDir, string(message.Result))
+				continue
+			}
 			if string(message.ID) == `"elicit"` {
 				var result struct {
 					Action  string `json:"action"`

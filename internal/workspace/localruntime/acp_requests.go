@@ -36,7 +36,7 @@ type ACPAnsweredRequest struct {
 }
 
 // newRequestIDLocked returns a request ID unique to this owner process. The
-// prefix is "p" for permissions and "e" for elicitations.
+// prefix is "p" for permissions, "q" for Claude questions and "e" for other forms.
 func (a *ACP) newRequestIDLocked(prefix string) string {
 	a.nextRequest++
 	return a.state.RuntimeGeneration + "-" + prefix + strconv.Itoa(a.nextRequest)

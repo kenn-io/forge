@@ -25,14 +25,13 @@ var (
 // permission or elicitation is pending and no tool call of the turn is
 // running. A tool call a pending permission asks to run waits on that
 // permission, and so do the subagent tool calls it runs under, so none of
-// them counts as running. An elicitation names no tool call, so every running
-// tool call counts while one is pending.
+// them counts as running. Claude's question tool waits for its form too.
 func (a *ACP) blockedLocked() bool {
-	if !a.state.Busy || len(a.state.Permissions)+len(a.state.Elicitations) == 0 {
+	if !a.state.Busy || len(a.state.Permissions)+len(a.elicitations) == 0 {
 		return false
 	}
 	turn := a.state.Messages[min(a.turnStart, len(a.state.Messages)):]
-	waiting := waitingToolCalls(turn, a.state.Permissions)
+	waiting := a.waitingToolCallsLocked(turn)
 	for _, message := range turn {
 		running := message.Status == string(acpsdk.ToolCallStatusPending) || message.Status == string(acpsdk.ToolCallStatusInProgress)
 		if message.Role == "tool" && running && !waiting[message.ToolCallID] {
@@ -42,9 +41,8 @@ func (a *ACP) blockedLocked() bool {
 	return true
 }
 
-// waitingToolCalls returns the tool calls pending permissions ask to run,
-// with every tool call each one runs under.
-func waitingToolCalls(turn []ACPMessage, permissions []ACPPermission) map[string]bool {
+// waitingToolCallsLocked returns the calls awaiting a person and their parents.
+func (a *ACP) waitingToolCallsLocked(turn []ACPMessage) map[string]bool {
 	parents := map[string]string{}
 	for _, message := range turn {
 		if message.Role == "tool" && message.ParentToolCallID != "" {
@@ -52,10 +50,21 @@ func waitingToolCalls(turn []ACPMessage, permissions []ACPPermission) map[string
 		}
 	}
 	waiting := map[string]bool{}
-	for _, permission := range permissions {
+	mark := func(id string) {
 		// The seen check also ends a cycle in agent-reported lineage.
-		for id := permission.toolCallID; id != "" && !waiting[id]; id = parents[id] {
+		for ; id != "" && !waiting[id]; id = parents[id] {
 			waiting[id] = true
+		}
+	}
+	for _, permission := range a.state.Permissions {
+		mark(permission.toolCallID)
+	}
+	for _, e := range a.state.Elicitations {
+		if _, live := a.elicitations[e.ID]; !live {
+			continue
+		}
+		if i := e.questionTool(turn); i >= 0 {
+			mark(turn[i].ToolCallID)
 		}
 	}
 	return waiting

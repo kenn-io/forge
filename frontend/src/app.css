@@ -388,6 +388,20 @@ body {
   }
 }
 
+/* Android can select a word before the row receives its contextmenu event. */
+@media (pointer: coarse) {
+  .ws-row,
+  .mobile-workspace-row,
+  .pull-item,
+  .issue-item,
+  .activity-row,
+  .activity-compact-row,
+  .threaded-view :is(.item-row, .event-row),
+  .mobile-activity-card {
+    user-select: none;
+  }
+}
+
 @media (hover: none) and (pointer: coarse) {
   #app :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select) {
     font-size: max(var(--font-size-touch-field), var(--font-size-acp, var(--font-size-touch-field)));

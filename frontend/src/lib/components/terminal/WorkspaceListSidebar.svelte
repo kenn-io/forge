@@ -2566,12 +2566,6 @@
     outline: none;
   }
 
-  @media (pointer: coarse) {
-    .ws-row {
-      user-select: none;
-    }
-  }
-
   .ws-row:hover {
     background: var(--sidebar-row-hover-bg, var(--bg-surface-hover));
   }

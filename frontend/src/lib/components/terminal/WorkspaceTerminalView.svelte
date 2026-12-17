@@ -3927,12 +3927,13 @@
   }
 
   function newPresetID(): string {
-    if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    if (typeof crypto.randomUUID === "function") {
       return `preset-${crypto.randomUUID()}`;
     }
-    return `preset-${Date.now().toString(36)}-${Math.random()
-      .toString(16)
-      .slice(2)}`;
+    return `preset-${Date.now().toString(36)}-${Array.from(
+      crypto.getRandomValues(new Uint32Array(2)),
+      (word) => word.toString(16).padStart(8, "0"),
+    ).join("")}`;
   }
 
   function splitTerminal(direction: SplitDirection): void {
@@ -4010,12 +4011,13 @@
   }
 
   function newPaneGroupID(): string {
-    if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    if (typeof crypto.randomUUID === "function") {
       return `terminal-group-${crypto.randomUUID()}`;
     }
-    return `terminal-group-${Date.now().toString(36)}-${Math.random()
-      .toString(16)
-      .slice(2)}`;
+    return `terminal-group-${Date.now().toString(36)}-${Array.from(
+      crypto.getRandomValues(new Uint32Array(2)),
+      (word) => word.toString(16).padStart(8, "0"),
+    ).join("")}`;
   }
 
   function dockTerminalPanel(dock: TerminalDock): void {

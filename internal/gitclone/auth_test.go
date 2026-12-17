@@ -100,7 +100,8 @@ while [ "$i" -lt "$count" ]; do
 	if [ "$key" = "credential.helper" ]; then helper="$value"; fi
 	i=$((i + 1))
 done
-run_credential_helper "$helper" get > "$tmp"
+[ -n "$helper" ] || exit 0
+printf 'protocol=https\nhost=github.com\n\n' | run_credential_helper "$helper" get > "$tmp"
 password="$(sed -n 's/^password=//p' "$tmp")"
 echo "$password" >> "$out"
 if [ "$password" = "first-token" ]; then
@@ -364,7 +365,7 @@ count="${GIT_CONFIG_COUNT:-0}"
 while [ "$i" -lt "$count" ]; do
 	eval "key=\${GIT_CONFIG_KEY_$i:-}"
 	eval "value=\${GIT_CONFIG_VALUE_$i:-}"
-	if [ "$key" = "credential.helper" ]; then
+	if [ "$key" = "credential.helper" ] && [ -n "$value" ]; then
 		run_credential_helper "$value" get >> "$out"
 		echo "---" >> "$out"
 	fi
@@ -413,7 +414,7 @@ count="${GIT_CONFIG_COUNT:-0}"
 while [ "$i" -lt "$count" ]; do
 	eval "key=\${GIT_CONFIG_KEY_$i:-}"
 	eval "value=\${GIT_CONFIG_VALUE_$i:-}"
-	if [ "$key" = "credential.helper" ]; then
+	if [ "$key" = "credential.helper" ] && [ -n "$value" ]; then
 		run_credential_helper "$value" get >> "$out"
 		echo "---" >> "$out"
 	fi
@@ -471,7 +472,7 @@ i=0
 while [ "$i" -lt "${GIT_CONFIG_COUNT:-0}" ]; do
   eval "key=\${GIT_CONFIG_KEY_$i:-}"
   eval "value=\${GIT_CONFIG_VALUE_$i:-}"
-  if [ "$key" = "credential.helper" ]; then
+  if [ "$key" = "credential.helper" ] && [ -n "$value" ]; then
     run_credential_helper "$value" get >> "$KENN_FORGE_TEST_GIT_CAPTURE"
   fi
   i=$((i + 1))
@@ -512,7 +513,8 @@ while [ "$i" -lt "$count" ]; do
 	fi
 	i=$((i + 1))
 done
-run_credential_helper "$helper" get > "$tmp"
+[ -n "$helper" ] || exit 0
+printf 'protocol=https\nhost=github.com\n\n' | run_credential_helper "$helper" get > "$tmp"
 cat "$tmp" >> "$out"
 echo "---" >> "$out"
 password="$(sed -n 's/^password=//p' "$tmp")"
@@ -586,7 +588,7 @@ while [ "$i" -lt "$count" ]; do
 done
 
 tmp="$out.current"
-run_credential_helper "$helper" get > "$tmp"
+printf 'protocol=https\nhost=github.com\n\n' | run_credential_helper "$helper" get > "$tmp"
 cat "$tmp" >> "$out"
 echo "---" >> "$out"
 password="$(sed -n 's/^password=//p' "$tmp")"
@@ -661,7 +663,7 @@ while [ "$i" -lt "$count" ]; do
 done
 if [ -n "$helper" ]; then
 	printf '%s ' "$1" >> "${KENN_FORGE_TEST_GIT_CAPTURE:?}"
-	run_credential_helper "$helper" get | sed -n 's/^password=//p' >> "$KENN_FORGE_TEST_GIT_CAPTURE"
+	printf 'protocol=https\nhost=github.com\n\n' | run_credential_helper "$helper" get | sed -n 's/^password=//p' >> "$KENN_FORGE_TEST_GIT_CAPTURE"
 fi
 if [ "${1:-}" = "clone" ]; then
 	for arg in "$@"; do

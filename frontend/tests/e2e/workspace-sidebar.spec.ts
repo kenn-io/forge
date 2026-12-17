@@ -3498,7 +3498,7 @@ test.describe("workspace launcher", () => {
     ).toBeVisible();
   });
 
-  test("saves updates applies and deletes workflow presets", async ({ page }) => {
+  test("saves updates applies and deletes workflow presets without randomUUID", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.removeItem("kenn-forge-workspace-terminal-layout:ws-123");
       localStorage.removeItem("kenn-forge-workspace-layout-presets");
@@ -3536,10 +3536,14 @@ test.describe("workspace launcher", () => {
       await dialog.accept("Review pair");
     });
     await page.getByRole("button", { name: "Workflow presets" }).click();
+    await page.evaluate(() => {
+      Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    });
     await page
       .getByRole("dialog", { name: "Workflow presets" })
       .getByRole("button", { name: "Save as preset" })
       .click();
+    await page.evaluate(() => Reflect.deleteProperty(crypto, "randomUUID"));
     expect(presetPromptMessage).toBe("Preset name");
     await expect
       .poll(() =>

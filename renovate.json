@@ -95,11 +95,6 @@
       "enabled": false
     },
     {
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["mirror.gcr.io/library/golang"],
-      "overridePackageName": "golang"
-    },
-    {
       "matchManagers": ["docker-compose", "dockerfile"],
       "groupName": "Docker images",
       "groupSlug": "docker-images"
@@ -128,6 +123,13 @@
     }
   ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["GOLANG_IMAGE:\\s*golang:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "golang"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/(^|/)\\.github/workflows/.+\\.ya?ml$/", "/(^|/)Dockerfile\\.dev$/"],

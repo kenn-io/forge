@@ -101,6 +101,7 @@ jobs:
               - .github/workflows/ci.yml
               - .github/workflows/ci-pr.yml
               - .github/docker/**
+              - .github/scripts/configure-docker-mirror.sh
               - Makefile
               - mise.toml
               - mise.ci.toml
@@ -167,11 +168,12 @@ jobs:
             fi
 
             builder=playwright-ci
+            bash .github/scripts/configure-docker-mirror.sh
             buildkit_config="$(mktemp)"
             trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true; rm "$buildkit_config"' EXIT
             printf '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]\n' > "$buildkit_config"
             docker buildx create --name "$builder" --driver docker-container \
-              --driver-opt image=mirror.gcr.io/moby/buildkit:v0.34.0 \
+              --driver-opt image=moby/buildkit:v0.34.0 \
               --buildkitd-config "$buildkit_config"
 
             docker buildx build \
@@ -872,17 +874,22 @@ jobs:
     timeout-minutes: 12
     needs: detect_changes
     if: github.event_name != 'merge_group' && needs.detect_changes.outputs.backend == 'true'
-    container:
-      image: mirror.gcr.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
+    env:
+      GOLANG_IMAGE: golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
+      - name: Configure Docker Hub mirror
+        run: bash .github/scripts/configure-docker-mirror.sh
+
       - name: Run landed-work tests
         run: |
-          git --version
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/landedwork-git239.json --rerun-fails=2 --rerun-fails-report gotestsum/landedwork-git239-reruns.txt --packages "./landedwork/..." -- -shuffle=on
+          docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env GOPROXY --env GOFLAGS --env GOTRACEBACK --env KENN_FORGE_CI_WORKERS --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" "$GOLANG_IMAGE" bash -c '
+            git --version
+            go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/landedwork-git239.json --rerun-fails=2 --rerun-fails-report gotestsum/landedwork-git239-reruns.txt --packages "./landedwork/..." -- -shuffle=on
+          '
 
       - name: Upload gotestsum results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/landedwork-git239-reruns.txt') != ''
@@ -1484,13 +1491,16 @@ jobs:
           path: ~/.bun/install/cache
           key: ${{ steps.bun-cache.outputs.cache-primary-key }}
 
+      - name: Configure Docker Hub mirror
+        run: bash .github/scripts/configure-docker-mirror.sh
+
       - name: Set up isolated roborev image builder
         id: roborev-builder
         uses: step-security/setup-buildx-action@v4.4.1
         with:
           driver: docker-container
           driver-opts: |
-            image=mirror.gcr.io/moby/buildkit:v0.34.0
+            image=moby/buildkit:v0.34.0
             default-load=true
           buildkitd-config-inline: |
             [registry."docker.io"]

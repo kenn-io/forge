@@ -26,6 +26,12 @@
       "groupSlug": "javascript-dependencies"
     },
     {
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["golang"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
       "description": [
         "Vite+ selects these bundled versions. Update direct pins to match Vite+ toolchain upgrades, never independently."
       ],
@@ -123,6 +129,13 @@
     }
   ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["GOLANG_IMAGE:\\s*golang:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "golang"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/(^|/)\\.github/workflows/.+\\.ya?ml$/", "/(^|/)Dockerfile\\.dev$/"],

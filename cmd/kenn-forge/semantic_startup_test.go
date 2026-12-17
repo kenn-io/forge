@@ -40,12 +40,10 @@ func TestNamedServerSwitchStartupStatus(t *testing.T) {
 	require.NoError(t, cfg.Save(path))
 	named := embedfake.New(t, "cache")
 	cmd := newEmbeddingsCommand(nil, io.Discard, io.Discard, localEmbeddingDeps{})
-	cmd.SetArgs([]string{"local", "--config", path, "--embedding-server", named.Embedder(embedlocal.Nemotron35Embed8BModel).BaseURL, "--embedding-model", embedlocal.Nemotron35Embed8BModel, "--embedding-dimensions", "2", "--yes"})
+	cmd.SetArgs([]string{"local", "--config", path, "--embedding-server", named.Embedder("new-model").BaseURL, "--embedding-model", "new-model", "--embedding-dimensions", "2", "--yes"})
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
 	cfg, err = config.Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, "query: ", cfg.Embeddings.QueryPrefix)
-	assert.Equal(t, "passage: ", cfg.Embeddings.DocumentPrefix)
 	database := dbtest.Open(t)
 	indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
 	require.NoError(t, err)
@@ -58,7 +56,7 @@ func TestNamedServerSwitchStartupStatus(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var status server.SearchByMeaningStatus
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&status))
-	assert.Equal(t, server.SearchByMeaningStatus{State: "on", Model: embedlocal.Nemotron35Embed8BModel}, status)
+	assert.Equal(t, server.SearchByMeaningStatus{State: "on", Model: "new-model"}, status)
 }
 
 func TestSemanticStartup(t *testing.T) {
@@ -152,7 +150,7 @@ func TestSemanticStartup(t *testing.T) {
 		require.NoError(t, indexer.Refresh(t.Context()))
 		assert.Empty(t, named.Inputs())
 	})
-	t.Run("named server model wording", func(t *testing.T) {
+	t.Run("named server prefixes", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)

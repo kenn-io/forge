@@ -167,17 +167,8 @@ jobs:
               exit 1
             fi
 
-            builder=playwright-ci
             bash .github/scripts/configure-docker-mirror.sh
-            buildkit_config="$(mktemp)"
-            trap 'docker buildx rm "$builder" >/dev/null 2>&1 || true; rm "$buildkit_config"' EXIT
-            printf '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]\n' > "$buildkit_config"
-            docker buildx create --name "$builder" --driver docker-container \
-              --driver-opt image=moby/buildkit:v0.34.0 \
-              --buildkitd-config "$buildkit_config"
-
             docker buildx build \
-              --builder "$builder" \
               --build-arg "PLAYWRIGHT_BASE_IMAGE=$playwright_base_image" \
               --file "$dockerfile" \
               --output "type=registry,compression=zstd,compression-level=3,force-compression=true,oci-mediatypes=true" \

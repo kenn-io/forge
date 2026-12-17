@@ -88,8 +88,8 @@ type ACP struct {
 	viewers  int
 	viewedAt time.Time
 	parked   bool
-	// closing records that this owner closed its shared host connection;
-	// cmd is nil for a chat on a shared host. See acp_host.go.
+	// closing records that this owner stopped the agent. A nil cmd
+	// means the agent runs on a shared host. See acp_host.go.
 	closing bool
 
 	// Latest published version of each entry, ordered by change time.
@@ -819,12 +819,12 @@ func (a *ACP) waitBackground(ctx context.Context) error {
 }
 
 func (a *ACP) Stop(ctx context.Context) error {
+	a.mu.Lock()
+	a.closing = true
+	a.mu.Unlock()
 	if a.cmd == nil {
 		// Closing a host connection cancels and closes the session there;
 		// the host's other chats keep running.
-		a.mu.Lock()
-		a.closing = true
-		a.mu.Unlock()
 		_ = a.stdin.Close()
 		select {
 		case <-a.done:

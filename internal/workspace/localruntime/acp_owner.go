@@ -768,6 +768,13 @@ func RunACPOwner(ctx context.Context, configPath string) (err error) {
 	naturalExit := false
 	select {
 	case <-ctx.Done():
+		// On shutdown the owner can receive SIGTERM before its shared
+		// host. Keep the Input report when Stop closes that connection.
+		agent.mu.Lock()
+		if slices.ContainsFunc(agent.state.Elicitations, ACPElicitation.isClaudeQuestion) {
+			agent.parked = true
+		}
+		agent.mu.Unlock()
 	case <-agent.Done():
 		naturalExit = true
 	case <-service.stop:

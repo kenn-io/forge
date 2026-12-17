@@ -5,8 +5,10 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -85,20 +87,16 @@ func (c *requestChat) awaitIdle() ACPState {
 // replacement owner from the saved session.
 func (c *requestChat) restart() {
 	c.t.Helper()
-	c.disconnect()
+	c.disconnect("pid", os.Kill)
 	c.restore()
 }
 
-func (c *requestChat) disconnect() {
+func (c *requestChat) disconnect(pidFile string, signal os.Signal) {
 	c.t.Helper()
 	c.manager.Shutdown()
-	pidText, err := os.ReadFile(filepath.Join(c.dir, "pid"))
+	process, err := os.FindProcess(fixturePID(c.t, c.dir, pidFile))
 	require.NoError(c.t, err)
-	pid, err := strconv.Atoi(string(pidText))
-	require.NoError(c.t, err)
-	process, err := os.FindProcess(pid)
-	require.NoError(c.t, err)
-	require.NoError(c.t, process.Kill())
+	require.NoError(c.t, process.Signal(signal))
 	require.Eventually(c.t, func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond)
 }
 
@@ -333,6 +331,17 @@ func TestACPAnswersSucceedWhenTheSaveAfterThemFails(t *testing.T) {
 }
 
 func TestACPClaudeQuestionSurvivesDisconnect(t *testing.T) {
+	t.Run("agent exits", func(t *testing.T) { testClaudeQuestionDisconnect(t, "pid", os.Kill) })
+	t.Run("owner shuts down", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows does not support sending SIGTERM")
+		}
+		testClaudeQuestionDisconnect(t, "owner-pid", syscall.SIGTERM)
+	})
+}
+
+func testClaudeQuestionDisconnect(t *testing.T, pidFile string, signal os.Signal) {
+	t.Helper()
 	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
 	c := launchRequestChat(t)
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "ask"}))
@@ -345,7 +354,7 @@ func TestACPClaudeQuestionSurvivesDisconnect(t *testing.T) {
 		return snapshot.State
 	}
 	require.Eventually(t, func() bool { return status() == agentactivity.StateInput }, 5*time.Second, 10*time.Millisecond)
-	c.disconnect()
+	c.disconnect(pidFile, signal)
 	assert.Equal(t, agentactivity.StateInput, status())
 	dormant, err := c.manager.DormantACP("workspace", c.info.Key, func() (ACPChat, error) {
 		c.restore()

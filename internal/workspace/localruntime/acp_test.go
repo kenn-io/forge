@@ -12,11 +12,13 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1324,7 +1326,9 @@ func TestACPOwnerHelper(t *testing.T) {
 	if fixtureDir := os.Getenv("KENN_FORGE_ACP_CONTINUE_DIR"); fixtureDir != "" {
 		_ = os.WriteFile(filepath.Join(fixtureDir, "owner-pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
-	err := RunACPOwner(t.Context(), os.Args[len(os.Args)-1])
+	ctx, cancel := signal.NotifyContext(t.Context(), syscall.SIGTERM)
+	err := RunACPOwner(ctx, os.Args[len(os.Args)-1])
+	cancel()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

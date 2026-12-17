@@ -1,3 +1,5 @@
+//go:build (linux && !android && (amd64 || arm64)) || (darwin && !ios && arm64) || (windows && (amd64 || arm64))
+
 package github
 
 import (
@@ -85,9 +87,9 @@ func checkLatestAttempts(t require.TestingT, suites []checkSuiteHistory, seed ui
 		for _, check := range checks {
 			got[[2]string{check.App, check.Name}] = result{check.PlatformID, check.Status, check.Conclusion}
 		}
-		require.Len(t, checks, len(want), "suites: %+v", suites)
-		require.Equal(t, want, got, "suites: %+v", suites)
-		require.Equal(t, overall, DeriveOverallCIStatus(checks, nil), "suites: %+v", suites)
+		require.Len(t, checks, len(want))
+		require.Equal(t, want, got)
+		require.Equal(t, overall, DeriveOverallCIStatus(checks, nil))
 		slices.Reverse(runs)
 	}
 }

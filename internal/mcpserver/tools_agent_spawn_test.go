@@ -577,7 +577,11 @@ func TestSpawnWorkspaceWithAgentRejectsKataReferenceInput(t *testing.T) {
 }
 
 func TestValidateSpawnWorkspaceInputTaggedSource(t *testing.T) {
-	for _, tag := range []string{"item", "adhoc", "kata"} {
+	for tag, wantErr := range map[string]string{
+		"item":  "exactly one tagged item",
+		"adhoc": "exactly one tagged adhoc repo",
+		"kata":  "exactly one tagged kata task",
+	} {
 		for mask := range 8 {
 			source := &workspaceSourceInput{Type: tag}
 			var payloads []string
@@ -601,7 +605,7 @@ func TestValidateSpawnWorkspaceInputTaggedSource(t *testing.T) {
 				if len(payloads) == 1 && payloads[0] == tag {
 					require.NoError(t, err)
 				} else {
-					require.ErrorContains(t, err, "exactly one tagged "+tag)
+					require.ErrorContains(t, err, wantErr)
 				}
 			})
 		}
@@ -609,59 +613,27 @@ func TestValidateSpawnWorkspaceInputTaggedSource(t *testing.T) {
 }
 
 func TestValidateSpawnWorkspaceInputSourceOrResume(t *testing.T) {
-	source := prSpawnInput("start").Source
-	resume := &agentHandoffResume{WorkspaceID: "ws-1", RuntimeSessionKey: "runtime-1"}
-	for _, tc := range []struct {
-		name   string
-		source *workspaceSourceInput
-		resume *agentHandoffResume
-		valid  bool
-	}{
-		{"neither", nil, nil, false},
-		{"source", source, nil, true},
-		{"resume", nil, resume, true},
-		{"both", source, resume, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := validateSpawnWorkspaceInput(spawnWorkspaceWithAgentInput{
-				Source: tc.source, Resume: tc.resume, AgentTarget: "codex", InitialMessage: "start",
-			})
-			if tc.valid {
-				require.NoError(t, err)
-			} else {
-				require.ErrorContains(t, err, "exactly one of source or resume")
-			}
-		})
-	}
+	in := prSpawnInput("start")
+	in.Resume = &agentHandoffResume{WorkspaceID: "ws-1", RuntimeSessionKey: "runtime-1"}
+	_, _, err := validateSpawnWorkspaceInput(in)
+	require.ErrorContains(t, err, "exactly one of source or resume")
+
+	in.Source = nil
+	_, _, err = validateSpawnWorkspaceInput(in)
+	require.NoError(t, err)
+
+	in.Resume = nil
+	_, _, err = validateSpawnWorkspaceInput(in)
+	require.ErrorContains(t, err, "exactly one of source or resume")
 }
 
 func TestSpawnWorkspaceWithAgentRejectsIncompleteKataSource(t *testing.T) {
 	s := newMCPTestServer(t, successfulSpawnBackend("ws", "rt", "cs"))
-	validRepo := repoFilterInput{Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widgets"}
-	for name, tc := range map[string]struct {
-		source *workspaceSourceInput
-		want   string
-	}{
-		"missing kata": {&workspaceSourceInput{Type: "kata"}, "exactly one tagged kata task"},
-		"missing issue": {
-			&workspaceSourceInput{Type: "kata", Kata: &kataWorkspaceSource{DaemonID: "local", ProjectUID: "p"}},
-			"requires daemon_id, project_uid and issue_uid",
-		},
-		"mixed": {
-			&workspaceSourceInput{
-				Type: "kata", Kata: &kataWorkspaceSource{DaemonID: "local", ProjectUID: "p", IssueUID: "i"},
-				AdHoc: &adHocWorkspaceSource{Repo: validRepo},
-			},
-			"exactly one tagged kata task",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := s.spawnWorkspaceWithAgent(t.Context(), spawnWorkspaceWithAgentInput{
-				Source: tc.source, AgentTarget: "codex", InitialMessage: "go", Timeout: "2s",
-			})
-			require.ErrorContains(t, err, tc.want)
-		})
-	}
+	_, err := s.spawnWorkspaceWithAgent(t.Context(), spawnWorkspaceWithAgentInput{
+		Source:      &workspaceSourceInput{Type: "kata", Kata: &kataWorkspaceSource{DaemonID: "local", ProjectUID: "p"}},
+		AgentTarget: "codex", InitialMessage: "go", Timeout: "2s",
+	})
+	require.ErrorContains(t, err, "requires daemon_id, project_uid and issue_uid")
 }
 
 func TestSpawnWorkspaceWithAgentRetriesMultilineMessageUntilInputModeIsReady(t *testing.T) {

@@ -39,6 +39,8 @@ func (t *ThreadShell) WorkspaceActivity(now time.Time) string {
 	switch cmp.Or(t.ActivityRunStatus, t.Status) {
 	case ThreadStatusPreparing, ThreadStatusStarting, ThreadStatusRunning, ThreadStatusWaiting:
 		return "working"
+	case ThreadStatusCompleted:
+		return "done"
 	}
 	return ""
 }

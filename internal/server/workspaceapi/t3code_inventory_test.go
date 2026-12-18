@@ -540,7 +540,17 @@ func TestMappedT3CodeThreadShowsWorkWithoutHooks(t *testing.T) {
 	list, err = f.handler.listWorkspaces(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, list.Body.Workspaces, 1)
-	assert.Nil(t, list.Body.Workspaces[0].AgentState)
+	require.Equal(t, "done", derefString(list.Body.Workspaces[0].AgentState))
+	completedAt := list.Body.Workspaces[0].AgentStateUpdatedAt
+	require.NotNil(t, completedAt)
+
+	// A periodic refresh must not make an acknowledged completion look new.
+	f.pass(t)
+	list, err = f.handler.listWorkspaces(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, list.Body.Workspaces, 1)
+	assert.Equal(t, "done", derefString(list.Body.Workspaces[0].AgentState))
+	assert.Equal(t, completedAt, list.Body.Workspaces[0].AgentStateUpdatedAt)
 }
 
 func TestT3CodeSnapshotWorkEnds(t *testing.T) {
@@ -624,7 +634,7 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		// The agent asks again once mapped, and the person answers while
 		// Forge is stopped, so no hook says so.
 		f.hookEvent(t, "PermissionRequest", t3CodeHeaders())
-		f.setThread(f.worktree, nil)
+		f.setThread(f.worktree, map[string]any{"status": "idle"})
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})
@@ -653,14 +663,14 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		config := f.handler.configSnapshot()
 		config.AdoptExternalAgents = false
 		f.handler.ApplyConfig(config)
-		f.setThread(f.worktree, nil)
+		f.setThread(f.worktree, map[string]any{"status": "idle"})
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})
 	t.Run("with the T3 Code agent turned off", func(t *testing.T) {
 		f, key := newFixture(t)
 		f.handler.runtime.UpdateTargets(nil)
-		f.setThread(f.worktree, nil)
+		f.setThread(f.worktree, map[string]any{"status": "idle"})
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})

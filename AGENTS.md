@@ -127,6 +127,9 @@ Read only the smallest relevant set of topic documents before changing an area.
   `../node_modules/.bin/vp test related <changed files> --run` (from `frontend/`),
   `make frontend-check-core-no-deps`, and matching Playwright specs in
   `tests/e2e` and `tests/e2e-full`.
+- Run checks, hooks, and retries with the inherited `PATH`. If a tool is
+  missing, tell the user which command needs it. Do not look up another
+  executable or change `PATH` to bypass a wrapper.
 - Use Conventional Commits (`type(scope): summary`) for commit subjects and PR
   titles (squash-merged: PR title becomes commit subject, PR body becomes commit
   body). Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`,

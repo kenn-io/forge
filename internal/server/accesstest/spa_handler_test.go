@@ -157,6 +157,7 @@ func TestSPAAssetsServePrecompressedRepresentations(t *testing.T) {
 			}{
 				{"brotli preferred", http.MethodGet, "br, zstd", "", "br", http.StatusOK, brotliBody.Bytes(), brotliBody.Len()},
 				{"zstd higher quality", http.MethodGet, "br;q=0.5, zstd", "", "zstd", http.StatusOK, zstdBody, len(zstdBody)},
+				{"zstd excluded", http.MethodGet, "zstd;q=0, *", "", "br", http.StatusOK, brotliBody.Bytes(), brotliBody.Len()},
 				{"identity", http.MethodGet, "identity", "", "", http.StatusOK, asset, len(asset)},
 				{"head", http.MethodHead, "br", "", "", http.StatusOK, nil, len(asset)},
 				{"range", http.MethodGet, "br", "bytes=0-5", "", http.StatusPartialContent, asset[:6], 6},

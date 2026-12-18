@@ -12,7 +12,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/klauspost/compress/zstd"
+	"go.kenn.io/kit/httpencoding"
 )
 
 const (
@@ -166,7 +166,7 @@ func NewResponseCompressionMiddleware(
 	return func(ctx huma.Context, next func(huma.Context)) {
 		r, w := humago.Unwrap(ctx)
 		addVaryHeader(w.Header(), "Accept-Encoding")
-		encoding := selectResponseEncoding(r.Header.Get("Accept-Encoding"))
+		encoding := selectResponseEncoding(r.Header)
 
 		if encoding == "" || shouldBypassCompression(ctx, r) {
 			next(ctx)
@@ -253,63 +253,8 @@ func shouldCompressResponse(
 	return isCompressibleContentType(header.Get("Content-Type"))
 }
 
-func selectResponseEncoding(header string) string {
-	const (
-		zstdEncoding   = "zstd"
-		brotliEncoding = "br"
-		gzipEncoding   = "gzip"
-	)
-
-	best := ""
-	bestQ := 0.0
-	preferred := map[string]int{
-		brotliEncoding: 0,
-		zstdEncoding:   1,
-		gzipEncoding:   2,
-	}
-
-	for part := range strings.SplitSeq(header, ",") {
-		name, q := parseAcceptEncodingPart(part)
-		if q <= 0 {
-			continue
-		}
-		if name == "*" {
-			name = zstdEncoding
-		}
-		rank, ok := preferred[name]
-		if !ok {
-			continue
-		}
-		if best == "" || q > bestQ || (q == bestQ && rank < preferred[best]) {
-			best = name
-			bestQ = q
-		}
-	}
-
-	return best
-}
-
-func parseAcceptEncodingPart(part string) (string, float64) {
-	pieces := strings.Split(part, ";")
-	name := strings.ToLower(strings.TrimSpace(pieces[0]))
-	if name == "" {
-		return "", 0
-	}
-
-	q := 1.0
-	for _, param := range pieces[1:] {
-		param = strings.TrimSpace(param)
-		rawQ, ok := strings.CutPrefix(param, "q=")
-		if !ok {
-			continue
-		}
-		parsed, err := strconv.ParseFloat(rawQ, 64)
-		if err != nil {
-			return name, 0
-		}
-		q = parsed
-	}
-	return name, q
+func selectResponseEncoding(header http.Header) string {
+	return httpencoding.Select(header, "br", "zstd", "gzip")
 }
 
 func hasNoTransform(cacheControl string) bool {

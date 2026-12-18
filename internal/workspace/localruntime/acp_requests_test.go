@@ -5,14 +5,18 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/ptyowner"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
@@ -40,8 +44,9 @@ func launchRequestChat(t *testing.T) *requestChat {
 	require.NoError(t, err)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
 	options := Options{
-		ACPSessionsDir:  filepath.Join(dir, "acp"),
-		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
+		ACPSessionsDir:   filepath.Join(dir, "acp"),
+		AgentActivityDir: filepath.Join(dir, "activity"),
+		PtyOwnerRuntime:  ptyownerruntime.New(owner, nil),
 		Targets: ResolveLaunchTargets([]config.Agent{{
 			Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"},
 		}}, nil, nil),
@@ -83,15 +88,22 @@ func (c *requestChat) awaitIdle() ACPState {
 // replacement owner from the saved session.
 func (c *requestChat) restart() {
 	c.t.Helper()
+	c.disconnect("pid", os.Kill)
+	c.restore()
+}
+
+func (c *requestChat) disconnect(pidFile string, signal os.Signal) {
+	c.t.Helper()
 	c.manager.Shutdown()
-	pidText, err := os.ReadFile(filepath.Join(c.dir, "pid"))
+	process, err := os.FindProcess(fixturePID(c.t, c.dir, pidFile))
 	require.NoError(c.t, err)
-	pid, err := strconv.Atoi(string(pidText))
-	require.NoError(c.t, err)
-	process, err := os.FindProcess(pid)
-	require.NoError(c.t, err)
-	require.NoError(c.t, process.Kill())
+	require.NoError(c.t, process.Signal(signal))
 	require.Eventually(c.t, func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond)
+}
+
+func (c *requestChat) restore() {
+	c.t.Helper()
+	var err error
 	c.manager = newACPTestManager(c.t, c.options)
 	require.NoError(c.t, c.manager.RestoreRuntimeSessions(c.t.Context(), []RestoredRuntimeSession{{
 		WorkspaceID: "workspace", SessionKey: c.info.Key, TargetKey: "chat", Kind: LaunchTargetACP, CWD: c.dir, CreatedAt: c.info.CreatedAt,
@@ -317,4 +329,158 @@ func TestACPAnswersSucceedWhenTheSaveAfterThemFails(t *testing.T) {
 		assert.Contains(t, publishedACPState(t, agent).Error, "save chat after answering an elicitation")
 		require.NoError(t, agent.Command(answer), "a retry gets the same result")
 	})
+}
+
+func TestACPClaudeQuestionSurvivesDisconnect(t *testing.T) {
+	t.Run("agent exits", func(t *testing.T) { testClaudeQuestionDisconnect(t, "pid", os.Kill) })
+	t.Run("owner shuts down", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows does not support sending SIGTERM")
+		}
+		testClaudeQuestionDisconnect(t, "owner-pid", syscall.SIGTERM)
+	})
+}
+
+func testClaudeQuestionDisconnect(t *testing.T, pidFile string, signal os.Signal) {
+	t.Helper()
+	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
+	c := launchRequestChat(t)
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "ask"}))
+	state := c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 && len(s.Messages) == 3 })
+	question := state.Elicitations[0]
+	assert.True(t, state.Blocked)
+	activity := agentactivity.NewStore(c.options.AgentActivityDir)
+	status := func() agentactivity.State {
+		snapshot, _ := activity.SnapshotForWorkspace(c.dir, []string{c.info.Key})
+		return snapshot.State
+	}
+	require.Eventually(t, func() bool { return status() == agentactivity.StateInput }, 5*time.Second, 10*time.Millisecond)
+	c.disconnect(pidFile, signal)
+	assert.Equal(t, agentactivity.StateInput, status())
+	dormant, err := c.manager.DormantACP("workspace", c.info.Key, func() (ACPChat, error) {
+		c.restore()
+		return c.chat, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []ACPElicitation{question}, dormantState(t, dormant).Elicitations)
+
+	answer := ACPCommand{Type: "elicitation", ID: question.ID, Action: "accept", Content: jsontext.Value(`{"question_0":"Green"}`)}
+	require.NoError(t, dormant.Command(answer))
+	require.NoError(t, dormant.Command(answer))
+	state = c.awaitState(func(s ACPState) bool { return len(s.Messages) >= 5 && !s.Busy })
+	assert.Empty(t, state.Elicitations)
+	assert.Len(t, state.Messages, 5)
+	assert.Equal(t, "user", state.Messages[3].Role)
+	assert.Contains(t, state.Messages[3].Text, "Which color?")
+	assert.Contains(t, state.Messages[3].Text, "Green")
+	assert.Equal(t, "cancelled", state.Messages[2].Status)
+	require.Eventually(t, func() bool { return status() == agentactivity.StateDone }, 5*time.Second, 10*time.Millisecond)
+	c.restart()
+	assert.Empty(t, c.state().Elicitations)
+}
+
+func TestACPWithdrawnQuestionStaysClosed(t *testing.T) {
+	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
+	c := launchRequestChat(t)
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "ask"}))
+	c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 && s.Blocked })
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "cancel"}))
+	c.awaitIdle()
+	c.restart()
+	assert.Empty(t, c.state().Elicitations)
+}
+
+func TestACPOtherFormsStayWithTheirOwner(t *testing.T) {
+	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
+	c := launchRequestChat(t)
+	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "elicit"}))
+	form := c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 }).Elicitations[0]
+	c.restart()
+	assert.Empty(t, c.state().Elicitations)
+	assert.ErrorIs(t, c.chat.Command(ACPCommand{Type: "elicitation", ID: form.ID, Action: "accept"}), ErrACPStaleRequest)
+}
+
+func TestACPRecoveredAnswerBypassesPausedBacklog(t *testing.T) {
+	first := ACPCommand{Type: "elicitation", ID: "old-q1", Action: "accept", Content: jsontext.Value(`{"question_0":"Blue"}`)}
+	second := ACPCommand{Type: "elicitation", ID: "old-q2", Action: "accept", Content: jsontext.Value(`{"question_0":"Circle"}`)}
+	for _, timing := range []string{"during first turn", "before first send", "stop before first send"} {
+		t.Run(timing, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				agent, peer := queuedACP(t, "later")
+				schema := ACPElicitationSchema{Properties: map[string]any{"question_0": map[string]any{"type": "string"}}}
+				agent.state.Elicitations = []ACPElicitation{
+					{ID: first.ID, Message: "Color?", Schema: schema},
+					{ID: second.ID, Message: "Shape?", Schema: schema},
+				}
+				// Hold off the send reservation until the chosen command lands.
+				agent.turnMu.Lock()
+				require.NoError(t, agent.Command(first))
+				switch timing {
+				case "before first send":
+					require.NoError(t, agent.Command(second))
+				case "stop before first send":
+					require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
+				}
+				agent.turnMu.Unlock()
+				synctest.Wait()
+
+				if timing == "stop before first send" {
+					require.Empty(t, peer.params(acpsdk.AgentMethodSessionPrompt))
+				} else {
+					require.Len(t, peer.params(acpsdk.AgentMethodSessionPrompt), 1)
+				}
+				require.NoError(t, agent.Command(second))
+				require.NoError(t, agent.Command(second), "retry")
+				synctest.Wait()
+				want := []string{"Blue", "Circle"}
+				if timing == "stop before first send" {
+					want = []string{"Circle"}
+				}
+				for i, answer := range want {
+					requests := peer.params(acpsdk.AgentMethodSessionPrompt)
+					require.Len(t, requests, i+1)
+					assert.Contains(t, string(requests[i]), answer)
+					peer.endTurn(acpsdk.StopReasonEndTurn)
+					synctest.Wait()
+				}
+				state := publishedACPState(t, agent)
+				assert.Len(t, state.Messages, len(want))
+				assert.Empty(t, state.Elicitations)
+				assert.True(t, state.QueuePaused)
+				if timing == "stop before first send" {
+					require.Len(t, state.Queue, 2)
+					assert.Contains(t, state.Queue[0].Text, "Blue")
+				} else {
+					require.Len(t, state.Queue, 1)
+				}
+				assert.Equal(t, "later", state.Queue[len(state.Queue)-1].ID)
+			})
+		})
+	}
+}
+
+func TestACPIdenticalQuestionsBlockBothCalls(t *testing.T) {
+	agent := newDetachedACP(t)
+	agent.state.Busy = true
+	for _, id := range []string{"a", "b"} {
+		agent.state.Messages = append(agent.state.Messages,
+			ACPMessage{Role: "tool", ToolCallID: id, Status: "in_progress"},
+			ACPMessage{Role: "tool", ToolCallID: id + "-ask", ParentToolCallID: id, Status: "pending", RawInput: `{"questions":[{"question":"Color?"}]}`})
+		form := ACPElicitation{ID: id + "-q1", Message: "Color?"}
+		agent.state.Elicitations = append(agent.state.Elicitations, form)
+		agent.elicitations[form.ID] = make(chan acpsdk.UnstableCreateElicitationResponse, 1)
+	}
+	assert.True(t, agent.blockedLocked())
+}
+
+func TestACPParkedQuestionRecordsInputEvenAfterExit(t *testing.T) {
+	store := agentactivity.NewStore(t.TempDir())
+	cwd := t.TempDir()
+	agent := newDetachedACP(t)
+	agent.state.Elicitations = []ACPElicitation{{ID: "old-q1"}}
+	agent.markParked()
+	close(agent.done)
+	reportACPActivity(store, agent, "runtime", cwd)
+	snapshot, _ := store.SnapshotForWorkspace(cwd, []string{"runtime"})
+	assert.Equal(t, agentactivity.StateInput, snapshot.State)
 }

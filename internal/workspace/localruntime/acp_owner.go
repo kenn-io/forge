@@ -146,6 +146,18 @@ func (a *ACP) restoreTranscriptLocked(saved ACPState) {
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.state.Plan = saved.Plan
 	a.state.Answered = saved.Answered
+	matched := map[string]bool{}
+	for _, e := range saved.Elicitations {
+		if i := e.questionTool(a.state.Messages, matched); i >= 0 {
+			matched[a.state.Messages[i].ToolCallID] = true
+			a.state.Elicitations = append(a.state.Elicitations, e)
+			if a.state.Messages[i].Status != "cancelled" {
+				// session/load cannot finish the old process's tool call.
+				a.state.Messages[i].Status = "cancelled"
+				a.publishMessageLocked(i)
+			}
+		}
+	}
 	a.state.Supervision = saved.Supervision
 	// Commands the agent advertised while reloading are current; otherwise
 	// keep the last set until it sends a new one.
@@ -758,6 +770,13 @@ func RunACPOwner(ctx context.Context, configPath string) (err error) {
 	naturalExit := false
 	select {
 	case <-ctx.Done():
+		// On shutdown the owner can receive SIGTERM before its shared
+		// host. Keep the Input report when Stop closes that connection.
+		agent.mu.Lock()
+		if slices.ContainsFunc(agent.state.Elicitations, ACPElicitation.isClaudeQuestion) {
+			agent.parked = true
+		}
+		agent.mu.Unlock()
 	case <-agent.Done():
 		naturalExit = true
 	case <-service.stop:

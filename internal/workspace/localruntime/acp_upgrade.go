@@ -135,7 +135,9 @@ func (m *Manager) saveACPOwnerUpgrade(key string, state ACPState) error {
 		upgrade.Cancelled = append(upgrade.Cancelled, name)
 	}
 	for _, elicitation := range state.Elicitations {
-		upgrade.Cancelled = append(upgrade.Cancelled, elicitation.Message)
+		if !elicitation.isClaudeQuestion() {
+			upgrade.Cancelled = append(upgrade.Cancelled, elicitation.Message)
+		}
 	}
 	if len(upgrade.Queue) == 0 && len(upgrade.Withdrawn) == 0 && len(upgrade.Uncertain) == 0 && len(upgrade.Cancelled) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

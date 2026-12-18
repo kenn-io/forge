@@ -88,8 +88,8 @@ type ACP struct {
 	viewers  int
 	viewedAt time.Time
 	parked   bool
-	// closing records that this owner closed its shared host connection;
-	// cmd is nil for a chat on a shared host. See acp_host.go.
+	// closing records that this owner stopped the agent. A nil cmd
+	// means the agent runs on a shared host. See acp_host.go.
 	closing bool
 
 	// Latest published version of each entry, ordered by change time.
@@ -386,6 +386,9 @@ type ACPQueuedPrompt struct {
 	// Refused is why this queued prompt could not be sent. It waits at the
 	// head of the paused queue until a person retries, edits, or removes it.
 	Refused string `json:"refused,omitempty"`
+	// A restored answer can run ahead of a paused backlog until the
+	// next stop, failure or reload. This permission stays with the owner.
+	sendWhilePaused bool
 }
 
 // Sender kinds. People use Forge's own clients; coordinators are agents that
@@ -819,12 +822,12 @@ func (a *ACP) waitBackground(ctx context.Context) error {
 }
 
 func (a *ACP) Stop(ctx context.Context) error {
+	a.mu.Lock()
+	a.closing = true
+	a.mu.Unlock()
 	if a.cmd == nil {
 		// Closing a host connection cancels and closes the session there;
 		// the host's other chats keep running.
-		a.mu.Lock()
-		a.closing = true
-		a.mu.Unlock()
 		_ = a.stdin.Close()
 		select {
 		case <-a.done:
@@ -925,9 +928,7 @@ func (a *ACP) wait() {
 	a.endTurnRecordLocked("", errors.New(acpExitedDuringTurn))
 	a.state.Busy = false
 	a.state.Stopping = false
-	a.state.Permissions = nil
-	a.state.Elicitations = nil
-	a.refreshBlockedLocked()
+	a.clearPendingLocked()
 	// The steering loop settles any steers when its connection closes.
 	a.external = nil
 	a.takeoverPending = false
@@ -936,15 +937,15 @@ func (a *ACP) wait() {
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.releaseHeldTextLocked()
 	a.changedLocked()
-	saveHostLoss := a.cmd == nil && !a.closing && a.loadSession && a.recordPath != ""
-	if saveHostLoss {
-		// The shared host went away with its agent. The chat parks so that
-		// reopening it loads the session on a new host, as after an idle park.
+	// Keep the saved session and its activity report on shared-host loss
+	// or when a question still needs a person's answer.
+	park := !a.closing && a.loadSession && a.recordPath != "" && (a.cmd == nil || len(a.state.Elicitations) > 0)
+	if park {
 		a.parked = true
 	}
 	a.mu.Unlock()
-	if saveHostLoss {
-		a.saveTakenEffect("losing the agent host")
+	if park {
+		a.saveTakenEffect("losing the agent connection")
 	} else {
 		_ = a.persist()
 	}
@@ -1041,7 +1042,7 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 	// A queued prompt was checked when it was queued and runs whoever holds
 	// the chat now; it only needs to still be the head of a queue nobody
 	// stopped. A prompt sent at once checks its sender's generation again.
-	if queued && (a.state.QueuePaused || len(a.state.Queue) == 0 || a.state.Queue[0].ID != submissionID ||
+	if queued && (!a.queueReadyLocked() || a.state.Queue[0].ID != submissionID ||
 		slices.Contains(a.state.Withdrawn, submissionID)) {
 		a.mu.Unlock()
 		a.persistMu.Unlock()
@@ -1131,7 +1132,7 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 		}
 		// The prompt was accepted, so it waits at the head of the queue for a
 		// person to resume it rather than failing.
-		a.state.QueuePaused = true
+		a.pauseQueueLocked()
 		a.enqueueLocked(prompt, true)
 		a.mu.Unlock()
 		a.saveTakenEffect("queueing a prompt")

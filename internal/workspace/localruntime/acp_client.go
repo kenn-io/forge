@@ -356,7 +356,15 @@ func (a *ACP) UnstableCreateElicitation(ctx context.Context, params acpsdk.Unsta
 		return acpsdk.NewUnstableCreateElicitationResponseCancel(), nil
 	}
 	schema := params.Form.RequestedSchema
-	elicitation := ACPElicitation{ID: a.newRequestIDLocked("e"), Message: params.Form.Message, Schema: ACPElicitationSchema{Properties: schema.Properties, Required: schema.Required}}
+	// Only Claude's AskUserQuestion bridge produces a conversational answer
+	// that can be sent as a prompt after session/load. Ordinary MCP forms
+	// must never be forwarded to the model.
+	kind := "e"
+	if a.state.Connected && a.loadSession && a.agentName == "@agentclientprotocol/claude-agent-acp" &&
+		schema.Properties["question_0"] != nil && schema.Properties["question_0_custom"] != nil {
+		kind = "q"
+	}
+	elicitation := ACPElicitation{ID: a.newRequestIDLocked(kind), Message: params.Form.Message, Schema: ACPElicitationSchema{Properties: schema.Properties, Required: schema.Required}}
 	if schema.Title != nil {
 		elicitation.Schema.Title = *schema.Title
 	}
@@ -372,13 +380,25 @@ func (a *ACP) UnstableCreateElicitation(ctx context.Context, params acpsdk.Unsta
 	a.refreshBlockedLocked()
 	a.changedLocked()
 	a.mu.Unlock()
+	if elicitation.isClaudeQuestion() {
+		a.saveTakenEffect("receiving a question")
+	}
 	defer func() {
 		a.mu.Lock()
-		defer a.mu.Unlock()
+		_, pending := a.elicitations[elicitation.ID]
+		keep := a.keepQuestionLocked(elicitation)
 		delete(a.elicitations, elicitation.ID)
+		if !pending || keep {
+			a.mu.Unlock()
+			return
+		}
 		a.state.Elicitations = slices.DeleteFunc(a.state.Elicitations, func(e ACPElicitation) bool { return e.ID == elicitation.ID })
 		a.refreshBlockedLocked()
 		a.changedLocked()
+		a.mu.Unlock()
+		if elicitation.isClaudeQuestion() {
+			a.saveTakenEffect("withdrawing a question")
+		}
 	}()
 	select {
 	case answer := <-response:
@@ -426,6 +446,16 @@ func (a *ACP) answerElicitation(command ACPCommand) error {
 	}
 	response, ok := a.elicitations[command.ID]
 	if !ok {
+		for _, question := range a.state.Elicitations {
+			if question.ID == command.ID && question.isClaudeQuestion() {
+				err := a.answerRestoredQuestionLocked(command, question, content, key)
+				a.mu.Unlock()
+				if err == nil {
+					a.saveTakenEffect("answering a restored question")
+				}
+				return err
+			}
+		}
 		replay, err := a.answeredLocked(command.ID, key)
 		a.mu.Unlock()
 		if replay || err != nil {

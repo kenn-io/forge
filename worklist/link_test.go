@@ -46,32 +46,10 @@ func TestParseFragmentReadsALinkEncodedOutsideGo(t *testing.T) {
 	}}, list.Items[1])
 }
 
-func TestKennLinkOpensImportPageWithAReadableFragment(t *testing.T) {
-	list := worklist.List{
-		Title: "Needs review", Recipe: "stale reviews",
-		Items: []worklist.Item{{
-			Item: worklist.ItemRef{
-				Type: "pr", Provider: "github", PlatformRepoID: 1001,
-				Owner: "acme", Name: "widgets", Number: 5,
-			},
-			Score: new(3), Note: "No reviewer yet.",
-		}},
-	}
-
-	link, err := worklist.KennLink(list)
-	require.NoError(t, err)
-
-	fragment, ok := strings.CutPrefix(link, "kenn://kenn-forge/worklists/import#v1.")
-	require.True(t, ok, link)
-	assert.NotContains(t, fragment, "=", "base64url is unpadded")
-	parsed, err := worklist.ParseFragment("v1." + fragment)
-	require.NoError(t, err)
-	assert.Equal(t, list, parsed)
-}
-
 func FuzzFragmentRoundTrip(f *testing.F) {
 	f.Add("Review", "", "", "", "", "", int64(1), []byte{0})
-	f.Add(" Révision 世界 ", "label:\"à revoir\"\nCI", "triage-bot", "Prêt", "a\\b\t\x00", "確認\x01", int64(1<<53+1), []byte{10, 0, 1, 11})
+	f.Add(" Révision 世界 ", "label:\"à revoir\"\nCI", "triage-bot", "Prêt",
+		"a\\b\t\x00\n\nReview\n更新", "確認\x01", int64(1<<53+1), []byte{10, 0, 1, 11})
 
 	f.Fuzz(func(t *testing.T, title, recipe, author, section, note, caveat string, repoID int64, ranks []byte) {
 		// Bound the bytes before converting arbitrary input to valid UTF-8.
@@ -96,7 +74,7 @@ func FuzzFragmentRoundTrip(f *testing.F) {
 		}
 		ranks = ranks[:min(len(ranks), 6)]
 		section = text(section, worklist.MaxSection)
-		note = text(note, worklist.MaxText)
+		notes := strings.SplitN(text(note, worklist.MaxText), "\n", len(ranks))
 		caveat = text(caveat, worklist.MaxText)
 		// Build a fresh expected list so in-place reordering cannot change it.
 		buildList := func() worklist.List {
@@ -109,8 +87,11 @@ func FuzzFragmentRoundTrip(f *testing.F) {
 				if score := int(b) % 11; score != 0 {
 					item.Score = new(score)
 				}
+				if i < len(notes) {
+					item.Note = notes[i]
+				}
 				if b != 0 {
-					item.Section, item.Note, item.Caveat = section, note, caveat
+					item.Section, item.Caveat = section, caveat
 					item.CaveatLevel = levels[int(b)%len(levels)]
 				}
 				list.Items = append(list.Items, item)
@@ -118,9 +99,12 @@ func FuzzFragmentRoundTrip(f *testing.F) {
 			return list
 		}
 
-		fragment, err := worklist.Fragment(buildList())
+		link, err := worklist.KennLink(buildList())
 		require.NoError(t, err)
-		got, err := worklist.ParseFragment(fragment)
+		fragment, ok := strings.CutPrefix(link, "kenn://kenn-forge/worklists/import#v1.")
+		require.True(t, ok, link)
+		assert.NotContains(t, fragment, "=", "base64url is unpadded")
+		got, err := worklist.ParseFragment("v1." + fragment)
 		require.NoError(t, err)
 		assert.Equal(t, buildList(), got)
 	})

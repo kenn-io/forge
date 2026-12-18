@@ -326,7 +326,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     return reconcileProviderState().pipe(
       Effect.tapError(() =>
         executeGeneratedApiRequest("probe hub availability after projection refresh failure", (client, signal) =>
-          client.SyncService.getSyncStatus({ signal }),
+          client.SyncService.getSyncStatus(undefined, { signal }),
         ).pipe(
           Effect.andThen(Effect.sync(() => syncStore.setProviderAvailable(true))),
           Effect.catch(() => Effect.void),

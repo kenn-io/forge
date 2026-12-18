@@ -517,11 +517,19 @@ func repoPlatformForPriority(repo ghclient.RepoRef) platform.Kind {
 	return platform.KindGitHub
 }
 
-func (s *Handlers) SyncStatus(_ context.Context, _ *struct{}) (*syncStatusOutput, error) {
+type SyncStatusInput struct {
+	IncludeOverdue bool `query:"include_overdue" doc:"Include items behind the overdue count from the last completed sync."`
+}
+
+func (s *Handlers) SyncStatus(_ context.Context, input *SyncStatusInput) (*syncStatusOutput, error) {
 	if (*s.Syncer) == nil {
 		return &syncStatusOutput{Body: &ghclient.SyncStatus{}}, nil
 	}
-	return &syncStatusOutput{Body: (*s.Syncer).Status()}, nil
+	status := (*s.Syncer).Status()
+	if input.IncludeOverdue {
+		status = status.WithOverdueItems()
+	}
+	return &syncStatusOutput{Body: status}, nil
 }
 
 func (s *Handlers) SyncPRCI(ctx context.Context, input *itemapi.RepoNumberInput) (*itemapi.SyncPRCIOutput, error) {

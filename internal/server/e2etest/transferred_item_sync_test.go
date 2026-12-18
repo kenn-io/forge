@@ -120,7 +120,7 @@ func TestRepositorySyncTombstonesPRShapedStaleIssueE2E(t *testing.T) {
 
 		var completedAt time.Time
 		require.Eventually(func() bool {
-			status, err := api.HTTP.GetSyncStatusWithResponse(ctx)
+			status, err := api.HTTP.GetSyncStatusWithResponse(ctx, &generated.GetSyncStatusRequestOptions{})
 			if err != nil || status.StatusCode != http.StatusOK || status.JSON200 == nil ||
 				status.JSON200.Running || status.JSON200.LastRunAt == nil {
 				return false

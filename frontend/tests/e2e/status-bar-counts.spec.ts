@@ -44,3 +44,51 @@ for (const kind of ["issues", "pulls"] as const) {
     );
   });
 }
+
+test("overdue checks show the items behind the count on demand", async ({ page }) => {
+  await mockApi(page);
+  const items = [
+    {
+      host: "github.com",
+      repository: "acme/widgets",
+      kind: "pr",
+      number: 42,
+      last_checked_at: "2026-08-14T08:30:00Z",
+      reason: "failed",
+    },
+    {
+      host: "gitlab.com",
+      repository: "acme/tools",
+      kind: "issue",
+      number: 7,
+      reason: "budget",
+      reset_at: "2026-08-15T10:00:00Z",
+    },
+  ];
+  let expandedReads = 0;
+  await page.route("**/api/v1/sync/status**", async (route) => {
+    const expanded = new URL(route.request().url()).searchParams.get("include_overdue") === "true";
+    if (expanded) expandedReads++;
+    await route.fulfill({
+      json: { running: false, detail_refresh_overdue: items.length, overdue_items: expanded ? items : undefined },
+    });
+  });
+  await page.goto("/pulls");
+  const trigger = page.getByRole("button", { name: "2 overdue checks" });
+  await expect(trigger).toBeVisible();
+  expect(expandedReads).toBe(0);
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Overdue checks" });
+  const pr = dialog.getByRole("listitem").filter({ hasText: "acme/widgets" });
+  await expect(pr).toContainText("PR #42");
+  await expect(pr).toContainText("Last checked");
+  await expect(pr).toContainText("Last refresh failed");
+  const issue = dialog.getByRole("listitem").filter({ hasText: "acme/tools" });
+  await expect(issue).toContainText("Issue #7");
+  await expect(issue).toContainText("Never checked");
+  await expect(issue).toContainText("Waiting for sync budget");
+  await expect(issue).toContainText("Resets");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

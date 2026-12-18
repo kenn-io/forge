@@ -314,6 +314,7 @@ func (s *Syncer) storeStatusLocked(status *SyncStatus) {
 	status.FullSync = &fullSync
 	if status.Running {
 		status.DetailRefreshOverdue = s.Status().DetailRefreshOverdue
+		status.overdueSnapshot = s.Status().overdueSnapshot
 	}
 	status.GitAccess = s.gitAccessProblems()
 	status.RepoErrors = s.repoSyncProblems()

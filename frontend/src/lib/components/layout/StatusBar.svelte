@@ -10,6 +10,7 @@
   import { repoIdentityKey } from "../../utils/repo-label.js";
   import BudgetBars from "./BudgetBars.svelte";
   import BudgetPopover from "./BudgetPopover.svelte";
+  import OverdueChecks from "./OverdueChecks.svelte";
   import RelayIndicator from "./RelayIndicator.svelte";
   import { formatCompact } from "./budget-utils";
   import { getPage, isWorkspacePage, navigate } from "../../stores/router.svelte.ts";
@@ -423,10 +424,7 @@
       {@const overdue = sync.getSyncState()?.detail_refresh_overdue ?? 0}
       <span class="status-group" class:status-group--yield={tokenOwners.length > 0}>
         {#if overdue > 0}
-          <span
-            class="status-item status-item--overdue"
-            title="Open PRs/issues not checked in 24 hours or never checked. Background refresh stays within the API budget."
-          >{overdue} overdue checks</span>
+          <OverdueChecks count={overdue} lastRunAt={sync.getSyncState()?.last_run_at} />
           <span class="status-sep">&middot;</span>
         {/if}
         <span class="status-item" class:status-item--active={sync.getSyncState()?.running}>
@@ -478,9 +476,6 @@
     min-width: 0;
   }
   .status-item--airplane {
-    color: var(--accent-amber);
-  }
-  .status-item--overdue {
     color: var(--accent-amber);
   }
   .status-item--active {

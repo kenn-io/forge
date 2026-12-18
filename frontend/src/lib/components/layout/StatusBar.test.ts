@@ -252,7 +252,7 @@ describe("StatusBar Activity counts", () => {
   it("shows missed daily checks instead of implying all items are fresh", () => {
     activityState.overdue = 12;
     render(StatusBar);
-    expect(screen.getByText("12 overdue checks")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "12 overdue checks" })).toBeTruthy();
     expect(screen.getByTitle(/not checked in 24 hours/)).toBeTruthy();
   });
 

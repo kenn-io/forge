@@ -240,6 +240,48 @@ func TestExpandedRepoSetMergesExactProvenanceAcrossDuplicates(t *testing.T) {
 	assert.Equal("acme/tools", refs[0].ConfiguredRepoPath)
 }
 
+func TestExpandedRepoSetDeduplicatesNonGitHubRouteCaseInsensitively(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+	fallback := RepoRef{
+		Platform:           platform.KindGitLab,
+		PlatformHost:       "gitlab.example.com",
+		Owner:              "org/subgroup",
+		Name:               "widget",
+		RepoPath:           "org/subgroup/widget",
+		ConfiguredRepoPath: "org/subgroup/widget",
+	}
+	resolved := RepoRef{
+		Platform:     platform.KindGitLab,
+		PlatformHost: "gitlab.example.com",
+		Owner:        "Org/SubGroup",
+		Name:         "Widget",
+		RepoPath:     "Org/SubGroup/Widget",
+		Key:          platform.RepositoryIDKey(42),
+	}
+
+	set := NewExpandedRepoSet()
+	set.Add(fallback, false)
+	set.Add(resolved, true)
+	refs := set.Refs()
+	require.Len(refs, 1)
+	assert.Equal("Org/SubGroup", refs[0].Owner)
+	assert.Equal("Widget", refs[0].Name)
+	assert.Equal("Org/SubGroup/Widget", refs[0].RepoPath)
+	assert.Equal("org/subgroup/widget", refs[0].ConfiguredRepoPath)
+	assert.Equal(platform.RepositoryIDKey(42), refs[0].Key)
+
+	set = NewExpandedRepoSet()
+	set.Add(resolved, true)
+	set.Add(fallback, false)
+	refs = set.Refs()
+	require.Len(refs, 1)
+	assert.Equal("Org/SubGroup/Widget", refs[0].RepoPath)
+	assert.Equal("org/subgroup/widget", refs[0].ConfiguredRepoPath)
+}
+
 func TestResolveConfiguredRepos_DeduplicatesExactAndGlobMatches(t *testing.T) {
 	t.Parallel()
 

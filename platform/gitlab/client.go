@@ -922,7 +922,9 @@ func pageSizeForRemaining(remaining int) int64 {
 }
 
 func namespaceMatches(namespace, repoPath string) bool {
-	return repoPath == namespace || strings.HasPrefix(repoPath, namespace+"/")
+	ns := strings.ToLower(namespace)
+	rp := strings.ToLower(repoPath)
+	return rp == ns || strings.HasPrefix(rp, ns+"/")
 }
 
 func (c *Client) withForegroundTimeout(ctx context.Context) (context.Context, context.CancelFunc) {

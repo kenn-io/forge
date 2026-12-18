@@ -917,7 +917,7 @@ func (p *Provider) listRepositories(
 		if err != nil {
 			return nil, err
 		}
-		if repo.Ref.Owner == owner {
+		if strings.EqualFold(repo.Ref.Owner, owner) {
 			out = append(out, repo)
 		}
 	}

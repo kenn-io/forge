@@ -771,6 +771,99 @@ func TestPreviewNamespaceFallsBackToUserProjectsAfterGroupNotFound(t *testing.T)
 	assert.Equal([]string{"/api/v4/groups/alice/projects", "/api/v4/users/alice/projects"}, paths)
 }
 
+func TestPreviewNamespaceMatchesCaseInsensitivelyAndPreservesCanonicalCasing(t *testing.T) {
+	t.Run("group and subgroup", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		var paths []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.URL.EscapedPath())
+			if r.URL.EscapedPath() != "/api/v4/groups/org%2Fsubgroup/projects" {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, `[
+				{"id": 1, "path": "Repo-One", "path_with_namespace": "Org/SubGroup/Repo-One", "archived": false},
+				{"id": 2, "path": "Nested", "path_with_namespace": "Org/SubGroup/Deep/Nested", "archived": false},
+				{"id": 3, "path": "Repo-Other", "path_with_namespace": "Org/SubGroup-Other/Repo-Other", "archived": false},
+				{"id": 4, "path": "Shared", "path_with_namespace": "External/Shared", "archived": false}
+			]`)
+		}))
+		t.Cleanup(server.Close)
+
+		client := newTestClient(t, server.URL)
+		preview, err := client.PreviewNamespace(t.Context(), "org/subgroup", PreviewOptions{Limit: 10})
+		require.NoError(err)
+
+		assert.Equal([]string{"/api/v4/groups/org%2Fsubgroup/projects"}, paths)
+		assert.Equal(4, preview.ScannedCount)
+		assert.Equal(2, preview.ReturnedCount)
+		require.Len(preview.Repositories, 2)
+		assert.Equal("Org/SubGroup", preview.Repositories[0].Ref.Owner)
+		assert.Equal("Repo-One", preview.Repositories[0].Ref.Name)
+		assert.Equal("Org/SubGroup/Repo-One", preview.Repositories[0].Ref.RepoPath)
+		assert.Equal("Org/SubGroup/Deep", preview.Repositories[1].Ref.Owner)
+		assert.Equal("Nested", preview.Repositories[1].Ref.Name)
+		assert.Equal("Org/SubGroup/Deep/Nested", preview.Repositories[1].Ref.RepoPath)
+	})
+
+	t.Run("user fallback", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.EscapedPath() {
+			case "/api/v4/groups/alice/projects":
+				http.NotFound(w, r)
+			case "/api/v4/users/alice/projects":
+				writeJSON(w, `[
+					{"id": 10, "path": "Tool", "path_with_namespace": "Alice/Tool", "archived": false},
+					{"id": 11, "path": "Other", "path_with_namespace": "Alice-Bot/Other", "archived": false},
+					{"id": 12, "path": "Foreign", "path_with_namespace": "Someone/Foreign", "archived": false}
+				]`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client := newTestClient(t, server.URL)
+		preview, err := client.PreviewNamespace(t.Context(), "alice", PreviewOptions{Limit: 10})
+		require.NoError(err)
+
+		assert.Equal(3, preview.ScannedCount)
+		assert.Equal(1, preview.ReturnedCount)
+		require.Len(preview.Repositories, 1)
+		assert.Equal("Alice", preview.Repositories[0].Ref.Owner)
+		assert.Equal("Tool", preview.Repositories[0].Ref.Name)
+		assert.Equal("Alice/Tool", preview.Repositories[0].Ref.RepoPath)
+	})
+
+	t.Run("path boundary excludes sibling prefix", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.EscapedPath() != "/api/v4/groups/org%2Fsub/projects" {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, `[
+				{"id": 20, "path": "repo", "path_with_namespace": "Org/Sub-Other/repo", "archived": false},
+				{"id": 21, "path": "repo", "path_with_namespace": "Org/Sub/repo", "archived": false}
+			]`)
+		}))
+		t.Cleanup(server.Close)
+
+		client := newTestClient(t, server.URL)
+		preview, err := client.PreviewNamespace(t.Context(), "org/sub", PreviewOptions{Limit: 10})
+		require.NoError(err)
+
+		assert.Equal(2, preview.ScannedCount)
+		assert.Equal(1, preview.ReturnedCount)
+		require.Len(preview.Repositories, 1)
+		assert.Equal("Org/Sub/repo", preview.Repositories[0].Ref.RepoPath)
+	})
+}
+
 func TestPreviewNamespaceHonorsCancellationAndForegroundTimeout(t *testing.T) {
 	t.Run("canceled context returns before request", func(t *testing.T) {
 		requested := false

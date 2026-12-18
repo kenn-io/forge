@@ -39,7 +39,8 @@ func (c *Client) repositoryPermissions(ctx context.Context, workspace string) (m
 	if !strings.Contains(token, ":") {
 		return nil, nil
 	}
-	if cached, ok := c.permissionWorkspaces[workspace]; ok && time.Now().Before(cached.expires) {
+	cacheKey := strings.ToLower(workspace)
+	if cached, ok := c.permissionWorkspaces[cacheKey]; ok && time.Now().Before(cached.expires) {
 		return cached.grants, nil
 	}
 	type permission struct {
@@ -66,7 +67,7 @@ func (c *Client) repositoryPermissions(ctx context.Context, workspace string) (m
 		}
 		grants[id] = row.Permission == "write" || row.Permission == "admin"
 	}
-	c.permissionWorkspaces[workspace] = permissionSnapshot{expires: time.Now().Add(5 * time.Minute), grants: grants}
+	c.permissionWorkspaces[cacheKey] = permissionSnapshot{expires: time.Now().Add(5 * time.Minute), grants: grants}
 	return grants, nil
 }
 

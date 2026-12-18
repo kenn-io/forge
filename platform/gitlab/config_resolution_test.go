@@ -49,3 +49,39 @@ func TestConfiguredGlobResolutionIncludesArchivedProjects(t *testing.T) {
 	require.Contains(byName, "one")
 	assert.False(byName["one"].Archived)
 }
+
+func TestConfiguredGlobResolutionMatchesNamespaceCaseInsensitively(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/api/v4/groups/org%2Fsubgroup/projects" {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, `[
+			{"id": 1, "path": "Alpha", "path_with_namespace": "Org/SubGroup/Alpha", "archived": false},
+			{"id": 2, "path": "Beta", "path_with_namespace": "Org/SubGroup-Other/Beta", "archived": false},
+			{"id": 3, "path": "Shared", "path_with_namespace": "Other/Shared", "archived": false}
+		]`)
+	}))
+	t.Cleanup(server.Close)
+
+	client := newTestClient(t, server.URL)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+
+	status, refs, err := ghsync.ResolveConfiguredRepoWithRegistry(
+		t.Context(), registry, config.Repo{
+			Platform:     "gitlab",
+			PlatformHost: "gitlab.example.com",
+			Owner:        "org/subgroup",
+			Name:         "*",
+		},
+	)
+	require.NoError(err)
+	assert.Equal(1, status.MatchedRepoCount)
+	require.Len(refs, 1)
+	assert.Equal("Org/SubGroup", refs[0].Owner)
+	assert.Equal("Alpha", refs[0].Name)
+	assert.Equal("Org/SubGroup/Alpha", refs[0].RepoPath)
+}

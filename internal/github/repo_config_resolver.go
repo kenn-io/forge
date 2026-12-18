@@ -405,7 +405,7 @@ func appendExpandedRepo(
 	repo RepoRef,
 ) {
 	repo = canonicalRepoRef(repo)
-	key := string(repoPlatform(repo)) + "\x00" + repo.PlatformHost + "\x00" + repo.Owner + "\x00" + repo.Name
+	key := expandedRepoRouteKey(repo)
 	if _, ok := seen[key]; ok {
 		return
 	}
@@ -438,7 +438,7 @@ func NewExpandedRepoSet() *ExpandedRepoSet {
 func expandedRepoRouteKey(repo RepoRef) string {
 	canonical := canonicalRepoRef(repo)
 	return string(repoPlatform(canonical)) + "\x00" + canonical.PlatformHost +
-		"\x00" + canonical.Owner + "\x00" + canonical.Name
+		"\x00" + strings.ToLower(canonical.Owner) + "\x00" + strings.ToLower(canonical.Name)
 }
 
 func expandedRepoIdentityKey(repo RepoRef) string {

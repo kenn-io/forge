@@ -2456,6 +2456,51 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 	}
 }
 
+func TestHandlePreviewReposGitLabCaseInsensitiveNamespace(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.EscapedPath() {
+		case "/api/v4/groups/org%2Fsubgroup/projects":
+			fmt.Fprint(w, `[
+				{"id":10,"path":"Alpha","path_with_namespace":"Org/SubGroup/Alpha"},
+				{"id":11,"path":"Beta","path_with_namespace":"Org/SubGroup/Deep/Beta"},
+				{"id":12,"path":"Other","path_with_namespace":"Org/SubGroup-Other/Other"},
+				{"id":13,"path":"Shared","path_with_namespace":"External/Shared"}
+			]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	provider, err := gitlab.NewClient("gitlab.example.com", serverfake.TestTokenSource("token"),
+		gitlab.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlab.WithTransport(http.DefaultTransport))
+	require.NoError(t, err)
+	srv, _, _, _ := setupTestServerWithConfigProviders(t, "", &serverfake.MockGH{}, provider)
+	client := servertest.SetupTestClientWithBaseURL(t, srv, "http://127.0.0.1:8091")
+
+	want := []string{"Org/SubGroup/Alpha", "Org/SubGroup/Deep/Beta"}
+	for _, tc := range []struct {
+		owner, pattern string
+	}{
+		{"org", "subgroup"},
+		{"org/subgroup", "*"},
+	} {
+		resp, err := client.HTTP.PreviewReposWithResponse(t.Context(), &generated.PreviewReposRequestOptions{
+			Body: &generated.PreviewReposBody{
+				Provider: "gitlab", Host: new(provider.Host()), Owner: tc.owner, Pattern: tc.pattern,
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, resp.JSON200, "%s", resp.Body)
+		var paths []string
+		for _, repo := range resp.JSON200.Repos {
+			paths = append(paths, repo.RepoPath)
+		}
+		assert.ElementsMatch(t, want, paths, "%s/%s", tc.owner, tc.pattern)
+	}
+}
+
 func TestHandlePreviewReposSupportsForgejoOrgFallback(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

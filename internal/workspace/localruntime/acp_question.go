@@ -111,14 +111,12 @@ func (a *ACP) answerRestoredQuestionLocked(command ACPCommand, e ACPElicitation,
 			if idle && len(a.state.Queue) == 0 {
 				a.state.QueuePaused = false
 			}
-			front := idle && a.state.QueuePaused
-			a.enqueueLocked(ACPQueuedPrompt{Text: strings.TrimSpace(text.String()), Sender: ACPSender{Kind: ACPSenderUser}}, front)
-			if front {
-				id := a.state.Queue[0].ID
-				a.goLocked(func() { a.drainQueue(id) })
-			} else {
-				a.goLocked(a.drain)
-			}
+			a.enqueueLocked(ACPQueuedPrompt{
+				Text:            strings.TrimSpace(text.String()),
+				Sender:          ACPSender{Kind: ACPSenderUser},
+				sendWhilePaused: a.state.QueuePaused,
+			}, false)
+			a.goLocked(a.drain)
 		}
 	}
 	a.state.Elicitations = slices.DeleteFunc(a.state.Elicitations, func(q ACPElicitation) bool { return q.ID == e.ID })

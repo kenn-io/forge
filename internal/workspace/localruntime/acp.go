@@ -386,6 +386,9 @@ type ACPQueuedPrompt struct {
 	// Refused is why this queued prompt could not be sent. It waits at the
 	// head of the paused queue until a person retries, edits, or removes it.
 	Refused string `json:"refused,omitempty"`
+	// A restored answer can run ahead of a paused backlog until the
+	// next stop, failure or reload. This permission stays with the owner.
+	sendWhilePaused bool
 }
 
 // Sender kinds. People use Forge's own clients; coordinators are agents that
@@ -1032,15 +1035,14 @@ var errACPQueueChanged = errors.New("the queue changed")
 // still the head of the queue: recording it as sending reserves it under the
 // same lock, so a withdrawal or a move either lands first or is refused. A
 // prompt sent at once that finds the chat busy queues instead.
-func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool, sendPausedID string) error {
+func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 	submissionID, images, generation := prompt.ID, prompt.Images, prompt.Generation
 	a.persistMu.Lock()
 	a.mu.Lock()
 	// A queued prompt was checked when it was queued and runs whoever holds
 	// the chat now; it only needs to still be the head of a queue nobody
 	// stopped. A prompt sent at once checks its sender's generation again.
-	paused := a.state.QueuePaused && (sendPausedID == "" || sendPausedID != submissionID)
-	if queued && (paused || len(a.state.Queue) == 0 || a.state.Queue[0].ID != submissionID ||
+	if queued && (!a.queueReadyLocked() || a.state.Queue[0].ID != submissionID ||
 		slices.Contains(a.state.Withdrawn, submissionID)) {
 		a.mu.Unlock()
 		a.persistMu.Unlock()
@@ -1130,7 +1132,7 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool, sendPausedI
 		}
 		// The prompt was accepted, so it waits at the head of the queue for a
 		// person to resume it rather than failing.
-		a.state.QueuePaused = true
+		a.pauseQueueLocked()
 		a.enqueueLocked(prompt, true)
 		a.mu.Unlock()
 		a.saveTakenEffect("queueing a prompt")

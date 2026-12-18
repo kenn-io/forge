@@ -401,23 +401,62 @@ func TestACPOtherFormsStayWithTheirOwner(t *testing.T) {
 }
 
 func TestACPRecoveredAnswerBypassesPausedBacklog(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		agent, peer := newScriptedACP(t)
-		agent.state.QueuePaused = true
-		agent.state.Queue = []ACPQueuedPrompt{{ID: "later", Text: "later"}}
-		agent.state.Elicitations = []ACPElicitation{{ID: "old-q1", Message: "Color?", Schema: ACPElicitationSchema{Properties: map[string]any{"question_0": map[string]any{"type": "string"}}}}}
-		require.NoError(t, agent.Command(ACPCommand{Type: "elicitation", ID: "old-q1", Action: "accept", Content: jsontext.Value(`{"question_0":"Blue"}`)}))
-		synctest.Wait()
-		require.Len(t, peer.params(acpsdk.AgentMethodSessionPrompt), 1)
-		peer.endTurn(acpsdk.StopReasonEndTurn)
-		synctest.Wait()
-		state := publishedACPState(t, agent)
-		require.Len(t, state.Messages, 1)
-		assert.Contains(t, state.Messages[0].Text, "Blue")
-		require.Len(t, state.Queue, 1)
-		assert.Equal(t, "later", state.Queue[0].ID)
-		assert.True(t, state.QueuePaused)
-	})
+	first := ACPCommand{Type: "elicitation", ID: "old-q1", Action: "accept", Content: jsontext.Value(`{"question_0":"Blue"}`)}
+	second := ACPCommand{Type: "elicitation", ID: "old-q2", Action: "accept", Content: jsontext.Value(`{"question_0":"Circle"}`)}
+	for _, timing := range []string{"during first turn", "before first send", "stop before first send"} {
+		t.Run(timing, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				agent, peer := queuedACP(t, "later")
+				schema := ACPElicitationSchema{Properties: map[string]any{"question_0": map[string]any{"type": "string"}}}
+				agent.state.Elicitations = []ACPElicitation{
+					{ID: first.ID, Message: "Color?", Schema: schema},
+					{ID: second.ID, Message: "Shape?", Schema: schema},
+				}
+				// Hold off the send reservation until the chosen command lands.
+				agent.turnMu.Lock()
+				require.NoError(t, agent.Command(first))
+				switch timing {
+				case "before first send":
+					require.NoError(t, agent.Command(second))
+				case "stop before first send":
+					require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
+				}
+				agent.turnMu.Unlock()
+				synctest.Wait()
+
+				if timing == "stop before first send" {
+					require.Empty(t, peer.params(acpsdk.AgentMethodSessionPrompt))
+				} else {
+					require.Len(t, peer.params(acpsdk.AgentMethodSessionPrompt), 1)
+				}
+				require.NoError(t, agent.Command(second))
+				require.NoError(t, agent.Command(second), "retry")
+				synctest.Wait()
+				want := []string{"Blue", "Circle"}
+				if timing == "stop before first send" {
+					want = []string{"Circle"}
+				}
+				for i, answer := range want {
+					requests := peer.params(acpsdk.AgentMethodSessionPrompt)
+					require.Len(t, requests, i+1)
+					assert.Contains(t, string(requests[i]), answer)
+					peer.endTurn(acpsdk.StopReasonEndTurn)
+					synctest.Wait()
+				}
+				state := publishedACPState(t, agent)
+				assert.Len(t, state.Messages, len(want))
+				assert.Empty(t, state.Elicitations)
+				assert.True(t, state.QueuePaused)
+				if timing == "stop before first send" {
+					require.Len(t, state.Queue, 2)
+					assert.Contains(t, state.Queue[0].Text, "Blue")
+				} else {
+					require.Len(t, state.Queue, 1)
+				}
+				assert.Equal(t, "later", state.Queue[len(state.Queue)-1].ID)
+			})
+		})
+	}
 }
 
 func TestACPIdenticalQuestionsBlockBothCalls(t *testing.T) {

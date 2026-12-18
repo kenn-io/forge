@@ -121,7 +121,7 @@ func (a *ACP) submit(command ACPCommand) error {
 	if a.beforePromptStart != nil {
 		a.beforePromptStart()
 	}
-	return a.startPromptLocked(prompt, false, "")
+	return a.startPromptLocked(prompt, false)
 }
 
 // submittedLocked makes retried submissions idempotent across the transcript,
@@ -162,7 +162,14 @@ func (a *ACP) enqueueLocked(prompt ACPQueuedPrompt, front bool) {
 	if prompt.ID == "" {
 		prompt.ID = "queued-" + rand.Text()
 	}
-	if front {
+	if prompt.sendWhilePaused {
+		// Preserve the order of answers even before the first send starts.
+		i := 0
+		for i < len(a.state.Queue) && a.state.Queue[i].sendWhilePaused {
+			i++
+		}
+		a.state.Queue = slices.Insert(a.state.Queue, i, prompt)
+	} else if front {
 		a.state.Queue = slices.Insert(a.state.Queue, 0, prompt)
 	} else {
 		a.state.Queue = append(a.state.Queue, prompt)
@@ -273,23 +280,28 @@ func (a *ACP) resumeQueue(generation uint64) error {
 	return nil
 }
 
+func (a *ACP) pauseQueueLocked() {
+	a.state.QueuePaused = true
+	for i := range a.state.Queue {
+		a.state.Queue[i].sendWhilePaused = false
+	}
+}
+
+// Read the current head again at send reservation in case Stop intervened.
+func (a *ACP) queueReadyLocked() bool {
+	return len(a.state.Queue) > 0 && (!a.state.QueuePaused || a.state.Queue[0].sendWhilePaused)
+}
+
 // drain sends the head of the queue when the chat is idle. It sends one
 // prompt; the end of that turn drains the next. A head withdrawn or moved
 // back while drain was reading it is skipped for the new head.
 func (a *ACP) drain() {
-	a.drainQueue("")
-}
-
-// A person answering a recovered question may send that one prompt past
-// a pause. Recheck its ID when reserving the head in startPromptLocked.
-func (a *ACP) drainQueue(sendPausedID string) {
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	for {
 		a.mu.Lock()
 		dropped := a.dropUnrunnableQueueHeadLocked()
-		idle := !a.state.Connected || a.state.Busy || a.state.Configuring || a.state.Steering ||
-			len(a.state.Queue) == 0 || (a.state.QueuePaused && (sendPausedID == "" || a.state.Queue[0].ID != sendPausedID))
+		idle := !a.state.Connected || a.state.Busy || a.state.Configuring || a.state.Steering || !a.queueReadyLocked()
 		var next ACPQueuedPrompt
 		if !idle {
 			next = a.state.Queue[0]
@@ -306,7 +318,7 @@ func (a *ACP) drainQueue(sendPausedID string) {
 		if idle {
 			return
 		}
-		err := a.startPromptLocked(next, true, sendPausedID)
+		err := a.startPromptLocked(next, true)
 		if errors.Is(err, errACPQueueChanged) {
 			continue
 		}
@@ -317,7 +329,7 @@ func (a *ACP) drainQueue(sendPausedID string) {
 			if len(a.state.Queue) > 0 && a.state.Queue[0].ID == next.ID {
 				a.state.Queue[0].Refused = acpRefusedReason(next.ID, err)
 			}
-			a.state.QueuePaused = true
+			a.pauseQueueLocked()
 			a.changedLocked()
 			a.mu.Unlock()
 		}
@@ -345,7 +357,7 @@ func (a *ACP) finishTurn(completed <-chan acpTurnResult) {
 		a.setErrorLocked(result.err)
 	}
 	if result.err != nil || result.stopReason != acpsdk.StopReasonEndTurn {
-		a.state.QueuePaused = true
+		a.pauseQueueLocked()
 	}
 	if a.external != nil && (result.err != nil || result.stopReason != acpsdk.StopReasonEndTurn) {
 		// A stop or failure ends the agent's own turn too; waiting for an
@@ -697,7 +709,7 @@ func (a *ACP) finishSteerPrompt(id string, completed <-chan acpTurnResult) {
 		a.setErrorLocked(result.err)
 	}
 	if result.err != nil || result.stopReason != acpsdk.StopReasonEndTurn {
-		a.state.QueuePaused = true
+		a.pauseQueueLocked()
 	}
 	a.external.result = result
 	a.threadStatus = "idle"
@@ -738,7 +750,7 @@ func (a *ACP) requeueSteersLocked(headMayHaveRun bool) {
 		a.state.Stopping = false
 	}
 	if !a.state.Connected {
-		a.state.QueuePaused = true
+		a.pauseQueueLocked()
 	}
 	a.changedLocked()
 }

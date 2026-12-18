@@ -241,7 +241,7 @@ func (a *ACP) cancel(generation uint64) error {
 // questions are answered as cancelled.
 func (a *ACP) stopTurnLocked() {
 	a.cancelling = true
-	a.state.QueuePaused = true
+	a.pauseQueueLocked()
 	a.state.Stopping = a.state.Busy || a.state.Steering
 	a.clearPendingLocked()
 }

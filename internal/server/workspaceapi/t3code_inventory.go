@@ -193,12 +193,19 @@ func (s *Handler) reportT3CodeThreadActivity(
 	state := agentactivity.State(thread.WorkspaceActivity(now))
 	var errs []error
 	reported := false
+	completedAt := thread.CompletionTime()
 	for i, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, []string{session.SessionKey}) {
 		switch {
-		case i == 0 && state == agentactivity.StateDone && report.State == state:
-			// Reports are newest first. Keep a Stop hook's timestamp unless
-			// a later run has already superseded that completion.
-			reported = true
+		case thread != nil && state == agentactivity.StateDone && report.State == state:
+			// A Stop hook may precede T3's completion of the same run.
+			// Copy its time to the thread so it survives SessionEnd.
+			if i == 0 && (!completedAt.After(report.UpdatedAt) ||
+				(thread.LatestRunStartedAt != nil && !thread.LatestRunStartedAt.After(report.UpdatedAt))) {
+				completedAt = report.UpdatedAt
+			}
+			if report.Agent == agent && !completedAt.After(report.UpdatedAt) {
+				reported = true
+			}
 		case report.State == state:
 			// Let a working hook's next Stop take effect immediately.
 			reported = reported || report.Agent == agent || state == agentactivity.StateWorking
@@ -206,7 +213,9 @@ func (s *Handler) reportT3CodeThreadActivity(
 			errs = append(errs, s.agentActivity.Remove(report.Agent, report.SessionID, session.SessionKey))
 		}
 	}
-	if state != "" && !reported {
+	if state == agentactivity.StateDone && !reported {
+		errs = append(errs, s.agentActivity.RecordDoneAt(agent, session.T3CodeThreadID, session.SessionKey, ws.WorktreePath, completedAt))
+	} else if state != "" && !reported {
 		errs = append(errs, s.agentActivity.Record(agent, session.T3CodeThreadID, session.SessionKey, ws.WorktreePath, state))
 	}
 	return errors.Join(errs...)

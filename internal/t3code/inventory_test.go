@@ -144,5 +144,5 @@ func TestShellPatchesPreserveAbsentFieldsAndClearNulls(t *testing.T) {
 		require.Equal(t, thread.ID, id)
 		states = append(states, thread.WorkspaceActivity(now))
 	}
-	assert.Equal(t, []string{"working", "input", "working", "done"}, states)
+	assert.Equal(t, []string{"working", "input", "working", "done", "done"}, states)
 }

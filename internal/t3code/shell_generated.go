@@ -98,6 +98,7 @@ type ThreadShell struct {
 	SettledOverride          *string                `json:"settledOverride"`
 	SnoozedUntil             *time.Time             `json:"snoozedUntil"`
 	SnoozedAt                *time.Time             `json:"snoozedAt"`
+	LatestRunStartedAt       *time.Time             `json:"latestRunStartedAt"`
 	LatestRunCompletedAt     *time.Time             `json:"latestRunCompletedAt"`
 	PendingRuntimeRequest    *RuntimeRequestSummary `json:"pendingRuntimeRequest"`
 	PendingGuestMessageCount int64                  `json:"pendingGuestMessageCount"`

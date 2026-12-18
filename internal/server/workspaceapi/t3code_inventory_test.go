@@ -553,6 +553,36 @@ func TestMappedT3CodeThreadShowsWorkWithoutHooks(t *testing.T) {
 	assert.Equal(t, completedAt, list.Body.Workspaces[0].AgentStateUpdatedAt)
 }
 
+func TestT3CodeCompletionWhileForgeWasStopped(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	root := t.TempDir()
+	completion := func() string {
+		t.Helper()
+		f.handler.agentActivity = agentactivity.NewStoreWithClock(root, f.now)
+		f.pass(t)
+		require.Len(t, f.sessions(t), 1)
+		list, err := f.handler.listWorkspaces(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, list.Body.Workspaces, 1)
+		ws := list.Body.Workspaces[0]
+		require.Equal(t, "done", derefString(ws.AgentState))
+		return derefString(ws.AgentStateUpdatedAt)
+	}
+	f.setThread(f.worktree, map[string]any{"latestRunCompletedAt": f.now()})
+	first := completion()
+	require.NotEmpty(t, first)
+	require.Equal(t, first, completion(), "reloading the same turn preserves its acknowledgement")
+
+	// Forge never saw this turn running and received no hooks.
+	completedAt := f.now()
+	f.setThread(f.worktree, map[string]any{"latestRunCompletedAt": completedAt})
+	second := completion()
+	require.NotEqual(t, first, second, "a new completion needs a new sidebar acknowledgement")
+	require.Equal(t, formatAgentActivityUpdatedAt(completedAt), second)
+	require.Equal(t, second, completion())
+}
+
 func TestT3CodeSnapshotWorkEnds(t *testing.T) {
 	setup := func(t *testing.T) (*t3InventoryFixture, string) {
 		t.Helper()
@@ -598,6 +628,23 @@ func TestT3CodeSnapshotWorkEnds(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, agentactivity.StateDone, next.State)
 		assert.True(t, next.UpdatedAt.After(snapshot.UpdatedAt))
+	})
+	t.Run("session end preserves the acknowledged Stop", func(t *testing.T) {
+		f, key := setup(t)
+		f.hookEvent(t, "Stop", t3CodeHeaders())
+		stop, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		require.Equal(t, agentactivity.StateDone, stop.State)
+		f.setThread(f.worktree, map[string]any{
+			"latestRunStartedAt":   stop.UpdatedAt.Add(-time.Minute),
+			"latestRunCompletedAt": stop.UpdatedAt.Add(time.Second),
+		})
+		f.pass(t)
+		f.hookEvent(t, "SessionEnd", t3CodeHeaders())
+		f.pass(t)
+		after, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		require.Equal(t, stop, after)
 	})
 	t.Run("server gone after a temporary failure", func(t *testing.T) {
 		f, key := setup(t)

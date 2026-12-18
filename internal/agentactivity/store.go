@@ -208,6 +208,16 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 // hook, such as an ACP connection. A repeated completion keeps its original
 // timestamp so an acknowledged done does not reappear as new.
 func (s *Store) Record(agent, sessionID, runtimeSessionKey, cwd string, state State) error {
+	return s.record(agent, sessionID, runtimeSessionKey, cwd, state, time.Time{})
+}
+
+// RecordDoneAt records a known completion even when no working report
+// separated this turn from the previous one.
+func (s *Store) RecordDoneAt(agent, sessionID, runtimeSessionKey, cwd string, at time.Time) error {
+	return s.record(agent, sessionID, runtimeSessionKey, cwd, StateDone, at)
+}
+
+func (s *Store) record(agent, sessionID, runtimeSessionKey, cwd string, state State, completedAt time.Time) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
@@ -230,7 +240,9 @@ func (s *Store) Record(agent, sessionID, runtimeSessionKey, cwd string, state St
 		Agent: agent, SessionID: sessionID, RuntimeSessionKey: runtimeSessionKey,
 		CWD: canonicalCWD, State: state, UpdatedAt: s.now().UTC(),
 	}
-	if state == StateDone {
+	if !completedAt.IsZero() {
+		report.UpdatedAt = completedAt.UTC()
+	} else if state == StateDone {
 		previous, ok := s.previousReport(agent, sessionID, runtimeSessionKey)
 		if ok && previous.State == StateDone {
 			report.UpdatedAt = previous.UpdatedAt

@@ -579,6 +579,25 @@ func TestT3CodeSnapshotWorkEnds(t *testing.T) {
 		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
 		require.True(t, ok)
 		assert.Equal(t, agentactivity.StateDone, snapshot.State)
+
+		f.setThread(f.worktree, nil)
+		f.pass(t)
+		list, err := f.handler.listWorkspaces(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, list.Body.Workspaces, 1)
+		ws := list.Body.Workspaces[0]
+		require.Equal(t, "done", derefString(ws.AgentState))
+		assert.Equal(t, formatAgentActivityUpdatedAt(snapshot.UpdatedAt), derefString(ws.AgentStateUpdatedAt))
+
+		// An older Stop must not hide a later turn that has no hooks.
+		f.setThread(f.worktree, map[string]any{"status": "running"})
+		f.pass(t)
+		f.setThread(f.worktree, nil)
+		f.pass(t)
+		next, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		assert.Equal(t, agentactivity.StateDone, next.State)
+		assert.True(t, next.UpdatedAt.After(snapshot.UpdatedAt))
 	})
 	t.Run("server gone after a temporary failure", func(t *testing.T) {
 		f, key := setup(t)

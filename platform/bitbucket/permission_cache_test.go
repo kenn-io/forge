@@ -113,3 +113,30 @@ func TestIncompletePermissionInventoryIsNotCached(t *testing.T) {
 	assert.True(t, *repo.ViewerCanMerge)
 	assert.Equal(t, 2, calls, "failed pagination must retry the full inventory")
 }
+
+func TestPermissionInventoryCacheIsCaseInsensitiveOnWorkspace(t *testing.T) {
+	permissionCalls := 0
+	c := client(t, "user@example.test:token", func(r *http.Request) (int, string) {
+		switch r.URL.Path {
+		case "/2.0/repositories/TEAM", "/2.0/repositories/team":
+			return 200, `{"values":[{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}]}`
+		case "/2.0/user/workspaces/TEAM/permissions/repositories", "/2.0/user/workspaces/team/permissions/repositories":
+			permissionCalls++
+			return 200, `{"values":[{"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}"},"permission":"write"}]}`
+		default:
+			require.FailNow(t, "unexpected endpoint", "%s", r.URL)
+			return 500, `{}`
+		}
+	})
+
+	repos, err := c.ListRepositories(t.Context(), "TEAM", platform.RepositoryListOptions{})
+	require.NoError(t, err)
+	require.Len(t, repos, 1)
+	assert.True(t, *repos[0].ViewerCanMerge)
+
+	repos, err = c.ListRepositories(t.Context(), "team", platform.RepositoryListOptions{})
+	require.NoError(t, err)
+	require.Len(t, repos, 1)
+	assert.True(t, *repos[0].ViewerCanMerge)
+	assert.Equal(t, 1, permissionCalls)
+}

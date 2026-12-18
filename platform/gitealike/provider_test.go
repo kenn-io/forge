@@ -277,6 +277,49 @@ func TestProviderFallsBackFromUserToOrgRepositoryImport(t *testing.T) {
 	assert.Equal([]int{1}, transport.orgRepoPages)
 }
 
+func TestProviderListRepositoriesMatchesOwnerCaseInsensitively(t *testing.T) {
+	t.Run("user", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		transport := &fakeTransport{
+			userRepos: [][]RepositoryDTO{{
+				{ID: 1, Owner: UserDTO{UserName: "Alice"}, Name: "Tool", FullName: "Alice/Tool"},
+				{ID: 2, Owner: UserDTO{UserName: "Other"}, Name: "Foreign", FullName: "Other/Foreign"},
+			}},
+		}
+		provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
+
+		repos, err := provider.ListRepositories(t.Context(), "alice", platform.RepositoryListOptions{})
+		require.NoError(err)
+
+		require.Len(repos, 1)
+		assert.Equal("Alice", repos[0].Ref.Owner)
+		assert.Equal("Tool", repos[0].Ref.Name)
+		assert.Equal("Alice/Tool", repos[0].Ref.RepoPath)
+	})
+
+	t.Run("org fallback", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		transport := &fakeTransport{
+			userRepoErr: &HTTPError{StatusCode: 404, Message: "user missing"},
+			orgRepos: [][]RepositoryDTO{{
+				{ID: 10, Owner: UserDTO{UserName: "ForgeOrg"}, Name: "Widget", FullName: "ForgeOrg/Widget"},
+				{ID: 11, Owner: UserDTO{UserName: "ForgeOrg-Other"}, Name: "Extra", FullName: "ForgeOrg-Other/Extra"},
+			}},
+		}
+		provider := NewProvider(platform.KindGitea, "gitea.example.com", transport)
+
+		repos, err := provider.ListRepositories(t.Context(), "forgeorg", platform.RepositoryListOptions{})
+		require.NoError(err)
+
+		require.Len(repos, 1)
+		assert.Equal("ForgeOrg", repos[0].Ref.Owner)
+		assert.Equal("Widget", repos[0].Ref.Name)
+		assert.Equal("ForgeOrg/Widget", repos[0].Ref.RepoPath)
+	})
+}
+
 func TestProviderGetRepositoryLooksUpPinnedIDAndReturnsRenamedRoute(t *testing.T) {
 	tests := []struct {
 		name          string

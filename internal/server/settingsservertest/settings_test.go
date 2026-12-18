@@ -35,6 +35,7 @@ import (
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitealike"
+	"go.kenn.io/forge/platform/gitlab"
 )
 
 func setupTestServerWithConfigProviders(
@@ -2403,6 +2404,56 @@ name = "Project"
 	assert.Equal(updatedAt.Format(time.RFC3339), *resp.Repos[0].PushedAt)
 	assert.NotContains(rr.Body.String(), "Project-Archived")
 	assert.NotContains(rr.Body.String(), "Other")
+}
+
+func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v4/groups/group/projects":
+			fmt.Fprint(w, `[{"id":1,"path_with_namespace":"group/other/team"}]`)
+		case "/api/v4/groups/group/team/projects":
+			fmt.Fprint(w, `[
+				{"id":2,"path_with_namespace":"group/team/alpha"},
+				{"id":3,"path_with_namespace":"group/team/beta"},
+				{"id":4,"path_with_namespace":"group/team/sub/gamma"}
+			]`)
+		case "/api/v4/projects/group/team/alpha":
+			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	provider, err := gitlab.NewClient("gitlab.example.com", serverfake.TestTokenSource("token"),
+		gitlab.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlab.WithTransport(http.DefaultTransport))
+	require.NoError(t, err)
+	srv, _, _, _ := setupTestServerWithConfigProviders(t, "", &serverfake.MockGH{}, provider)
+	client := servertest.SetupTestClientWithBaseURL(t, srv, "http://127.0.0.1:8091")
+
+	all := []string{"group/team/alpha", "group/team/beta", "group/team/sub/gamma"}
+	for _, tc := range []struct {
+		owner, pattern string
+		want           []string
+	}{
+		{"group", "team", all},
+		{"group/team", "*", all},
+		{"group/team", "alpha", []string{"group/team/alpha"}},
+	} {
+		resp, err := client.HTTP.PreviewReposWithResponse(t.Context(), &generated.PreviewReposRequestOptions{
+			Body: &generated.PreviewReposBody{
+				Provider: "gitlab", Host: new(provider.Host()), Owner: tc.owner, Pattern: tc.pattern,
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, resp.JSON200, "%s", resp.Body)
+		var paths []string
+		for _, repo := range resp.JSON200.Repos {
+			paths = append(paths, repo.RepoPath)
+		}
+		assert.ElementsMatch(t, tc.want, paths, "%s/%s", tc.owner, tc.pattern)
+	}
 }
 
 func TestHandlePreviewReposSupportsForgejoOrgFallback(t *testing.T) {

@@ -2,6 +2,7 @@ package accesstest
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -149,6 +150,20 @@ func TestSPAAssetsServePrecompressedRepresentations(t *testing.T) {
 	for _, basePath := range []string{"/", "/app/"} {
 		t.Run(basePath, func(t *testing.T) {
 			srv := servertest.SetupSPAAssetServer(t, basePath, frontend, server.ServerOptions{})
+			t.Run("higher quality on a second header line", func(t *testing.T) {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, basePath+"assets/index-ABC123.js", nil)
+				req.Header.Add("Accept-Encoding", "gzip;q=0.4")
+				req.Header.Add("Accept-Encoding", "br")
+				rr := httptest.NewRecorder()
+				srv.ServeHTTP(rr, req)
+
+				require.Equal(t, http.StatusOK, rr.Code)
+				require.Equal(t, "br", rr.Header().Get("Content-Encoding"))
+				decoded, err := io.ReadAll(brotli.NewReader(rr.Body))
+				require.NoError(t, err)
+				assert.Equal(t, asset, decoded)
+			})
+
 			for _, tc := range []struct {
 				name, method, acceptEncoding, byteRange, wantEncoding string
 				wantStatus                                            int

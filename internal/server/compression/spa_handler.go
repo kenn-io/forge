@@ -101,7 +101,7 @@ func serveCompressedAsset(
 	if r.Method != http.MethodGet || r.Header.Get("Range") != "" {
 		return false
 	}
-	encoding := selectResponseEncoding(r.Header.Get("Accept-Encoding"))
+	encoding := selectResponseEncoding(r.Header)
 	if encoding == "" {
 		return false
 	}

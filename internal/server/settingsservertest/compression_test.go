@@ -29,37 +29,43 @@ func TestHumaResponseCompressionNegotiatesEncodings(t *testing.T) {
 
 	cases := []struct {
 		name           string
-		acceptEncoding string
+		acceptEncoding []string
 		wantEncoding   string
 		decode         func(t *testing.T, body io.Reader) string
 	}{
 		{
 			name:           "brotli preferred when both encodings are accepted equally",
-			acceptEncoding: "br, zstd",
+			acceptEncoding: []string{"br, zstd"},
 			wantEncoding:   "br",
 			decode:         decodeBrotliBody,
 		},
 		{
 			name:           "brotli selected when client gives it higher quality",
-			acceptEncoding: "zstd;q=0.4, br;q=1.0",
+			acceptEncoding: []string{"zstd;q=0.4, br;q=1.0"},
+			wantEncoding:   "br",
+			decode:         decodeBrotliBody,
+		},
+		{
+			name:           "higher quality on a second header line",
+			acceptEncoding: []string{"gzip;q=0.4", "br"},
 			wantEncoding:   "br",
 			decode:         decodeBrotliBody,
 		},
 		{
 			name:           "gzip served to clients that only offer gzip",
-			acceptEncoding: "gzip",
+			acceptEncoding: []string{"gzip"},
 			wantEncoding:   "gzip",
 			decode:         decodeGzipBody,
 		},
 		{
 			name:           "gzip loses to zstd at equal quality",
-			acceptEncoding: "gzip, zstd",
+			acceptEncoding: []string{"gzip, zstd"},
 			wantEncoding:   "zstd",
 			decode:         serverfake.DecodeZstdBody,
 		},
 		{
 			name:           "unsupported encoding is ignored",
-			acceptEncoding: "compress",
+			acceptEncoding: []string{"compress"},
 			wantEncoding:   "",
 			decode: func(t *testing.T, body io.Reader) string {
 				t.Helper()
@@ -73,7 +79,9 @@ func TestHumaResponseCompressionNegotiatesEncodings(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/payload", nil)
-			req.Header.Set("Accept-Encoding", tc.acceptEncoding)
+			for _, value := range tc.acceptEncoding {
+				req.Header.Add("Accept-Encoding", value)
+			}
 			rr := httptest.NewRecorder()
 
 			mux.ServeHTTP(rr, req)

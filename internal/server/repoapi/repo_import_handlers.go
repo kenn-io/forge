@@ -356,6 +356,14 @@ func buildPlatformRepoPreviewRows(
 				),
 			}, nil
 		}
+		if provider == platform.KindGitLab {
+			if !errors.Is(err, platform.ErrNotFound) {
+				return nil, err
+			}
+			// A literal GitLab path can name a subgroup. Listing its parent
+			// would match same-named projects anywhere below that parent.
+			owner, pattern = owner+"/"+pattern, "*"
+		}
 	}
 
 	repos, err := reader.ListRepositories(ctx, owner, platform.RepositoryListOptions{})

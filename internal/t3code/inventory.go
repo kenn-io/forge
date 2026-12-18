@@ -39,8 +39,18 @@ func (t *ThreadShell) WorkspaceActivity(now time.Time) string {
 	switch cmp.Or(t.ActivityRunStatus, t.Status) {
 	case ThreadStatusPreparing, ThreadStatusStarting, ThreadStatusRunning, ThreadStatusWaiting:
 		return "working"
+	case ThreadStatusCompleted:
+		return "done"
 	}
 	return ""
+}
+
+// CompletionTime returns the latest run's completion time, or zero if T3 omitted it.
+func (t *ThreadShell) CompletionTime() time.Time {
+	if t == nil || t.LatestRunCompletedAt == nil {
+		return time.Time{}
+	}
+	return *t.LatestRunCompletedAt
 }
 
 // Settled reports whether the user or T3 Code settled the thread. T3 Code's
@@ -203,6 +213,7 @@ func (i *ThreadInventory) Apply(update *ShellUpdate, now time.Time) (string, err
 			id = update.Thread.ID
 		}
 		before := i.Threads[id].WorkspaceActivity(now)
+		completedAt := i.Threads[id].CompletionTime()
 		switch {
 		case update.Kind == ShellThreadRemoved || update.Location == "archive":
 			delete(i.Threads, id)
@@ -219,7 +230,9 @@ func (i *ThreadInventory) Apply(update *ShellUpdate, now time.Time) (string, err
 			i.put(update.Thread)
 		}
 		// Message and usage updates need no workspace database lookup.
-		if before == i.Threads[id].WorkspaceActivity(now) {
+		// A complete turn may have passed between two "done" updates.
+		if before == i.Threads[id].WorkspaceActivity(now) &&
+			(before != "done" || completedAt.Equal(i.Threads[id].CompletionTime())) {
 			id = ""
 		}
 	}

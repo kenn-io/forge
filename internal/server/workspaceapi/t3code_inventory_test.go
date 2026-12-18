@@ -540,7 +540,47 @@ func TestMappedT3CodeThreadShowsWorkWithoutHooks(t *testing.T) {
 	list, err = f.handler.listWorkspaces(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, list.Body.Workspaces, 1)
-	assert.Nil(t, list.Body.Workspaces[0].AgentState)
+	require.Equal(t, "done", derefString(list.Body.Workspaces[0].AgentState))
+	completedAt := list.Body.Workspaces[0].AgentStateUpdatedAt
+	require.NotNil(t, completedAt)
+
+	// A periodic refresh must not make an acknowledged completion look new.
+	f.pass(t)
+	list, err = f.handler.listWorkspaces(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, list.Body.Workspaces, 1)
+	assert.Equal(t, "done", derefString(list.Body.Workspaces[0].AgentState))
+	assert.Equal(t, completedAt, list.Body.Workspaces[0].AgentStateUpdatedAt)
+}
+
+func TestT3CodeCompletionWhileForgeWasStopped(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	root := t.TempDir()
+	completion := func() string {
+		t.Helper()
+		f.handler.agentActivity = agentactivity.NewStoreWithClock(root, f.now)
+		f.pass(t)
+		require.Len(t, f.sessions(t), 1)
+		list, err := f.handler.listWorkspaces(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, list.Body.Workspaces, 1)
+		ws := list.Body.Workspaces[0]
+		require.Equal(t, "done", derefString(ws.AgentState))
+		return derefString(ws.AgentStateUpdatedAt)
+	}
+	f.setThread(f.worktree, map[string]any{"latestRunCompletedAt": f.now()})
+	first := completion()
+	require.NotEmpty(t, first)
+	require.Equal(t, first, completion(), "reloading the same turn preserves its acknowledgement")
+
+	// Forge never saw this turn running and received no hooks.
+	completedAt := f.now()
+	f.setThread(f.worktree, map[string]any{"latestRunCompletedAt": completedAt})
+	second := completion()
+	require.NotEqual(t, first, second, "a new completion needs a new sidebar acknowledgement")
+	require.Equal(t, formatAgentActivityUpdatedAt(completedAt), second)
+	require.Equal(t, second, completion())
 }
 
 func TestT3CodeSnapshotWorkEnds(t *testing.T) {
@@ -569,6 +609,42 @@ func TestT3CodeSnapshotWorkEnds(t *testing.T) {
 		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
 		require.True(t, ok)
 		assert.Equal(t, agentactivity.StateDone, snapshot.State)
+
+		f.setThread(f.worktree, nil)
+		f.pass(t)
+		list, err := f.handler.listWorkspaces(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, list.Body.Workspaces, 1)
+		ws := list.Body.Workspaces[0]
+		require.Equal(t, "done", derefString(ws.AgentState))
+		assert.Equal(t, formatAgentActivityUpdatedAt(snapshot.UpdatedAt), derefString(ws.AgentStateUpdatedAt))
+
+		// An older Stop must not hide a later turn that has no hooks.
+		f.setThread(f.worktree, map[string]any{"status": "running"})
+		f.pass(t)
+		f.setThread(f.worktree, nil)
+		f.pass(t)
+		next, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		assert.Equal(t, agentactivity.StateDone, next.State)
+		assert.True(t, next.UpdatedAt.After(snapshot.UpdatedAt))
+	})
+	t.Run("session end preserves the acknowledged Stop", func(t *testing.T) {
+		f, key := setup(t)
+		f.hookEvent(t, "Stop", t3CodeHeaders())
+		stop, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		require.Equal(t, agentactivity.StateDone, stop.State)
+		f.setThread(f.worktree, map[string]any{
+			"latestRunStartedAt":   stop.UpdatedAt.Add(-time.Minute),
+			"latestRunCompletedAt": stop.UpdatedAt.Add(time.Second),
+		})
+		f.pass(t)
+		f.hookEvent(t, "SessionEnd", t3CodeHeaders())
+		f.pass(t)
+		after, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{key})
+		require.True(t, ok)
+		require.Equal(t, stop, after)
 	})
 	t.Run("server gone after a temporary failure", func(t *testing.T) {
 		f, key := setup(t)
@@ -624,7 +700,7 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		// The agent asks again once mapped, and the person answers while
 		// Forge is stopped, so no hook says so.
 		f.hookEvent(t, "PermissionRequest", t3CodeHeaders())
-		f.setThread(f.worktree, nil)
+		f.setThread(f.worktree, map[string]any{"status": "idle"})
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})
@@ -653,14 +729,14 @@ func TestMappedT3CodeThreadShowsTheRequestItWaitsOn(t *testing.T) {
 		config := f.handler.configSnapshot()
 		config.AdoptExternalAgents = false
 		f.handler.ApplyConfig(config)
-		f.setThread(f.worktree, nil)
+		f.setThread(f.worktree, map[string]any{"status": "idle"})
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})
 	t.Run("with the T3 Code agent turned off", func(t *testing.T) {
 		f, key := newFixture(t)
 		f.handler.runtime.UpdateTargets(nil)
-		f.setThread(f.worktree, nil)
+		f.setThread(f.worktree, map[string]any{"status": "idle"})
 		f.pass(t)
 		assert.Empty(t, state(t, f, key))
 	})

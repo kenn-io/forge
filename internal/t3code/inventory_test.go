@@ -110,6 +110,7 @@ func TestActivityStateMatchesT3CodeAwareness(t *testing.T) {
 		want   string
 	}{
 		{ThreadShell{Status: "queued"}, ""},
+		{ThreadShell{Status: "completed"}, "done"},
 		{ThreadShell{Status: "preparing"}, "working"},
 		{ThreadShell{Status: "starting"}, "working"},
 		{ThreadShell{Status: "running"}, "working"},
@@ -143,5 +144,5 @@ func TestShellPatchesPreserveAbsentFieldsAndClearNulls(t *testing.T) {
 		require.Equal(t, thread.ID, id)
 		states = append(states, thread.WorkspaceActivity(now))
 	}
-	assert.Equal(t, []string{"working", "input", "working", ""}, states)
+	assert.Equal(t, []string{"working", "input", "working", "done", "done"}, states)
 }

@@ -40,7 +40,7 @@ const snapshot = event.snapshot.properties;
 const row = event.thread.properties;
 const fields = [
   "id", "projectId", "status", "activityRunStatus", "worktreePath", "lineage", "delegatedFrom",
-  "handoff", "settledOverride", "snoozedUntil", "snoozedAt", "latestRunCompletedAt",
+  "handoff", "settledOverride", "snoozedUntil", "snoozedAt", "latestRunStartedAt", "latestRunCompletedAt",
   "pendingRuntimeRequest", "pendingGuestMessageCount", "archivedAt", "deletedAt",
 ];
 // A sparse patch is decoded into the existing row, preserving absent fields.

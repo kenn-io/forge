@@ -84,14 +84,14 @@ func TestDailyIssueCheckRefreshesCommentsEvenWhenParentIsUnchanged(t *testing.T)
 			_, err = syncer.fetchIssueDetail(ctx, repo, repoID, 1)
 			if fail {
 				require.Error(err)
-				assert.Equal(1, syncer.countOverdueDetails(ctx))
+				assert.Len(syncer.overdueDetails(ctx, nil), 1)
 			} else {
 				require.NoError(err)
 				events, err := d.ListIssueEvents(ctx, id)
 				require.NoError(err)
 				require.Len(events, 1)
 				assert.Equal("changed comment", events[0].Body)
-				assert.Zero(syncer.countOverdueDetails(ctx))
+				assert.Empty(syncer.overdueDetails(ctx, nil))
 			}
 		})
 	}
@@ -165,6 +165,11 @@ func TestSyncChecksCommentsOncePerCycleAfterUnchangedDetail(t *testing.T) {
 				assert.Equal(int32(1), mock.listIssueCommentsIfChangedCalls.Load(),
 					"a failed detail comment request must not be retried by the queued pass")
 				assert.Equal(1, syncer.Status().DetailRefreshOverdue, "failed details must remain overdue")
+				details := syncer.Status().WithOverdueItems().OverdueItems
+				require.Len(details, 1)
+				assert.Equal("failed", details[0].Reason)
+				require.NotNil(details[0].LastCheckedAt)
+				assert.Equal(fetched, *details[0].LastCheckedAt)
 
 				mock.listIssueCommentsErr = nil
 				syncer.RunOnce(ctx)
@@ -187,14 +192,15 @@ func TestSyncChecksCommentsOncePerCycleAfterUnchangedDetail(t *testing.T) {
 	}
 }
 
-func TestSyncReportsDailyBacklogWhenBudgetCannotCoverOpenItems(t *testing.T) {
+func TestSyncReportsDailyBacklogWhenBudgetOrProviderBlocksOpenItems(t *testing.T) {
 	t.Parallel()
+	require := require.New(t)
 
 	ctx := t.Context()
 	d := openTestDB(t)
 	repo := RepoRef{Owner: "acme", Name: "widgets", PlatformHost: "github.com"}
 	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", repo.Owner, repo.Name))
-	require.NoError(t, err)
+	require.NoError(err)
 	now := time.Now().UTC()
 	for number, state := range []string{"open", "closed"} {
 		_, err = d.UpsertIssue(ctx, &db.Issue{
@@ -202,15 +208,26 @@ func TestSyncReportsDailyBacklogWhenBudgetCannotCoverOpenItems(t *testing.T) {
 			Title: "Old issue", CreatedAt: now.Add(-48 * time.Hour), UpdatedAt: now.Add(-48 * time.Hour),
 			LastActivityAt: now.Add(-48 * time.Hour), DetailFetchedAt: new(now.Add(-25 * time.Hour)),
 		})
-		require.NoError(t, err)
+		require.NoError(err)
 	}
-	budgets := testBudget(10)
-	budgets["github.com"].Spend(10)
+	budgets := testBudget(1000)
+	budgets["github.com"].Spend(1000)
+	tracker := NewRateTracker(d, "github.com", "host", "rest")
 	mock := &mockClient{listOpenPRsErr: notModifiedErr(), listOpenIssuesErr: notModifiedErr()}
 	syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil,
-		[]RepoRef{repo}, time.Minute, nil, budgets)
+		[]RepoRef{repo}, time.Minute, map[string]*RateTracker{"github.com": tracker}, budgets)
 	syncer.RunOnce(ctx)
-	assert.Equal(t, 1, syncer.Status().DetailRefreshOverdue)
+	require.Equal(1, syncer.Status().DetailRefreshOverdue)
+	require.Equal("budget", syncer.Status().WithOverdueItems().OverdueItems[0].Reason)
+
+	budgets["github.com"].Reset()
+	until := now.Add(time.Hour)
+	tracker.Pause(until)
+	syncer.RunOnce(ctx)
+	items := syncer.Status().WithOverdueItems().OverdueItems
+	require.Len(items, 1)
+	assert.Equal(t, "throttled", items[0].Reason)
+	assert.Equal(t, &until, items[0].ResetAt)
 }
 
 func TestDetailDrainHydratesRecentNeverFetchedBeforeActiveWork(t *testing.T) {
@@ -243,7 +260,7 @@ func TestDetailDrainHydratesRecentNeverFetchedBeforeActiveWork(t *testing.T) {
 	mock.comments = []*gh.IssueComment{}
 	syncer := NewSyncer(map[string]Client{"github.com": mock}, d, nil,
 		[]RepoRef{repo}, time.Minute, nil, budget)
-	require.Equal(1, syncer.countOverdueDetails(ctx))
+	require.Len(syncer.overdueDetails(ctx, nil), 1)
 
 	syncer.drainDetailQueue(ctx, map[string]bool{"github.com": true}, []RepoRef{repo})
 
@@ -252,5 +269,5 @@ func TestDetailDrainHydratesRecentNeverFetchedBeforeActiveWork(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(newPR)
 	assert.NotNil(newPR.DetailFetchedAt, "initial hydration must precede another active-item refresh")
-	assert.Zero(syncer.countOverdueDetails(ctx))
+	assert.Empty(syncer.overdueDetails(ctx, nil))
 }

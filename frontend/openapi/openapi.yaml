@@ -7314,6 +7314,41 @@ components:
       required:
         - available
       type: object
+    OverdueDetail:
+      additionalProperties: false
+      properties:
+        host:
+          type: string
+        kind:
+          enum:
+            - pr
+            - issue
+          type: string
+        last_checked_at:
+          format: date-time
+          type: string
+        number:
+          format: int64
+          type: integer
+        reason:
+          enum:
+            - queued
+            - budget
+            - throttled
+            - failed
+          type: string
+        repository:
+          type: string
+        reset_at:
+          format: date-time
+          type: string
+      required:
+        - host
+        - repository
+        - kind
+        - number
+        - reason
+      type: object
     PRDiffSizePoint:
       additionalProperties: false
       properties:
@@ -11829,6 +11864,10 @@ components:
         last_run_at:
           format: date-time
           type: string
+        overdue_items:
+          items:
+            $ref: "#/components/schemas/OverdueDetail"
+          type: array
         progress:
           type: string
         relay:
@@ -31398,6 +31437,14 @@ paths:
   /sync/status:
     get:
       operationId: get-sync-status
+      parameters:
+        - description: Include items behind the overdue count from the last completed sync.
+          explode: false
+          in: query
+          name: include_overdue
+          schema:
+            description: Include items behind the overdue count from the last completed sync.
+            type: boolean
       responses:
         "200":
           content:

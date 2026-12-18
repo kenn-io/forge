@@ -447,6 +447,9 @@ func TestDisabledIssueCooldownSkipsDetailDrain(t *testing.T) {
 	)
 
 	assert.Zero(int(client.conditionalCalls.Load()))
+	assert.Empty(syncer.overdueDetails(ctx, nil))
+	now = now.Add(repositoryFeatureProbeInterval)
+	assert.Len(syncer.overdueDetails(ctx, nil), 1)
 }
 
 func TestDetailBudgetDenialAbandonsExpiredFeatureProbeReservation(t *testing.T) {
@@ -663,6 +666,10 @@ func TestDisabledPRCooldownDoesNotExhaustIssueDetailBudget(t *testing.T) {
 		),
 	))
 
+	overdue := syncer.overdueDetails(ctx, nil)
+	require.Len(overdue, 1)
+	assert.Equal("issue", overdue[0].Kind)
+	assert.Equal(8, overdue[0].Number)
 	syncer.drainDetailQueue(
 		ctx, map[string]bool{"github.com": true}, syncer.TrackedRepos(),
 	)

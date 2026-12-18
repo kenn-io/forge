@@ -42,7 +42,7 @@ func TestSyncRoutesWithoutProviderSyncerE2E(t *testing.T) {
 	client, err := apiclient.NewWithHTTPClient(ts.URL, ts.Client())
 	require.NoError(err)
 
-	status, err := client.HTTP.GetSyncStatusWithResponse(t.Context())
+	status, err := client.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{})
 	require.NoError(err)
 	require.Equal(http.StatusOK, status.StatusCode, string(status.Body))
 	require.NotNil(status.JSON200)
@@ -173,7 +173,7 @@ func TestAcceptedFullSyncStaysRunningUntilQueuedProviderDataPersistsE2E(t *testi
 		if listCalls.Load() != 2 {
 			return false
 		}
-		status, err := api.HTTP.GetSyncStatusWithResponse(t.Context())
+		status, err := api.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{})
 		if err != nil || status.StatusCode != http.StatusOK ||
 			status.JSON200 == nil || status.JSON200.Running {
 			return false
@@ -418,7 +418,7 @@ func TestSyncListNotModifiedDoesNotChangeRateLimitBudgetE2E(t *testing.T) {
 
 	syncLastRunAt := func() *time.Time {
 		t.Helper()
-		resp, err := api.HTTP.GetSyncStatusWithResponse(t.Context())
+		resp, err := api.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{})
 		require.NoError(err)
 		require.Equal(http.StatusOK, resp.StatusCode, string(resp.Body))
 		require.NotNil(resp.JSON200)
@@ -434,7 +434,7 @@ func TestSyncListNotModifiedDoesNotChangeRateLimitBudgetE2E(t *testing.T) {
 		require.NoError(err)
 		require.Equal(http.StatusAccepted, resp.StatusCode, string(resp.Body))
 		require.Eventually(func() bool {
-			resp, err := api.HTTP.GetSyncStatusWithResponse(t.Context())
+			resp, err := api.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{})
 			if err != nil || resp.StatusCode != http.StatusOK || resp.JSON200 == nil {
 				return false
 			}
@@ -468,7 +468,7 @@ func TestSyncListNotModifiedDoesNotChangeRateLimitBudgetE2E(t *testing.T) {
 	// list request is the one refused by the local ceiling.
 	forcePullRefresh.Store(true)
 	triggerSync()
-	status, err := api.HTTP.GetSyncStatusWithResponse(t.Context())
+	status, err := api.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{})
 	require.NoError(err)
 	require.Equal(http.StatusOK, status.StatusCode, string(status.Body))
 	require.NotNil(status.JSON200)
@@ -587,6 +587,23 @@ func TestSyncItemBudgetExhaustionIdentifiesLocalCeilingE2E(t *testing.T) {
 	require.Equal("github.com", status.LastErrorCeilingKey)
 	require.Equal(budget.ResetAt().UTC().Format(time.RFC3339), status.LastErrorCeilingResetAt)
 	require.Zero(commentRequests.Load(), "the refused request must not reach the provider")
+
+	api, err := apiclient.NewWithHTTPClient(forge.URL, httpClient)
+	require.NoError(err)
+	expanded, err := api.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{
+		Query: &generated.GetSyncStatusQuery{IncludeOverdue: new(true)},
+	})
+	require.NoError(err)
+	require.NotNil(expanded.JSON200)
+	require.Len(expanded.JSON200.OverdueItems, 1)
+	item := expanded.JSON200.OverdueItems[0]
+	require.Equal("acme/widget", item.Repository)
+	require.EqualValues(7, item.Number)
+	require.EqualValues("budget", item.Reason)
+	require.Nil(item.LastCheckedAt)
+	require.NotNil(item.ResetAt)
+	require.True(item.ResetAt.Equal(budget.ResetAt()))
+	require.Empty(syncer.Status().OverdueItems)
 }
 
 func TestGitLabSyncBudgetExhaustionIncludesWindowE2E(t *testing.T) {
@@ -640,7 +657,7 @@ func TestGitLabSyncBudgetExhaustionIncludesWindowE2E(t *testing.T) {
 	t.Cleanup(forge.Close)
 	api, err := apiclient.NewWithHTTPClient(forge.URL, forge.Client())
 	require.NoError(err)
-	status, err := api.HTTP.GetSyncStatusWithResponse(t.Context())
+	status, err := api.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{})
 	require.NoError(err)
 	require.Equal(http.StatusOK, status.StatusCode, string(status.Body))
 	require.NotNil(status.JSON200)

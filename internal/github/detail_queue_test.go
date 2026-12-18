@@ -58,7 +58,7 @@ func TestDetailQueueIgnoresUntrackedOpenItems(t *testing.T) {
 	}
 
 	assert.ElementsMatch(baselineItems, syncer.buildDetailQueueItems(ctx, syncer.TrackedRepos()))
-	assert.Equal(4, syncer.countOverdueDetails(ctx))
+	assert.Len(syncer.overdueDetails(ctx, nil), 4)
 }
 
 func BenchmarkBuildDetailQueueItems(b *testing.B) {

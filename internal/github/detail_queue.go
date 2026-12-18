@@ -14,38 +14,78 @@ import (
 
 // --- Detail Drain ---
 
-// countOverdueDetails reports remaining daily work even when a credential's
-// budget or provider throttle kept its repository out of this pass.
-func (s *Syncer) countOverdueDetails(ctx context.Context) int {
-	now := time.Now()
-	overdue := 0
+// Include daily work even when a credential's budget or provider throttle
+// kept its repository out of this pass. Disabled features have their own probe.
+func (s *Syncer) overdueDetails(ctx context.Context, failed map[string]bool) []OverdueDetail {
+	now := s.nowUTC()
+	var overdue []OverdueDetail
 	for _, item := range s.buildDetailQueueItems(ctx, s.TrackedRepos()) {
-		if item.DetailFetchedAt == nil || now.Sub(*item.DetailFetchedAt) >= dailyRefetchInterval {
-			overdue++
+		if item.DetailFetchedAt != nil && now.Sub(*item.DetailFetchedAt) < dailyRefetchInterval {
+			continue
 		}
+		repo, ok := s.trackedRepoByIdentity(item.Platform, item.RepoOwner, item.RepoName, item.PlatformHost)
+		if !ok || repo.Archived || s.featureCooldowns.inCooldown(repo, item.feature(), now) {
+			continue
+		}
+		detail := OverdueDetail{
+			Repository: platformRepoRef(repo).RepoPath, Host: item.PlatformHost,
+			Kind: "pr", Number: item.Number, LastCheckedAt: item.DetailFetchedAt,
+			Reason: "queued",
+		}
+		if item.Type == QueueItemIssue {
+			detail.Kind = "issue"
+		}
+		if failed[detailFreshnessTarget(item).key] {
+			detail.Reason = "failed"
+		} else if budget, ok := s.BudgetForRepo(repo); ok && !budget.CanSpend(item.WorstCaseCost()) {
+			detail.Reason = "budget"
+			detail.ResetAt = new(budget.ResetAt())
+		} else if ok && !budget.CanSpendPaced(1) {
+			detail.Reason = "budget"
+		} else if reserve := s.reserveVerdictForContext(ctx, repo, QuotaResourceREST, false, true); reserve.exhausted {
+			detail.Reason = "throttled"
+			detail.ResetAt = reserve.resetAt
+		} else if tracker, ok := s.RateTrackerForRepo(repo, "rest"); ok {
+			if until := tracker.PausedUntil(); !until.IsZero() {
+				detail.Reason = "throttled"
+				detail.ResetAt = &until
+			} else if tracker.IsPaused() && !reserve.known {
+				detail.Reason = "throttled"
+				detail.ResetAt = tracker.RetryAt()
+			}
+		}
+		overdue = append(overdue, detail)
 	}
 	return overdue
 }
 
+func (qi QueueItem) feature() string {
+	if qi.Type == QueueItemIssue {
+		return platform.RepositoryFeatureIssues
+	}
+	return platform.RepositoryFeatureMergeRequests
+}
+
 // drainDetailQueue builds a priority queue of items needing detail
-// fetches and processes them within the per-provider/host budget.
+// fetches and processes them within the per-provider/host budget. Return
+// failed item keys so the completed pass can distinguish failures from waits.
 func (s *Syncer) drainDetailQueue(
 	ctx context.Context,
 	eligibleBuckets map[string]bool,
 	repos []RepoRef,
-) {
+) map[string]bool {
 	if len(s.hosts().budgets) == 0 {
-		return
+		return nil
 	}
 
 	items := s.buildDetailQueueItems(ctx, repos)
 	if len(items) == 0 {
-		return
+		return nil
 	}
 
 	queue := BuildQueue(items, time.Now())
 	if len(queue) == 0 {
-		return
+		return nil
 	}
 
 	probedAt := s.nowUTC()
@@ -67,11 +107,7 @@ func (s *Syncer) drainDetailQueue(
 		if budget == nil {
 			continue
 		}
-		feature := platform.RepositoryFeatureMergeRequests
-		if qi.Type == QueueItemIssue {
-			feature = platform.RepositoryFeatureIssues
-		}
-		if s.featureCooldowns.inCooldown(repo, feature, probedAt) {
+		if s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
 			continue
 		}
 		if qi.dailyDue {
@@ -122,9 +158,10 @@ func (s *Syncer) drainDetailQueue(
 	exhausted := make(map[string]bool)
 	repoResolutions := make(repoResolutionCache)
 
+	failed := make(map[string]bool)
 	for i := range queue {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		qi := &queue[i]
 		repo := RepoRef{
@@ -153,10 +190,7 @@ func (s *Syncer) drainDetailQueue(
 		if err != nil || !eligibleBuckets[bucket] {
 			continue
 		}
-		feature := platform.RepositoryFeatureIssues
-		if qi.Type == QueueItemPR {
-			feature = platform.RepositoryFeatureMergeRequests
-		}
+		feature := qi.feature()
 		probe, due := s.beginRepositoryFeatureProbe(ctx, repo, feature)
 		if !due {
 			continue
@@ -254,6 +288,9 @@ func (s *Syncer) drainDetailQueue(
 				itemCtx, repo, repoID, qi.Number,
 			)
 		}
+		if err != nil && !syncBudgetWait(err) {
+			failed[target.key] = true
+		}
 		if err == nil && !degraded.Load() && fingerprint != "" && s.detailReadSince(ctx, target, readStarted) {
 			s.drainFreshness.record(target.key, fingerprint, probedAt)
 		} else if !s.drainFreshness.overflowed(target.key, probedAt) {
@@ -288,6 +325,7 @@ func (s *Syncer) drainDetailQueue(
 			probe.abandon()
 		}
 	}
+	return failed
 }
 
 // buildDetailQueueItems queries the DB for open PRs and issues in the

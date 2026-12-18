@@ -12023,6 +12023,31 @@ func (o *TriggerSyncRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// GetSyncStatusRequestOptions is the options needed to make a request to GetSyncStatus.
+type GetSyncStatusRequestOptions struct {
+	Query *GetSyncStatusQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetSyncStatusRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetSyncStatusRequestOptions) GetQuery() (map[string]any, error) {
+	return paramcodec.Map(o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetSyncStatusRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetSyncStatusRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // CaptureTelemetryEventRequestOptions is the options needed to make a request to CaptureTelemetryEvent.
 type CaptureTelemetryEventRequestOptions struct {
 	Body *CaptureTelemetryEventBody
@@ -14224,7 +14249,7 @@ type ClientInterface interface {
 	UnsetStarredWithResponse(ctx context.Context, options *UnsetStarredRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UnsetStarredResp, error)
 	SetStarredWithResponse(ctx context.Context, options *SetStarredRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SetStarredResp, error)
 	TriggerSyncWithResponse(ctx context.Context, options *TriggerSyncRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TriggerSyncResp, error)
-	GetSyncStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSyncStatusResp, error)
+	GetSyncStatusWithResponse(ctx context.Context, options *GetSyncStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSyncStatusResp, error)
 	CaptureTelemetryEventWithResponse(ctx context.Context, options *CaptureTelemetryEventRequestOptions, reqEditors ...runtime.RequestEditorFn) (*CaptureTelemetryEventResp, error)
 	ExportBrowserTracesWithResponse(ctx context.Context, options *ExportBrowserTracesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ExportBrowserTracesResp, error)
 	WriteTerminalClipboardWithResponse(ctx context.Context, options *WriteTerminalClipboardRequestOptions, reqEditors ...runtime.RequestEditorFn) (*WriteTerminalClipboardResp, error)
@@ -41248,12 +41273,17 @@ func (c *Client) TriggerSyncWithResponse(ctx context.Context, options *TriggerSy
 }
 
 // GetSyncStatus Get sync status
-func (c *Client) GetSyncStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSyncStatusResp, error) {
+func (c *Client) GetSyncStatusWithResponse(ctx context.Context, options *GetSyncStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetSyncStatusResp, error) {
 	var err error
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"include_overdue": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/sync/status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/sync/status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -51998,11 +52028,16 @@ func (c *Client) TriggerSyncRaw(ctx context.Context, httpClient *http.Client, op
 }
 
 // GetSyncStatusRaw returns an unread response. The caller must close its body.
-func (c *Client) GetSyncStatusRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+func (c *Client) GetSyncStatusRaw(ctx context.Context, httpClient *http.Client, options *GetSyncStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"include_overdue": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/sync/status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/sync/status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -60226,16 +60261,21 @@ func NewTriggerSyncRequest(ctx context.Context, baseURL string, options *Trigger
 }
 
 // NewGetSyncStatusRequest constructs a typed request for a caller-owned transport.
-func NewGetSyncStatusRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+func NewGetSyncStatusRequest(ctx context.Context, baseURL string, options *GetSyncStatusRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
 	if err != nil {
 		return nil, err
 	}
 	c := NewClient(apiClient)
 
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"include_overdue": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/sync/status",
-		Method:     "GET",
+		RequestURL:    c.apiClient.GetBaseURL() + "/sync/status",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -61592,6 +61632,22 @@ const (
 	NotificationsSettingsUpdateModeOff    NotificationsSettingsUpdateMode = "off"
 	NotificationsSettingsUpdateModeOn     NotificationsSettingsUpdateMode = "on"
 	NotificationsSettingsUpdateModeSlower NotificationsSettingsUpdateMode = "slower"
+)
+
+type OverdueDetailKind string
+
+const (
+	OverdueDetailKindIssue OverdueDetailKind = "issue"
+	OverdueDetailKindPr    OverdueDetailKind = "pr"
+)
+
+type OverdueDetailReason string
+
+const (
+	OverdueDetailReasonBudget    OverdueDetailReason = "budget"
+	OverdueDetailReasonFailed    OverdueDetailReason = "failed"
+	OverdueDetailReasonQueued    OverdueDetailReason = "queued"
+	OverdueDetailReasonThrottled OverdueDetailReason = "throttled"
 )
 
 // ProblemErrorCode Machine-readable error code. Stable across occurrences.
@@ -65515,6 +65571,11 @@ type TriggerSyncQuery struct {
 
 	// OnlyRepo Optional repository filters to sync exclusively. Accepts repeated provider|platform_host/repo_path values or comma-separated values.
 	OnlyRepo []string `json:"only_repo,omitempty"`
+}
+
+type GetSyncStatusQuery struct {
+	// IncludeOverdue Include items behind the overdue count from the last completed sync.
+	IncludeOverdue *bool `json:"include_overdue,omitempty"`
 }
 
 type GetToolingStatusQuery struct {
@@ -74395,6 +74456,16 @@ type OperationAvailability struct {
 	UnavailableReason  *string `json:"unavailable_reason,omitempty"`
 }
 
+type OverdueDetail struct {
+	Host          string              `json:"host"`
+	Kind          OverdueDetailKind   `json:"kind"`
+	LastCheckedAt *time.Time          `json:"last_checked_at,omitempty"`
+	Number        int64               `json:"number"`
+	Reason        OverdueDetailReason `json:"reason"`
+	Repository    string              `json:"repository"`
+	ResetAt       *time.Time          `json:"reset_at,omitempty"`
+}
+
 type PRDiffSizePoint struct {
 	Additions  int64     `json:"additions"`
 	BaseBranch string    `json:"base_branch"`
@@ -76080,6 +76151,7 @@ type SyncStatus struct {
 	LastErrorCeilingResetAt *time.Time               `json:"last_error_ceiling_reset_at,omitempty"`
 	LastErrorCode           *SyncStatusLastErrorCode `json:"last_error_code,omitempty"`
 	LastRunAt               *time.Time               `json:"last_run_at,omitempty"`
+	OverdueItems            []OverdueDetail          `json:"overdue_items,omitempty"`
 	Progress                *string                  `json:"progress,omitempty"`
 	Relay                   *RelayStatus             `json:"relay,omitempty"`
 	RepoErrors              []RepoSyncProblem        `json:"repo_errors,omitempty"`

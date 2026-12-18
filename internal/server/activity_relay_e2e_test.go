@@ -242,7 +242,7 @@ func TestActivityRelayEndToEnd(t *testing.T) {
 	assert.Equal("Fresh from GitHub", first.Title)
 	assert.Equal("success", first.CIStatus)
 	api := setupTestClient(t, srv)
-	status, err := api.HTTP.GetSyncStatusWithResponse(ctx)
+	status, err := api.HTTP.GetSyncStatusWithResponse(ctx, &generated.GetSyncStatusRequestOptions{})
 	require.NoError(err)
 	require.NotNil(status.JSON200)
 	require.NotNil(status.JSON200.Relay)

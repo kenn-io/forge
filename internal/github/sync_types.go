@@ -29,6 +29,17 @@ type FullSyncStatus struct {
 	LastError            string    `json:"last_error,omitempty"`
 }
 
+// OverdueDetail identifies an open item still awaiting its daily refresh.
+type OverdueDetail struct {
+	Host          string     `json:"host"`
+	Repository    string     `json:"repository"`
+	Kind          string     `json:"kind" enum:"pr,issue"`
+	Number        int        `json:"number"`
+	LastCheckedAt *time.Time `json:"last_checked_at,omitempty"`
+	Reason        string     `json:"reason" enum:"queued,budget,throttled,failed"`
+	ResetAt       *time.Time `json:"reset_at,omitempty"`
+}
+
 // SyncStatus holds the current state of the sync engine.
 type SyncStatus struct {
 	FullSync *FullSyncStatus `json:"full_sync,omitempty"`
@@ -50,8 +61,17 @@ type SyncStatus struct {
 	// before displaying counters or reset details from that row.
 	LastErrorCeilingResetAt string `json:"last_error_ceiling_reset_at,omitempty" format:"date-time"`
 	// DetailRefreshOverdue counts open items whose last successful detail
-	// check is at least a day old (including items never checked).
+	// check is at least a day old or missing, excluding disabled features.
 	DetailRefreshOverdue int `json:"detail_refresh_overdue,omitempty"`
+	// Keep the snapshot off progress events and ordinary status polls.
+	overdueSnapshot []OverdueDetail
+	OverdueItems    []OverdueDetail `json:"overdue_items,omitempty"`
+}
+
+// WithOverdueItems expands the last completed pass without changing the shared status.
+func (status SyncStatus) WithOverdueItems() *SyncStatus {
+	status.OverdueItems = status.overdueSnapshot
+	return &status
 }
 
 func formatRateLimitWait(wait time.Duration) string {

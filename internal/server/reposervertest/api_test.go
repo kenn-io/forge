@@ -373,7 +373,7 @@ func TestAPISyncStatus(t *testing.T) {
 	client := servertest.SetupTestClient(t, srv)
 	syncer.RunOnce(t.Context())
 
-	resp, err := client.HTTP.GetSyncStatusWithResponse(t.Context())
+	resp, err := client.HTTP.GetSyncStatusWithResponse(t.Context(), &generated.GetSyncStatusRequestOptions{})
 	require.NoError(err)
 	require.Equal(http.StatusOK, resp.StatusCode)
 	require.NotNil(resp.JSON200)

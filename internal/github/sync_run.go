@@ -560,6 +560,7 @@ func (s *Syncer) runOnceWithSlot(
 		if terminalStatus != nil && ctx.Err() != nil {
 			// Cancellation cannot establish a fresh backlog count.
 			terminalStatus.DetailRefreshOverdue = s.Status().DetailRefreshOverdue
+			terminalStatus.overdueSnapshot = s.Status().overdueSnapshot
 		}
 		s.runMu.Lock()
 		failure := "sync canceled"
@@ -815,6 +816,7 @@ dispatch:
 		return true
 	})
 
+	var failedDetails map[string]bool
 	// Detail drain: fetch full details for highest-priority items
 	// within the per-host budget. Runs after index scan completes.
 	if !canceled.Load() && ctx.Err() == nil {
@@ -825,7 +827,7 @@ dispatch:
 		// repository left to observe it.
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
 		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
-		s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos)
+		failedDetails = s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos)
 	}
 
 	if !canceled.Load() && ctx.Err() == nil {
@@ -900,6 +902,7 @@ dispatch:
 		})
 	}
 
+	overdue := s.overdueDetails(ctx, failedDetails)
 	terminalStatus = &SyncStatus{
 		Running:                 false,
 		LastRunAt:               time.Now().UTC(),
@@ -907,7 +910,8 @@ dispatch:
 		LastErrorCode:           lastErrorCode,
 		LastErrorCeilingKey:     lastErrorCeilingKey,
 		LastErrorCeilingResetAt: lastErrorCeilingResetAt,
-		DetailRefreshOverdue:    s.countOverdueDetails(ctx),
+		DetailRefreshOverdue:    len(overdue),
+		overdueSnapshot:         overdue,
 	}
 }
 

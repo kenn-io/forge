@@ -130,7 +130,7 @@ func (s *Handlers) ResynchronizeHubProviderState(ctx context.Context) error {
 	if (*s.ProviderSource) == nil || (*s.ProviderSource).Client == nil {
 		return providerplane.ErrHubUnavailable
 	}
-	request, err := generated.NewGetSyncStatusRequest(ctx, "/api/v1")
+	request, err := generated.NewGetSyncStatusRequest(ctx, "/api/v1", &generated.GetSyncStatusRequestOptions{})
 	if err != nil {
 		return err
 	}

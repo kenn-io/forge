@@ -172,7 +172,7 @@ export function createSyncStore(opts: SyncStoreOptions) {
     return Effect.suspend(() => {
       const epoch = receiptEpoch;
       return executeGeneratedApiRequest("GET /sync/status", (client, signal) =>
-        client.SyncService.getSyncStatus({ signal }),
+        client.SyncService.getSyncStatus(undefined, { signal }),
       ).pipe(
         retryIdempotentRead,
         Effect.tapError((failure) =>

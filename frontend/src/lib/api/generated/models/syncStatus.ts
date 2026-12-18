@@ -3,6 +3,7 @@
  */
 import type { FullSyncStatus } from "./fullSyncStatus.ts";
 import type { GitAccessProblem } from "./gitAccessProblem.ts";
+import type { OverdueDetail } from "./overdueDetail.ts";
 import type { RelayStatus } from "./relayStatus.ts";
 import type { RepoSyncProblem } from "./repoSyncProblem.ts";
 import type { SyncStatusLastErrorCode } from "./syncStatusLastErrorCode.ts";
@@ -19,6 +20,7 @@ export interface SyncStatus {
   last_error_ceiling_reset_at?: string;
   last_error_code?: SyncStatusLastErrorCode;
   last_run_at?: string;
+  overdue_items?: OverdueDetail[];
   progress?: string;
   relay?: RelayStatus;
   repo_errors?: RepoSyncProblem[];

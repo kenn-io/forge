@@ -2,7 +2,7 @@
 type: Explanation
 title: "ADR 0004: Quota meter semantics"
 description: "Distinguishes remaining provider quota from local request spend and reserved capacity."
-generated: { by: codex/gpt-5.6-sol, at: "2026-08-12T02:57:07Z", x-model-estimated: true }
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-12T02:57:07Z" }
 ---
 
 # ADR 0004: Quota meter semantics

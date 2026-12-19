@@ -2,7 +2,7 @@
 type: Explanation
 title: "ADR 0002: Focused GitHub first-run activation"
 description: "Records the superseded GitHub-first onboarding flow and its activation rules."
-generated: { by: codex/gpt-5.6-sol, at: "2026-08-07T20:29:24Z", x-model-estimated: true }
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-07T20:29:24Z" }
 ---
 
 # ADR 0002: Focused GitHub first-run activation

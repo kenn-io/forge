@@ -2,7 +2,7 @@
 type: Explanation
 title: "Workspace navigation on high-latency HTTPS"
 description: "Investigates workspace navigation on high-latency HTTPS."
-generated: { by: codex/gpt-6-astra, at: "2026-09-29T01:28:25Z", x-model-estimated: true }
+generated: { by: codex/gpt-6-astra, at: "2026-09-29T01:28:25Z" }
 ---
 
 # Workspace navigation on high-latency HTTPS

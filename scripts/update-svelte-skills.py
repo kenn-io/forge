@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -158,11 +160,87 @@ def normalize_markdown_code_examples(text: str) -> str:
     return text.replace("+++", "")
 
 
+def prose_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
+    fence = ""
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = ""
+        elif opening := re.match(r"`{3,}|~{3,}", stripped):
+            fence = opening[0]
+        elif not line.startswith(("    ", "\t")):
+            yield i, line
+
+
+def has_section(page: Path, fragment: str) -> bool:
+    for _, line in prose_lines(page.read_text().splitlines()):
+        heading = re.match(r"^#{1,6} (.+)$", line)
+        if heading and heading[1].replace(" ", "-").casefold() == fragment.casefold():
+            return True
+    return False
+
+
+def portable_reference_link(href: str, page: Path, skill_dir: Path) -> str:
+    url = urllib.parse.urlsplit(href)
+    if (url.scheme in ("http", "https") and url.netloc) or url.scheme == "mailto":
+        return href
+
+    path = urllib.parse.unquote(url.path)
+    if url.scheme or url.netloc or (path.startswith("/") and ".." in Path(path).parts):
+        raise RuntimeError(f"{page}: invalid reference link {href}")
+
+    # Preserve explicit files. Only short names like @render and $effect
+    # can be Svelte docs routes when the relative file doesn't exist.
+    slug = path.removeprefix("/docs/svelte/")
+    is_slug = re.fullmatch(r"[$@\w-]+", slug) is not None
+    if path and not path.startswith("/"):
+        target = (page.parent / path).resolve()
+        if not target.is_relative_to(skill_dir.resolve()):
+            raise RuntimeError(f"{page}: reference escapes the skill: {href}")
+        if target.is_file():
+            return href
+        if not is_slug:
+            raise RuntimeError(f"{page}: missing reference: {href}")
+
+    # Bundled pages can be excerpts. Keep a section link local only if
+    # the heading is present, otherwise use the full page on svelte.dev.
+    if not path or is_slug:
+        target = page.with_name(f"{slug}.md") if path else page
+        if target.resolve().is_relative_to(skill_dir.resolve()) and target.is_file():
+            if not url.fragment or has_section(target, url.fragment):
+                return url._replace(path=target.name if path else "").geturl()
+
+    return urllib.parse.urljoin(f"https://svelte.dev/docs/svelte/{page.stem}", href)
+
+
+def normalize_reference_links(text: str, page: Path, skill_dir: Path) -> str:
+    # Match code spans first so their contents stay literal, including when
+    # a real link on the same line has a code span for its label.
+    link = re.compile(
+        r"(?P<ticks>`+).*?(?P=ticks)|"
+        r"(?P<prefix>(?:\[[^\]]*\]\(|^ {0,3}\[[^\]]+\]:)\s*<?)(?P<href>[^\s)>]+)"
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        if match["ticks"]:
+            return match[0]
+        return match["prefix"] + portable_reference_link(match["href"], page, skill_dir)
+
+    lines = text.splitlines(keepends=True)
+    for i, line in prose_lines(lines):
+        lines[i] = link.sub(replace, line)
+    return "".join(lines)
+
+
 def apply_repo_skill_overrides(skill_name: str, source_dir: Path) -> None:
     for markdown_path in source_dir.rglob("*.md"):
-        markdown_path.write_text(
-            normalize_markdown_code_examples(markdown_path.read_text()),
-        )
+        text = normalize_markdown_code_examples(markdown_path.read_text())
+        if skill_name == "svelte-core-bestpractices" and markdown_path.is_relative_to(
+            source_dir / "references"
+        ):
+            text = normalize_reference_links(text, markdown_path, source_dir)
+        markdown_path.write_text(text)
 
     if skill_name != "svelte-code-writer":
         return

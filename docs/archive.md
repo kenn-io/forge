@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Historical activity archive"
+description: "You can use Kenn Forge to backfill provider activity into its local SQLite database and run local reports on it."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Historical activity archive
 
 You can use Kenn Forge to backfill provider activity into its local SQLite database and run local reports on it. Archive work runs alongside live sync and spends only spare provider capacity, so it keeps a reserve for live work without waiting for sync to go idle. Reports read only local data and do not spend provider requests.

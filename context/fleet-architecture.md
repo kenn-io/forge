@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Fleet Architecture"
+description: "Guidance for federation topology, enrollment, snapshots, spoke routing, devbox execution targets, and peer transports."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Fleet Architecture
 
 Use this document for federation topology, enrollment, snapshots, spoke

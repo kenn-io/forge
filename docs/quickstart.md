@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Quick start"
+description: "Install Kenn Forge, connect a code forge, and open your first workspace."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Quick start
 
 Install Kenn Forge, connect a code forge, and open your first workspace.

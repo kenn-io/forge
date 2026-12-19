@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0004: Quota meter semantics"
+description: "Records the decision: Quota meter semantics."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # ADR 0004: Quota meter semantics
 
 Date: 2026-08-09

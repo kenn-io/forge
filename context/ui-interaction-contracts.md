@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "UI Interaction Contracts"
+description: "Guidance for frontend behavior invariants covering identity, route state, persistence, keyboard/focus ownership, pane hosting, and list/activity semantics."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # UI Interaction Contracts
 
 Use this document for frontend behavior invariants covering identity, route

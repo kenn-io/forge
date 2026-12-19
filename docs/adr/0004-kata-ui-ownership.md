@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0004: Make Kata the sole owner of Kata UI"
+description: "Records the decision: Make Kata the sole owner of Kata UI."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # ADR 0004: Make Kata the sole owner of Kata UI
 
 Date: 2026-08-08

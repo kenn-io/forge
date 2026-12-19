@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0005: Global Roborev Filter Persistence"
+description: "Records the decision: Global Roborev Filter Persistence."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # ADR 0005: Global Roborev Filter Persistence
 
 Date: 2026-08-10

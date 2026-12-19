@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Platform Sync Invariants"
+description: "Guidance for provider-aware repository identity, sync, import, routes, settings, archive, and markdown media."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Platform Sync Invariants
 
 Use this document for provider-aware repository identity, sync, import, routes,

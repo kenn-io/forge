@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Semantic Search"
+description: "Guidance for changing the embedding index, its configuration, or semantic ranking of the pull request and issue lists."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Semantic Search
 
 Use this document when changing the embedding index, its configuration, or

@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0003: Provider-ready first-run activation"
+description: "Records the decision: Provider-ready first-run activation."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # ADR 0003: Provider-ready first-run activation
 
 Date: 2026-08-02

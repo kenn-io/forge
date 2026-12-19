@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Repository Source Browser"
+description: "Guidance for repository source-browser routes, bare-clone reads, ref coherence, file history, previews, or refresh behavior."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Repository Source Browser
 
 Use this document for repository source-browser routes, bare-clone reads, ref

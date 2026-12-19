@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Kata Integration"
+description: "Guidance for Kata daemon discovery, pinned integration reads, Forge-owned associations, and ownership boundaries."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Kata Integration
 
 Use this document for Kata daemon discovery, pinned integration reads, Forge-owned

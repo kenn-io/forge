@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Workspace APIs"
+description: "Guidance for workspace creation, reuse, identity, routes, hooks, diff snapshots, branch upstreams, and item association."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Workspace APIs
 
 Use this document for workspace creation, reuse, identity, routes, hooks, diff

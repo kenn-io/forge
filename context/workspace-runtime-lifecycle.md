@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Workspace Runtime Lifecycle"
+description: "Guidance for workspace deletion, runtime sessions, ACP chat owners, tmux/ptyowner persistence, idle stop, and terminal transport."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Workspace Runtime Lifecycle
 
 Use this document for workspace deletion, runtime sessions, ACP chat owners,

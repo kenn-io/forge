@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Error Handling"
+description: "Guidance for changes that touch HTTP API failure responses, platform error translation, generated API clients, or frontend behavior that branches on server errors."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Error Handling
 
 Use this document for changes that touch HTTP API failure responses, platform

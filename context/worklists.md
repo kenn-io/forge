@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Worklists"
+description: "A worklist is an ordered list of pull requests and issues, possibly across repositories and providers, that an agent builds for a maintainer to work through."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Worklists
 
 A worklist is an ordered list of pull requests and issues, possibly across

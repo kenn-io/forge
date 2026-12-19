@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Work through a worklist"
+description: "A Kenn Forge worklist is a ranked list of pull requests and issues that an agent builds for you."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Work through a worklist
 
 A Kenn Forge worklist is a ranked list of pull requests and issues that an

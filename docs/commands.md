@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Commands"
+description: "Find command help and set up local embeddings, agent integration, and other CLI features."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+---
+
 # Commands
 
 To see the complete Kenn Forge command tree, run `kenn-forge` or

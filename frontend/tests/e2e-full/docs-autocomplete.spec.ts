@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -303,6 +304,7 @@ async function configureKataHomeDaemons(
       } else {
         process.env.KATA_HOME = previous;
       }
+      rmSync(home, { recursive: true, force: true });
     },
   };
 }

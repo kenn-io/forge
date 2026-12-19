@@ -46,27 +46,68 @@ func TestParseFragmentReadsALinkEncodedOutsideGo(t *testing.T) {
 	}}, list.Items[1])
 }
 
-func TestKennLinkOpensImportPageWithAReadableFragment(t *testing.T) {
-	list := worklist.List{
-		Title: "Needs review", Recipe: "stale reviews",
-		Items: []worklist.Item{{
-			Item: worklist.ItemRef{
-				Type: "pr", Provider: "github", PlatformRepoID: 1001,
-				Owner: "acme", Name: "widgets", Number: 5,
-			},
-			Score: new(3), Note: "No reviewer yet.",
-		}},
-	}
+func FuzzFragmentRoundTrip(f *testing.F) {
+	f.Add("Review", "", "", "", "", "", int64(1), []byte{0})
+	f.Add(" Révision 世界 ", "label:\"à revoir\"\nCI", "triage-bot", "Prêt",
+		"a\\b\t\x00\n\nReview\n更新", "確認\x01", int64(1<<53+1), []byte{10, 0, 1, 11})
 
-	link, err := worklist.KennLink(list)
-	require.NoError(t, err)
+	f.Fuzz(func(t *testing.T, title, recipe, author, section, note, caveat string, repoID int64, ranks []byte) {
+		// Bound the bytes before converting arbitrary input to valid UTF-8.
+		text := func(s string, limit int) string {
+			runes := []rune(s[:min(len(s), 4*limit)])
+			return string(runes[:min(len(runes), limit)])
+		}
+		title = text(title, worklist.MaxTitle)
+		if strings.TrimSpace(title) == "" {
+			title = "Review"
+		}
+		refs := [...]worklist.ItemRef{
+			{Type: "pr", Provider: "github", Owner: "acme", Name: "widgets"},
+			{Type: "issue", Provider: "gitlab", PlatformHost: "gitlab.example.com", Owner: "group/sub", Name: "tool", PlatformRepoID: max(1, repoID)},
+			{Type: "pr", Provider: "bitbucket", Owner: "acme", Name: "tools", BitbucketRepositoryUUID: "{0b0e9a43-6a51-4f3a-9a4f-0e7c2f3c4d5e}"},
+		}
+		levels := [...]worklist.CaveatLevel{"", worklist.CaveatInfo, worklist.CaveatWarning, worklist.CaveatCritical}
+		// Each byte describes one ranked item. Even fully escaped prose
+		// stays within the link bounds for six items.
+		if len(ranks) == 0 {
+			ranks = []byte{0}
+		}
+		ranks = ranks[:min(len(ranks), 6)]
+		section = text(section, worklist.MaxSection)
+		notes := strings.SplitN(text(note, worklist.MaxText), "\n", len(ranks))
+		caveat = text(caveat, worklist.MaxText)
+		// Build a fresh expected list so in-place reordering cannot change it.
+		buildList := func() worklist.List {
+			list := worklist.List{
+				Title: title, Recipe: text(recipe, worklist.MaxRecipe), CreatedBy: text(author, worklist.MaxTitle),
+			}
+			for i, b := range ranks {
+				item := worklist.Item{Item: refs[int(b)%len(refs)]}
+				item.Item.Number = len(ranks) - i
+				if score := int(b) % 11; score != 0 {
+					item.Score = new(score)
+				}
+				if i < len(notes) {
+					item.Note = notes[i]
+				}
+				if b != 0 {
+					item.Section, item.Caveat = section, caveat
+					item.CaveatLevel = levels[int(b)%len(levels)]
+				}
+				list.Items = append(list.Items, item)
+			}
+			return list
+		}
 
-	fragment, ok := strings.CutPrefix(link, "kenn://kenn-forge/worklists/import#v1.")
-	require.True(t, ok, link)
-	assert.NotContains(t, fragment, "=", "base64url is unpadded")
-	parsed, err := worklist.ParseFragment("v1." + fragment)
-	require.NoError(t, err)
-	assert.Equal(t, list, parsed)
+		link, err := worklist.KennLink(buildList())
+		require.NoError(t, err)
+		fragment, ok := strings.CutPrefix(link, "kenn://kenn-forge/worklists/import#v1.")
+		require.True(t, ok, link)
+		assert.NotContains(t, fragment, "=", "base64url is unpadded")
+		got, err := worklist.ParseFragment("v1." + fragment)
+		require.NoError(t, err)
+		assert.Equal(t, buildList(), got)
+	})
 }
 
 func TestParseFragmentRejectsWhatItCannotRead(t *testing.T) {

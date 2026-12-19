@@ -896,10 +896,18 @@ describe("WorklistView", () => {
   it("filters rows by a search over titles, numbers, and the agent's notes", async () => {
     renderView("/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
-    const search = screen.getByRole("searchbox", { name: "Filter worklist items" });
+    let search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
 
     await fireEvent.input(search, { target: { value: "theme" } });
     expect(rowTitles()).toEqual(["Theme toggle does not stick"]);
+
+    cleanup();
+    renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
+    expect(search.value).toBe("theme");
+    await fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
 
     await fireEvent.input(search, { target: { value: "#84" } });
     expect(rowTitles()).toEqual(["Mirror host stub PR"]);

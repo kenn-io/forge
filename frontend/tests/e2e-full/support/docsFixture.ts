@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -71,8 +72,25 @@ export class DocsPane {
   }
 }
 
+const docsTempDirs = new Set<string>();
+
+// Docs folders stay registered with servers until the test ends, so they are
+// removed when the worker process exits rather than by each test.
+export async function createDocsTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  if (docsTempDirs.size === 0) {
+    process.once("exit", () => {
+      for (const tempDir of docsTempDirs) {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+  }
+  docsTempDirs.add(dir);
+  return dir;
+}
+
 export async function createDocsFixture(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "kenn-forge-docs-e2e-"));
+  const dir = await createDocsTempDir("kenn-forge-docs-e2e-");
   await mkdir(path.join(dir, "Projects"), { recursive: true });
   await mkdir(path.join(dir, "Daily"), { recursive: true });
   await mkdir(path.join(dir, "assets"), { recursive: true });

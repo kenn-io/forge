@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { findAbsoluteAssetUrls } from "./check-asset-base-paths.mjs";
 
@@ -11,8 +11,13 @@ async function write(root, file, content) {
   await writeFile(fullPath, content);
 }
 
+const roots = [];
+after(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
 async function makeRoot() {
-  return mkdtemp("/tmp/kenn-forge-asset-base-");
+  const root = await mkdtemp("/tmp/kenn-forge-asset-base-");
+  roots.push(root);
+  return root;
 }
 
 test("flags the minified worker URL that breaks subpath deploys", async () => {

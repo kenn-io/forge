@@ -42,6 +42,7 @@ import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js
 import type { TriFilter } from "../utils/tri-filter.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
+import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { repoIdentityKey } from "../utils/repo-label.js";
 
 import { groupPullStacks, type PullSidebarRow } from "../utils/pull-stack-tree.js";
@@ -283,7 +284,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let involvesMe = $state(readInvolvesMeFilter("pulls"));
   let unassigned = $state(readUnassignedFilter("pulls"));
   let filterState = $state<string>(persistedFilters.state);
-  let searchQuery = $state<string | undefined>(undefined);
+  let searchQuery = $state<string | undefined>(readSearchFilter("pulls"));
   let selectedPR = $state<PullSelection | null>(null);
   type NavigationPress = { step: 1 | -1; done: (() => void) | undefined };
   type PendingNavigation = { version: number; current: () => boolean; presses: NavigationPress[] };
@@ -695,6 +696,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
   const emptySearch = searchEmptyReporter(runtime);
   function setSearchQuery(q: string | undefined): void {
     searchQuery = q;
+    writeSearchFilter("pulls", q);
   }
 
   function selectPR(

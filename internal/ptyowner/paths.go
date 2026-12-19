@@ -166,6 +166,20 @@ func createPrivateDir(path string) error {
 	return nil
 }
 
+// RemoveSocketDirs removes the short socket directories of the sessions under
+// root. They sit outside root, in the system temporary directory, and an owner
+// that ends without its own cleanup leaves its directory behind. Call it only
+// once no owner under root can still start. It finds sessions by their
+// directory names, so it misses a session whose name sessionDirName hashes.
+func RemoveSocketDirs(root string) {
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if paths, err := NewSessionPaths(root, entry.Name()); err == nil {
+			removeSocketDir(paths)
+		}
+	}
+}
+
 func removeSocketDir(paths SessionPaths) {
 	if paths.SocketDir != "" {
 		_ = os.RemoveAll(paths.SocketDir)

@@ -19,9 +19,9 @@
   import { SvelteMap } from "svelte/reactivity";
   import { getAppRuntime } from "../app/runtime-context.js";
   import { observeIntersection } from "../browser/observers.js";
-  import type { AppExecution } from "../app/runtime.js";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { getNavigate, getStores } from "../context.js";
+  import { createDebouncedSearch } from "../stores/search-filter.js";
   import {
     Button,
     Card,
@@ -92,7 +92,7 @@
   const filterMenu = $derived(
     activityFilterMenu({ activity, grouping, issues, labelMenu: labelFilterMenu, authorMenu: authorFilterMenu }),
   );
-  let searchInput = $state("");
+  let searchInput = $state(activity.getActivitySearch() ?? "");
   let activityPageLimit = $state(30);
   let filtersExpanded = $state(false);
   let inboxRoot = $state<HTMLElement | null>(null);
@@ -111,7 +111,7 @@
   });
   let paginationArmed = true;
   let paginationIntersecting = false;
-  let searchExecution: AppExecution<void, never> | null = null;
+  const searchDebounce = createDebouncedSearch(runtime, "debounce mobile activity search", applySearch, activity.setActivitySearch);
   let unsubSync: (() => void) | undefined;
 
   onMount(() => {
@@ -129,7 +129,7 @@
 
   onDestroy(() => {
     unsubSync?.();
-    searchExecution?.interrupt();
+    searchDebounce.flush();
   });
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
@@ -343,23 +343,16 @@
     activity.loadActivity();
   }
 
+  function applySearch(q: string | undefined): void {
+    activity.setActivitySearch(q);
+    activity.syncToURL();
+    activity.loadActivity();
+  }
+
   function handleSearchInput(value: string): void {
     searchInput = value;
-    searchExecution?.interrupt();
-    searchExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => {
-          activity.setActivitySearch(value || undefined);
-          activity.syncToURL();
-          activity.loadActivity();
-        })),
-      ),
-      {
-        operation: "debounce mobile activity search",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    );
+    activity.setActivitySearchDraft(value);
+    searchDebounce.schedule(value);
   }
 
   // Every path that leaves the feed for a detail parks the feed position
@@ -670,6 +663,7 @@
         {filtersExpanded}
         filtersActive={filtersExpanded || activeFilterCount > 0}
         oninput={handleSearchInput}
+        onsubmit={searchDebounce.submit}
         ontoggle={() => {
           filtersExpanded = !filtersExpanded;
           if (filtersExpanded) activity.loadActivityAuthors();

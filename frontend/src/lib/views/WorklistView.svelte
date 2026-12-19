@@ -43,6 +43,7 @@
     type WorklistItemSelection,
   } from "../routes.js";
   import { getGlobalRepo } from "../stores/filter.svelte.js";
+  import { readSearchFilter } from "../stores/search-filter.js";
   import { showFlash } from "../stores/flash.svelte.js";
   import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
   import { getPaneLayoutStore, type PaneTabSpec } from "../stores/paneLayout.svelte.js";
@@ -87,7 +88,7 @@
   const detailError = $derived(worklists.getDetailError());
   // The rail unmounts while another list loads or while collapsed, so the view
   // keeps its search and filters for every list.
-  let filters = $state(emptyWorklistFilters());
+  let filters = $state({ ...emptyWorklistFilters(), search: readSearchFilter("worklists") ?? "" });
   // Keep team/org roster syncing in the view so collapsing the rail never
   // cancels an in-flight lookup needed for keyboard navigation.
   const searchTeams = $derived(searchQueryTeams(parseSearchQuery(filters.search)));

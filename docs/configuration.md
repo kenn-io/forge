@@ -1207,10 +1207,6 @@ commit SHA in `REVISION`. Set `COMMIT` to that SHA or its first eight characters
 With a full `COMMIT`, you can omit `REVISION`. Use an RFC3339 `BUILD_DATE`
 and let `OCI_VERSION` default to the tag without its leading `v`.
 
-The [shared release image check](https://github.com/kenn-io/actions/issues/44)
-(`release-image/check.jq`) reads the source, revision, creation time and version
-labels from the printed plan before the Dockerfile runs.
-
 Persist `/home/forge` so configuration, repositories, and the automatically
 minted bearer token survive container replacement. Bind-mounted directories
 must be writable by uid 1000, while a Docker named volume inherits the image

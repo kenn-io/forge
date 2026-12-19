@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/ptyowner"
 )
 
 // recordFixtureResponse logs each answer the fixture receives, so tests can
@@ -1387,6 +1388,7 @@ func newACPTestManager(t *testing.T, options Options, fixtures ...*TmuxRuntimeFi
 			assert.NoError(t, err)
 			assert.NoError(t, options.PtyOwnerRuntime.Stop(ctx, cfg.Info.Key))
 		}
+		ptyowner.RemoveSocketDirs(options.ACPSessionsDir)
 	})
 	return manager
 }

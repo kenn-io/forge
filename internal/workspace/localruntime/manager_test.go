@@ -56,7 +56,9 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
-	envDir, err := os.MkdirTemp("", "kenn-forge-localruntime-tmux-env-*")
+	// A helper rerun of this binary can end with os.Exit and skip the removal
+	// below, so it nests its directory in its parent's.
+	envDir, err := os.MkdirTemp(os.Getenv("KENN_FORGE_TMUX_ENV_DIR"), "kenn-forge-localruntime-tmux-env-*")
 	if err == nil {
 		_ = os.Setenv("KENN_FORGE_TMUX_ENV_DIR", envDir)
 	}
@@ -100,8 +102,10 @@ func withTestPtyOwnerRuntime(t *testing.T, options Options) Options {
 	if options.PtyOwnerRuntime != nil {
 		return options
 	}
+	root := filepath.Join(t.TempDir(), "pty-owner")
+	t.Cleanup(func() { ptyowner.RemoveSocketDirs(root) })
 	options.PtyOwnerRuntime = ptyownerruntime.New(&ptyowner.Client{
-		Root:      filepath.Join(t.TempDir(), "pty-owner"),
+		Root:      root,
 		InProcess: true,
 	}, nil)
 	return options

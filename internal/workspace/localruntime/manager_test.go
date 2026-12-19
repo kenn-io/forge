@@ -3009,124 +3009,44 @@ func TestSessionSubscribePreservesSplitTerminalData(t *testing.T) {
 		candidate    string
 		continuation string
 	}{
-		{
-			name:         "tracked private mode CSI",
-			candidate:    "\x1b[?1004",
-			continuation: "h",
-		},
-		{
-			name:         "ordinary CSI",
-			candidate:    "\x1b[31",
-			continuation: "m",
-		},
-		{
-			name:         "ordinary CSI with executable C0",
-			candidate:    "\x1b[31\x07",
-			continuation: "m",
-		},
-		{
-			name:         "ordinary CSI with DEL",
-			candidate:    "\x1b[31\x7f",
-			continuation: "m",
-		},
-		{
-			name:         "Unicode split inside CSI",
-			candidate:    "\x1b[?2004\xe2",
-			continuation: "\x98\x83h",
-		},
-		{
-			name:         "discarded BOM inside CSI",
-			candidate:    "\x1b[?2004\xef\xbb\xbf",
-			continuation: "h",
-		},
-		{
-			name:         "discarded invalid scalar inside CSI",
-			candidate:    "\x1b[?2004\xed\xa0\x80",
-			continuation: "h",
-		},
-		{
-			name:         "OSC",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x07",
-		},
-		{
-			name:         "OSC terminated by ST",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x1b\\",
-		},
-		{
-			name:         "OSC split inside ST",
-			candidate:    "\x1b]0;partial title\x1b",
-			continuation: "\\",
-		},
-		{
-			name:         "DCS",
-			candidate:    "\x1bP1;2|partial data",
-			continuation: "\x1b\\",
-		},
-		{
-			name:         "DCS split inside ST",
-			candidate:    "\x1bP1;2|partial data\x1b",
-			continuation: "\\",
-		},
-		{
-			name:         "ESC with intermediate",
-			candidate:    "\x1b(",
-			continuation: "B",
-		},
-		{
-			name:         "UTF-8 C1 CSI",
-			candidate:    "\xc2\x9b31",
-			continuation: "m",
-		},
-		{
-			name:         "UTF-8 C1 OSC",
-			candidate:    "\xc2\x9d0;partial title",
-			continuation: "\xc2\x9c",
-		},
-		{
-			name:         "UTF-8 C1 DCS",
-			candidate:    "\xc2\x901;2|partial data",
-			continuation: "\xc2\x9c",
-		},
-		{
-			name:         "UTF-8 code point",
-			candidate:    "\xe2\x82",
-			continuation: "\xac",
-		},
+		{"tracked private mode CSI", "\x1b[?1004", "h"},
+		{"bracketed paste CSI", "\x1b[?2004", "h"},
+		{"ordinary CSI", "\x1b[31", "m"},
+		{"ordinary CSI with executable C0", "\x1b[31\x07", "m"},
+		{"ordinary CSI with DEL", "\x1b[31\x7f", "m"},
+		{"Unicode split inside CSI", "\x1b[?2004\xe2", "\x98\x83h"},
+		{"discarded BOM inside CSI", "\x1b[?2004\xef\xbb\xbf", "h"},
+		{"discarded invalid scalar inside CSI", "\x1b[?2004\xed\xa0\x80", "h"},
+		{"OSC", "\x1b]0;partial title", "\x07"},
+		{"OSC terminated by ST", "\x1b]0;partial title", "\x1b\\"},
+		{"OSC split inside ST", "\x1b]0;partial title\x1b", "\\"},
+		{"DCS", "\x1bP1;2|partial data", "\x1b\\"},
+		{"DCS split inside ST", "\x1bP1;2|partial data\x1b", "\\"},
+		{"ESC with intermediate", "\x1b(", "B"},
+		{"UTF-8 C1 CSI", "\xc2\x9b31", "m"},
+		{"UTF-8 C1 OSC", "\xc2\x9d0;partial title", "\xc2\x9c"},
+		{"UTF-8 C1 DCS", "\xc2\x901;2|partial data", "\xc2\x9c"},
+		{"UTF-8 code point", "\xe2\x82", "\xac"},
 	}
 
+	const mode = "\x1b[?1000h"
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run("truncated/"+tt.name, func(t *testing.T) {
 			s := &session{subscribers: make(map[chan []byte]struct{})}
-			s.broadcast([]byte("\x1b[?1000h"))
+			s.broadcast([]byte(mode))
 			s.broadcast(bytes.Repeat([]byte("x"), maxSessionOutputReplay+1))
 			s.broadcast([]byte(tt.candidate))
 
-			ch, cancel := s.subscribeWithReplayBoundary()
-			t.Cleanup(cancel)
+			retained := strings.Repeat("x", maxSessionOutputReplay-len(tt.candidate))
+			checkTerminalReplay(t, s, retained+mode+tt.candidate, tt.continuation)
+		})
+		t.Run("alternate/"+tt.name, func(t *testing.T) {
+			s := &session{subscribers: make(map[chan []byte]struct{})}
+			s.broadcast([]byte(mode))
+			s.broadcast([]byte("\x1b[?1049h"))
+			s.broadcast([]byte(tt.candidate))
 
-			assert := assert.New(t)
-			select {
-			case data := <-ch:
-				assert.True(bytes.HasSuffix(data, []byte("\x1b[?1000h"+tt.candidate)))
-			default:
-				assert.Fail("subscriber did not receive replay")
-			}
-
-			s.broadcast([]byte(tt.continuation))
-			select {
-			case data := <-ch:
-				assert.Equal(tt.continuation, string(data))
-			default:
-				assert.Fail("subscriber did not receive split sequence continuation")
-			}
-			select {
-			case data := <-ch:
-				assert.Nil(data)
-			default:
-				assert.Fail("subscriber did not receive replay boundary")
-			}
+			checkTerminalReplay(t, s, mode+tt.candidate, tt.continuation)
 		})
 	}
 }
@@ -3144,31 +3064,16 @@ func TestSessionTerminalSequenceTailIsChunkingInvariant(t *testing.T) {
 		"\x1b[3\xef\xbb\xbf1m\x1b[0",
 		"\x1b[3\xed\xa0\x801m\x1b[0",
 		"x\xe2\x98\x83y\xe2\x98\x83",
-		"\x1b]" + strings.Repeat("x", maxSessionOutputReplay) + "\x1b[0",
 	} {
-		t.Run(fmt.Sprintf("%.40q", input), func(t *testing.T) {
-			var splits []int
-			if len(input) > maxSessionOutputReplay {
-				splits = []int{1, 2, maxSessionOutputReplay, maxSessionOutputReplay + 1, maxSessionOutputReplay + 2}
-			} else {
-				for split := 1; split < len(input); split++ {
-					splits = append(splits, split)
-				}
-			}
-			for i, first := range splits {
-				for _, second := range splits[i+1:] {
-					s := &session{subscribers: make(map[chan []byte]struct{})}
-					var expectedTail []byte
+		t.Run(fmt.Sprintf("%q", input), func(t *testing.T) {
+			for first := 1; first < len(input); first++ {
+				for second := first + 1; second < len(input); second++ {
+					var s session
 					start := 0
 					for _, end := range []int{first, second, len(input)} {
 						s.broadcast([]byte(input[start:end]))
-						scan := append(slices.Clone(expectedTail), input[start:end]...)
-						pendingLen := trailingIncompleteTerminalDataLen(scan)
-						if pendingLen > maxSessionOutputReplay {
-							pendingLen = 0
-						}
-						expectedTail = slices.Clone(scan[len(scan)-pendingLen:])
-						require.Equal(t, string(expectedTail), string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
+						pending := trailingIncompleteTerminalDataLen([]byte(input[:end]))
+						require.Equal(t, input[end-pending:end], string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
 						start = end
 					}
 				}
@@ -3177,26 +3082,33 @@ func TestSessionTerminalSequenceTailIsChunkingInvariant(t *testing.T) {
 	}
 }
 
+func TestSessionTerminalSequenceTailReplayLimit(t *testing.T) {
+	osc := "\x1b]" + strings.Repeat("x", maxSessionOutputReplay)
+	splits := []int{1, 2, maxSessionOutputReplay, maxSessionOutputReplay + 1, len(osc)}
+	for i, first := range splits {
+		for _, second := range splits[i+1:] {
+			var s session
+			start := 0
+			for _, end := range []int{first, second} {
+				s.broadcast([]byte(osc[start:end]))
+				want := osc[:end]
+				if end > maxSessionOutputReplay {
+					want = ""
+				}
+				require.Equal(t, want, string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
+				start = end
+			}
+			s.broadcast([]byte(osc[second:] + "\x1b[0"))
+			require.Equal(t, "\x1b[0", string(s.terminalSequenceTail), "splits %d/%d", first, second)
+		}
+	}
+}
+
 func TestSessionSubscribeReplayBoundaryReadyWithoutPendingTail(t *testing.T) {
 	s := &session{subscribers: make(map[chan []byte]struct{})}
 	s.broadcast([]byte("complete replay"))
 
-	ch, cancel := s.subscribeWithReplayBoundary()
-	t.Cleanup(cancel)
-
-	assert := assert.New(t)
-	select {
-	case data := <-ch:
-		assert.Equal("complete replay", string(data))
-	default:
-		assert.Fail("subscriber did not receive replay")
-	}
-	select {
-	case data := <-ch:
-		assert.Nil(data)
-	default:
-		assert.Fail("subscriber did not receive replay boundary")
-	}
+	checkTerminalReplay(t, s, "complete replay", "")
 }
 
 func TestSessionSubscribePlacesTransitionsAfterCompleteOrDiscardedC1Data(t *testing.T) {
@@ -3284,116 +3196,10 @@ func TestSessionSubscribeIgnoresUTF8ContinuationWhileAlternateScreenActive(t *te
 }
 
 func TestSessionSubscribePreservesSplitUTF8C1WhileAlternateScreenActive(t *testing.T) {
-	assert := assert.New(t)
 	s := &session{subscribers: make(map[chan []byte]struct{})}
 	s.broadcast([]byte("\x1b[?1049h"))
 	s.broadcast([]byte("\xc2"))
-
-	ch, cancel := s.subscribeWithReplayBoundary()
-	t.Cleanup(cancel)
-
-	select {
-	case data := <-ch:
-		assert.Equal("\xc2", string(data))
-	default:
-		assert.Fail("subscriber did not receive split UTF-8 C1 prefix")
-	}
-	s.broadcast([]byte("\x9b?1h"))
-	select {
-	case data := <-ch:
-		assert.Equal("\x9b?1h", string(data))
-	default:
-		assert.Fail("subscriber did not receive split UTF-8 C1 continuation")
-	}
-	select {
-	case data := <-ch:
-		assert.Nil(data)
-	default:
-		assert.Fail("subscriber did not receive replay boundary")
-	}
-}
-
-func TestSessionSubscribePreservesSplitTerminalDataWhileAlternateScreenActive(t *testing.T) {
-	tests := []struct {
-		name         string
-		candidate    string
-		continuation string
-	}{
-		{
-			name:         "tracked input mode",
-			candidate:    "\x1b[?2004",
-			continuation: "h",
-		},
-		{
-			name:         "ordinary CSI",
-			candidate:    "\x1b[31",
-			continuation: "m",
-		},
-		{
-			name:         "Unicode split inside CSI",
-			candidate:    "\x1b[?2004\xe2",
-			continuation: "\x98\x83h",
-		},
-		{
-			name:         "discarded BOM inside CSI",
-			candidate:    "\x1b[?2004\xef\xbb\xbf",
-			continuation: "h",
-		},
-		{
-			name:         "discarded invalid scalar inside CSI",
-			candidate:    "\x1b[?2004\xed\xa0\x80",
-			continuation: "h",
-		},
-		{
-			name:         "OSC",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x07",
-		},
-		{
-			name:         "OSC terminated by ST",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x1b\\",
-		},
-		{
-			name:         "DCS",
-			candidate:    "\x1bP1;2|partial data",
-			continuation: "\x1b\\",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := &session{subscribers: make(map[chan []byte]struct{})}
-			s.broadcast([]byte("\x1b[?1000h"))
-			s.broadcast([]byte("\x1b[?1049h"))
-			s.broadcast([]byte(tt.candidate))
-
-			ch, cancel := s.subscribeWithReplayBoundary()
-			t.Cleanup(cancel)
-
-			assert := assert.New(t)
-			select {
-			case data := <-ch:
-				assert.Equal("\x1b[?1000h"+tt.candidate, string(data))
-			default:
-				assert.Fail("subscriber did not receive terminal replay")
-			}
-
-			s.broadcast([]byte(tt.continuation))
-			select {
-			case data := <-ch:
-				assert.Equal(tt.continuation, string(data))
-			default:
-				assert.Fail("subscriber did not receive split sequence continuation")
-			}
-			select {
-			case data := <-ch:
-				assert.Nil(data)
-			default:
-				assert.Fail("subscriber did not receive replay boundary")
-			}
-		})
-	}
+	checkTerminalReplay(t, s, "\xc2", "\x9b?1h")
 }
 
 func TestSessionSubscribeDropsRawC1TailWhileAlternateScreenActive(t *testing.T) {

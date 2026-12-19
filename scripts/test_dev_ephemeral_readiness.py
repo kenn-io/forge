@@ -51,6 +51,7 @@ class DevEphemeralReadinessTest(unittest.TestCase):
         self.entered = threading.Event()
         self.finished = threading.Event()
         self.release_trickle = threading.Event()
+        self.remaining_deadline = None
         self.addCleanup(self.release_trickle.set)
         fixture = self
 
@@ -80,6 +81,7 @@ class DevEphemeralReadinessTest(unittest.TestCase):
                         self.wfile.write(b"HTTP/1.1 200 OK\r\n")
                         self.wfile.write(b"X-Test: abc\r\n")
                         self.wfile.flush()
+                        fixture.remaining_deadline = signal.getitimer(signal.ITIMER_REAL)[0]
                         signal.pthread_kill(threading.main_thread().ident, signal.SIGALRM)
                         if not fixture.release_trickle.wait(timeout=5):
                             fixture.finished.set()
@@ -259,6 +261,7 @@ class DevEphemeralReadinessTest(unittest.TestCase):
     def test_deadline_interrupts_lookup_and_trickling_headers(self):
         def slow_lookup(_):
             self.entered.set()
+            self.remaining_deadline = signal.getitimer(signal.ITIMER_REAL)[0]
             signal.raise_signal(signal.SIGALRM)
             self.finished.set()
             return "fixture"
@@ -269,6 +272,7 @@ class DevEphemeralReadinessTest(unittest.TestCase):
             self.entered.clear()
             self.finished.clear()
             self.release_trickle.clear()
+            self.remaining_deadline = None
             with (
                 self.subTest(operation=operation),
                 patch.object(inspector, "branch_name", side_effect=slow_lookup)
@@ -280,6 +284,8 @@ class DevEphemeralReadinessTest(unittest.TestCase):
                 finally:
                     self.release_trickle.set()
                 self.assertTrue(self.entered.is_set())
+                self.assertIsNotNone(self.remaining_deadline)
+                self.assertGreater(self.remaining_deadline, 0)
                 self.assertFalse(self.finished.is_set())
                 self.assertEqual(code, 1)
                 self.assertIn("Timed out", error)

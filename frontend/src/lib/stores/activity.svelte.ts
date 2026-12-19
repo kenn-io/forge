@@ -48,15 +48,6 @@ const ACTIVITY_SAFETY_CAP = 5000; // Matches itemapi.ActivitySafetyCap.
 const ACTIVITY_ITEM_TYPES_PARAM = "item_types";
 const ACTIVITY_EVENT_TYPES_PARAM = "event_types";
 
-function replaceHistoryURL(url: string): void {
-  try {
-    history.replaceState(history.state, "", url);
-  } catch {
-    // Safari and iOS WebKit throw SecurityError if replaceState exceeds
-    // 100 calls per 30s; keep search and filter updates working regardless.
-  }
-}
-
 // Each event filter covers both its default-branch and its pull request events.
 const BRANCH_TYPE_FOR_EVENT: Partial<Record<string, string>> = {
   commit: "default_branch_commit",
@@ -570,12 +561,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     hasPendingSearchDraft = true;
     pendingSearchDraft = trimmed;
     writeSearchFilter("activity", trimmed);
-    const sp = new URLSearchParams(window.location.search);
-    if (!sp.has("search")) return;
-    sp.delete("search");
-    const qs = sp.toString();
-    const path = window.location.pathname || getBasePath();
-    replaceHistoryURL(path + (qs ? `?${qs}` : ""));
+    deleteURLParam("search");
   }
   function setActivitySearch(q: string | undefined): void {
     hasPendingSearchDraft = false;
@@ -763,7 +749,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       // drop the now-redundant collapsed param so a later default change is
       // not shadowed by a stale override.
       if (collapseThreads === collapseThreadsDefault) {
-        deleteCollapsedParam();
+        deleteURLParam("collapsed");
       }
     }
   }
@@ -1985,13 +1971,22 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     else if (v === "0") collapseThreads = false;
   }
 
-  function deleteCollapsedParam(): void {
-    const sp = new URLSearchParams(window.location.search);
-    if (!sp.has("collapsed")) return;
-    sp.delete("collapsed");
+  function replaceHistoryParams(sp: URLSearchParams): void {
     const qs = sp.toString();
     const path = window.location.pathname || getBasePath();
-    replaceHistoryURL(path + (qs ? `?${qs}` : ""));
+    try {
+      history.replaceState(history.state, "", path + (qs ? `?${qs}` : ""));
+    } catch {
+      // Safari and iOS WebKit throw SecurityError if replaceState exceeds
+      // 100 calls per 30s; keep search and filter updates working regardless.
+    }
+  }
+
+  function deleteURLParam(param: string): void {
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.has(param)) return;
+    sp.delete(param);
+    replaceHistoryParams(sp);
   }
 
   function syncFromURL(): void {
@@ -2082,10 +2077,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     } else {
       sp.delete("collapsed");
     }
-    const qs = sp.toString();
-    const path = window.location.pathname || getBasePath();
-    const url = path + (qs ? `?${qs}` : "");
-    replaceHistoryURL(url);
+    replaceHistoryParams(sp);
   }
 
   return {

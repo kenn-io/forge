@@ -110,7 +110,7 @@ describe("router initialization", () => {
     window.__BASE_PATH__ = "/kenn-forge/";
     window.sessionStorage.setItem(
       "kenn-forge:last-activity-route",
-      "/?view=flat&item_types=pr&event_types=comment,review,force_push&notif=0&hide_branch=1&author=Alice%20Smith",
+      "/?view=flat&search=Refactor&item_types=pr&event_types=comment,review,force_push&notif=0&hide_branch=1&author=Alice%20Smith",
     );
 
     const router = await importRouterAt("/kenn-forge/?view=threaded");
@@ -118,6 +118,7 @@ describe("router initialization", () => {
 
     expect(restoredURL.pathname).toBe("/kenn-forge/");
     expect(restoredURL.searchParams.get("view")).toBe("threaded");
+    expect(restoredURL.searchParams.has("search")).toBe(false);
     expect(restoredURL.searchParams.get("item_types")).toBe("pr");
     expect(restoredURL.searchParams.get("event_types")).toBe("comment,review,force_push");
     expect(restoredURL.searchParams.get("notif")).toBe("0");

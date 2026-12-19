@@ -457,7 +457,6 @@ const RESTORABLE_ACTIVITY_FILTER_PARAMS = [
   "hide_merge_queued",
   "rollup_commits",
   "collapsed",
-  "search",
   "item_types",
   "event_types",
   "types",

@@ -5490,67 +5490,51 @@ describe("activity polling recovery", () => {
     expect(store.getActivityItems()).toEqual([]);
   });
 
-  it("persists activity search across reloads and lets an explicit URL search override it", async () => {
-    const get = vi.fn(async (path: string) => {
-      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
-      return { data: { items: [], item_activity: [], capped: false }, error: null };
-    });
-    const client = { GET: get } as unknown as GeneratedClient;
-    const store = createActivityStore({ client });
-    store.setActivitySearch("@acme");
+  const stubActivityClient = () => {
+    const queries: unknown[] = [];
+    const client = {
+      GET: async (path: string, options?: { params?: { query?: unknown } }) => {
+        if (path === "/activity") queries.push(options?.params?.query);
+        return { data: { items: [], item_activity: [], authors: [], capped: false }, error: null };
+      },
+    } as unknown as GeneratedClient;
+    const mountAt = (url?: string) => {
+      if (url !== undefined) window.history.replaceState(null, "", url);
+      const store = createActivityStore({ client });
+      store.initializeFromMount();
+      return store;
+    };
+    return { queries, mountAt };
+  };
 
-    window.history.replaceState(null, "", "/");
-    const reloaded = createActivityStore({ client });
-    reloaded.initializeFromMount();
+  it("persists activity search across reloads and lets an explicit URL search override it", async () => {
+    const { queries, mountAt } = stubActivityClient();
+    mountAt("/").setActivitySearch("@acme");
+
+    const reloaded = mountAt("/");
     expect(reloaded.getActivitySearch()).toBe("@acme");
-    expect(new URLSearchParams(window.location.search).get("search")).toBe("@acme");
+    expect(window.location.search).toBe("?search=%40acme");
     reloaded.loadActivity();
     await vi.waitFor(() => expect(reloaded.isActivityLoading()).toBe(false));
-    expect(get).toHaveBeenCalledWith(
-      "/activity",
-      expect.objectContaining({ params: { query: expect.objectContaining({ search: "@acme" }) } }),
-    );
-
-    window.history.replaceState(null, "", "/?search=from-link");
-    const fromLink = createActivityStore({ client });
-    fromLink.initializeFromMount();
-    expect(fromLink.getActivitySearch()).toBe("from-link");
+    expect(queries).toContainEqual(expect.objectContaining({ search: "@acme" }));
 
     // Non-empty URL links override temporarily without overwriting saved search.
-    window.history.replaceState(null, "", "/");
-    const afterLink = createActivityStore({ client });
-    afterLink.initializeFromMount();
-    expect(afterLink.getActivitySearch()).toBe("@acme");
+    expect(mountAt("/?search=from-link").getActivitySearch()).toBe("from-link");
+    expect(mountAt("/").getActivitySearch()).toBe("@acme");
 
     // An explicit empty ?search= clears saved search so reloading the resulting URL stays unfiltered.
-    window.history.replaceState(null, "", "/?search=");
-    const clearedByUrl = createActivityStore({ client });
-    clearedByUrl.initializeFromMount();
-    expect(clearedByUrl.getActivitySearch()).toBeUndefined();
-    expect(new URLSearchParams(window.location.search).has("search")).toBe(false);
-
-    const reloadedAfterUrlClear = createActivityStore({ client });
-    reloadedAfterUrlClear.initializeFromMount();
-    expect(reloadedAfterUrlClear.getActivitySearch()).toBeUndefined();
+    expect(mountAt("/?search=").getActivitySearch()).toBeUndefined();
+    expect(window.location.search).toBe("");
+    expect(mountAt().getActivitySearch()).toBeUndefined();
 
     reloaded.setActivitySearch("@acme");
     reloaded.setActivitySearch(undefined);
-    window.history.replaceState(null, "", "/");
-    const afterClear = createActivityStore({ client });
-    afterClear.initializeFromMount();
-    expect(afterClear.getActivitySearch()).toBeUndefined();
+    expect(mountAt("/").getActivitySearch()).toBeUndefined();
   });
 
   it("strips stale URL search once per edit burst, preserves pending draft across filter URL syncs, and survives replaceState SecurityError", async () => {
-    const get = vi.fn(async (path: string) => {
-      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
-      return { data: { items: [], item_activity: [], capped: false }, error: null };
-    });
-    const client = { GET: get } as unknown as GeneratedClient;
-
-    window.history.replaceState(null, "", "/?search=%40acme&range=30d");
-    const store = createActivityStore({ client });
-    store.initializeFromMount();
+    const { queries, mountAt } = stubActivityClient();
+    const store = mountAt("/?search=%40acme&range=30d");
     expect(store.getActivitySearch()).toBe("@acme");
 
     const replaceSpy = vi.spyOn(window.history, "replaceState");
@@ -5566,43 +5550,27 @@ describe("activity polling recovery", () => {
     // Toggling another filter before debounce settles writes the pending draft, not stale "@acme", into ?search=.
     store.setHideDefaultBranchActivity(true);
     store.syncToURL();
-    expect(new URLSearchParams(window.location.search).get("search")).toBe("External");
-    expect(new URLSearchParams(window.location.search).get("hide_branch")).toBe("1");
-
-    // Reloading before debounce settles restores "External" rather than "@acme".
-    const reloadedEdited = createActivityStore({ client });
-    reloadedEdited.initializeFromMount();
-    expect(reloadedEdited.getActivitySearch()).toBe("External");
+    expect(window.location.search).toBe("?range=30d&search=External&hide_branch=1");
+    expect(mountAt().getActivitySearch()).toBe("External");
 
     // Clearing via draft and toggling another filter keeps both URL and saved storage empty on reload.
     store.setActivitySearchDraft("");
     store.setHideDefaultBranchActivity(false);
     store.syncToURL();
-    expect(new URLSearchParams(window.location.search).has("search")).toBe(false);
-    const reloadedCleared = createActivityStore({ client });
-    reloadedCleared.initializeFromMount();
-    expect(reloadedCleared.getActivitySearch()).toBeUndefined();
+    expect(window.location.search).toBe("?range=30d&hide_branch=0");
+    expect(mountAt().getActivitySearch()).toBeUndefined();
 
     // WebKit SecurityError on history.replaceState never aborts draft input, Enter, Clear, or loadActivity.
     window.history.replaceState(null, "", "/?search=%40acme");
     replaceSpy.mockImplementation(() => {
-      throw new DOMException(
-        "Attempt to use history.replaceState() more than 100 times per 30 seconds",
-        "SecurityError",
-      );
+      throw new DOMException("rate limit", "SecurityError");
     });
-
-    expect(() => store.setActivitySearchDraft("guarded")).not.toThrow();
-    expect(() => {
-      store.setActivitySearch("guarded");
-      store.syncToURL();
-      store.loadActivity();
-    }).not.toThrow();
+    store.setActivitySearchDraft("guarded");
+    store.setActivitySearch("guarded");
+    store.syncToURL();
+    store.loadActivity();
     await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
-    expect(get).toHaveBeenCalledWith(
-      "/activity",
-      expect.objectContaining({ params: { query: expect.objectContaining({ search: "guarded" }) } }),
-    );
+    expect(queries).toContainEqual(expect.objectContaining({ search: "guarded" }));
     replaceSpy.mockRestore();
   });
 });

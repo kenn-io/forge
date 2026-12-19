@@ -12,7 +12,6 @@
     type MenuAnchorPoint,
   } from "@kenn-io/kit-ui";
   import { getAppRuntime } from "../app/runtime-context.js";
-  import type { AppExecution } from "../app/runtime.js";
   import { getStores, getNavigate } from "../context.js";
   import PullRows from "../components/sidebar/PullRows.svelte";
   import NoCodeHostRepos from "../components/sidebar/NoCodeHostRepos.svelte";
@@ -36,7 +35,7 @@
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
   import { getGlobalRepo, setGlobalRepo } from "../stores/filter.svelte.js";
-  import { writeSearchFilter } from "../stores/search-filter.js";
+  import { createDebouncedSearch, writeSearchFilter } from "../stores/search-filter.js";
   import {
     mobileListOriginState,
     rememberMobileListPosition,
@@ -84,7 +83,7 @@
   let pendingScrollTop = $state<number | null>(null);
   let paginationArmed = true;
   let paginationIntersecting = false;
-  let searchExecution: AppExecution<void, never> | null = null;
+  const searchDebounce = createDebouncedSearch(runtime, "debounce focus list search", applySearch);
 
   function loadList(): void {
     if (listType === "mrs") pulls.loadPulls(repoParams);
@@ -112,47 +111,34 @@
     });
   }
 
-  function commitPendingSearch(targetListType: "mrs" | "issues"): void {
-    if (searchExecution === null) return;
-    searchExecution.interrupt();
-    searchExecution = null;
-    const q = searchInput.trim() || undefined;
-    if (targetListType === "mrs") pulls.setSearchQuery(q);
-    else issues.setIssueSearchQuery(q);
-  }
-
   $effect(() => {
-    const activeListType = listType;
     const identity = listIdentity;
     const parked = takeMobileListPosition(identity);
     pageLimit = parked?.pageLimit ?? 30;
     pendingScrollTop = parked?.scrollTop ?? null;
     paginationArmed = true;
     filtersExpanded = false;
-    searchInput = untrack(() => activeListType === "mrs"
+    searchInput = untrack(() => listType === "mrs"
       ? pulls.getSearchQuery() ?? ""
       : issues.getIssueSearchQuery() ?? "");
     const execution = untrack(() => runtime.runCommand(
       pollWhileVisible(Effect.sync(loadList), "15 seconds", { immediate: true }),
       {
         operation: "poll focus list",
-        safeContext: { listType: activeListType, identity },
+        safeContext: { listType, identity },
         onFailure: () => {},
       },
     ));
     const unsubscribeSync = sync.subscribeSyncCompleteWithoutLiveUpdates(loadList);
 
     return () => {
-      commitPendingSearch(activeListType);
+      searchDebounce.flush();
       execution.interrupt();
       unsubscribeSync();
     };
   });
 
-  function applySearch(value: string, submitted = false): void {
-    searchExecution?.interrupt();
-    searchExecution = null;
-    const q = value.trim() || undefined;
+  function applySearch(q: string | undefined, submitted = false): void {
     if (listType === "mrs") pulls.setSearchQuery(q);
     else issues.setIssueSearchQuery(q);
     if (!submitted || q === undefined) return resetPageAndLoad();
@@ -164,23 +150,11 @@
 
   function onSearchInput(value: string): void {
     searchInput = value;
-    writeSearchFilter(listType === "mrs" ? "pulls" : "issues", value.trim());
-    if (listType === "mrs") pulls.searchTextChanged();
+    const target = listType;
+    writeSearchFilter(target === "mrs" ? "pulls" : "issues", value);
+    if (target === "mrs") pulls.searchTextChanged();
     else issues.searchTextChanged();
-    searchExecution?.interrupt();
-    searchExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => {
-          searchExecution = null;
-          applySearch(value);
-        })),
-      ),
-      {
-        operation: "debounce focus list search",
-        safeContext: { listType },
-        onFailure: () => {},
-      },
-    );
+    searchDebounce.schedule(value, target === "mrs" ? pulls.setSearchQuery : issues.setIssueSearchQuery);
   }
 
   function routeRefForPull(pr: PullRequest): PullRequestRouteRef {
@@ -560,8 +534,7 @@
     {filtersExpanded}
     filtersActive={filtersExpanded || filterMenu.changed}
     oninput={onSearchInput}
-    onsubmit={(value) => applySearch(value, true)}
-    onclear={() => applySearch("")}
+    onsubmit={searchDebounce.submit}
     ontoggle={() => filtersExpanded = !filtersExpanded}
   />
 

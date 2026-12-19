@@ -110,7 +110,7 @@ describe("MobileWorkspaceList", () => {
     expect(screen.queryAllByRole("img", { name: "Private repository" })).toHaveLength(locks);
   });
 
-  it("filters rows and opens the selected workspace", async () => {
+  it("filters rows, persists the search across remounts, and opens the selected workspace", async () => {
     const onOpen = vi.fn();
     render(MobileWorkspaceList, { props: { onOpen, onOpenItem: vi.fn() } });
     await screen.findByText("Build mobile workspaces");
@@ -120,34 +120,17 @@ describe("MobileWorkspaceList", () => {
     });
     expect(screen.queryByText("Build mobile workspaces")).toBeNull();
 
+    cleanup();
+    render(MobileWorkspaceList, { props: { onOpen, onOpenItem: vi.fn() } });
+    await waitFor(() => expect(screen.queryByText("Loading workspaces…")).toBeNull());
+    expect((screen.getByRole("searchbox", { name: "Filter workspaces" }) as HTMLInputElement).value).toBe("unrelated");
+    expect(screen.queryByText("Build mobile workspaces")).toBeNull();
+
     await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {
       target: { value: "mobile" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Open workspace Build mobile workspaces" }));
     expect(onOpen).toHaveBeenCalledWith("ws-1", undefined);
-  });
-
-  it("persists the workspace search query across remounts and keeps rows filtered", async () => {
-    mockGet.mockResolvedValue({
-      data: {
-        hosts: [],
-        workspaces: [fixture, { ...fixture, id: "ws-2", item_number: 43, mr_title: "Repair widget" }],
-      },
-    });
-    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
-    await screen.findByText("Repair widget");
-
-    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {
-      target: { value: "Repair" },
-    });
-    expect(screen.queryByText("Build mobile workspaces")).toBeNull();
-    expect(screen.getByText("Repair widget")).toBeTruthy();
-
-    cleanup();
-    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
-    await screen.findByText("Repair widget");
-    expect((screen.getByRole("searchbox", { name: "Filter workspaces" }) as HTMLInputElement).value).toBe("Repair");
-    expect(screen.queryByText("Build mobile workspaces")).toBeNull();
   });
 
   it("filters workspace rows by author and clears the selection", async () => {

@@ -103,11 +103,22 @@ describe("MobileWorklistView", () => {
 
     const input = screen.getByRole("searchbox", { name: "Filter worklist items" });
     await fireEvent.input(input, { target: { value: "theme" } });
+    expect(readSearchFilter("worklists")).toBe("theme");
     expect(rowTitles()).toEqual(["Theme toggle does not stick"]);
 
     cleanup();
     renderView("/m/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+
+    cleanup();
+    // Seed a different saved query than the retained module state so mount must
+    // restore from browser storage rather than reusing in-memory filters.
+    writeSearchFilter("worklists", "Mirror host");
+    renderView("/m/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toEqual(["Mirror host stub PR"]));
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" }).value).toBe(
+      "Mirror host",
+    );
 
     await fireEvent.input(screen.getByRole("searchbox", { name: "Filter worklist items" }), {
       target: { value: "no such item" },
@@ -242,25 +253,5 @@ describe("MobileWorklistView", () => {
     renderView("/m/worklists/5", server);
 
     await waitFor(() => expect(currentPath()).toBe("/m/worklists/4"));
-  });
-
-  it("saves search through input and restores a saved search from storage on mount", async () => {
-    renderView("/m/worklists/5", server);
-    await waitFor(() => expect(rowTitles()).toHaveLength(3));
-
-    const search = screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement;
-    await fireEvent.input(search, { target: { value: "Theme toggle" } });
-    expect(readSearchFilter("worklists")).toBe("Theme toggle");
-    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
-
-    cleanup();
-    // Seed a different saved query than the retained module state so mount must
-    // restore from browser storage rather than reusing in-memory filters.
-    writeSearchFilter("worklists", "Mirror host");
-    renderView("/m/worklists/5", server);
-    await waitFor(() => expect(rowTitles()).toEqual(["Mirror host stub PR"]));
-    expect((screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement).value).toBe(
-      "Mirror host",
-    );
   });
 });

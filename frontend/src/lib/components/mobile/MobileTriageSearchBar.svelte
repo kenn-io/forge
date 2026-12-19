@@ -14,7 +14,6 @@
     filtersActive?: boolean;
     oninput: (value: string) => void;
     onsubmit?: ((value: string) => void) | undefined;
-    onclear?: (() => void) | undefined;
     ontoggle: () => void;
   }
 
@@ -28,7 +27,6 @@
     filtersActive = filtersExpanded,
     oninput,
     onsubmit,
-    onclear,
     ontoggle,
   }: Props = $props();
 </script>
@@ -43,7 +41,6 @@
       ariaLabel={searchAriaLabel}
       {oninput}
       {onsubmit}
-      {onclear}
     />
   </div>
 

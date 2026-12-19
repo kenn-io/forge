@@ -368,6 +368,24 @@ describe("MobileActivityView with no cards", () => {
 
     expect(screen.getByText("No activity matches")).toBeTruthy();
   });
+
+  it("persists drafts on input while debouncing fetch, and commits pending search on unmount", async () => {
+    activitySearch.value = "@acme";
+    setActivitySearchDraft.mockClear();
+    setActivitySearch.mockClear();
+    const view = render(MobileActivityView, { props: { onSelectItem } });
+    loadActivity.mockClear();
+
+    const search = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(search, { target: { value: "External" } });
+    expect(setActivitySearchDraft).toHaveBeenCalledWith("External");
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(setActivitySearch).toHaveBeenCalledWith("External");
+    expect(loadActivity).not.toHaveBeenCalled();
+  });
 });
 
 describe("MobileActivityView branch activity", () => {
@@ -1137,34 +1155,5 @@ describe("MobileActivityView hide closed/merged", () => {
 
     expect(container.textContent).toContain("Open subject");
     expect(container.textContent).toContain("Merged subject");
-  });
-});
-
-describe("MobileActivityView search draft persistence", () => {
-  beforeEach(() => {
-    activitySearch.value = "@acme";
-    loadActivity.mockClear();
-    setActivitySearchDraft.mockClear();
-    setActivitySearch.mockClear();
-  });
-
-  afterEach(() => {
-    cleanup();
-  });
-
-  it("persists drafts on input while debouncing fetch, and commits pending search on unmount", async () => {
-    const view = render(MobileActivityView, { props: { onSelectItem: vi.fn() } });
-    loadActivity.mockClear();
-
-    const input = screen.getByRole("searchbox", { name: "Search activity" });
-    await fireEvent.input(input, { target: { value: "External" } });
-
-    expect(setActivitySearchDraft).toHaveBeenCalledWith("External");
-    expect(setActivitySearch).not.toHaveBeenCalled();
-    expect(loadActivity).not.toHaveBeenCalled();
-
-    view.unmount();
-    expect(setActivitySearch).toHaveBeenCalledWith("External");
-    expect(loadActivity).not.toHaveBeenCalled();
   });
 });

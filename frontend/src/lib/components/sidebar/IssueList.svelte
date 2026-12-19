@@ -9,7 +9,6 @@
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import type { AppExecution } from "../../app/runtime.js";
   import { getStores, getNavigate, getSidebar } from "../../context.js";
   import IssueItem from "./IssueItem.svelte";
   import ItemActionsMenu from "./ItemActionsMenu.svelte";
@@ -22,7 +21,7 @@
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import { rememberedLabelChoices } from "../../utils/label-filter.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
-  import { writeSearchFilter } from "../../stores/search-filter.js";
+  import { createDebouncedSearch, writeSearchFilter } from "../../stores/search-filter.js";
   import { issueListFilterMenu } from "../shared/list-filter-menus.js";
   import {
     FilterDropdown,
@@ -61,7 +60,7 @@
   const COMPACT_FILTER_MAX_WIDTH = 441;
 
   let searchInput = $state(issues.getIssueSearchQuery() ?? "");
-  let searchExecution: AppExecution<void, never> | null = null;
+  const searchDebounce = createDebouncedSearch(runtime, "debounce issue sidebar search", applySearch, issues.setIssueSearchQuery);
   const listError = $derived(issues.getIssuesError());
   const includedSearchTeams = $derived(parseSearchQuery(issues.getIssueSearchQuery() ?? "").includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: issues.getRefreshRevision() }));
@@ -79,6 +78,7 @@
   );
 
   $effect(() => {
+    searchInput = untrack(() => issues.getIssueSearchQuery() ?? "");
     const execution = untrack(() => runtime.runCommand(
       pollWhileVisible(Effect.sync(issues.loadIssues), "15 seconds", { immediate: true }),
       { operation: "poll issue sidebar", safeContext: {}, onFailure: () => {} },
@@ -91,34 +91,18 @@
     };
   });
 
-  onDestroy(() => {
-    if (searchExecution !== null) {
-      searchExecution.interrupt();
-      issues.setIssueSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
-    }
-  });
+  onDestroy(() => searchDebounce.flush());
 
-  function applySearch(value: string, submitted = false): void {
-    searchExecution?.interrupt();
-    searchExecution = null;
-    issues.setIssueSearchQuery(value.trim() === "" ? undefined : value.trim());
-    issues.loadIssues(undefined, { submitted: submitted && value.trim() !== "" });
+  function applySearch(q: string | undefined, submitted = false): void {
+    issues.setIssueSearchQuery(q);
+    issues.loadIssues(undefined, { submitted: submitted && q !== undefined });
   }
 
   function onSearchInput(value: string): void {
     searchInput = value;
-    writeSearchFilter("issues", value.trim());
+    writeSearchFilter("issues", value);
     issues.searchTextChanged();
-    searchExecution?.interrupt();
-    searchExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => {
-          searchExecution = null;
-          applySearch(value);
-        })),
-      ),
-      { operation: "debounce issue sidebar search", safeContext: {}, onFailure: () => {} },
-    );
+    searchDebounce.schedule(value);
   }
 
   const issueLabelChoices = rememberedLabelChoices(issues.getIssues, issues.getLabelFilters, () =>
@@ -366,8 +350,7 @@
         placeholder="Search issues..."
         ariaLabel="Search issues"
         oninput={onSearchInput}
-        onsubmit={(value) => applySearch(value, true)}
-        onclear={() => applySearch("")}
+        onsubmit={searchDebounce.submit}
       />
     </div>
     <button

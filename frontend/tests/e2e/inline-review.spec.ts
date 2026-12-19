@@ -1206,17 +1206,13 @@ test("drags across line numbers to create a multiline draft", async ({ page }) =
   await page.goto("/pulls/github/acme/widgets/42/files");
   const firstLine = reviewLineControl(page, 1);
   const secondLine = reviewLineControl(page, 2);
-  await expect(firstLine).toBeVisible();
-  await expect(secondLine).toBeVisible();
-  const firstLineBox = await firstLine.boundingBox();
-  const secondLineBox = await secondLine.boundingBox();
-  expect(firstLineBox).not.toBeNull();
-  expect(secondLineBox).not.toBeNull();
-
-  await page.mouse.move(firstLineBox!.x + 1, firstLineBox!.y + firstLineBox!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(secondLineBox!.x + 1, secondLineBox!.y + secondLineBox!.height / 2);
-  await page.mouse.up();
+  // The virtualized diff can replace line controls after visibility checks.
+  // Let Playwright resolve stable pointer targets as part of the drag.
+  // Use the left edge so the hover-only Add comment button cannot cover it.
+  await firstLine.dragTo(secondLine, {
+    sourcePosition: { x: 1, y: 1 },
+    targetPosition: { x: 1, y: 1 },
+  });
 
   await openSelectedReviewRange(page);
   const composer = page.getByPlaceholder("Leave a comment");

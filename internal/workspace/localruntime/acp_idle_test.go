@@ -150,6 +150,10 @@ func TestACPOwnerStopsWhenItsStateIsRemoved(t *testing.T) {
 	ownerPID := fixturePID(t, dir, "owner-pid")
 	paths, err := ptyowner.NewSessionPaths(filepath.Join(dir, "acp"), info.Key)
 	require.NoError(t, err)
+	// Removing the state hides this session from the manager's cleanup.
+	if paths.SocketDir != "" {
+		t.Cleanup(func() { _ = os.RemoveAll(paths.SocketDir) })
+	}
 	// The owner can be saving into the directory while it is removed.
 	require.Eventually(t, func() bool { return os.RemoveAll(paths.Dir) == nil }, 5*time.Second, 10*time.Millisecond)
 	require.Eventually(t, func() bool { return !processAlive(pid) }, 10*time.Second, 10*time.Millisecond)

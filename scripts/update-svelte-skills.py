@@ -7,12 +7,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,6 +45,8 @@ def parse_args() -> argparse.Namespace:
         ),
         epilog=(
             "Notes:\n"
+            "- Run with Python 3.10+ and the Go toolchain specified in go.mod.\n"
+            "- Reference links are parsed with the repo-pinned Goldmark via go run ./tools/svelterefs.\n"
             "- skills/ is checked-in source of truth.\n"
             "- .agents/skills/ and .claude/skills/ entries are managed as symlinks.\n"
             "- Existing non-symlink paths at target locations are preserved as local overrides.\n"
@@ -160,39 +162,9 @@ def normalize_markdown_code_examples(text: str) -> str:
     return text.replace("+++", "")
 
 
-def markdown_blocks(text: str) -> Iterator[tuple[bool, str]]:
-    """Yield contiguous prose for wrapped links and pass code through verbatim."""
-    fence = ""
-    prose = []
-    for line in text.splitlines(keepends=True):
-        stripped = line.lstrip(" \t>").rstrip()
-        if fence:
-            if stripped.startswith(fence) and not stripped.strip(fence[0]):
-                fence = ""
-        elif opening := re.match(r"`{3,}|~{3,}", stripped):
-            fence = opening[0]
-        elif not line.startswith(("    ", "\t")) or (prose and prose[-1].strip()):
-            prose.append(line)
-            continue
-        if prose:
-            yield True, "".join(prose)
-            prose.clear()
-        yield False, line
-    if prose:
-        yield True, "".join(prose)
-
-
-def has_section(page: Path, fragment: str) -> bool:
-    fragment = urllib.parse.unquote(fragment).casefold()
-    return any(
-        heading.replace(" ", "-").casefold() == fragment
-        for prose, block in markdown_blocks(page.read_text())
-        if prose
-        for heading in re.findall(r"^#{1,6} (.+)$", block, re.MULTILINE)
-    )
-
-
-def portable_reference_link(href: str, page: Path, skill_dir: Path) -> str:
+def portable_reference_link(
+    href: str, page: Path, skill_dir: Path, headings: dict[Path, set[str]],
+) -> str:
     url = urllib.parse.urlsplit(href)
     if (url.scheme in ("http", "https") and url.netloc) or url.scheme == "mailto":
         return href
@@ -203,16 +175,17 @@ def portable_reference_link(href: str, page: Path, skill_dir: Path) -> str:
 
     # Preserve explicit files. Only short names like @render and $effect
     # can be Svelte docs routes when the relative file doesn't exist.
+    fragment = urllib.parse.unquote(url.fragment).lower()
     slug = path.removeprefix("/docs/svelte/")
     is_slug = re.fullmatch(r"[$@\w-]+", slug) is not None
     if path and not path.startswith("/"):
         target = (page.parent / path).resolve()
-        if not target.is_relative_to(skill_dir.resolve()):
+        if not target.is_relative_to(skill_dir):
             raise RuntimeError(f"{page}: reference escapes the skill: {href}")
         if target.is_file():
-            if url.fragment and not has_section(target, url.fragment):
+            if fragment and fragment not in headings.get(target, ()):
                 raise RuntimeError(f"{page}: missing section: {href}")
-            return href
+            return url._replace(fragment=fragment).geturl()
         if not is_slug:
             raise RuntimeError(f"{page}: missing reference: {href}")
 
@@ -220,41 +193,51 @@ def portable_reference_link(href: str, page: Path, skill_dir: Path) -> str:
     # the heading is present, otherwise use the full page on svelte.dev.
     if not path or is_slug:
         target = page.with_name(f"{slug}.md") if path else page
-        if target.resolve().is_relative_to(skill_dir.resolve()) and target.is_file():
-            if not url.fragment or has_section(target, url.fragment):
-                return url._replace(path=target.name if path else "").geturl()
+        sections = headings.get(target)
+        if sections is not None and (not fragment or fragment in sections):
+            return url._replace(path=target.name if path else "", fragment=fragment).geturl()
 
     return urllib.parse.urljoin(f"https://svelte.dev/docs/svelte/{page.stem}", href)
 
 
-def normalize_reference_links(text: str, page: Path, skill_dir: Path) -> str:
-    # Match the destination delimiter, leaving nested brackets and inline
-    # code in the label alone. Skip literal examples inside code spans.
-    link = re.compile(
-        r"(?P<ticks>`+).*?(?P=ticks)|"
-        r"(?P<prefix>(?:\]\(|^ {0,3}\[[^\]\n]+\]:)\s*<?)(?P<href>[^\s)>]+)",
-        re.MULTILINE,
+def normalize_reference_links(pages: dict[Path, str], skill_dir: Path) -> None:
+    # Parse the whole bundle once, including headings in partial pages.
+    result = subprocess.run(
+        ["go", "run", "./tools/svelterefs"],
+        cwd=repo_root(),
+        input=json.dumps({str(path): text for path, text in pages.items()}),
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
     )
-
-    def replace(match: re.Match[str]) -> str:
-        if match["ticks"]:
-            return match[0]
-        return match["prefix"] + portable_reference_link(match["href"], page, skill_dir)
-
-    return "".join(
-        link.sub(replace, block) if prose else block
-        for prose, block in markdown_blocks(text)
-    )
+    parsed = json.loads(result.stdout)
+    # Match the heading IDs emitted by the Docs renderer (markdown.ts::slugify).
+    headings = {
+        Path(path): {re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in info["headings"]}
+        for path, info in parsed.items()
+    }
+    for path, text in pages.items():
+        if not path.is_relative_to(skill_dir / "references"):
+            continue
+        # Goldmark offsets are UTF-8 byte positions. Work backwards so a
+        # replacement cannot move any of the remaining destinations.
+        data = bytearray(text, "utf-8")
+        for start, end in sorted(parsed[str(path)]["links"], reverse=True):
+            href = data[start:end].decode()
+            data[start:end] = portable_reference_link(href, path, skill_dir, headings).encode()
+        pages[path] = data.decode()
 
 
 def apply_repo_skill_overrides(skill_name: str, source_dir: Path) -> None:
-    for markdown_path in source_dir.rglob("*.md"):
-        text = normalize_markdown_code_examples(markdown_path.read_text())
-        if skill_name == "svelte-core-bestpractices" and markdown_path.is_relative_to(
-            source_dir / "references"
-        ):
-            text = normalize_reference_links(text, markdown_path, source_dir)
-        markdown_path.write_text(text)
+    source_dir = source_dir.resolve()
+    pages = {
+        path: normalize_markdown_code_examples(path.read_text())
+        for path in source_dir.rglob("*.md") if not path.is_symlink()
+    }
+    if skill_name == "svelte-core-bestpractices":
+        normalize_reference_links(pages, source_dir)
+    for path, text in pages.items():
+        path.write_text(text)
 
     if skill_name != "svelte-code-writer":
         return

@@ -1,6 +1,5 @@
 import importlib.util
 import json
-import shutil
 import sys
 import tempfile
 import unittest
@@ -129,45 +128,43 @@ class UpdateSvelteSkillsTest(unittest.TestCase):
         refs = skill / "references"
         refs.mkdir()
         (refs / "snippet.md").write_text("## Snippet scope\n")
+        (refs / "demo(2).md").touch()
         page = refs / "svelte-reactivity.md"
         examples = (
             "`[inline](/docs/kit/example)` and [local](../SKILL.md)\n"
+            "`multiline\n[example]($effect)`\n\n"
             "````md\n```\n[example](missing.md)\n```\n````\n"
             "~~~\n## MediaQuery\n[example]($effect)\n~~~\n"
+            ">     [literal](missing.md)\n>\n"
+            "> ```md\n> [example](/docs/svelte/use)\n> ```\n"
         )
         page.write_text(
             "## createSubscriber\n"
             "[`MediaQuery`](\n    /docs/svelte/svelte-reactivity#MediaQuery)\n"
-            "[spread](/tutorial/svelte/spread-props) [effect]($effect#$effect.pending)\n"
+            "Résumé [effect]($effect#$effect.pending) [demo](demo(2).md)\n"
             "[snippet](snippet) [scope](/docs/svelte/snippet#Snippet-scope)\n"
             "[see [snippet]](/docs/svelte/snippet)\n"
-            "[local](./snippet.md#Snippet-scope) [here](#createSubscriber)\n"
-            "\n[kit]: /docs/kit/configuration\n\n"
-            "[external](https://example.org/page#section)\n" + examples
+            "[local](./snippet.md#snippet-scope) [here](#createSubscriber)\n"
+            "[external](https://example.org/page#section)\n\n"
+            + examples
+            + "> [actual](/docs/svelte/use) [spread][ref] [again][ref]\n>\n"
+            "> [ref]: /tutorial/svelte/spread-props\n"
         )
         expected = (
             "## createSubscriber\n"
             "[`MediaQuery`](\n    https://svelte.dev/docs/svelte/svelte-reactivity#MediaQuery)\n"
-            "[spread](https://svelte.dev/tutorial/svelte/spread-props) "
-            "[effect](https://svelte.dev/docs/svelte/$effect#$effect.pending)\n"
-            "[snippet](snippet.md) [scope](snippet.md#Snippet-scope)\n"
+            "Résumé [effect](https://svelte.dev/docs/svelte/$effect#$effect.pending) [demo](demo(2).md)\n"
+            "[snippet](snippet.md) [scope](snippet.md#snippet-scope)\n"
             "[see [snippet]](snippet.md)\n"
-            "[local](./snippet.md#Snippet-scope) [here](#createSubscriber)\n"
-            "\n[kit]: https://svelte.dev/docs/kit/configuration\n\n"
-            "[external](https://example.org/page#section)\n" + examples
+            "[local](./snippet.md#snippet-scope) [here](#createsubscriber)\n"
+            "[external](https://example.org/page#section)\n\n"
+            + examples
+            + "> [actual](https://svelte.dev/docs/svelte/use) [spread][ref] [again][ref]\n>\n"
+            "> [ref]: https://svelte.dev/tutorial/svelte/spread-props\n"
         )
         for _ in range(2):
             self.module.apply_repo_skill_overrides(skill.name, skill)
             self.assertEqual(page.read_text(), expected)
-
-    def test_preserves_quoted_fences_and_rewrites_quoted_prose(self):
-        skill = self.root / "skills/svelte-core-bestpractices"
-        page = skill / "references/snippet.md"
-        page.parent.mkdir(parents=True)
-        example = "> ```md\n> [literal](missing.md) [example](/docs/svelte/use)\n> ```\n"
-        page.write_text(example + "> [actual](/docs/svelte/use)\n")
-        self.module.apply_repo_skill_overrides(skill.name, skill)
-        self.assertEqual(page.read_text(), example + "> [actual](https://svelte.dev/docs/svelte/use)\n")
 
     def test_rejects_missing_and_escaping_reference_destinations(self):
         skill = self.root / "skills/svelte-core-bestpractices"
@@ -177,41 +174,20 @@ class UpdateSvelteSkillsTest(unittest.TestCase):
         outside = skill.parent / "outside.md"
         outside.touch()
         (refs / "escape").symlink_to(skill.parent, target_is_directory=True)
-        for href in (
-            "missing.md#anchor",
-            "snippet.md#missing-section",
-            "../../outside.md",
-            "escape/outside.md",
+        (refs / "alias.md").symlink_to(outside)
+        for href, markdown in (
+            ("missing.md", "[broken](missing.md)"),
+            ("snippet.md#missing-section", "[broken](snippet.md#missing-section)"),
+            ("../../outside.md", "[broken](../../outside.md)"),
+            ("escape/outside.md", "[broken](escape/outside.md)"),
+            ("alias.md", "[`T[]`](alias.md)"),
+            ("absent.md", "> [link][ref]\n>\n> [ref]: absent.md"),
         ):
             with self.subTest(href=href):
-                (refs / "page.md").write_text(f"[broken]({href})\n")
+                (refs / "page.md").write_text(markdown + "\n")
                 with self.assertRaisesRegex(RuntimeError, "page.md") as error:
                     self.module.apply_repo_skill_overrides(skill.name, skill)
                 self.assertIn(href, str(error.exception))
-
-    def test_copy_rejects_an_escaping_file_link_with_a_code_label(self):
-        source = self.root / "skills/svelte-core-bestpractices"
-        refs = source / "references"
-        refs.mkdir(parents=True)
-        outside = self.root / "outside.md"
-        outside.touch()
-        (refs / "alias.md").symlink_to(outside)
-        (refs / "page.md").write_text("[`T[]`](alias.md)\n")
-        with self.assertRaisesRegex(RuntimeError, "alias.md"):
-            self.check_consumer_copy(source)
-
-    def test_packaged_references_are_portable_in_a_clean_checkout(self):
-        self.check_consumer_copy(SCRIPT_PATH.parent.parent / "skills/svelte-core-bestpractices")
-
-    def check_consumer_copy(self, source: Path) -> None:
-        skill = self.root / "consumer/svelte-core-bestpractices"
-        shutil.copytree(source, skill, symlinks=True)
-        refs = skill / "references"
-        for page in refs.rglob("*.md"):
-            if page.is_symlink():
-                continue
-            text = page.read_text()
-            self.assertEqual(self.module.normalize_reference_links(text, page, skill), text, page.name)
 
     def test_applies_repo_svelte_code_writer_launcher(self):
         skill_dir = self.root / "skills/svelte-code-writer"

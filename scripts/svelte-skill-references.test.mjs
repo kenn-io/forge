@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -8,8 +9,13 @@ import { pathToFileURL } from "node:url";
 const require = createRequire(new URL("../frontend/package.json", import.meta.url));
 const { marked } = await import(pathToFileURL(require.resolve("marked")));
 
-test("rendered Svelte reference links stay inside the skill or use complete external URLs", () => {
-  const skill = realpathSync(new URL("../skills/svelte-core-bestpractices/", import.meta.url));
+test("rendered Svelte reference links stay inside the skill or use complete external URLs", (t) => {
+  const skill = realpathSync(mkdtempSync(join(tmpdir(), "forge-svelte-")));
+  t.after(() => rmSync(skill, { recursive: true, force: true }));
+  cpSync(new URL("../skills/svelte-core-bestpractices/", import.meta.url), skill, {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
   const refs = join(skill, "references");
   for (const name of readdirSync(refs, { recursive: true })) {
     if (!name.endsWith(".md")) continue;
@@ -28,10 +34,17 @@ test("rendered Svelte reference links stay inside the skill or use complete exte
       const target = realpathSync(url);
       assert.ok(target.startsWith(skill + sep) && statSync(target).isFile(), context);
       if (url.hash) {
-        const fragment = decodeURIComponent(url.hash.slice(1)).toLowerCase();
+        const fragment = decodeURIComponent(url.hash.slice(1));
         const tokens = marked.lexer(readFileSync(target, "utf8"));
         assert.ok(
-          tokens.some((t) => t.type === "heading" && t.text.toLowerCase().replaceAll(" ", "-") === fragment),
+          tokens.some(
+            (t) =>
+              t.type === "heading" &&
+              t.text
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-+|-+$/g, "") === fragment,
+          ),
           context,
         );
       }

@@ -34,7 +34,7 @@ func TestRewriteHTMLAndCSS(t *testing.T) {
 	assert.Contains(t, got, `href="/api/t3code/favicon.ico"`)
 	assert.Contains(t, got, `src="/api/t3code/assets/index.js"`)
 	// The frontend counts a frame as loaded only when this marker is present.
-	assert.Contains(t, got, `<script data-forge-t3-embed="1">`)
+	assert.Contains(t, got, `<script data-forge-t3-embed="1" data-proxy-base="/api/t3code">`)
 
 	css := `@font-face{src:url(/assets/font.woff2);background:url("/api/t3code/already.png")}`
 	gotCSS := string(rewriteCSS([]byte(css), "/api/t3code"))

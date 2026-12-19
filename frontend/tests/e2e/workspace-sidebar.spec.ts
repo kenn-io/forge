@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 import type { LaunchTarget, ProblemError } from "../../src/lib/api/generated/models/index.js";
@@ -1200,6 +1201,39 @@ test("phone offers the durable workspace terminal when no runtime session is lau
 
   await page.getByRole("button", { name: "Terminal options" }).click();
   await expect(page.getByRole("button", { name: /Stop terminal/ })).toHaveCount(0);
+});
+
+test("a T3 Code reload stays inside the proxy before the chat finishes booting", async ({ page }) => {
+  const shim = readFileSync(new URL("../../../internal/server/t3codeapi/embed.js", import.meta.url), "utf8");
+  const requests: string[] = [];
+  await page.route("**/*", (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/") {
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="/forge/api/t3code/env/one?forge-embed"></iframe>',
+      });
+    }
+    if (route.request().resourceType() !== "document") return route.abort();
+    requests.push(pathname + search);
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<script data-forge-t3-embed="1" data-proxy-base="/forge/api/t3code">${shim}</script>
+      <body><script>
+        if (location.pathname === "/env/one") {
+          history.replaceState(null, "", "/env/two");
+          location.reload();
+        } else {
+          document.body.textContent = location.pathname + location.search;
+        }
+      </script>`,
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.frameLocator("iframe").locator("body")).toHaveText("/env/two");
+  expect(requests).toEqual(["/forge/api/t3code/env/one?forge-embed", "/forge/api/t3code/env/two?forge-embed"]);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("a blocked T3 Code reload reconnects through the proxy and stops if the proxy is also blocked", async ({

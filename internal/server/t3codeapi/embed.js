@@ -58,7 +58,20 @@
   const OrigWebSocket = window.WebSocket;
   if (typeof OrigWebSocket === "function") {
     const PatchedWebSocket = function (url, protocols) {
-      const next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
+      let next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
+      // Kenn Desktop installs its socket transport in the parent only. The
+      // bridge already includes Forge's base path when forwarding to Forge.
+      const bridge = window.parent.__KENN_EMBEDDED_WEBSOCKET_BASE_URL__;
+      if (bridge) {
+        const target = new URL(next, ORIGIN);
+        if ((target.origin === WS_ORIGIN || target.origin === ORIGIN) && hasPrefix(target.pathname)) {
+          const routed = new URL(bridge);
+          routed.pathname += target.pathname.slice((window.parent.__BASE_PATH__ || "/").length);
+          routed.search = target.search;
+          routed.hash = target.hash;
+          next = routed.href;
+        }
+      }
       return protocols === undefined ? new OrigWebSocket(next) : new OrigWebSocket(next, protocols);
     };
     PatchedWebSocket.prototype = OrigWebSocket.prototype;

@@ -1203,8 +1203,40 @@ test("phone offers the durable workspace terminal when no runtime session is lau
   await expect(page.getByRole("button", { name: /Stop terminal/ })).toHaveCount(0);
 });
 
+const t3Embed = readFileSync(new URL("../../../internal/server/t3codeapi/embed.js", import.meta.url), "utf8");
+
+test("T3 Code routes only its own socket through the Kenn Desktop bridge", async ({ page }) => {
+  const sockets: string[] = [];
+  await page.routeWebSocket(/.*/, (socket) => {
+    sockets.push(socket.url());
+  });
+  await page.route("**/forge/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script>
+        window.__BASE_PATH__ = "/forge/";
+        window.__KENN_EMBEDDED_WEBSOCKET_BASE_URL__ = "ws://127.0.0.1:1234/bridge/";
+      </script><iframe src="/forge/api/t3code/env/one"></iframe>`,
+    }),
+  );
+  await page.route("**/forge/api/t3code/env/one", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script data-proxy-base="/forge/api/t3code">${t3Embed}</script>
+      <script>
+        new WebSocket("ws://" + location.host + "/ws?ticket=example");
+        new WebSocket("wss://example.org/ws");
+      </script>`,
+    }),
+  );
+
+  await page.goto("/forge/");
+  await expect
+    .poll(() => sockets.toSorted())
+    .toEqual(["ws://127.0.0.1:1234/bridge/api/t3code/ws?ticket=example", "wss://example.org/ws"]);
+});
+
 test("a T3 Code reload stays inside the proxy before the chat finishes booting", async ({ page }) => {
-  const shim = readFileSync(new URL("../../../internal/server/t3codeapi/embed.js", import.meta.url), "utf8");
   const requests: string[] = [];
   await page.route("**/*", (route) => {
     const { pathname, search } = new URL(route.request().url());
@@ -1218,7 +1250,7 @@ test("a T3 Code reload stays inside the proxy before the chat finishes booting",
     requests.push(pathname + search);
     return route.fulfill({
       contentType: "text/html",
-      body: `<script data-forge-t3-embed="1" data-proxy-base="/forge/api/t3code">${shim}</script>
+      body: `<script data-forge-t3-embed="1" data-proxy-base="/forge/api/t3code">${t3Embed}</script>
       <body><script>
         if (location.pathname === "/env/one") {
           history.replaceState(null, "", "/env/two");

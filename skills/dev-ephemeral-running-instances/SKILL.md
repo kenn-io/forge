@@ -32,9 +32,10 @@ Run this skill outside the Codex sandbox. The inspector needs read access to all
 
 For [launch readiness](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness),
 pass `--wait-ready <work-dir>/dev-ephemeral.json` to check only that file.
-This skips discovery and retries both URLs for up to 30 seconds while all
-three PIDs are alive. It exits 0 only for `live`. The `--timeout` option
-limits each HTTP probe.
+This skips discovery and gives the entire check 30 seconds, including
+metadata lookups and retries. It rechecks all three process identities
+after both URLs respond and exits 0 only for `live`. The `--timeout` option
+sets a positive, finite socket timeout in seconds within that budget.
 
 ## Clean Shutdown Preparation
 
@@ -61,8 +62,8 @@ Present the generated target list and commands to the user. After approval, run 
 - Discovers `*/kenn-forge/tmp/**/dev-ephemeral.json` under `~/.codex/worktrees` by default. Use `--format json` to see each exact `status_file` path.
 - Resolves the owning git worktree by walking upward to the nearest `.git` directory or file.
 - Reads the branch with `git -C <worktree> branch --show-current`; detached checkouts are reported as `detached HEAD`.
-- Checks each recorded `pid`, `backend_pid`, and `frontend_pid` with `os.kill(pid, 0)`.
-- Probes recorded `backend_url` and `frontend_url` with a short HTTP timeout.
+- Compares `ps -p PID -o lstart=` with `pid_started_at`, `backend_started_at`, and `frontend_started_at` for the launcher and both children. Missing or mismatched start times prevent a `live` result.
+- Probes `backend_url` and `frontend_url` directly, bypassing HTTP proxies.
 - Classifies rows:
   - `live`: launcher/backend/frontend PIDs are alive and both URLs respond with HTTP 2xx or 3xx.
   - `degraded`: at least one PID or URL check is alive/responding, but the full stack is not healthy.

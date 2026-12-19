@@ -53,9 +53,9 @@ uv run --script skills/dev-ephemeral-running-instances/scripts/list_running_inst
 ```
 
 Report the stack as running only on exit 0 (`live`). The launcher (`pid`),
-`backend_pid`, and `frontend_pid` must all be alive. The inspector retries
-both `backend_url` and `frontend_url` for up to 30 seconds while the PIDs
-stay live. Both must return HTTP 2xx or 3xx in the same check. On timeout,
+`backend_pid`, and `frontend_pid` must all be alive and match their
+recorded start times. The inspector retries both URLs within a 30-second
+deadline. Both must return HTTP 2xx or 3xx in the same check. On timeout,
 report the degraded stack with the failing URL(s) and status file path.
 If the file is invalid or a process has exited, report the reason. Do not
 start a duplicate stack while waiting.
@@ -89,8 +89,11 @@ Read `<work-dir>/dev-ephemeral.json` when another tool or response needs process
 ```json
 {
   "pid": 1001,
+  "pid_started_at": "Mon Jan  5 12:00:00 2026",
   "backend_pid": 1002,
+  "backend_started_at": "Mon Jan  5 12:00:01 2026",
   "frontend_pid": 1003,
+  "frontend_started_at": "Mon Jan  5 12:00:01 2026",
   "backend_port": 19091,
   "frontend_port": 15174,
   "mcp_port": 19092,

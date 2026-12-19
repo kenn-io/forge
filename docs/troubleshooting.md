@@ -2,7 +2,7 @@
 type: Guide
 title: "Troubleshooting"
 description: "Diagnose daemon, connectivity, authentication, and other common Forge problems."
-generated: { by: unknown/unknown, at: "2026-12-14T22:36:38Z" }
+generated: { by: human:rodboev, at: "2026-12-14T22:36:38Z" }
 ---
 
 # Troubleshooting

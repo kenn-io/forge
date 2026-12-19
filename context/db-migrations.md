@@ -2,7 +2,7 @@
 type: Reference
 title: "Database Migrations"
 description: "Guidance for creating, editing, reviewing, or validating database schema migrations in internal/db/migrations/ (NNNNNN_description.{up,down}.sql)."
-generated: { by: unknown/unknown, at: "2026-12-02T17:12:58Z" }
+generated: { by: human:rodboev, at: "2026-12-02T17:12:58Z" }
 ---
 
 # Database Migrations

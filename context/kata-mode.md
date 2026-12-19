@@ -2,7 +2,7 @@
 type: Reference
 title: "Kata Integration"
 description: "Guidance for Kata daemon discovery, pinned integration reads, Forge-owned associations, and ownership boundaries."
-generated: { by: unknown/unknown, at: "2026-12-11T21:38:49Z" }
+generated: { by: human:rodboev, at: "2026-12-11T21:38:49Z" }
 ---
 
 # Kata Integration

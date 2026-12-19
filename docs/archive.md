@@ -2,7 +2,7 @@
 type: Guide
 title: "Historical activity archive"
 description: "You can use Kenn Forge to backfill provider activity into its local SQLite database and run local reports on it."
-generated: { by: unknown/unknown, at: "2026-12-03T00:15:03Z" }
+generated: { by: human:rodboev, at: "2026-12-03T00:15:03Z" }
 ---
 
 # Historical activity archive

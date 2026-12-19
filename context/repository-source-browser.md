@@ -2,7 +2,7 @@
 type: Reference
 title: "Repository Source Browser"
 description: "Guidance for repository source-browser routes, bare-clone reads, ref coherence, file history, previews, or refresh behavior."
-generated: { by: unknown/unknown, at: "2026-12-01T23:35:19Z" }
+generated: { by: human:rodboev, at: "2026-12-01T23:35:19Z" }
 ---
 
 # Repository Source Browser

@@ -2,7 +2,7 @@
 type: Explanation
 title: "ADR 0003: Provider-ready first-run activation"
 description: "Records provider-aware onboarding and the later decision to start with local repositories."
-generated: { by: unknown/unknown, at: "2026-12-05T22:32:18Z" }
+generated: { by: human:rodboev, at: "2026-12-05T22:32:18Z" }
 ---
 
 # ADR 0003: Provider-ready first-run activation

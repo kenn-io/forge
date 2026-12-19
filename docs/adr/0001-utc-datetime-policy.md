@@ -2,7 +2,7 @@
 type: Explanation
 title: "ADR 0001: UTC Datetime Policy"
 description: "Requires UTC for stored and API timestamps, with local conversion in the UI."
-generated: { by: unknown/unknown, at: "2026-04-12T01:06:42Z" }
+generated: { by: human:mariusvniekerk, at: "2026-04-12T01:06:42Z" }
 ---
 
 # ADR 0001: UTC Datetime Policy

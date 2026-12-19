@@ -2,7 +2,7 @@
 type: Guide
 title: "Change settings in the app"
 description: "Find and change everyday Forge settings in the app."
-generated: { by: unknown/unknown, at: "2026-12-14T22:36:38Z" }
+generated: { by: human:rodboev, at: "2026-12-14T22:36:38Z" }
 ---
 
 # Change settings in the app

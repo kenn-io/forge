@@ -2,7 +2,7 @@
 type: Reference
 title: "Pull Request Workflow"
 description: "Guidance for pushing, opening a pull request, or changing pull request metadata, comments, or review threads."
-generated: { by: unknown/unknown, at: "2026-11-30T22:30:23Z" }
+generated: { by: human:cpcloud, at: "2026-11-30T22:30:23Z" }
 ---
 
 # Pull Request Workflow

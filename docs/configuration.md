@@ -1194,8 +1194,13 @@ docker build -t kenn-forge:local .
 ```
 
 The image runs `kenn-forge serve` directly as uid and gid 1000, with git, tmux,
-OpenSSH client, curl, and CA certificates. An external release pipeline manages
-release image publication.
+OpenSSH client, curl, and CA certificates.
+
+Run `docker buildx bake --print oci` to inspect the release targets without
+building an image. The `oci-amd64` and `oci-arm64` targets inherit the same
+Dockerfile from `image`. Each targets one Linux architecture and writes
+`<arch>.oci.tar` under `OCI_OUTPUT_DIR` (default `./dist`) when built.
+The external release pipeline handles publication.
 
 Persist `/home/forge` so configuration, repositories, and the automatically
 minted bearer token survive container replacement. Bind-mounted directories

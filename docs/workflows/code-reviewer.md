@@ -2,7 +2,7 @@
 type: Guide
 title: "Review pull requests"
 description: "Use Kenn Forge to review the newest pull request context, decide whether the branch is ready, and open local follow-up work when you need it."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Review pull requests

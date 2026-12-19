@@ -2,7 +2,7 @@
 type: Reference
 title: "Mobile UX Principles"
 description: "Guidance for phone routes (/m), narrow viewports, touch layouts, and the native mobile app shell."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Mobile UX Principles

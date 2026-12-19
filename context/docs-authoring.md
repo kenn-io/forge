@@ -2,7 +2,7 @@
 type: Reference
 title: "Documentation Authoring"
 description: "Guidance for changes to user-facing documentation, workflow screenshots, or the Zensical site."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Documentation Authoring

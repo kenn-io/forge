@@ -2,7 +2,7 @@
 type: Reference
 title: "Deferred (\"merge after CI\") merge invariants"
 description: "Guidance for changes to deferred merge queueing, cancellation, supersession, completion events, or pending-state presentation."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Deferred ("merge after CI") merge invariants

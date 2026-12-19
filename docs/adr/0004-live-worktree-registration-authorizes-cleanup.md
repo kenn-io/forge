@@ -2,7 +2,7 @@
 type: Explanation
 title: "ADR 0004: Live Worktree Registration Authorizes Cleanup"
 description: "Records the decision: Live Worktree Registration Authorizes Cleanup."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # ADR 0004: Live Worktree Registration Authorizes Cleanup

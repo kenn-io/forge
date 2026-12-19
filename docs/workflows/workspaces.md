@@ -2,7 +2,7 @@
 type: Guide
 title: "Work in local sessions"
 description: "A Kenn Forge workspace ties a tracked or local repository and Git worktree to the shell and coding-agent sessions doing the work."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Work in local sessions

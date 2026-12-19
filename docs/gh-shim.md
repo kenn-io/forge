@@ -2,7 +2,7 @@
 type: Guide
 title: "GitHub CLI shim"
 description: "Use the GitHub CLI shim to answer supported queries from the Forge cache."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # GitHub CLI shim

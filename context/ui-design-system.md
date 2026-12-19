@@ -2,7 +2,7 @@
 type: Reference
 title: "UI Design System"
 description: "Guidance for visual design intent, tokens, and shared component conventions in kenn-forge."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # UI Design System

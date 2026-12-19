@@ -2,7 +2,7 @@
 type: Guide
 title: "Follow activity across repositories"
 description: "Filter and follow activity across tracked repositories."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Follow activity across repositories

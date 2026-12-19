@@ -2,7 +2,7 @@
 type: Reference
 title: "MCP Companion"
 description: "Defines the MCP companion’s app, media, and resource contracts."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # MCP Companion

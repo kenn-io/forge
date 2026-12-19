@@ -2,7 +2,7 @@
 type: Guide
 title: "Faster GitHub updates"
 description: "With a shared activity relay, Kenn Forge notices GitHub changes sooner."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Faster GitHub updates

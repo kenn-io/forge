@@ -2,7 +2,7 @@
 type: Guide
 title: "Configuration"
 description: "Configure repositories, credentials, modes, and advanced Kenn Forge options."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Configuration

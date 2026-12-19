@@ -2,7 +2,7 @@
 type: Reference
 title: "Agent Bootstrap"
 description: "Guidance for committed repository hooks that bootstrap frontend dependencies at session start."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # Agent Bootstrap

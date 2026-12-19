@@ -2,7 +2,7 @@
 type: Explanation
 title: "ADR 0005: Active Pane Follows DOM Focus"
 description: "Records the decision: Active Pane Follows DOM Focus."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
 ---
 
 # ADR 0005: Active Pane Follows DOM Focus

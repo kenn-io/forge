@@ -2247,7 +2247,9 @@ func RunMain(m *testing.M, run func() int) int {
 			return 1
 		}
 	}
-	envDir, envDirErr := os.MkdirTemp("", "kenn-forge-server-tmux-env-*")
+	// A helper rerun of this binary can end with os.Exit and skip the removal
+	// below, so it nests its directory in its parent's.
+	envDir, envDirErr := os.MkdirTemp(os.Getenv("KENN_FORGE_TMUX_ENV_DIR"), "kenn-forge-server-tmux-env-*")
 	if envDirErr == nil {
 		_ = os.Setenv("KENN_FORGE_TMUX_ENV_DIR", envDir)
 	}

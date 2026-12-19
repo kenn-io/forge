@@ -992,6 +992,7 @@ func TestExternalManagerAttachmentWritesUseAttachConnection(t *testing.T) {
 	require.NoError(createPrivateDir(paths.Dir))
 	if paths.SocketDir != "" {
 		require.NoError(createPrivateSocketDir(paths.SocketDir))
+		t.Cleanup(func() { removeSocketDir(paths) })
 	}
 
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", paths.Socket)

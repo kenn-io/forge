@@ -44,6 +44,9 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+// testRuntimeDirEnv names TestMain's runtime directory to helper processes.
+const testRuntimeDirEnv = "KENN_FORGE_TEST_RUNTIME_DIR"
+
 func TestMain(m *testing.M) {
 	if code, ok := testtmux.CommandWrapperExitCode(); ok {
 		os.Exit(code)
@@ -61,11 +64,13 @@ func TestMain(m *testing.M) {
 	if err := gitsafe.PinGoDirectories(); err != nil {
 		panic(err)
 	}
-	runtimeDir, err := os.MkdirTemp("", "kenn-forge-test-home-")
+	// A helper rerun of this binary can end with os.Exit and skip the removal
+	// below, so it nests its directory in its parent's.
+	runtimeDir, err := os.MkdirTemp(os.Getenv(testRuntimeDirEnv), "kenn-forge-test-home-")
 	if err != nil {
 		panic(err)
 	}
-	for _, name := range []string{"HOME", "USERPROFILE", "KENN_FORGE_HOME"} {
+	for _, name := range []string{"HOME", "USERPROFILE", "KENN_FORGE_HOME", testRuntimeDirEnv} {
 		if err := os.Setenv(name, runtimeDir); err != nil {
 			panic(err)
 		}

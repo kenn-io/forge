@@ -43,6 +43,7 @@
   import { parseAPITimestamp } from "../utils/time.js";
   import { latestActivityAt } from "../utils/effective-activity.js";
   import ItemKindChip from "../components/shared/ItemKindChip.svelte";
+  import PinnedFilterStrip from "../components/shared/PinnedFilterStrip.svelte";
   import ItemStateChip from "../components/shared/ItemStateChip.svelte";
   import RepoTypeahead from "../components/RepoTypeahead.svelte";
   import MobileTriageSearchBar from "../components/mobile/MobileTriageSearchBar.svelte";
@@ -133,7 +134,9 @@
   });
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
-  const includedSearchTeams = $derived(parseSearchQuery(activity.getActivitySearch() ?? "").includeTeams);
+  const includedSearchTeams = $derived(
+    parseSearchQuery(activity.getEffectiveActivitySearch?.() ?? activity.getActivitySearch() ?? "").includeTeams,
+  );
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activity.getActivityItems() }));
 
   const visibleWorkspaceActivity = $derived(
@@ -153,7 +156,13 @@
   const activityLabelChoices = rememberedLabelChoices(
     () => labelIndex.subjects,
     activity.getLabelFilters,
-    () => JSON.stringify([activity.getTimeRange(), activity.getActivityState(), activity.getActivitySearch(), getGlobalRepo()]),
+    () =>
+      JSON.stringify([
+        activity.getTimeRange(),
+        activity.getActivityState(),
+        activity.getEffectiveActivitySearch?.() ?? activity.getActivitySearch(),
+        getGlobalRepo(),
+      ]),
   );
   const labelChoices = $derived(activityLabelChoices());
 
@@ -676,6 +685,17 @@
         }}
       />
     </div>
+    <PinnedFilterStrip
+      surface="activity"
+      searchText={searchInput}
+      onchange={() => activity.loadActivity()}
+      onclearsearch={() => {
+        searchExecution?.interrupt();
+        searchInput = "";
+        activity.setActivitySearch(undefined);
+        activity.syncToURL();
+      }}
+    />
 
     <div
       id="mobile-activity-filters"

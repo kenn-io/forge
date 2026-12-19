@@ -47,7 +47,7 @@ func (settings ProviderSettingsResponse) projection() ProviderSettingsProjection
 	return ProviderSettingsProjection{
 		Settings: SettingsResponse{
 			Repos: settings.Repos, RepoPresets: settings.RepoPresets,
-			PinnedFilters: settings.PinnedFilters,
+			PinnedFilters: append([]config.PinnedFilter{}, settings.PinnedFilters...),
 			Activity:      settings.Activity, Detail: settings.Detail,
 			PullRequests: settings.PullRequests, Issues: settings.Issues,
 			Notifications: settings.Notifications, Sync: settings.Sync,

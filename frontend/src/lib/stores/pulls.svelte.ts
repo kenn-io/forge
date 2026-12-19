@@ -42,7 +42,6 @@ import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js
 import type { TriFilter } from "../utils/tri-filter.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
-import { combineSearchQueries } from "./pinned-query-filters.svelte.js";
 import { repoIdentityKey } from "../utils/repo-label.js";
 
 import { groupPullStacks, type PullSidebarRow } from "../utils/pull-stack-tree.js";
@@ -65,7 +64,7 @@ export interface PullsStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
-  getPinnedQueryTokens?: () => string | undefined;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   optimisticDetailStarUpdate?: (ref: ProviderRouteRef, number: number, starred: boolean, envelopeTick: number) => void;
 }
 
@@ -197,7 +196,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
   const runtime = opts.runtime;
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
   const getGroupByRepo = opts.getGroupByRepo ?? (() => false);
-  const getPinnedQueryTokens = opts.getPinnedQueryTokens ?? (() => undefined);
   let stackTree = $state.raw(stackTreeSetting.value);
   let selectionVersion = $state(0);
   let stackExpansion = $state<Record<string, { expanded: boolean; selectionVersion: number }>>({});
@@ -695,9 +693,8 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return searchQuery;
   }
 
-  function getEffectiveSearchQuery(): string | undefined {
-    return combineSearchQueries(getPinnedQueryTokens(), searchQuery);
-  }
+  const getEffectiveSearchQuery = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
 
   const emptySearch = searchEmptyReporter(runtime);
   function setSearchQuery(q: string | undefined): void {

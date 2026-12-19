@@ -536,7 +536,6 @@
       searchInput = "";
       activity.setActivitySearch(undefined);
       activity.syncToURL();
-      activity.loadActivity();
     }}
   />
 

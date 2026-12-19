@@ -49,6 +49,7 @@ export function createSettingsStore() {
   });
   let repoPresets = $state.raw<RepoPreset[]>([]);
   let pinnedFilters = $state.raw<PinnedFilter[]>([]);
+  let pinnedFiltersReady = $state(false);
   let loaded = $state(false);
   let airplaneMode = $state(false);
 
@@ -76,11 +77,9 @@ export function createSettingsStore() {
     return pinnedFilters;
   }
 
-  function setPinnedFilters(filters: PinnedFilter[] | null | undefined): void {
-    pinnedFilters = (filters ?? []).map((filter) => ({
-      query: filter.query,
-      ...(filter.label ? { label: filter.label } : {}),
-    }));
+  function setPinnedFilters(filters: PinnedFilter[] | null | undefined, ready = true): void {
+    pinnedFilters = filters ? [...filters] : [];
+    pinnedFiltersReady = ready;
   }
 
   function getTerminalSettings(): TerminalSettings {
@@ -237,6 +236,7 @@ export function createSettingsStore() {
     setRepoPresets,
     getPinnedFilters,
     setPinnedFilters,
+    isPinnedFiltersReady: () => pinnedFiltersReady,
     getTerminalSettings,
     setTerminalSettings,
     getModeVisibility,

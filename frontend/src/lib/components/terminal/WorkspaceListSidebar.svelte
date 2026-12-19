@@ -6,7 +6,6 @@
   import type { TriFilter } from "../../utils/tri-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
-  import { combineSearchQueries } from "../../stores/pinned-query-filters.svelte.js";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import {
@@ -291,10 +290,9 @@
   const pinnedReorderGroup = "pinned";
   const workspaceDragType = "application/x-kenn-forge-workspace";
 
-  const pinnedQueryTokens = $derived(
-    pinnedFilters?.activeQueryTokens("workspaces", settings.getPinnedFilters?.() ?? []),
+  const effectiveSearchQuery = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
   );
-  const effectiveSearchQuery = $derived(combineSearchQueries(pinnedQueryTokens, searchQuery) ?? "");
   const parsedSearchQuery = $derived(parseSearchQuery(effectiveSearchQuery));
   const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));

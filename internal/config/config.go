@@ -311,11 +311,60 @@ func normalizePinnedFilters(filters []PinnedFilter) error {
 		if filter.Query == "" {
 			return fmt.Errorf("pinned_filters[%d]: query is required", i)
 		}
+		if err := validatePinnedFilterQuery(filter.Query); err != nil {
+			return fmt.Errorf("pinned_filters[%d]: %w", i, err)
+		}
 		key := strings.ToLower(filter.Query)
 		if _, ok := seenQueries[key]; ok {
 			return fmt.Errorf("config: duplicate pinned filter query %q", filter.Query)
 		}
 		seenQueries[key] = struct{}{}
+	}
+	return nil
+}
+
+// validatePinnedFilterQuery rejects unclosed quotes and trailing negation
+// operators that would absorb or negate subsequent search terms when combined.
+func validatePinnedFilterQuery(query string) error {
+	var quote rune
+	var b strings.Builder
+	var quoted, bang, negateNext bool
+	flush := func() {
+		text := b.String()
+		if !quoted && (text == "NOT" && !bang || text == "" && bang) {
+			negateNext = true
+		} else if text != "" {
+			negateNext = false
+		}
+		b.Reset()
+		quoted, bang = false, false
+	}
+	for _, r := range query {
+		atStart := b.Len() == 0 && !quoted
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+				continue
+			}
+			b.WriteRune(r)
+		case r == '!' && atStart && !bang:
+			bang = true
+		case (r == '"' || r == '\'') && atStart:
+			quote = r
+			quoted = true
+		case unicode.IsSpace(r):
+			flush()
+		default:
+			b.WriteRune(r)
+		}
+	}
+	if quote != 0 {
+		return fmt.Errorf("query %q has an unclosed quote", query)
+	}
+	flush()
+	if negateNext {
+		return fmt.Errorf("query %q ends with an incomplete negation", query)
 	}
 	return nil
 }

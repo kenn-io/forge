@@ -177,7 +177,7 @@
   const renderViewKey = $derived(JSON.stringify([
     getGlobalRepo(),
     issues.getIssueFilterState(),
-    issues.getIssueSearchQuery(),
+    effectiveSearch,
     issues.getIssueFilterStarred(),
     issues.getInvolvesMe(),
     issues.getUnassigned(),
@@ -384,8 +384,9 @@
     searchText={searchInput}
     onchange={() => issues.loadIssues()}
     onclearsearch={() => {
+      searchExecution?.interrupt();
       searchInput = "";
-      applySearch("");
+      issues.setIssueSearchQuery(undefined);
     }}
   />
 

@@ -279,7 +279,7 @@
   const renderViewKey = $derived(JSON.stringify([
     getGlobalRepo(),
     pulls.getFilterState(),
-    pulls.getSearchQuery(),
+    effectiveSearch,
     pulls.getFilterStarred(),
     pulls.getInvolvesMe(),
     pulls.getUnassigned(),
@@ -548,8 +548,9 @@
     searchText={searchInput}
     onchange={() => pulls.loadPulls()}
     onclearsearch={() => {
+      searchExecution?.interrupt();
       searchInput = "";
-      applySearch("");
+      pulls.setSearchQuery(undefined);
     }}
   />
 

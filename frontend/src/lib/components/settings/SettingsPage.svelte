@@ -187,7 +187,7 @@
           }
           settingsStore.setConfiguredRepos(loaded.repos);
           settingsStore.setRepoPresets(loaded.repo_presets);
-          settingsStore.setPinnedFilters?.(loaded.pinned_filters);
+          settingsStore.setPinnedFilters?.(loaded.pinned_filters, loaded.provider_settings_loaded);
           settingsStore.setPullRequestSettings(loaded.pull_requests);
           settingsStore.setDetailSettings(loaded.detail);
           providerReady = loaded.provider_settings_loaded;

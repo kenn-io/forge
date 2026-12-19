@@ -75,24 +75,17 @@ func TestMobileServerURLs(t *testing.T) {
 
 func TestProviderSettingsRequestBodyEncodesPinnedFilters(t *testing.T) {
 	t.Parallel()
-
-	empty := []config.PinnedFilter{}
-	emptyBody := providerSettingsRequestBody(UpdateSettingsRequest{PinnedFilters: &empty})
-	emptyJSON, err := json.Marshal(emptyBody)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"pinned_filters":{"items":[]}}`, string(emptyJSON))
-
-	populated := []config.PinnedFilter{
-		{Query: "@acme"},
-		{Query: "!@dependabot[bot]", Label: "No bots"},
+	cases := []struct {
+		filters *[]config.PinnedFilter
+		want    string
+	}{
+		{new([]config.PinnedFilter{}), `{"pinned_filters":{"items":[]}}`},
+		{new([]config.PinnedFilter{{Query: "@acme"}, {Query: "!@dependabot[bot]", Label: "No bots"}}), `{"pinned_filters":{"items":[{"query":"@acme"},{"query":"!@dependabot[bot]","label":"No bots"}]}}`},
+		{nil, `{}`},
 	}
-	popBody := providerSettingsRequestBody(UpdateSettingsRequest{PinnedFilters: &populated})
-	popJSON, err := json.Marshal(popBody)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"pinned_filters":{"items":[{"query":"@acme"},{"query":"!@dependabot[bot]","label":"No bots"}]}}`, string(popJSON))
-
-	omittedBody := providerSettingsRequestBody(UpdateSettingsRequest{})
-	omittedJSON, err := json.Marshal(omittedBody)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{}`, string(omittedJSON))
+	for _, tc := range cases {
+		raw, err := json.Marshal(providerSettingsRequestBody(UpdateSettingsRequest{PinnedFilters: tc.filters}))
+		require.NoError(t, err)
+		assert.JSONEq(t, tc.want, string(raw))
+	}
 }

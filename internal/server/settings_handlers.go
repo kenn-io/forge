@@ -35,10 +35,7 @@ func (s *Server) buildLocalSettingsResponse(
 	if repoPresets == nil {
 		repoPresets = []config.RepoPreset{}
 	}
-	pinnedFilters := slices.Clone(s.cfg.PinnedFilters)
-	if pinnedFilters == nil {
-		pinnedFilters = []config.PinnedFilter{}
-	}
+	pinnedFilters := append([]config.PinnedFilter{}, s.cfg.PinnedFilters...)
 	activity := s.cfg.Activity
 	detail := s.cfg.Detail
 	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour(), Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}

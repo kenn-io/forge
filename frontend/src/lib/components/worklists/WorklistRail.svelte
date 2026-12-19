@@ -30,7 +30,6 @@
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
-  import { combineSearchQueries } from "../../stores/pinned-query-filters.svelte.js";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import ItemActionsMenu from "../sidebar/ItemActionsMenu.svelte";
   import WorklistRow from "./WorklistRow.svelte";
@@ -72,6 +71,8 @@
     onSetHandled: (items: readonly WorklistItem[], handled: boolean) => void;
     /** The search and filters, owned by the view so they stay as set when another list opens. */
     filters: WorklistFilters;
+    /** Effective filters including active pinned query chips, derived by the parent view. */
+    effectiveFilters?: WorklistFilters;
     /** Copies a link that opens this list in another Forge; omitted when links are off. */
     onCopyLink?: (() => void) | undefined;
     /** Receives the keys of the rows on screen, in order, for each list shown. */
@@ -90,12 +91,13 @@
     onItemsChanged,
     onSetHandled,
     filters = $bindable(),
+    effectiveFilters = undefined,
     onCopyLink = undefined,
     onVisibleOrder = undefined,
   }: Props = $props();
 
   const { toggleSidebar } = getSidebar();
-  const { grouping, settings, pinnedFilters } = getStores();
+  const { grouping } = getStores();
 
   let recipeOpen = $state(false);
   let order = $state<WorklistOrder>(readWorklistOrder());
@@ -107,16 +109,12 @@
   // The header's repository filter narrows the rows, as it narrows the PR and issue lists.
   const repoItems = $derived(worklistItemsInRepos(worklist.items, getGlobalRepo()));
   const closedCount = $derived(repoItems.filter(worklistItemClosed).length);
-  const pinnedQueryTokens = $derived(
-    pinnedFilters?.activeQueryTokens("worklists", settings.getPinnedFilters?.() ?? []),
-  );
-  const effectiveSearch = $derived(combineSearchQueries(pinnedQueryTokens, filters.search) ?? "");
-  const effectiveFilters = $derived({ ...filters, search: effectiveSearch });
-  const parsedSearch = $derived(parseSearchQuery(effectiveSearch));
+  const resolvedFilters = $derived(effectiveFilters ?? filters);
+  const parsedSearch = $derived(parseSearchQuery(resolvedFilters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   const searching = $derived(!isEmptySearchQuery(parsedSearch));
   const shownItems = $derived(
-    worklistItemsMatching(repoItems, stateFilter, effectiveFilters, getCachedGitHubTeamMembers),
+    worklistItemsMatching(repoItems, stateFilter, resolvedFilters, getCachedGitHubTeamMembers),
   );
   const changedCount = $derived(shownItems.filter(worklistItemNotFresh).length);
   const changedFilterActive = $derived(worklistChangedFilterActive(worklist.items, filters));

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -363,6 +364,60 @@ repos = [{ provider = "github", platform_host = "github.com", platform_repo_id =
 	require.Equal([]config.RepoPreset{{Name: "Existing", Repos: []config.RepoPresetRepository{{
 		Provider: "github", PlatformHost: "github.com", PlatformRepoID: 1004, RepoPath: "acme/widget",
 	}}}}, srv.cfg.RepoPresets)
+}
+
+func TestHandleUpdateSettingsPersistsAndClearsPinnedFilters(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	srv, _, cfgPath, _ := setupTestServerWithConfig(t)
+
+	initial := []config.PinnedFilter{
+		{Query: " @acme "},
+		{Query: "!@dependabot[bot]", Label: " No bots "},
+	}
+	rr := testutil.DoJSON(
+		t, srv, http.MethodPut, "/api/v1/settings",
+		spokeapi.UpdateSettingsRequest{PinnedFilters: &initial},
+	)
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+
+	want := []config.PinnedFilter{
+		{Query: "@acme"},
+		{Query: "!@dependabot[bot]", Label: "No bots"},
+	}
+	var resp spokeapi.SettingsResponse
+	require.NoError(json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal(want, resp.PinnedFilters)
+
+	reloaded, err := config.Load(cfgPath)
+	require.NoError(err)
+	assert.Equal(want, reloaded.PinnedFilters)
+
+	// Invalid update must fail and keep previous pinned filters intact.
+	duplicate := []config.PinnedFilter{{Query: "@acme"}, {Query: "@ACME"}}
+	badRR := testutil.DoJSON(
+		t, srv, http.MethodPut, "/api/v1/settings",
+		spokeapi.UpdateSettingsRequest{PinnedFilters: &duplicate},
+	)
+	require.Equal(http.StatusBadRequest, badRR.Code, badRR.Body.String())
+	srv.cfgMu.Lock()
+	gotAfterBad := slices.Clone(srv.cfg.PinnedFilters)
+	srv.cfgMu.Unlock()
+	assert.Equal(want, gotAfterBad)
+
+	// Clearing pinned filters persists empty list and serializes as [] rather than null.
+	empty := []config.PinnedFilter{}
+	clearRR := testutil.DoJSON(
+		t, srv, http.MethodPut, "/api/v1/settings",
+		spokeapi.UpdateSettingsRequest{PinnedFilters: &empty},
+	)
+	require.Equal(http.StatusOK, clearRR.Code, clearRR.Body.String())
+	assert.Contains(clearRR.Body.String(), `"pinned_filters":[]`)
+
+	reloadedAfterClear, err := config.Load(cfgPath)
+	require.NoError(err)
+	assert.Empty(reloadedAfterClear.PinnedFilters)
 }
 
 func TestHandleUpdateSettingsPersistsModes(t *testing.T) {

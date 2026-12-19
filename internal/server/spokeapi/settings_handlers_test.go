@@ -1,6 +1,7 @@
 package spokeapi
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,4 +71,28 @@ func TestMobileServerURLs(t *testing.T) {
 			assert.Equal(t, tt.want, MobileServerURLs(tt.bindHost, 8091, tt.basePath, tt.allowed, tt.fleet))
 		})
 	}
+}
+
+func TestProviderSettingsRequestBodyEncodesPinnedFilters(t *testing.T) {
+	t.Parallel()
+
+	empty := []config.PinnedFilter{}
+	emptyBody := providerSettingsRequestBody(UpdateSettingsRequest{PinnedFilters: &empty})
+	emptyJSON, err := json.Marshal(emptyBody)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"pinned_filters":{"items":[]}}`, string(emptyJSON))
+
+	populated := []config.PinnedFilter{
+		{Query: "@acme"},
+		{Query: "!@dependabot[bot]", Label: "No bots"},
+	}
+	popBody := providerSettingsRequestBody(UpdateSettingsRequest{PinnedFilters: &populated})
+	popJSON, err := json.Marshal(popBody)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"pinned_filters":{"items":[{"query":"@acme"},{"query":"!@dependabot[bot]","label":"No bots"}]}}`, string(popJSON))
+
+	omittedBody := providerSettingsRequestBody(UpdateSettingsRequest{})
+	omittedJSON, err := json.Marshal(omittedBody)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(omittedJSON))
 }

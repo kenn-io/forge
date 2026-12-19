@@ -711,6 +711,8 @@ export * from "./operationAvailability.ts";
 export * from "./overdueDetail.ts";
 export * from "./overdueDetailKind.ts";
 export * from "./overdueDetailReason.ts";
+export * from "./pinnedFilter.ts";
+export * from "./pinnedFiltersSettingsUpdate.ts";
 export * from "./platformIdentityPayload.ts";
 export * from "./postCommentHostInputBody.ts";
 export * from "./postCommentInputBody.ts";

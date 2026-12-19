@@ -1,6 +1,7 @@
 <script lang="ts">
   import NoCodeHostRepos from "./NoCodeHostRepos.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
@@ -92,7 +93,8 @@
   let searchInput = $state(pulls.getSearchQuery() ?? "");
   const searchDebounce = createDebouncedSearch(runtime, "debounce pull request sidebar search", applySearch, pulls.setSearchQuery);
   const listError = $derived(pulls.getError());
-  const includedSearchTeams = $derived(parseSearchQuery(pulls.getSearchQuery() ?? "").includeTeams);
+  const effectiveSearch = $derived(pulls.getEffectiveSearchQuery?.() ?? pulls.getSearchQuery() ?? "");
+  const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: pulls.getRefreshRevision() }));
   const visiblePulls = $derived(pulls.getFilteredPulls());
   const tableLayout = $derived(pulls.getListLayout() === "table" && sidebarWidth >= TABLE_MIN_WIDTH);
@@ -139,7 +141,7 @@
   }
 
   const pullLabelChoices = rememberedLabelChoices(pulls.getPulls, pulls.getLabelFilters, () =>
-    JSON.stringify([pulls.getFilterState(), pulls.getSearchQuery(), getGlobalRepo()]),
+    JSON.stringify([pulls.getFilterState(), effectiveSearch, getGlobalRepo()]),
   );
   const labelChoices = $derived(pullLabelChoices());
   const filterMenu = $derived(pullListFilterMenu({
@@ -534,6 +536,15 @@
       {/if}
     </button>
   </div>
+  <PinnedFilterStrip
+    surface="pulls"
+    searchText={searchInput}
+    onchange={() => pulls.loadPulls()}
+    onclearsearch={() => {
+      searchInput = "";
+      applySearch("");
+    }}
+  />
 
   {#if pulls.getFilterState() !== "open"}
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>

@@ -51,6 +51,7 @@ import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter
 import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { readIssuePRReferenceFilter, writeIssuePRReferenceFilter } from "./issue-pr-reference-filter.js";
 import { readIssueWorkspaceFilter, writeIssueWorkspaceFilter } from "./issue-workspace-filter.js";
+import { combineSearchQueries } from "./pinned-query-filters.svelte.js";
 import { createRecentDetails } from "./recent-details.js";
 import { repoIdentityKey } from "../utils/repo-label.js";
 import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
@@ -109,6 +110,7 @@ export interface IssuesStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
+  getPinnedQueryTokens?: () => string | undefined;
   getPage?: () => string;
   supportsIssuePRReferences?: () => boolean;
   onDetailSynchronized?: () => void;
@@ -143,6 +145,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   const runtime = opts.runtime;
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
   const getGroupByRepo = opts.getGroupByRepo ?? (() => false);
+  const getPinnedQueryTokens = opts.getPinnedQueryTokens ?? (() => undefined);
   const getPage = opts.getPage ?? (() => "");
   const supportsIssuePRReferences = opts.supportsIssuePRReferences ?? (() => false);
   const onDetailSynchronized = opts.onDetailSynchronized ?? (() => {});
@@ -302,6 +305,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   }
   function getIssueSearchQuery(): string | undefined {
     return searchQuery;
+  }
+
+  function getEffectiveIssueSearchQuery(): string | undefined {
+    return combineSearchQueries(getPinnedQueryTokens(), searchQuery);
   }
 
   const visibleIssuesByRepo = $derived.by(() => {
@@ -496,6 +503,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
 
   function listQuery(params?: IssuesParams): IssuesParams {
     const globalRepo = getGlobalRepo();
+    const effectiveSearch = getEffectiveIssueSearchQuery();
     const query: IssuesParams = {
       state: filterState,
       ...(globalRepo !== undefined && { repo: globalRepo }),
@@ -510,7 +518,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       ...(workspace === "require" && { has_workspace: true }),
       ...(workspace === "exclude" && { no_workspace: true }),
       ...labelFilterParams(labelFilters),
-      ...(searchQuery !== undefined && { q: searchQuery }),
+      ...(effectiveSearch !== undefined && { q: effectiveSearch }),
       ...params,
     };
     return paging.withLimit(query);
@@ -2300,6 +2308,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     setWorkspace,
     canFilterReferencedByPR,
     getIssueSearchQuery,
+    getEffectiveIssueSearchQuery,
     setIssueSearchQuery,
     searchTextChanged: emptySearch.textChanged,
     getIssueFilterState,

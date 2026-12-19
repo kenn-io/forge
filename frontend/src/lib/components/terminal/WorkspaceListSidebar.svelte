@@ -5,6 +5,8 @@
   import { triChoice } from "../shared/list-filter-menus.js";
   import type { TriFilter } from "../../utils/tri-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
+  import { combineSearchQueries } from "../../stores/pinned-query-filters.svelte.js";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import {
@@ -190,7 +192,7 @@
   }: Props = $props();
 
   const runtime = getAppRuntime();
-  const { events: eventsStore, detail, settings } = getStores();
+  const { events: eventsStore, detail, settings, pinnedFilters } = getStores();
   const launchTargets = $derived(settings.getLaunchTargets());
   const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions(), launchTargets));
 
@@ -290,7 +292,11 @@
   const pinnedReorderGroup = "pinned";
   const workspaceDragType = "application/x-kenn-forge-workspace";
 
-  const parsedSearchQuery = $derived(parseSearchQuery(searchQuery));
+  const pinnedQueryTokens = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings.getPinnedFilters?.() ?? []),
+  );
+  const effectiveSearchQuery = $derived(combineSearchQueries(pinnedQueryTokens, searchQuery) ?? "");
+  const parsedSearchQuery = $derived(parseSearchQuery(effectiveSearchQuery));
   const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));
   $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: workspaces }));
@@ -1863,6 +1869,11 @@
     />
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearchQuery.excludeTeams} />
   </div>
+  <PinnedFilterStrip
+    surface="workspaces"
+    searchText={searchQuery}
+    onclearsearch={() => updateSearch("")}
+  />
   {#if fleetDegraded}
     <section class="fleet-status" aria-label="Fleet hosts">
       <div class="fleet-status-heading">

@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Test Basics"
-description: "Maintainer guidance and invariants for test basics."
+description: "Guidance for writing or running Go tests, choosing common test fixtures, or changing shell-script coverage."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

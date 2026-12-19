@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Server Runtime"
-description: "Maintainer guidance and invariants for server runtime."
+description: "Guidance for daemon startup, locks, discovery, Host/CSRF boundaries, SSE replay, OpenTelemetry tracing, activity relay, and execution workers."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

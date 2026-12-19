@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "Workspace navigation on high-latency HTTPS"
-description: "Reports findings on workspace navigation on high-latency https."
+description: "Investigates workspace navigation on high-latency HTTPS."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

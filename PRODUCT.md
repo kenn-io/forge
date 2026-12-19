@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Product"
-description: "Product positioning, users, and design principles for Kenn Forge."
+description: "Defines the product audience, positioning, and design principles."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

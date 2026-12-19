@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "MCP Companion"
-description: "Maintainer guidance and invariants for mcp companion."
+description: "Defines the MCP companion’s app, media, and resource contracts."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

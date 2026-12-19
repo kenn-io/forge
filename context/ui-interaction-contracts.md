@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "UI Interaction Contracts"
-description: "Maintainer guidance and invariants for ui interaction contracts."
+description: "Guidance for frontend behavior invariants covering identity, route state, persistence, keyboard/focus ownership, pane hosting, and list/activity semantics."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

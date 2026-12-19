@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Repository Source Browser"
-description: "Maintainer guidance and invariants for repository source browser."
+description: "Guidance for repository source-browser routes, bare-clone reads, ref coherence, file history, previews, or refresh behavior."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

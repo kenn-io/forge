@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Database Migrations"
-description: "Maintainer guidance and invariants for database migrations."
+description: "Guidance for creating, editing, reviewing, or validating database schema migrations in internal/db/migrations/ (NNNNNN_description.{up,down}.sql)."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

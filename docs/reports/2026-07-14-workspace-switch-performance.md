@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "Workspace switch performance report"
-description: "Reports findings on workspace switch performance."
+description: "Reports measurements and changes affecting workspace switch latency."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

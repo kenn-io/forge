@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "ADR 0002: Focused GitHub first-run activation"
-description: "Records the architectural decision on focused github first-run activation."
+description: "Records the decision: Focused GitHub first-run activation."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

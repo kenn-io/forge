@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "External PR Context"
-description: "Maintainer guidance and invariants for external pr context."
+description: "Defines the command protocol and ownership boundaries for external pull request context."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

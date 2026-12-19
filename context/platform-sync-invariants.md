@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Platform Sync Invariants"
-description: "Maintainer guidance and invariants for platform sync invariants."
+description: "Guidance for provider-aware repository identity, sync, import, routes, settings, archive, and markdown media."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

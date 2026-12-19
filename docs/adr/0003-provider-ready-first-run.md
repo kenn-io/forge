@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "ADR 0003: Provider-ready first-run activation"
-description: "Records the architectural decision on provider-ready first-run activation."
+description: "Records the decision: Provider-ready first-run activation."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

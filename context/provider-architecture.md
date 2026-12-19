@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Provider Architecture"
-description: "Maintainer guidance and invariants for provider architecture."
+description: "Guidance for adding a provider or changing provider boundaries, capabilities, head binding, route policy, or landed-work evidence."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "Agent-generated components through MCP Apps"
-description: "Reports findings on agent-generated components through mcp apps."
+description: "Investigates agent-generated components through MCP Apps."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

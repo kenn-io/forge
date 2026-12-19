@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "Multiline review comments research"
-description: "Reports findings on multiline review comments."
+description: "Evaluates multiline review comments using the existing diff viewer APIs."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

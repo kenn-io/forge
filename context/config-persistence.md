@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Config Persistence Invariants"
-description: "Maintainer guidance and invariants for config persistence invariants."
+description: "Guidance for adding or changing config fields that kenn-forge saves back to TOML."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

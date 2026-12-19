@@ -1,7 +1,7 @@
 ---
 type: Explanation
 title: "ADR 0005: Global Roborev Filter Persistence"
-description: "Records the architectural decision on global roborev filter persistence."
+description: "Records the decision: Global Roborev Filter Persistence."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

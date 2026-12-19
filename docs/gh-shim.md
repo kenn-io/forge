@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "GitHub CLI shim"
-description: "Learn about github cli shim in Kenn Forge."
+description: "Use the GitHub CLI shim to answer supported queries from the Forge cache."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

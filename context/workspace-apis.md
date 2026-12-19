@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Workspace APIs"
-description: "Maintainer guidance and invariants for workspace apis."
+description: "Guidance for workspace creation, reuse, identity, routes, hooks, diff snapshots, branch upstreams, and item association."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

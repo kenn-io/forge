@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Change settings in the app"
-description: "Learn about change settings in the app in Kenn Forge."
+description: "Find and change everyday Forge settings in the app."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

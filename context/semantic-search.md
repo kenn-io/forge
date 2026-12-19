@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Semantic Search"
-description: "Maintainer guidance and invariants for semantic search."
+description: "Guidance for changing the embedding index, its configuration, or semantic ranking of the pull request and issue lists."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

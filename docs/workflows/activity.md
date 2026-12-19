@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Follow activity across repositories"
-description: "Learn about follow activity across repositories in Kenn Forge."
+description: "Filter and follow activity across tracked repositories."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

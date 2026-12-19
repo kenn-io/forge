@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Browse repository source"
-description: "Learn about browse repository source in Kenn Forge."
+description: "Open Repos to inspect the repositories Kenn Forge tracks."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

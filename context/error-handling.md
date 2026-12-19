@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Error Handling"
-description: "Maintainer guidance and invariants for error handling."
+description: "Guidance for changes that touch HTTP API failure responses, platform error translation, generated API clients, or frontend behavior that branches on server errors."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

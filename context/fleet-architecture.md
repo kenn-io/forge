@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Fleet Architecture"
-description: "Maintainer guidance and invariants for fleet architecture."
+description: "Guidance for federation topology, enrollment, snapshots, spoke routing, devbox execution targets, and peer transports."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

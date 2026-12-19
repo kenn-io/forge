@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Commands"
-description: "Learn about commands in Kenn Forge."
+description: "Find command help and set up local embeddings, agent integration, and other CLI features."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

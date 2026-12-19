@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Mobile UX Principles"
-description: "Maintainer guidance and invariants for mobile ux principles."
+description: "Guidance for phone routes (/m), narrow viewports, touch layouts, and the native mobile app shell."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

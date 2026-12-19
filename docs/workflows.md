@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: "Workflows"
-description: "Learn about workflows in Kenn Forge."
+description: "Navigate Forge workflows for activity, reviews, repositories, and workspaces."
 generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
 ---
 

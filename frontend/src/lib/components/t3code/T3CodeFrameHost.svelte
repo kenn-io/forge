@@ -144,11 +144,55 @@
       iframeEl.src = src;
       return;
     }
-    setT3CodeFrameStatus("error");
+    if (escaped) {
+      failPanel("The chat left the Forge proxy again. Reload Forge and try again.");
+      return;
+    }
+    if (!doc) {
+      handleError();
+      return;
+    }
+    // Never surface a response body or a navigation URL. Both can carry
+    // prompts and credentials, including on pages served by another proxy.
+    const marker = doc.querySelector<HTMLMetaElement>('meta[name="forge-t3-error"]');
+    const code = Number(marker?.dataset.status);
+    const http = Number.isInteger(code) && code >= 100 && code <= 599 ? ` (HTTP ${code})` : "";
+    switch (marker?.content) {
+      case "server":
+        return failPanel("Forge could not reach T3 Code. Check that it runs on the Forge host under the same user account.");
+      case "cli":
+        return failPanel("Forge could not find the t3 CLI. Install it on the Forge host or add it to Forge’s PATH.");
+      case "protocol":
+        return failPanel("This T3 Code server does not support protocol v2. Check the installed versions of Forge and T3 Code.");
+      case "session":
+      case "renew":
+        return failPanel("Forge could not establish a T3 Code session. Check that both use the same T3CODE_HOME and user account.");
+      case "timeout":
+        return failPanel("T3 Code took too long to respond.");
+      case "request":
+        return failPanel("Forge could not connect to T3 Code to load the chat.");
+      case "read":
+        return failPanel("Forge could not read the entire chat page.");
+      case "tooLarge":
+        return failPanel("The chat page exceeded Forge’s size limit.");
+      case "upstream":
+        return failPanel(`T3 Code returned an error${http} instead of the chat page.`);
+      case "framePolicy":
+        return failPanel(`Forge did not recognize the chat page’s framing policy${http}. Check for updates to Forge and T3 Code.`);
+      case "unexpectedPage":
+        return failPanel(`T3 Code did not return the chat page${http}.`);
+      default:
+        failPanel("The page is missing the T3 Code embed script. Check whether a reverse proxy is intercepting /api/t3code/.");
+    }
   }
 
   function handleError(): void {
-    setT3CodeFrameStatus("error");
+    failPanel("The browser could not open the chat frame. Check the browser console for blocked requests.");
+  }
+
+  function failPanel(error: string): void {
+    console.warn("T3 Code panel failed", error);
+    setT3CodeFrameStatus({ error });
   }
 
   const frameAttachment: Attachment<HTMLIFrameElement> = (node) => {
@@ -218,7 +262,7 @@
   $effect(() => {
     const key = pendingFocus;
     if (key === null) return;
-    if (status === "error" || owner?.hostKey !== key || owner.disabled) {
+    if (typeof status === "object" || owner?.hostKey !== key || owner.disabled) {
       pendingFocus = null;
       return;
     }

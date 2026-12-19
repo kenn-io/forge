@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Button, Spinner } from "@kenn-io/kit-ui";
+  import { Button, Disclosure, Spinner } from "@kenn-io/kit-ui";
   import type { SessionHostKey } from "../../stores/session-host.svelte.ts";
   import {
     claimT3CodeFrame,
@@ -63,8 +63,8 @@
 
   // Every local session shares the frame, so they share its connection.
   $effect(() => {
-    const connected = usesFrame ? (status === "loaded" ? true : status === "error" ? false : null) : false;
-    if (connected === null) return;
+    if (usesFrame && status === "loading") return;
+    const connected = usesFrame && status === "loaded";
     untrack(() => onConnectionChange?.(connected));
   });
 
@@ -92,10 +92,17 @@
     <div class="t3code-empty" role="status">
       <p>T3 Code thread metadata is missing for {label}.</p>
     </div>
-  {:else if status === "error"}
+  {:else if typeof status === "object"}
     <div class="t3code-empty" role="alert">
-      <p>Could not load the T3 Code chat panel for {label}. Check that the T3 Code server is running on this host.</p>
+      <p><strong>Could not load the T3 Code chat</strong></p>
+      <p>{status.error}</p>
+      <p>The agent may still be running. Open the thread in T3 Code or retry here without starting another agent.</p>
       <Button onclick={retryT3CodeFrame}>Retry</Button>
+      <Disclosure title="Diagnostics" variant="plain">
+        <p>Check the thread on the Forge host with <code>t3 thread show</code> followed by its ID <code>{threadId}</code>.</p>
+        <p>Search the Forge logs and browser console for <code>T3 Code panel failed</code>.</p>
+        <p>For a background service, run <code>t3 service status</code> to see its health and log path.</p>
+      </Disclosure>
     </div>
   {:else if status === "loading"}
     <div class="t3code-loading" role="status">
@@ -140,6 +147,16 @@
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
     text-align: center;
+  }
+
+  .t3code-empty[role="alert"] {
+    justify-content: safe center;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+
+  .t3code-empty p + p {
+    padding-top: var(--space-2);
   }
 
   .t3code-empty p {

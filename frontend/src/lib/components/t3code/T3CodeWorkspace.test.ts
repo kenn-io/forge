@@ -94,7 +94,7 @@ describe("T3CodeWorkspace", () => {
 
   it("connects when the proxied T3 Code page loads", async () => {
     const { onConnectionChange, frame } = renderWorkspace();
-    expect(frame().getAttribute("src")).toBe("/api/t3code/env-local/thread-123");
+    expect(frame().getAttribute("src")).toBe("/api/t3code/env-local/thread-123?forge-embed");
 
     serveT3Page(frame());
     await fireEvent.load(frame());
@@ -109,12 +109,15 @@ describe("T3CodeWorkspace", () => {
 
     serveFrame(
       frame(),
-      "<head></head><body><pre>t3code: upstream unavailable</pre></body>",
-      "/api/t3code/env-local/thread-123",
+      '<head><meta name="forge-t3-error" content="upstream" data-status="503"></head><body></body>',
+      "/api/t3code/env-local/thread-123?forge-embed",
     );
     await fireEvent.load(frame());
 
-    expect(screen.getByRole("alert").textContent).toContain("Could not load");
+    expect(screen.getByRole("alert").textContent).toContain("HTTP 503");
+    await fireEvent.click(screen.getByText("Diagnostics"));
+    expect(screen.getByText("thread-123")).toBeTruthy();
+    expect(screen.getByText("t3 service status")).toBeTruthy();
     expect(onConnectionChange).toHaveBeenCalledWith(false);
     expect(onConnectionChange).not.toHaveBeenCalledWith(true);
 
@@ -122,12 +125,32 @@ describe("T3CodeWorkspace", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     // Retry loads the embed URL again in a fresh frame.
     expect(frame()).not.toBe(failed);
-    expect(frame().getAttribute("src")).toBe("/api/t3code/env-local/thread-123");
+    expect(frame().getAttribute("src")).toBe("/api/t3code/env-local/thread-123?forge-embed");
     serveT3Page(frame());
     await fireEvent.load(frame());
 
     expect(screen.queryByRole("alert")).toBeNull();
     expect(onConnectionChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("explains how to fix a missing CLI when the server is already running", async () => {
+    const { frame } = renderWorkspace();
+    serveFrame(frame(), '<meta name="forge-t3-error" content="cli">', frame().src);
+    await fireEvent.load(frame());
+    expect(screen.getByRole("alert").textContent).toContain("Forge’s PATH");
+  });
+
+  it("diagnoses an unrecognized page without exposing its contents or URL", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { frame } = renderWorkspace();
+    serveFrame(frame(), "<body>private response</body>", frame().src + "&prompt=private");
+    await fireEvent.load(frame());
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("missing the T3 Code embed script");
+    expect(alert.textContent).not.toContain("private");
+    expect(warn).toHaveBeenCalledWith("T3 Code panel failed", expect.stringContaining("embed script"));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("private");
+    warn.mockRestore();
   });
 
   it("moves the chat to a pane whose Retry is pressed", async () => {
@@ -157,7 +180,7 @@ describe("T3CodeWorkspace", () => {
     serveForgeApp(iframe);
     await fireEvent.load(iframe);
 
-    expect(screen.getByRole("alert").textContent).toContain("Could not load");
+    expect(screen.getByRole("alert").textContent).toContain("left the Forge proxy");
     expect(onConnectionChange).toHaveBeenCalledWith(false);
     expect(onConnectionChange).not.toHaveBeenCalledWith(true);
   });

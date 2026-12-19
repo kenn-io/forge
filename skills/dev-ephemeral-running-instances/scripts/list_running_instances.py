@@ -9,11 +9,12 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
-import math
+import os
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -23,7 +24,15 @@ from pathlib import Path
 from typing import Any
 
 READY_TIMEOUT = 30
-DIRECT_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Classify the selected listener's 3xx, without contacting its target.
+        return None
+
+
+DIRECT_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
 
 class ReadinessExpired(Exception):
@@ -102,8 +111,8 @@ def parse_args() -> argparse.Namespace:
         help="Print clean dev-ephemeral stop commands for matching non-invalid rows.",
     )
     args = parser.parse_args()
-    if not math.isfinite(args.timeout) or args.timeout <= 0:
-        parser.error("--timeout must be a positive finite number of seconds")
+    if not 0 < args.timeout <= threading.TIMEOUT_MAX:
+        parser.error(f"--timeout must be positive and at most {threading.TIMEOUT_MAX:g} seconds")
     if args.wait_ready and (
         args.status != "all" or args.exclude_worktree or args.emit_stop_commands
     ):
@@ -155,15 +164,29 @@ def run_git(worktree: Path, args: list[str]) -> str:
 
 
 def pid_check(pid: Any, started_at: Any) -> Check:
-    if type(pid) is not int or pid <= 0 or not started_at:
+    if type(pid) is not int or pid <= 0 or not isinstance(started_at, str) or not started_at:
         return Check(False, "missing pid or start time")
-    # Match tools/devephemeral.processStartTime exactly. A PID can be reused.
+    # Match tools/devephemeral.processStartTime. Unmarked legacy timestamps
+    # still use the launcher's local time and locale.
+    env = None
+    if started_at.endswith(" UTC"):
+        env = dict(os.environ, TZ="UTC", LC_ALL="C")
+        started_at = started_at.removesuffix(" UTC")
     try:
-        actual = subprocess.check_output(
-            ["ps", "-p", str(pid), "-o", "lstart="], text=True, stderr=subprocess.DEVNULL
-        ).strip()
+        state, actual = (
+            subprocess.check_output(
+                ["ps", "-p", str(pid), "-o", "state=", "-o", "lstart="],
+                env=env,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            .strip()
+            .split(None, 1)
+        )
     except (OSError, ValueError, subprocess.CalledProcessError):
         return Check(False, "cannot verify process")
+    if state.startswith("Z"):
+        return Check(False, "zombie")
     if actual != started_at:
         return Check(False, "start time mismatch")
     return Check(True, "alive")
@@ -184,7 +207,8 @@ def http_check(url: str, timeout: float) -> Check:
         with DIRECT_HTTP.open(url, timeout=timeout) as response:
             status = response.getcode()
     except urllib.error.HTTPError as exc:
-        return Check(200 <= exc.code < 400, f"http:{exc.code}")
+        with exc:
+            return Check(200 <= exc.code < 400, f"http:{exc.code}")
     except (OSError, ValueError, http.client.HTTPException) as exc:
         return Check(False, type(exc).__name__)
     return Check(200 <= status < 400, f"http:{status}")

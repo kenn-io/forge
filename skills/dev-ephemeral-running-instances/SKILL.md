@@ -62,8 +62,8 @@ Present the generated target list and commands to the user. After approval, run 
 - Discovers `*/kenn-forge/tmp/**/dev-ephemeral.json` under `~/.codex/worktrees` by default. Use `--format json` to see each exact `status_file` path.
 - Resolves the owning git worktree by walking upward to the nearest `.git` directory or file.
 - Reads the branch with `git -C <worktree> branch --show-current`; detached checkouts are reported as `detached HEAD`.
-- Compares `ps -p PID -o lstart=` with `pid_started_at`, `backend_started_at`, and `frontend_started_at` for the launcher and both children. Missing or mismatched start times prevent a `live` result.
-- Probes `backend_url` and `frontend_url` directly, bypassing HTTP proxies.
+- Checks each process's state and start time with `ps`. A zombie, a missing start time, or a mismatch prevents a `live` result. Start times marked `UTC` use the C locale. For older files, use the launcher's time zone and locale.
+- Probes `backend_url` and `frontend_url` directly, bypassing proxies and counting the first HTTP response without following redirects.
 - Classifies rows:
   - `live`: launcher/backend/frontend PIDs are alive and both URLs respond with HTTP 2xx or 3xx.
   - `degraded`: at least one PID or URL check is alive/responding, but the full stack is not healthy.

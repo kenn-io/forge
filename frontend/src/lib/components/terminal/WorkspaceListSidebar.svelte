@@ -373,7 +373,7 @@
   );
 
   const viewBadgeCount = $derived(
-    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(hasSearchQuery) +
+    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(Boolean(searchQuery.trim())) +
     Number(createdFromIssue !== undefined) +
     Number(sortMode !== defaultWorkspaceListSort) +
       Number(

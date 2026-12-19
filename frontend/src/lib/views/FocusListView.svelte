@@ -549,6 +549,7 @@
   <PinnedFilterStrip
     surface={listType === "mrs" ? "pulls" : "issues"}
     searchText={searchInput}
+    phone={phonePresentation}
     onchange={loadList}
     onclearsearch={() => {
       searchExecution?.interrupt();
@@ -769,9 +770,13 @@
     line-height: 1.25;
   }
 
+  :global(.mobile-main) .focus-list > :global(.pinned-strip) {
+    order: 2;
+  }
+
   .filter-bar {
     display: none;
-    order: 2;
+    order: 3;
     flex-wrap: wrap;
     align-items: stretch;
     gap: var(--focus-mobile-space-sm);
@@ -805,11 +810,11 @@
   :global(.mobile-main) .state-note,
   :global(.mobile-main) .focus-list > :global(.list-load-error-banner),
   :global(.mobile-main) .focus-list > :global(.search-team-status--banner) {
-    order: 3;
+    order: 4;
   }
 
   :global(.mobile-main) .focus-list > :global(.list-body) {
-    order: 4;
+    order: 5;
   }
 
   :global(.mobile-main) .state-note,

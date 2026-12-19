@@ -29,19 +29,27 @@ describe("PinnedFilterStrip", () => {
 
   function renderStrip(
     initialPins: PinnedFilter[],
-    options: { searchText?: string; onchange?: () => void; onclearsearch?: () => void; ready?: boolean } = {},
+    options: {
+      searchText?: string;
+      phone?: boolean;
+      onchange?: () => void;
+      onclearsearch?: () => void;
+      ready?: boolean;
+    } = {},
   ) {
     const { ready = true, ...props } = options;
     const settings = createSettingsStore();
     if (ready || initialPins.length > 0) settings.setPinnedFilters(initialPins, ready);
     const pinnedFilters = createPinnedQueryFiltersStore();
     const client = makeGeneratedClient({ SettingsService: { updateSettings } });
-    renderWithAppRuntime(
+    const rendered = renderWithAppRuntime(
       PinnedFilterStrip,
       { surface: "pulls", ...props },
       { client, context: new Map([[STORES_KEY, { settings, pinnedFilters }]]) },
     );
-    return { settings, pinnedFilters };
+    const rerenderStrip = (nextProps: Omit<typeof options, "ready">) =>
+      rendered.rerender({ component: PinnedFilterStrip, componentProps: { surface: "pulls", ...nextProps }, client });
+    return { ...rendered, rerenderStrip, settings, pinnedFilters };
   }
 
   it("cycles a single-token pin through require, exclude, and off on click and fires onchange", async () => {
@@ -151,5 +159,61 @@ describe("PinnedFilterStrip", () => {
     cleanup();
     renderStrip([], { ready: false });
     expect((screen.getByRole("button", { name: "Pin filter" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("uses neutral contrast on inactive chips, validates queries inline, restores popover focus, guards stale search clear, and opens PhoneModal in phone mode", async () => {
+    const onclearsearch = vi.fn();
+    let releaseSave: ((snapshot: ReturnType<typeof makeStartupSnapshot>) => void) | undefined;
+    updateSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSave = resolve;
+        }),
+    );
+
+    const { rerenderStrip } = renderStrip([{ query: "@acme" }], {
+      searchText: "@acme/core",
+      onclearsearch,
+    });
+
+    const inactiveChip = screen.getByRole("button", { name: "@acme: inactive" });
+    expect(inactiveChip.className).toContain("kit-chip--tone-neutral");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    const dialog = await screen.findByRole("dialog", { name: "Pinned filters" });
+    const queryInput = within(dialog).getByLabelText("Filter query") as HTMLInputElement;
+
+    // Plain-language client validation rejects unclosed quotes and trailing negation before calling API.
+    await fireEvent.input(queryInput, { target: { value: '"needs review' } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
+    expect(within(dialog).getByRole("alert").textContent).toBe("Close the quote in this filter query.");
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    await fireEvent.input(queryInput, { target: { value: "fix\ufeffNOT" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
+    expect(within(dialog).getByRole("alert").textContent).toBe("Finish or remove the trailing negation.");
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    // Editing and canceling inside an open popover restores focus to the query input.
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Edit @acme" }));
+    await waitFor(() => expect(document.activeElement).toBe(queryInput));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(queryInput));
+
+    // Changing searchText while a save is in flight prevents the completion callback from clearing newer search.
+    await fireEvent.input(queryInput, { target: { value: "@acme/core" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+    await rerenderStrip({ searchText: "newer query", onclearsearch });
+    releaseSave?.(makeStartupSnapshot({ pinned_filters: [{ query: "@acme" }, { query: "@acme/core" }] }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Edit @acme/core" })).toBeTruthy());
+    expect(onclearsearch).not.toHaveBeenCalled();
+
+    // Phone mode renders the manager inside PhoneModal.
+    cleanup();
+    renderStrip([{ query: "@acme" }], { phone: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    const phoneDialog = await screen.findByRole("dialog", { name: "Pinned filters" });
+    expect(phoneDialog.closest("[data-phone-modal]")).not.toBeNull();
   });
 });

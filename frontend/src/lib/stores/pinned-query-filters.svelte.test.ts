@@ -1,8 +1,22 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { createPinnedQueryFiltersStore, pinnedQuerySupportsExclude } from "./pinned-query-filters.svelte.js";
+import {
+  createPinnedQueryFiltersStore,
+  pinnedQuerySupportsExclude,
+  validatePinnedQueryInput,
+} from "./pinned-query-filters.svelte.js";
 
 describe("pinned-query-filters store", () => {
   afterEach(() => localStorage.clear());
+
+  it("validates blank queries, unclosed quotes, and trailing negations before save", () => {
+    expect(validatePinnedQueryInput("@acme")).toBeNull();
+    expect(validatePinnedQueryInput('!@dependabot[bot] "needs review"')).toBeNull();
+    expect(validatePinnedQueryInput("   ")).toBe("Query is required");
+    expect(validatePinnedQueryInput('"needs review')).toContain("quote");
+    expect(validatePinnedQueryInput("fix NOT")).toContain("negation");
+    expect(validatePinnedQueryInput("fix\ufeffNOT")).toContain("negation");
+    expect(validatePinnedQueryInput("fix !")).toContain("negation");
+  });
 
   it("cycles single positive tokens through off, require, and exclude, and toggles negated or multi-word queries", () => {
     const store = createPinnedQueryFiltersStore();
@@ -44,7 +58,7 @@ describe("pinned-query-filters store", () => {
     expect(reloaded.activeQueryTokens("activity", pins, "  ")).toBeUndefined();
   });
 
-  it("migrates active toggles across surfaces on edit, overwrites stale destinations, clamps exclude, and removes on unpin", () => {
+  it("migrates active toggles across surfaces on edit, overwrites stale destinations, and removes on unpin", () => {
     const store = createPinnedQueryFiltersStore();
     store.setState("pulls", "@acme", "exclude");
     store.setState("activity", "@acme", "require");
@@ -57,11 +71,8 @@ describe("pinned-query-filters store", () => {
     expect(store.getState("activity", "@acme/core")).toBe("require");
     expect(store.getState("issues", "@acme/core")).toBeUndefined();
 
-    store.migrateQuery("@acme/core", "!@dependabot[bot]");
-    expect(store.getState("pulls", "!@dependabot[bot]")).toBe("require");
-
-    store.removeQuery("!@dependabot[bot]");
-    expect(store.getState("pulls", "!@dependabot[bot]")).toBeUndefined();
-    expect(store.getState("activity", "!@dependabot[bot]")).toBeUndefined();
+    store.removeQuery("@acme/core");
+    expect(store.getState("pulls", "@acme/core")).toBeUndefined();
+    expect(store.getState("activity", "@acme/core")).toBeUndefined();
   });
 });

@@ -106,8 +106,9 @@ test("phone PR list keyboard focus moves row to row and the search field shows o
   await expect(rows.nth(1)).toBeVisible();
 
   // Tab from the search field reaches the Filters toggle, the shell menu, the
-  // labelled scroll region, the first row, then the second row: the row's
-  // hover-only star control must not take a tab stop of its own.
+  // Pin filter control, the labelled scroll region, the first row, then the
+  // second row: the row's hover-only star control must not take a tab stop of
+  // its own.
   const wrapper = page.locator(".mobile-triage-search-bar__search .kit-text-input");
   const restingBorder = await wrapper.evaluate((el) => getComputedStyle(el).borderTopColor);
 
@@ -125,6 +126,8 @@ test("phone PR list keyboard focus moves row to row and the search field shows o
   await expect(page.getByRole("button", { name: "Filter", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Menu" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Pin filter" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("region", { name: "Focus list" })).toBeFocused();
   await page.keyboard.press("Tab");

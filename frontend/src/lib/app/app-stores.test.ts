@@ -727,4 +727,97 @@ describe("app store composition", () => {
     expect(composition.stores.sync.getProviderAvailable()).toBe(false);
     expect(composition.stores.worklists.getDetailError()?.kind).toBe("failed");
   });
+
+  it("composes active and excluded pinned filters with typed search across pulls, issues, activity, and activity thread reads", async () => {
+    localStorage.clear();
+    const repo = {
+      provider: "github",
+      platform_host: "github.com",
+      platform_repo_id: 1001,
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    };
+    const subject = {
+      activity_at: new Date().toISOString(),
+      item_number: 42,
+      item_state: "open",
+      item_title: "Example pull request",
+      item_type: "pr",
+      repo,
+      repo_owner: "acme",
+      repo_name: "widgets",
+    };
+    const api = createMockApiFetch([
+      ({ url }) => {
+        if (url.pathname === "/api/v1/activity") {
+          return Response.json({
+            items: [],
+            item_activity: [subject],
+            workspace_activity: [],
+            capped: false,
+            event_cursor: "cursor-1",
+          });
+        }
+        if (url.pathname === "/api/v1/activity/thread-events") {
+          return Response.json({ items: [], next_cursor: "" });
+        }
+        return undefined;
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    const pinnedFilters = stores.pinnedFilters;
+    if (!pinnedFilters) throw new Error("expected pinnedFilters store");
+    stores.settings.setPinnedFilters([{ query: "@acme" }, { query: "!@dependabot[bot]" }], true);
+
+    const lastParam = (pathname: string, param: string) =>
+      api.requests
+        .filter(({ url }) => url.pathname === pathname)
+        .at(-1)
+        ?.url.searchParams.get(param);
+
+    stores.pulls.setSearchQuery("sqlite");
+    stores.issues.setIssueSearchQuery("crash");
+    stores.activity.setActivitySearch("review");
+
+    // Activate include + exclude pins on pulls, include on issues, exclude on activity.
+    pinnedFilters.setState("pulls", "@acme", "require");
+    pinnedFilters.setState("pulls", "!@dependabot[bot]", "require");
+    pinnedFilters.setState("issues", "@acme", "exclude");
+    pinnedFilters.setState("activity", "@acme", "exclude");
+
+    stores.activity.setViewMode("threaded");
+    stores.activity.collapseAllThreads();
+    stores.pulls.loadPulls();
+    stores.issues.loadIssues();
+    stores.activity.loadActivity();
+    await vi.waitFor(() => {
+      expect(lastParam("/api/v1/pulls", "q")).toBe("@acme !@dependabot[bot] sqlite");
+      expect(lastParam("/api/v1/issues", "q")).toBe("!@acme crash");
+      expect(lastParam("/api/v1/activity", "search")).toBe("!@acme review");
+    });
+
+    // Activity thread reads also carry the composed pinned + typed search.
+    const threadKey = "github|github.com|id|1001:pr:42";
+    stores.activity.toggleThreadItem(threadKey);
+    await vi.waitFor(() => expect(lastParam("/api/v1/activity/thread-events", "search")).toBe("!@acme review"));
+
+    // Deactivating pins restores typed-only search across every list and thread request.
+    pinnedFilters.setState("pulls", "@acme", undefined);
+    pinnedFilters.setState("pulls", "!@dependabot[bot]", undefined);
+    pinnedFilters.setState("issues", "@acme", undefined);
+    pinnedFilters.setState("activity", "@acme", undefined);
+
+    stores.pulls.loadPulls();
+    stores.issues.loadIssues();
+    stores.activity.loadActivity();
+    await vi.waitFor(() => {
+      expect(lastParam("/api/v1/pulls", "q")).toBe("sqlite");
+      expect(lastParam("/api/v1/issues", "q")).toBe("crash");
+      expect(lastParam("/api/v1/activity", "search")).toBe("review");
+      expect(lastParam("/api/v1/activity/thread-events", "search")).toBe("review");
+    });
+    localStorage.clear();
+  });
 });

@@ -19,7 +19,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { Effect } from "effect";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { PinnedFilter } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -27,19 +27,22 @@
   import {
     pinnedQueryKey,
     pinnedQuerySupportsExclude,
+    validatePinnedQueryInput,
     type PinnedQuerySurface,
   } from "../../stores/pinned-query-filters.svelte.js";
   import { settingsErrorMessage, SettingsWorkflow } from "../../stores/settings-workflow.js";
   import type { TriFilter } from "../../utils/tri-filter.js";
+  import PhoneModal from "./PhoneModal.svelte";
 
   interface Props {
     surface: PinnedQuerySurface;
     searchText?: string;
+    phone?: boolean;
     onchange?: (() => void) | undefined;
     onclearsearch?: (() => void) | undefined;
   }
 
-  let { surface, searchText = "", onchange, onclearsearch }: Props = $props();
+  let { surface, searchText = "", phone = false, onchange, onclearsearch }: Props = $props();
 
   const runtime = getAppRuntime();
   const stores = getStores();
@@ -49,6 +52,7 @@
   const popoverFrameId = $props.id();
 
   let triggerEl = $state<HTMLElement | null>(null);
+  let queryInputEl = $state<HTMLInputElement | undefined>(undefined);
   let popover = $state<{ query: string; label: string; editing: string | null } | null>(null);
   let localSaving = $state(false);
   const saving = $derived(activeStore ? activeStore.isSaving() : localSaving);
@@ -62,21 +66,29 @@
   );
   let contextMenuOpen = $state(false);
 
-  function resetForm(): void {
+  function focusQueryInput(): void {
+    void tick().then(() => queryInputEl?.focus());
+  }
+
+  function resetForm(focus = false): void {
     formError = null;
     popover = { query: "", label: "", editing: null };
+    if (focus) focusQueryInput();
   }
 
   function openPopover(edit?: PinnedFilter): void {
     if (!canEdit || saving) return;
+    const wasOpen = popover !== null;
     formError = null;
     if (edit) {
       popover = { query: edit.query, label: edit.label ?? "", editing: edit.query };
+      if (wasOpen) focusQueryInput();
       return;
     }
     const typed = searchText.trim();
     const prefill = typed && !filters.some((item) => pinnedQueryKey(item.query) === pinnedQueryKey(typed)) ? typed : "";
     popover = { query: prefill, label: "", editing: null };
+    if (wasOpen) focusQueryInput();
   }
 
   function closePopover(): void {
@@ -142,8 +154,9 @@
     if (saving || !canEdit || !popover) return;
     const query = popover.query.trim();
     const label = popover.label.trim();
-    if (!query) {
-      formError = "Query is required";
+    const validationError = validatePinnedQueryInput(query);
+    if (validationError) {
+      formError = validationError;
       return;
     }
     const key = pinnedQueryKey(query);
@@ -162,9 +175,9 @@
       if (oldQuery !== null) activeStore?.migrateQuery(oldQuery, query);
       else {
         activeStore?.setState(surface, query, "require");
-        if (matchedTyped) onclearsearch?.();
+        if (matchedTyped && pinnedQueryKey(searchText) === key) onclearsearch?.();
       }
-      if (popover) resetForm();
+      if (popover) resetForm(true);
       onchange?.();
     });
   }
@@ -176,7 +189,8 @@
       filters.filter((item) => pinnedQueryKey(item.query) !== key),
       () => {
         activeStore?.removeQuery(filter.query);
-        if (popover?.editing && pinnedQueryKey(popover.editing) === key) resetForm();
+        if (popover?.editing && pinnedQueryKey(popover.editing) === key) resetForm(true);
+        else if (popover) focusQueryInput();
         onchange?.();
       },
     );
@@ -200,12 +214,15 @@
     const name = label || filter.query;
     const text = mode === "exclude" ? (label ? `Not ${label}` : `!${filter.query}`) : name;
     const state = mode === "require" ? "active" : mode === "exclude" ? "excluded" : "inactive";
-    const tone = (mode === "require" ? "info" : mode === "exclude" ? "danger" : "muted") as "info" | "danger" | "muted";
+    const tone = (mode === "require" ? "info" : mode === "exclude" ? "danger" : "neutral") as
+      | "info"
+      | "danger"
+      | "neutral";
     return { text, aria: `${name}: ${state}`, tone, mono: !label };
   }
 </script>
 
-<div class="pinned-strip" data-testid={`pinned-filter-strip-${surface}`}>
+<div class="pinned-strip" class:pinned-strip--phone={phone} data-testid={`pinned-filter-strip-${surface}`}>
   <div class="pinned-strip__main">
     <div class="pinned-strip__chips">
       {#if filters.length === 0}
@@ -217,7 +234,7 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <span class="pinned-strip__slot" oncontextmenu={(event) => openContextMenu(event, filter)}>
             <Chip
-              size="sm"
+              size={phone ? "md" : "sm"}
               tone={chip.tone}
               dot={mode !== undefined}
               interactive
@@ -244,106 +261,133 @@
 
   <div class="pinned-strip__rail" bind:this={triggerEl}>
     <IconButton
-      size="sm"
+      size={phone ? "md" : "sm"}
       ariaLabel="Pin filter"
       title={canEdit ? "Pin filter" : "Settings are unavailable"}
       ariaExpanded={popover !== null}
       disabled={!canEdit || saving}
       onclick={() => (popover ? closePopover() : openPopover())}
     >
-      <PlusIcon size={13} strokeWidth={2.2} aria-hidden="true" />
+      <PlusIcon size={phone ? 16 : 13} strokeWidth={2.2} aria-hidden="true" />
     </IconButton>
   </div>
 </div>
 
-{#if popover}
-  <div
-    class="pinned-popover pinned-col kit-popover-card"
-    role="dialog"
-    aria-label="Pinned filters"
-    {@attach mountPopover}
-  >
-    <strong class="pinned-muted">{popover.editing !== null ? "Edit pin" : "Pin query"}</strong>
-    <form class="pinned-col" onsubmit={handleSubmit}>
-      <TextInput
-        bind:value={popover.query}
-        size="sm"
-        block
-        autofocus
-        placeholder="e.g. @acme or !@dependabot[bot]"
-        ariaLabel="Filter query"
-        disabled={saving}
-      />
-      <div class="pinned-row">
+{#snippet managerBody()}
+  {#if popover}
+    <div class="pinned-col" class:pinned-manager--phone={phone}>
+      {#if !phone}
+        <strong class="pinned-muted">{popover.editing !== null ? "Edit pin" : "Pin query"}</strong>
+      {/if}
+      <form class="pinned-col" onsubmit={handleSubmit}>
         <TextInput
-          bind:value={popover.label}
-          size="sm"
+          bind:value={popover.query}
+          bind:inputEl={queryInputEl}
+          size={phone ? "md" : "sm"}
           block
-          placeholder="Label (optional)"
-          ariaLabel="Filter label"
+          autofocus
+          placeholder="e.g. @acme or !@dependabot[bot]"
+          ariaLabel="Filter query"
           disabled={saving}
         />
-        <Button
-          size="sm"
-          tone="info"
-          surface="solid"
-          type="submit"
-          label={popover.editing !== null ? "Save" : "Pin"}
-          disabled={saving || popover.query.trim() === ""}
-        />
-        {#if popover.editing !== null}
-          <Button
-            size="sm"
-            type="button"
-            label="Cancel"
+        <div class="pinned-row">
+          <TextInput
+            bind:value={popover.label}
+            size={phone ? "md" : "sm"}
+            block
+            placeholder="Label (optional)"
+            ariaLabel="Filter label"
             disabled={saving}
-            onclick={resetForm}
           />
-        {/if}
-      </div>
-      {#if formError}
-        <p class="pinned-popover__error" role="alert">{formError}</p>
-      {/if}
-    </form>
-
-    {#if filters.length > 0}
-      <div class="pinned-col pinned-popover__section">
-        <strong class="pinned-muted">Pinned ({filters.length})</strong>
-        <div class="pinned-col pinned-popover__list">
-          {#each filters as filter (pinnedQueryKey(filter.query))}
-            {@const display = (filter.label ?? "").trim()}
-            <div class="pinned-row pinned-popover__item">
-              <div class="pinned-col pinned-popover__text">
-                <span class={["pinned-popover__name", !display && "pinned-mono"]}>{display || filter.query}</span>
-                {#if display}
-                  <span class="pinned-mono pinned-muted pinned-popover__query">{filter.query}</span>
-                {/if}
-              </div>
-              <IconButton
-                size="sm"
-                ariaLabel={`Edit ${display || filter.query}`}
-                title="Edit"
-                disabled={saving || !canEdit}
-                onclick={() => openPopover(filter)}
-              >
-                <PencilIcon size={12} aria-hidden="true" />
-              </IconButton>
-              <IconButton
-                size="sm"
-                tone="danger"
-                ariaLabel={`Unpin ${display || filter.query}`}
-                title="Unpin"
-                disabled={saving || !canEdit}
-                onclick={() => handleUnpin(filter)}
-              >
-                <Trash2Icon size={12} aria-hidden="true" />
-              </IconButton>
-            </div>
-          {/each}
+          <Button
+            size={phone ? "md" : "sm"}
+            tone="info"
+            surface="solid"
+            type="submit"
+            label={popover.editing !== null ? "Save" : "Pin"}
+            disabled={saving || popover.query.trim() === ""}
+          />
+          {#if popover.editing !== null}
+            <Button
+              size={phone ? "md" : "sm"}
+              type="button"
+              label="Cancel"
+              disabled={saving}
+              onclick={() => resetForm(true)}
+            />
+          {/if}
         </div>
-      </div>
-    {/if}
-  </div>
+        {#if formError}
+          <p class="pinned-popover__error" role="alert">{formError}</p>
+        {/if}
+      </form>
+
+      {#if filters.length > 0}
+        <div class="pinned-col pinned-popover__section">
+          <strong class="pinned-muted">Pinned ({filters.length})</strong>
+          <div class="pinned-col pinned-popover__list">
+            {#each filters as filter (pinnedQueryKey(filter.query))}
+              {@const display = (filter.label ?? "").trim()}
+              <div class="pinned-row pinned-popover__item">
+                <div class="pinned-col pinned-popover__text">
+                  <span class={["pinned-popover__name", !display && "pinned-mono"]}>{display || filter.query}</span>
+                  {#if display}
+                    <span class="pinned-mono pinned-muted pinned-popover__query">{filter.query}</span>
+                  {/if}
+                </div>
+                <IconButton
+                  size={phone ? "md" : "sm"}
+                  ariaLabel={`Edit ${display || filter.query}`}
+                  title="Edit"
+                  disabled={saving || !canEdit}
+                  onclick={() => openPopover(filter)}
+                >
+                  <PencilIcon size={phone ? 15 : 12} aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  size={phone ? "md" : "sm"}
+                  tone="danger"
+                  ariaLabel={`Unpin ${display || filter.query}`}
+                  title="Unpin"
+                  disabled={saving || !canEdit}
+                  onclick={() => handleUnpin(filter)}
+                >
+                  <Trash2Icon size={phone ? 15 : 12} aria-hidden="true" />
+                </IconButton>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#if popover}
+  {#if phone}
+    <PhoneModal
+      title={popover.editing !== null ? "Edit pin" : "Pinned filters"}
+      ariaLabel="Pinned filters"
+      frameId={popoverFrameId}
+      showClose
+      onClose={closePopover}
+      onRouteChange={() => {
+        popover = null;
+        formError = null;
+      }}
+    >
+      {@render managerBody()}
+    </PhoneModal>
+  {:else}
+    <div
+      class="pinned-popover kit-popover-card"
+      role="dialog"
+      aria-label="Pinned filters"
+      {@attach mountPopover}
+    >
+      {@render managerBody()}
+    </div>
+  {/if}
 {/if}
 
 <Menu bind:open={contextMenuOpen} anchor={contextMenu?.anchor} returnFocus={contextMenu?.returnFocus}>
@@ -415,6 +459,44 @@
   .pinned-strip__slot {
     display: inline-flex;
     max-width: 100%;
+  }
+
+  .pinned-strip__slot :global(.kit-chip) {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .pinned-strip--phone {
+    align-items: center;
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .pinned-strip--phone .pinned-strip__chips {
+    min-height: 32px;
+    gap: var(--space-2);
+  }
+
+  .pinned-strip--phone .pinned-strip__slot :global(.kit-chip) {
+    min-height: 32px;
+  }
+
+  .pinned-strip--phone .pinned-strip__rail :global(.kit-icon-button) {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .pinned-manager--phone :global(.kit-text-input__input) {
+    font-size: var(--font-size-touch-field, var(--font-size-lg));
+    min-height: 40px;
+  }
+
+  .pinned-manager--phone :global(.kit-button),
+  .pinned-manager--phone :global(.kit-icon-button) {
+    min-height: 40px;
+  }
+
+  .pinned-manager--phone :global(.kit-icon-button) {
+    min-width: 40px;
   }
 
   .pinned-strip__rail {

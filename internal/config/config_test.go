@@ -3036,6 +3036,14 @@ query = "fix` + "\u00a0" + `NOT"
 			wantErr: "incomplete negation",
 		},
 		{
+			name: "trailing NOT after BOM whitespace",
+			body: `
+[[pinned_filters]]
+query = "fix` + "\ufeff" + `NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
 			name: "trailing bang negation",
 			body: `
 [[pinned_filters]]

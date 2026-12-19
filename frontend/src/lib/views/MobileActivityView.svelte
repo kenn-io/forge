@@ -682,6 +682,7 @@
     <PinnedFilterStrip
       surface="activity"
       searchText={searchInput}
+      phone
       onchange={() => activity.loadActivity()}
       onclearsearch={() => {
         searchExecution?.interrupt();
@@ -896,10 +897,17 @@
     margin:
       calc(-1 * var(--mobile-space-md))
       calc(-1 * var(--mobile-space-sm))
+      0;
+  }
+
+  .mobile-activity-scroll > :global(.pinned-strip) {
+    margin:
+      0
+      calc(-1 * var(--mobile-space-sm))
       var(--mobile-space-sm);
   }
 
-  .mobile-activity-search-strip--expanded {
+  .mobile-activity-search-strip--expanded + :global(.pinned-strip) {
     margin-bottom: 0;
   }
 

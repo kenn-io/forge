@@ -1084,6 +1084,28 @@ base_url = %q
 		assert.Equal(activity.RollUpCommits, persisted.Activity.RollUpCommits)
 	}
 
+	for _, filters := range [][]config.PinnedFilter{
+		{{Query: "@acme"}, {Query: "!@dependabot[bot]", Label: "No bots"}},
+		{},
+	} {
+		pinnedUpdate := filters
+		response := testutil.DoJSON(t, spoke, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+			PinnedFilters: &pinnedUpdate,
+		})
+		require.Equal(http.StatusOK, response.Code, response.Body.String())
+		var settings spokeapi.SettingsResponse
+		require.NoError(json.NewDecoder(response.Body).Decode(&settings))
+		assert.Equal(filters, settings.PinnedFilters)
+
+		persisted, err := config.Load(hubConfigPath)
+		require.NoError(err)
+		if len(filters) == 0 {
+			assert.Empty(persisted.PinnedFilters)
+		} else {
+			assert.Equal(filters, persisted.PinnedFilters)
+		}
+	}
+
 	autoAssign := true
 	response := testutil.DoJSON(t, spoke, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
 		Detail:     &config.Detail{InitialTimelineEntryLimit: 75},

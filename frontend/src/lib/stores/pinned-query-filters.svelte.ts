@@ -9,6 +9,47 @@ export const pinnedQueryKey = (query: string) => query.trim().toLowerCase();
 const storageKey = (surface: PinnedQuerySurface, query: string) =>
   `kenn-forge:filters:pinned-query:${surface}:${pinnedQueryKey(query)}`;
 
+/** Validates a pinned query before saving, mirroring the server's quote and trailing-negation checks. */
+export function validatePinnedQueryInput(query: string): string | null {
+  const trimmed = query.trim();
+  if (!trimmed) return "Query is required";
+  let quote = "";
+  let token = "";
+  let quoted = false;
+  let bang = false;
+  let negateNext = false;
+  const flush = () => {
+    if (!quoted && ((token === "NOT" && !bang) || (token === "" && bang))) {
+      negateNext = true;
+    } else if (token !== "") {
+      negateNext = false;
+    }
+    token = "";
+    quoted = false;
+    bang = false;
+  };
+  for (const ch of trimmed) {
+    const atStart = token.length === 0 && !quoted;
+    if (quote !== "") {
+      if (ch === quote) quote = "";
+      else token += ch;
+    } else if (ch === "!" && atStart && !bang) {
+      bang = true;
+    } else if ((ch === '"' || ch === "'") && atStart) {
+      quote = ch;
+      quoted = true;
+    } else if (/\s/.test(ch)) {
+      flush();
+    } else {
+      token += ch;
+    }
+  }
+  if (quote !== "") return "Close the quote in this filter query.";
+  flush();
+  if (negateNext) return "Finish or remove the trailing negation.";
+  return null;
+}
+
 /** Single non-negated tokens cycle off -> require -> exclude; negated or multi-term queries toggle off <-> require. */
 export function pinnedQuerySupportsExclude(query: string): boolean {
   const trimmed = query.trim();
@@ -63,7 +104,7 @@ export function createPinnedQueryFiltersStore() {
       const prev = readTriFilter(storageKey(surface, oldQuery));
       writeTriFilter(storageKey(surface, oldQuery), undefined);
       if (newKey && newQuery) {
-        writeTriFilter(storageKey(surface, newQuery), prev ? clampMode(newQuery, prev) : undefined);
+        writeTriFilter(storageKey(surface, newQuery), clampMode(newQuery, prev));
       }
     }
     version += 1;

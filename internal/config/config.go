@@ -353,7 +353,7 @@ func validatePinnedFilterQuery(query string) error {
 		case (r == '"' || r == '\'') && atStart:
 			quote = r
 			quoted = true
-		case unicode.IsSpace(r):
+		case unicode.IsSpace(r) || r == '\ufeff':
 			flush()
 		default:
 			b.WriteRune(r)

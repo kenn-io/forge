@@ -34,6 +34,9 @@ beforeEach(() => {
   labelFilters.value = new Map();
   cycleLabelFilter.mockClear();
   setHideDrafts.mockClear();
+  setActivitySearchDraft.mockClear();
+  setActivitySearch.mockClear();
+  syncToURL.mockClear();
   useWorkspaceActivityForRecency.value = false;
 });
 
@@ -168,6 +171,9 @@ const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
 const activitySearch = vi.hoisted(() => ({ value: "" }));
+const setActivitySearchDraft = vi.hoisted(() => vi.fn());
+const setActivitySearch = vi.hoisted(() => vi.fn());
+const syncToURL = vi.hoisted(() => vi.fn());
 const retryFailedThreadLoads = vi.hoisted(() => vi.fn());
 const selectedAuthor = vi.hoisted(() => ({ value: undefined as string | undefined }));
 const setActivityAuthor = vi.hoisted(() =>
@@ -299,11 +305,12 @@ vi.mock("../context.js", () => ({
       setHideDefaultBranchActivity: vi.fn((value: boolean) => {
         hideDefaultBranchActivity.value = value;
       }),
-      setActivitySearch: vi.fn(),
+      setActivitySearchDraft,
+      setActivitySearch,
       setActivityAuthor,
       setTimeRange: vi.fn(),
       setViewMode: vi.fn(),
-      syncToURL: vi.fn(),
+      syncToURL,
     },
     issues: { canFilterReferencedByPR: () => true },
     settings: {
@@ -1397,5 +1404,30 @@ describe("ActivityFeed notification rows", () => {
     await fireEvent.click(btn);
     expect(markNotificationSeen).toHaveBeenCalledTimes(1);
     expect(markNotificationSeen.mock.calls[0]![0]).toMatchObject({ id: "ntf:42" });
+  });
+
+  it("persists drafts on input while debouncing fetch, commits pending search on unmount, and clears immediately", async () => {
+    activitySearch.value = "@acme";
+    const view = render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+
+    const search = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(search, { target: { value: "External" } });
+    expect(setActivitySearchDraft).toHaveBeenCalledWith("External");
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(setActivitySearch).toHaveBeenCalledWith("External");
+    expect(syncToURL).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    setActivitySearch.mockClear();
+    render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+    await fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(setActivitySearch).toHaveBeenCalledWith(undefined);
+    expect(syncToURL).toHaveBeenCalledTimes(1);
+    expect(loadActivity).toHaveBeenCalledTimes(1);
   });
 });

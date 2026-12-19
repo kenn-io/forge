@@ -111,6 +111,7 @@
     type WorkspaceListItem,
   } from "./workspace-list-schema.js";
   import { parseRepoFilterValue } from "../../stores/filter.svelte.js";
+  import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import {
     isEmptySearchQuery,
     matchesSearchQuery,
@@ -216,7 +217,7 @@
   let fleetError = $state<string | null>(null);
   let fleetPeerErrors = $state.raw<Record<string, string>>({});
   let collapsedGroups = $state<string[]>([]);
-  let searchQuery = $state("");
+  let searchQuery = $state(readSearchFilter("workspaces") ?? "");
   let author = $state("");
   let closedPullRequestsOnly = $state(false);
   // Required keeps workspaces started from a provider issue or Kata task;
@@ -507,6 +508,7 @@
     closedPullRequestsOnly = false;
     createdFromIssue = undefined;
     searchQuery = "";
+    writeSearchFilter("workspaces", undefined);
     setSort(defaultWorkspaceListSort);
     displayOptions = { ...defaultWorkspaceListDisplayOptions };
     saveWorkspaceListDisplayOptions(displayOptions);
@@ -809,6 +811,7 @@
 
   function updateSearch(value: string): void {
     searchQuery = value;
+    writeSearchFilter("workspaces", value);
   }
 
   function workspaceMatchesSearch(

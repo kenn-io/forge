@@ -59,6 +59,7 @@ it.each([
     );
   } finally {
     cleanup();
+    localStorage.clear();
     await Effect.runPromise(runtime.disposeEffect);
     vi.unstubAllGlobals();
   }

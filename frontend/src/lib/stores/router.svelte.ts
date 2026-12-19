@@ -523,6 +523,15 @@ export function getLastActivityRoute(): string {
   return lastActivityRoute;
 }
 
+export function syncLastActivityRouteSearch(query: string | undefined): void {
+  const url = new URL(lastActivityRoute, "https://example.invalid");
+  if ((url.searchParams.get("search") || undefined) === query) return;
+  if (query) url.searchParams.set("search", query);
+  else url.searchParams.delete("search");
+  lastActivityRoute = `${url.pathname}${url.search}${url.hash}`;
+  persistLastActivityRoute(lastActivityRoute);
+}
+
 function rememberActivityRoute(): void {
   const currentPath = currentLocationPath();
   const activityRoute = stripBase(currentPath);

@@ -92,6 +92,7 @@
   {block}
   {ariaLabel}
   oninput={(next) => oninput?.(next)}
+  onclear={() => onsubmit?.("")}
   onkeydown={(event) => {
     if (event.key === "Enter" && !event.isComposing && !event.repeat) onsubmit?.(value);
   }}

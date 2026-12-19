@@ -110,7 +110,7 @@ describe("MobileWorkspaceList", () => {
     expect(screen.queryAllByRole("img", { name: "Private repository" })).toHaveLength(locks);
   });
 
-  it("filters rows and opens the selected workspace", async () => {
+  it("filters rows, persists the search across remounts, and opens the selected workspace", async () => {
     const onOpen = vi.fn();
     render(MobileWorkspaceList, { props: { onOpen, onOpenItem: vi.fn() } });
     await screen.findByText("Build mobile workspaces");
@@ -118,6 +118,12 @@ describe("MobileWorkspaceList", () => {
     await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {
       target: { value: "unrelated" },
     });
+    expect(screen.queryByText("Build mobile workspaces")).toBeNull();
+
+    cleanup();
+    render(MobileWorkspaceList, { props: { onOpen, onOpenItem: vi.fn() } });
+    await waitFor(() => expect(screen.queryByText("Loading workspaces…")).toBeNull());
+    expect((screen.getByRole("searchbox", { name: "Filter workspaces" }) as HTMLInputElement).value).toBe("unrelated");
     expect(screen.queryByText("Build mobile workspaces")).toBeNull();
 
     await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {

@@ -9,7 +9,6 @@
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import type { AppExecution } from "../../app/runtime.js";
   import { getStores, getNavigate, getSidebar, getHostState } from "../../context.js";
   import {
     FilterDropdown,
@@ -37,6 +36,7 @@
   import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import { rememberedLabelChoices } from "../../utils/label-filter.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
+  import { createDebouncedSearch, writeSearchFilter } from "../../stores/search-filter.js";
   import {
     INITIAL_RENDER_BUDGET,
     RENDER_BUDGET_STEP,
@@ -90,7 +90,7 @@
   }: Props = $props();
 
   let searchInput = $state(pulls.getSearchQuery() ?? "");
-  let searchExecution: AppExecution<void, never> | null = null;
+  const searchDebounce = createDebouncedSearch(runtime, "debounce pull request sidebar search", applySearch, pulls.setSearchQuery);
   const listError = $derived(pulls.getError());
   const includedSearchTeams = $derived(parseSearchQuery(pulls.getSearchQuery() ?? "").includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: pulls.getRefreshRevision() }));
@@ -111,6 +111,7 @@
   );
 
   $effect(() => {
+    searchInput = untrack(() => pulls.getSearchQuery() ?? "");
     const execution = untrack(() => runtime.runCommand(
       pollWhileVisible(Effect.sync(pulls.loadPulls), "15 seconds", { immediate: true }),
       { operation: "poll pull request sidebar", safeContext: {}, onFailure: () => {} },
@@ -123,26 +124,18 @@
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
+  onDestroy(() => searchDebounce.flush());
 
-  function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
-    pulls.setSearchQuery(value.trim() === "" ? undefined : value.trim());
-    pulls.loadPulls(undefined, { submitted: submitted && value.trim() !== "" });
+  function applySearch(q: string | undefined, submitted = false): void {
+    pulls.setSearchQuery(q);
+    pulls.loadPulls(undefined, { submitted: submitted && q !== undefined });
   }
 
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter("pulls", value);
     pulls.searchTextChanged();
-    searchExecution?.interrupt();
-    searchExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => {
-          applySearch(value);
-        })),
-      ),
-      { operation: "debounce pull request sidebar search", safeContext: {}, onFailure: () => {} },
-    );
+    searchDebounce.schedule(value);
   }
 
   const pullLabelChoices = rememberedLabelChoices(pulls.getPulls, pulls.getLabelFilters, () =>
@@ -521,7 +514,7 @@
         placeholder="Search PRs..."
         ariaLabel="Search PRs"
         oninput={onSearchInput}
-        onsubmit={(value) => applySearch(value, true)}
+        onsubmit={searchDebounce.submit}
       />
     </div>
     <button

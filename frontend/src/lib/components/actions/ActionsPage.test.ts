@@ -257,6 +257,7 @@ describe("ActionsPage", () => {
 
   afterEach(async () => {
     cleanup();
+    localStorage.clear();
     vi.unstubAllGlobals();
     setGlobalRepo(undefined);
     globalThis.fetch = originalFetch;
@@ -367,6 +368,18 @@ describe("ActionsPage", () => {
       expect(paths).toContain("/api/v1/actions/github/acme/alpha/workflows");
       expect(paths.some((path) => path.includes("/legacy/"))).toBe(false);
     });
+
+    const searchbox = () => screen.getByRole<HTMLInputElement>("searchbox", { name: "Search Actions repositories" });
+    await fireEvent.input(searchbox(), { target: { value: "beta" } });
+    expect(within(rail).queryByText("alpha")).toBeNull();
+    expect(within(rail).getByText("beta")).toBeTruthy();
+
+    cleanup();
+    renderPage();
+    const reloadedRail = await screen.findByRole("navigation", { name: "Actions repositories" });
+    await within(reloadedRail).findByText("beta");
+    expect(searchbox().value).toBe("beta");
+    expect(within(reloadedRail).queryByText("alpha")).toBeNull();
   });
 
   it("does not demand workflows without a verified repository ID", async () => {

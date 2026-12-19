@@ -139,6 +139,8 @@ function stubIntersectionObserver(): Map<Element, IntersectionObserverCallback> 
 }
 
 const navigate = vi.hoisted(() => vi.fn());
+const setActivitySearchDraft = vi.hoisted(() => vi.fn());
+const setActivitySearch = vi.hoisted(() => vi.fn());
 const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
 
 vi.mock("../context.js", () => ({
@@ -223,7 +225,8 @@ vi.mock("../context.js", () => ({
       isLoadingOlderItems: () => false,
       loadOlderItems,
       setActivityFilterTypes: vi.fn(),
-      setActivitySearch: vi.fn(),
+      setActivitySearchDraft,
+      setActivitySearch,
       setActivityAuthor,
       setTimeRange: vi.fn(),
       setEnabledEvents,
@@ -364,6 +367,24 @@ describe("MobileActivityView with no cards", () => {
     render(MobileActivityView, { props: { onSelectItem } });
 
     expect(screen.getByText("No activity matches")).toBeTruthy();
+  });
+
+  it("persists drafts on input while debouncing fetch, and commits pending search on unmount", async () => {
+    activitySearch.value = "@acme";
+    setActivitySearchDraft.mockClear();
+    setActivitySearch.mockClear();
+    const view = render(MobileActivityView, { props: { onSelectItem } });
+    loadActivity.mockClear();
+
+    const search = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(search, { target: { value: "External" } });
+    expect(setActivitySearchDraft).toHaveBeenCalledWith("External");
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(setActivitySearch).toHaveBeenCalledWith("External");
+    expect(loadActivity).not.toHaveBeenCalled();
   });
 });
 

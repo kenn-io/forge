@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -145,12 +146,12 @@ func (h *Handlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
-		writeProxyError(w, err)
+		h.writeProxyError(w, r, "", "session", err)
 		return
 	}
 	resp, err := h.doUpstreamHTTP(r, session)
 	if err != nil {
-		writeProxyError(w, err)
+		h.writeProxyError(w, r, session.Origin, "request", err)
 		return
 	}
 	// T3 Code answers a cookie it no longer accepts with 401, or with 200
@@ -166,12 +167,13 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 		resp.Body.Close()
 		retrySession, retryErr := h.Client.EnsureSession(r.Context(), true)
 		if retryErr != nil {
-			writeProxyError(w, retryErr)
+			h.writeProxyError(w, r, "", "renew", retryErr)
 			return
 		}
-		resp, err = h.doUpstreamHTTP(r, retrySession)
+		session = retrySession
+		resp, err = h.doUpstreamHTTP(r, session)
 		if err != nil {
-			writeProxyError(w, err)
+			h.writeProxyError(w, r, session.Origin, "request", err)
 			return
 		}
 	}
@@ -186,6 +188,16 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	// The policy alone identifies it: a 304 reply carries no Content-Type.
 	isAppShell := strings.TrimSpace(resp.Header.Get("Content-Security-Policy")) == t3AppShellFramePolicy
 	isHTML := isAppShell && strings.Contains(contentType, "text/html")
+	if isPanelRequest(r) && (resp.StatusCode >= http.StatusBadRequest || resp.StatusCode < http.StatusMultipleChoices && !isHTML) {
+		reason := "unexpectedPage"
+		if resp.StatusCode >= http.StatusBadRequest {
+			reason = "upstream"
+		} else if strings.Contains(contentType, "text/html") {
+			reason = "framePolicy"
+		}
+		h.writePanelError(w, r, http.StatusBadGateway, t3code.SessionError{Step: reason, Origin: session.Origin, Status: resp.StatusCode})
+		return
+	}
 	// Only T3 Code's own stylesheets point at its root; a stylesheet served
 	// as a preview or download keeps its bytes.
 	isCSS := strings.Contains(contentType, "text/css") && strings.HasPrefix(stripProxyPrefix(r.URL.Path), "/assets/")
@@ -200,11 +212,11 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	if rewriting {
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRewrittenBodyBytes+1))
 		if readErr != nil {
-			http.Error(w, "failed to read T3 Code response", http.StatusBadGateway)
+			h.writeProxyError(w, r, session.Origin, "read", errors.New("failed to read T3 Code response"))
 			return
 		}
 		if len(body) > maxRewrittenBodyBytes {
-			http.Error(w, "T3 Code response exceeded rewrite limit", http.StatusBadGateway)
+			h.writeProxyError(w, r, session.Origin, "tooLarge", errors.New("T3 Code response exceeded rewrite limit"))
 			return
 		}
 		proxyBase := h.effectiveProxyBase()
@@ -256,7 +268,9 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 	if r.URL.RawPath != "" {
 		upstreamURL.RawPath = stripProxyPrefix(r.URL.RawPath)
 	}
-	upstreamURL.RawQuery = r.URL.RawQuery
+	if !isPanelRequest(r) {
+		upstreamURL.RawQuery = r.URL.RawQuery
+	}
 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), r.Body)
 	if err != nil {
@@ -295,7 +309,7 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
-		writeProxyError(w, err)
+		h.writeProxyError(w, r, "", "session", err)
 		return
 	}
 	upstreamConn, resp, err := h.dialUpstreamWS(r.Context(), r, session)
@@ -525,12 +539,50 @@ func applyEmbedFrameHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
 }
 
-func writeProxyError(w http.ResponseWriter, err error) {
+// Only the initial chat navigation asks for a panel. Previews, downloads
+// and API requests must keep their own responses and framing policies.
+func isPanelRequest(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.RawQuery == "forge-embed"
+}
+
+func (h *Handlers) writeProxyError(w http.ResponseWriter, r *http.Request, origin, stage string, err error) {
 	status := http.StatusBadGateway
 	if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrCLIUnavailable) {
 		status = http.StatusServiceUnavailable
 	}
-	http.Error(w, err.Error(), status)
+	if !isPanelRequest(r) {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	failure := t3code.SessionError{Step: stage, Origin: origin}
+	if connection, ok := errors.AsType[*t3code.SessionError](err); ok {
+		failure = *connection
+	}
+	switch {
+	case errors.Is(err, t3code.ErrCLIUnavailable):
+		failure.Step = "cli"
+	case errors.Is(err, t3code.ErrUnsupportedProtocol):
+		failure.Step = "protocol"
+	case failure.Step == "request" && errors.Is(err, context.DeadlineExceeded):
+		failure.Step = "timeout"
+	}
+	h.writePanelError(w, r, status, failure)
+}
+
+// The frame's load event hides the response status. Share only discovery
+// metadata, never the request URL, cookie, pairing output or response body.
+func (h *Handlers) writePanelError(w http.ResponseWriter, r *http.Request, status int, failure t3code.SessionError) {
+	path := t3code.RuntimePath(h.Client.Home())
+	cli, searched := h.Client.ResolveBinary()
+	slog.WarnContext(r.Context(), "T3 Code panel failed",
+		"reason", failure.Step, "status", status, "upstream_status", failure.Status,
+		"runtime_file", path, "origin", failure.Origin, "cli", cli, "searched", searched)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	applyEmbedFrameHeaders(w.Header())
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `<!doctype html><meta name="forge-t3-error" content="%s" data-status="%d" data-runtime="%s" data-origin="%s" data-cli="%s" data-searched="%s">`,
+		html.EscapeString(failure.Step), failure.Status, html.EscapeString(path), html.EscapeString(failure.Origin), html.EscapeString(cli), html.EscapeString(strings.Join(searched, "\n")))
 }
 
 var (
@@ -613,8 +665,9 @@ const rewriteUrl = (raw) => {
 
 if (hasPrefix(window.location.pathname)) {
   const stripped = window.location.pathname.slice(PREFIX.length) || "/";
+  const search = window.location.search === "?forge-embed" ? "" : window.location.search;
   try {
-    window.history.replaceState(window.history.state, "", stripped + window.location.search + window.location.hash);
+    window.history.replaceState(window.history.state, "", stripped + search + window.location.hash);
   } catch {}
 }
 

@@ -144,11 +144,76 @@
       iframeEl.src = src;
       return;
     }
-    setT3CodeFrameStatus("error");
+    if (escaped) {
+      failPanel("The chat left the Forge proxy again. Reload Forge and try again.");
+      return;
+    }
+    if (!doc) {
+      handleError();
+      return;
+    }
+    // Never surface a response body or a navigation URL. Both can carry
+    // prompts and credentials, including on pages served by another proxy.
+    const marker = doc.querySelector<HTMLMetaElement>('meta[name="forge-t3-error"]');
+    failPanel(panelError(marker), marker);
+  }
+
+  function panelError(marker: HTMLMetaElement | null): string {
+    const code = Number(marker?.dataset.status);
+    const http = Number.isInteger(code) && code >= 100 && code <= 599 ? ` (HTTP ${code})` : "";
+    switch (marker?.content) {
+      case "missing":
+        return "Forge couldn’t find T3 Code’s runtime file. Start T3 Code on the Forge host and check that both use the same account and T3CODE_HOME.";
+      case "stopped":
+        return "The process listed in T3 Code’s runtime file has stopped. Start T3 Code again on the Forge host.";
+      case "runtime":
+        return "Forge couldn’t read T3 Code’s runtime file. Check the Forge account’s file permissions.";
+      case "invalid":
+        return "T3 Code’s runtime file is invalid. Restart T3 Code to refresh it.";
+      case "environment":
+        return `The T3 Code server check failed${http}. On the Forge host, test the address in Diagnostics.`;
+      case "cli":
+        return "Forge found the server but couldn’t find the t3 CLI for pairing. Install the CLI or add it to Forge’s PATH.";
+      case "pair":
+        return "Forge couldn’t get a pairing token from the t3 CLI. Run the launcher listed in Diagnostics with --version as the Forge user.";
+      case "validate":
+        return `Forge couldn’t check its saved session at /api/auth/session${http}. Check the T3 Code server logs.`;
+      case "exchange":
+        return `Forge couldn’t sign in at /api/auth/browser-session${http}. Check that the CLI and server use the same T3CODE_HOME.`;
+      case "protocol":
+        return "This server doesn’t support orchestration protocol v2. Check for updates to Forge and T3 Code.";
+      case "timeout":
+        return "T3 Code took too long to return the chat page. Check the local server’s response time.";
+      case "request":
+        return "Forge lost contact with T3 Code while loading the chat. Check that the local server still responds.";
+      case "read":
+        return "Forge could not read the entire chat page.";
+      case "tooLarge":
+        return "The chat page exceeded Forge’s size limit.";
+      case "upstream":
+        return `T3 Code returned an error${http} instead of the chat page. Check the T3 Code server logs.`;
+      case "framePolicy":
+        return `The chat page${http} lacks the expected Content-Security-Policy of frame-ancestors 'none'. Check for updates to Forge and T3 Code.`;
+      case "unexpectedPage":
+        return `T3 Code did not return the chat page${http}. Check that its server is serving the web app.`;
+      default:
+        return "The page is missing the T3 Code embed script. Check whether a reverse proxy is intercepting /api/t3code/.";
+    }
   }
 
   function handleError(): void {
-    setT3CodeFrameStatus("error");
+    failPanel("The browser could not open the chat frame. Check the browser console for blocked requests.");
+  }
+
+  function failPanel(error: string, marker?: HTMLMetaElement | null): void {
+    console.warn("T3 Code panel failed", error);
+    setT3CodeFrameStatus({
+      error,
+      runtime: marker?.dataset.runtime,
+      origin: marker?.dataset.origin,
+      cli: marker?.dataset.cli,
+      searched: marker?.dataset.searched,
+    });
   }
 
   const frameAttachment: Attachment<HTMLIFrameElement> = (node) => {
@@ -218,7 +283,7 @@
   $effect(() => {
     const key = pendingFocus;
     if (key === null) return;
-    if (status === "error" || owner?.hostKey !== key || owner.disabled) {
+    if (typeof status === "object" || owner?.hostKey !== key || owner.disabled) {
       pendingFocus = null;
       return;
     }

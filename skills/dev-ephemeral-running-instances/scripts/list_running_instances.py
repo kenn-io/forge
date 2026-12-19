@@ -7,17 +7,36 @@
 from __future__ import annotations
 
 import argparse
-import errno
+import http.client
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+READY_TIMEOUT = 30
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Classify the selected listener's 3xx, without contacting its target.
+        return None
+
+
+DIRECT_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
+class ReadinessExpired(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -50,10 +69,17 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="List kenn-forge dev-ephemeral instances and health checks."
     )
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "--worktrees-root",
         default=str(Path.home() / ".codex" / "worktrees"),
         help="Root directory containing Codex git worktrees.",
+    )
+    source.add_argument(
+        "--wait-ready",
+        type=Path,
+        metavar="STATUS_FILE",
+        help=f"Wait up to {READY_TIMEOUT}s for this stack only. Exit 1 unless live.",
     )
     parser.add_argument(
         "--timeout",
@@ -84,7 +110,14 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Print clean dev-ephemeral stop commands for matching non-invalid rows.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not 0 < args.timeout <= threading.TIMEOUT_MAX:
+        parser.error(f"--timeout must be positive and at most {threading.TIMEOUT_MAX:g} seconds")
+    if args.wait_ready and (
+        args.status != "all" or args.exclude_worktree or args.emit_stop_commands
+    ):
+        parser.error("--wait-ready cannot be combined with listing filters or stop commands")
+    return args
 
 
 def discover_status_files(worktrees_root: Path) -> list[Path]:
@@ -130,103 +163,143 @@ def run_git(worktree: Path, args: list[str]) -> str:
     return result.stdout.strip()
 
 
-def pid_check(value: Any) -> Check:
+def pid_check(pid: Any, started_at: Any) -> Check:
+    if type(pid) is not int or pid <= 0 or not isinstance(started_at, str) or not started_at:
+        return Check(False, "missing pid or start time")
+    # Match tools/devephemeral.processStartTime. Unmarked legacy timestamps
+    # still use the launcher's local time and locale.
+    env = None
+    if started_at.endswith(" UTC"):
+        env = dict(os.environ, TZ="UTC", LC_ALL="C")
+        started_at = started_at.removesuffix(" UTC")
     try:
-        pid = int(value)
-    except (TypeError, ValueError):
-        return Check(False, "missing")
-    if pid <= 0:
-        return Check(False, "missing")
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return Check(False, "missing")
-    except PermissionError:
-        return Check(True, "alive:permission-denied")
-    except OSError as exc:
-        if exc.errno == errno.EPERM:
-            return Check(True, "alive:permission-denied")
-        return Check(False, f"error:{exc.errno}")
+        state, actual = (
+            subprocess.check_output(
+                ["ps", "-p", str(pid), "-o", "state=", "-o", "lstart="],
+                env=env,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            .strip()
+            .split(None, 1)
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return Check(False, "cannot verify process")
+    if state.startswith("Z"):
+        return Check(False, "zombie")
+    if actual != started_at:
+        return Check(False, "start time mismatch")
     return Check(True, "alive")
 
 
-def http_check(url: Any, timeout: float) -> Check:
-    if not isinstance(url, str) or not url:
-        return Check(False, "missing")
-    request = urllib.request.Request(url, method="GET")
+def valid_http_url(url: Any) -> bool:
+    if not isinstance(url, str):
+        return False
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        parsed = urllib.parse.urlsplit(url)
+        return parsed.scheme in ("http", "https") and bool(parsed.hostname) and parsed.port != 0
+    except ValueError:
+        return False
+
+
+def http_check(url: str, timeout: float) -> Check:
+    try:
+        with DIRECT_HTTP.open(url, timeout=timeout) as response:
             status = response.getcode()
     except urllib.error.HTTPError as exc:
-        return Check(200 <= exc.code < 400, f"http:{exc.code}")
-    except Exception as exc:
+        with exc:
+            return Check(200 <= exc.code < 400, f"http:{exc.code}")
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         return Check(False, type(exc).__name__)
     return Check(200 <= status < 400, f"http:{status}")
 
 
-def make_instance(status_file: Path, timeout: float) -> Instance:
-    worktree = find_worktree(status_file)
+def make_instance(status_file: Path, timeout: float, *, wait: bool = False) -> Instance:
+    worktree = status_file.parent
     run_dir = status_file.parent.name
+    branch = "unknown"
+
+    def invalid(reason: str, detail: str) -> Instance:
+        failed = Check(False, detail)
+        return Instance(
+            status="invalid",
+            worktree=str(worktree),
+            run_dir=run_dir,
+            branch=branch,
+            status_file=str(status_file),
+            pid="",
+            pid_check=failed,
+            backend_pid="",
+            backend_pid_check=failed,
+            frontend_pid="",
+            frontend_pid_check=failed,
+            backend_url="",
+            backend_http_check=failed,
+            frontend_url="",
+            frontend_http_check=failed,
+            reason=reason,
+        )
+
     try:
+        worktree = find_worktree(status_file)
+        branch = branch_name(worktree)
         data = json.loads(status_file.read_text())
-    except Exception as exc:
-        failed = Check(False, type(exc).__name__)
-        return Instance(
-            status="invalid",
-            worktree=str(worktree),
-            run_dir=run_dir,
-            branch=branch_name(worktree),
-            status_file=str(status_file),
-            pid="",
-            pid_check=failed,
-            backend_pid="",
-            backend_pid_check=failed,
-            frontend_pid="",
-            frontend_pid_check=failed,
-            backend_url="",
-            backend_http_check=failed,
-            frontend_url="",
-            frontend_http_check=failed,
-            reason=f"cannot parse status file: {type(exc).__name__}",
-        )
-    if not isinstance(data, dict):
-        failed = Check(False, "not-object")
-        return Instance(
-            status="invalid",
-            worktree=str(worktree),
-            run_dir=run_dir,
-            branch=branch_name(worktree),
-            status_file=str(status_file),
-            pid="",
-            pid_check=failed,
-            backend_pid="",
-            backend_pid_check=failed,
-            frontend_pid="",
-            frontend_pid_check=failed,
-            backend_url="",
-            backend_http_check=failed,
-            frontend_url="",
-            frontend_http_check=failed,
-            reason="status file JSON is not an object",
+        if not isinstance(data, dict):
+            return invalid("status file JSON is not an object", "not-object")
+        for key in ("backend_url", "frontend_url"):
+            if not valid_http_url(data.get(key)):
+                return invalid(f"invalid {key}", "invalid URL")
+    except (OSError, ValueError) as exc:
+        return invalid(f"cannot parse status file: {type(exc).__name__}", type(exc).__name__)
+    except ReadinessExpired:
+        return invalid("Timed out reading stack metadata", "timeout")
+
+    def check_pids() -> tuple[Check, Check, Check]:
+        return (
+            pid_check(data.get("pid"), data.get("pid_started_at")),
+            pid_check(data.get("backend_pid"), data.get("backend_started_at")),
+            pid_check(data.get("frontend_pid"), data.get("frontend_started_at")),
         )
 
-    launcher = pid_check(data.get("pid"))
-    backend_pid = pid_check(data.get("backend_pid"))
-    frontend_pid = pid_check(data.get("frontend_pid"))
-    backend_http = http_check(data.get("backend_url"), timeout)
-    frontend_http = http_check(data.get("frontend_url"), timeout)
+    probes = {}
+    pending = None
+    reason = ""
+    try:
+        while True:
+            pid_checks = check_pids()
+            if wait and not all(check.alive for check in pid_checks):
+                break
+            for key in ("backend_url", "frontend_url"):
+                pending = key
+                probes[key] = http_check(data[key], timeout)
+                pending = None
+            if not wait:
+                break
+            if all(check.alive for check in probes.values()):
+                # The launcher or a child may have exited during either GET.
+                pid_checks = check_pids()
+                break
+            time.sleep(0.5)
+    except ReadinessExpired:
+        if pending:
+            probes[pending] = Check(False, "timeout")
+        elif len(probes) < 2 or all(check.alive for check in probes.values()):
+            return invalid("Timed out verifying processes", "timeout")
+        failures = summarize_failures({data[key]: check for key, check in probes.items()})
+        reason = f"Timed out waiting for {failures}"
 
-    pid_checks = (launcher, backend_pid, frontend_pid)
+    launcher, backend_pid, frontend_pid = pid_checks
+    backend_http = probes.get("backend_url", Check(False, "not checked"))
+    frontend_http = probes.get("frontend_url", Check(False, "not checked"))
     http_checks = (backend_http, frontend_http)
     full_health = all(check.alive for check in (*pid_checks, *http_checks))
     any_health = any(check.alive for check in (*pid_checks, *http_checks))
 
     if full_health:
         status = "live"
-        reason = ""
-    elif any_health:
-        status = "degraded"
-        reason = summarize_failures(
+    else:
+        status = "degraded" if any_health else "stale"
+        reason = reason or summarize_failures(
             {
                 "launcher pid": launcher,
                 "backend pid": backend_pid,
@@ -235,15 +308,12 @@ def make_instance(status_file: Path, timeout: float) -> Instance:
                 "frontend url": frontend_http,
             }
         )
-    else:
-        status = "stale"
-        reason = "no recorded PIDs are alive and neither URL responds"
 
     return Instance(
         status=status,
         worktree=str(worktree),
         run_dir=run_dir,
-        branch=branch_name(worktree),
+        branch=branch,
         status_file=str(status_file),
         pid=str(data.get("pid", "")),
         pid_check=launcher,
@@ -262,6 +332,24 @@ def make_instance(status_file: Path, timeout: float) -> Instance:
 def summarize_failures(checks: dict[str, Check]) -> str:
     failures = [f"{name} {check.detail}" for name, check in checks.items() if not check.alive]
     return "; ".join(failures)
+
+
+def wait_ready(status_file: Path, timeout: float) -> Instance:
+    # urllib's timeout limits individual reads. Interrupt even a peer that
+    # trickles headers, and include Git and process lookups in the same budget.
+    def expire(signum, frame):
+        raise ReadinessExpired
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, READY_TIMEOUT)
+        instance = make_instance(status_file, timeout, wait=True)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    if instance.status != "live":
+        print(f"Not ready at {status_file}: {instance.reason}", file=sys.stderr)
+    return instance
 
 
 def instance_to_dict(instance: Instance) -> dict[str, Any]:
@@ -351,11 +439,14 @@ def filter_excluded_worktrees(instances: list[Instance], excluded: list[str]) ->
 
 def main() -> int:
     args = parse_args()
-    status_files = discover_status_files(Path(args.worktrees_root).expanduser())
-    instances = [make_instance(path, args.timeout) for path in status_files]
-    instances = filter_excluded_worktrees(instances, args.exclude_worktree)
-    if args.status != "all":
-        instances = [instance for instance in instances if instance.status == args.status]
+    if args.wait_ready:
+        instances = [wait_ready(args.wait_ready.expanduser().absolute(), args.timeout)]
+    else:
+        status_files = discover_status_files(Path(args.worktrees_root).expanduser())
+        instances = [make_instance(path, args.timeout) for path in status_files]
+        instances = filter_excluded_worktrees(instances, args.exclude_worktree)
+        if args.status != "all":
+            instances = [instance for instance in instances if instance.status == args.status]
 
     if args.emit_stop_commands:
         print_stop_commands(instances)
@@ -363,7 +454,7 @@ def main() -> int:
         print(json.dumps([instance_to_dict(instance) for instance in instances], indent=2))
     else:
         print_text(instances)
-    return 0
+    return 1 if args.wait_ready and instances[0].status != "live" else 0
 
 
 if __name__ == "__main__":

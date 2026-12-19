@@ -33,11 +33,42 @@ Use `make dev-ephemeral` when the user wants a local kenn-forge dev stack withou
    make dev-ephemeral ARGS="-backend-port 19091 -frontend-port 15174 -mcp-port 19092"
    ```
 
+   A new stack rejects an occupied backend or frontend port. Reuse the
+   original work directory or choose free ports for the new stack.
+
 4. Use a fresh empty DB only when requested:
 
    ```sh
    make dev-ephemeral ARGS="-fresh-db"
    ```
+
+## Check readiness
+
+The launcher writes the status file before either service has to accept
+connections. Once the launcher prints the status path, run the
+[instance inspector](../dev-ephemeral-running-instances/SKILL.md) from the
+same checkout in another terminal. Use the exact path for your run, including
+any custom `-work-dir`. For the default stack, run
+
+```sh
+uv run --script skills/dev-ephemeral-running-instances/scripts/list_running_instances.py \
+  --wait-ready tmp/dev-ephemeral/dev-ephemeral.json
+```
+
+Report the stack as running only on exit 0 (`live`). The launcher (`pid`),
+`backend_pid`, and `frontend_pid` must all be alive and match their
+recorded start times. The inspector retries both URLs within a 30-second
+deadline. Both must return HTTP 2xx or 3xx in the same check. The inspector
+checks the recorded listeners directly and does not follow redirects. On timeout,
+report the degraded stack with the failing URL(s) and status file path.
+If the file is invalid or a process has exited, report the reason. Do not
+start a duplicate stack while waiting.
+
+For cross-worktree discovery, the inspector's `--format json` listing only
+matches `*/kenn-forge/tmp/**/dev-ephemeral.json` under `~/.codex/worktrees`
+or `--worktrees-root`. Match the worktree and run directory, then pass that
+row's `status_file` to `--wait-ready`. An empty listing says nothing about
+other work directories.
 
 ## Behavior Contract
 
@@ -62,8 +93,11 @@ Read `<work-dir>/dev-ephemeral.json` when another tool or response needs process
 ```json
 {
   "pid": 1001,
+  "pid_started_at": "Mon Jan  5 12:00:00 2026 UTC",
   "backend_pid": 1002,
+  "backend_started_at": "Mon Jan  5 12:00:01 2026 UTC",
   "frontend_pid": 1003,
+  "frontend_started_at": "Mon Jan  5 12:00:01 2026 UTC",
   "backend_port": 19091,
   "frontend_port": 15174,
   "mcp_port": 19092,
@@ -76,15 +110,16 @@ Read `<work-dir>/dev-ephemeral.json` when another tool or response needs process
 ```
 
 Treat this as the source of truth for selected ports and PIDs instead of scraping terminal output.
+For older status files without the ` UTC` suffix, check or stop the stack
+using the launcher's original time zone and locale.
 
 ## Verification
 
 For changes to the workflow or this skill, run:
 
 ```sh
+uv run python -m unittest discover -s scripts -p 'test_dev_ephemeral_readiness.py'
 go test ./tools/devephemeral -shuffle=on
 make lint-check
 make help
 ```
-
-Before claiming the stack is running, verify the status file exists and contains both child PIDs and both URLs.

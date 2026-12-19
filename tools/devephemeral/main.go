@@ -194,6 +194,21 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 
+	// Only a new stack needs free ports. Otherwise a service in a different
+	// work directory could answer the readiness probe while this one builds.
+	for _, port := range []int{*backendPort, *frontendPort} {
+		if port == 0 {
+			continue
+		}
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			return fmt.Errorf("check requested port %d: %w", port, err)
+		}
+		if err := listener.Close(); err != nil {
+			return err
+		}
+	}
+
 	prepared, err := prepareEphemeralConfig(ephemeralOptions{
 		sourceConfigPath: *sourceConfigPath,
 		workDir:          resolvedWorkDir,
@@ -732,7 +747,8 @@ func processRunning(pid int) (bool, error) {
 }
 
 func processMatchesStartTime(ref processRef) (bool, error) {
-	actual, err := processStartTime(ref.pid)
+	// Older status files recorded ps output in the launcher's environment.
+	actual, err := readProcessStartTime(ref.pid, strings.HasSuffix(ref.startedAt, " UTC"))
 	if err != nil {
 		if isNoSuchProcess(err) {
 			return false, nil
@@ -743,16 +759,27 @@ func processMatchesStartTime(ref processRef) (bool, error) {
 }
 
 func processStartTime(pid int) (string, error) {
+	return readProcessStartTime(pid, true)
+}
+
+func readProcessStartTime(pid int, utc bool) (string, error) {
 	if pid <= 0 {
 		return "", os.ErrProcessDone
 	}
-	out, err := procutil.Command("ps", "-p", strconv.Itoa(pid), "-o", "lstart=").Output()
+	cmd := procutil.Command("ps", "-p", strconv.Itoa(pid), "-o", "lstart=")
+	if utc {
+		cmd.Env = overlayEnv(os.Environ(), map[string]string{"TZ": "UTC", "LC_ALL": "C"})
+	}
+	out, err := cmd.Output()
 	startedAt := strings.TrimSpace(string(out))
 	if startedAt == "" {
 		return "", os.ErrProcessDone
 	}
 	if err != nil {
 		return "", err
+	}
+	if utc {
+		startedAt += " UTC"
 	}
 	return startedAt, nil
 }

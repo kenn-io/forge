@@ -877,22 +877,39 @@ func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
 // The T3 Code desktop app runs its server inside the app and puts the CLI in
 // <home>/bin, which is not on the PATH of a daemon started outside a shell.
 func TestResolveBinaryFindsTheDesktopAppLauncher(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the Windows launcher is a batch file Forge does not run")
-	}
 	t.Setenv("PATH", t.TempDir())
 	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
 	client := NewClient("", WithT3Home(home), WithRuntimeStateReader(func(string) (*RuntimeState, error) {
 		return &RuntimeState{Version: 1, PID: os.Getpid(), Port: 3773, Origin: "http://127.0.0.1:3773", ServerVersion: "0.1.14"}, nil
 	}))
-	assert.Empty(t, client.ResolveBinary())
+	bin, searched := client.ResolveBinary()
+	assert.Empty(t, bin)
 
 	launcher := filepath.Join(home, "bin", "t3")
+	service := filepath.Join(home, "runtime", "versions", "0.1.14", "t3")
+	if runtime.GOOS == "windows" {
+		launcher += ".cmd"
+		service += ".exe"
+		shim := filepath.Join(home, ".local", "bin", "t3.cmd")
+		require.NoError(t, os.MkdirAll(filepath.Dir(shim), 0o755))
+		require.NoError(t, os.WriteFile(shim, nil, 0o755))
+		bin, _ = client.ResolveBinary()
+		assert.Equal(t, shim, bin)
+	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o755))
 	require.NoError(t, os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755))
-	assert.Equal(t, launcher, client.ResolveBinary())
+	assert.Contains(t, searched, launcher)
+	assert.Contains(t, searched, service)
+	bin, _ = client.ResolveBinary()
+	assert.Equal(t, launcher, bin)
 	available, reason := client.CheckAvailable()
 	assert.True(t, available, reason)
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(service), 0o755))
+	require.NoError(t, os.WriteFile(service, nil, 0o755))
+	bin, _ = client.ResolveBinary()
+	assert.Equal(t, service, bin)
 }
 
 // The cases follow T3 Code v0.1.13's resolveProjectSettings and its

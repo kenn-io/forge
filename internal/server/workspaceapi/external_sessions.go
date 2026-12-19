@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/projects"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
@@ -759,7 +760,7 @@ func (e t3PromptNotSentError) Unwrap() error { return e.err }
 // to t3 on PATH.
 func (s *Handler) t3CLI() string {
 	if s.t3Code != nil {
-		if bin := s.t3Code.ResolveBinary(); bin != "" {
+		if bin, _ := s.t3Code.ResolveBinary(); bin != "" {
 			return bin
 		}
 	}
@@ -787,8 +788,8 @@ type t3CodeThreadState struct {
 func readT3CodeThreadState(ctx context.Context, bin, thread string) (t3CodeThreadState, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, t3CodeThreadCheckTimeout)
 	defer cancel()
-	cmd := procutil.CommandContext(checkCtx, bin, "thread", "show", "--json", "--messages", "0", "--", thread)
-	cmd.Env = localruntime.SessionEnvironment(os.Environ(), nil)
+	cmd := t3code.CLICommand(checkCtx, bin, "thread", "show", "--json", "--messages", "0", "--", thread)
+	cmd.Env = localruntime.SessionEnvironment(cmd.Environ(), nil)
 	output, err := cmd.Output()
 	if err != nil {
 		if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
@@ -822,9 +823,9 @@ func sendToT3CodeThread(ctx context.Context, bin, thread, text string) error {
 	defer cancel()
 	// The prompt goes on stdin, so text that starts with a dash is never read
 	// as a flag.
-	cmd := procutil.CommandContext(ctx, bin, "thread", "send", "--", thread, "-")
+	cmd := t3code.CLICommand(ctx, bin, "thread", "send", "--", thread, "-")
 	cmd.Stdin = strings.NewReader(text)
-	cmd.Env = localruntime.SessionEnvironment(os.Environ(), nil)
+	cmd.Env = localruntime.SessionEnvironment(cmd.Environ(), nil)
 	output, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil

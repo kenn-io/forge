@@ -141,7 +141,7 @@ describe("T3CodeFrameHost", () => {
     show(threadA, slotA);
 
     const frame = await waitForShownFrame(slotA);
-    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a");
+    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a?forge-embed");
     const doc = frame.contentDocument;
 
     hide(threadA, slotA);
@@ -149,7 +149,7 @@ describe("T3CodeFrameHost", () => {
 
     expect(await waitForShownFrame(slotB)).toBe(frame);
     await vi.waitFor(() => expect(navigations(frame).at(-1)).toBe("/env-local/thread-b"), WAIT);
-    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a");
+    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a?forge-embed");
     expect(frame.contentDocument, "the frame did not reload").toBe(doc);
 
     hide(threadB, slotB);

@@ -653,6 +653,18 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      - name: Run Windows T3 Code launcher tests
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/pty-windows-t3code.json --rerun-fails=2 --rerun-fails-report gotestsum/pty-windows-t3code-reruns.txt --packages "./internal/t3code" -- -run 'TestWindowsDesktopLauncher|TestResolveBinaryFindsTheDesktopAppLauncher' -shuffle=on
+
+      - name: Upload gotestsum results
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/pty-windows-t3code-reruns.txt') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gotestsum-pty-windows-t3code-attempt-${{ github.run_attempt }}
+          path: gotestsum/pty-windows-t3code.json
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Run Go PTY owner tests
         run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/pty-windows-ptyowner.json --rerun-fails=2 --rerun-fails-report gotestsum/pty-windows-ptyowner-reruns.txt --packages "./internal/ptyowner/..." -- -shuffle=on
 

@@ -1,4 +1,5 @@
 import type { PinnedFilter } from "../api/types.js";
+import { tokenizeSearchQuery } from "../utils/search-query.js";
 import { cycleTriFilter, readTriFilter, writeTriFilter, type TriFilter } from "../utils/tri-filter.js";
 
 export type PinnedQuerySurface = "pulls" | "issues" | "activity" | "workspaces" | "worklists";
@@ -13,39 +14,16 @@ const storageKey = (surface: PinnedQuerySurface, query: string) =>
 export function validatePinnedQueryInput(query: string): string | null {
   const trimmed = query.trim();
   if (!trimmed) return "Query is required";
-  let quote = "";
-  let token = "";
-  let quoted = false;
-  let bang = false;
+  const { tokens, unclosedQuote } = tokenizeSearchQuery(trimmed);
+  if (unclosedQuote) return "Close the quote in this filter query.";
   let negateNext = false;
-  const flush = () => {
-    if (!quoted && ((token === "NOT" && !bang) || (token === "" && bang))) {
+  for (const tok of tokens) {
+    if (!tok.quoted && ((tok.text === "NOT" && !tok.bang) || (tok.text === "" && tok.bang))) {
       negateNext = true;
-    } else if (token !== "") {
+    } else if (tok.text !== "") {
       negateNext = false;
     }
-    token = "";
-    quoted = false;
-    bang = false;
-  };
-  for (const ch of trimmed) {
-    const atStart = token.length === 0 && !quoted;
-    if (quote !== "") {
-      if (ch === quote) quote = "";
-      else token += ch;
-    } else if (ch === "!" && atStart && !bang) {
-      bang = true;
-    } else if ((ch === '"' || ch === "'") && atStart) {
-      quote = ch;
-      quoted = true;
-    } else if (/\s/.test(ch)) {
-      flush();
-    } else {
-      token += ch;
-    }
   }
-  if (quote !== "") return "Close the quote in this filter query.";
-  flush();
   if (negateNext) return "Finish or remove the trailing negation.";
   return null;
 }

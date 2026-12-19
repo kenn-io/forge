@@ -96,11 +96,11 @@
   const order = readWorklistOrder();
   filters.search = readSearchFilter("worklists") ?? "";
 
-  const effectiveFilters = $derived.by(() => {
-    const search =
+  const effectiveFilters = $derived({
+    ...filters,
+    search:
       pinnedFilters?.activeQueryTokens("worklists", settings.getPinnedFilters?.() ?? [], filters.search) ??
-      filters.search;
-    return search === filters.search ? filters : { ...filters, search };
+      filters.search,
   });
   const parsedSearch = $derived(parseSearchQuery(effectiveFilters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
@@ -343,17 +343,16 @@
         </IconButton>
       </div>
     </div>
-    <PinnedFilterStrip
-      surface="worklists"
-      searchText={filters.search}
-      phone
-      onclearsearch={() => {
-        filters.search = "";
-      }}
-    />
-
     <ScrollBox label={`${worklist.title} items`} class="mobile-worklist__scroll">
-      <!-- Inside the scroll area, so a long Labels list and Clear filters stay reachable. -->
+      <!-- Inside the scroll area, so wrapped pins, a long Labels list, and Clear filters stay reachable. -->
+      <PinnedFilterStrip
+        surface="worklists"
+        searchText={filters.search}
+        phone
+        onclearsearch={() => {
+          filters.search = "";
+        }}
+      />
       <div id="mobile-worklist-filters" class="mobile-worklist__filters"
         bind:this={filterPanel} aria-label="Worklist filters" hidden={!filtersExpanded}>
         {#if filtersExpanded}

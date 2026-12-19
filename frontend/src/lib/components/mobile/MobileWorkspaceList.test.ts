@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { createDetailStore } from "../../stores/detail.svelte.js";
+import { createPinnedQueryFiltersStore } from "../../stores/pinned-query-filters.svelte.js";
+import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { getTopFrame, resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
 import { isNewWorkspaceDialogOpen, resetNewWorkspaceDialogState } from "../../stores/new-workspace.svelte.js";
@@ -14,8 +16,12 @@ const mockPost = vi.fn();
 const mockDelete = vi.fn();
 let workspaceEventListener: EventListener | null = null;
 let detailStore: Pick<ReturnType<typeof createDetailStore>, "isPullMerging">;
+let settingsStore: ReturnType<typeof createSettingsStore>;
+let pinnedFiltersStore: ReturnType<typeof createPinnedQueryFiltersStore>;
 
-vi.mock("../../context.js", () => ({ getStores: () => ({ detail: detailStore }) }));
+vi.mock("../../context.js", () => ({
+  getStores: () => ({ detail: detailStore, settings: settingsStore, pinnedFilters: pinnedFiltersStore }),
+}));
 
 vi.mock("../../app/runtime.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../app/runtime.js")>();
@@ -71,6 +77,8 @@ describe("MobileWorkspaceList", () => {
     mockDelete.mockReset();
     workspaceEventListener = null;
     detailStore = { isPullMerging: () => false };
+    settingsStore = createSettingsStore();
+    pinnedFiltersStore = createPinnedQueryFiltersStore();
     localStorage.clear();
     resetModalStack();
     resetNewWorkspaceDialogState();
@@ -945,5 +953,34 @@ describe("MobileWorkspaceList", () => {
     expect((open as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(open);
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("applies active and excluded pinned workspace filters with typed search on phone", async () => {
+    settingsStore.setPinnedFilters([{ query: "alpha" }], true);
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/snapshot") {
+        return Promise.resolve({
+          data: {
+            hosts: [],
+            workspaces: [
+              { ...fixture, id: "ws-alpha", mr_title: "Alpha feature", git_head_ref: "feature/alpha" },
+              { ...fixture, id: "ws-beta", mr_title: "Beta cleanup", git_head_ref: "feature/beta" },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+    await screen.findByText("Alpha feature");
+    expect(screen.getByText("Beta cleanup")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "alpha: inactive" }));
+    expect(screen.getByText("Alpha feature")).toBeTruthy();
+    expect(screen.queryByText("Beta cleanup")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "alpha: active" }));
+    expect(screen.queryByText("Alpha feature")).toBeNull();
+    expect(screen.getByText("Beta cleanup")).toBeTruthy();
   });
 });

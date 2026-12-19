@@ -19,7 +19,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { Effect } from "effect";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import type { PinnedFilter } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -46,10 +46,14 @@
 
   const runtime = getAppRuntime();
   const stores = getStores();
-  const filters = $derived(stores.settings.getPinnedFilters?.() ?? []);
-  const canEdit = $derived(stores.settings.isPinnedFiltersReady?.() ?? false);
+  const filters = $derived(stores.settings?.getPinnedFilters?.() ?? []);
+  const canEdit = $derived(stores.settings?.isPinnedFiltersReady?.() ?? false);
   const activeStore = stores.pinnedFilters;
   const popoverFrameId = $props.id();
+  let mounted = true;
+  onDestroy(() => {
+    mounted = false;
+  });
 
   let triggerEl = $state<HTMLElement | null>(null);
   let queryInputEl = $state<HTMLInputElement | undefined>(undefined);
@@ -132,10 +136,10 @@
         Effect.flatMap((workflow) => workflow.persist(() => ({ pinned_filters: next }))),
         Effect.match({
           onFailure: (failure) => {
-            formError = settingsErrorMessage(failure);
+            if (mounted) formError = settingsErrorMessage(failure);
           },
           onSuccess: (snapshot) => {
-            stores.settings.setPinnedFilters?.(snapshot.pinned_filters, snapshot.provider_settings_loaded);
+            stores.settings?.setPinnedFilters?.(snapshot.pinned_filters, snapshot.provider_settings_loaded);
             onCommitted();
           },
         }),
@@ -167,6 +171,7 @@
     }
     const entry: PinnedFilter = label ? { query, label } : { query };
     const oldQuery = popover.editing;
+    const targetSurface = surface;
     const next = prevKey
       ? filters.map((item) => (pinnedQueryKey(item.query) === prevKey ? entry : item))
       : [...filters, entry];
@@ -174,9 +179,10 @@
     persist(next, () => {
       if (oldQuery !== null) activeStore?.migrateQuery(oldQuery, query);
       else {
-        activeStore?.setState(surface, query, "require");
-        if (matchedTyped && pinnedQueryKey(searchText) === key) onclearsearch?.();
+        activeStore?.setState(targetSurface, query, "require");
+        if (mounted && matchedTyped && pinnedQueryKey(searchText) === key) onclearsearch?.();
       }
+      if (!mounted) return;
       if (popover) resetForm(true);
       onchange?.();
     });
@@ -189,6 +195,7 @@
       filters.filter((item) => pinnedQueryKey(item.query) !== key),
       () => {
         activeStore?.removeQuery(filter.query);
+        if (!mounted) return;
         if (popover?.editing && pinnedQueryKey(popover.editing) === key) resetForm(true);
         else if (popover) focusQueryInput();
         onchange?.();
@@ -481,22 +488,22 @@
   }
 
   .pinned-strip--phone .pinned-strip__rail :global(.kit-icon-button) {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: var(--mobile-chrome-hit-target);
+    min-height: var(--mobile-chrome-hit-target);
   }
 
-  .pinned-manager--phone :global(.kit-text-input__input) {
-    font-size: var(--font-size-touch-field, var(--font-size-lg));
-    min-height: 40px;
+  .pinned-manager--phone {
+    --kit-control-height: var(--mobile-chrome-hit-target);
+  }
+
+  .pinned-manager--phone :global(.kit-text-input) {
+    font-size: var(--font-size-touch-field);
   }
 
   .pinned-manager--phone :global(.kit-button),
   .pinned-manager--phone :global(.kit-icon-button) {
-    min-height: 40px;
-  }
-
-  .pinned-manager--phone :global(.kit-icon-button) {
-    min-width: 40px;
+    min-width: var(--mobile-chrome-hit-target);
+    min-height: var(--mobile-chrome-hit-target);
   }
 
   .pinned-strip__rail {

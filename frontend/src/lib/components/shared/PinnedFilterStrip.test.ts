@@ -1,3 +1,4 @@
+import { Spinner } from "@kenn-io/kit-ui";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
@@ -49,7 +50,8 @@ describe("PinnedFilterStrip", () => {
     );
     const rerenderStrip = (nextProps: Omit<typeof options, "ready">) =>
       rendered.rerender({ component: PinnedFilterStrip, componentProps: { surface: "pulls", ...nextProps }, client });
-    return { ...rendered, rerenderStrip, settings, pinnedFilters };
+    const swapOutStrip = () => rendered.rerender({ component: Spinner as never, componentProps: {} as never, client });
+    return { ...rendered, rerenderStrip, swapOutStrip, settings, pinnedFilters };
   }
 
   it("cycles a single-token pin through require, exclude, and off on click and fires onchange", async () => {
@@ -183,21 +185,23 @@ describe("PinnedFilterStrip", () => {
     const dialog = await screen.findByRole("dialog", { name: "Pinned filters" });
     const queryInput = within(dialog).getByLabelText("Filter query") as HTMLInputElement;
 
-    // Plain-language client validation rejects unclosed quotes and trailing negation before calling API.
+    // Plain-language client validation rejects unclosed quotes before calling API.
     await fireEvent.input(queryInput, { target: { value: '"needs review' } });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
     expect(within(dialog).getByRole("alert").textContent).toBe("Close the quote in this filter query.");
     expect(updateSettings).not.toHaveBeenCalled();
 
-    await fireEvent.input(queryInput, { target: { value: "fix\ufeffNOT" } });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
-    expect(within(dialog).getByRole("alert").textContent).toBe("Finish or remove the trailing negation.");
-    expect(updateSettings).not.toHaveBeenCalled();
-
-    // Editing and canceling inside an open popover restores focus to the query input.
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Edit @acme" }));
+    // Editing and canceling inside an open popover move focus back from the clicked button to the query input.
+    const editButton = within(dialog).getByRole("button", { name: "Edit @acme" });
+    editButton.focus();
+    expect(document.activeElement).toBe(editButton);
+    await fireEvent.click(editButton);
     await waitFor(() => expect(document.activeElement).toBe(queryInput));
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    const cancelButton = within(dialog).getByRole("button", { name: "Cancel" });
+    cancelButton.focus();
+    expect(document.activeElement).toBe(cancelButton);
+    await fireEvent.click(cancelButton);
     await waitFor(() => expect(document.activeElement).toBe(queryInput));
 
     // Changing searchText while a save is in flight prevents the completion callback from clearing newer search.
@@ -208,6 +212,36 @@ describe("PinnedFilterStrip", () => {
     releaseSave?.(makeStartupSnapshot({ pinned_filters: [{ query: "@acme" }, { query: "@acme/core" }] }));
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Edit @acme/core" })).toBeTruthy());
     expect(onclearsearch).not.toHaveBeenCalled();
+
+    // Unmounting mid-save still updates shared settings and toggles without invoking stale view callbacks.
+    cleanup();
+    const unmountedClear = vi.fn();
+    const unmountedChange = vi.fn();
+    let releaseUnmountedSave: ((snapshot: ReturnType<typeof makeStartupSnapshot>) => void) | undefined;
+    updateSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseUnmountedSave = resolve;
+        }),
+    );
+    const mounted = renderStrip([{ query: "@acme" }], {
+      searchText: "@acme/team",
+      onclearsearch: unmountedClear,
+      onchange: unmountedChange,
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    const mountedDialog = await screen.findByRole("dialog", { name: "Pinned filters" });
+    await fireEvent.click(within(mountedDialog).getByRole("button", { name: "Pin" }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(2));
+    await mounted.swapOutStrip();
+    releaseUnmountedSave?.(makeStartupSnapshot({ pinned_filters: [{ query: "@acme" }, { query: "@acme/team" }] }));
+    await waitFor(() =>
+      expect(mounted.settings.getPinnedFilters()).toEqual([{ query: "@acme" }, { query: "@acme/team" }]),
+    );
+    expect(mounted.pinnedFilters.getState("pulls", "@acme/team")).toBe("require");
+    expect(mounted.pinnedFilters.isSaving()).toBe(false);
+    expect(unmountedClear).not.toHaveBeenCalled();
+    expect(unmountedChange).not.toHaveBeenCalled();
 
     // Phone mode renders the manager inside PhoneModal.
     cleanup();

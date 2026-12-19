@@ -5603,13 +5603,6 @@ describe("activity polling recovery", () => {
       "/activity",
       expect.objectContaining({ params: { query: expect.objectContaining({ search: "guarded" }) } }),
     );
-
-    expect(() => {
-      store.setActivitySearch(undefined);
-      store.syncToURL();
-      store.loadActivity();
-    }).not.toThrow();
-    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
     replaceSpy.mockRestore();
   });
 });

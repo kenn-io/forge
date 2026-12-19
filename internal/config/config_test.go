@@ -2953,7 +2953,6 @@ prefer_github_native_stacks = false
 }
 
 func TestPinnedFiltersConfigRoundTrip(t *testing.T) {
-	assert := assert.New(t)
 	path := writeConfig(t, `
 [[repos]]
 owner = "acme"
@@ -2965,55 +2964,100 @@ query = "  @acme  "
 [[pinned_filters]]
 query = "!@dependabot[bot]"
 label = "  No bots  "
+
+[[pinned_filters]]
+query = '"needs review"'
+
+[[pinned_filters]]
+query = "it's"
 `)
 	cfg, err := Load(path)
 	require.NoError(t, err)
 	want := []PinnedFilter{
 		{Query: "@acme"},
 		{Query: "!@dependabot[bot]", Label: "No bots"},
+		{Query: `"needs review"`},
+		{Query: "it's"},
 	}
-	assert.Equal(want, cfg.PinnedFilters)
+	assert.Equal(t, want, cfg.PinnedFilters)
 
 	savePath := filepath.Join(t.TempDir(), "saved.toml")
 	require.NoError(t, cfg.Save(savePath))
-
 	reloaded, err := Load(savePath)
 	require.NoError(t, err)
-	assert.Equal(want, reloaded.PinnedFilters)
+	assert.Equal(t, want, reloaded.PinnedFilters)
 }
 
 func TestPinnedFiltersValidation(t *testing.T) {
-	t.Run("rejects blank query", func(t *testing.T) {
-		path := writeConfig(t, `
+	const base = `
 [[repos]]
 owner = "acme"
 name = "widget"
-
+`
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "blank query",
+			body: `
 [[pinned_filters]]
 query = "   "
 label = "Blank"
-`)
-		_, err := Load(path)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "query is required")
-	})
-
-	t.Run("rejects case-insensitive duplicate query", func(t *testing.T) {
-		path := writeConfig(t, `
-[[repos]]
-owner = "acme"
-name = "widget"
-
+`,
+			wantErr: "query is required",
+		},
+		{
+			name: "case-insensitive duplicate query",
+			body: `
 [[pinned_filters]]
 query = "@acme"
 
 [[pinned_filters]]
 query = "@ACME"
-`)
-		_, err := Load(path)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "duplicate pinned filter query")
-	})
+`,
+			wantErr: "duplicate pinned filter query",
+		},
+		{
+			name: "trailing NOT negation",
+			body: `
+[[pinned_filters]]
+query = "fix NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing NOT after unicode whitespace",
+			body: `
+[[pinned_filters]]
+query = "fix` + "\u00a0" + `NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing bang negation",
+			body: `
+[[pinned_filters]]
+query = "fix !"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "unclosed quote",
+			body: `
+[[pinned_filters]]
+query = '"needs review'
+`,
+			wantErr: "unclosed quote",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, base+tc.body))
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 func TestGitHubNativeStacksDefaultOn(t *testing.T) {

@@ -51,7 +51,6 @@ import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter
 import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { readIssuePRReferenceFilter, writeIssuePRReferenceFilter } from "./issue-pr-reference-filter.js";
 import { readIssueWorkspaceFilter, writeIssueWorkspaceFilter } from "./issue-workspace-filter.js";
-import { combineSearchQueries } from "./pinned-query-filters.svelte.js";
 import { createRecentDetails } from "./recent-details.js";
 import { repoIdentityKey } from "../utils/repo-label.js";
 import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
@@ -110,7 +109,7 @@ export interface IssuesStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
-  getPinnedQueryTokens?: () => string | undefined;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   getPage?: () => string;
   supportsIssuePRReferences?: () => boolean;
   onDetailSynchronized?: () => void;
@@ -145,7 +144,6 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   const runtime = opts.runtime;
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
   const getGroupByRepo = opts.getGroupByRepo ?? (() => false);
-  const getPinnedQueryTokens = opts.getPinnedQueryTokens ?? (() => undefined);
   const getPage = opts.getPage ?? (() => "");
   const supportsIssuePRReferences = opts.supportsIssuePRReferences ?? (() => false);
   const onDetailSynchronized = opts.onDetailSynchronized ?? (() => {});
@@ -307,9 +305,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     return searchQuery;
   }
 
-  function getEffectiveIssueSearchQuery(): string | undefined {
-    return combineSearchQueries(getPinnedQueryTokens(), searchQuery);
-  }
+  const getEffectiveIssueSearchQuery = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
 
   const visibleIssuesByRepo = $derived.by(() => {
     const map = new Map<string, Issue[]>();

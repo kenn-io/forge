@@ -1,20 +1,25 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { GeneratedProblemResponse } from "../../api/runtime.js";
 import type { PinnedFilter } from "../../api/types.js";
+import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
-import { makeGeneratedClient } from "../../testing/generated-client.js";
+import { STORES_KEY } from "../../context.js";
 import { createPinnedQueryFiltersStore } from "../../stores/pinned-query-filters.svelte.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
-import PinnedFilterStripTestHarness from "./PinnedFilterStripTestHarness.svelte";
+import { makeGeneratedClient } from "../../testing/generated-client.js";
+import PinnedFilterStrip from "./PinnedFilterStrip.svelte";
 
 describe("PinnedFilterStrip", () => {
   const updateSettings = vi.fn();
-  const getSettings = vi.fn();
 
   beforeEach(() => {
     localStorage.clear();
-    updateSettings.mockReset();
-    getSettings.mockReset();
+    updateSettings
+      .mockReset()
+      .mockImplementation(async (request: { pinned_filters?: PinnedFilter[] }) =>
+        makeStartupSnapshot({ pinned_filters: request.pinned_filters ?? [] }),
+      );
   });
 
   afterEach(() => {
@@ -23,49 +28,30 @@ describe("PinnedFilterStrip", () => {
   });
 
   function renderStrip(
-    options: {
-      initialPins?: PinnedFilter[];
-      surface?: "pulls" | "issues" | "activity" | "workspaces" | "worklists";
-      searchText?: string;
-      onchange?: () => void;
-      onclearsearch?: () => void;
-      pinnedFilters?: ReturnType<typeof createPinnedQueryFiltersStore>;
-    } = {},
+    initialPins: PinnedFilter[],
+    options: { searchText?: string; onchange?: () => void; onclearsearch?: () => void; ready?: boolean } = {},
   ) {
+    const { ready = true, ...props } = options;
     const settings = createSettingsStore();
-    settings.setPinnedFilters(options.initialPins ?? []);
-    const pinnedFilters = options.pinnedFilters ?? createPinnedQueryFiltersStore();
-    updateSettings.mockImplementation(async (request: { pinned_filters?: PinnedFilter[] }) =>
-      makeStartupSnapshot({ pinned_filters: request.pinned_filters ?? [] }),
+    if (ready || initialPins.length > 0) settings.setPinnedFilters(initialPins, ready);
+    const pinnedFilters = createPinnedQueryFiltersStore();
+    const client = makeGeneratedClient({ SettingsService: { updateSettings } });
+    renderWithAppRuntime(
+      PinnedFilterStrip,
+      { surface: "pulls", ...props },
+      { client, context: new Map([[STORES_KEY, { settings, pinnedFilters }]]) },
     );
-    const client = makeGeneratedClient({
-      SettingsService: { updateSettings, getSettings },
-    });
-    const rendered = render(PinnedFilterStripTestHarness, {
-      props: {
-        client,
-        settings,
-        pinnedFilters,
-        surface: options.surface ?? "pulls",
-        searchText: options.searchText ?? "",
-        onchange: options.onchange,
-        onclearsearch: options.onclearsearch,
-      },
-    });
-    return { ...rendered, settings, pinnedFilters };
+    return { settings, pinnedFilters };
   }
 
   it("cycles a single-token pin through require, exclude, and off on click and fires onchange", async () => {
     const onchange = vi.fn();
-    const { pinnedFilters } = renderStrip({
-      initialPins: [{ query: "@acme" }, { query: "!@dependabot[bot]", label: "No bots" }],
+    const { pinnedFilters } = renderStrip([{ query: "@acme" }, { query: "!@dependabot[bot]", label: "No bots" }], {
       onchange,
     });
 
-    const orgChip = screen.getByRole("button", { name: "@acme: inactive" });
-    await fireEvent.click(orgChip);
+    await fireEvent.click(screen.getByRole("button", { name: "@acme: inactive" }));
     expect(pinnedFilters.getState("pulls", "@acme")).toBe("require");
-    expect(screen.getByRole("button", { name: "@acme: active" })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole("button", { name: "@acme: active" }));
     expect(pinnedFilters.getState("pulls", "@acme")).toBe("exclude");
@@ -76,21 +62,27 @@ describe("PinnedFilterStrip", () => {
     expect(onchange).toHaveBeenCalledTimes(3);
   });
 
-  it("pre-fills unsaved search text in the + popover, persists the new pin, activates it, and clears search", async () => {
+  it("pre-fills unsaved search text, rejects duplicates inline, persists new pin, activates it, and clears search", async () => {
     const onchange = vi.fn();
     const onclearsearch = vi.fn();
-    const { settings, pinnedFilters } = renderStrip({
-      initialPins: [{ query: "@acme" }],
+    const { settings, pinnedFilters } = renderStrip([{ query: "@acme" }], {
       searchText: "@acme/core",
       onchange,
       onclearsearch,
     });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    const addButton = screen.getByRole("button", { name: "Pin filter" });
+    await fireEvent.click(addButton);
     const dialog = await screen.findByRole("dialog", { name: "Pinned filters" });
     const queryInput = within(dialog).getByLabelText("Filter query") as HTMLInputElement;
     expect(queryInput.value).toBe("@acme/core");
 
+    await fireEvent.input(queryInput, { target: { value: "@ACME" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
+    expect(within(dialog).getByRole("alert").textContent).toContain("Already pinned");
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    await fireEvent.input(queryInput, { target: { value: "@acme/core" } });
     await fireEvent.input(within(dialog).getByLabelText("Filter label"), { target: { value: "Core team" } });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
 
@@ -104,58 +96,60 @@ describe("PinnedFilterStrip", () => {
     expect(pinnedFilters.getState("pulls", "@acme/core")).toBe("require");
     expect(onclearsearch).toHaveBeenCalledTimes(1);
     expect(onchange).toHaveBeenCalledTimes(1);
+
+    await fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Pinned filters" })).toBeNull();
+    expect(document.activeElement).toBe(addButton);
   });
 
-  it("rejects duplicate pinned queries inline without calling the server", async () => {
-    renderStrip({ initialPins: [{ query: "@acme" }] });
+  it("supports excluding from active, switching back to require, editing, and unpinning via context menu", async () => {
+    const { settings, pinnedFilters } = renderStrip([{ query: "@acme" }]);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
-    const dialog = await screen.findByRole("dialog", { name: "Pinned filters" });
-    await fireEvent.input(within(dialog).getByLabelText("Filter query"), { target: { value: "@ACME" } });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Pin" }));
-
-    expect(within(dialog).getByRole("alert").textContent).toContain("Already pinned");
-    expect(updateSettings).not.toHaveBeenCalled();
-  });
-
-  it("supports editing and unpinning via the right-click context menu", async () => {
-    const onchange = vi.fn();
-    const pinnedFilters = createPinnedQueryFiltersStore();
-    pinnedFilters.setState("pulls", "@acme", "require");
-    const { settings } = renderStrip({
-      initialPins: [{ query: "@acme" }],
-      pinnedFilters,
-      onchange,
-    });
-
-    const chip = screen.getByRole("button", { name: "@acme: active" });
-    await fireEvent.contextMenu(chip);
-
-    const menu = await screen.findByRole("menu", { name: "Pinned filter actions for @acme" });
-    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Exclude !@acme" }));
+    await fireEvent.click(screen.getByRole("button", { name: "@acme: inactive" }));
+    await fireEvent.contextMenu(screen.getByRole("button", { name: "@acme: active" }));
+    const excludeMenu = await screen.findByRole("menu", { name: "Pinned filter actions for @acme" });
+    await fireEvent.click(within(excludeMenu).getByRole("menuitem", { name: "Exclude !@acme" }));
     expect(pinnedFilters.getState("pulls", "@acme")).toBe("exclude");
 
     await fireEvent.contextMenu(screen.getByRole("button", { name: "@acme: excluded" }));
+    const requireMenu = await screen.findByRole("menu", { name: "Pinned filter actions for @acme" });
+    await fireEvent.click(within(requireMenu).getByRole("menuitem", { name: "Require @acme" }));
+    expect(pinnedFilters.getState("pulls", "@acme")).toBe("require");
+
+    await fireEvent.contextMenu(screen.getByRole("button", { name: "@acme: active" }));
     const editMenu = await screen.findByRole("menu", { name: "Pinned filter actions for @acme" });
     await fireEvent.click(within(editMenu).getByRole("menuitem", { name: "Edit pin…" }));
-
     const dialog = await screen.findByRole("dialog", { name: "Pinned filters" });
     await fireEvent.input(within(dialog).getByLabelText("Filter query"), { target: { value: "@acme/ui" } });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(settings.getPinnedFilters()).toEqual([{ query: "@acme/ui" }]));
+    expect(pinnedFilters.getState("pulls", "@acme/ui")).toBe("require");
 
-    await waitFor(() => {
-      expect(settings.getPinnedFilters()).toEqual([{ query: "@acme/ui" }]);
-    });
-    expect(pinnedFilters.getState("pulls", "@acme/ui")).toBe("exclude");
-
-    await fireEvent.contextMenu(screen.getByRole("button", { name: "@acme/ui: excluded" }));
+    await fireEvent.contextMenu(screen.getByRole("button", { name: "@acme/ui: active" }));
     const unpinMenu = await screen.findByRole("menu", { name: "Pinned filter actions for @acme/ui" });
     await fireEvent.click(within(unpinMenu).getByRole("menuitem", { name: "Unpin" }));
-
-    await waitFor(() => {
-      expect(settings.getPinnedFilters()).toEqual([]);
-    });
+    await waitFor(() => expect(settings.getPinnedFilters()).toEqual([]));
     expect(pinnedFilters.getState("pulls", "@acme/ui")).toBeUndefined();
     expect(screen.getByText("No pinned filters")).toBeTruthy();
+  });
+
+  it("surfaces right-click unpin failures visibly and disables edits until settings are ready", async () => {
+    updateSettings.mockRejectedValueOnce(
+      new GeneratedProblemResponse(
+        { code: "badRequest", title: "Bad Request", detail: "hub unreachable", status: 400 },
+        new Response(null, { status: 400 }),
+      ),
+    );
+    const { settings } = renderStrip([{ query: "@acme" }]);
+
+    await fireEvent.contextMenu(screen.getByRole("button", { name: "@acme: inactive" }));
+    const menu = await screen.findByRole("menu", { name: "Pinned filter actions for @acme" });
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Unpin" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("hub unreachable");
+    expect(settings.getPinnedFilters()).toEqual([{ query: "@acme" }]);
+
+    cleanup();
+    renderStrip([], { ready: false });
+    expect((screen.getByRole("button", { name: "Pin filter" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

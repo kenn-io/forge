@@ -32,15 +32,11 @@ func providerSettingsFrom(settings spokeapi.SettingsResponse) spokeapi.ProviderS
 	for i := range repos {
 		repos[i].WorktreeBasePath = ""
 	}
-	pinnedFilters := slices.Clone(settings.PinnedFilters)
-	if pinnedFilters == nil {
-		pinnedFilters = []config.PinnedFilter{}
-	}
 	return spokeapi.ProviderSettingsResponse{
 		Repos:                  repos,
 		RepositoryObservations: make([]spokeapi.ProviderRepositoryObservation, 0),
 		RepoPresets:            spokeapi.CloneRepoPresets(settings.RepoPresets),
-		PinnedFilters:          pinnedFilters,
+		PinnedFilters:          append([]config.PinnedFilter{}, settings.PinnedFilters...),
 		Activity:               settings.Activity, Detail: settings.Detail,
 		PullRequests: settings.PullRequests, Issues: settings.Issues,
 		Notifications: settings.Notifications, Sync: settings.Sync,
@@ -95,10 +91,7 @@ func (update ProviderSettingsUpdate) SettingsUpdate() spokeapi.UpdateSettingsReq
 		Sync: update.Sync, Notifications: update.Notifications,
 	}
 	if update.PinnedFilters != nil {
-		items := slices.Clone(update.PinnedFilters.Items)
-		if items == nil {
-			items = []config.PinnedFilter{}
-		}
+		items := append([]config.PinnedFilter{}, update.PinnedFilters.Items...)
 		req.PinnedFilters = &items
 	}
 	return req

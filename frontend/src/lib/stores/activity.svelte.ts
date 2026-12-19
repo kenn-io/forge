@@ -31,7 +31,6 @@ import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filte
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
 import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { syncLastActivityRouteSearch } from "./router.svelte.js";
-import { combineSearchQueries } from "./pinned-query-filters.svelte.js";
 import { repositoryKeyFromWire, repositoryKeyToWire } from "../api/repository-key.js";
 import { parseRepoFilterSelection, providerQualifiedRepoFilterValue } from "../utils/repo-filter-values.js";
 import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
@@ -201,7 +200,7 @@ type ActivityPollProjection =
 export interface ActivityStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
-  getPinnedQueryTokens?: () => string | undefined;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   getBasePath?: () => string;
 }
 
@@ -243,7 +242,6 @@ function activityLoadError(error: ApiProblemError | TransientTransportError, fal
 export function createActivityStore(opts: ActivityStoreOptions) {
   const runtime = opts.runtime;
   const getGlobalRepo = opts.getGlobalRepo ?? (() => undefined);
-  const getPinnedQueryTokens = opts.getPinnedQueryTokens ?? (() => undefined);
   const getBasePath = opts.getBasePath ?? (() => "/");
 
   // --- state ---
@@ -432,9 +430,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     return searchQuery;
   }
 
-  function getEffectiveActivitySearch(): string | undefined {
-    return combineSearchQueries(getPinnedQueryTokens(), searchQuery);
-  }
+  const getEffectiveActivitySearch = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
   function getActivityAuthor(): string | undefined {
     return authorFilter;
   }

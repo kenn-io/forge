@@ -3,6 +3,7 @@
     autoReposition,
     Button,
     Chip,
+    dismissable,
     floatingPopoverStyle,
     IconButton,
     Menu,
@@ -18,9 +19,8 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { Effect } from "effect";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { untrack } from "svelte";
   import type { PinnedFilter } from "../../api/types.js";
-  import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -34,346 +34,211 @@
 
   interface Props {
     surface: PinnedQuerySurface;
-    /** Current search input text; pre-fills the Pin query input when unsaved. */
     searchText?: string;
-    /** Called after a pin is toggled, added, edited, or unpinned so the list reloads. */
     onchange?: (() => void) | undefined;
-    /** Called when pinning the exact text currently in the search box so it is not duplicated. */
     onclearsearch?: (() => void) | undefined;
   }
 
-  let {
-    surface,
-    searchText = "",
-    onchange = undefined,
-    onclearsearch = undefined,
-  }: Props = $props();
+  let { surface, searchText = "", onchange, onclearsearch }: Props = $props();
 
   const runtime = getAppRuntime();
   const stores = getStores();
   const filters = $derived(stores.settings.getPinnedFilters?.() ?? []);
+  const canEdit = $derived(stores.settings.isPinnedFiltersReady?.() ?? false);
   const activeStore = stores.pinnedFilters;
+  const popoverFrameId = $props.id();
 
-  let popoverOpen = $state(false);
   let triggerEl = $state<HTMLElement | null>(null);
-  let panelEl = $state<HTMLDivElement | null>(null);
-  let queryInputEl = $state<HTMLInputElement | undefined>(undefined);
-  let panelStyle = $state("");
-  let queryDraft = $state("");
-  let labelDraft = $state("");
-  let editingQuery = $state<string | null>(null);
-  let saving = $state(false);
+  let popover = $state<{ query: string; label: string; editing: string | null } | null>(null);
+  let localSaving = $state(false);
+  const saving = $derived(activeStore ? activeStore.isSaving() : localSaving);
+  const setSaving = (value: boolean) => {
+    if (activeStore) activeStore.setSaving(value);
+    else localSaving = value;
+  };
   let formError = $state<string | null>(null);
-
-  let contextMenu = $state.raw<{
-    filter: PinnedFilter;
-    anchor: MenuAnchorPoint;
-    returnFocus: HTMLElement | undefined;
-  } | null>(null);
+  let contextMenu = $state.raw<{ filter: PinnedFilter; anchor: MenuAnchorPoint; returnFocus?: HTMLElement } | null>(
+    null,
+  );
   let contextMenuOpen = $state(false);
 
-  const popoverFrameId = $props.id();
-  let popModalFrame: (() => void) | undefined;
-  let placementExecution: AppExecution<void, never> | null = null;
-
-  onDestroy(() => {
-    placementExecution?.interrupt();
-    popModalFrame?.();
-  });
-
-  function chipMode(filter: PinnedFilter): TriFilter {
-    return activeStore?.getState(surface, filter.query);
+  function resetForm(): void {
+    formError = null;
+    popover = { query: "", label: "", editing: null };
   }
 
-  function chipLabel(filter: PinnedFilter, mode: TriFilter): string {
-    const label = (filter.label ?? "").trim();
-    if (mode === "exclude") {
-      return label !== "" ? `Not ${label}` : `!${filter.query}`;
+  function openPopover(edit?: PinnedFilter): void {
+    if (!canEdit || saving) return;
+    formError = null;
+    if (edit) {
+      popover = { query: edit.query, label: edit.label ?? "", editing: edit.query };
+      return;
     }
-    return label !== "" ? label : filter.query;
-  }
-
-  function chipTone(mode: TriFilter): "info" | "danger" | "muted" {
-    if (mode === "require") return "info";
-    if (mode === "exclude") return "danger";
-    return "muted";
-  }
-
-  function chipAriaLabel(filter: PinnedFilter, mode: TriFilter): string {
-    const name = (filter.label ?? "").trim() || filter.query;
-    if (mode === "require") return `${name}: active`;
-    if (mode === "exclude") return `${name}: excluded`;
-    return `${name}: inactive`;
-  }
-
-  function toggleChip(filter: PinnedFilter): void {
-    activeStore?.cycle(surface, filter.query);
-    onchange?.();
-  }
-
-  function setChipMode(filter: PinnedFilter, mode: TriFilter): void {
-    activeStore?.setState(surface, filter.query, mode);
-    onchange?.();
-  }
-
-  function openContextMenu(event: MouseEvent, filter: PinnedFilter): void {
-    event.preventDefault();
-    const target = event.currentTarget instanceof HTMLElement
-      ? (event.currentTarget.querySelector("button") ?? event.currentTarget)
-      : undefined;
-    contextMenu = {
-      filter,
-      anchor: { x: event.clientX, y: event.clientY },
-      returnFocus: target ?? undefined,
-    };
-    contextMenuOpen = true;
-  }
-
-  function positionPopover(): void {
-    if (!triggerEl || !panelEl) return;
-    panelStyle = floatingPopoverStyle({
-      trigger: triggerEl.getBoundingClientRect(),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      popoverWidth: panelEl.offsetWidth,
-      popoverHeight: panelEl.offsetHeight,
-      align: "end",
-    });
-  }
-
-  function schedulePositionAndFocus(): void {
-    placementExecution?.interrupt();
-    placementExecution = runtime.runCommand(
-      Effect.gen(function* () {
-        yield* Effect.promise(() => tick());
-        positionPopover();
-        yield* Effect.promise(() => tick());
-        positionPopover();
-        queryInputEl?.focus();
-      }),
-      {
-        operation: "position pinned filter popover",
-        safeContext: { surface },
-        onFailure: () => {},
-      },
-    );
-  }
-
-  function syncPopoverModalFrame(open: boolean): void {
-    popModalFrame?.();
-    popModalFrame = open ? pushModalFrame(popoverFrameId, []) : undefined;
-  }
-
-  function openPopoverForAdd(): void {
-    editingQuery = null;
-    formError = null;
     const typed = searchText.trim();
-    const alreadyPinned = typed !== "" && filters.some((item) => pinnedQueryKey(item.query) === pinnedQueryKey(typed));
-    queryDraft = alreadyPinned ? "" : typed;
-    labelDraft = "";
-    popoverOpen = true;
-    syncPopoverModalFrame(true);
-    schedulePositionAndFocus();
-  }
-
-  function openPopoverForEdit(filter: PinnedFilter): void {
-    editingQuery = filter.query;
-    formError = null;
-    queryDraft = filter.query;
-    labelDraft = filter.label ?? "";
-    popoverOpen = true;
-    syncPopoverModalFrame(true);
-    schedulePositionAndFocus();
+    const prefill = typed && !filters.some((item) => pinnedQueryKey(item.query) === pinnedQueryKey(typed)) ? typed : "";
+    popover = { query: prefill, label: "", editing: null };
   }
 
   function closePopover(): void {
     if (saving) return;
-    placementExecution?.interrupt();
-    placementExecution = null;
-    popoverOpen = false;
-    syncPopoverModalFrame(false);
-    editingQuery = null;
+    popover = null;
     formError = null;
   }
 
-  function togglePopover(): void {
-    if (popoverOpen) closePopover();
-    else openPopoverForAdd();
-  }
-
-  function cancelEdit(): void {
-    editingQuery = null;
-    queryDraft = "";
-    labelDraft = "";
-    formError = null;
-    queryInputEl?.focus();
-  }
-
-  function portalToBody(node: HTMLElement): () => void {
+  function mountPopover(node: HTMLElement): () => void {
     document.body.appendChild(node);
-    return () => node.remove();
+    const position = () => {
+      if (!triggerEl) return;
+      node.style.cssText = floatingPopoverStyle({
+        trigger: triggerEl.getBoundingClientRect(),
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        popoverWidth: node.offsetWidth,
+        popoverHeight: node.offsetHeight,
+        align: "end",
+      });
+    };
+    position();
+    const cleanups = [
+      autoReposition(() => [triggerEl, node], position),
+      dismissable({
+        owners: () => [triggerEl, node],
+        dismiss: closePopover,
+        escapeFocus: () => triggerEl?.querySelector<HTMLElement>("button") ?? triggerEl,
+      }),
+      untrack(() => pushModalFrame(popoverFrameId, [])),
+      () => node.remove(),
+    ];
+    return () => cleanups.forEach((cleanup) => cleanup());
   }
 
-  $effect(() => {
-    if (!popoverOpen) return;
-
-    function onPointerDown(event: PointerEvent): void {
-      const target = event.target as Node | null;
-      if (triggerEl?.contains(target) || panelEl?.contains(target)) return;
-      if (saving) return;
-      closePopover();
-    }
-    function onKeydown(event: KeyboardEvent): void {
-      if (event.key !== "Escape" || saving) return;
-      event.preventDefault();
-      event.stopPropagation();
-      closePopover();
-      triggerEl?.focus();
-    }
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeydown, true);
-    const stopRepositioning = autoReposition(() => [panelEl], positionPopover);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeydown, true);
-      stopRepositioning();
-    };
-  });
-
-  function persistPinnedFilters(
-    next: PinnedFilter[],
-    onCommitted: (saved: PinnedFilter[]) => void,
-  ): void {
-    saving = true;
+  function persist(next: PinnedFilter[], onCommitted: () => void): void {
+    setSaving(true);
     formError = null;
-    untrack(() => {
-      runtime.runCommand(
-        Effect.gen(function* () {
-          const workflow = yield* SettingsWorkflow;
-          const result = yield* workflow.persist(() => ({ pinned_filters: next })).pipe(
-            Effect.match({
-              onFailure: (failure) => ({ saved: null, message: settingsErrorMessage(failure) }),
-              onSuccess: (snapshot) => ({ saved: snapshot.pinned_filters, message: null }),
-            }),
-          );
-          yield* Effect.sync(() => {
-            saving = false;
-            if (result.saved === null) {
-              formError = result.message ?? "Could not save pinned filters";
-              return;
-            }
-            stores.settings.setPinnedFilters?.(result.saved);
-            onCommitted(result.saved);
-          });
-        }),
-        {
-          operation: "save pinned filters",
-          safeContext: { surface },
-          onFailure: () => {
-            saving = false;
+    runtime.runCommand(
+      SettingsWorkflow.pipe(
+        Effect.flatMap((workflow) => workflow.persist(() => ({ pinned_filters: next }))),
+        Effect.match({
+          onFailure: (failure) => {
+            formError = settingsErrorMessage(failure);
           },
-        },
-      );
-    });
+          onSuccess: (snapshot) => {
+            stores.settings.setPinnedFilters?.(snapshot.pinned_filters, snapshot.provider_settings_loaded);
+            onCommitted();
+          },
+        }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            setSaving(false);
+          }),
+        ),
+      ),
+      { operation: "save pinned filters", safeContext: { surface }, onFailure: () => {} },
+    );
   }
 
   function handleSubmit(event: SubmitEvent): void {
     event.preventDefault();
-    if (saving) return;
-    const query = queryDraft.trim();
-    const label = labelDraft.trim();
-    if (query === "") {
+    if (saving || !canEdit || !popover) return;
+    const query = popover.query.trim();
+    const label = popover.label.trim();
+    if (!query) {
       formError = "Query is required";
       return;
     }
-
     const key = pinnedQueryKey(query);
-    const previousKey = editingQuery === null ? null : pinnedQueryKey(editingQuery);
-    const duplicate = filters.some(
-      (item) => pinnedQueryKey(item.query) === key && (previousKey === null || pinnedQueryKey(item.query) !== previousKey),
-    );
-    if (duplicate) {
+    const prevKey = popover.editing ? pinnedQueryKey(popover.editing) : null;
+    if (filters.some((item) => pinnedQueryKey(item.query) === key && pinnedQueryKey(item.query) !== prevKey)) {
       formError = `Already pinned: ${query}`;
       return;
     }
-
-    const entry: PinnedFilter = label !== "" ? { query, label } : { query };
-    if (editingQuery !== null) {
-      const oldQuery = editingQuery;
-      const next = filters.map((item) => (pinnedQueryKey(item.query) === previousKey ? entry : item));
-      persistPinnedFilters(next, () => {
-        activeStore?.migrateQuery(oldQuery, query);
-        editingQuery = null;
-        queryDraft = "";
-        labelDraft = "";
-        onchange?.();
-      });
-      return;
-    }
-
-    const next = [...filters, entry];
-    const matchedTypedSearch = searchText.trim() !== "" && pinnedQueryKey(searchText) === key;
-    persistPinnedFilters(next, () => {
-      activeStore?.setState(surface, query, "require");
-      if (matchedTypedSearch) onclearsearch?.();
-      queryDraft = "";
-      labelDraft = "";
+    const entry: PinnedFilter = label ? { query, label } : { query };
+    const oldQuery = popover.editing;
+    const next = prevKey
+      ? filters.map((item) => (pinnedQueryKey(item.query) === prevKey ? entry : item))
+      : [...filters, entry];
+    const matchedTyped = oldQuery === null && searchText.trim() !== "" && pinnedQueryKey(searchText) === key;
+    persist(next, () => {
+      if (oldQuery !== null) activeStore?.migrateQuery(oldQuery, query);
+      else {
+        activeStore?.setState(surface, query, "require");
+        if (matchedTyped) onclearsearch?.();
+      }
+      if (popover) resetForm();
       onchange?.();
     });
   }
 
   function handleUnpin(filter: PinnedFilter): void {
-    if (saving) return;
-    const targetKey = pinnedQueryKey(filter.query);
-    const next = filters.filter((item) => pinnedQueryKey(item.query) !== targetKey);
-    persistPinnedFilters(next, () => {
-      activeStore?.removeQuery(filter.query);
-      if (editingQuery !== null && pinnedQueryKey(editingQuery) === targetKey) {
-        editingQuery = null;
-        queryDraft = "";
-        labelDraft = "";
-      }
-      onchange?.();
-    });
+    if (saving || !canEdit) return;
+    const key = pinnedQueryKey(filter.query);
+    persist(
+      filters.filter((item) => pinnedQueryKey(item.query) !== key),
+      () => {
+        activeStore?.removeQuery(filter.query);
+        if (popover?.editing && pinnedQueryKey(popover.editing) === key) resetForm();
+        onchange?.();
+      },
+    );
+  }
+
+  function openContextMenu(event: MouseEvent, filter: PinnedFilter): void {
+    event.preventDefault();
+    formError = null;
+    const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
+    const returnFocus = target?.querySelector<HTMLElement>("button") ?? target;
+    contextMenu = {
+      filter,
+      anchor: { x: event.clientX, y: event.clientY },
+      ...(returnFocus ? { returnFocus } : {}),
+    };
+    contextMenuOpen = true;
+  }
+
+  function formatChip(filter: PinnedFilter, mode: TriFilter) {
+    const label = (filter.label ?? "").trim();
+    const name = label || filter.query;
+    const text = mode === "exclude" ? (label ? `Not ${label}` : `!${filter.query}`) : name;
+    const state = mode === "require" ? "active" : mode === "exclude" ? "excluded" : "inactive";
+    const tone = (mode === "require" ? "info" : mode === "exclude" ? "danger" : "muted") as "info" | "danger" | "muted";
+    return { text, aria: `${name}: ${state}`, tone, mono: !label };
   }
 </script>
 
 <div class="pinned-strip" data-testid={`pinned-filter-strip-${surface}`}>
-  <div class="pinned-strip__chips">
-    {#if filters.length === 0}
-      <span class="pinned-strip__empty">No pinned filters</span>
-    {:else}
-      {#each filters as filter (pinnedQueryKey(filter.query))}
-        {@const mode = chipMode(filter)}
-        {@const label = chipLabel(filter, mode)}
-        {@const isRawQuery = (filter.label ?? "").trim() === ""}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <span
-          class="pinned-strip__chip-slot"
-          oncontextmenu={(event) => openContextMenu(event, filter)}
-        >
-          <Chip
-            size="sm"
-            tone={chipTone(mode)}
-            dot={mode !== undefined}
-            interactive
-            uppercase={false}
-            title={filter.query}
-            ariaLabel={chipAriaLabel(filter, mode)}
-            class={[
-              "pinned-strip__chip",
-              isRawQuery && "pinned-strip__chip--mono",
-            ].filter(Boolean).join(" ")}
-            onclick={() => toggleChip(filter)}
-          >
-            {#if mode === "exclude"}
-              <span class="pinned-strip__excluded-label">{label}</span>
-            {:else}
-              {label}
-            {/if}
-          </Chip>
-        </span>
-      {/each}
+  <div class="pinned-strip__main">
+    <div class="pinned-strip__chips">
+      {#if filters.length === 0}
+        <span class="pinned-muted">No pinned filters</span>
+      {:else}
+        {#each filters as filter (pinnedQueryKey(filter.query))}
+          {@const mode = activeStore?.getState(surface, filter.query)}
+          {@const chip = formatChip(filter, mode)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <span class="pinned-strip__slot" oncontextmenu={(event) => openContextMenu(event, filter)}>
+            <Chip
+              size="sm"
+              tone={chip.tone}
+              dot={mode !== undefined}
+              interactive
+              uppercase={false}
+              title={filter.query}
+              ariaLabel={chip.aria}
+              class={chip.mono ? "pinned-mono" : ""}
+              onclick={() => {
+                formError = null;
+                activeStore?.cycle(surface, filter.query);
+                onchange?.();
+              }}
+            >
+              <span class:pinned-excluded={mode === "exclude"}>{chip.text}</span>
+            </Chip>
+          </span>
+        {/each}
+      {/if}
+    </div>
+    {#if formError && !popover}
+      <p class="pinned-popover__error" role="alert">{formError}</p>
     {/if}
   </div>
 
@@ -381,38 +246,37 @@
     <IconButton
       size="sm"
       ariaLabel="Pin filter"
-      title="Pin filter"
-      ariaExpanded={popoverOpen}
-      onclick={togglePopover}
+      title={canEdit ? "Pin filter" : "Settings are unavailable"}
+      ariaExpanded={popover !== null}
+      disabled={!canEdit || saving}
+      onclick={() => (popover ? closePopover() : openPopover())}
     >
       <PlusIcon size={13} strokeWidth={2.2} aria-hidden="true" />
     </IconButton>
   </div>
 </div>
 
-{#if popoverOpen}
+{#if popover}
   <div
-    bind:this={panelEl}
-    class="pinned-popover kit-popover-card"
-    style={panelStyle}
+    class="pinned-popover pinned-col kit-popover-card"
     role="dialog"
     aria-label="Pinned filters"
-    {@attach portalToBody}
+    {@attach mountPopover}
   >
-    <div class="pinned-popover__heading">{editingQuery !== null ? "Edit pin" : "Pin query"}</div>
-    <form class="pinned-popover__form" onsubmit={handleSubmit}>
+    <strong class="pinned-muted">{popover.editing !== null ? "Edit pin" : "Pin query"}</strong>
+    <form class="pinned-col" onsubmit={handleSubmit}>
       <TextInput
-        bind:value={queryDraft}
-        bind:inputEl={queryInputEl}
+        bind:value={popover.query}
         size="sm"
         block
+        autofocus
         placeholder="e.g. @acme or !@dependabot[bot]"
         ariaLabel="Filter query"
         disabled={saving}
       />
-      <div class="pinned-popover__row">
+      <div class="pinned-row">
         <TextInput
-          bind:value={labelDraft}
+          bind:value={popover.label}
           size="sm"
           block
           placeholder="Label (optional)"
@@ -424,11 +288,17 @@
           tone="info"
           surface="solid"
           type="submit"
-          label={editingQuery !== null ? "Save" : "Pin"}
-          disabled={saving || queryDraft.trim() === ""}
+          label={popover.editing !== null ? "Save" : "Pin"}
+          disabled={saving || popover.query.trim() === ""}
         />
-        {#if editingQuery !== null}
-          <Button size="sm" type="button" label="Cancel" disabled={saving} onclick={cancelEdit} />
+        {#if popover.editing !== null}
+          <Button
+            size="sm"
+            type="button"
+            label="Cancel"
+            disabled={saving}
+            onclick={resetForm}
+          />
         {/if}
       </div>
       {#if formError}
@@ -437,78 +307,77 @@
     </form>
 
     {#if filters.length > 0}
-      <div class="pinned-popover__divider"></div>
-      <div class="pinned-popover__heading">Pinned ({filters.length})</div>
-      <div class="pinned-popover__list">
-        {#each filters as filter (pinnedQueryKey(filter.query))}
-          {@const displayLabel = (filter.label ?? "").trim()}
-          <div class="pinned-popover__item">
-            <div class="pinned-popover__item-text">
-              <span class={["pinned-popover__item-name", displayLabel === "" && "pinned-popover__item-name--mono"]}>
-                {displayLabel !== "" ? displayLabel : filter.query}
-              </span>
-              {#if displayLabel !== ""}
-                <span class="pinned-popover__item-query">{filter.query}</span>
-              {/if}
-            </div>
-            <div class="pinned-popover__item-actions">
+      <div class="pinned-col pinned-popover__section">
+        <strong class="pinned-muted">Pinned ({filters.length})</strong>
+        <div class="pinned-col pinned-popover__list">
+          {#each filters as filter (pinnedQueryKey(filter.query))}
+            {@const display = (filter.label ?? "").trim()}
+            <div class="pinned-row pinned-popover__item">
+              <div class="pinned-col pinned-popover__text">
+                <span class={["pinned-popover__name", !display && "pinned-mono"]}>{display || filter.query}</span>
+                {#if display}
+                  <span class="pinned-mono pinned-muted pinned-popover__query">{filter.query}</span>
+                {/if}
+              </div>
               <IconButton
                 size="sm"
-                ariaLabel={`Edit ${displayLabel || filter.query}`}
+                ariaLabel={`Edit ${display || filter.query}`}
                 title="Edit"
-                disabled={saving}
-                onclick={() => openPopoverForEdit(filter)}
+                disabled={saving || !canEdit}
+                onclick={() => openPopover(filter)}
               >
                 <PencilIcon size={12} aria-hidden="true" />
               </IconButton>
               <IconButton
                 size="sm"
                 tone="danger"
-                ariaLabel={`Unpin ${displayLabel || filter.query}`}
+                ariaLabel={`Unpin ${display || filter.query}`}
                 title="Unpin"
-                disabled={saving}
+                disabled={saving || !canEdit}
                 onclick={() => handleUnpin(filter)}
               >
                 <Trash2Icon size={12} aria-hidden="true" />
               </IconButton>
             </div>
-          </div>
-        {/each}
+          {/each}
+        </div>
       </div>
     {/if}
   </div>
 {/if}
 
-<Menu
-  bind:open={contextMenuOpen}
-  anchor={contextMenu?.anchor}
-  returnFocus={contextMenu?.returnFocus}
->
+<Menu bind:open={contextMenuOpen} anchor={contextMenu?.anchor} returnFocus={contextMenu?.returnFocus}>
   <MenuContent
-    ariaLabel={contextMenu ? `Pinned filter actions for ${contextMenu.filter.label || contextMenu.filter.query}` : "Pinned filter actions"}
+    ariaLabel={contextMenu
+      ? `Pinned filter actions for ${contextMenu.filter.label || contextMenu.filter.query}`
+      : "Pinned filter actions"}
   >
     {#if contextMenu}
       {@const target = contextMenu.filter}
-      {@const mode = chipMode(target)}
-      <MenuItem onselect={() => openPopoverForEdit(target)}>
+      {@const excluded = activeStore?.getState(surface, target.query) === "exclude"}
+      <MenuItem disabled={saving || !canEdit} onselect={() => openPopover(target)}>
         {#snippet icon()}<PencilIcon size={14} />{/snippet}
         Edit pin…
       </MenuItem>
       {#if pinnedQuerySupportsExclude(target.query)}
-        {#if mode === "exclude"}
-          <MenuItem onselect={() => setChipMode(target, "require")}>
-            {#snippet icon()}<CheckIcon size={14} />{/snippet}
-            Require {target.query}
-          </MenuItem>
-        {:else}
-          <MenuItem onselect={() => setChipMode(target, "exclude")}>
-            {#snippet icon()}<BanIcon size={14} />{/snippet}
-            Exclude !{target.query}
-          </MenuItem>
-        {/if}
+        <MenuItem
+          onselect={() => {
+            activeStore?.setState(surface, target.query, excluded ? "require" : "exclude");
+            onchange?.();
+          }}
+        >
+          {#snippet icon()}
+            {#if excluded}
+              <CheckIcon size={14} />
+            {:else}
+              <BanIcon size={14} />
+            {/if}
+          {/snippet}
+          {excluded ? `Require ${target.query}` : `Exclude !${target.query}`}
+        </MenuItem>
       {/if}
       <MenuSeparator />
-      <MenuItem tone="danger" disabled={saving} onselect={() => handleUnpin(target)}>
+      <MenuItem tone="danger" disabled={saving || !canEdit} onselect={() => handleUnpin(target)}>
         {#snippet icon()}<Trash2Icon size={14} />{/snippet}
         Unpin
       </MenuItem>
@@ -527,9 +396,15 @@
     flex-shrink: 0;
   }
 
-  .pinned-strip__chips {
+  .pinned-strip__main {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .pinned-strip__chips {
     display: flex;
     align-items: center;
     gap: var(--space-1);
@@ -537,22 +412,9 @@
     min-height: 22px;
   }
 
-  .pinned-strip__empty {
-    font-size: var(--font-size-xs);
-    color: var(--text-muted);
-  }
-
-  .pinned-strip__chip-slot {
+  .pinned-strip__slot {
     display: inline-flex;
     max-width: 100%;
-  }
-
-  .pinned-strip__chip-slot :global(.pinned-strip__chip--mono) {
-    font-family: var(--font-mono);
-  }
-
-  .pinned-strip__excluded-label {
-    text-decoration: line-through;
   }
 
   .pinned-strip__rail {
@@ -564,33 +426,43 @@
     align-self: stretch;
   }
 
+  .pinned-muted {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+  }
+
+  .pinned-strip__slot :global(.pinned-mono),
+  .pinned-mono {
+    font-family: var(--font-mono);
+  }
+
+  .pinned-excluded {
+    text-decoration: line-through;
+  }
+
+  .pinned-col {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .pinned-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
   .pinned-popover {
     position: fixed;
     z-index: var(--z-popover, 1000);
     width: 280px;
     max-width: calc(100vw - 16px);
     padding: var(--space-3);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
   }
 
-  .pinned-popover__heading {
-    font-size: var(--font-size-xs);
-    font-weight: 600;
-    color: var(--text-muted);
-  }
-
-  .pinned-popover__form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  .pinned-popover__row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
+  .pinned-popover__section {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-muted);
   }
 
   .pinned-popover__error {
@@ -598,64 +470,37 @@
     color: var(--accent-red);
   }
 
-  .pinned-popover__divider {
-    height: 1px;
-    background: var(--border-muted);
-  }
-
   .pinned-popover__list {
-    display: flex;
-    flex-direction: column;
     gap: var(--space-1);
     max-height: 220px;
     overflow-y: auto;
   }
 
   .pinned-popover__item {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
     padding: var(--space-1);
     border-radius: var(--radius-sm, 4px);
+    &:hover {
+      background: var(--bg-surface-hover);
+    }
   }
 
-  .pinned-popover__item:hover {
-    background: var(--bg-surface-hover);
-  }
-
-  .pinned-popover__item-text {
+  .pinned-popover__text {
     flex: 1;
     min-width: 0;
-    display: flex;
-    flex-direction: column;
     gap: 2px;
+    & > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
-  .pinned-popover__item-name {
+  .pinned-popover__name {
     font-size: var(--font-size-xs);
     color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  .pinned-popover__item-name--mono {
-    font-family: var(--font-mono);
-  }
-
-  .pinned-popover__item-query {
-    font-family: var(--font-mono);
+  .pinned-popover__query {
     font-size: var(--font-size-2xs);
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .pinned-popover__item-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    flex-shrink: 0;
   }
 </style>

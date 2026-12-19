@@ -958,12 +958,7 @@ func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.Federa
 	if value := update.PinnedFilters; value != nil {
 		items := make([]generated.PinnedFilter, len(*value))
 		for i, filter := range *value {
-			item := generated.PinnedFilter{Query: filter.Query}
-			if filter.Label != "" {
-				label := filter.Label
-				item.Label = &label
-			}
-			items[i] = item
+			items[i] = generated.PinnedFilter{Query: filter.Query, Label: optionalProviderQuery(filter.Label)}
 		}
 		body.PinnedFilters = &generated.PinnedFiltersSettingsUpdate{Items: items}
 	}

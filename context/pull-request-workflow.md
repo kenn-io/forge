@@ -19,8 +19,7 @@ request metadata, comments, or review threads.
   and runs on pre-rebase SHAs are noise.
 - Runtime image publication belongs to the external release pipeline and only
   published releases may build release images. Do not add repository-owned image
-  publication or automatic PR/mainline container builds. CI checks the release
-  targets with `docker buildx bake --print oci` without building images.
+  publication or automatic PR/mainline container builds.
 - CI jobs use GitHub-hosted runners, including pull requests from forks,
   workflow validation, and scheduled Android builds. (`.github/workflows/`)
 - The `CI gate`, `Detect changed paths`, and `Sibling pins on main` jobs take

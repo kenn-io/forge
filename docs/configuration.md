@@ -1198,8 +1198,12 @@ OpenSSH client, curl, and CA certificates.
 
 Run `docker buildx bake --print oci` to inspect the release targets without
 building an image. The `oci-amd64` and `oci-arm64` targets inherit the same
-Dockerfile from `image`. Each targets one Linux architecture and writes
-`<arch>.oci.tar` under `OCI_OUTPUT_DIR` (default `./dist`) when built.
+Dockerfile from `image`. Each writes a Linux archive named `<arch>.oci.tar`
+under `OCI_OUTPUT_DIR` (default `./dist`) when built.
+
+For a release, set `VERSION` to the release tag, `COMMIT` to its full 40-character
+commit SHA and `BUILD_DATE` to an RFC3339 timestamp. Bake derives `OCI_VERSION`
+by removing the leading `v` from the tag and sets `REVISION` to `COMMIT`.
 The external release pipeline handles publication.
 
 Persist `/home/forge` so configuration, repositories, and the automatically

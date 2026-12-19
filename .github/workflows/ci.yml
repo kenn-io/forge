@@ -333,7 +333,7 @@ jobs:
           VERSION: v1.2.3
           OCI_VERSION: 1.2.3
           COMMIT: 0123456789abcdef0123456789abcdef01234567
-          REVISION: 89abcdef0123456789abcdef0123456789abcdef
+          REVISION: 0123456789abcdef0123456789abcdef01234567
           BUILD_DATE: "2026-01-02T03:04:05Z"
           OCI_OUTPUT_DIR: /out
         run: |
@@ -348,15 +348,22 @@ jobs:
               and .args.REVISION == env.COMMIT
               and .args.BUILD_DATE == env.BUILD_DATE
               and .labels["org.opencontainers.image.version"] == env.OCI_VERSION
-              and .labels["org.opencontainers.image.revision"] == env.REVISION
+              and .labels["org.opencontainers.image.revision"] == env.COMMIT
               and .labels["org.opencontainers.image.created"] == env.BUILD_DATE
               and .labels["org.opencontainers.image.licenses"] == "MIT"
               and .labels["org.opencontainers.image.source"] == "https://github.com/kenn-io/forge"
               and (.output | length) == 1
               and .output[0].type == "oci"
+              and (.output[0] | all(.tar, .archive, .["oci-mediatypes"]; . == null or . == "true"))
               and .output[0].dest == env.OCI_OUTPUT_DIR + "/" + $arch + ".oci.tar"' <<<"$bake"
           done
           docker buildx bake --print | jq -e '.group.default.targets == ["gitlab-fixture-runtime"]'
+          for invalid in COMMIT=short REVISION=unknown OCI_VERSION=2.0.0 BUILD_DATE=2026-02-30T00:00:00Z; do
+            if env -u REVISION "$invalid" docker buildx bake --print oci >/dev/null 2>&1; then
+              echo "::error::Bake accepted $invalid"
+              exit 1
+            fi
+          done
 
       - uses: actions/setup-go@v7.0.0
         with:

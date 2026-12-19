@@ -30,6 +30,7 @@ import {
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
 import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
+import { syncLastActivityRouteSearch } from "./router.svelte.js";
 import { repositoryKeyFromWire, repositoryKeyToWire } from "../api/repository-key.js";
 import { parseRepoFilterSelection, providerQualifiedRepoFilterValue } from "../utils/repo-filter-values.js";
 import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
@@ -556,18 +557,22 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     filterTypes = types;
     invalidatePagedActivityRequests();
   }
+  function persistActivitySearch(q: string | undefined): void {
+    writeSearchFilter("activity", q);
+    syncLastActivityRouteSearch(q);
+  }
   function setActivitySearchDraft(value: string): void {
     const trimmed = value.trim() || undefined;
     hasPendingSearchDraft = true;
     pendingSearchDraft = trimmed;
-    writeSearchFilter("activity", trimmed);
     deleteURLParam("search");
+    persistActivitySearch(trimmed);
   }
   function setActivitySearch(q: string | undefined): void {
     hasPendingSearchDraft = false;
     pendingSearchDraft = undefined;
     searchQuery = q;
-    writeSearchFilter("activity", q);
+    persistActivitySearch(q);
     invalidatePagedActivityRequests();
   }
   function setActivityAuthor(author: string | undefined): void {
@@ -2003,7 +2008,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       hasPendingSearchDraft = false;
       pendingSearchDraft = undefined;
       searchQuery = param;
-      if (param === undefined) writeSearchFilter("activity", undefined);
+      if (param === undefined) persistActivitySearch(undefined);
     }
     authorFilter = sp.get("author")?.trim() || undefined;
     if (sp.has("range")) {

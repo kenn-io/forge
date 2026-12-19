@@ -106,7 +106,8 @@ for (const [layout, viewport] of [
     await expect(page.getByText("Refactor theme system")).toBeVisible();
     await expect(page.getByText("Add browser regression coverage")).toHaveCount(0);
 
-    // Navigate to "/" without ?search= so restoration comes from saved storage, not the URL.
+    // Navigate to "/" with empty sessionStorage so restoration comes from localStorage, not the URL or router session.
+    await page.evaluate(() => sessionStorage.clear());
     await awaitQuery(page, "/api/v1/activity", "search", "Refactor", () => page.goto("/"));
     await expect(search).toHaveValue("Refactor");
     await expect(page.getByText("Refactor theme system")).toBeVisible();

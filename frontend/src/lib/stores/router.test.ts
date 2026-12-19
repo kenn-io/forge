@@ -509,6 +509,27 @@ describe("router last activity route", () => {
     expect(getPage()).toBe("pulls");
     expect(getLastActivityRoute()).toBe("/?selected=pr:2&provider=github&repo_path=acme%2Fwidgets");
   });
+
+  it("omits cleared mobile search from the remembered Activity route while keeping selection and filters", async () => {
+    const { createActivityStore } = await import("./activity.svelte.js");
+    navigate("/?search=old&range=30d&selected=pr:1&provider=github&repo_path=acme%2Fwidgets");
+    const store = createActivityStore({ runtime: {} as never });
+    store.initializeFromMount();
+    expect(store.getActivitySearch()).toBe("old");
+
+    navigate("/m");
+    store.setActivitySearch(undefined);
+    navigate("/m/pulls");
+    navigate("/pulls");
+    const remembered = new URL(getLastActivityRoute(), "https://example.invalid");
+    expect(remembered.searchParams.has("search")).toBe(false);
+    expect(remembered.searchParams.get("range")).toBe("30d");
+    expect(remembered.searchParams.get("selected")).toBe("pr:1");
+
+    navigate(getLastActivityRoute());
+    store.initializeFromMount();
+    expect(store.getActivitySearch()).toBeUndefined();
+  });
 });
 
 describe("workspace route memory", () => {

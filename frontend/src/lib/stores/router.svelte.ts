@@ -457,6 +457,7 @@ const RESTORABLE_ACTIVITY_FILTER_PARAMS = [
   "hide_merge_queued",
   "rollup_commits",
   "collapsed",
+  "search",
   "item_types",
   "event_types",
   "types",
@@ -520,6 +521,15 @@ function restoreMissingActivityFilters(): void {
 
 export function getLastActivityRoute(): string {
   return lastActivityRoute;
+}
+
+export function syncLastActivityRouteSearch(query: string | undefined): void {
+  const url = new URL(lastActivityRoute, "https://example.invalid");
+  if ((url.searchParams.get("search") || undefined) === query) return;
+  if (query) url.searchParams.set("search", query);
+  else url.searchParams.delete("search");
+  lastActivityRoute = `${url.pathname}${url.search}${url.hash}`;
+  persistLastActivityRoute(lastActivityRoute);
 }
 
 function rememberActivityRoute(): void {

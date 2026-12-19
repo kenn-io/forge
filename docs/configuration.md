@@ -1201,10 +1201,15 @@ building an image. The `oci-amd64` and `oci-arm64` targets inherit the same
 Dockerfile from `image`. Each writes a Linux archive named `<arch>.oci.tar`
 under `OCI_OUTPUT_DIR` (default `./dist`) when built.
 
-For a release, set `VERSION` to the release tag, `COMMIT` to its full 40-character
-commit SHA and `BUILD_DATE` to an RFC3339 timestamp. Bake derives `OCI_VERSION`
-by removing the leading `v` from the tag and sets `REVISION` to `COMMIT`.
-The external release pipeline handles publication.
+The external release pipeline handles publication. Before building, verify
+that the checkout matches the release tag in `VERSION` and its full 40-character
+commit SHA in `REVISION`. Set `COMMIT` to that SHA or its first eight characters.
+With a full `COMMIT`, you can omit `REVISION`. Use an RFC3339 `BUILD_DATE`
+and let `OCI_VERSION` default to the tag without its leading `v`.
+
+The [shared release image check](https://github.com/kenn-io/actions/issues/44)
+(`release-image/check.jq`) reads the source, revision, creation time and version
+labels from the printed plan before the Dockerfile runs.
 
 Persist `/home/forge` so configuration, repositories, and the automatically
 minted bearer token survive container replacement. Bind-mounted directories

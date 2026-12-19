@@ -2,7 +2,7 @@
 type: Reference
 title: "Workspace APIs"
 description: "Guidance for workspace creation, reuse, identity, routes, hooks, diff snapshots, branch upstreams, and item association."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-07T23:55:04Z" }
 ---
 
 # Workspace APIs

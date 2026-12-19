@@ -2,7 +2,7 @@
 type: Reference
 title: "GitHub Sync Invariants"
 description: "Guidance for internal/github/, GitHub adapter code, sync handlers, and GitHub-derived freshness."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: unknown/claude-opus-5-5, at: "2026-12-05T23:38:36Z" }
 ---
 
 # GitHub Sync Invariants

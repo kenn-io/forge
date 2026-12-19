@@ -2,7 +2,7 @@
 type: Reference
 title: "Testing"
 description: "Guidance for test lanes, provider/HTTP contract tests, Playwright/Vitest rules, and race-test architecture."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: unknown/unknown, at: "2026-12-11T21:56:51Z" }
 ---
 
 # Testing

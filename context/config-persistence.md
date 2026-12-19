@@ -2,7 +2,7 @@
 type: Reference
 title: "Config Persistence Invariants"
 description: "Guidance for adding or changing config fields that kenn-forge saves back to TOML."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-14T14:47:06Z" }
 ---
 
 # Config Persistence Invariants

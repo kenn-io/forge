@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: "ADR 0003: Provider-ready first-run activation"
-description: "Records the decision: Provider-ready first-run activation."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+description: "Records provider-aware onboarding and the later decision to start with local repositories."
+generated: { by: unknown/unknown, at: "2026-12-05T22:32:18Z" }
 ---
 
 # ADR 0003: Provider-ready first-run activation

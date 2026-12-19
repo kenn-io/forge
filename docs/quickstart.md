@@ -2,7 +2,7 @@
 type: Guide
 title: "Quick start"
 description: "Install Kenn Forge, connect a code forge, and open your first workspace."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
 ---
 
 # Quick start

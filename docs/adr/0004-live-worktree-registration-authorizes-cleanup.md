@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: "ADR 0004: Live Worktree Registration Authorizes Cleanup"
-description: "Records the decision: Live Worktree Registration Authorizes Cleanup."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+description: "Allows cleanup when the expected repository has a live registration for the workspace path."
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-09T22:16:01Z" }
 ---
 
 # ADR 0004: Live Worktree Registration Authorizes Cleanup

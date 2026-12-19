@@ -2,7 +2,7 @@
 type: Reference
 title: "Notifications In Activity"
 description: "Guidance for changes touching GitHub notifications, their presentation in the Activity feed, notification API handlers, notification sync, or notification persistence."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: unknown/unknown, at: "2026-12-05T05:54:43Z" }
 ---
 
 # Notifications In Activity

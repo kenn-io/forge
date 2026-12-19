@@ -2,7 +2,7 @@
 type: Guide
 title: "Troubleshooting"
 description: "Diagnose daemon, connectivity, authentication, and other common Forge problems."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: unknown/unknown, at: "2026-12-14T22:36:38Z" }
 ---
 
 # Troubleshooting

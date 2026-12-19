@@ -2,7 +2,7 @@
 type: Guide
 title: "Triage issues"
 description: "Use Kenn Forge to find the issue that needs attention now."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-08T11:43:48Z" }
 ---
 
 # Triage issues

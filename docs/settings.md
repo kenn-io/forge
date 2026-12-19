@@ -2,7 +2,7 @@
 type: Guide
 title: "Change settings in the app"
 description: "Find and change everyday Forge settings in the app."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: unknown/unknown, at: "2026-12-14T22:36:38Z" }
 ---
 
 # Change settings in the app

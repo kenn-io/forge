@@ -1,8 +1,8 @@
 ---
 type: Explanation
 title: "ADR 0004: Make Kata the sole owner of Kata UI"
-description: "Records the decision: Make Kata the sole owner of Kata UI."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+description: "Assigns Kata task presentation to Kata while Forge retains cross-product links and workspaces."
+generated: { by: unknown/unknown, at: "2026-12-13T16:59:09Z" }
 ---
 
 # ADR 0004: Make Kata the sole owner of Kata UI

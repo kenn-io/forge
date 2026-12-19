@@ -2,7 +2,7 @@
 type: Reference
 title: "Product"
 description: "Defines the product audience, positioning, and design principles."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-30T19:23:49Z", x-model-estimated: true }
 ---
 
 # Product

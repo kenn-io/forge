@@ -2,7 +2,7 @@
 type: Reference
 title: "Test Basics"
 description: "Guidance for writing or running Go tests, choosing common test fixtures, or changing shell-script coverage."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-03T21:40:03Z" }
 ---
 
 # Test Basics

@@ -2,7 +2,7 @@
 type: Reference
 title: "Retries, Backoff, and Single-Flight Dedup"
 description: "Guidance for transient upstream retries, rate-limit gates, scheduling cadence, or single-flight request deduplication."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-06T18:25:53Z" }
 ---
 
 # Retries, Backoff, and Single-Flight Dedup

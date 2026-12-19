@@ -2,7 +2,7 @@
 type: Reference
 title: "Frontend Effect"
 description: "Guidance for frontend async ownership, Effect workflows, services, layers, schemas, typed errors, resource lifetimes, and Effect-specific tooling."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-02T02:10:25Z" }
 ---
 
 # Frontend Effect

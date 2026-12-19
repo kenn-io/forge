@@ -2,7 +2,7 @@
 type: Guide
 title: "Browse repository source"
 description: "Open Repos to inspect the repositories Kenn Forge tracks."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-08T11:43:48Z" }
 ---
 
 # Browse repository source

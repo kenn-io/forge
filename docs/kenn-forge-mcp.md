@@ -2,7 +2,7 @@
 type: Guide
 title: "Kenn Forge MCP"
 description: "Forge can expose cached maintainer workflows to local MCP clients from the running daemon."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
 ---
 
 # Kenn Forge MCP

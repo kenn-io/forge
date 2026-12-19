@@ -2,7 +2,7 @@
 type: Explanation
 title: "Multiline review comments research"
 description: "Evaluates multiline review comments using the existing diff viewer APIs."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-21T16:50:24Z", x-model-estimated: true }
 ---
 
 # Multiline review comments research

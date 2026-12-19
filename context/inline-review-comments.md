@@ -2,7 +2,7 @@
 type: Reference
 title: "Inline Review Comments"
 description: "Guidance for inline pull-request diff comments, local review drafts, published review-thread ingestion, or review controls in shared diff UI."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:30:31Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-29T14:17:55Z" }
 ---
 
 # Inline Review Comments

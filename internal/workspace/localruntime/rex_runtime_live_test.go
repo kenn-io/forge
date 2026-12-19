@@ -16,12 +16,6 @@ import (
 	"go.kenn.io/forge/internal/ptysize"
 )
 
-type fixedRexSession RexSession
-
-func (s fixedRexSession) RexSession(context.Context, string) (RexSession, error) {
-	return RexSession(s), nil
-}
-
 // outputCollector accumulates everything an attachment prints.
 type outputCollector struct {
 	output <-chan []byte
@@ -95,7 +89,9 @@ done
 				Key: "agent", Label: "Agent", Kind: LaunchTargetAgent, Available: true,
 				Command: []string{agent, "--flag"}, Env: map[string]string{"AGENT_SETTING": "from-target"},
 			}},
-			RexSessions:                    fixedRexSession{Endpoint: endpoint, SessionID: base.SessionID},
+			WorkspaceTerminal: func(context.Context, string) (TerminalBackend, error) {
+				return RexSession{Endpoint: endpoint, SessionID: base.SessionID}, nil
+			},
 			OnSessionExit:                  func(info SessionInfo) { exits <- info },
 			DetachSessionsForServerRestart: true,
 		})

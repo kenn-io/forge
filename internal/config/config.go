@@ -927,8 +927,9 @@ type Issues struct {
 }
 
 const (
-	TerminalBackendTmux = "tmux"
-	TerminalBackendRex  = "rex"
+	TerminalBackendTmux     = "tmux"
+	TerminalBackendRex      = "rex"
+	TerminalBackendPtyOwner = "pty_owner"
 
 	DefaultTerminalBackend          = TerminalBackendTmux
 	DefaultTerminalFontSize         = 12
@@ -952,7 +953,7 @@ type Terminal struct {
 	// Backend is the multiplexer new workspaces use. Workspaces keep the one
 	// they were created with. A settings update that leaves it out keeps the
 	// host's current choice.
-	Backend string `toml:"backend,omitempty" json:"backend,omitempty" enum:"tmux,rex"`
+	Backend string `toml:"backend,omitempty" json:"backend,omitempty" enum:"tmux,rex,pty_owner"`
 	// RexEndpoint overrides the Rex server's socket. Empty finds the
 	// account's own server.
 	RexEndpoint      string  `toml:"rex_endpoint,omitempty" json:"rex_endpoint,omitempty"`
@@ -4152,8 +4153,7 @@ func (c *Config) ShellCommand() []string {
 	return slices.Clone(c.Shell.Command)
 }
 
-// TerminalBackend returns the multiplexer new workspaces use: "tmux" unless
-// the host opted in to "rex".
+// TerminalBackend returns the configured backend for new workspaces.
 func (c *Config) TerminalBackend() string {
 	if c == nil || c.Terminal.Backend == "" {
 		return DefaultTerminalBackend
@@ -4178,8 +4178,10 @@ func NormalizeTerminalBackend(raw string) (string, error) {
 		return TerminalBackendTmux, nil
 	case TerminalBackendRex:
 		return TerminalBackendRex, nil
+	case TerminalBackendPtyOwner:
+		return TerminalBackendPtyOwner, nil
 	default:
-		return "", fmt.Errorf("terminal.backend must be %q or %q", TerminalBackendTmux, TerminalBackendRex)
+		return "", fmt.Errorf("terminal.backend must be %q, %q, or %q", TerminalBackendTmux, TerminalBackendRex, TerminalBackendPtyOwner)
 	}
 }
 

@@ -7,4 +7,5 @@ export type TerminalBackend = (typeof TerminalBackend)[keyof typeof TerminalBack
 export const TerminalBackend = {
   tmux: "tmux",
   rex: "rex",
+  pty_owner: "pty_owner",
 } as const;

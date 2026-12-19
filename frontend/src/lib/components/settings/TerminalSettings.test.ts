@@ -940,6 +940,19 @@ describe("TerminalSettings", () => {
     );
   });
 
+  it("saves the built-in PTY without probing Rex", async () => {
+    const updated: TerminalSettingsValue = { ...mockTerminalStore.defaultTerminal, backend: "pty_owner" };
+    mockUpdateSettings.mockResolvedValue({ terminal: updated });
+    render(TerminalSettings, { props: { terminal: { ...mockTerminalStore.defaultTerminal }, onUpdate: vi.fn() } });
+
+    await fireEvent.click(screen.getByTitle("Terminal multiplexer"));
+    await fireEvent.click(screen.getByRole("option", { name: "Built-in PTY" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(mockUpdateSettings).toHaveBeenCalledWith({ terminal: updated }));
+    expect(mockRexStatus).not.toHaveBeenCalled();
+  });
+
   it("checks Rex when it is chosen and saves the switch", async () => {
     mockRexStatus.mockReturnValue({ state: "ready", version: "1.0.1", endpoint: "unix:///run/user/1000/rex.sock" });
     const updated: TerminalSettingsValue = { ...mockTerminalStore.defaultTerminal, backend: "rex" };

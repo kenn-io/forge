@@ -42,7 +42,7 @@ func TestLiveRexShellTabSurvivesRexBeingDownAtStartup(t *testing.T) {
 	}
 	require.NoError(database.InsertWorkspace(ctx, ws))
 	workspaces := workspacetest.NewManager(t, database, t.TempDir())
-	workspaces.SetRexConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(link))
+	workspaces.SetTerminalConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(link))
 	t.Cleanup(func() {
 		_ = os.Remove(link)
 		_ = os.Symlink(socket, link)
@@ -54,7 +54,7 @@ func TestLiveRexShellTabSurvivesRexBeingDownAtStartup(t *testing.T) {
 				{Key: "plain_shell", Label: "Shell", Kind: localruntime.LaunchTargetPlainShell, Available: true, Command: []string{"/bin/sh"}},
 			},
 			TmuxEnvironmentDir:             t.TempDir(),
-			RexSessions:                    workspaces,
+			WorkspaceTerminal:              workspaces.WorkspaceTerminal,
 			DetachSessionsForServerRestart: true,
 		})
 	}
@@ -179,7 +179,7 @@ esac
 			}
 			require.NoError(database.InsertWorkspace(ctx, ws))
 			workspaces := workspacetest.NewManager(t, database, t.TempDir())
-			workspaces.SetRexConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(socket))
+			workspaces.SetTerminalConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(socket))
 			t.Cleanup(func() { _, _ = workspaces.Delete(context.WithoutCancel(ctx), ws.ID, true, nil) })
 			daemon := func() (*localruntime.Manager, *Handler) {
 				return newIdleRuntimeDaemon(t, ws.ID, Deps{DB: database, Workspaces: workspaces}, localruntime.Options{
@@ -187,7 +187,7 @@ esac
 						{Key: "agent", Label: "Agent", Kind: localruntime.LaunchTargetAgent, Available: true, Command: []string{agent}},
 					},
 					TmuxEnvironmentDir:             t.TempDir(),
-					RexSessions:                    workspaces,
+					WorkspaceTerminal:              workspaces.WorkspaceTerminal,
 					DetachSessionsForServerRestart: true,
 				})
 			}
@@ -294,7 +294,7 @@ func TestLiveRexAgentThatFinishesWhileForgeWatches(t *testing.T) {
 			}
 			require.NoError(database.InsertWorkspace(ctx, ws))
 			workspaces := workspacetest.NewManager(t, database, t.TempDir())
-			workspaces.SetRexConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(socket))
+			workspaces.SetTerminalConfig(workspace.TerminalBackendRex, workspace.RexEndpoint(socket))
 			t.Cleanup(func() { _, _ = workspaces.Delete(context.WithoutCancel(ctx), ws.ID, true, nil) })
 			handled := make(chan struct{}, 1)
 			var handler *Handler
@@ -304,7 +304,7 @@ func TestLiveRexAgentThatFinishesWhileForgeWatches(t *testing.T) {
 						{Key: "agent", Label: "Agent", Kind: localruntime.LaunchTargetAgent, Available: true, Command: []string{agent}},
 					},
 					TmuxEnvironmentDir:             t.TempDir(),
-					RexSessions:                    workspaces,
+					WorkspaceTerminal:              workspaces.WorkspaceTerminal,
 					DetachSessionsForServerRestart: true,
 					OnSessionExit: func(info localruntime.SessionInfo) {
 						handler.HandleRuntimeSessionExit(info)

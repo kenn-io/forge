@@ -199,10 +199,8 @@ type Options struct {
 	OnSessionExit func(SessionInfo)
 	// PtyOwnerRuntime starts non-tmux runtime PTYs through the durable PTY
 	// owner so server restarts can detach and reconnect later.
-	PtyOwnerRuntime ptyownerruntime.Owner
-	// RexSessions routes launches for a workspace that uses Rex into its Rex
-	// session. Nil keeps every workspace on tmux or the PTY owner.
-	RexSessions RexSessions
+	PtyOwnerRuntime   ptyownerruntime.Owner
+	WorkspaceTerminal WorkspaceTerminal
 	// KnownPtyOwnerSessionKeys returns durable session keys that may no longer
 	// have an in-memory attachment after a server restart.
 	KnownPtyOwnerSessionKeys func(context.Context, string) ([]string, error)
@@ -272,7 +270,7 @@ type Manager struct {
 	stripEnvVars      []string
 	onSessionExit     func(SessionInfo)
 	ptyOwnerRuntime   ptyownerruntime.Owner
-	rexSessions       RexSessions
+	workspaceTerminal WorkspaceTerminal
 	knownSessionKeys  func(context.Context, string) ([]string, error)
 	worktreeRoots     []string
 	detachForRestart  bool
@@ -440,7 +438,7 @@ func NewManager(options Options) *Manager {
 		stripEnvVars:      dedupeStrings(options.StripEnvVars),
 		onSessionExit:     options.OnSessionExit,
 		ptyOwnerRuntime:   options.PtyOwnerRuntime,
-		rexSessions:       options.RexSessions,
+		workspaceTerminal: options.WorkspaceTerminal,
 		knownSessionKeys:  options.KnownPtyOwnerSessionKeys,
 		worktreeRoots:     dedupeStrings(options.WorktreeRoots),
 		detachForRestart:  options.DetachSessionsForServerRestart,
@@ -650,14 +648,19 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 	// The runtime starts before its pane does, so even the agent's first hook
 	// is never older than the runtime it reports for.
 	createdAt := time.Now().UTC()
-	rexSession, err := m.rexSessionForLaunch(ctx, workspaceID, target)
-	if err != nil {
-		return SessionInfo{}, err
+	var backend TerminalBackend
+	if m.workspaceTerminal != nil && (target.Kind == LaunchTargetAgent || target.Kind == LaunchTargetPlainShell) {
+		backend, err = m.workspaceTerminal(ctx, workspaceID)
+		if err != nil {
+			return SessionInfo{}, err
+		}
 	}
 	var launch launchCommand
 	switch {
-	case rexSession.SessionID != "":
-		// Rex runs the target's own command in a window of the workspace session.
+	case backend != nil:
+		if target.Kind == LaunchTargetAgent {
+			target.Env = m.terminalAgentEnv(target)
+		}
 	case resume != nil:
 		launch, err = m.importACPLaunchCommand(ctx, target, workspaceID, key, cwd, *resume, acpOptions)
 		if err == nil {
@@ -702,8 +705,8 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 		Reused:                 launch.TmuxSession != "" && !launch.TmuxCreated,
 	}
 	var started *session
-	if rexSession.SessionID != "" {
-		started, err = m.startRexSession(ctx, rexSession, info, target, cwd)
+	if backend != nil {
+		started, err = backend.start(ctx, m, info, target, cwd)
 	} else {
 		started, err = m.startOwnedSession(ctx, info, launch.Command, cwd, m.currentStripEnvVars(), launch.Env)
 	}
@@ -870,12 +873,6 @@ func (m *Manager) startRestoredSession(
 			return err
 		}
 	}
-	if restored.Kind != LaunchTargetACP && tmuxSession == "" && restored.RexBlockID == "" && m.ptyOwnerRuntime == nil {
-		return fmt.Errorf(
-			"%w: %q: pty owner runtime unavailable",
-			ErrSessionUnavailable, key,
-		)
-	}
 
 	target, err := m.target(targetKey)
 	if err != nil {
@@ -941,12 +938,8 @@ func (m *Manager) startRestoredSession(
 	var started *session
 	if info.Kind == LaunchTargetACP {
 		started, err = m.restoreACP(ctx, info, restored.CWD, restored.AttachOnly)
-	} else if restored.RexBlockID != "" {
-		info.RexEndpoint, info.RexSessionID, info.RexBlockID = restored.Rex.Endpoint, restored.Rex.SessionID, restored.RexBlockID
-		info.RexInstanceID = restored.RexInstanceID
-		started, err = attachRestoredRexSession(ctx, info)
-	} else if tmuxSession == "" {
-		started, err = attachPtyOwnerSession(ctx, m.ptyOwnerRuntime, info)
+	} else if backend := restored.terminalBackend(); backend != nil {
+		started, err = backend.restore(ctx, m, info, restored)
 	} else {
 		command, commandErr := m.restoredRuntimeCommand(restored)
 		if commandErr != nil {

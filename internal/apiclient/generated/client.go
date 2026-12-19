@@ -61759,8 +61759,9 @@ const (
 type TerminalBackend string
 
 const (
-	TerminalBackendRex  TerminalBackend = "rex"
-	TerminalBackendTmux TerminalBackend = "tmux"
+	TerminalBackendPtyOwner TerminalBackend = "pty_owner"
+	TerminalBackendRex      TerminalBackend = "rex"
+	TerminalBackendTmux     TerminalBackend = "tmux"
 )
 
 type WorkerWorkspaceTargetRequestType string

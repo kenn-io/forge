@@ -16,13 +16,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRexShellChoiceAppliesOnlyToNewWorkspaces(t *testing.T) {
+func TestTerminalBackendChoiceAppliesOnlyToNewWorkspaces(t *testing.T) {
 	m := newTestManager(t, openTestDB(t), t.TempDir())
 	require.Equal(t, TerminalBackendTmux, m.PreferredTerminalBackend())
 	seedRepo(t, m.db, "github.com", "acme", "widget")
 	existing, err := m.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget", CreateAdHocOptions{})
 	require.NoError(t, err)
-	m.SetRexConfig(TerminalBackendRex, "/run/rex.sock")
+	m.SetTerminalConfig(TerminalBackendPtyOwner, "")
+	owned, err := m.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget", CreateAdHocOptions{})
+	require.NoError(t, err)
+	m.SetTerminalConfig(TerminalBackendRex, "/run/rex.sock")
 	ws, err := m.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget", CreateAdHocOptions{})
 	require.NoError(t, err)
 	stored, err := m.db.GetWorkspace(t.Context(), ws.ID)
@@ -31,6 +34,12 @@ func TestRexShellChoiceAppliesOnlyToNewWorkspaces(t *testing.T) {
 	prior, err := m.db.GetWorkspace(t.Context(), existing.ID)
 	require.NoError(t, err)
 	require.Equal(t, TerminalBackendTmux, prior.TerminalBackend)
+	backend, err := m.WorkspaceTerminal(t.Context(), owned.ID)
+	require.NoError(t, err)
+	require.IsType(t, localruntime.PtyOwnerBackend{}, backend)
+	backend, err = m.WorkspaceTerminal(t.Context(), prior.ID)
+	require.NoError(t, err)
+	require.Nil(t, backend)
 }
 
 func TestRexShellOutageRetainsOwnedBlock(t *testing.T) {
@@ -48,7 +57,7 @@ func TestRexShellOutageRetainsOwnedBlock(t *testing.T) {
 	require.NoError(t, d.SaveRexShell(ctx, ws.ID, *target))
 	// A new tab or agent asks for the workspace's session. The caller must
 	// learn that Rex is the cause, to answer with the Rex problem code.
-	_, err = m.RexSession(ctx, ws.ID)
+	_, err = m.WorkspaceTerminal(ctx, ws.ID)
 	var unavailable *localruntime.RexUnavailableError
 	require.ErrorAs(t, err, &unavailable)
 	require.Equal(t, localruntime.RexStateUnreachable, unavailable.Status.State)
@@ -78,7 +87,7 @@ func TestLiveRexRecoversUnrecordedCreate(t *testing.T) {
 	// This test initializes a Git repository under the root.
 	root := gitfixture.ScratchDir(t)
 	m := newTestManager(t, d, root)
-	m.SetRexConfig(TerminalBackendRex, socket)
+	m.SetTerminalConfig(TerminalBackendRex, socket)
 	ws, err := m.CreateAdHoc(ctx, "github", "github.com", "acme", "widget", CreateAdHocOptions{})
 	require.NoError(t, err)
 	// This directory exists in both the test process and the disposable server.
@@ -192,7 +201,7 @@ func newRexSetupWorkspace(t *testing.T, socket string) (*Manager, *Workspace) {
 	seedMR(t, d, repoID, 42, "feature/thing")
 	m := newTestManager(t, d, t.TempDir())
 	m.SetWorktreeBasePathResolver(staticBaseResolver(repo))
-	m.SetRexConfig(TerminalBackendRex, socket)
+	m.SetTerminalConfig(TerminalBackendRex, socket)
 	ws, err := m.Create(t.Context(), "github", host, "acme", "widget", 42)
 	require.NoError(err)
 	return m, ws

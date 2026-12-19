@@ -64,8 +64,8 @@ type Manager struct {
 	tmuxMouse                 bool
 	ptyOwner                  PtyOwnerClient
 	preferPtyOwner            bool
-	rexConfigMu               sync.RWMutex
-	rexBackend                string
+	terminalConfigMu          sync.RWMutex
+	terminalBackend           string
 	rexEndpoint               string
 	rexLocks                  sync.Map // workspace ID to *sync.Mutex
 	retryMu                   sync.Mutex

@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 
+	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
 const (
-	TerminalBackendTmux     = "tmux"
-	TerminalBackendRex      = "rex"
-	TerminalBackendPtyOwner = "pty_owner"
+	TerminalBackendTmux     = config.TerminalBackendTmux
+	TerminalBackendRex      = config.TerminalBackendRex
+	TerminalBackendPtyOwner = config.TerminalBackendPtyOwner
 )
 
 type PtyOwnerClient interface {
@@ -44,14 +46,46 @@ func (m *Manager) UsesPtyOwnerForWorkspace(ws *db.Workspace) bool {
 	return m.usesPtyOwnerForWorkspace(ws)
 }
 
+// SetTerminalConfig applies the host's settings for new workspaces.
+func (m *Manager) SetTerminalConfig(backend, rexEndpoint string) {
+	m.terminalConfigMu.Lock()
+	m.terminalBackend, m.rexEndpoint = backend, rexEndpoint
+	m.terminalConfigMu.Unlock()
+}
+
 func (m *Manager) PreferredTerminalBackend() string {
-	if m.rexBackendSelected() {
-		return TerminalBackendRex
+	m.terminalConfigMu.RLock()
+	defer m.terminalConfigMu.RUnlock()
+	switch m.terminalBackend {
+	case TerminalBackendRex, TerminalBackendPtyOwner:
+		return m.terminalBackend
 	}
 	if m.preferPtyOwner {
 		return TerminalBackendPtyOwner
 	}
 	return TerminalBackendTmux
+}
+
+// WorkspaceTerminal routes new tabs and agents by the workspace's saved
+// backend. Host and project runtimes have no workspace and use the default
+// launch path, as do tmux workspaces.
+func (m *Manager) WorkspaceTerminal(ctx context.Context, workspaceID string) (localruntime.TerminalBackend, error) {
+	ws, err := m.db.GetWorkspace(ctx, workspaceID)
+	if err != nil || ws == nil {
+		return nil, err
+	}
+	switch m.workspaceTerminalBackend(ws) {
+	case TerminalBackendPtyOwner:
+		return localruntime.PtyOwnerBackend{}, nil
+	case TerminalBackendRex:
+		shell, err := m.RexShell(ctx, ws)
+		if err != nil {
+			return nil, err
+		}
+		return localruntime.RexSession{Endpoint: shell.Endpoint, SessionID: shell.SessionID}, nil
+	default:
+		return nil, nil
+	}
 }
 
 func (m *Manager) EnsureTerminal(

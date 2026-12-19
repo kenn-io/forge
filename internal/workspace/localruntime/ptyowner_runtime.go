@@ -19,6 +19,31 @@ var newPtyOwnerAttachBackOff = func() backoff.BackOff {
 	return internalretry.DefaultBackOff()
 }
 
+// PtyOwnerBackend runs the target directly in Forge's durable PTY owner.
+type PtyOwnerBackend struct{}
+
+func (PtyOwnerBackend) start(
+	ctx context.Context,
+	m *Manager,
+	info SessionInfo,
+	target LaunchTarget,
+	cwd string,
+) (*session, error) {
+	return m.startOwnedSession(ctx, info, target.Command, cwd, m.currentStripEnvVars(), target.Env)
+}
+
+func (PtyOwnerBackend) restore(
+	ctx context.Context,
+	m *Manager,
+	info SessionInfo,
+	_ RestoredRuntimeSession,
+) (*session, error) {
+	if m.ptyOwnerRuntime == nil {
+		return nil, fmt.Errorf("%w: %q: pty owner runtime unavailable", ErrSessionUnavailable, info.Key)
+	}
+	return attachPtyOwnerSession(ctx, m.ptyOwnerRuntime, info)
+}
+
 type ptyOwnerLifecycle struct {
 	owner   ptyownerruntime.Owner
 	session string

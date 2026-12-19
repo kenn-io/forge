@@ -116,7 +116,7 @@ exec sleep 600
 			}
 			require.NoError(database.InsertWorkspace(ctx, ws))
 			workspaces := workspacetest.NewManager(t, database, t.TempDir())
-			workspaces.SetRexConfig(workspace.TerminalBackendRex, server.endpoint())
+			workspaces.SetTerminalConfig(workspace.TerminalBackendRex, server.endpoint())
 			t.Cleanup(func() { _, _ = workspaces.Delete(context.WithoutCancel(ctx), ws.ID, true, nil) })
 			// daemon builds one Forge start's runtime and handler.
 			daemon := func() (*localruntime.Manager, *Handler) {
@@ -126,7 +126,7 @@ exec sleep 600
 						{Key: "agent", Label: "Agent", Kind: localruntime.LaunchTargetAgent, Available: true, Command: []string{agent}},
 					},
 					TmuxEnvironmentDir:             t.TempDir(),
-					RexSessions:                    workspaces,
+					WorkspaceTerminal:              workspaces.WorkspaceTerminal,
 					DetachSessionsForServerRestart: true,
 					OnSessionExit:                  func(info localruntime.SessionInfo) { handler.HandleRuntimeSessionExit(info) },
 				})
@@ -222,7 +222,7 @@ exec sleep 600
 	}
 	require.NoError(database.InsertWorkspace(ctx, ws))
 	workspaces := workspacetest.NewManager(t, database, t.TempDir())
-	workspaces.SetRexConfig(workspace.TerminalBackendRex, server.endpoint())
+	workspaces.SetTerminalConfig(workspace.TerminalBackendRex, server.endpoint())
 	t.Cleanup(func() { _, _ = workspaces.Delete(context.WithoutCancel(ctx), ws.ID, true, nil) })
 
 	var handler *Handler
@@ -231,7 +231,7 @@ exec sleep 600
 			{Key: "agent", Label: "Agent", Kind: localruntime.LaunchTargetAgent, Available: true, Command: []string{agent}},
 		},
 		TmuxEnvironmentDir:             t.TempDir(),
-		RexSessions:                    workspaces,
+		WorkspaceTerminal:              workspaces.WorkspaceTerminal,
 		DetachSessionsForServerRestart: true,
 		OnSessionExit:                  func(info localruntime.SessionInfo) { handler.HandleRuntimeSessionExit(info) },
 	})
@@ -321,7 +321,7 @@ exec sleep 600
 	}
 	require.NoError(database.InsertWorkspace(ctx, ws))
 	workspaces := workspacetest.NewManager(t, database, t.TempDir())
-	workspaces.SetRexConfig(workspace.TerminalBackendRex, server.endpoint())
+	workspaces.SetTerminalConfig(workspace.TerminalBackendRex, server.endpoint())
 	t.Cleanup(func() { _, _ = workspaces.Delete(context.WithoutCancel(ctx), ws.ID, true, nil) })
 
 	availableTarget := localruntime.LaunchTarget{
@@ -331,7 +331,7 @@ exec sleep 600
 	runtime, started := newIdleRuntimeDaemon(t, ws.ID, Deps{DB: database, Workspaces: workspaces}, localruntime.Options{
 		Targets:                        []localruntime.LaunchTarget{availableTarget},
 		TmuxEnvironmentDir:             t.TempDir(),
-		RexSessions:                    workspaces,
+		WorkspaceTerminal:              workspaces.WorkspaceTerminal,
 		DetachSessionsForServerRestart: true,
 		OnSessionExit:                  func(info localruntime.SessionInfo) { handler.HandleRuntimeSessionExit(info) },
 	})

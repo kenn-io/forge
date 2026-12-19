@@ -28,9 +28,8 @@ func newTerminalCommand(stdout io.Writer) *cobra.Command {
 		Short: "Choose the terminal multiplexer for new workspaces",
 		Long: `Choose the terminal multiplexer for new workspaces on this host.
 
-New workspaces run their shells and terminal agents in tmux, or in a Rex
-session when this host has a Rex server. A workspace keeps the multiplexer it
-was created with.`,
+New workspaces run their shells and terminal agents in tmux, in Rex, or
+with the built-in PTY owner. Each workspace keeps its original backend.`,
 	}
 	var configPath string
 	cmd.PersistentFlags().StringVar(&configPath, "config", config.DefaultConfigPath(), "path to config file")
@@ -55,7 +54,7 @@ was created with.`,
 		rexEndpoint string
 	)
 	use := &cobra.Command{
-		Use:   "use {tmux|rex}",
+		Use:   "use {tmux|rex|pty_owner}",
 		Short: "Set the multiplexer for new workspaces",
 		Long: `Set the multiplexer for new workspaces. A running Forge applies the change
 without a restart.

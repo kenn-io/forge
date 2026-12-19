@@ -54,6 +54,7 @@
   const backendOptions: SelectDropdownOption[] = [
     { value: "tmux", label: "tmux" },
     { value: "rex", label: "Rex" },
+    { value: "pty_owner", label: "Built-in PTY" },
   ];
 
   const commonMonospaceFonts = [
@@ -479,7 +480,7 @@
           disabled={saving}
           align="end"
           onchange={(value) => {
-            backendDraft = value === "rex" ? "rex" : "tmux";
+            backendDraft = value === "rex" || value === "pty_owner" ? value : "tmux";
             if (backendDraft === "rex") checkRexStatus();
           }}
         />

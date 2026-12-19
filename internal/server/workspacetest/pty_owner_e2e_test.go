@@ -536,6 +536,44 @@ func TestWorkspacePtyOwnerTitleMarksWorkspaceWorkingE2E(t *testing.T) {
 	assert.Equal("⠴ t3code-b5014b03", *got.TmuxPaneTitle)
 }
 
+func TestWorkspacePtyOwnerBypassesAvailableTmuxE2E(t *testing.T) {
+	runParallelWorkspacePTYTest(t)
+	if len(workspaceTestTmuxCommand) == 0 {
+		t.Skip("tmux is required")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+	owner := &ptyowner.Client{Root: t.TempDir()}
+	cfg := &config.Config{
+		Terminal: config.Terminal{Backend: config.TerminalBackendPtyOwner},
+		Agents: []config.Agent{{
+			Key: "helper", Label: "Helper", Command: workspaceRuntimeHelperCommand("echo"),
+		}},
+	}
+	fixture := setupWorkspaceServerFixture(t, cfg, server.ServerOptions{
+		DisableWorkspaceBackgroundMonitors: true,
+		HostCheckAllowLoopbackAnyPort:      true,
+		PtyOwnerDir:                        owner.Root,
+		PtyOwnerInProcess:                  true,
+	})
+	ws := createReadyWorkspace(t, ctx, fixture.client)
+	cleanupPtyOwnerWorkspace(t, owner.Root, ws.TmuxSession)
+	require.NoError(owner.Ping(ctx, ws.TmuxSession))
+
+	for _, target := range []string{string(localruntime.LaunchTargetPlainShell), "helper"} {
+		resp, err := fixture.client.HTTP.LaunchWorkspaceRuntimeSessionWithResponse(ctx,
+			&generated.LaunchWorkspaceRuntimeSessionRequestOptions{
+				PathParams: &generated.LaunchWorkspaceRuntimeSessionPath{ID: ws.ID},
+				Body:       &generated.LaunchWorkspaceRuntimeSessionInputBody{TargetKey: target},
+			})
+		require.NoError(err)
+		require.Equal(http.StatusOK, resp.StatusCode, string(resp.Body))
+		require.NotNil(resp.JSON200)
+		cleanupPtyOwnerWorkspace(t, owner.Root, resp.JSON200.Key)
+		require.NoError(owner.Ping(ctx, resp.JSON200.Key), target)
+	}
+}
+
 func TestWorkspaceRuntimePlainShellUsesPtyOwnerWhenTmuxUnavailableE2E(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses /bin/sh")

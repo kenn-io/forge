@@ -43,7 +43,7 @@ tmux/ptyowner persistence, idle stop, and terminal transport. See
     restored terminal before it resumes the conversation, so two programs
     never run one conversation. A running Forge does this as soon as it sees
     the restart, and the periodic recovery pass retries a failed attempt
-    (`localruntime/rex_runtime.go::attachRestoredRexSession`,
+    (`localruntime/rex_runtime.go::RexSession.restore`,
     `workspaceapi/agent_resume.go::Handler.recoverRestartedRexAgent`).
     Agent environments reach Rex through the tmux handoff script because Rex
     saves block options to disk.
@@ -52,10 +52,11 @@ tmux/ptyowner persistence, idle stop, and terminal transport. See
 
 ## Process Model And Remote Context
 
-Keep three layers distinct: persisted workspace + worktree, durable base `tmux`
-terminal, and launched sessions/shell drawer (tmux-backed when available,
-`ptyowner` otherwise, Rex windows in a Rex workspace; `acp-owner` runs inside a terminal and outlives the
-daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
+Keep the persisted workspace and worktree, durable base terminal, and launched
+sessions distinct. Shell tabs and terminal agents use the workspace's saved
+backend. Selecting `pty_owner` bypasses tmux even when installed. The
+`acp-owner` runs inside a terminal and outlives the daemon. Coding-agent
+hooks relay via `kenn-forge agent-hook`.
 
 - Devbox controllers supply leased PR/issue launch context; expired context
   gates source-dependent launches (not shells, existing terminals, or Git) and

@@ -109,6 +109,16 @@ func TestRexStatusEndpointChecksASocketBeforeItIsSaved(t *testing.T) {
 	assert.Contains(t, status.Detail, "cannot reach the Rex server")
 }
 
+func TestTerminalSettingsSelectBuiltInPTY(t *testing.T) {
+	srv := newRexTestServer(t)
+	update := srv.terminalSettings("pty_owner", "")
+	require.Equal(t, http.StatusOK, srv.call(http.MethodPut, "/settings", update, nil))
+	assert.Equal(t, workspace.TerminalBackendPtyOwner, srv.workspaces.PreferredTerminalBackend())
+	saved, err := config.Load(srv.cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, config.TerminalBackendPtyOwner, saved.TerminalBackend())
+}
+
 func TestSwitchingToUnusableRexIsRefusedAndChangesNothing(t *testing.T) {
 	srv := newRexTestServer(t)
 	offline := filepath.Join(t.TempDir(), "rex.sock")
@@ -150,7 +160,7 @@ func TestTerminalSettingsUpdateWithoutBackendKeepsRexHostOnRex(t *testing.T) {
 func TestRexWorkspaceLaunchReportsUnavailableRex(t *testing.T) {
 	srv := newRexTestServer(t)
 	// The host was switched to Rex, then its server went away.
-	srv.workspaces.SetRexConfig(config.TerminalBackendRex, filepath.Join(t.TempDir(), "rex.sock"))
+	srv.workspaces.SetTerminalConfig(config.TerminalBackendRex, filepath.Join(t.TempDir(), "rex.sock"))
 	ws := srv.seedRexWorkspace("ws-rex-offline", 100)
 
 	var problem rexProblem

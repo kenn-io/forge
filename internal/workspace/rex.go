@@ -12,30 +12,14 @@ import (
 
 	"go.kenn.io/kwt/rex"
 
-	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
-// SetRexConfig applies the validated terminal backend and Rex endpoint
-// override. They affect only workspaces created afterwards.
-func (m *Manager) SetRexConfig(backend, endpoint string) {
-	m.rexConfigMu.Lock()
-	m.rexBackend, m.rexEndpoint = backend, endpoint
-	m.rexConfigMu.Unlock()
-}
-
-func (m *Manager) rexBackendSelected() bool {
-	m.rexConfigMu.RLock()
-	selected := m.rexBackend == config.TerminalBackendRex
-	m.rexConfigMu.RUnlock()
-	return selected
-}
-
 func (m *Manager) configuredRexEndpoint() string {
-	m.rexConfigMu.RLock()
+	m.terminalConfigMu.RLock()
 	endpoint := m.rexEndpoint
-	m.rexConfigMu.RUnlock()
+	m.terminalConfigMu.RUnlock()
 	return endpoint
 }
 
@@ -85,25 +69,6 @@ func (m *Manager) rexCheckoutRolledBack(ctx context.Context, ws *db.Workspace) b
 		return ws.Status == "error"
 	}
 	return !shell.MayHaveSession()
-}
-
-// RexSession returns the Rex session that holds a workspace's terminals,
-// restarting its base shell when that has ended. The zero value means Rex
-// does not run this runtime.
-func (m *Manager) RexSession(ctx context.Context, workspaceID string) (localruntime.RexSession, error) {
-	ws, err := m.db.GetWorkspace(ctx, workspaceID)
-	if err != nil {
-		return localruntime.RexSession{}, err
-	}
-	// Host and project-worktree runtimes belong to no workspace.
-	if ws == nil || ws.TerminalBackend != TerminalBackendRex {
-		return localruntime.RexSession{}, nil
-	}
-	shell, err := m.RexShell(ctx, ws)
-	if err != nil {
-		return localruntime.RexSession{}, err
-	}
-	return localruntime.RexSession{Endpoint: shell.Endpoint, SessionID: shell.SessionID}, nil
 }
 
 // closeRuntimeRexBlock ends a shell tab or agent that runs in the workspace's

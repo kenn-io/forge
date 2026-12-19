@@ -29,7 +29,7 @@ func TestLiveRexWorkspaceReconnect(t *testing.T) {
 	d := openTestDB(t)
 	root := t.TempDir()
 	mgr := workspacetest.NewManager(t, d, root)
-	mgr.SetRexConfig(workspace.TerminalBackendRex, socket)
+	mgr.SetTerminalConfig(workspace.TerminalBackendRex, socket)
 	ws := &workspace.Workspace{
 		ID: "shell-a", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 1, GitHeadRef: "feature", WorktreePath: "/tmp", TmuxSession: "work-a", TerminalBackend: mgr.PreferredTerminalBackend(), Status: "ready", ExternalWorktree: true,

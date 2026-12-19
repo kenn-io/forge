@@ -11921,6 +11921,7 @@ components:
           enum:
             - tmux
             - rex
+            - pty_owner
           type: string
         cursor_blink:
           type: boolean

@@ -33,7 +33,7 @@ func TestTerminalUseRefusesRexThatCannotRunWorkspaces(t *testing.T) {
 	assert.NoFileExists(t, cfgPath, "a refused switch must not change the config")
 
 	_, err = runTerminalCLI(t, "use", "screen", "--config", cfgPath)
-	require.ErrorContains(t, err, `terminal.backend must be "tmux" or "rex"`)
+	require.ErrorContains(t, err, `terminal.backend must be "tmux", "rex", or "pty_owner"`)
 }
 
 func TestTerminalStatusReportsBackendAndRexReadiness(t *testing.T) {
@@ -78,6 +78,18 @@ func TestTerminalUseSwitchesBackToTmuxAndClearsEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, config.TerminalBackendTmux, saved.TerminalBackend())
 	assert.Empty(t, saved.TerminalRexEndpoint())
+}
+
+func TestTerminalUseBuiltInPTY(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("REX_SERVER", "unix://"+filepath.Join(t.TempDir(), "offline.sock"))
+	_, err := runTerminalCLI(t, "use", "pty_owner", "--config", cfgPath)
+	require.NoError(t, err)
+	out, err := runTerminalCLI(t, "status", "--config", cfgPath, "--json")
+	require.NoError(t, err)
+	var report terminalReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	assert.Equal(t, config.TerminalBackendPtyOwner, report.Backend)
 }
 
 func TestLiveTerminalUseSwitchesToReadyRex(t *testing.T) {

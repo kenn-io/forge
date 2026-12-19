@@ -25,12 +25,6 @@ type RexSession struct {
 	SessionID string
 }
 
-// RexSessions finds the Rex session of a workspace whose terminals Rex runs.
-// The zero RexSession means the workspace uses tmux or the PTY owner.
-type RexSessions interface {
-	RexSession(ctx context.Context, workspaceID string) (RexSession, error)
-}
-
 type rexSessionLifecycle struct {
 	endpoint  string
 	sessionID string
@@ -261,28 +255,15 @@ func (p *rexPTY) Restarted() bool {
 // Close detaches. The program keeps running in Rex.
 func (p *rexPTY) Close() { p.cancel() }
 
-// rexSessionForLaunch returns the workspace's Rex session when Rex should run
-// target. Chats keep their own process owner, which no terminal backs.
-func (m *Manager) rexSessionForLaunch(ctx context.Context, workspaceID string, target LaunchTarget) (RexSession, error) {
-	if m.rexSessions == nil || (target.Kind != LaunchTargetAgent && target.Kind != LaunchTargetPlainShell) {
-		return RexSession{}, nil
-	}
-	return m.rexSessions.RexSession(ctx, workspaceID)
-}
-
-// startRexSession runs target in a new window of the workspace's Rex session.
-func (m *Manager) startRexSession(
+// start runs target in a new window of the workspace's Rex session.
+func (rexSession RexSession) start(
 	ctx context.Context,
-	rexSession RexSession,
+	m *Manager,
 	info SessionInfo,
 	target LaunchTarget,
 	cwd string,
 ) (*session, error) {
 	command := target.Command
-	extraEnv := target.Env
-	if target.Kind == LaunchTargetAgent {
-		extraEnv = m.terminalAgentEnv(target)
-	}
 	if len(command) == 0 || command[0] == "" {
 		return nil, errors.New("session command is empty")
 	}
@@ -296,7 +277,7 @@ func (m *Manager) startRexSession(
 	if info.Kind == LaunchTargetPlainShell {
 		policy = tmuxShellEnvPolicy
 	}
-	env := maps.Clone(extraEnv)
+	env := maps.Clone(target.Env)
 	if env == nil {
 		env = map[string]string{}
 	}
@@ -338,9 +319,15 @@ func (m *Manager) startRexSession(
 	return newRexSession(info, startRexPTY(info)), nil
 }
 
-// attachRestoredRexSession reconnects to a terminal that kept running in Rex
-// while Forge was down.
-func attachRestoredRexSession(ctx context.Context, info SessionInfo) (*session, error) {
+// restore reconnects to a terminal that kept running in Rex while Forge was down.
+func (rexSession RexSession) restore(
+	ctx context.Context,
+	_ *Manager,
+	info SessionInfo,
+	restored RestoredRuntimeSession,
+) (*session, error) {
+	info.RexEndpoint, info.RexSessionID = rexSession.Endpoint, rexSession.SessionID
+	info.RexBlockID, info.RexInstanceID = restored.RexBlockID, restored.RexInstanceID
 	if info.RexEndpoint == "" || info.RexSessionID == "" {
 		return nil, fmt.Errorf("%w: the workspace of %q has no Rex session", ErrSessionNotFound, info.Key)
 	}

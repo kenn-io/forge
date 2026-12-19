@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { createDetailStore } from "../../stores/detail.svelte.js";
+import { clearGitHubTeamMembersCache } from "../../stores/github-team-members.svelte.js";
 import { createPinnedQueryFiltersStore } from "../../stores/pinned-query-filters.svelte.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
@@ -80,6 +81,7 @@ describe("MobileWorkspaceList", () => {
     settingsStore = createSettingsStore();
     pinnedFiltersStore = createPinnedQueryFiltersStore();
     localStorage.clear();
+    clearGitHubTeamMembersCache();
     resetModalStack();
     resetNewWorkspaceDialogState();
     vi.stubGlobal("EventSource", MockEventSource);
@@ -93,6 +95,7 @@ describe("MobileWorkspaceList", () => {
 
   afterEach(() => {
     cleanup();
+    clearGitHubTeamMembersCache();
     resetModalStack();
     vi.unstubAllGlobals();
   });
@@ -982,5 +985,51 @@ describe("MobileWorkspaceList", () => {
     await fireEvent.click(screen.getByRole("button", { name: "alpha: active" }));
     expect(screen.queryByText("Alpha feature")).toBeNull();
     expect(screen.getByText("Beta cleanup")).toBeTruthy();
+  });
+
+  it("looks up GitHub team members and filters phone workspaces for an active team pin", async () => {
+    settingsStore.setPinnedFilters([{ query: "@acme/core", label: "Core" }], true);
+    mockGet.mockImplementation(
+      (path: string, options?: { params?: { path?: Record<string, unknown>; query?: Record<string, unknown> } }) => {
+        if (path === "/snapshot") {
+          return Promise.resolve({
+            data: {
+              hosts: [],
+              workspaces: [
+                { ...fixture, id: "ws-core", item_author: "alice", mr_title: "Core PR", git_head_ref: "feature/core" },
+                { ...fixture, id: "ws-other", item_author: "bob", mr_title: "Other PR", git_head_ref: "feature/other" },
+              ],
+            },
+          });
+        }
+        if (path === "/repos/github-teams/{slug}/members") {
+          expect(options?.params?.path).toEqual({ slug: "core" });
+          expect(options?.params?.query).toEqual({ org: "acme" });
+          return Promise.resolve({
+            data: { members: [{ platform_host: "github.com", login: "alice" }] },
+          });
+        }
+        return Promise.resolve({ data: {} });
+      },
+    );
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+    await screen.findByText("Core PR");
+    expect(screen.getByText("Other PR")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Core: inactive" }));
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenCalledWith(
+        "/repos/github-teams/{slug}/members",
+        expect.objectContaining({
+          params: expect.objectContaining({ path: { slug: "core" }, query: { org: "acme" } }),
+        }),
+      ),
+    );
+    await screen.findByText("Core PR");
+    expect(screen.queryByText("Other PR")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Core: active" }));
+    await screen.findByText("Other PR");
+    expect(screen.queryByText("Core PR")).toBeNull();
   });
 });

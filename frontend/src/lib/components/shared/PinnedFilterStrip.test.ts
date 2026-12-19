@@ -6,6 +6,7 @@ import type { PinnedFilter } from "../../api/types.js";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import { makeStartupSnapshot } from "../../../test/startupSnapshot.js";
 import { STORES_KEY } from "../../context.js";
+import { dismissFlash, getFlashes } from "../../stores/flash.svelte.js";
 import { createPinnedQueryFiltersStore } from "../../stores/pinned-query-filters.svelte.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
@@ -14,8 +15,13 @@ import PinnedFilterStrip from "./PinnedFilterStrip.svelte";
 describe("PinnedFilterStrip", () => {
   const updateSettings = vi.fn();
 
+  function clearFlashes() {
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+  }
+
   beforeEach(() => {
     localStorage.clear();
+    clearFlashes();
     updateSettings
       .mockReset()
       .mockImplementation(async (request: { pinned_filters?: PinnedFilter[] }) =>
@@ -25,6 +31,7 @@ describe("PinnedFilterStrip", () => {
 
   afterEach(() => {
     cleanup();
+    clearFlashes();
     localStorage.clear();
   });
 
@@ -242,6 +249,35 @@ describe("PinnedFilterStrip", () => {
     expect(mounted.pinnedFilters.isSaving()).toBe(false);
     expect(unmountedClear).not.toHaveBeenCalled();
     expect(unmountedChange).not.toHaveBeenCalled();
+
+    // A save or unpin that fails after unmount surfaces a danger flash on the active view.
+    cleanup();
+    clearFlashes();
+    let rejectUnmounted: ((error: unknown) => void) | undefined;
+    updateSettings.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectUnmounted = reject;
+        }),
+    );
+    const failing = renderStrip([{ query: "@acme" }]);
+    await fireEvent.contextMenu(screen.getByRole("button", { name: "@acme: inactive" }));
+    const failMenu = await screen.findByRole("menu", { name: "Pinned filter actions for @acme" });
+    await fireEvent.click(within(failMenu).getByRole("menuitem", { name: "Unpin" }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(3));
+    await failing.swapOutStrip();
+    rejectUnmounted?.(
+      new GeneratedProblemResponse(
+        { code: "badRequest", title: "Bad Request", detail: "spoke save failed", status: 400 },
+        new Response(null, { status: 400 }),
+      ),
+    );
+    await waitFor(() =>
+      expect(getFlashes().some((flash) => flash.tone === "danger" && flash.message.includes("spoke save failed"))).toBe(
+        true,
+      ),
+    );
+    expect(failing.pinnedFilters.isSaving()).toBe(false);
 
     // Phone mode renders the manager inside PhoneModal.
     cleanup();

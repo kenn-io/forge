@@ -129,10 +129,6 @@ export function tokenizeSearchQuery(search: string): { tokens: SearchToken[]; un
   return { tokens, unclosedQuote };
 }
 
-function searchTokens(search: string): SearchToken[] {
-  return tokenizeSearchQuery(search).tokens;
-}
-
 interface AnalyzedSearchQuery {
   query: SearchQuery;
   highlights: SearchQueryHighlight[];
@@ -147,7 +143,7 @@ function analyzeSearchQuery(search: string): AnalyzedSearchQuery {
   const query: SearchQuery = { include: [], exclude: [], includeTeams: [], excludeTeams: [] };
   const highlights: SearchQueryHighlight[] = [];
   let negateNext = false;
-  for (const tok of searchTokens(search)) {
+  for (const tok of tokenizeSearchQuery(search).tokens) {
     if (!tok.quoted && tok.text === "NOT" && !tok.bang) {
       highlights.push({ start: tok.start, end: tok.end, kind: "operator" });
       negateNext = true;

@@ -23,6 +23,7 @@
   import type { PinnedFilter } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import {
     pinnedQueryKey,
@@ -136,7 +137,9 @@
         Effect.flatMap((workflow) => workflow.persist(() => ({ pinned_filters: next }))),
         Effect.match({
           onFailure: (failure) => {
-            if (mounted) formError = settingsErrorMessage(failure);
+            const message = settingsErrorMessage(failure);
+            if (mounted) formError = message;
+            else showFlash(message, { tone: "danger" });
           },
           onSuccess: (snapshot) => {
             stores.settings?.setPinnedFilters?.(snapshot.pinned_filters, snapshot.provider_settings_loaded);

@@ -17,6 +17,7 @@
     ariaLabel?: string;
     oninput?: (value: string) => void;
     onsubmit?: ((value: string) => void) | undefined;
+    onclear?: (() => void) | undefined;
   }
 
   let {
@@ -27,6 +28,7 @@
     ariaLabel = "Search",
     oninput = undefined,
     onsubmit = undefined,
+    onclear = undefined,
   }: Props = $props();
 
   let inputEl = $state<HTMLInputElement | undefined>(undefined);
@@ -92,6 +94,7 @@
   {block}
   {ariaLabel}
   oninput={(next) => oninput?.(next)}
+  onclear={() => onclear?.()}
   onkeydown={(event) => {
     if (event.key === "Enter" && !event.isComposing && !event.repeat) onsubmit?.(value);
   }}

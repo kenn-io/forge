@@ -127,6 +127,29 @@ describe("MobileWorkspaceList", () => {
     expect(onOpen).toHaveBeenCalledWith("ws-1", undefined);
   });
 
+  it("persists the workspace search query across remounts and keeps rows filtered", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        hosts: [],
+        workspaces: [fixture, { ...fixture, id: "ws-2", item_number: 43, mr_title: "Repair widget" }],
+      },
+    });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+    await screen.findByText("Repair widget");
+
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {
+      target: { value: "Repair" },
+    });
+    expect(screen.queryByText("Build mobile workspaces")).toBeNull();
+    expect(screen.getByText("Repair widget")).toBeTruthy();
+
+    cleanup();
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+    await screen.findByText("Repair widget");
+    expect((screen.getByRole("searchbox", { name: "Filter workspaces" }) as HTMLInputElement).value).toBe("Repair");
+    expect(screen.queryByText("Build mobile workspaces")).toBeNull();
+  });
+
   it("filters workspace rows by author and clears the selection", async () => {
     mockGet.mockResolvedValue({
       data: {

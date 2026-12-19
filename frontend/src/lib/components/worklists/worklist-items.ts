@@ -1,5 +1,6 @@
 import { sharedStoredText } from "../../utils/stored-text.js";
 import { visitSetting } from "../../stores/visit-setting.js";
+import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
 import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
 import { repositoryKeyFromWire, repositoryKeyString, sameRepositoryKey } from "../../api/repository-key.js";
 import type { WorklistItem, WorklistItemMark, WorklistSummary } from "../../api/worklists.js";
@@ -293,6 +294,18 @@ export interface WorklistFilters {
 
 export function emptyWorklistFilters(): WorklistFilters {
   return { search: "", items: [], labels: new Map(), changedOnly: false };
+}
+
+export function readWorklistSearch(): string {
+  return readSearchFilter("worklists") ?? "";
+}
+
+export function writeWorklistSearch(search: string): void {
+  writeSearchFilter("worklists", search);
+}
+
+export function initialWorklistFilters(): WorklistFilters {
+  return { ...emptyWorklistFilters(), search: readWorklistSearch() };
 }
 
 /** The item's repository, for the list's shared repository labels. */

@@ -29,6 +29,7 @@ import {
 } from "../utils/pull-attributes.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
+import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { repositoryKeyFromWire, repositoryKeyToWire } from "../api/repository-key.js";
 import { parseRepoFilterSelection, providerQualifiedRepoFilterValue } from "../utils/repo-filter-values.js";
 import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
@@ -262,7 +263,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let failedThreadKeys = $state.raw<ReadonlySet<string>>(new Set());
   let threadLoadError = $state<string | null>(null);
   let filterTypes = $state<string[]>([]);
-  let searchQuery = $state<string | undefined>(undefined);
+  let searchQuery = $state<string | undefined>(readSearchFilter("activity"));
   let authorFilter = $state<string | undefined>(undefined);
   let authorCandidates = $state.raw<string[] | null>(null);
   let authorsLoading = $state(false);
@@ -555,6 +556,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   }
   function setActivitySearch(q: string | undefined): void {
     searchQuery = q;
+    writeSearchFilter("activity", q);
     invalidatePagedActivityRequests();
   }
   function setActivityAuthor(author: string | undefined): void {

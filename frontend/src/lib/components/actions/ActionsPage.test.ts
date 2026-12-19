@@ -235,6 +235,7 @@ describe("ActionsPage", () => {
 
   let observeEnd: IntersectionObserverCallback | undefined;
   beforeEach(() => {
+    localStorage.clear();
     observeEnd = undefined;
     vi.stubGlobal(
       "IntersectionObserver",
@@ -257,6 +258,7 @@ describe("ActionsPage", () => {
 
   afterEach(async () => {
     cleanup();
+    localStorage.clear();
     vi.unstubAllGlobals();
     setGlobalRepo(undefined);
     globalThis.fetch = originalFetch;
@@ -743,5 +745,26 @@ describe("ActionsPage", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
     expect(await screen.findByText("repeat-run-2")).toBeTruthy();
     expect(dispatches).toBe(2);
+  });
+
+  it("persists the repository rail search across remounts and filters repositories", async () => {
+    renderPage();
+    const rail = await screen.findByRole("navigation", { name: "Actions repositories" });
+    await within(rail).findByText("alpha");
+    expect(within(rail).getByText("beta")).toBeTruthy();
+
+    const search = within(rail).getByRole("searchbox", { name: "Search Actions repositories" }) as HTMLInputElement;
+    await fireEvent.input(search, { target: { value: "beta" } });
+    expect(within(rail).queryByText("alpha")).toBeNull();
+    expect(within(rail).getByText("beta")).toBeTruthy();
+
+    cleanup();
+    renderPage();
+    const reloadedRail = await screen.findByRole("navigation", { name: "Actions repositories" });
+    await within(reloadedRail).findByText("beta");
+    expect(
+      (within(reloadedRail).getByRole("searchbox", { name: "Search Actions repositories" }) as HTMLInputElement).value,
+    ).toBe("beta");
+    expect(within(reloadedRail).queryByText("alpha")).toBeNull();
   });
 });

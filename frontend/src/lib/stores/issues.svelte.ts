@@ -48,6 +48,7 @@ import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js
 import type { TriFilter } from "../utils/tri-filter.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
+import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { readIssuePRReferenceFilter, writeIssuePRReferenceFilter } from "./issue-pr-reference-filter.js";
 import { readIssueWorkspaceFilter, writeIssueWorkspaceFilter } from "./issue-workspace-filter.js";
 import { createRecentDetails } from "./recent-details.js";
@@ -177,7 +178,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   let referencedByPR = $state(readIssuePRReferenceFilter());
   let workspace = $state(readIssueWorkspaceFilter());
   let filterState = $state<string>("open");
-  let searchQuery = $state<string | undefined>(undefined);
+  let searchQuery = $state<string | undefined>(readSearchFilter("issues"));
   let selectedIssue = $state<IssueSelection | null>(null);
   let activeListParams: IssuesParams | undefined;
 
@@ -433,6 +434,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   const emptySearch = searchEmptyReporter(runtime);
   function setIssueSearchQuery(q: string | undefined): void {
     searchQuery = q;
+    writeSearchFilter("issues", q);
   }
   function getIssueFilterState(): string {
     return filterState;

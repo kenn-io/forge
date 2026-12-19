@@ -23,6 +23,7 @@
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
   import { eventSourceStream } from "../../browser/event-source.js";
@@ -84,7 +85,7 @@
   let peerErrors = $state.raw<Record<string, string>>({});
   let fleetError = $state<string | null>(null);
   let listStatus = $state<"loading" | "retrying" | "loaded">("loading");
-  let searchQuery = $state("");
+  let searchQuery = $state(readSearchFilter("workspaces") ?? "");
   let author = $state("");
   let sortMode = $state<WorkspaceListSort>(loadWorkspaceListSort());
   let displayOptions = $state<WorkspaceListDisplayOptions>(loadWorkspaceListDisplayOptions());
@@ -539,7 +540,10 @@
       block
       placeholder="Filter workspaces"
       ariaLabel="Filter workspaces"
-      oninput={(value) => (searchQuery = value)}
+      oninput={(value) => {
+        searchQuery = value;
+        writeSearchFilter("workspaces", value);
+      }}
     />
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
   </div>
@@ -698,6 +702,7 @@
         <button type="button" onclick={() => {
           author = "";
           searchQuery = "";
+          writeSearchFilter("workspaces", undefined);
           setSort(defaultWorkspaceListSort);
           displayOptions = { ...defaultWorkspaceListDisplayOptions };
           saveWorkspaceListDisplayOptions(displayOptions);

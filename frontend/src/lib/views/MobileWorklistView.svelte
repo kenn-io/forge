@@ -40,6 +40,7 @@
   import { lastWorklistId, rememberWorklist } from "../components/worklists/worklist-memory.js";
   import {
     readWorklistOrder,
+    readWorklistSearch,
     readWorklistStateFilter,
     worklistItemDone,
     worklistItemKey,
@@ -50,6 +51,7 @@
     worklistPickerOptions,
     worklistRepoIdentity,
     worklistSections,
+    writeWorklistSearch,
     writeWorklistStateFilter,
     type WorklistStateFilter,
   } from "../components/worklists/worklist-items.js";
@@ -92,6 +94,7 @@
   // Shared with the desktop rail, so both show the same rows.
   let stateFilter = $state<WorklistStateFilter>(readWorklistStateFilter());
   const order = readWorklistOrder();
+  filters.search = readWorklistSearch();
 
   const parsedSearch = $derived(parseSearchQuery(filters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
@@ -316,6 +319,7 @@
             block
             placeholder="Filter items..."
             ariaLabel="Filter worklist items"
+            oninput={writeWorklistSearch}
           />
           <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
         </div>

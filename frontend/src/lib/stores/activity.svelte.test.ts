@@ -5489,4 +5489,37 @@ describe("activity polling recovery", () => {
     expect(store.isItemActivityCapped()).toBe(true);
     expect(store.getActivityItems()).toEqual([]);
   });
+
+  it("persists activity search across reloads and lets an explicit URL search override it", async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
+      return { data: { items: [], item_activity: [], capped: false }, error: null };
+    });
+    const client = { GET: get } as unknown as GeneratedClient;
+    const store = createActivityStore({ client });
+    store.setActivitySearch("@acme");
+
+    window.history.replaceState(null, "", "/");
+    const reloaded = createActivityStore({ client });
+    reloaded.initializeFromMount();
+    expect(reloaded.getActivitySearch()).toBe("@acme");
+    expect(new URLSearchParams(window.location.search).get("search")).toBe("@acme");
+    reloaded.loadActivity();
+    await vi.waitFor(() => expect(reloaded.isActivityLoading()).toBe(false));
+    expect(get).toHaveBeenCalledWith(
+      "/activity",
+      expect.objectContaining({ params: { query: expect.objectContaining({ search: "@acme" }) } }),
+    );
+
+    window.history.replaceState(null, "", "/?search=from-link");
+    const fromLink = createActivityStore({ client });
+    fromLink.initializeFromMount();
+    expect(fromLink.getActivitySearch()).toBe("from-link");
+
+    reloaded.setActivitySearch(undefined);
+    window.history.replaceState(null, "", "/");
+    const afterClear = createActivityStore({ client });
+    afterClear.initializeFromMount();
+    expect(afterClear.getActivitySearch()).toBeUndefined();
+  });
 });

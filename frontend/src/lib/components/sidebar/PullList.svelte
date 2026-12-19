@@ -123,12 +123,23 @@
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
+  onDestroy(() => {
+    searchExecution?.interrupt();
+    searchExecution = null;
+  });
 
   function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
+    searchExecution?.interrupt();
+    searchExecution = null;
     pulls.setSearchQuery(value.trim() === "" ? undefined : value.trim());
     pulls.loadPulls(undefined, { submitted: submitted && value.trim() !== "" });
+  }
+
+  function flushPendingSearch(): void {
+    if (searchExecution === null) return;
+    searchExecution.interrupt();
+    searchExecution = null;
+    pulls.setSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
   }
 
   function onSearchInput(value: string): void {
@@ -138,6 +149,7 @@
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
         Effect.andThen(Effect.sync(() => {
+          searchExecution = null;
           applySearch(value);
         })),
       ),
@@ -412,6 +424,8 @@
   });
 </script>
 
+<svelte:window onpagehide={flushPendingSearch} />
+
 {#snippet labelFilterMenu()}
   <LabelFilterMenu
     choices={labelChoices}
@@ -522,6 +536,7 @@
         ariaLabel="Search PRs"
         oninput={onSearchInput}
         onsubmit={(value) => applySearch(value, true)}
+        onclear={() => applySearch("")}
       />
     </div>
     <button

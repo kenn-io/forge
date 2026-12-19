@@ -54,7 +54,12 @@ for backend runtime rules.
   filter, so Activity applies it to both. `Labels` is a three-state flyout whose
   choices stay anchored to the pre-label list scope. PR list filters (state,
   starred, attributes, labels, `Involves me`, and `Unassigned`) persist
-  browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`).
+  browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`). List search
+  queries on Pulls, Issues, Activity, Worklists, Workspaces, and Actions also
+  persist browser-locally per surface (`stores/search-filter.ts`), flushing
+  pending debounced input on `pagehide` so reloads keep both the text and its
+  filtering effect (an explicit Activity `?search=` URL param overrides stored
+  Activity search on load).
 - Repository pickers share the app's last successful catalog, honor
   server-authoritative `hidden_from_ui`, resolve selections by stable identity
   (never silently falling back to another repo on rename/missing), and preserve

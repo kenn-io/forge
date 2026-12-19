@@ -35,6 +35,7 @@
   import {
     readWorklistOrder,
     readWorklistStateFilter,
+    writeWorklistSearch,
     worklistItemClosed,
     worklistChangedFilterActive,
     worklistItemDone,
@@ -333,6 +334,7 @@
         block
         placeholder="Filter items..."
         ariaLabel="Filter worklist items"
+        oninput={writeWorklistSearch}
       />
       <span class="worklist-filter-menu">
         <FilterDropdown

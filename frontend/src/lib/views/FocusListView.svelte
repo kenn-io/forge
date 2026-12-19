@@ -133,15 +133,20 @@
 
     return () => {
       searchExecution?.interrupt();
+      searchExecution = null;
       execution.interrupt();
       unsubscribeSync();
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
+  onDestroy(() => {
+    searchExecution?.interrupt();
+    searchExecution = null;
+  });
 
   function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
+    searchExecution?.interrupt();
+    searchExecution = null;
     const q = value.trim() || undefined;
     if (listType === "mrs") pulls.setSearchQuery(q);
     else issues.setIssueSearchQuery(q);
@@ -152,6 +157,15 @@
     else issues.loadIssues(repoParams, { submitted: true });
   }
 
+  function flushPendingSearch(): void {
+    if (searchExecution === null) return;
+    searchExecution.interrupt();
+    searchExecution = null;
+    const q = searchInput.trim() || undefined;
+    if (listType === "mrs") pulls.setSearchQuery(q);
+    else issues.setIssueSearchQuery(q);
+  }
+
   function onSearchInput(value: string): void {
     searchInput = value;
     if (listType === "mrs") pulls.searchTextChanged();
@@ -159,7 +173,10 @@
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => applySearch(value))),
+        Effect.andThen(Effect.sync(() => {
+          searchExecution = null;
+          applySearch(value);
+        })),
       ),
       {
         operation: "debounce focus list search",
@@ -462,6 +479,8 @@
   );
 </script>
 
+<svelte:window onpagehide={flushPendingSearch} />
+
 {#snippet labelFilterMenu()}
   <LabelFilterMenu
     choices={labelChoices}
@@ -547,6 +566,7 @@
     filtersActive={filtersExpanded || filterMenu.changed}
     oninput={onSearchInput}
     onsubmit={(value) => applySearch(value, true)}
+    onclear={() => applySearch("")}
     ontoggle={() => filtersExpanded = !filtersExpanded}
   />
 

@@ -26,7 +26,7 @@
   import { WorklistDismissal } from "../components/worklists/worklist-dismissal.svelte.js";
   import { lastWorklistId, lastWorklistItemKey, rememberWorklist } from "../components/worklists/worklist-memory.js";
   import {
-    emptyWorklistFilters,
+    initialWorklistFilters,
     worklistItemKey,
     worklistItemMatchesRoute,
     worklistItemMatchesSelection,
@@ -87,7 +87,7 @@
   const detailError = $derived(worklists.getDetailError());
   // The rail unmounts while another list loads or while collapsed, so the view
   // keeps its search and filters for every list.
-  let filters = $state(emptyWorklistFilters());
+  let filters = $state(initialWorklistFilters());
   // Keep team/org roster syncing in the view so collapsing the rail never
   // cancels an in-flight lookup needed for keyboard navigation.
   const searchTeams = $derived(searchQueryTeams(parseSearchQuery(filters.search)));

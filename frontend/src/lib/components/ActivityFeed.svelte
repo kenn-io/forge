@@ -133,7 +133,7 @@
     selectedBranchCommit = null,
   }: Props = $props();
 
-  let searchInput = $state("");
+  let searchInput = $state(activity.getActivitySearch() ?? "");
   let debounceExecution: AppExecution<void, never> | null = null;
 
   const filterMenu = $derived(
@@ -160,9 +160,24 @@
   onDestroy(() => {
     unsubSync?.();
     debounceExecution?.interrupt();
+    debounceExecution = null;
   });
 
+  function applySearch(val: string): void {
+    debounceExecution?.interrupt();
+    debounceExecution = null;
+    activity.setActivitySearch(val.trim() === "" ? undefined : val.trim());
+    activity.syncToURL();
+    activity.loadActivity();
+  }
 
+  function flushPendingSearch(): void {
+    if (debounceExecution === null) return;
+    debounceExecution.interrupt();
+    debounceExecution = null;
+    activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
+    activity.syncToURL();
+  }
 
   function handleSearchInput(val: string): void {
     searchInput = val;
@@ -172,9 +187,7 @@
         Effect.andThen(
           Effect.sync(() => {
             debounceExecution = null;
-            activity.setActivitySearch(val || undefined);
-            activity.syncToURL();
-            activity.loadActivity();
+            applySearch(val);
           }),
         ),
       ),
@@ -431,6 +444,8 @@
 
 </script>
 
+<svelte:window onpagehide={flushPendingSearch} />
+
 {#snippet authorFilterMenu()}
   <AuthorFilterMenu
     options={authorOptions}
@@ -521,6 +536,8 @@
         placeholder="Search..."
         ariaLabel="Search activity"
         oninput={handleSearchInput}
+        onsubmit={applySearch}
+        onclear={() => applySearch("")}
       />
     </div>
   </div>

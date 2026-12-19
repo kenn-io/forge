@@ -322,6 +322,10 @@ describe("WorkspaceCreateSplitButton quick actions", () => {
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent?.trim())).toEqual(
       remoteHost ? ["Claude", "Codex"] : ["Claude", "Codex", "T3 Code"],
     );
+    if (!remoteHost) {
+      const item = screen.getByRole("menuitem", { name: "T3 Code" });
+      expect(item.querySelector(".kit-harness-icon--t3code svg")).not.toBeNull();
+    }
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
 

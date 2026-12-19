@@ -160,25 +160,36 @@ def normalize_markdown_code_examples(text: str) -> str:
     return text.replace("+++", "")
 
 
-def prose_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
+def markdown_blocks(text: str) -> Iterator[tuple[bool, str]]:
+    """Yield contiguous prose for wrapped links and pass code through verbatim."""
     fence = ""
-    for i, line in enumerate(lines):
-        stripped = line.strip()
+    prose = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip(" \t>").rstrip()
         if fence:
             if stripped.startswith(fence) and not stripped.strip(fence[0]):
                 fence = ""
         elif opening := re.match(r"`{3,}|~{3,}", stripped):
             fence = opening[0]
-        elif not line.startswith(("    ", "\t")):
-            yield i, line
+        elif not line.startswith(("    ", "\t")) or (prose and prose[-1].strip()):
+            prose.append(line)
+            continue
+        if prose:
+            yield True, "".join(prose)
+            prose.clear()
+        yield False, line
+    if prose:
+        yield True, "".join(prose)
 
 
 def has_section(page: Path, fragment: str) -> bool:
-    for _, line in prose_lines(page.read_text().splitlines()):
-        heading = re.match(r"^#{1,6} (.+)$", line)
-        if heading and heading[1].replace(" ", "-").casefold() == fragment.casefold():
-            return True
-    return False
+    fragment = urllib.parse.unquote(fragment).casefold()
+    return any(
+        heading.replace(" ", "-").casefold() == fragment
+        for prose, block in markdown_blocks(page.read_text())
+        if prose
+        for heading in re.findall(r"^#{1,6} (.+)$", block, re.MULTILINE)
+    )
 
 
 def portable_reference_link(href: str, page: Path, skill_dir: Path) -> str:
@@ -199,6 +210,8 @@ def portable_reference_link(href: str, page: Path, skill_dir: Path) -> str:
         if not target.is_relative_to(skill_dir.resolve()):
             raise RuntimeError(f"{page}: reference escapes the skill: {href}")
         if target.is_file():
+            if url.fragment and not has_section(target, url.fragment):
+                raise RuntimeError(f"{page}: missing section: {href}")
             return href
         if not is_slug:
             raise RuntimeError(f"{page}: missing reference: {href}")
@@ -215,11 +228,12 @@ def portable_reference_link(href: str, page: Path, skill_dir: Path) -> str:
 
 
 def normalize_reference_links(text: str, page: Path, skill_dir: Path) -> str:
-    # Match code spans first so their contents stay literal, including when
-    # a real link on the same line has a code span for its label.
+    # Match the destination delimiter, leaving nested brackets and inline
+    # code in the label alone. Skip literal examples inside code spans.
     link = re.compile(
         r"(?P<ticks>`+).*?(?P=ticks)|"
-        r"(?P<prefix>(?:\[[^\]]*\]\(|^ {0,3}\[[^\]]+\]:)\s*<?)(?P<href>[^\s)>]+)"
+        r"(?P<prefix>(?:\]\(|^ {0,3}\[[^\]\n]+\]:)\s*<?)(?P<href>[^\s)>]+)",
+        re.MULTILINE,
     )
 
     def replace(match: re.Match[str]) -> str:
@@ -227,10 +241,10 @@ def normalize_reference_links(text: str, page: Path, skill_dir: Path) -> str:
             return match[0]
         return match["prefix"] + portable_reference_link(match["href"], page, skill_dir)
 
-    lines = text.splitlines(keepends=True)
-    for i, line in prose_lines(lines):
-        lines[i] = link.sub(replace, line)
-    return "".join(lines)
+    return "".join(
+        link.sub(replace, block) if prose else block
+        for prose, block in markdown_blocks(text)
+    )
 
 
 def apply_repo_skill_overrides(skill_name: str, source_dir: Path) -> None:

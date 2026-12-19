@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import MobileActivityView from "./MobileActivityViewRuntimeHarness.svelte";
 import { rememberMobileListPosition, takeMobileListPosition } from "../stores/mobile-list-return.js";
-import { readSearchFilter } from "../stores/search-filter.js";
 
 function branchActivityItem(id: string, overrides: Partial<ActivityItem> = {}): ActivityItem {
   return {
@@ -140,6 +139,7 @@ function stubIntersectionObserver(): Map<Element, IntersectionObserverCallback> 
 }
 
 const navigate = vi.hoisted(() => vi.fn());
+const setActivitySearchDraft = vi.hoisted(() => vi.fn());
 const setActivitySearch = vi.hoisted(() => vi.fn());
 const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
 
@@ -225,6 +225,7 @@ vi.mock("../context.js", () => ({
       isLoadingOlderItems: () => false,
       loadOlderItems,
       setActivityFilterTypes: vi.fn(),
+      setActivitySearchDraft,
       setActivitySearch,
       setActivityAuthor,
       setTimeRange: vi.fn(),
@@ -1141,28 +1142,24 @@ describe("MobileActivityView hide closed/merged", () => {
 
 describe("MobileActivityView search draft persistence", () => {
   beforeEach(() => {
-    localStorage.clear();
-    window.history.replaceState(null, "", "/?search=%40acme&range=30d");
     activitySearch.value = "@acme";
     loadActivity.mockClear();
+    setActivitySearchDraft.mockClear();
     setActivitySearch.mockClear();
   });
 
   afterEach(() => {
     cleanup();
-    localStorage.clear();
-    window.history.replaceState(null, "", "/");
   });
 
-  it("syncs storage and URL on input while debouncing fetch, and commits pending search on unmount", async () => {
+  it("persists drafts on input while debouncing fetch, and commits pending search on unmount", async () => {
     const view = render(MobileActivityView, { props: { onSelectItem: vi.fn() } });
     loadActivity.mockClear();
 
     const input = screen.getByRole("searchbox", { name: "Search activity" });
     await fireEvent.input(input, { target: { value: "External" } });
 
-    expect(readSearchFilter("activity")).toBe("External");
-    expect(window.location.search).toBe("?search=External&range=30d");
+    expect(setActivitySearchDraft).toHaveBeenCalledWith("External");
     expect(setActivitySearch).not.toHaveBeenCalled();
     expect(loadActivity).not.toHaveBeenCalled();
 

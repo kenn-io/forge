@@ -94,7 +94,6 @@
   onDestroy(() => {
     if (searchExecution !== null) {
       searchExecution.interrupt();
-      searchExecution = null;
       issues.setIssueSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
     }
   });

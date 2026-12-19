@@ -58,8 +58,9 @@ for backend runtime rules.
   queries on Pulls, Issues, Activity, Worklists, Workspaces, and Actions also
   persist browser-locally per surface (`stores/search-filter.ts`) so reloads
   keep both the text and its filtering effect: all surfaces write on input
-  (Activity also syncs its `?search=` URL parameter on input), and debounced
-  list views commit pending search text into their store on cleanup/unmount. An
+  (Activity strips any stale `?search=` URL param on first edit and keeps the
+  pending draft authoritative across concurrent URL syncs), and debounced list
+  views commit pending search text into their store on cleanup/unmount. An
   explicit Activity `?search=` URL param overrides stored search (empty
   `?search=` clears saved storage; non-empty stays session-local to the link).
 - Repository pickers share the app's last successful catalog, honor

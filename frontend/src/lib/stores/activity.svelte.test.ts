@@ -5540,4 +5540,76 @@ describe("activity polling recovery", () => {
     afterClear.initializeFromMount();
     expect(afterClear.getActivitySearch()).toBeUndefined();
   });
+
+  it("strips stale URL search once per edit burst, preserves pending draft across filter URL syncs, and survives replaceState SecurityError", async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
+      return { data: { items: [], item_activity: [], capped: false }, error: null };
+    });
+    const client = { GET: get } as unknown as GeneratedClient;
+
+    window.history.replaceState(null, "", "/?search=%40acme&range=30d");
+    const store = createActivityStore({ client });
+    store.initializeFromMount();
+    expect(store.getActivitySearch()).toBe("@acme");
+
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    store.setActivitySearchDraft("E");
+    store.setActivitySearchDraft("Ex");
+    store.setActivitySearchDraft("External");
+
+    // Stale ?search= is stripped at most once across sustained keystrokes, preserving range=30d.
+    expect(replaceSpy).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("?range=30d");
+    expect(store.getActivitySearch()).toBe("@acme");
+
+    // Toggling another filter before debounce settles writes the pending draft, not stale "@acme", into ?search=.
+    store.setHideDefaultBranchActivity(true);
+    store.syncToURL();
+    expect(new URLSearchParams(window.location.search).get("search")).toBe("External");
+    expect(new URLSearchParams(window.location.search).get("hide_branch")).toBe("1");
+
+    // Reloading before debounce settles restores "External" rather than "@acme".
+    const reloadedEdited = createActivityStore({ client });
+    reloadedEdited.initializeFromMount();
+    expect(reloadedEdited.getActivitySearch()).toBe("External");
+
+    // Clearing via draft and toggling another filter keeps both URL and saved storage empty on reload.
+    store.setActivitySearchDraft("");
+    store.setHideDefaultBranchActivity(false);
+    store.syncToURL();
+    expect(new URLSearchParams(window.location.search).has("search")).toBe(false);
+    const reloadedCleared = createActivityStore({ client });
+    reloadedCleared.initializeFromMount();
+    expect(reloadedCleared.getActivitySearch()).toBeUndefined();
+
+    // WebKit SecurityError on history.replaceState never aborts draft input, Enter, Clear, or loadActivity.
+    window.history.replaceState(null, "", "/?search=%40acme");
+    replaceSpy.mockImplementation(() => {
+      throw new DOMException(
+        "Attempt to use history.replaceState() more than 100 times per 30 seconds",
+        "SecurityError",
+      );
+    });
+
+    expect(() => store.setActivitySearchDraft("guarded")).not.toThrow();
+    expect(() => {
+      store.setActivitySearch("guarded");
+      store.syncToURL();
+      store.loadActivity();
+    }).not.toThrow();
+    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+    expect(get).toHaveBeenCalledWith(
+      "/activity",
+      expect.objectContaining({ params: { query: expect.objectContaining({ search: "guarded" }) } }),
+    );
+
+    expect(() => {
+      store.setActivitySearch(undefined);
+      store.syncToURL();
+      store.loadActivity();
+    }).not.toThrow();
+    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+    replaceSpy.mockRestore();
+  });
 });

@@ -48,17 +48,12 @@ const ACTIVITY_SAFETY_CAP = 5000; // Matches itemapi.ActivitySafetyCap.
 const ACTIVITY_ITEM_TYPES_PARAM = "item_types";
 const ACTIVITY_EVENT_TYPES_PARAM = "event_types";
 
-export function persistActivitySearchDraft(value: string): void {
-  const trimmed = value.trim() || undefined;
-  writeSearchFilter("activity", trimmed);
-  const sp = new URLSearchParams(window.location.search);
-  if (trimmed) sp.set("search", trimmed);
-  else sp.delete("search");
-  const qs = sp.toString();
-  const path = window.location.pathname || "/";
-  const nextUrl = path + (qs ? `?${qs}` : "");
-  if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
-    history.replaceState(history.state, "", nextUrl);
+function replaceHistoryURL(url: string): void {
+  try {
+    history.replaceState(history.state, "", url);
+  } catch {
+    // Safari and iOS WebKit throw SecurityError if replaceState exceeds
+    // 100 calls per 30s; keep search and filter updates working regardless.
   }
 }
 
@@ -278,6 +273,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let threadLoadError = $state<string | null>(null);
   let filterTypes = $state<string[]>([]);
   let searchQuery = $state<string | undefined>(readSearchFilter("activity"));
+  let hasPendingSearchDraft = false;
+  let pendingSearchDraft: string | undefined;
   let authorFilter = $state<string | undefined>(undefined);
   let authorCandidates = $state.raw<string[] | null>(null);
   let authorsLoading = $state(false);
@@ -568,7 +565,21 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     filterTypes = types;
     invalidatePagedActivityRequests();
   }
+  function setActivitySearchDraft(value: string): void {
+    const trimmed = value.trim() || undefined;
+    hasPendingSearchDraft = true;
+    pendingSearchDraft = trimmed;
+    writeSearchFilter("activity", trimmed);
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.has("search")) return;
+    sp.delete("search");
+    const qs = sp.toString();
+    const path = window.location.pathname || getBasePath();
+    replaceHistoryURL(path + (qs ? `?${qs}` : ""));
+  }
   function setActivitySearch(q: string | undefined): void {
+    hasPendingSearchDraft = false;
+    pendingSearchDraft = undefined;
     searchQuery = q;
     writeSearchFilter("activity", q);
     invalidatePagedActivityRequests();
@@ -1980,7 +1991,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     sp.delete("collapsed");
     const qs = sp.toString();
     const path = window.location.pathname || getBasePath();
-    history.replaceState(null, "", path + (qs ? `?${qs}` : ""));
+    replaceHistoryURL(path + (qs ? `?${qs}` : ""));
   }
 
   function syncFromURL(): void {
@@ -1994,6 +2005,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       : (legacySelections?.events ?? new Set(eventTypesDefault));
     if (sp.has("search")) {
       const param = sp.get("search")?.trim() || undefined;
+      hasPendingSearchDraft = false;
+      pendingSearchDraft = undefined;
       searchQuery = param;
       if (param === undefined) writeSearchFilter("activity", undefined);
     }
@@ -2041,7 +2054,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       eventTypesDefault,
       preserve(ACTIVITY_EVENT_TYPES_PARAM) || (!defaultsHydrated && legacySelections),
     );
-    if (searchQuery) sp.set("search", searchQuery);
+    const urlSearch = hasPendingSearchDraft ? pendingSearchDraft : searchQuery;
+    if (urlSearch) sp.set("search", urlSearch);
     else sp.delete("search");
     if (authorFilter) sp.set("author", authorFilter);
     else sp.delete("author");
@@ -2071,7 +2085,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const qs = sp.toString();
     const path = window.location.pathname || getBasePath();
     const url = path + (qs ? `?${qs}` : "");
-    history.replaceState(null, "", url);
+    replaceHistoryURL(url);
   }
 
   return {
@@ -2146,6 +2160,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     getUnassigned,
     markActivityStale,
     setActivityFilterTypes,
+    setActivitySearchDraft,
     setActivitySearch,
     setActivityAuthor,
     setTimeRange,

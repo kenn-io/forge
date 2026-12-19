@@ -19,7 +19,6 @@
   import type { AppExecution } from "../app/runtime.js";
   import { getAppRuntime } from "../app/runtime-context.js";
   import { getStores, getNavigate } from "../context.js";
-  import { persistActivitySearchDraft } from "../stores/activity.svelte.js";
   import ActivityThreaded from "./ActivityThreaded.svelte";
   import ListEndItem from "./sidebar/ListEndItem.svelte";
   import {
@@ -162,7 +161,6 @@
     unsubSync?.();
     if (debounceExecution !== null) {
       debounceExecution.interrupt();
-      debounceExecution = null;
       activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
     }
   });
@@ -177,7 +175,7 @@
 
   function handleSearchInput(val: string): void {
     searchInput = val;
-    persistActivitySearchDraft(val);
+    activity.setActivitySearchDraft(val);
     debounceExecution?.interrupt();
     debounceExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(

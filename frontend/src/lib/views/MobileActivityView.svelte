@@ -22,7 +22,6 @@
   import type { AppExecution } from "../app/runtime.js";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { getNavigate, getStores } from "../context.js";
-  import { persistActivitySearchDraft } from "../stores/activity.svelte.js";
   import {
     Button,
     Card,
@@ -132,7 +131,6 @@
     unsubSync?.();
     if (searchExecution !== null) {
       searchExecution.interrupt();
-      searchExecution = null;
       activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
     }
   });
@@ -358,7 +356,7 @@
 
   function handleSearchInput(value: string): void {
     searchInput = value;
-    persistActivitySearchDraft(value);
+    activity.setActivitySearchDraft(value);
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(

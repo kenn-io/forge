@@ -127,7 +127,6 @@
   onDestroy(() => {
     if (searchExecution !== null) {
       searchExecution.interrupt();
-      searchExecution = null;
       pulls.setSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
     }
   });

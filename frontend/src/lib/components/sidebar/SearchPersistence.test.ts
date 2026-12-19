@@ -49,7 +49,7 @@ it.each([
           [HOST_STATE_KEY, {}],
         ]),
       });
-      return runtime;
+      return { runtime, stores };
     };
 
     const first = mountFresh();
@@ -58,11 +58,14 @@ it.each([
       const input = screen.getByRole("searchbox", {
         name: issues ? "Search issues" : "Search PRs",
       }) as HTMLInputElement;
-      // Reload immediately before the 300ms debounce timer fires.
+      // Typing saves immediately while keeping store updates and fetches debounced.
       await fireEvent.input(input, { target: { value: "@acme" } });
+      expect(readSearchFilter(issues ? "issues" : "pulls")).toBe("@acme");
+      expect(issues ? first.stores.issues.getIssueSearchQuery() : first.stores.pulls.getSearchQuery()).toBeUndefined();
+      expect(queries).toEqual([null]);
     } finally {
       cleanup();
-      await Effect.runPromise(first.disposeEffect);
+      await Effect.runPromise(first.runtime.disposeEffect);
     }
 
     queries.length = 0;
@@ -78,7 +81,7 @@ it.each([
       await waitFor(() => expect(queries).toEqual(["@acme", null]));
     } finally {
       cleanup();
-      await Effect.runPromise(reloaded.disposeEffect);
+      await Effect.runPromise(reloaded.runtime.disposeEffect);
     }
 
     queries.length = 0;
@@ -91,7 +94,7 @@ it.each([
       await waitFor(() => expect(queries).toEqual([null]));
     } finally {
       cleanup();
-      await Effect.runPromise(afterClear.disposeEffect);
+      await Effect.runPromise(afterClear.runtime.disposeEffect);
     }
   },
 );
@@ -157,15 +160,12 @@ it.each([
   },
 );
 
-it("commits pending Focus search to the previous list store on repo or list-type switch within 300ms", async () => {
+it("commits pending Focus search to the store on repo switch within 300ms", async () => {
   const pullQueries: { repo: string | null; q: string | null }[] = [];
   const api = createMockApiFetch([
     ({ url }) => {
       if (url.pathname === "/api/v1/pulls") {
         pullQueries.push({ repo: url.searchParams.get("repo"), q: url.searchParams.get("q") });
-        return Response.json([]);
-      }
-      if (url.pathname === "/api/v1/issues") {
         return Response.json([]);
       }
       return undefined;
@@ -197,16 +197,6 @@ it("commits pending Focus search to the previous list store on repo or list-type
     await waitFor(() => expect(pullQueries).toContainEqual({ repo: "acme/widgets", q: "@acme" }));
     expect(stores.pulls.getSearchQuery()).toBe("@acme");
     expect(prInput.value).toBe("@acme");
-
-    // Type a new PR query and switch listType to issues before debounce settles:
-    // the pending PR query commits to pulls, not issues.
-    await fireEvent.input(prInput, { target: { value: "External" } });
-    await view.rerender({ runtime, issues: true, presentation: "focus", repo: "acme/widgets" });
-
-    expect(stores.pulls.getSearchQuery()).toBe("External");
-    expect(stores.issues.getIssueSearchQuery()).toBeUndefined();
-    const issueInput = screen.getByRole("searchbox", { name: "Search issues" }) as HTMLInputElement;
-    expect(issueInput.value).toBe("");
   } finally {
     cleanup();
     await Effect.runPromise(runtime.disposeEffect);

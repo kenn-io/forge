@@ -6,6 +6,7 @@ import { readWorklistStateFilter } from "../components/worklists/worklist-items.
 import { NAVIGATE_KEY, STORES_KEY } from "../context.js";
 import { resetModalStack } from "../stores/keyboard/modal-stack.svelte.js";
 import { readMobileListOrigin } from "../stores/mobile-list-return.js";
+import { readSearchFilter, writeSearchFilter } from "../stores/search-filter.js";
 import { navigate, replaceUrl } from "../stores/router.svelte.js";
 import { createGroupingStore } from "../stores/grouping.svelte.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
@@ -243,19 +244,23 @@ describe("MobileWorklistView", () => {
     await waitFor(() => expect(currentPath()).toBe("/m/worklists/4"));
   });
 
-  it("persists the mobile worklist search query across remounts", async () => {
+  it("saves search through input and restores a saved search from storage on mount", async () => {
     renderView("/m/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
 
     const search = screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement;
     await fireEvent.input(search, { target: { value: "Theme toggle" } });
+    expect(readSearchFilter("worklists")).toBe("Theme toggle");
     await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
 
     cleanup();
+    // Seed a different saved query than the retained module state so mount must
+    // restore from browser storage rather than reusing in-memory filters.
+    writeSearchFilter("worklists", "Mirror host");
     renderView("/m/worklists/5", server);
-    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    await waitFor(() => expect(rowTitles()).toEqual(["Mirror host stub PR"]));
     expect((screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement).value).toBe(
-      "Theme toggle",
+      "Mirror host",
     );
   });
 });

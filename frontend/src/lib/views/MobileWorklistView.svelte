@@ -351,6 +351,7 @@
         phone
         onclearsearch={() => {
           filters.search = "";
+          writeSearchFilter("worklists", undefined);
         }}
       />
       <div id="mobile-worklist-filters" class="mobile-worklist__filters"

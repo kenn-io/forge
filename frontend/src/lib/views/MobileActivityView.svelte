@@ -685,7 +685,7 @@
       phone
       onchange={() => activity.loadActivity()}
       onclearsearch={() => {
-        searchExecution?.interrupt();
+        searchDebounce.cancel();
         searchInput = "";
         activity.setActivitySearch(undefined);
         activity.syncToURL();

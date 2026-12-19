@@ -359,6 +359,7 @@
       searchText={filters.search}
       onclearsearch={() => {
         filters.search = "";
+        writeSearchFilter("worklists", undefined);
       }}
     />
     <div class="worklist-meta">

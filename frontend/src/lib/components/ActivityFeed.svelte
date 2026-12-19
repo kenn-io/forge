@@ -519,8 +519,7 @@
     searchText={searchInput}
     onchange={() => activity.loadActivity()}
     onclearsearch={() => {
-      debounceExecution?.interrupt();
-      debounceExecution = null;
+      searchDebounce.cancel();
       searchInput = "";
       activity.setActivitySearch(undefined);
       activity.syncToURL();

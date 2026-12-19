@@ -124,7 +124,6 @@ test("the open worklist filters scroll with the rows on a short phone", async ({
   await items.getByRole("button", { name: /^Labels/ }).click();
 
   // Every label, Clear filters, and the rows below them are reached by scrolling the list.
-  const viewport = items.locator(".kit-scrollbox__viewport");
   const lastLabel = items.getByText("label-20", { exact: true });
   const clear = items.getByRole("button", { name: "Clear filters" });
   const row = items.getByRole("button", { name: "Theme toggle does not stick" });
@@ -135,7 +134,7 @@ test("the open worklist filters scroll with the rows on a short phone", async ({
       if (dir === 0) break;
       await items.hover({ position: { x: 20, y: 20 } });
       await page.mouse.wheel(0, dir * 180);
-      await viewport.evaluate(waitForScrollSettle);
+      await items.evaluate(waitForScrollSettle);
     }
     await expect(target).toBeInViewport();
   }
@@ -143,11 +142,9 @@ test("the open worklist filters scroll with the rows on a short phone", async ({
 
 function scrollDirection(element: Element): -1 | 0 | 1 {
   const box = element.getBoundingClientRect();
-  const viewport = element.closest(".kit-scrollbox__viewport")?.getBoundingClientRect();
-  const top = Math.max(0, viewport?.top ?? 0);
-  const bottom = Math.min(window.innerHeight, viewport?.bottom ?? window.innerHeight);
-  if (box.top < top) return -1;
-  if (box.bottom > bottom) return 1;
+  const view = element.closest(".kit-scrollbox__viewport")!.getBoundingClientRect();
+  if (box.top < Math.max(0, view.top)) return -1;
+  if (box.bottom > Math.min(window.innerHeight, view.bottom)) return 1;
   return 0;
 }
 

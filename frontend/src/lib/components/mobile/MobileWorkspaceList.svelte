@@ -568,7 +568,10 @@
       surface="workspaces"
       searchText={searchQuery}
       phone
-      onclearsearch={() => (searchQuery = "")}
+      onclearsearch={() => {
+        searchQuery = "";
+        writeSearchFilter("workspaces", undefined);
+      }}
     />
     {#if listStatus !== "loaded" && workspaces.length === 0}
       <div class="mobile-workspace-list__state">

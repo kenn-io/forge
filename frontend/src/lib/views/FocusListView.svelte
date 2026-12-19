@@ -552,7 +552,7 @@
     phone={phonePresentation}
     onchange={loadList}
     onclearsearch={() => {
-      searchExecution?.interrupt();
+      searchDebounce.cancel();
       searchInput = "";
       if (listType === "mrs") pulls.setSearchQuery(undefined);
       else issues.setIssueSearchQuery(undefined);

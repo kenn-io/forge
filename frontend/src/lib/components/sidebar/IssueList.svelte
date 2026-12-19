@@ -377,7 +377,7 @@
     searchText={searchInput}
     onchange={() => issues.loadIssues()}
     onclearsearch={() => {
-      searchExecution?.interrupt();
+      searchDebounce.cancel();
       searchInput = "";
       issues.setIssueSearchQuery(undefined);
     }}

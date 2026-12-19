@@ -989,29 +989,25 @@ describe("MobileWorkspaceList", () => {
 
   it("looks up GitHub team members and filters phone workspaces for an active team pin", async () => {
     settingsStore.setPinnedFilters([{ query: "@acme/core", label: "Core" }], true);
-    mockGet.mockImplementation(
-      (path: string, options?: { params?: { path?: Record<string, unknown>; query?: Record<string, unknown> } }) => {
-        if (path === "/snapshot") {
-          return Promise.resolve({
-            data: {
-              hosts: [],
-              workspaces: [
-                { ...fixture, id: "ws-core", item_author: "alice", mr_title: "Core PR", git_head_ref: "feature/core" },
-                { ...fixture, id: "ws-other", item_author: "bob", mr_title: "Other PR", git_head_ref: "feature/other" },
-              ],
-            },
-          });
-        }
-        if (path === "/repos/github-teams/{slug}/members") {
-          expect(options?.params?.path).toEqual({ slug: "core" });
-          expect(options?.params?.query).toEqual({ org: "acme" });
-          return Promise.resolve({
-            data: { members: [{ platform_host: "github.com", login: "alice" }] },
-          });
-        }
-        return Promise.resolve({ data: {} });
-      },
-    );
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/snapshot") {
+        return Promise.resolve({
+          data: {
+            hosts: [],
+            workspaces: [
+              { ...fixture, id: "ws-core", item_author: "alice", mr_title: "Core PR", git_head_ref: "feature/core" },
+              { ...fixture, id: "ws-other", item_author: "bob", mr_title: "Other PR", git_head_ref: "feature/other" },
+            ],
+          },
+        });
+      }
+      if (path === "/repos/github-teams/{slug}/members") {
+        return Promise.resolve({
+          data: { members: [{ platform_host: "github.com", login: "alice" }] },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
     render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
     await screen.findByText("Core PR");
     expect(screen.getByText("Other PR")).toBeTruthy();

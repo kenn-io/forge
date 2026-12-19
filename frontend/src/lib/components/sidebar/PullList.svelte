@@ -541,7 +541,7 @@
     searchText={searchInput}
     onchange={() => pulls.loadPulls()}
     onclearsearch={() => {
-      searchExecution?.interrupt();
+      searchDebounce.cancel();
       searchInput = "";
       pulls.setSearchQuery(undefined);
     }}

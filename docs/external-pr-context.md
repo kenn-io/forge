@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "External PR context"
+description: "Learn about external pr context in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # External PR context
 
 Kenn Forge can show private information beside a pull request without posting

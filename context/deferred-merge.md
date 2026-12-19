@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Deferred (\"merge after CI\") merge invariants"
+description: "Maintainer guidance and invariants for deferred (\"merge after ci\") merge invariants."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Deferred ("merge after CI") merge invariants
 
 Use this document for changes to deferred merge queueing, cancellation,

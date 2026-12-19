@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Retries, Backoff, and Single-Flight Dedup"
+description: "Maintainer guidance and invariants for retries, backoff, and single-flight dedup."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Retries, Backoff, and Single-Flight Dedup
 
 Use this document for transient upstream retries, rate-limit gates, scheduling

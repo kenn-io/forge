@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Semantic Search"
+description: "Maintainer guidance and invariants for semantic search."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Semantic Search
 
 Use this document when changing the embedding index, its configuration, or

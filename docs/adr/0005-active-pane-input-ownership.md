@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0005: Active Pane Follows DOM Focus"
+description: "Records the architectural decision on active pane follows dom focus."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # ADR 0005: Active Pane Follows DOM Focus
 
 ## Status

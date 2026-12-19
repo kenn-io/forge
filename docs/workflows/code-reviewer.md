@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Review pull requests"
+description: "Learn about review pull requests in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Review pull requests
 
 Use Kenn Forge to review the newest pull request context, decide whether the

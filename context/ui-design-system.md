@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "UI Design System"
+description: "Maintainer guidance and invariants for ui design system."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # UI Design System
 
 Use this document for visual design intent, tokens, and shared component

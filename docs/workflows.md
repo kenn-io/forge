@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Workflows"
+description: "Learn about workflows in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Workflows
 
 ## Scan recent activity

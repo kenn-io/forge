@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Testing"
+description: "Maintainer guidance and invariants for testing."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Testing
 
 Use this document for test lanes, provider/HTTP contract tests, Playwright/

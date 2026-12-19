@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "GitHub Sync Invariants"
+description: "Maintainer guidance and invariants for github sync invariants."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # GitHub Sync Invariants
 
 Use this document for `internal/github/`, GitHub adapter code, sync handlers,

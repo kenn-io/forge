@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Kata Integration"
+description: "Maintainer guidance and invariants for kata integration."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Kata Integration
 
 Use this document for Kata daemon discovery, pinned integration reads, Forge-owned

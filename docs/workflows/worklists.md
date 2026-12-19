@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Work through a worklist"
+description: "Learn about work through a worklist in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Work through a worklist
 
 A Kenn Forge worklist is a ranked list of pull requests and issues that an

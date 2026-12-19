@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Follow activity across repositories"
+description: "Learn about follow activity across repositories in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Follow activity across repositories
 
 When you maintain more than one repository, Kenn Forge's **Activity** view is

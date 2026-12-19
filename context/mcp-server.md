@@ -1,4 +1,14 @@
+---
+type: Reference
+title: "MCP Companion"
+description: "Maintainer guidance and invariants for mcp companion."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # MCP Companion
+
+The embedded `internal/mcpserver/guidance.md` is served verbatim as an MCP
+resource; exclude it from frontmatter checks to preserve the resource text.
 
 ## Apps and media
 

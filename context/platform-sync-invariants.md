@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Platform Sync Invariants"
+description: "Maintainer guidance and invariants for platform sync invariants."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Platform Sync Invariants
 
 Use this document for provider-aware repository identity, sync, import, routes,

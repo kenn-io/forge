@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Worklists"
+description: "Maintainer guidance and invariants for worklists."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Worklists
 
 A worklist is an ordered list of pull requests and issues, possibly across

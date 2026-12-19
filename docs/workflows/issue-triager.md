@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Triage issues"
+description: "Learn about triage issues in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Triage issues
 
 Use Kenn Forge to find the issue that needs attention now. Recent activity

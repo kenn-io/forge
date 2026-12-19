@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Federated Forge"
+description: "Learn about federated forge in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Federated Forge
 
 With a Kenn Forge fleet, you can manage several development machines from one

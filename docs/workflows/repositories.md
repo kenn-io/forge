@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Browse repository source"
+description: "Learn about browse repository source in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Browse repository source
 
 Open **Repos** to inspect the repositories Kenn Forge tracks. Each card

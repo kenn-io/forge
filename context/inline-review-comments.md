@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Inline Review Comments"
+description: "Maintainer guidance and invariants for inline review comments."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Inline Review Comments
 
 Use this document for inline pull-request diff comments, local review drafts,

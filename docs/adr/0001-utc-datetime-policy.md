@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0001: UTC Datetime Policy"
+description: "Records the architectural decision on utc datetime policy."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # ADR 0001: UTC Datetime Policy
 
 ## Status

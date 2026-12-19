@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Repository Source Browser"
+description: "Maintainer guidance and invariants for repository source browser."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Repository Source Browser
 
 Use this document for repository source-browser routes, bare-clone reads, ref

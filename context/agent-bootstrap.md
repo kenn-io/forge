@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Agent Bootstrap"
+description: "Maintainer guidance and invariants for agent bootstrap."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Agent Bootstrap
 
 Use this document only for committed repository hooks that bootstrap frontend

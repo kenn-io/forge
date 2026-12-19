@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Kenn Forge MCP"
+description: "Learn about kenn forge mcp in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Kenn Forge MCP
 
 Forge can expose cached maintainer workflows to local MCP clients from the

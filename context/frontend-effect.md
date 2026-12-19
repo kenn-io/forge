@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Frontend Effect"
+description: "Maintainer guidance and invariants for frontend effect."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Frontend Effect
 
 Use this document for frontend async ownership, Effect workflows, services,

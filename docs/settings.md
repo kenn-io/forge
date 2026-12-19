@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Change settings in the app"
+description: "Learn about change settings in the app in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Change settings in the app
 
 To change everyday Kenn Forge behavior, open the gear in the app header. The

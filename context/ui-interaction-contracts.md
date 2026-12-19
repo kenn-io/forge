@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "UI Interaction Contracts"
+description: "Maintainer guidance and invariants for ui interaction contracts."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # UI Interaction Contracts
 
 Use this document for frontend behavior invariants covering identity, route

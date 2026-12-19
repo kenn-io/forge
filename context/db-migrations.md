@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Database Migrations"
+description: "Maintainer guidance and invariants for database migrations."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Database Migrations
 
 Use this document before creating, editing, reviewing, or validating database

@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Devboxes"
+description: "Learn about devboxes in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Devboxes
 
 You can run Kenn Forge agent workspaces in your account on a shared Linux

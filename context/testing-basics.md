@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Test Basics"
+description: "Maintainer guidance and invariants for test basics."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Test Basics
 
 Use this document when writing or running Go tests, choosing common test

@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Error Handling"
+description: "Maintainer guidance and invariants for error handling."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Error Handling
 
 Use this document for changes that touch HTTP API failure responses, platform

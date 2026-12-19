@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Commands"
+description: "Learn about commands in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Commands
 
 To see the complete Kenn Forge command tree, run `kenn-forge` or

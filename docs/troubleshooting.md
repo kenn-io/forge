@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Troubleshooting"
+description: "Learn about troubleshooting in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Troubleshooting
 
 ## The UI does not open

@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Provider Architecture"
+description: "Maintainer guidance and invariants for provider architecture."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Provider Architecture
 
 Use this document when adding a provider or changing provider boundaries,

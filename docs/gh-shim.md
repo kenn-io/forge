@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "GitHub CLI shim"
+description: "Learn about github cli shim in Kenn Forge."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # GitHub CLI shim
 
 Coding agents often run the same `gh pr list`, `gh pr view`, and `gh issue view`

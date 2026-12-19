@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Mobile UX Principles"
+description: "Maintainer guidance and invariants for mobile ux principles."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Mobile UX Principles
 
 Use this document for phone routes (`/m`), narrow viewports, touch layouts, and

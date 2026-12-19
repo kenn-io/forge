@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Workspace APIs"
+description: "Maintainer guidance and invariants for workspace apis."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:30:31Z" }
+---
+
 # Workspace APIs
 
 Use this document for workspace creation, reuse, identity, routes, hooks, diff

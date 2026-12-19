@@ -9,10 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
+	"github.com/cenkalti/backoff/v7"
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/forge/internal/retry"
 )
 
 type Owner interface {
@@ -47,7 +50,12 @@ type owner struct {
 }
 
 type ownedPTY struct {
+	mu         sync.Mutex
 	attachment *ptyowner.Attachment
+	size       ptysize.Geometry
+	output     chan []byte
+	done       chan struct{}
+	cancel     context.CancelFunc
 }
 
 func New(client *ptyowner.Client, resolve ExecutableResolver) Owner {
@@ -68,14 +76,7 @@ func (o owner) Attach(ctx context.Context, session string) (PTY, error) {
 	if o.client == nil {
 		return nil, errors.New("pty owner runtime is unavailable")
 	}
-	attachment, err := o.client.Attach(
-		context.WithoutCancel(ctx), session,
-		ptysize.FallbackGeometry(120, 30),
-	)
-	if err != nil {
-		return nil, err
-	}
-	return ownedPTY{attachment: attachment}, nil
+	return attach(ctx, o.client, session)
 }
 
 func (o owner) Start(
@@ -125,17 +126,12 @@ func (o owner) Start(
 	if err := client.Ensure(ctx, session, cwd); err != nil {
 		return nil, err
 	}
-	// The caller's launch context may end while the runtime session continues;
-	// this attachment is the long-lived drain for the owner-managed PTY.
-	attachment, err := client.Attach(
-		context.WithoutCancel(ctx), session,
-		ptysize.FallbackGeometry(120, 30),
-	)
+	pty, err := attach(ctx, &client, session)
 	if err != nil {
 		_ = client.Stop(ctx, session)
 		return nil, err
 	}
-	return ownedPTY{attachment: attachment}, nil
+	return pty, nil
 }
 
 func (o owner) Stop(ctx context.Context, session string) error {
@@ -145,49 +141,106 @@ func (o owner) Stop(ctx context.Context, session string) error {
 	return o.client.Stop(ctx, session)
 }
 
-func (p ownedPTY) Output() <-chan []byte {
-	if p.attachment == nil {
-		ch := make(chan []byte)
-		close(ch)
-		return ch
+func attach(ctx context.Context, client *ptyowner.Client, session string) (PTY, error) {
+	// The runtime outlives the request that launched or restored it.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	size := ptysize.FallbackGeometry(120, 30)
+	a, err := client.Attach(ctx, session, size)
+	if err != nil {
+		cancel()
+		return nil, err
 	}
-	return p.attachment.Output
+	p := &ownedPTY{
+		attachment: a,
+		size:       size,
+		output:     make(chan []byte, 64),
+		done:       make(chan struct{}),
+		cancel:     cancel,
+	}
+	go p.run(ctx, client, session, a)
+	return p, nil
 }
 
-func (p ownedPTY) Done() <-chan struct{} {
-	if p.attachment == nil {
-		ch := make(chan struct{})
-		close(ch)
-		return ch
-	}
-	return p.attachment.Done
+// Keep both runtime channels alive across transport loss. The session watcher
+// treats Done as process exit and the output drain closes all subscribers.
+func (p *ownedPTY) run(
+	ctx context.Context, client *ptyowner.Client, session string, a *ptyowner.Attachment,
+) {
+	defer close(p.done)
+	defer close(p.output)
+	defer p.cancel()
+	_, _ = backoff.Retry(ctx, func() (struct{}, error) {
+		if a == nil {
+			p.mu.Lock()
+			size := p.size
+			p.mu.Unlock()
+			var err error
+			a, err = client.Attach(ctx, session, size)
+			if err != nil {
+				if errors.Is(err, ptyowner.ErrOwnerGone) && client.Gone(ctx, session) {
+					return struct{}{}, nil
+				}
+				return struct{}{}, err
+			}
+			p.mu.Lock()
+			p.attachment = a
+			p.mu.Unlock()
+		}
+		if p.forward(ctx, a) {
+			return struct{}{}, nil
+		}
+		a = nil
+		return struct{}{}, errors.New("lost pty owner attachment")
+	}, backoff.WithBackOff(retry.DefaultBackOff()), backoff.WithMaxElapsedTime(0))
 }
 
-func (p ownedPTY) Write(data []byte) error {
-	if p.attachment == nil {
-		return errors.New("pty owner attachment is closed")
+// forward returns false only when the attachment ended without an exit frame.
+func (p *ownedPTY) forward(ctx context.Context, a *ptyowner.Attachment) bool {
+	defer a.Close()
+	for {
+		select {
+		case <-ctx.Done():
+			return true
+		case chunk, ok := <-a.Output:
+			if !ok {
+				_, exited := a.ExitStatus()
+				return exited
+			}
+			select {
+			case p.output <- chunk:
+			case <-ctx.Done():
+				return true
+			}
+		}
 	}
-	return p.attachment.Write(data)
 }
 
-func (p ownedPTY) Resize(geometry ptysize.Geometry) error {
-	if p.attachment == nil {
-		return errors.New("pty owner attachment is closed")
-	}
-	return p.attachment.Resize(geometry)
+func (p *ownedPTY) Output() <-chan []byte { return p.output }
+func (p *ownedPTY) Done() <-chan struct{} { return p.done }
+
+func (p *ownedPTY) current() *ptyowner.Attachment {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.attachment
 }
 
-func (p ownedPTY) ExitCode() int {
-	if p.attachment == nil {
-		return -1
-	}
-	return p.attachment.ExitCode()
+func (p *ownedPTY) Write(data []byte) error {
+	return p.current().Write(data)
 }
 
-func (p ownedPTY) Close() {
-	if p.attachment != nil {
-		p.attachment.Close()
-	}
+func (p *ownedPTY) Resize(geometry ptysize.Geometry) error {
+	p.mu.Lock()
+	p.size = geometry
+	a := p.attachment
+	p.mu.Unlock()
+	return a.Resize(geometry)
+}
+
+func (p *ownedPTY) ExitCode() int { return p.current().ExitCode() }
+
+func (p *ownedPTY) Close() {
+	p.cancel()
+	<-p.done
 }
 
 // ResolveExecutable returns an absolute path for name. Names that are already

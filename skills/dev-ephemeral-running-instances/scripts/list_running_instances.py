@@ -13,11 +13,14 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+READY_TIMEOUT = 30
 
 
 @dataclass(frozen=True)
@@ -50,10 +53,17 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="List kenn-forge dev-ephemeral instances and health checks."
     )
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "--worktrees-root",
         default=str(Path.home() / ".codex" / "worktrees"),
         help="Root directory containing Codex git worktrees.",
+    )
+    source.add_argument(
+        "--wait-ready",
+        type=Path,
+        metavar="STATUS_FILE",
+        help=f"Wait up to {READY_TIMEOUT}s for this stack only. Exit 1 unless live.",
     )
     parser.add_argument(
         "--timeout",
@@ -84,7 +94,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Print clean dev-ephemeral stop commands for matching non-invalid rows.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.wait_ready and (
+        args.status != "all" or args.exclude_worktree or args.emit_stop_commands
+    ):
+        parser.error("--wait-ready cannot be combined with listing filters or stop commands")
+    return args
 
 
 def discover_status_files(worktrees_root: Path) -> list[Path]:
@@ -264,6 +279,35 @@ def summarize_failures(checks: dict[str, Check]) -> str:
     return "; ".join(failures)
 
 
+def wait_ready(status_file: Path, timeout: float) -> Instance:
+    remaining = READY_TIMEOUT
+    deadline = time.monotonic() + remaining
+    while True:
+        # The inspector probes the two URLs sequentially. Budget for both.
+        instance = make_instance(status_file, min(timeout, remaining / 2))
+        if instance.status == "live":
+            return instance
+        if not (
+            instance.pid_check.alive
+            and instance.backend_pid_check.alive
+            and instance.frontend_pid_check.alive
+        ):
+            print(f"Not ready at {status_file}: {instance.reason}", file=sys.stderr)
+            return instance
+
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            failures = summarize_failures(
+                {
+                    instance.backend_url: instance.backend_http_check,
+                    instance.frontend_url: instance.frontend_http_check,
+                }
+            )
+            print(f"Timed out waiting for {status_file}: {failures}", file=sys.stderr)
+            return instance
+
+
 def instance_to_dict(instance: Instance) -> dict[str, Any]:
     return {
         "status": instance.status,
@@ -351,11 +395,14 @@ def filter_excluded_worktrees(instances: list[Instance], excluded: list[str]) ->
 
 def main() -> int:
     args = parse_args()
-    status_files = discover_status_files(Path(args.worktrees_root).expanduser())
-    instances = [make_instance(path, args.timeout) for path in status_files]
-    instances = filter_excluded_worktrees(instances, args.exclude_worktree)
-    if args.status != "all":
-        instances = [instance for instance in instances if instance.status == args.status]
+    if args.wait_ready:
+        instances = [wait_ready(args.wait_ready.expanduser().absolute(), args.timeout)]
+    else:
+        status_files = discover_status_files(Path(args.worktrees_root).expanduser())
+        instances = [make_instance(path, args.timeout) for path in status_files]
+        instances = filter_excluded_worktrees(instances, args.exclude_worktree)
+        if args.status != "all":
+            instances = [instance for instance in instances if instance.status == args.status]
 
     if args.emit_stop_commands:
         print_stop_commands(instances)
@@ -363,7 +410,7 @@ def main() -> int:
         print(json.dumps([instance_to_dict(instance) for instance in instances], indent=2))
     else:
         print_text(instances)
-    return 0
+    return 1 if args.wait_ready and instances[0].status != "live" else 0
 
 
 if __name__ == "__main__":

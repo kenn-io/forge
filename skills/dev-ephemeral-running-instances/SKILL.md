@@ -15,7 +15,7 @@ Run this skill outside the Codex sandbox. The inspector needs read access to all
 
 ## Workflow
 
-1. Run the inspector from the skill directory or pass its absolute path:
+1. Run the inspector from the checkout root or pass its absolute path:
 
    ```sh
    uv run --script skills/dev-ephemeral-running-instances/scripts/list_running_instances.py
@@ -29,6 +29,12 @@ Run this skill outside the Codex sandbox. The inspector needs read access to all
    ```
 
 3. Report the table grouped by status. Include each worktree, run directory, branch, backend/frontend ports or URLs, and the reason for degraded/stale status when present.
+
+For [launch readiness](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness),
+pass `--wait-ready <work-dir>/dev-ephemeral.json` to check only that file.
+This skips discovery and retries both URLs for up to 30 seconds while all
+three PIDs are alive. It exits 0 only for `live`. The `--timeout` option
+limits each HTTP probe.
 
 ## Clean Shutdown Preparation
 
@@ -52,7 +58,7 @@ Present the generated target list and commands to the user. After approval, run 
 
 ## Script Behavior
 
-- Discovers `dev-ephemeral.json` files under `~/.codex/worktrees` by default.
+- Discovers `*/kenn-forge/tmp/**/dev-ephemeral.json` under `~/.codex/worktrees` by default. Use `--format json` to see each exact `status_file` path.
 - Resolves the owning git worktree by walking upward to the nearest `.git` directory or file.
 - Reads the branch with `git -C <worktree> branch --show-current`; detached checkouts are reported as `detached HEAD`.
 - Checks each recorded `pid`, `backend_pid`, and `frontend_pid` with `os.kill(pid, 0)`.

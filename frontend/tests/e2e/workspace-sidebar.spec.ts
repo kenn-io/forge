@@ -1202,6 +1202,54 @@ test("phone offers the durable workspace terminal when no runtime session is lau
   await expect(page.getByRole("button", { name: /Stop terminal/ })).toHaveCount(0);
 });
 
+test("a blocked T3 Code reload reconnects through the proxy and stops if the proxy is also blocked", async ({
+  page,
+}) => {
+  const session = {
+    key: "ws-123:chat",
+    workspace_id: "ws-123",
+    label: "Workspace Chat",
+    status: "running" as const,
+    created_at: "2026-04-10T12:00:00Z",
+    kind: "t3code",
+    target_key: "t3code",
+    t3code_environment_id: "env-local",
+    t3code_thread_id: "thread-1",
+  };
+  await setupTerminalMocks(page, { runtime: { ...workspaceRuntime, sessions: [session] } });
+  const blocked = {
+    contentType: "text/html",
+    headers: { "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" },
+    body: "<html>Forge</html>",
+  };
+  let loads = 0;
+  await page.route("**/env-local/thread-1", (route) => route.fulfill(blocked));
+  await page.route("**/api/t3code/env-local/thread-1?forge-embed", (route) => {
+    loads++;
+    if (loads === 3) return route.fulfill(blocked);
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<script data-forge-t3-embed="1">history.replaceState(null, "", "/env-local/thread-1")</script>
+        <button onclick="location.reload()">Reload chat ${loads}</button>`,
+    });
+  });
+
+  await page.goto("/terminal/ws-123");
+  await page.getByRole("tab", { name: "Workspace Chat" }).click();
+  const chat = page.frameLocator(".t3code-shared-frame");
+  await chat.getByText("Reload chat 1").click({ noWaitAfter: true });
+  await chat.getByText("Reload chat 2").click({ noWaitAfter: true });
+  const error = page.locator(".t3code-error");
+  await expect(error).toContainText("blocked");
+  await error.getByText("Diagnostics").click();
+  await expect(error).toContainText("ERR_BLOCKED_BY_RESPONSE");
+  await expect(error).not.toContainText("server-runtime.json");
+  expect(loads).toBe(3);
+  await error.getByRole("button", { name: "Retry" }).click();
+  await expect(chat.getByText("Reload chat 4")).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 const acpChatSession: RuntimeSession = {
   key: "ws-123:chat",
   workspace_id: "ws-123",

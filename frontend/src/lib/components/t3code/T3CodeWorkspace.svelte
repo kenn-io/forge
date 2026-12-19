@@ -100,26 +100,31 @@
       <p>The agent may still be running. Retry here or open the same thread in T3 Code.</p>
       <Button onclick={retryT3CodeFrame}>Retry</Button>
       <Disclosure class="t3code-diagnostics" title="Diagnostics" variant="plain">
-        {#if status.runtime}
-          <p><strong>Runtime file</strong> · Check the PID, port and loopback address.</p>
-          <code>{status.runtime}</code>
+        {#if status.frameNavigation}
+          <p>Forge retried the chat through <span>/api/t3code/</span>. In Developer Tools, check the Network tab for a blocked document request.</p>
+          <p>In Kenn’s <span>desktop.log</span>, look for <span>ERR_BLOCKED_BY_RESPONSE</span>. A thread URL without <span>/api/t3code/</span> loads Forge itself, which blocks embedding.</p>
         {:else}
-          <p>Forge looks for userdata/server-runtime.json in T3CODE_HOME (default ~/.t3) on the Forge host.</p>
+          {#if status.runtime}
+            <p><strong>Runtime file</strong> · Check the PID, port and loopback address.</p>
+            <code>{status.runtime}</code>
+          {:else}
+            <p>Forge looks for userdata/server-runtime.json in T3CODE_HOME (default ~/.t3) on the Forge host.</p>
+          {/if}
+          {#if status.origin}
+            <p><strong>Server check</strong> · Open on the Forge host. Expect HTTP 200 with a nonempty <span>environmentId</span> and <span>orchestrationProtocolVersion</span> 2.</p>
+            <code>{status.origin}/.well-known/t3/environment</code>
+          {:else}
+            <p>Forge needs a live process and a local address before it can check the server.</p>
+          {/if}
+          {#if status.cli}
+            <p><strong>Pairing</strong> · Forge runs <span>t3 pair</span> with this launcher.</p>
+            <code>{status.cli}</code>
+          {:else if status.searched}
+            <p><strong>Pairing</strong> · Forge couldn’t find t3 on PATH or at these locations.</p>
+            <code>{status.searched}</code>
+          {/if}
+          <p>Search Forge logs for <span>T3 Code panel failed</span>. For service logs, run <span>t3 service status</span>.</p>
         {/if}
-        {#if status.origin}
-          <p><strong>Server check</strong> · Open on the Forge host. Expect HTTP 200 with a nonempty <span>environmentId</span> and <span>orchestrationProtocolVersion</span> 2.</p>
-          <code>{status.origin}/.well-known/t3/environment</code>
-        {:else}
-          <p>Forge needs a live process and a local address before it can check the server.</p>
-        {/if}
-        {#if status.cli}
-          <p><strong>Pairing</strong> · Forge runs <span>t3 pair</span> with this launcher.</p>
-          <code>{status.cli}</code>
-        {:else if status.searched}
-          <p><strong>Pairing</strong> · Forge couldn’t find t3 on PATH or at these locations.</p>
-          <code>{status.searched}</code>
-        {/if}
-        <p>Search Forge logs for <span>T3 Code panel failed</span>. For service logs, run <span>t3 service status</span>.</p>
       </Disclosure>
     </div>
   {:else if status === "loading"}

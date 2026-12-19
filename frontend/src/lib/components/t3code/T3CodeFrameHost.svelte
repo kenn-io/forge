@@ -15,6 +15,7 @@
     type SessionHostKey,
   } from "../../stores/session-host.svelte.ts";
   import {
+    type T3CodeFrameStatus,
     registerT3CodeFrame,
     setT3CodeFrameStatus,
     t3CodeFrameOwner,
@@ -45,9 +46,8 @@
   let reloadNonce = $state(0);
   // A session that asked for focus before the frame could take it.
   let pendingFocus = $state<SessionHostKey | null>(null);
-  // Set after one reset from an escaped frame so a frame that keeps escaping
-  // falls through to the error state instead of looping.
-  let escapeReset = false;
+  // Allow one recovery until the embed script loads or the user retries.
+  let recovering = false;
   // Removes the focus listeners on the frame's current document.
   let removeFrameFocusListeners: (() => void) | null = null;
 
@@ -86,12 +86,11 @@
   // strips the proxy prefix from the frame URL, so a reload inside the frame
   // requests `/<env>/<thread>` from Forge and gets Forge's own app back.
   function handleLoad(): void {
-    // contentDocument is null for a cross-origin document, which is not T3 Code.
     const doc = iframeEl?.contentDocument ?? null;
     removeFrameFocusListeners?.();
     removeFrameFocusListeners = null;
     if (doc?.querySelector('script[data-forge-t3-embed="1"]')) {
-      escapeReset = false;
+      recovering = false;
       // The frame's own window sees focus enter and leave it every way,
       // including from or to another frame and out to content here that
       // takes no focus, none of which fires an event in this window.
@@ -135,27 +134,27 @@
       setT3CodeFrameStatus("loaded");
       return;
     }
-    const framePath = doc?.location?.pathname ?? "";
-    const escaped = framePath !== "" && framePath !== proxyPrefix && !framePath.startsWith(`${proxyPrefix}/`);
-    const src = embedSrc();
-    if (escaped && !escapeReset && iframeEl && src) {
-      escapeReset = true;
-      setT3CodeFrameStatus("loading");
-      iframeEl.src = src;
-      return;
-    }
-    if (escaped) {
-      failPanel("The chat left the Forge proxy again. Reload Forge and try again.");
-      return;
-    }
+    // Forge denies framing its own app. Chromium fires load for the blocked
+    // navigation but hides the document, so there may be no path to inspect.
     if (!doc) {
       handleError();
+      return;
+    }
+    const path = doc.location.pathname;
+    if (path && path !== proxyPrefix && !path.startsWith(`${proxyPrefix}/`)) {
+      recoverFrame("The chat left the Forge proxy again. Reload Forge and try again.");
       return;
     }
     // Never surface a response body or a navigation URL. Both can carry
     // prompts and credentials, including on pages served by another proxy.
     const marker = doc.querySelector<HTMLMetaElement>('meta[name="forge-t3-error"]');
-    failPanel(panelError(marker), marker);
+    failPanel({
+      error: panelError(marker),
+      runtime: marker?.dataset.runtime,
+      origin: marker?.dataset.origin,
+      cli: marker?.dataset.cli,
+      searched: marker?.dataset.searched,
+    });
   }
 
   function panelError(marker: HTMLMetaElement | null): string {
@@ -202,21 +201,28 @@
   }
 
   function handleError(): void {
-    failPanel("The browser could not open the chat frame. Check the browser console for blocked requests.");
+    recoverFrame("The browser blocked the chat or couldn’t load it through the Forge proxy.");
   }
 
-  function failPanel(error: string, marker?: HTMLMetaElement | null): void {
-    console.warn("T3 Code panel failed", error);
-    setT3CodeFrameStatus({
-      error,
-      runtime: marker?.dataset.runtime,
-      origin: marker?.dataset.origin,
-      cli: marker?.dataset.cli,
-      searched: marker?.dataset.searched,
-    });
+  function recoverFrame(error: string): void {
+    const src = embedSrc();
+    if (!recovering && iframeEl && src) {
+      recovering = true;
+      console.warn("T3 Code panel failed", "Reopening the chat through /api/t3code/ after an unreadable or unexpected page.");
+      setT3CodeFrameStatus("loading");
+      iframeEl.src = src;
+      return;
+    }
+    failPanel({ error, frameNavigation: true });
+  }
+
+  function failPanel(failure: Exclude<T3CodeFrameStatus, string>): void {
+    console.warn("T3 Code panel failed", failure.error);
+    setT3CodeFrameStatus(failure);
   }
 
   const frameAttachment: Attachment<HTMLIFrameElement> = (node) => {
+    recovering = false;
     setT3CodeFrameStatus("loading");
     const unregister = registerT3CodeFrame({
       focus: (key) => {
@@ -242,7 +248,6 @@
         return true;
       },
       retry: () => {
-        escapeReset = false;
         setT3CodeFrameStatus("loading");
         reloadNonce += 1;
       },

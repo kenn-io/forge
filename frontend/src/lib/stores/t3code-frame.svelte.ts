@@ -14,6 +14,7 @@ export type T3CodeFrameStatus =
   | "loaded"
   | {
       error: string;
+      frameNavigation?: boolean;
       runtime?: string | undefined;
       origin?: string | undefined;
       cli?: string | undefined;

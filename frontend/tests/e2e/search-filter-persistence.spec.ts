@@ -272,7 +272,7 @@ test("Issues, Activity, and Workspaces preserve search filters across reload", a
   await mockSearchableEndpoints(page);
 
   await page.goto("/issues");
-  const issueRows = page.locator(".issue-list-row");
+  const issueRows = page.locator(".issue-item");
   await expect(issueRows).toHaveCount(2);
   const issueSearch = page.getByRole("searchbox", { name: "Search issues" });
   await issueSearch.fill("@acme");

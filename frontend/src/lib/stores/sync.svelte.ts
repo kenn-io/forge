@@ -200,13 +200,14 @@ export function createSyncStore(opts: SyncStoreOptions) {
       const workflow = yield* SyncWorkflow;
       const snapshot = yield* workflow.refresh(generation, syncStatusRead(), rateLimitsRead());
       const hubAnswered = Option.isSome(snapshot.status);
-      if (generation !== refreshGeneration) return hubAnswered;
+      // Rate limits never arrive through sync status events, so apply them
+      // even when an SSE status event advanced refreshGeneration mid-flight.
       yield* Effect.sync(() => {
-        if (Option.isSome(snapshot.status)) {
-          applySyncStatus(snapshot.status.value, epoch === receiptEpoch && epoch > 0);
-        }
         if (Option.isSome(snapshot.rateLimits)) {
           rateLimits = snapshot.rateLimits.value;
+        }
+        if (generation === refreshGeneration && Option.isSome(snapshot.status)) {
+          applySyncStatus(snapshot.status.value, epoch === receiptEpoch && epoch > 0);
         }
       });
       return hubAnswered;
@@ -248,10 +249,11 @@ export function createSyncStore(opts: SyncStoreOptions) {
       const [nextStatus, nextRateLimits] = yield* Effect.all([syncStatusRead(), Effect.option(rateLimitsRead())], {
         concurrency: "unbounded",
       });
-      if (generation !== refreshGeneration) return;
       yield* Effect.sync(() => {
-        applySyncStatus(nextStatus, epoch === receiptEpoch && epoch > 0);
         if (Option.isSome(nextRateLimits)) rateLimits = nextRateLimits.value;
+        if (generation === refreshGeneration) {
+          applySyncStatus(nextStatus, epoch === receiptEpoch && epoch > 0);
+        }
       });
     });
   }

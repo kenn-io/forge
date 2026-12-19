@@ -72,7 +72,11 @@ func (s *Handlers) GetRateLimits(
 	// per resource, including pools no local tracker observed yet, so it
 	// overrides the tracker-derived view wherever it holds a pool.
 	if quotaRegistry != nil {
-		now := time.Now().UTC()
+		nowFn := time.Now
+		if s.Now != nil && *s.Now != nil {
+			nowFn = *s.Now
+		}
+		now := nowFn().UTC()
 		for _, pool := range quotaRegistry.Snapshot() {
 			key := itemapi.RateLimitStatusKeyFor(
 				string(platform.KindGitHub), pool.Identity.Host, pool.Identity.Principal,

@@ -218,6 +218,8 @@ type Options struct {
 	// T3CodeAvailable reports whether the host's T3 Code server is running,
 	// and why not, when refreshing LaunchTargets.
 	T3CodeAvailable func() (bool, string)
+	// Now overrides the clock used for session timestamps. Nil uses time.Now.
+	Now func() time.Time
 }
 
 type Manager struct {
@@ -277,6 +279,7 @@ type Manager struct {
 	worktreeRoots     []string
 	detachForRestart  bool
 	t3CodeAvailable   func() (bool, string)
+	now               func() time.Time
 	startLocks        map[string]*sync.Mutex
 	handoffLocks      map[string]*sync.Mutex
 	stoppingWS        map[string]int
@@ -445,6 +448,7 @@ func NewManager(options Options) *Manager {
 		worktreeRoots:     dedupeStrings(options.WorktreeRoots),
 		detachForRestart:  options.DetachSessionsForServerRestart,
 		t3CodeAvailable:   options.T3CodeAvailable,
+		now:               options.Now,
 		startLocks:        make(map[string]*sync.Mutex),
 		handoffLocks:      make(map[string]*sync.Mutex),
 		stoppingWS:        make(map[string]int),
@@ -452,6 +456,13 @@ func NewManager(options Options) *Manager {
 		acpImports:        make(map[string]pendingACPImport),
 		inflightCh:        make(map[string]chan struct{}),
 	}
+}
+
+func (m *Manager) nowUTC() time.Time {
+	if m != nil && m.now != nil {
+		return m.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func dedupeStrings(in []string) []string {
@@ -649,7 +660,7 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 
 	// The runtime starts before its pane does, so even the agent's first hook
 	// is never older than the runtime it reports for.
-	createdAt := time.Now().UTC()
+	createdAt := m.nowUTC()
 	rexSession, err := m.rexSessionForLaunch(ctx, workspaceID, target)
 	if err != nil {
 		return SessionInfo{}, err
@@ -913,7 +924,7 @@ func (m *Manager) startRestoredSession(
 
 	createdAt := restored.CreatedAt
 	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
+		createdAt = m.nowUTC()
 	}
 
 	if err := m.beginStart(); err != nil {

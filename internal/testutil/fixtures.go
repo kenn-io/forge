@@ -48,7 +48,12 @@ var widgetsPR1SurvivingCommits = []string{
 // SeedFixtures populates d with a synthetic data set for E2E tests and returns
 // a SeedResult containing a FixtureClient factory for the seeded open items.
 func SeedFixtures(ctx context.Context, d *db.DB) (*SeedResult, error) {
-	now := time.Now().UTC()
+	return SeedFixturesAt(ctx, d, time.Now().UTC())
+}
+
+// SeedFixturesAt populates d with a synthetic data set anchored at now.
+func SeedFixturesAt(ctx context.Context, d *db.DB, now time.Time) (*SeedResult, error) {
+	now = now.UTC()
 
 	// --- Repos ---
 	widgetsID, err := upsertFixtureRepo(ctx, d, fixtureRepoIdentity("acme", "widgets"))

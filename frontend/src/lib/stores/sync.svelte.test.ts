@@ -511,6 +511,46 @@ describe("sync store", () => {
     await vi.waitFor(() => expect(store.getRateLimits().local_ceilings["github.com"]?.limit).toBe(3000));
   });
 
+  it("keeps rate limits from refreshSyncStatus when a status event arrives mid-flight", async () => {
+    const statusSnapshot = { running: false, last_run_at: "", last_error: "" };
+    const eventStatus = { running: true, last_run_at: "2026-08-05T12:00:00Z", last_error: "" };
+    const seededRates = {
+      provider_pools: {
+        "github.com": {
+          provider: "github",
+          platform_host: "github.com",
+          rate_principal: "host",
+          principal_label: "github.com",
+          rest: { limit: 5000, remaining: 4200, requests: 0, reset_at: "2026-08-05T12:45:00Z", known: true },
+          graphql: { limit: 5000, remaining: 4800, requests: 0, reset_at: "2026-08-05T12:40:00Z", known: true },
+          reserve_buffer: 100,
+          sync_paused: false,
+          sync_throttle_factor: 1,
+        },
+      },
+      local_ceilings: {},
+    };
+    const pendingStatus = Promise.withResolvers<typeof statusSnapshot>();
+    const pendingRates = Promise.withResolvers<typeof seededRates>();
+    const getStatus = vi.fn(() => pendingStatus.promise);
+    const getRates = vi.fn(() => pendingRates.promise);
+    const store = createSyncStore(
+      makeGeneratedClient({ SyncService: { getSyncStatus: getStatus, getRateLimits: getRates } }),
+    );
+
+    store.refreshSyncStatus();
+    await vi.waitFor(() => {
+      expect(getStatus).toHaveBeenCalledOnce();
+      expect(getRates).toHaveBeenCalledOnce();
+    });
+    store.setSyncStatus(eventStatus);
+    pendingStatus.resolve(statusSnapshot);
+    pendingRates.resolve(seededRates);
+
+    await vi.waitFor(() => expect(store.getRateLimits().provider_pools["github.com"]?.rest.remaining).toBe(4200));
+    expect(store.getSyncState()).toEqual(eventStatus);
+  });
+
   it("wakes idle polling when a sync starts without an event stream", async () => {
     vi.useFakeTimers();
     const pendingSync = Promise.withResolvers<TriggerSyncResponse>();

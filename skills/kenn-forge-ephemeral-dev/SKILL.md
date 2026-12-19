@@ -57,7 +57,7 @@ uv run --script skills/dev-ephemeral-running-instances/scripts/list_running_inst
 
 Report the stack as running only on exit 0 (`live`). The launcher (`pid`),
 `backend_pid`, and `frontend_pid` must all be alive and match their
-recorded start times. The inspector retries both URLs within a 30-second
+recorded start times. The inspector retries both URLs within a 180-second
 deadline. Both must return HTTP 2xx or 3xx in the same check. The inspector
 checks the recorded listeners directly and does not follow redirects. On timeout,
 report the degraded stack with the failing URL(s) and status file path.

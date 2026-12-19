@@ -50,6 +50,8 @@ class DevEphemeralReadinessTest(unittest.TestCase):
         self.frontend_requests = []
         self.entered = threading.Event()
         self.finished = threading.Event()
+        self.release_trickle = threading.Event()
+        self.addCleanup(self.release_trickle.set)
         fixture = self
 
         class Backend(BaseHTTPRequestHandler):
@@ -76,11 +78,12 @@ class DevEphemeralReadinessTest(unittest.TestCase):
                     fixture.entered.set()
                     try:
                         self.wfile.write(b"HTTP/1.1 200 OK\r\n")
-                        for _ in range(20):
-                            self.wfile.write(b"X-Test: abc\r\n")
-                            time.sleep(0.08)
-                        fixture.finished.set()
-                        self.wfile.write(b"\r\n")
+                        self.wfile.write(b"X-Test: abc\r\n")
+                        self.wfile.flush()
+                        signal.pthread_kill(threading.main_thread().ident, signal.SIGALRM)
+                        if not fixture.release_trickle.wait(timeout=5):
+                            fixture.finished.set()
+                            self.wfile.write(b"\r\n")
                     except ConnectionError:
                         pass
                     return
@@ -256,7 +259,7 @@ class DevEphemeralReadinessTest(unittest.TestCase):
     def test_deadline_interrupts_lookup_and_trickling_headers(self):
         def slow_lookup(_):
             self.entered.set()
-            time.sleep(2)
+            signal.raise_signal(signal.SIGALRM)
             self.finished.set()
             return "fixture"
 
@@ -265,14 +268,17 @@ class DevEphemeralReadinessTest(unittest.TestCase):
         for operation in ("lookup", "headers"):
             self.entered.clear()
             self.finished.clear()
+            self.release_trickle.clear()
             with (
                 self.subTest(operation=operation),
-                patch.object(inspector, "READY_TIMEOUT", 0.5),
                 patch.object(inspector, "branch_name", side_effect=slow_lookup)
                 if operation == "lookup"
                 else contextlib.nullcontext(),
             ):
-                code, _, error = self.inspect("--wait-ready", str(self.status))
+                try:
+                    code, _, error = self.inspect("--wait-ready", str(self.status))
+                finally:
+                    self.release_trickle.set()
                 self.assertTrue(self.entered.is_set())
                 self.assertFalse(self.finished.is_set())
                 self.assertEqual(code, 1)

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-READY_TIMEOUT = 30
+READY_TIMEOUT = 180
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -32,7 +32,7 @@ Run this skill outside the Codex sandbox. The inspector needs read access to all
 
 For [launch readiness](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness),
 pass `--wait-ready <work-dir>/dev-ephemeral.json` to check only that file.
-This skips discovery and gives the entire check 30 seconds, including
+This skips discovery and gives the entire check 180 seconds, including
 metadata lookups and retries. It rechecks all three process identities
 after both URLs respond and exits 0 only for `live`. The `--timeout` option
 sets a positive, finite socket timeout in seconds within that budget.

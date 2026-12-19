@@ -295,6 +295,31 @@ func normalizeRepoPresets(presets []RepoPreset) error {
 	return nil
 }
 
+// PinnedFilter stores a reusable search query token or expression shown as a
+// quick-toggle chip across list views.
+type PinnedFilter struct {
+	Query string `toml:"query" json:"query"`
+	Label string `toml:"label,omitempty" json:"label,omitempty"`
+}
+
+func normalizePinnedFilters(filters []PinnedFilter) error {
+	seenQueries := make(map[string]struct{}, len(filters))
+	for i := range filters {
+		filter := &filters[i]
+		filter.Query = strings.TrimSpace(filter.Query)
+		filter.Label = strings.TrimSpace(filter.Label)
+		if filter.Query == "" {
+			return fmt.Errorf("pinned_filters[%d]: query is required", i)
+		}
+		key := strings.ToLower(filter.Query)
+		if _, ok := seenQueries[key]; ok {
+			return fmt.Errorf("config: duplicate pinned filter query %q", filter.Query)
+		}
+		seenQueries[key] = struct{}{}
+	}
+	return nil
+}
+
 // DocFolder names a markdown folder registered for docs mode. Path
 // normalization and existence checks are handled by the docs registry
 // when the folder is used or edited.
@@ -1217,6 +1242,7 @@ type Config struct {
 	TrustReverseProxy bool                     `toml:"trust_reverse_proxy"`
 	Repos             []Repo                   `toml:"repos"`
 	RepoPresets       []RepoPreset             `toml:"repo_presets"`
+	PinnedFilters     []PinnedFilter           `toml:"pinned_filters"`
 	KataProjects      []KataProjectRepoMapping `toml:"kata_projects"`
 	Platforms         []PlatformConfig         `toml:"platforms"`
 	GitHubOwnerTokens []GitHubOwnerTokenConfig `toml:"github_owner_tokens"`
@@ -1828,6 +1854,9 @@ func (c *Config) validate() error {
 		return err
 	}
 	if err := normalizeRepoPresets(c.RepoPresets); err != nil {
+		return err
+	}
+	if err := normalizePinnedFilters(c.PinnedFilters); err != nil {
 		return err
 	}
 
@@ -4284,6 +4313,7 @@ type configFile struct {
 	TrustReverseProxy           bool                     `toml:"trust_reverse_proxy,omitempty"`
 	Repos                       []Repo                   `toml:"repos"`
 	RepoPresets                 []RepoPreset             `toml:"repo_presets,omitempty"`
+	PinnedFilters               []PinnedFilter           `toml:"pinned_filters,omitempty"`
 	KataProjects                []KataProjectRepoMapping `toml:"kata_projects,omitempty"`
 	Platforms                   []PlatformConfig         `toml:"platforms,omitempty"`
 	GitHubOwnerTokens           []GitHubOwnerTokenConfig `toml:"github_owner_tokens,omitempty"`
@@ -4377,6 +4407,7 @@ func (c *Config) Save(path string) error {
 		TrustReverseProxy:           cfg.TrustReverseProxy,
 		Repos:                       reposForSave(cfg.Repos, cfg.DefaultPlatformHost),
 		RepoPresets:                 cloneRepoPresets(cfg.RepoPresets),
+		PinnedFilters:               slices.Clone(cfg.PinnedFilters),
 		KataProjects:                slices.Clone(cfg.KataProjects),
 		Platforms:                   cfg.Platforms,
 		GitHubOwnerTokens:           cfg.GitHubOwnerTokens,
@@ -4452,6 +4483,7 @@ func (c *Config) copyForSave() Config {
 	cfg := *c
 	cfg.Repos = slices.Clone(c.Repos)
 	cfg.RepoPresets = cloneRepoPresets(c.RepoPresets)
+	cfg.PinnedFilters = slices.Clone(c.PinnedFilters)
 	cfg.KataProjects = slices.Clone(c.KataProjects)
 	cfg.Platforms = slices.Clone(c.Platforms)
 	cfg.AllowedHosts = slices.Clone(c.AllowedHosts)

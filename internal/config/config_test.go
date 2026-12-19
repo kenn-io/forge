@@ -2952,6 +2952,70 @@ prefer_github_native_stacks = false
 	assert.False(cfg2.PullRequests.GitHubNativeStacksEnabled())
 }
 
+func TestPinnedFiltersConfigRoundTrip(t *testing.T) {
+	assert := assert.New(t)
+	path := writeConfig(t, `
+[[repos]]
+owner = "acme"
+name = "widget"
+
+[[pinned_filters]]
+query = "  @acme  "
+
+[[pinned_filters]]
+query = "!@dependabot[bot]"
+label = "  No bots  "
+`)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	want := []PinnedFilter{
+		{Query: "@acme"},
+		{Query: "!@dependabot[bot]", Label: "No bots"},
+	}
+	assert.Equal(want, cfg.PinnedFilters)
+
+	savePath := filepath.Join(t.TempDir(), "saved.toml")
+	require.NoError(t, cfg.Save(savePath))
+
+	reloaded, err := Load(savePath)
+	require.NoError(t, err)
+	assert.Equal(want, reloaded.PinnedFilters)
+}
+
+func TestPinnedFiltersValidation(t *testing.T) {
+	t.Run("rejects blank query", func(t *testing.T) {
+		path := writeConfig(t, `
+[[repos]]
+owner = "acme"
+name = "widget"
+
+[[pinned_filters]]
+query = "   "
+label = "Blank"
+`)
+		_, err := Load(path)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "query is required")
+	})
+
+	t.Run("rejects case-insensitive duplicate query", func(t *testing.T) {
+		path := writeConfig(t, `
+[[repos]]
+owner = "acme"
+name = "widget"
+
+[[pinned_filters]]
+query = "@acme"
+
+[[pinned_filters]]
+query = "@ACME"
+`)
+		_, err := Load(path)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "duplicate pinned filter query")
+	})
+}
+
 func TestGitHubNativeStacksDefaultOn(t *testing.T) {
 	path := writeConfig(t, `
 [[repos]]

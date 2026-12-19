@@ -955,6 +955,18 @@ func providerLaunchRequestBody(request providerplane.WorkspaceLaunchRequest) *ge
 
 func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.FederationUpdateProviderSettingsBody {
 	body := &generated.FederationUpdateProviderSettingsBody{}
+	if value := update.PinnedFilters; value != nil {
+		items := make([]generated.PinnedFilter, len(*value))
+		for i, filter := range *value {
+			item := generated.PinnedFilter{Query: filter.Query}
+			if filter.Label != "" {
+				label := filter.Label
+				item.Label = &label
+			}
+			items[i] = item
+		}
+		body.PinnedFilters = &generated.PinnedFiltersSettingsUpdate{Items: items}
+	}
 	if value := update.Activity; value != nil {
 		body.Activity = &generated.Activity{
 			CollapseThreads: value.CollapseThreads, DefaultBranchMaxCommits: int64(value.DefaultBranchMaxCommits),

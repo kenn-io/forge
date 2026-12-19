@@ -13,6 +13,7 @@ import (
 
 type ProviderSettingsUpdate struct {
 	Notifications *spokeapi.NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters *spokeapi.PinnedFiltersSettingsUpdate `json:"pinned_filters,omitempty"`
 	Activity      *config.Activity                      `json:"activity,omitempty"`
 	Detail        *config.Detail                        `json:"detail,omitempty"`
 	PullRequests  *config.PullRequests                  `json:"pull_requests,omitempty"`
@@ -31,10 +32,15 @@ func providerSettingsFrom(settings spokeapi.SettingsResponse) spokeapi.ProviderS
 	for i := range repos {
 		repos[i].WorktreeBasePath = ""
 	}
+	pinnedFilters := slices.Clone(settings.PinnedFilters)
+	if pinnedFilters == nil {
+		pinnedFilters = []config.PinnedFilter{}
+	}
 	return spokeapi.ProviderSettingsResponse{
 		Repos:                  repos,
 		RepositoryObservations: make([]spokeapi.ProviderRepositoryObservation, 0),
 		RepoPresets:            spokeapi.CloneRepoPresets(settings.RepoPresets),
+		PinnedFilters:          pinnedFilters,
 		Activity:               settings.Activity, Detail: settings.Detail,
 		PullRequests: settings.PullRequests, Issues: settings.Issues,
 		Notifications: settings.Notifications, Sync: settings.Sync,
@@ -83,9 +89,17 @@ func (s *Handlers) BuildProviderSettingsProjection(
 }
 
 func (update ProviderSettingsUpdate) SettingsUpdate() spokeapi.UpdateSettingsRequest {
-	return spokeapi.UpdateSettingsRequest{
+	req := spokeapi.UpdateSettingsRequest{
 		Activity: update.Activity, Detail: update.Detail,
 		PullRequests: update.PullRequests, Issues: update.Issues,
 		Sync: update.Sync, Notifications: update.Notifications,
 	}
+	if update.PinnedFilters != nil {
+		items := slices.Clone(update.PinnedFilters.Items)
+		if items == nil {
+			items = []config.PinnedFilter{}
+		}
+		req.PinnedFilters = &items
+	}
+	return req
 }

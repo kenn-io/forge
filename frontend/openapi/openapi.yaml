@@ -1762,6 +1762,10 @@ components:
           $ref: "#/components/schemas/ModeVisibility"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsResponse"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         provider_settings_loaded:
           description: Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
           type: boolean
@@ -1801,6 +1805,7 @@ components:
         - airplane_mode
         - repos
         - repo_presets
+        - pinned_filters
         - activity
         - detail
         - sync
@@ -7375,6 +7380,26 @@ components:
         - deletions
         - observed_at
       type: object
+    PinnedFilter:
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+        query:
+          type: string
+      required:
+        - query
+      type: object
+    PinnedFiltersSettingsUpdate:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
+      required:
+        - items
+      type: object
     PlatformIdentityPayload:
       additionalProperties: false
       properties:
@@ -7896,6 +7921,10 @@ components:
           $ref: "#/components/schemas/Issues"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsResponse"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         repo_presets:
@@ -7916,6 +7945,7 @@ components:
         - repos
         - repository_observations
         - repo_presets
+        - pinned_filters
         - activity
         - detail
         - pull_requests
@@ -7941,6 +7971,8 @@ components:
           $ref: "#/components/schemas/Issues"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsUpdate"
+        pinned_filters:
+          $ref: "#/components/schemas/PinnedFiltersSettingsUpdate"
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         sync:
@@ -10856,6 +10888,10 @@ components:
           $ref: "#/components/schemas/ModeVisibility"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsResponse"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         provider_settings_loaded:
           description: Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
           type: boolean
@@ -10888,6 +10924,7 @@ components:
         - airplane_mode
         - repos
         - repo_presets
+        - pinned_filters
         - activity
         - detail
         - sync
@@ -12365,6 +12402,10 @@ components:
           $ref: "#/components/schemas/ModeVisibility"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsUpdate"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         quick_actions:

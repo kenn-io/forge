@@ -18,6 +18,7 @@ type SettingsResponse struct {
 	AirplaneMode  bool                            `json:"airplane_mode"`
 	Repos         []ghclient.ConfiguredRepoStatus `json:"repos" nullable:"false"`
 	RepoPresets   []config.RepoPreset             `json:"repo_presets" nullable:"false"`
+	PinnedFilters []config.PinnedFilter           `json:"pinned_filters" nullable:"false"`
 	Activity      config.Activity                 `json:"activity"`
 	Detail        config.Detail                   `json:"detail"`
 	Sync          SyncSettingsResponse            `json:"sync"`
@@ -127,6 +128,7 @@ type RoborevSettingsResponse struct {
 
 type UpdateSettingsRequest struct {
 	AirplaneMode  *bool                            `json:"airplane_mode,omitempty"`
+	PinnedFilters *[]config.PinnedFilter           `json:"pinned_filters,omitzero"`
 	Activity      *config.Activity                 `json:"activity,omitempty"`
 	Detail        *config.Detail                   `json:"detail,omitempty"`
 	Notifications *NotificationsSettingsUpdate     `json:"notifications,omitempty"`
@@ -162,6 +164,10 @@ type WorkspaceSettingsUpdate struct {
 
 type NotificationsSettingsUpdate struct {
 	Mode *string `json:"mode,omitempty" enum:"on,slower,off"`
+}
+
+type PinnedFiltersSettingsUpdate struct {
+	Items []config.PinnedFilter `json:"items" nullable:"false"`
 }
 
 type SyncSettingsUpdate struct {
@@ -237,6 +243,7 @@ func (s *SettingsResponse) ApplyProviderSettings(provider SettingsResponse) {
 		}
 	}
 	s.RepoPresets = provider.RepoPresets
+	s.PinnedFilters = provider.PinnedFilters
 	s.Activity = provider.Activity
 	s.Detail = provider.Detail
 	s.Sync = provider.Sync

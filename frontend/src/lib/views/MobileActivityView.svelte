@@ -22,6 +22,7 @@
   import type { AppExecution } from "../app/runtime.js";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { getNavigate, getStores } from "../context.js";
+  import { persistActivitySearchDraft } from "../stores/activity.svelte.js";
   import {
     Button,
     Card,
@@ -129,7 +130,11 @@
 
   onDestroy(() => {
     unsubSync?.();
-    searchExecution?.interrupt();
+    if (searchExecution !== null) {
+      searchExecution.interrupt();
+      searchExecution = null;
+      activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
+    }
   });
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
@@ -343,34 +348,17 @@
     activity.loadActivity();
   }
 
-  let reloadSearchOnPageShow = false;
-
   function applySearch(value: string): void {
     searchExecution?.interrupt();
     searchExecution = null;
-    reloadSearchOnPageShow = false;
     activity.setActivitySearch(value.trim() === "" ? undefined : value.trim());
     activity.syncToURL();
     activity.loadActivity();
   }
 
-  function flushPendingSearch(): void {
-    if (searchExecution === null) return;
-    searchExecution.interrupt();
-    searchExecution = null;
-    activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
-    activity.syncToURL();
-    reloadSearchOnPageShow = true;
-  }
-
-  function handlePageShow(event: PageTransitionEvent): void {
-    if (!event.persisted || !reloadSearchOnPageShow) return;
-    reloadSearchOnPageShow = false;
-    activity.loadActivity();
-  }
-
   function handleSearchInput(value: string): void {
     searchInput = value;
+    persistActivitySearchDraft(value);
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
@@ -658,8 +646,6 @@
       .join(" · ");
   }
 </script>
-
-<svelte:window onpagehide={flushPendingSearch} onpageshow={handlePageShow} />
 
 {#snippet authorFilterMenu()}
   <AuthorFilterMenu

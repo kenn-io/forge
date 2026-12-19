@@ -124,7 +124,13 @@
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
+  onDestroy(() => {
+    if (searchExecution !== null) {
+      searchExecution.interrupt();
+      searchExecution = null;
+      pulls.setSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
+    }
+  });
 
   function applySearch(value: string, submitted = false): void {
     searchExecution?.interrupt();

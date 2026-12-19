@@ -48,6 +48,20 @@ const ACTIVITY_SAFETY_CAP = 5000; // Matches itemapi.ActivitySafetyCap.
 const ACTIVITY_ITEM_TYPES_PARAM = "item_types";
 const ACTIVITY_EVENT_TYPES_PARAM = "event_types";
 
+export function persistActivitySearchDraft(value: string): void {
+  const trimmed = value.trim() || undefined;
+  writeSearchFilter("activity", trimmed);
+  const sp = new URLSearchParams(window.location.search);
+  if (trimmed) sp.set("search", trimmed);
+  else sp.delete("search");
+  const qs = sp.toString();
+  const path = window.location.pathname || "/";
+  const nextUrl = path + (qs ? `?${qs}` : "");
+  if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+    history.replaceState(history.state, "", nextUrl);
+  }
+}
+
 // Each event filter covers both its default-branch and its pull request events.
 const BRANCH_TYPE_FOR_EVENT: Partial<Record<string, string>> = {
   commit: "default_branch_commit",

@@ -57,11 +57,11 @@ for backend runtime rules.
   browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`). List search
   queries on Pulls, Issues, Activity, Worklists, Workspaces, and Actions also
   persist browser-locally per surface (`stores/search-filter.ts`) so reloads
-  keep both the text and its filtering effect: Pulls, Issues, Worklists,
-  Workspaces, and Actions write on input, while Activity flushes pending
-  debounced search on `pagehide` (reloading on BFCache `pageshow`). An explicit
-  Activity `?search=` URL param overrides stored search (empty `?search=` clears
-  saved storage; non-empty stays session-local to the link).
+  keep both the text and its filtering effect: all surfaces write on input
+  (Activity also syncs its `?search=` URL parameter on input), and debounced
+  list views commit pending search text into their store on cleanup/unmount. An
+  explicit Activity `?search=` URL param overrides stored search (empty
+  `?search=` clears saved storage; non-empty stays session-local to the link).
 - Repository pickers share the app's last successful catalog, honor
   server-authoritative `hidden_from_ui`, resolve selections by stable identity
   (never silently falling back to another repo on rename/missing), and preserve

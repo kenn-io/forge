@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
 import { withoutWorkspace } from "../testing/api-fixtures.js";
+import { readSearchFilter } from "../stores/search-filter.js";
 import { cycleLabelFilter as cycleLabel, type LabelFilters } from "../utils/label-filter.js";
 
 const runtimeCapture = vi.hoisted(() => ({ current: undefined as OwnedAppRuntime | undefined }));
@@ -1406,9 +1407,11 @@ describe("ActivityFeed notification rows", () => {
   });
 });
 
-describe("ActivityFeed search BFCache restore", () => {
+describe("ActivityFeed search draft persistence", () => {
   beforeEach(() => {
-    activitySearch.value = "";
+    localStorage.clear();
+    window.history.replaceState(null, "", "/?search=%40acme&range=30d");
+    activitySearch.value = "@acme";
     loadActivity.mockClear();
     setActivitySearch.mockClear();
     syncToURL.mockClear();
@@ -1416,27 +1419,37 @@ describe("ActivityFeed search BFCache restore", () => {
 
   afterEach(() => {
     cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
   });
 
-  it("reloads Activity on persisted pageshow after flushing a pending search on pagehide", async () => {
+  it("syncs storage and URL on input while debouncing fetch, and commits pending search on unmount", async () => {
+    const view = render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+
+    const input = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(input, { target: { value: "External" } });
+
+    expect(readSearchFilter("activity")).toBe("External");
+    expect(window.location.search).toBe("?search=External&range=30d");
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(setActivitySearch).toHaveBeenCalledWith("External");
+    expect(syncToURL).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+  });
+
+  it("clears storage and removes search from the URL immediately when input is emptied", async () => {
     render(ActivityFeed, { props: {} });
     loadActivity.mockClear();
 
     const input = screen.getByRole("searchbox", { name: "Search activity" });
-    await fireEvent.input(input, { target: { value: "@acme" } });
-    window.dispatchEvent(new Event("pagehide"));
+    await fireEvent.input(input, { target: { value: "" } });
 
-    expect(setActivitySearch).toHaveBeenCalledWith("@acme");
-    expect(syncToURL).toHaveBeenCalledTimes(1);
+    expect(readSearchFilter("activity")).toBeUndefined();
+    expect(window.location.search).toBe("?range=30d");
     expect(loadActivity).not.toHaveBeenCalled();
-
-    const restored = new Event("pageshow") as PageTransitionEvent;
-    Object.defineProperty(restored, "persisted", { value: true });
-    window.dispatchEvent(restored);
-    expect(loadActivity).toHaveBeenCalledTimes(1);
-
-    // Subsequent persisted pageshow without a new pending flush does not double-load.
-    window.dispatchEvent(restored);
-    expect(loadActivity).toHaveBeenCalledTimes(1);
   });
 });

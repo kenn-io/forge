@@ -91,7 +91,7 @@ async function mockSearchableEndpoints(page: Page) {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ members: [{ login: "alice" }] }),
+      body: JSON.stringify({ members: [{ login: "alice", platform_host: "github.com" }] }),
     });
   });
 
@@ -423,3 +423,55 @@ test("Issues, Activity, and Workspaces preserve search filters across reload", a
   await expect(page.getByText("Org member change")).toBeVisible();
   await expect(page.getByText("External patch")).toHaveCount(0);
 });
+
+for (const [layout, viewport] of [
+  ["desktop", { width: 1280, height: 800 }],
+  ["mobile", { width: 390, height: 844 }],
+] as const) {
+  test(`Activity (${layout}) preserves edits to a search URL when reloaded before debounce settles`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await mockSearchableEndpoints(page);
+
+    await page.goto("/?search=@acme");
+    const activitySearch = page.getByRole("searchbox", { name: "Search activity" });
+    await expect(activitySearch).toHaveValue("@acme");
+    await expect(page.getByText("Org member change")).toBeVisible();
+    await expect(page.getByText("External patch")).toHaveCount(0);
+
+    // Edit an existing non-empty ?search= URL and reload immediately before
+    // the 300ms debounce settles.
+    const editedReload = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        request.method() === "GET" &&
+        url.pathname === "/api/v1/activity" &&
+        url.searchParams.get("search") === "External"
+      );
+    });
+    await activitySearch.fill("External");
+    await page.reload();
+    await editedReload;
+
+    expect(new URL(page.url()).searchParams.get("search")).toBe("External");
+    await expect(activitySearch).toHaveValue("External");
+    await expect(page.getByText("External patch")).toBeVisible();
+    await expect(page.getByText("Org member change")).toHaveCount(0);
+
+    // Clearing the search and reloading before debounce settles also clears
+    // both the URL param and saved storage.
+    const clearedReload = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return request.method() === "GET" && url.pathname === "/api/v1/activity" && !url.searchParams.has("search");
+    });
+    await activitySearch.fill("");
+    await page.reload();
+    await clearedReload;
+
+    expect(new URL(page.url()).searchParams.has("search")).toBe(false);
+    await expect(activitySearch).toHaveValue("");
+    await expect(page.getByText("Org member change")).toBeVisible();
+    await expect(page.getByText("External patch")).toBeVisible();
+  });
+}

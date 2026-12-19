@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Effect } from "effect";
   import { pollWhileVisible } from "../effect/poll-while-visible.js";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import {
     Button,
@@ -112,35 +112,42 @@
     });
   }
 
+  function commitPendingSearch(targetListType: "mrs" | "issues"): void {
+    if (searchExecution === null) return;
+    searchExecution.interrupt();
+    searchExecution = null;
+    const q = searchInput.trim() || undefined;
+    if (targetListType === "mrs") pulls.setSearchQuery(q);
+    else issues.setIssueSearchQuery(q);
+  }
+
   $effect(() => {
+    const activeListType = listType;
     const identity = listIdentity;
     const parked = takeMobileListPosition(identity);
     pageLimit = parked?.pageLimit ?? 30;
     pendingScrollTop = parked?.scrollTop ?? null;
     paginationArmed = true;
     filtersExpanded = false;
-    searchInput = untrack(() => listType === "mrs"
+    searchInput = untrack(() => activeListType === "mrs"
       ? pulls.getSearchQuery() ?? ""
       : issues.getIssueSearchQuery() ?? "");
     const execution = untrack(() => runtime.runCommand(
       pollWhileVisible(Effect.sync(loadList), "15 seconds", { immediate: true }),
       {
         operation: "poll focus list",
-        safeContext: { listType, identity },
+        safeContext: { listType: activeListType, identity },
         onFailure: () => {},
       },
     ));
     const unsubscribeSync = sync.subscribeSyncCompleteWithoutLiveUpdates(loadList);
 
     return () => {
-      searchExecution?.interrupt();
-      searchExecution = null;
+      commitPendingSearch(activeListType);
       execution.interrupt();
       unsubscribeSync();
     };
   });
-
-  onDestroy(() => searchExecution?.interrupt());
 
   function applySearch(value: string, submitted = false): void {
     searchExecution?.interrupt();

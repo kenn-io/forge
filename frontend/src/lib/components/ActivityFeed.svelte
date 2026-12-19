@@ -19,6 +19,7 @@
   import type { AppExecution } from "../app/runtime.js";
   import { getAppRuntime } from "../app/runtime-context.js";
   import { getStores, getNavigate } from "../context.js";
+  import { persistActivitySearchDraft } from "../stores/activity.svelte.js";
   import ActivityThreaded from "./ActivityThreaded.svelte";
   import ListEndItem from "./sidebar/ListEndItem.svelte";
   import {
@@ -159,37 +160,24 @@
 
   onDestroy(() => {
     unsubSync?.();
-    debounceExecution?.interrupt();
+    if (debounceExecution !== null) {
+      debounceExecution.interrupt();
+      debounceExecution = null;
+      activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
+    }
   });
-
-  let reloadSearchOnPageShow = false;
 
   function applySearch(val: string): void {
     debounceExecution?.interrupt();
     debounceExecution = null;
-    reloadSearchOnPageShow = false;
     activity.setActivitySearch(val.trim() === "" ? undefined : val.trim());
     activity.syncToURL();
     activity.loadActivity();
   }
 
-  function flushPendingSearch(): void {
-    if (debounceExecution === null) return;
-    debounceExecution.interrupt();
-    debounceExecution = null;
-    activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
-    activity.syncToURL();
-    reloadSearchOnPageShow = true;
-  }
-
-  function handlePageShow(event: PageTransitionEvent): void {
-    if (!event.persisted || !reloadSearchOnPageShow) return;
-    reloadSearchOnPageShow = false;
-    activity.loadActivity();
-  }
-
   function handleSearchInput(val: string): void {
     searchInput = val;
+    persistActivitySearchDraft(val);
     debounceExecution?.interrupt();
     debounceExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
@@ -452,8 +440,6 @@
   }
 
 </script>
-
-<svelte:window onpagehide={flushPendingSearch} onpageshow={handlePageShow} />
 
 {#snippet authorFilterMenu()}
   <AuthorFilterMenu

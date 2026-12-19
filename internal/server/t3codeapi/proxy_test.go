@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -47,9 +48,8 @@ func TestPanelSessionFailure(t *testing.T) { //nolint:paralleltest // captures t
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	client := t3code.NewClient("", t3code.WithRuntimeStateReader(func(string) (*t3code.RuntimeState, error) {
-		return nil, fmt.Errorf("%w: private details", t3code.ErrServerUnavailable)
-	}))
+	home := filepath.Join(t.TempDir(), "T3 & Demo")
+	client := t3code.NewClient("", t3code.WithT3Home(home))
 	h := NewHandlers(client, "/")
 	h.CheckOrigin = func(w http.ResponseWriter, r *http.Request) bool {
 		return streamapi.CheckOriginForAnyMethod(w, r, false)
@@ -65,11 +65,30 @@ func TestPanelSessionFailure(t *testing.T) { //nolint:paralleltest // captures t
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
-	assert.Contains(t, string(body), `name="forge-t3-error" content="server"`)
-	assert.NotContains(t, string(body), "private")
+	assert.Contains(t, string(body), `name="forge-t3-error" content="missing"`)
+	assert.Contains(t, string(body), `data-runtime="`+html.EscapeString(t3code.RuntimePath(home))+`"`)
+	assert.NotContains(t, string(body), "private-thread")
 	assert.Contains(t, logs.String(), "T3 Code panel failed")
-	assert.Contains(t, logs.String(), "reason=server")
-	assert.NotContains(t, logs.String(), "private")
+	assert.Contains(t, logs.String(), "reason=missing")
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/.well-known/t3/environment", r.URL.Path)
+		http.Error(w, "private-response", http.StatusForbidden)
+	}))
+	t.Cleanup(upstream.Close)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "userdata"), 0o755))
+	state := fmt.Sprintf(`{"pid":%d,"port":3773,"origin":%q}`, os.Getpid(), upstream.URL)
+	require.NoError(t, os.WriteFile(t3code.RuntimePath(home), []byte(state), 0o600))
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `content="environment" data-status="403"`)
+	assert.Contains(t, string(body), `data-origin="`+upstream.URL+`"`)
+	assert.NotContains(t, string(body), "private-response")
+	assert.Contains(t, logs.String(), "origin="+upstream.URL)
+	assert.NotContains(t, logs.String(), "private-")
 }
 
 func TestProxyHTTPAndWebSocket(t *testing.T) {

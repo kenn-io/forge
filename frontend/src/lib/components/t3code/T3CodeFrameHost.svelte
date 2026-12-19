@@ -155,34 +155,49 @@
     // Never surface a response body or a navigation URL. Both can carry
     // prompts and credentials, including on pages served by another proxy.
     const marker = doc.querySelector<HTMLMetaElement>('meta[name="forge-t3-error"]');
+    failPanel(panelError(marker), marker);
+  }
+
+  function panelError(marker: HTMLMetaElement | null): string {
     const code = Number(marker?.dataset.status);
     const http = Number.isInteger(code) && code >= 100 && code <= 599 ? ` (HTTP ${code})` : "";
     switch (marker?.content) {
-      case "server":
-        return failPanel("Forge could not reach T3 Code. Check that it runs on the Forge host under the same user account.");
+      case "missing":
+        return "Forge couldn’t find T3 Code’s runtime file. Start T3 Code on the Forge host and check that both use the same account and T3CODE_HOME.";
+      case "stopped":
+        return "The process listed in T3 Code’s runtime file has stopped. Start T3 Code again on the Forge host.";
+      case "runtime":
+        return "Forge couldn’t read T3 Code’s runtime file. Check the Forge account’s file permissions.";
+      case "invalid":
+        return "T3 Code’s runtime file is invalid. Restart T3 Code to refresh it.";
+      case "environment":
+        return `The T3 Code server check failed${http}. On the Forge host, test the address in Diagnostics.`;
       case "cli":
-        return failPanel("Forge could not find the t3 CLI. Install it on the Forge host or add it to Forge’s PATH.");
+        return "Forge found the server but couldn’t find the t3 CLI for pairing. Install the CLI or add it to Forge’s PATH.";
+      case "pair":
+        return "Forge couldn’t get a pairing token from the t3 CLI. Run the launcher listed in Diagnostics with --version as the Forge user.";
+      case "validate":
+        return `Forge couldn’t check its saved session at /api/auth/session${http}. Check the T3 Code server logs.`;
+      case "exchange":
+        return `Forge couldn’t sign in at /api/auth/browser-session${http}. Check that the CLI and server use the same T3CODE_HOME.`;
       case "protocol":
-        return failPanel("This T3 Code server does not support protocol v2. Check the installed versions of Forge and T3 Code.");
-      case "session":
-      case "renew":
-        return failPanel("Forge could not establish a T3 Code session. Check that both use the same T3CODE_HOME and user account.");
+        return "This server doesn’t support orchestration protocol v2. Check for updates to Forge and T3 Code.";
       case "timeout":
-        return failPanel("T3 Code took too long to respond.");
+        return "T3 Code took too long to return the chat page. Check the local server’s response time.";
       case "request":
-        return failPanel("Forge could not connect to T3 Code to load the chat.");
+        return "Forge lost contact with T3 Code while loading the chat. Check that the local server still responds.";
       case "read":
-        return failPanel("Forge could not read the entire chat page.");
+        return "Forge could not read the entire chat page.";
       case "tooLarge":
-        return failPanel("The chat page exceeded Forge’s size limit.");
+        return "The chat page exceeded Forge’s size limit.";
       case "upstream":
-        return failPanel(`T3 Code returned an error${http} instead of the chat page.`);
+        return `T3 Code returned an error${http} instead of the chat page. Check the T3 Code server logs.`;
       case "framePolicy":
-        return failPanel(`Forge did not recognize the chat page’s framing policy${http}. Check for updates to Forge and T3 Code.`);
+        return `The chat page${http} lacks the expected Content-Security-Policy of frame-ancestors 'none'. Check for updates to Forge and T3 Code.`;
       case "unexpectedPage":
-        return failPanel(`T3 Code did not return the chat page${http}.`);
+        return `T3 Code did not return the chat page${http}. Check that its server is serving the web app.`;
       default:
-        failPanel("The page is missing the T3 Code embed script. Check whether a reverse proxy is intercepting /api/t3code/.");
+        return "The page is missing the T3 Code embed script. Check whether a reverse proxy is intercepting /api/t3code/.";
     }
   }
 
@@ -190,9 +205,15 @@
     failPanel("The browser could not open the chat frame. Check the browser console for blocked requests.");
   }
 
-  function failPanel(error: string): void {
+  function failPanel(error: string, marker?: HTMLMetaElement | null): void {
     console.warn("T3 Code panel failed", error);
-    setT3CodeFrameStatus({ error });
+    setT3CodeFrameStatus({
+      error,
+      runtime: marker?.dataset.runtime,
+      origin: marker?.dataset.origin,
+      cli: marker?.dataset.cli,
+      searched: marker?.dataset.searched,
+    });
   }
 
   const frameAttachment: Attachment<HTMLIFrameElement> = (node) => {

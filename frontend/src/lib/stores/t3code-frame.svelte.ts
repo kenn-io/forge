@@ -9,7 +9,16 @@ import type { SessionHostKey } from "./session-host.svelte.ts";
  * it, and switches threads in place instead of booting T3 Code once per thread.
  */
 
-export type T3CodeFrameStatus = "loading" | "loaded" | { error: string };
+export type T3CodeFrameStatus =
+  | "loading"
+  | "loaded"
+  | {
+      error: string;
+      runtime?: string | undefined;
+      origin?: string | undefined;
+      cli?: string | undefined;
+      searched?: string | undefined;
+    };
 
 let status = $state<T3CodeFrameStatus>("loading");
 // Sessions on screen, most recently shown last. The last one owns the frame:

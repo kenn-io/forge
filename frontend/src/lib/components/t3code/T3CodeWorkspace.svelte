@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Button, Disclosure, Spinner } from "@kenn-io/kit-ui";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import type { SessionHostKey } from "../../stores/session-host.svelte.ts";
   import {
     claimT3CodeFrame,
@@ -93,15 +94,32 @@
       <p>T3 Code thread metadata is missing for {label}.</p>
     </div>
   {:else if typeof status === "object"}
-    <div class="t3code-empty" role="alert">
-      <p><strong>Could not load the T3 Code chat</strong></p>
+    <div class="t3code-error" role="alert">
+      <h3><CircleAlertIcon size={16} color="var(--accent-red)" />Could not load the T3 Code chat</h3>
       <p>{status.error}</p>
-      <p>The agent may still be running. Open the thread in T3 Code or retry here without starting another agent.</p>
+      <p>The agent may still be running. Retry here or open the same thread in T3 Code.</p>
       <Button onclick={retryT3CodeFrame}>Retry</Button>
-      <Disclosure title="Diagnostics" variant="plain">
-        <p>Check the thread on the Forge host with <code>t3 thread show</code> followed by its ID <code>{threadId}</code>.</p>
-        <p>Search the Forge logs and browser console for <code>T3 Code panel failed</code>.</p>
-        <p>For a background service, run <code>t3 service status</code> to see its health and log path.</p>
+      <Disclosure class="t3code-diagnostics" title="Diagnostics" variant="plain">
+        {#if status.runtime}
+          <p><strong>Runtime file</strong> · Check the PID, port and loopback address.</p>
+          <code>{status.runtime}</code>
+        {:else}
+          <p>Forge looks for userdata/server-runtime.json in T3CODE_HOME (default ~/.t3) on the Forge host.</p>
+        {/if}
+        {#if status.origin}
+          <p><strong>Server check</strong> · Open on the Forge host. Expect HTTP 200 with a nonempty <span>environmentId</span> and <span>orchestrationProtocolVersion</span> 2.</p>
+          <code>{status.origin}/.well-known/t3/environment</code>
+        {:else}
+          <p>Forge needs a live process and a local address before it can check the server.</p>
+        {/if}
+        {#if status.cli}
+          <p><strong>Pairing</strong> · Forge runs <span>t3 pair</span> with this launcher.</p>
+          <code>{status.cli}</code>
+        {:else if status.searched}
+          <p><strong>Pairing</strong> · Forge couldn’t find t3 on PATH or at these locations.</p>
+          <code>{status.searched}</code>
+        {/if}
+        <p>Search Forge logs for <span>T3 Code panel failed</span>. For service logs, run <span>t3 service status</span>.</p>
       </Disclosure>
     </div>
   {:else if status === "loading"}
@@ -149,14 +167,62 @@
     text-align: center;
   }
 
-  .t3code-empty[role="alert"] {
-    justify-content: safe center;
+  .t3code-error {
+    max-width: 34rem;
+    padding: var(--space-7);
     overflow: auto;
     overflow-wrap: anywhere;
+    text-align: left;
+    color: var(--text-secondary);
+    font-size: var(--font-size-md);
+    line-height: 1.5;
   }
 
-  .t3code-empty p + p {
-    padding-top: var(--space-2);
+  .t3code-error h3 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    margin: 0;
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+  }
+
+  .t3code-error p {
+    margin: var(--space-4) 0;
+  }
+
+  .t3code-error > p:last-of-type {
+    margin-bottom: var(--space-6);
+  }
+
+  .t3code-error :global(.t3code-diagnostics) {
+    margin-top: var(--space-6);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border-muted);
+  }
+
+  .t3code-error strong {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .t3code-error span {
+    display: inline-block;
+    max-width: 100%;
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+  }
+
+  .t3code-error code {
+    display: block;
+    padding: var(--space-3) var(--space-4);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    white-space: pre-wrap;
+    user-select: all;
   }
 
   .t3code-empty p {

@@ -65,6 +65,25 @@ var (
 	errRPCNotSent = errors.New("T3 Code RPC was not sent")
 )
 
+// SessionError identifies the failed connection step without exposing the
+// underlying error (which can include CLI output) to the embedded panel.
+type SessionError struct {
+	Step   string
+	Origin string
+	Status int
+	Err    error
+}
+
+func (e *SessionError) Error() string { return e.Err.Error() }
+func (e *SessionError) Unwrap() error { return e.Err }
+
+func sessionFailure(step, origin string, err error) error {
+	if _, ok := errors.AsType[*SessionError](err); ok {
+		return err
+	}
+	return &SessionError{Step: step, Origin: origin, Err: err}
+}
+
 // RPCFailureError is a T3 Code RPC that T3 answered with a failure.
 type RPCFailureError struct {
 	Tag, Cause string
@@ -212,7 +231,7 @@ func (c *Client) CheckAvailable() (bool, string) {
 	if err != nil {
 		return false, "T3 Code server is not running"
 	}
-	if resolveT3Binary(home, state) == "" {
+	if bin, _ := resolveT3Binary(home, state); bin == "" {
 		return false, ErrCLIUnavailable.Error()
 	}
 	return true, ""
@@ -242,9 +261,9 @@ func (c *Client) ServerAbsent() bool {
 	return errors.Is(err, ErrServerUnavailable)
 }
 
-// ResolveBinary returns the t3 CLI for the host's T3 Code server, or "" when
-// none is found.
-func (c *Client) ResolveBinary() string {
+// ResolveBinary returns the local t3 CLI. If none is found it returns the
+// paths Forge checked in addition to searching PATH.
+func (c *Client) ResolveBinary() (string, []string) {
 	home := c.Home()
 	state, err := c.readState(home)
 	if err != nil {
@@ -283,11 +302,11 @@ func (c *Client) revalidateOrPair(ctx context.Context, forceRePair bool) (*Sessi
 	home := c.Home()
 	state, err := c.readState(home)
 	if err != nil {
-		return nil, err
+		return nil, sessionFailure("runtime", "", err)
 	}
 	desc, err := c.fetchDescriptor(ctx, state.Origin)
 	if err != nil {
-		return nil, err
+		return nil, sessionFailure("environment", state.Origin, err)
 	}
 
 	if c.session == nil {
@@ -301,7 +320,7 @@ func (c *Client) revalidateOrPair(ctx context.Context, forceRePair bool) (*Sessi
 		if err != nil {
 			// A failed check says nothing about the cookie, so do not mint a
 			// new T3 session for it.
-			return nil, fmt.Errorf("check T3 Code session: %w", err)
+			return nil, sessionFailure("validate", state.Origin, fmt.Errorf("check T3 Code session: %w", err))
 		}
 		if valid {
 			s.PID = state.PID
@@ -312,11 +331,11 @@ func (c *Client) revalidateOrPair(ctx context.Context, forceRePair bool) (*Sessi
 
 	token, err := c.pairToken(ctx, home, state)
 	if err != nil {
-		return nil, err
+		return nil, sessionFailure("pair", state.Origin, err)
 	}
 	cookieName, cookieValue, err := c.exchangePairingToken(ctx, state.Origin, token)
 	if err != nil {
-		return nil, err
+		return nil, sessionFailure("exchange", state.Origin, err)
 	}
 	session := &Session{
 		Origin:        state.Origin,
@@ -387,27 +406,32 @@ func (c *Client) savePersistedSessionLocked(session *Session) {
 	_ = atomicfile.WriteFile(c.sessionPath, data, atomicfile.WithPerm(0o600))
 }
 
+// RuntimePath is the server record Forge reads for local discovery.
+func RuntimePath(home string) string {
+	return filepath.Join(home, "userdata", "server-runtime.json")
+}
+
 func (c *Client) defaultReadRuntimeState(home string) (*RuntimeState, error) {
-	path := filepath.Join(home, "userdata", "server-runtime.json")
+	path := RuntimePath(home)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrServerUnavailable
+			return nil, &SessionError{Step: "missing", Err: ErrServerUnavailable}
 		}
 		return nil, fmt.Errorf("read T3 Code runtime state: %w", err)
 	}
 	var state RuntimeState
 	if err := json.Unmarshal(data, &state); err != nil {
-		return nil, fmt.Errorf("decode T3 Code runtime state: %w", err)
+		return nil, &SessionError{Step: "invalid", Err: fmt.Errorf("decode T3 Code runtime state: %w", err)}
 	}
 	if state.PID <= 0 || state.Port < 1 || state.Port > 65535 || !IsLoopbackOrigin(state.Origin) {
 		// Malformed state does not show that the server is gone.
-		return nil, errors.New("T3 Code runtime state is malformed")
-	}
-	if c.pidAliveFn != nil && !c.pidAliveFn(state.PID) {
-		return nil, ErrServerUnavailable
+		return nil, &SessionError{Step: "invalid", Err: errors.New("T3 Code runtime state is malformed")}
 	}
 	state.Origin = strings.TrimRight(state.Origin, "/")
+	if c.pidAliveFn != nil && !c.pidAliveFn(state.PID) {
+		return nil, &SessionError{Step: "stopped", Origin: state.Origin, Err: ErrServerUnavailable}
+	}
 	return &state, nil
 }
 
@@ -437,7 +461,7 @@ func (c *Client) fetchDescriptor(ctx context.Context, origin string) (*Environme
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("T3 Code environment probe returned HTTP %d", resp.StatusCode)
+		return nil, &SessionError{Step: "environment", Origin: origin, Status: resp.StatusCode, Err: fmt.Errorf("T3 Code environment probe returned HTTP %d", resp.StatusCode)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -477,7 +501,7 @@ func (c *Client) validateSession(ctx context.Context, origin, cookieHeader strin
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("T3 Code session check returned HTTP %d", resp.StatusCode)
+		return false, &SessionError{Step: "validate", Origin: origin, Status: resp.StatusCode, Err: fmt.Errorf("T3 Code session check returned HTTP %d", resp.StatusCode)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
@@ -497,7 +521,7 @@ func (c *Client) defaultMintPairToken(
 	home string,
 	state *RuntimeState,
 ) (string, error) {
-	bin := resolveT3Binary(home, state)
+	bin, _ := resolveT3Binary(home, state)
 	if bin == "" {
 		return "", ErrCLIUnavailable
 	}
@@ -507,7 +531,7 @@ func (c *Client) defaultMintPairToken(
 	if home != "" {
 		args = append(args, "--base-dir", home)
 	}
-	cmd := procutil.CommandContext(pairCtx, bin, args...)
+	cmd := CLICommand(pairCtx, bin, args...)
 	// Only stderr goes into the error: stdout carries the pairing token.
 	output, err := cmd.Output()
 	if err != nil {
@@ -543,35 +567,51 @@ func ParsePairToken(output string) string {
 	return ""
 }
 
-func resolveT3Binary(home string, state *RuntimeState) string {
+func resolveT3Binary(home string, state *RuntimeState) (string, []string) {
+	var searched []string
+	check := func(path string) bool {
+		searched = append(searched, path)
+		return isExecutable(path)
+	}
 	if state != nil {
 		ver := strings.TrimSpace(state.ServerVersion)
 		if ver != "" && safeVersionRE.MatchString(ver) && !strings.Contains(ver, "..") {
 			candidate := filepath.Join(home, "runtime", "versions", ver, "t3")
-			if isExecutable(candidate) {
-				return candidate
+			if runtime.GOOS == "windows" && check(candidate+".exe") {
+				return candidate + ".exe", nil
+			}
+			if check(candidate) {
+				return candidate, nil
 			}
 		}
 		if runtime.GOOS == "linux" && state.PID > 0 {
 			if target, err := filepath.EvalSymlinks(fmt.Sprintf("/proc/%d/exe", state.PID)); err == nil {
-				if filepath.Base(target) == "t3" && isExecutable(target) {
-					return target
+				if filepath.Base(target) == "t3" && check(target) {
+					return target, nil
 				}
 			}
 		}
 	}
-	// The T3 Code desktop app runs its server inside the app, not as a t3
-	// binary, and writes a launcher for its bundled CLI to <home>/bin. On
-	// Windows that launcher is a batch file, which Forge does not run.
-	if runtime.GOOS != "windows" {
-		if candidate := filepath.Join(home, "bin", "t3"); isExecutable(candidate) {
-			return candidate
-		}
+	// The desktop app writes its bundled CLI launcher outside the daemon's PATH.
+	launcher := filepath.Join(home, "bin", "t3")
+	if runtime.GOOS == "windows" {
+		launcher += ".cmd"
+	}
+	if check(launcher) {
+		return launcher, nil
 	}
 	if resolved, err := exec.LookPath("t3"); err == nil {
-		return resolved
+		return resolved, nil
 	}
-	return ""
+	// install.ps1 only updates PATH for the installing shell.
+	if runtime.GOOS == "windows" {
+		if profile, err := os.UserHomeDir(); err == nil {
+			if shim := filepath.Join(profile, ".local", "bin", "t3.cmd"); check(shim) {
+				return shim, nil
+			}
+		}
+	}
+	return "", searched
 }
 
 func isExecutable(path string) bool {
@@ -605,7 +645,7 @@ func (c *Client) exchangePairingToken(
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("T3 Code rejected pairing token (HTTP %d)", resp.StatusCode)
+		return "", "", &SessionError{Step: "exchange", Origin: origin, Status: resp.StatusCode, Err: fmt.Errorf("T3 Code rejected pairing token (HTTP %d)", resp.StatusCode)}
 	}
 	cookies := resp.Cookies()
 	for _, cookie := range cookies {

@@ -109,14 +109,17 @@ describe("T3CodeWorkspace", () => {
 
     serveFrame(
       frame(),
-      '<head><meta name="forge-t3-error" content="upstream" data-status="503"></head><body></body>',
+      '<head><meta name="forge-t3-error" content="upstream" data-status="503" data-runtime="/demo/.t3/userdata/server-runtime.json" data-origin="http://127.0.0.1:3773" data-cli="/demo/.t3/bin/t3"></head><body></body>',
       "/api/t3code/env-local/thread-123?forge-embed",
     );
     await fireEvent.load(frame());
 
     expect(screen.getByRole("alert").textContent).toContain("HTTP 503");
     await fireEvent.click(screen.getByText("Diagnostics"));
-    expect(screen.getByText("thread-123")).toBeTruthy();
+    expect(screen.getByText("/demo/.t3/userdata/server-runtime.json")).toBeTruthy();
+    expect(screen.getByText("http://127.0.0.1:3773/.well-known/t3/environment")).toBeTruthy();
+    expect(screen.getByText("/demo/.t3/bin/t3")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).not.toContain("thread-123");
     expect(screen.getByText("t3 service status")).toBeTruthy();
     expect(onConnectionChange).toHaveBeenCalledWith(false);
     expect(onConnectionChange).not.toHaveBeenCalledWith(true);
@@ -135,9 +138,15 @@ describe("T3CodeWorkspace", () => {
 
   it("explains how to fix a missing CLI when the server is already running", async () => {
     const { frame } = renderWorkspace();
-    serveFrame(frame(), '<meta name="forge-t3-error" content="cli">', frame().src);
+    serveFrame(
+      frame(),
+      '<meta name="forge-t3-error" content="cli" data-searched="C:\\Demo\\.t3\\runtime\\versions\\0.1.16\\t3.exe&#10;C:\\Demo\\.t3\\bin\\t3.cmd">',
+      frame().src,
+    );
     await fireEvent.load(frame());
     expect(screen.getByRole("alert").textContent).toContain("Forge’s PATH");
+    await fireEvent.click(screen.getByText("Diagnostics"));
+    expect(screen.getByRole("alert").textContent).toContain("C:\\Demo\\.t3\\bin\\t3.cmd");
   });
 
   it("diagnoses an unrecognized page without exposing its contents or URL", async () => {

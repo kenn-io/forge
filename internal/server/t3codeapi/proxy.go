@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -145,12 +146,12 @@ func (h *Handlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
-		writeProxyError(w, r, "session", err)
+		h.writeProxyError(w, r, "", "session", err)
 		return
 	}
 	resp, err := h.doUpstreamHTTP(r, session)
 	if err != nil {
-		writeProxyError(w, r, "request", err)
+		h.writeProxyError(w, r, session.Origin, "request", err)
 		return
 	}
 	// T3 Code answers a cookie it no longer accepts with 401, or with 200
@@ -166,12 +167,13 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 		resp.Body.Close()
 		retrySession, retryErr := h.Client.EnsureSession(r.Context(), true)
 		if retryErr != nil {
-			writeProxyError(w, r, "renew", retryErr)
+			h.writeProxyError(w, r, "", "renew", retryErr)
 			return
 		}
-		resp, err = h.doUpstreamHTTP(r, retrySession)
+		session = retrySession
+		resp, err = h.doUpstreamHTTP(r, session)
 		if err != nil {
-			writeProxyError(w, r, "request", err)
+			h.writeProxyError(w, r, session.Origin, "request", err)
 			return
 		}
 	}
@@ -193,7 +195,7 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 		} else if strings.Contains(contentType, "text/html") {
 			reason = "framePolicy"
 		}
-		writePanelError(w, r, http.StatusBadGateway, reason, resp.StatusCode)
+		h.writePanelError(w, r, http.StatusBadGateway, t3code.SessionError{Step: reason, Origin: session.Origin, Status: resp.StatusCode})
 		return
 	}
 	// Only T3 Code's own stylesheets point at its root; a stylesheet served
@@ -210,11 +212,11 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	if rewriting {
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRewrittenBodyBytes+1))
 		if readErr != nil {
-			writeProxyError(w, r, "read", errors.New("failed to read T3 Code response"))
+			h.writeProxyError(w, r, session.Origin, "read", errors.New("failed to read T3 Code response"))
 			return
 		}
 		if len(body) > maxRewrittenBodyBytes {
-			writeProxyError(w, r, "tooLarge", errors.New("T3 Code response exceeded rewrite limit"))
+			h.writeProxyError(w, r, session.Origin, "tooLarge", errors.New("T3 Code response exceeded rewrite limit"))
 			return
 		}
 		proxyBase := h.effectiveProxyBase()
@@ -307,7 +309,7 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
-		writeProxyError(w, r, "session", err)
+		h.writeProxyError(w, r, "", "session", err)
 		return
 	}
 	upstreamConn, resp, err := h.dialUpstreamWS(r.Context(), r, session)
@@ -543,35 +545,44 @@ func isPanelRequest(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.RawQuery == "forge-embed"
 }
 
-func writeProxyError(w http.ResponseWriter, r *http.Request, stage string, err error) {
+func (h *Handlers) writeProxyError(w http.ResponseWriter, r *http.Request, origin, stage string, err error) {
 	status := http.StatusBadGateway
-
-	switch {
-	case errors.Is(err, t3code.ErrServerUnavailable):
-		status, stage = http.StatusServiceUnavailable, "server"
-	case errors.Is(err, t3code.ErrCLIUnavailable):
-		status, stage = http.StatusServiceUnavailable, "cli"
-	case errors.Is(err, t3code.ErrUnsupportedProtocol):
-		stage = "protocol"
-	case errors.Is(err, context.DeadlineExceeded):
-		stage = "timeout"
+	if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrCLIUnavailable) {
+		status = http.StatusServiceUnavailable
 	}
 	if !isPanelRequest(r) {
 		http.Error(w, err.Error(), status)
 		return
 	}
-	writePanelError(w, r, status, stage, 0)
+	failure := t3code.SessionError{Step: stage, Origin: origin}
+	if connection, ok := errors.AsType[*t3code.SessionError](err); ok {
+		failure = *connection
+	}
+	switch {
+	case errors.Is(err, t3code.ErrCLIUnavailable):
+		failure.Step = "cli"
+	case errors.Is(err, t3code.ErrUnsupportedProtocol):
+		failure.Step = "protocol"
+	case failure.Step == "request" && errors.Is(err, context.DeadlineExceeded):
+		failure.Step = "timeout"
+	}
+	h.writePanelError(w, r, status, failure)
 }
 
-// A frame's load event hides the HTTP status. Return only Forge's own
-// diagnostic fields. URLs, CLI errors and upstream bodies can contain secrets.
-func writePanelError(w http.ResponseWriter, r *http.Request, status int, reason string, upstreamStatus int) {
-	slog.WarnContext(r.Context(), "T3 Code panel failed", "reason", reason, "status", status, "upstream_status", upstreamStatus)
+// The frame's load event hides the response status. Share only discovery
+// metadata, never the request URL, cookie, pairing output or response body.
+func (h *Handlers) writePanelError(w http.ResponseWriter, r *http.Request, status int, failure t3code.SessionError) {
+	path := t3code.RuntimePath(h.Client.Home())
+	cli, searched := h.Client.ResolveBinary()
+	slog.WarnContext(r.Context(), "T3 Code panel failed",
+		"reason", failure.Step, "status", status, "upstream_status", failure.Status,
+		"runtime_file", path, "origin", failure.Origin, "cli", cli, "searched", searched)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	applyEmbedFrameHeaders(w.Header())
 	w.WriteHeader(status)
-	_, _ = fmt.Fprintf(w, `<!doctype html><meta name="forge-t3-error" content="%s" data-status="%d">`, reason, upstreamStatus)
+	_, _ = fmt.Fprintf(w, `<!doctype html><meta name="forge-t3-error" content="%s" data-status="%d" data-runtime="%s" data-origin="%s" data-cli="%s" data-searched="%s">`,
+		html.EscapeString(failure.Step), failure.Status, html.EscapeString(path), html.EscapeString(failure.Origin), html.EscapeString(cli), html.EscapeString(strings.Join(searched, "\n")))
 }
 
 var (

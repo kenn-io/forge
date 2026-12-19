@@ -75,8 +75,17 @@ function issue(number: number, title: string, author: string) {
   };
 }
 
+const workspaceRepo = {
+  provider: "github",
+  platform_host: "github.com",
+  owner: "acme",
+  name: "widgets",
+  repo_path: "acme/widgets",
+};
+
 async function mockSearchableEndpoints(page: Page) {
   await mockApi(page);
+  const activityTime = new Date().toISOString();
 
   await page.route("**/api/v1/repos/github-org-members**", async (route) => {
     await route.fulfill({
@@ -120,56 +129,110 @@ async function mockSearchableEndpoints(page: Page) {
 
   await page.route("**/api/v1/activity**", async (route) => {
     const url = new URL(route.request().url());
-    if (route.request().method() !== "GET" || url.pathname !== "/api/v1/activity") {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    if (url.pathname.endsWith("/thread-events")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [], capped: false }),
+      });
+      return;
+    }
+    if (url.pathname !== "/api/v1/activity") {
       await route.fallback();
       return;
     }
     const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
     const items = [
       {
-        id: "pr:10",
-        activity_type: "new_pr",
+        id: "comment:10",
+        cursor: "comment:10",
+        activity_type: "comment",
+        author: "alice",
         item_type: "pr",
         item_number: 10,
         item_title: "Org member change",
         item_state: "open",
         item_author: "alice",
-        actor: "alice",
+        item_url: "https://github.com/acme/widgets/pull/10",
         body_preview: "Opened PR",
-        created_at: "2026-03-30T14:00:00Z",
-        activity_url: "https://github.com/acme/widgets/pull/10",
+        created_at: activityTime,
+        platform_host: "github.com",
+        repo_owner: "acme",
+        repo_name: "widgets",
         repo,
       },
       {
-        id: "pr:11",
-        activity_type: "new_pr",
+        id: "comment:11",
+        cursor: "comment:11",
+        activity_type: "comment",
+        author: "outsider",
         item_type: "pr",
         item_number: 11,
         item_title: "External patch",
         item_state: "open",
         item_author: "outsider",
-        actor: "outsider",
+        item_url: "https://github.com/acme/widgets/pull/11",
         body_preview: "Opened PR",
-        created_at: "2026-03-30T13:00:00Z",
-        activity_url: "https://github.com/acme/widgets/pull/11",
+        created_at: activityTime,
+        platform_host: "github.com",
+        repo_owner: "acme",
+        repo_name: "widgets",
         repo,
       },
     ];
-    const filtered = !search
-      ? items
-      : search === "@acme"
-        ? items.filter((item) => item.item_author === "alice")
-        : items.filter((item) => item.item_title.toLowerCase().includes(search));
+    const subjects = [
+      {
+        activity_at: activityTime,
+        item_number: 10,
+        item_state: "open",
+        item_title: "Org member change",
+        item_type: "pr",
+        item_url: "https://github.com/acme/widgets/pull/10",
+        item_author: "alice",
+        platform_host: "github.com",
+        repo_owner: "acme",
+        repo_name: "widgets",
+        repo,
+      },
+      {
+        activity_at: activityTime,
+        item_number: 11,
+        item_state: "open",
+        item_title: "External patch",
+        item_type: "pr",
+        item_url: "https://github.com/acme/widgets/pull/11",
+        item_author: "outsider",
+        platform_host: "github.com",
+        repo_owner: "acme",
+        repo_name: "widgets",
+        repo,
+      },
+    ];
+    const matchesSearch = (entry: { item_author: string; item_title: string }) =>
+      !search
+        ? true
+        : search === "@acme"
+          ? entry.item_author === "alice"
+          : entry.item_title.toLowerCase().includes(search);
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ items: filtered, item_activity: [], capped: false }),
+      body: JSON.stringify({
+        items: items.filter(matchesSearch),
+        item_activity: subjects.filter(matchesSearch),
+        item_activity_capped: false,
+        capped: false,
+      }),
     });
   });
 
-  await page.route("**/api/v1/workspaces**", async (route) => {
+  await page.route("**/api/v1/snapshot**", async (route) => {
     const url = new URL(route.request().url());
-    if (route.request().method() !== "GET" || url.pathname !== "/api/v1/workspaces") {
+    if (route.request().method() !== "GET" || url.pathname !== "/api/v1/snapshot") {
       await route.fallback();
       return;
     }
@@ -177,40 +240,74 @@ async function mockSearchableEndpoints(page: Page) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
+        hosts: [
+          {
+            configKey: "self",
+            diagnostics: [],
+            id: "self",
+            kind: "self",
+            name: "Local",
+            operationAvailability: {},
+            platform: "linux",
+            preferredTransport: "local",
+            reachable: true,
+            tmuxSessions: [],
+          },
+        ],
         workspaces: [
           {
             id: "ws-acme",
-            name: "Org workspace",
+            platform_host: "github.com",
             repo_owner: "acme",
             repo_name: "widgets",
-            platform_host: "github.com",
-            provider: "github",
-            repo,
-            item_type: "pr",
+            repo: workspaceRepo,
+            item_type: "pull_request",
             item_number: 10,
             item_author: "alice",
-            mr_title: "Org member change",
+            source_item_visible: true,
             git_head_ref: "feature/org",
+            worktree_path: "/tmp/acme-widgets-10",
+            tmux_pane_title: null,
+            tmux_working: false,
+            tmux_activity_source: "unknown",
+            tmux_last_output_at: null,
             status: "ready",
-            created_at: "2026-03-30T14:00:00Z",
-            updated_at: "2026-03-30T14:00:00Z",
+            created_at: activityTime,
+            item_last_activity_at: activityTime,
+            mr_title: "Org member change",
+            mr_state: "open",
+            mr_is_draft: false,
+            mr_additions: 10,
+            mr_deletions: 1,
+            commits_ahead: 1,
+            commits_behind: 0,
           },
           {
             id: "ws-ext",
-            name: "External workspace",
+            platform_host: "github.com",
             repo_owner: "acme",
             repo_name: "widgets",
-            platform_host: "github.com",
-            provider: "github",
-            repo,
-            item_type: "pr",
+            repo: workspaceRepo,
+            item_type: "pull_request",
             item_number: 11,
             item_author: "outsider",
-            mr_title: "External patch",
+            source_item_visible: true,
             git_head_ref: "feature/ext",
+            worktree_path: "/tmp/acme-widgets-11",
+            tmux_pane_title: null,
+            tmux_working: false,
+            tmux_activity_source: "unknown",
+            tmux_last_output_at: null,
             status: "ready",
-            created_at: "2026-03-30T13:00:00Z",
-            updated_at: "2026-03-30T13:00:00Z",
+            created_at: activityTime,
+            item_last_activity_at: activityTime,
+            mr_title: "External patch",
+            mr_state: "open",
+            mr_is_draft: false,
+            mr_additions: 5,
+            mr_deletions: 2,
+            commits_ahead: 0,
+            commits_behind: 0,
           },
         ],
       }),
@@ -242,8 +339,8 @@ test("PR search preserves @org query and filtering across page reload, even befo
   await expect(page.locator(".query-field__team")).toHaveText("@acme");
   await expect(rows).toHaveText([/Org member change/]);
 
-  // Typing a new query and reloading immediately before the 300ms debounce fires
-  // flushes the pending search on pagehide so the reload keeps the new filter.
+  // Typing a new query writes to storage immediately, so reloading before the
+  // 300ms debounce settles still keeps the new filter.
   const flushedQuery = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return request.method() === "GET" && url.pathname === "/api/v1/pulls" && url.searchParams.get("q") === "External";
@@ -290,18 +387,26 @@ test("Issues, Activity, and Workspaces preserve search filters across reload", a
   await page.goto("/");
   const activitySearch = page.getByRole("searchbox", { name: "Search activity" });
   await expect(page.getByText("External patch")).toBeVisible();
-  await activitySearch.fill("@acme");
-  await expect(page.getByText("Org member change")).toBeVisible();
-  await expect(page.getByText("External patch")).toHaveCount(0);
-
-  const reloadedActivity = page.waitForRequest((request) => {
+  const filteredActivity = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return (
       request.method() === "GET" && url.pathname === "/api/v1/activity" && url.searchParams.get("search") === "@acme"
     );
   });
-  await page.reload();
-  await reloadedActivity;
+  await activitySearch.fill("@acme");
+  await filteredActivity;
+  await expect(page.getByText("Org member change")).toBeVisible();
+  await expect(page.getByText("External patch")).toHaveCount(0);
+
+  // Navigate to "/" without ?search= so restoration comes from saved storage, not the URL.
+  const restoredActivity = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      request.method() === "GET" && url.pathname === "/api/v1/activity" && url.searchParams.get("search") === "@acme"
+    );
+  });
+  await page.goto("/");
+  await restoredActivity;
   await expect(activitySearch).toHaveValue("@acme");
   await expect(page.getByText("Org member change")).toBeVisible();
   await expect(page.getByText("External patch")).toHaveCount(0);

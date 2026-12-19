@@ -23,7 +23,7 @@ it.each([
   [false, "focus"],
   [true, "focus"],
 ] as const)(
-  "flushes pending search on pagehide, restores it on reload, and clears it immediately, issues=%s, presentation=%s",
+  "persists search on keystroke before debounce settles, restores it on reload, and clears it immediately, issues=%s, presentation=%s",
   async (issues, presentation) => {
     const endpoint = issues ? "/api/v1/issues" : "/api/v1/pulls";
     const queries: (string | null)[] = [];
@@ -57,9 +57,8 @@ it.each([
       const input = screen.getByRole("searchbox", {
         name: issues ? "Search issues" : "Search PRs",
       }) as HTMLInputElement;
+      // Reload immediately before the 300ms debounce timer fires.
       await fireEvent.input(input, { target: { value: "@acme" } });
-      // Simulate immediate browser reload before the 300ms debounce timer fires.
-      window.dispatchEvent(new Event("pagehide"));
     } finally {
       cleanup();
       await Effect.runPromise(first.disposeEffect);

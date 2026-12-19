@@ -19,6 +19,7 @@
   import type { Worklist, WorklistItem, WorklistSummary } from "../../api/worklists.js";
   import { getSidebar, getStores } from "../../context.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
+  import { writeSearchFilter } from "../../stores/search-filter.js";
   import { getCachedGitHubTeamMembers } from "../../stores/github-team-members.svelte.js";
   import type { ListItemTarget } from "../../stores/item-actions.js";
   import { registerScopedActions } from "../../stores/keyboard/registry.svelte.js";
@@ -35,7 +36,6 @@
   import {
     readWorklistOrder,
     readWorklistStateFilter,
-    writeWorklistSearch,
     worklistItemClosed,
     worklistChangedFilterActive,
     worklistItemDone,
@@ -334,7 +334,7 @@
         block
         placeholder="Filter items..."
         ariaLabel="Filter worklist items"
-        oninput={writeWorklistSearch}
+        oninput={(value) => writeSearchFilter("worklists", value)}
       />
       <span class="worklist-filter-menu">
         <FilterDropdown

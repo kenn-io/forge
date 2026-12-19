@@ -36,6 +36,7 @@
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
   import { getGlobalRepo, setGlobalRepo } from "../stores/filter.svelte.js";
+  import { writeSearchFilter } from "../stores/search-filter.js";
   import {
     mobileListOriginState,
     rememberMobileListPosition,
@@ -139,10 +140,7 @@
     };
   });
 
-  onDestroy(() => {
-    searchExecution?.interrupt();
-    searchExecution = null;
-  });
+  onDestroy(() => searchExecution?.interrupt());
 
   function applySearch(value: string, submitted = false): void {
     searchExecution?.interrupt();
@@ -157,17 +155,9 @@
     else issues.loadIssues(repoParams, { submitted: true });
   }
 
-  function flushPendingSearch(): void {
-    if (searchExecution === null) return;
-    searchExecution.interrupt();
-    searchExecution = null;
-    const q = searchInput.trim() || undefined;
-    if (listType === "mrs") pulls.setSearchQuery(q);
-    else issues.setIssueSearchQuery(q);
-  }
-
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter(listType === "mrs" ? "pulls" : "issues", value.trim());
     if (listType === "mrs") pulls.searchTextChanged();
     else issues.searchTextChanged();
     searchExecution?.interrupt();
@@ -478,8 +468,6 @@
     listType === "mrs" ? "PRs" : "issues",
   );
 </script>
-
-<svelte:window onpagehide={flushPendingSearch} />
 
 {#snippet labelFilterMenu()}
   <LabelFilterMenu

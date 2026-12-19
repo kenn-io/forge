@@ -40,7 +40,6 @@
   import { lastWorklistId, rememberWorklist } from "../components/worklists/worklist-memory.js";
   import {
     readWorklistOrder,
-    readWorklistSearch,
     readWorklistStateFilter,
     worklistItemDone,
     worklistItemKey,
@@ -51,10 +50,10 @@
     worklistPickerOptions,
     worklistRepoIdentity,
     worklistSections,
-    writeWorklistSearch,
     writeWorklistStateFilter,
     type WorklistStateFilter,
   } from "../components/worklists/worklist-items.js";
+  import { readSearchFilter, writeSearchFilter } from "../stores/search-filter.js";
   import { getNavigate, getStores } from "../context.js";
   import { cycleLabelFilter, labelFilterChoices } from "../utils/label-filter.js";
   import { createRepoLabelFormatter } from "../utils/repo-label.js";
@@ -94,7 +93,7 @@
   // Shared with the desktop rail, so both show the same rows.
   let stateFilter = $state<WorklistStateFilter>(readWorklistStateFilter());
   const order = readWorklistOrder();
-  filters.search = readWorklistSearch();
+  filters.search = readSearchFilter("worklists") ?? "";
 
   const parsedSearch = $derived(parseSearchQuery(filters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
@@ -319,7 +318,7 @@
             block
             placeholder="Filter items..."
             ariaLabel="Filter worklist items"
-            oninput={writeWorklistSearch}
+            oninput={(value) => writeSearchFilter("worklists", value)}
           />
           <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
         </div>

@@ -22,6 +22,7 @@
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import { rememberedLabelChoices } from "../../utils/label-filter.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
+  import { writeSearchFilter } from "../../stores/search-filter.js";
   import { issueListFilterMenu } from "../shared/list-filter-menus.js";
   import {
     FilterDropdown,
@@ -90,10 +91,7 @@
     };
   });
 
-  onDestroy(() => {
-    searchExecution?.interrupt();
-    searchExecution = null;
-  });
+  onDestroy(() => searchExecution?.interrupt());
 
   function applySearch(value: string, submitted = false): void {
     searchExecution?.interrupt();
@@ -102,15 +100,9 @@
     issues.loadIssues(undefined, { submitted: submitted && value.trim() !== "" });
   }
 
-  function flushPendingSearch(): void {
-    if (searchExecution === null) return;
-    searchExecution.interrupt();
-    searchExecution = null;
-    issues.setIssueSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
-  }
-
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter("issues", value.trim());
     issues.searchTextChanged();
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
@@ -298,8 +290,6 @@
     }
   }
 </script>
-
-<svelte:window onpagehide={flushPendingSearch} />
 
 {#snippet labelFilterMenu()}
   <LabelFilterMenu

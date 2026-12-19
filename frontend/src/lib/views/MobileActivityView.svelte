@@ -130,7 +130,6 @@
   onDestroy(() => {
     unsubSync?.();
     searchExecution?.interrupt();
-    searchExecution = null;
   });
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
@@ -344,9 +343,12 @@
     activity.loadActivity();
   }
 
+  let reloadSearchOnPageShow = false;
+
   function applySearch(value: string): void {
     searchExecution?.interrupt();
     searchExecution = null;
+    reloadSearchOnPageShow = false;
     activity.setActivitySearch(value.trim() === "" ? undefined : value.trim());
     activity.syncToURL();
     activity.loadActivity();
@@ -358,6 +360,13 @@
     searchExecution = null;
     activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
     activity.syncToURL();
+    reloadSearchOnPageShow = true;
+  }
+
+  function handlePageShow(event: PageTransitionEvent): void {
+    if (!event.persisted || !reloadSearchOnPageShow) return;
+    reloadSearchOnPageShow = false;
+    activity.loadActivity();
   }
 
   function handleSearchInput(value: string): void {
@@ -650,7 +659,7 @@
   }
 </script>
 
-<svelte:window onpagehide={flushPendingSearch} />
+<svelte:window onpagehide={flushPendingSearch} onpageshow={handlePageShow} />
 
 {#snippet authorFilterMenu()}
   <AuthorFilterMenu

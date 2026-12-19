@@ -18,7 +18,6 @@ import {
 import { dismissFlash, getFlash, getFlashes } from "./flash.svelte.js";
 import { involvesMeFilterStorageKey } from "./involves-me-filter.js";
 import { unassignedFilterStorageKey } from "./unassigned-filter.js";
-import { searchFilterStorageKey } from "./search-filter.js";
 
 let runtime: OwnedAppRuntime | undefined;
 
@@ -869,24 +868,6 @@ describe("pulls store display order", () => {
     reloaded.clearLabelFilters();
     await vi.waitFor(() => expect(reloaded.isLoading()).toBe(false));
     expect(localStorage.getItem(PULL_FILTERS_STORAGE_KEY)).toBeNull();
-  });
-
-  it("persists pull search query across reloads and sends it on initial fetch", async () => {
-    const get = vi.fn(async () => []);
-    const store = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-
-    store.setSearchQuery("@acme/payments");
-    expect(localStorage.getItem(searchFilterStorageKey("pulls"))).toBe("@acme/payments");
-
-    const reloaded = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    expect(reloaded.getSearchQuery()).toBe("@acme/payments");
-    await loadPulls(reloaded);
-    expect(get).toHaveBeenLastCalledWith({ state: "open", q: "@acme/payments", limit: 200 }, expect.anything());
-
-    reloaded.setSearchQuery(undefined);
-    expect(localStorage.getItem(searchFilterStorageKey("pulls"))).toBeNull();
-    const afterClear = createPullsStore({ client: makeGeneratedClient({ PullRequestsService: { listPulls: get } }) });
-    expect(afterClear.getSearchQuery()).toBeUndefined();
   });
 
   it("retains pull preferences across store recreation when storage rejects writes", () => {

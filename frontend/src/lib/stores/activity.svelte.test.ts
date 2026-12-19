@@ -5516,6 +5516,24 @@ describe("activity polling recovery", () => {
     fromLink.initializeFromMount();
     expect(fromLink.getActivitySearch()).toBe("from-link");
 
+    // Non-empty URL links override temporarily without overwriting saved search.
+    window.history.replaceState(null, "", "/");
+    const afterLink = createActivityStore({ client });
+    afterLink.initializeFromMount();
+    expect(afterLink.getActivitySearch()).toBe("@acme");
+
+    // An explicit empty ?search= clears saved search so reloading the resulting URL stays unfiltered.
+    window.history.replaceState(null, "", "/?search=");
+    const clearedByUrl = createActivityStore({ client });
+    clearedByUrl.initializeFromMount();
+    expect(clearedByUrl.getActivitySearch()).toBeUndefined();
+    expect(new URLSearchParams(window.location.search).has("search")).toBe(false);
+
+    const reloadedAfterUrlClear = createActivityStore({ client });
+    reloadedAfterUrlClear.initializeFromMount();
+    expect(reloadedAfterUrlClear.getActivitySearch()).toBeUndefined();
+
+    reloaded.setActivitySearch("@acme");
     reloaded.setActivitySearch(undefined);
     window.history.replaceState(null, "", "/");
     const afterClear = createActivityStore({ client });

@@ -1978,7 +1978,11 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     enabledEvents = sp.has(ACTIVITY_EVENT_TYPES_PARAM)
       ? readSelectedFilters(sp.get(ACTIVITY_EVENT_TYPES_PARAM), DEFAULT_EVENT_TYPES)
       : (legacySelections?.events ?? new Set(eventTypesDefault));
-    if (sp.has("search")) searchQuery = sp.get("search") ?? undefined;
+    if (sp.has("search")) {
+      const param = sp.get("search")?.trim() || undefined;
+      searchQuery = param;
+      if (param === undefined) writeSearchFilter("activity", undefined);
+    }
     authorFilter = sp.get("author")?.trim() || undefined;
     if (sp.has("range")) {
       const rangeParam = sp.get("range");

@@ -160,12 +160,14 @@
   onDestroy(() => {
     unsubSync?.();
     debounceExecution?.interrupt();
-    debounceExecution = null;
   });
+
+  let reloadSearchOnPageShow = false;
 
   function applySearch(val: string): void {
     debounceExecution?.interrupt();
     debounceExecution = null;
+    reloadSearchOnPageShow = false;
     activity.setActivitySearch(val.trim() === "" ? undefined : val.trim());
     activity.syncToURL();
     activity.loadActivity();
@@ -177,6 +179,13 @@
     debounceExecution = null;
     activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
     activity.syncToURL();
+    reloadSearchOnPageShow = true;
+  }
+
+  function handlePageShow(event: PageTransitionEvent): void {
+    if (!event.persisted || !reloadSearchOnPageShow) return;
+    reloadSearchOnPageShow = false;
+    activity.loadActivity();
   }
 
   function handleSearchInput(val: string): void {
@@ -444,7 +453,7 @@
 
 </script>
 
-<svelte:window onpagehide={flushPendingSearch} />
+<svelte:window onpagehide={flushPendingSearch} onpageshow={handlePageShow} />
 
 {#snippet authorFilterMenu()}
   <AuthorFilterMenu

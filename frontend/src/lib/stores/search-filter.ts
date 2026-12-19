@@ -20,7 +20,3 @@ export function writeSearchFilter(surface: SearchFilterSurface, value: string | 
   const next = value && value.trim() !== "" ? value : null;
   sharedStoredText(STORAGE_KEYS[surface]).write(next);
 }
-
-export function searchFilterStorageKey(surface: SearchFilterSurface): string {
-  return STORAGE_KEYS[surface];
-}

@@ -168,6 +168,12 @@ const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
 const activitySearch = vi.hoisted(() => ({ value: "" }));
+const setActivitySearch = vi.hoisted(() =>
+  vi.fn((query: string | undefined) => {
+    activitySearch.value = query ?? "";
+  }),
+);
+const syncToURL = vi.hoisted(() => vi.fn());
 const retryFailedThreadLoads = vi.hoisted(() => vi.fn());
 const selectedAuthor = vi.hoisted(() => ({ value: undefined as string | undefined }));
 const setActivityAuthor = vi.hoisted(() =>
@@ -299,11 +305,11 @@ vi.mock("../context.js", () => ({
       setHideDefaultBranchActivity: vi.fn((value: boolean) => {
         hideDefaultBranchActivity.value = value;
       }),
-      setActivitySearch: vi.fn(),
+      setActivitySearch,
       setActivityAuthor,
       setTimeRange: vi.fn(),
       setViewMode: vi.fn(),
-      syncToURL: vi.fn(),
+      syncToURL,
     },
     issues: { canFilterReferencedByPR: () => true },
     settings: {
@@ -1397,5 +1403,40 @@ describe("ActivityFeed notification rows", () => {
     await fireEvent.click(btn);
     expect(markNotificationSeen).toHaveBeenCalledTimes(1);
     expect(markNotificationSeen.mock.calls[0]![0]).toMatchObject({ id: "ntf:42" });
+  });
+});
+
+describe("ActivityFeed search BFCache restore", () => {
+  beforeEach(() => {
+    activitySearch.value = "";
+    loadActivity.mockClear();
+    setActivitySearch.mockClear();
+    syncToURL.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("reloads Activity on persisted pageshow after flushing a pending search on pagehide", async () => {
+    render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+
+    const input = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(input, { target: { value: "@acme" } });
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(setActivitySearch).toHaveBeenCalledWith("@acme");
+    expect(syncToURL).toHaveBeenCalledTimes(1);
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    const restored = new Event("pageshow") as PageTransitionEvent;
+    Object.defineProperty(restored, "persisted", { value: true });
+    window.dispatchEvent(restored);
+    expect(loadActivity).toHaveBeenCalledTimes(1);
+
+    // Subsequent persisted pageshow without a new pending flush does not double-load.
+    window.dispatchEvent(restored);
+    expect(loadActivity).toHaveBeenCalledTimes(1);
   });
 });

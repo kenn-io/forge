@@ -21,7 +21,6 @@ import { createIssuesStore as createRuntimeIssuesStore, type IssuesStoreOptions 
 import { involvesMeFilterStorageKey } from "./involves-me-filter.js";
 import { issuePRReferenceFilterStorageKey } from "./issue-pr-reference-filter.js";
 import { unassignedFilterStorageKey } from "./unassigned-filter.js";
-import { searchFilterStorageKey } from "./search-filter.js";
 
 let runtime: OwnedAppRuntime | undefined;
 
@@ -1623,20 +1622,4 @@ it("counts submitted empty issue searches while excluding previews and hidden bo
   await search("only bots");
   expect(store.getIssues()).toEqual([]);
   expect(sent).toHaveBeenCalledTimes(1);
-});
-
-it("persists issue search query across reloads and sends it on initial fetch", async () => {
-  const get = vi.fn(async () => []);
-  const store = createIssuesStore({ client: makeGeneratedClient({ IssuesService: { listIssues: get } }) });
-
-  store.setIssueSearchQuery("@acme");
-  expect(localStorage.getItem(searchFilterStorageKey("issues"))).toBe("@acme");
-
-  const reloaded = createIssuesStore({ client: makeGeneratedClient({ IssuesService: { listIssues: get } }) });
-  expect(reloaded.getIssueSearchQuery()).toBe("@acme");
-  await loadIssues(reloaded);
-  expect(get).toHaveBeenLastCalledWith({ state: "open", q: "@acme" }, expect.anything());
-
-  reloaded.setIssueSearchQuery(undefined);
-  expect(localStorage.getItem(searchFilterStorageKey("issues"))).toBeNull();
 });

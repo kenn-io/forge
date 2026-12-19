@@ -37,6 +37,7 @@
   import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import { rememberedLabelChoices } from "../../utils/label-filter.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
+  import { writeSearchFilter } from "../../stores/search-filter.js";
   import {
     INITIAL_RENDER_BUDGET,
     RENDER_BUDGET_STEP,
@@ -123,10 +124,7 @@
     };
   });
 
-  onDestroy(() => {
-    searchExecution?.interrupt();
-    searchExecution = null;
-  });
+  onDestroy(() => searchExecution?.interrupt());
 
   function applySearch(value: string, submitted = false): void {
     searchExecution?.interrupt();
@@ -135,15 +133,9 @@
     pulls.loadPulls(undefined, { submitted: submitted && value.trim() !== "" });
   }
 
-  function flushPendingSearch(): void {
-    if (searchExecution === null) return;
-    searchExecution.interrupt();
-    searchExecution = null;
-    pulls.setSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
-  }
-
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter("pulls", value.trim());
     pulls.searchTextChanged();
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
@@ -423,8 +415,6 @@
     return pr.worktree_links.some((l) => l.worktree_key === key);
   });
 </script>
-
-<svelte:window onpagehide={flushPendingSearch} />
 
 {#snippet labelFilterMenu()}
   <LabelFilterMenu

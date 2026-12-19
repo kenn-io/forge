@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
 import { withoutWorkspace } from "../testing/api-fixtures.js";
+import { readSearchFilter } from "../stores/search-filter.js";
 import { cycleLabelFilter as cycleLabel, type LabelFilters } from "../utils/label-filter.js";
 
 const runtimeCapture = vi.hoisted(() => ({ current: undefined as OwnedAppRuntime | undefined }));
@@ -168,6 +169,12 @@ const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
 const activitySearch = vi.hoisted(() => ({ value: "" }));
+const setActivitySearch = vi.hoisted(() =>
+  vi.fn((query: string | undefined) => {
+    activitySearch.value = query ?? "";
+  }),
+);
+const syncToURL = vi.hoisted(() => vi.fn());
 const retryFailedThreadLoads = vi.hoisted(() => vi.fn());
 const selectedAuthor = vi.hoisted(() => ({ value: undefined as string | undefined }));
 const setActivityAuthor = vi.hoisted(() =>
@@ -299,11 +306,11 @@ vi.mock("../context.js", () => ({
       setHideDefaultBranchActivity: vi.fn((value: boolean) => {
         hideDefaultBranchActivity.value = value;
       }),
-      setActivitySearch: vi.fn(),
+      setActivitySearch,
       setActivityAuthor,
       setTimeRange: vi.fn(),
       setViewMode: vi.fn(),
-      syncToURL: vi.fn(),
+      syncToURL,
     },
     issues: { canFilterReferencedByPR: () => true },
     settings: {
@@ -1397,5 +1404,52 @@ describe("ActivityFeed notification rows", () => {
     await fireEvent.click(btn);
     expect(markNotificationSeen).toHaveBeenCalledTimes(1);
     expect(markNotificationSeen.mock.calls[0]![0]).toMatchObject({ id: "ntf:42" });
+  });
+});
+
+describe("ActivityFeed search draft persistence", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    window.history.replaceState(null, "", "/?search=%40acme&range=30d");
+    activitySearch.value = "@acme";
+    loadActivity.mockClear();
+    setActivitySearch.mockClear();
+    syncToURL.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("syncs storage and URL on input while debouncing fetch, and commits pending search on unmount", async () => {
+    const view = render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+
+    const input = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(input, { target: { value: "External" } });
+
+    expect(readSearchFilter("activity")).toBe("External");
+    expect(window.location.search).toBe("?search=External&range=30d");
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(setActivitySearch).toHaveBeenCalledWith("External");
+    expect(syncToURL).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+  });
+
+  it("clears storage and removes search from the URL immediately when input is emptied", async () => {
+    render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+
+    const input = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(input, { target: { value: "" } });
+
+    expect(readSearchFilter("activity")).toBeUndefined();
+    expect(window.location.search).toBe("?range=30d");
+    expect(loadActivity).not.toHaveBeenCalled();
   });
 });

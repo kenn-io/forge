@@ -37,6 +37,7 @@
   import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import { rememberedLabelChoices } from "../../utils/label-filter.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
+  import { writeSearchFilter } from "../../stores/search-filter.js";
   import {
     INITIAL_RENDER_BUDGET,
     RENDER_BUDGET_STEP,
@@ -123,21 +124,30 @@
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
+  onDestroy(() => {
+    if (searchExecution !== null) {
+      searchExecution.interrupt();
+      searchExecution = null;
+      pulls.setSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
+    }
+  });
 
   function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
+    searchExecution?.interrupt();
+    searchExecution = null;
     pulls.setSearchQuery(value.trim() === "" ? undefined : value.trim());
     pulls.loadPulls(undefined, { submitted: submitted && value.trim() !== "" });
   }
 
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter("pulls", value.trim());
     pulls.searchTextChanged();
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
         Effect.andThen(Effect.sync(() => {
+          searchExecution = null;
           applySearch(value);
         })),
       ),
@@ -522,6 +532,7 @@
         ariaLabel="Search PRs"
         oninput={onSearchInput}
         onsubmit={(value) => applySearch(value, true)}
+        onclear={() => applySearch("")}
       />
     </div>
     <button

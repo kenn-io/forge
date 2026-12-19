@@ -5489,4 +5489,55 @@ describe("activity polling recovery", () => {
     expect(store.isItemActivityCapped()).toBe(true);
     expect(store.getActivityItems()).toEqual([]);
   });
+
+  it("persists activity search across reloads and lets an explicit URL search override it", async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
+      return { data: { items: [], item_activity: [], capped: false }, error: null };
+    });
+    const client = { GET: get } as unknown as GeneratedClient;
+    const store = createActivityStore({ client });
+    store.setActivitySearch("@acme");
+
+    window.history.replaceState(null, "", "/");
+    const reloaded = createActivityStore({ client });
+    reloaded.initializeFromMount();
+    expect(reloaded.getActivitySearch()).toBe("@acme");
+    expect(new URLSearchParams(window.location.search).get("search")).toBe("@acme");
+    reloaded.loadActivity();
+    await vi.waitFor(() => expect(reloaded.isActivityLoading()).toBe(false));
+    expect(get).toHaveBeenCalledWith(
+      "/activity",
+      expect.objectContaining({ params: { query: expect.objectContaining({ search: "@acme" }) } }),
+    );
+
+    window.history.replaceState(null, "", "/?search=from-link");
+    const fromLink = createActivityStore({ client });
+    fromLink.initializeFromMount();
+    expect(fromLink.getActivitySearch()).toBe("from-link");
+
+    // Non-empty URL links override temporarily without overwriting saved search.
+    window.history.replaceState(null, "", "/");
+    const afterLink = createActivityStore({ client });
+    afterLink.initializeFromMount();
+    expect(afterLink.getActivitySearch()).toBe("@acme");
+
+    // An explicit empty ?search= clears saved search so reloading the resulting URL stays unfiltered.
+    window.history.replaceState(null, "", "/?search=");
+    const clearedByUrl = createActivityStore({ client });
+    clearedByUrl.initializeFromMount();
+    expect(clearedByUrl.getActivitySearch()).toBeUndefined();
+    expect(new URLSearchParams(window.location.search).has("search")).toBe(false);
+
+    const reloadedAfterUrlClear = createActivityStore({ client });
+    reloadedAfterUrlClear.initializeFromMount();
+    expect(reloadedAfterUrlClear.getActivitySearch()).toBeUndefined();
+
+    reloaded.setActivitySearch("@acme");
+    reloaded.setActivitySearch(undefined);
+    window.history.replaceState(null, "", "/");
+    const afterClear = createActivityStore({ client });
+    afterClear.initializeFromMount();
+    expect(afterClear.getActivitySearch()).toBeUndefined();
+  });
 });

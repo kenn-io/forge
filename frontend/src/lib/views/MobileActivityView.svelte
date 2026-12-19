@@ -22,6 +22,7 @@
   import type { AppExecution } from "../app/runtime.js";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { getNavigate, getStores } from "../context.js";
+  import { persistActivitySearchDraft } from "../stores/activity.svelte.js";
   import {
     Button,
     Card,
@@ -92,7 +93,7 @@
   const filterMenu = $derived(
     activityFilterMenu({ activity, grouping, issues, labelMenu: labelFilterMenu, authorMenu: authorFilterMenu }),
   );
-  let searchInput = $state("");
+  let searchInput = $state(activity.getActivitySearch() ?? "");
   let activityPageLimit = $state(30);
   let filtersExpanded = $state(false);
   let inboxRoot = $state<HTMLElement | null>(null);
@@ -129,7 +130,11 @@
 
   onDestroy(() => {
     unsubSync?.();
-    searchExecution?.interrupt();
+    if (searchExecution !== null) {
+      searchExecution.interrupt();
+      searchExecution = null;
+      activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
+    }
   });
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
@@ -343,15 +348,23 @@
     activity.loadActivity();
   }
 
+  function applySearch(value: string): void {
+    searchExecution?.interrupt();
+    searchExecution = null;
+    activity.setActivitySearch(value.trim() === "" ? undefined : value.trim());
+    activity.syncToURL();
+    activity.loadActivity();
+  }
+
   function handleSearchInput(value: string): void {
     searchInput = value;
+    persistActivitySearchDraft(value);
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
         Effect.andThen(Effect.sync(() => {
-          activity.setActivitySearch(value || undefined);
-          activity.syncToURL();
-          activity.loadActivity();
+          searchExecution = null;
+          applySearch(value);
         })),
       ),
       {
@@ -670,6 +683,8 @@
         {filtersExpanded}
         filtersActive={filtersExpanded || activeFilterCount > 0}
         oninput={handleSearchInput}
+        onsubmit={applySearch}
+        onclear={() => applySearch("")}
         ontoggle={() => {
           filtersExpanded = !filtersExpanded;
           if (filtersExpanded) activity.loadActivityAuthors();

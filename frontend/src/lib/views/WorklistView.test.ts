@@ -1251,4 +1251,23 @@ describe("WorklistView", () => {
       expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
     });
   });
+
+  it("persists the worklist search query across remounts and keeps rows filtered", async () => {
+    renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+
+    const search = screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement;
+    await fireEvent.input(search, { target: { value: "Theme toggle" } });
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+
+    cleanup();
+    renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    expect((screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement).value).toBe(
+      "Theme toggle",
+    );
+
+    await fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+  });
 });

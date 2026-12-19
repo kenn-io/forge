@@ -4716,6 +4716,16 @@ describe("WorkspaceListSidebar", () => {
     });
 
     await waitFor(() => expect(rowTitles(container)).toEqual(["spike/rate-limits"]));
+
+    cleanup();
+    const reloaded = render(WorkspaceListSidebar, {
+      props: { selectedId: "ws-adhoc" },
+    });
+    await waitFor(() => expect(rowTitles(reloaded.container)).toEqual(["spike/rate-limits"]));
+    expect((screen.getByLabelText("Filter workspaces") as HTMLInputElement).value).toBe("rate-limits");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(rowTitles(reloaded.container)).toEqual(["spike/rate-limits", "Some pull request"]));
   });
 
   it("opens the new-workspace dialog seeded with the selected workspace repo", async () => {

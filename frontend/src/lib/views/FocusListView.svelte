@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Effect } from "effect";
   import { pollWhileVisible } from "../effect/poll-while-visible.js";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import {
     Button,
@@ -36,6 +36,7 @@
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
   import { getGlobalRepo, setGlobalRepo } from "../stores/filter.svelte.js";
+  import { writeSearchFilter } from "../stores/search-filter.js";
   import {
     mobileListOriginState,
     rememberMobileListPosition,
@@ -111,37 +112,46 @@
     });
   }
 
+  function commitPendingSearch(targetListType: "mrs" | "issues"): void {
+    if (searchExecution === null) return;
+    searchExecution.interrupt();
+    searchExecution = null;
+    const q = searchInput.trim() || undefined;
+    if (targetListType === "mrs") pulls.setSearchQuery(q);
+    else issues.setIssueSearchQuery(q);
+  }
+
   $effect(() => {
+    const activeListType = listType;
     const identity = listIdentity;
     const parked = takeMobileListPosition(identity);
     pageLimit = parked?.pageLimit ?? 30;
     pendingScrollTop = parked?.scrollTop ?? null;
     paginationArmed = true;
     filtersExpanded = false;
-    searchInput = untrack(() => listType === "mrs"
+    searchInput = untrack(() => activeListType === "mrs"
       ? pulls.getSearchQuery() ?? ""
       : issues.getIssueSearchQuery() ?? "");
     const execution = untrack(() => runtime.runCommand(
       pollWhileVisible(Effect.sync(loadList), "15 seconds", { immediate: true }),
       {
         operation: "poll focus list",
-        safeContext: { listType, identity },
+        safeContext: { listType: activeListType, identity },
         onFailure: () => {},
       },
     ));
     const unsubscribeSync = sync.subscribeSyncCompleteWithoutLiveUpdates(loadList);
 
     return () => {
-      searchExecution?.interrupt();
+      commitPendingSearch(activeListType);
       execution.interrupt();
       unsubscribeSync();
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
-
   function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
+    searchExecution?.interrupt();
+    searchExecution = null;
     const q = value.trim() || undefined;
     if (listType === "mrs") pulls.setSearchQuery(q);
     else issues.setIssueSearchQuery(q);
@@ -154,12 +164,16 @@
 
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter(listType === "mrs" ? "pulls" : "issues", value.trim());
     if (listType === "mrs") pulls.searchTextChanged();
     else issues.searchTextChanged();
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => applySearch(value))),
+        Effect.andThen(Effect.sync(() => {
+          searchExecution = null;
+          applySearch(value);
+        })),
       ),
       {
         operation: "debounce focus list search",
@@ -547,6 +561,7 @@
     filtersActive={filtersExpanded || filterMenu.changed}
     oninput={onSearchInput}
     onsubmit={(value) => applySearch(value, true)}
+    onclear={() => applySearch("")}
     ontoggle={() => filtersExpanded = !filtersExpanded}
   />
 

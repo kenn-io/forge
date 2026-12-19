@@ -242,4 +242,20 @@ describe("MobileWorklistView", () => {
 
     await waitFor(() => expect(currentPath()).toBe("/m/worklists/4"));
   });
+
+  it("persists the mobile worklist search query across remounts", async () => {
+    renderView("/m/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+
+    const search = screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement;
+    await fireEvent.input(search, { target: { value: "Theme toggle" } });
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+
+    cleanup();
+    renderView("/m/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    expect((screen.getByRole("searchbox", { name: "Filter worklist items" }) as HTMLInputElement).value).toBe(
+      "Theme toggle",
+    );
+  });
 });

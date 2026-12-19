@@ -22,6 +22,7 @@
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import { rememberedLabelChoices } from "../../utils/label-filter.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
+  import { writeSearchFilter } from "../../stores/search-filter.js";
   import { issueListFilterMenu } from "../shared/list-filter-menus.js";
   import {
     FilterDropdown,
@@ -90,21 +91,30 @@
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
+  onDestroy(() => {
+    if (searchExecution !== null) {
+      searchExecution.interrupt();
+      searchExecution = null;
+      issues.setIssueSearchQuery(searchInput.trim() === "" ? undefined : searchInput.trim());
+    }
+  });
 
   function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
+    searchExecution?.interrupt();
+    searchExecution = null;
     issues.setIssueSearchQuery(value.trim() === "" ? undefined : value.trim());
     issues.loadIssues(undefined, { submitted: submitted && value.trim() !== "" });
   }
 
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter("issues", value.trim());
     issues.searchTextChanged();
     searchExecution?.interrupt();
     searchExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
         Effect.andThen(Effect.sync(() => {
+          searchExecution = null;
           applySearch(value);
         })),
       ),
@@ -358,6 +368,7 @@
         ariaLabel="Search issues"
         oninput={onSearchInput}
         onsubmit={(value) => applySearch(value, true)}
+        onclear={() => applySearch("")}
       />
     </div>
     <button

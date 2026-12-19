@@ -19,6 +19,7 @@
   import type { AppExecution } from "../app/runtime.js";
   import { getAppRuntime } from "../app/runtime-context.js";
   import { getStores, getNavigate } from "../context.js";
+  import { persistActivitySearchDraft } from "../stores/activity.svelte.js";
   import ActivityThreaded from "./ActivityThreaded.svelte";
   import ListEndItem from "./sidebar/ListEndItem.svelte";
   import {
@@ -133,7 +134,7 @@
     selectedBranchCommit = null,
   }: Props = $props();
 
-  let searchInput = $state("");
+  let searchInput = $state(activity.getActivitySearch() ?? "");
   let debounceExecution: AppExecution<void, never> | null = null;
 
   const filterMenu = $derived(
@@ -159,22 +160,31 @@
 
   onDestroy(() => {
     unsubSync?.();
-    debounceExecution?.interrupt();
+    if (debounceExecution !== null) {
+      debounceExecution.interrupt();
+      debounceExecution = null;
+      activity.setActivitySearch(searchInput.trim() === "" ? undefined : searchInput.trim());
+    }
   });
 
-
+  function applySearch(val: string): void {
+    debounceExecution?.interrupt();
+    debounceExecution = null;
+    activity.setActivitySearch(val.trim() === "" ? undefined : val.trim());
+    activity.syncToURL();
+    activity.loadActivity();
+  }
 
   function handleSearchInput(val: string): void {
     searchInput = val;
+    persistActivitySearchDraft(val);
     debounceExecution?.interrupt();
     debounceExecution = runtime.runCommand(
       Effect.sleep("300 millis").pipe(
         Effect.andThen(
           Effect.sync(() => {
             debounceExecution = null;
-            activity.setActivitySearch(val || undefined);
-            activity.syncToURL();
-            activity.loadActivity();
+            applySearch(val);
           }),
         ),
       ),
@@ -521,6 +531,8 @@
         placeholder="Search..."
         ariaLabel="Search activity"
         oninput={handleSearchInput}
+        onsubmit={applySearch}
+        onclear={() => applySearch("")}
       />
     </div>
   </div>

@@ -27,10 +27,12 @@ func runCapacity(t *testing.T, configPath string, args ...string) (string, error
 }
 
 func TestFleetCapacityProjectedWorkload(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
 	requests := make(chan string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.Method + " " + r.URL.RequestURI()
-		assert.Equal(t, "Bearer capacity-token", r.Header.Get("Authorization"))
+		assert.Equal("Bearer capacity-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"aggregateIncomplete":true,"hosts":[
   {"id":"b","nodeID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","kind":"remote","federationRole":"hub","name":"same","reachable":true,"capacity":{"sampledAt":"2020-01-01T12:00:00Z","logicalCPUs":8}},
@@ -44,8 +46,8 @@ func TestFleetCapacityProjectedWorkload(t *testing.T) {
 	t.Cleanup(server.Close)
 	cfg := archiveCLITestConfig(t, server.URL, "/demo", "capacity-token")
 	out, err := runCapacity(t, cfg, "--include-peers", "--json")
-	require.NoError(t, err)
-	assert.NotContains(t, out, "canary")
+	require.NoError(err)
+	assert.NotContains(out, "canary")
 	var got struct {
 		AggregateIncomplete bool `json:"aggregateIncomplete"`
 		Hosts               []struct {
@@ -58,31 +60,31 @@ func TestFleetCapacityProjectedWorkload(t *testing.T) {
 			Capacity      any              `json:"capacity"`
 		} `json:"hosts"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.Len(t, got.Hosts, 4)
-	assert.True(t, got.AggregateIncomplete)
+	require.NoError(json.Unmarshal([]byte(out), &got))
+	require.Len(got.Hosts, 4)
+	assert.True(got.AggregateIncomplete)
 	a, b, c, d := got.Hosts[0], got.Hosts[1], got.Hosts[2], got.Hosts[3]
-	assert.Equal(t, strings.Repeat("a", 32), a.NodeID)
-	assert.Equal(t, map[string]any{"running": 1.0, "starting": 0.0, "other": 0.0}, a.Workload)
-	assert.Equal(t, map[string]any{"running": 0.0, "starting": 1.0, "other": 0.0}, b.Workload)
-	assert.Nil(t, c.Workload)
-	assert.Equal(t, "offline", c.Reason)
-	assert.Nil(t, d.Workload)
-	assert.Equal(t, "summaryOnly", d.Reason)
-	assert.Equal(t, "unknown", d.TmuxState)
-	assert.Equal(t, "unknown", a.CapacityState)
-	assert.Equal(t, "stale", b.CapacityState)
-	assert.Nil(t, b.Capacity)
-	assert.Equal(t, "stale", a.TmuxState)
-	assert.Equal(t, map[string]*bool{"workspaceWrite": new(true), "sessionEnsure": new(false), "worktreeCreate": nil}, a.Operations)
+	assert.Equal(strings.Repeat("a", 32), a.NodeID)
+	assert.Equal(map[string]any{"running": 1.0, "starting": 0.0, "other": 0.0}, a.Workload)
+	assert.Equal(map[string]any{"running": 0.0, "starting": 1.0, "other": 0.0}, b.Workload)
+	assert.Nil(c.Workload)
+	assert.Equal("offline", c.Reason)
+	assert.Nil(d.Workload)
+	assert.Equal("summaryOnly", d.Reason)
+	assert.Equal("unknown", d.TmuxState)
+	assert.Equal("unknown", a.CapacityState)
+	assert.Equal("stale", b.CapacityState)
+	assert.Nil(b.Capacity)
+	assert.Equal("stale", a.TmuxState)
+	assert.Equal(map[string]*bool{"workspaceWrite": new(true), "sessionEnsure": new(false), "worktreeCreate": nil}, a.Operations)
 	out, err = runCapacity(t, cfg)
-	require.NoError(t, err)
-	assert.Contains(t, out, "incomplete")
-	assert.NotContains(t, out, "canary")
-	assert.NotContains(t, out, b.NodeID)
-	require.Len(t, requests, 2)
-	assert.Equal(t, "GET /demo/api/v1/snapshot?include_peers=true", <-requests)
-	assert.Equal(t, "GET /demo/api/v1/snapshot", <-requests)
+	require.NoError(err)
+	assert.Contains(out, "incomplete")
+	assert.NotContains(out, "canary")
+	assert.NotContains(out, b.NodeID)
+	require.Len(requests, 2)
+	assert.Equal("GET /demo/api/v1/snapshot?include_peers=true", <-requests)
+	assert.Equal("GET /demo/api/v1/snapshot", <-requests)
 }
 
 func TestFleetCapacityAmbiguous(t *testing.T) {
@@ -146,6 +148,8 @@ func TestFleetCapacityFailure(t *testing.T) {
 }
 
 func TestFleetCapacityMissingObservations(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	self := generated.HostSummary{
 		ID: "one", NodeID: strings.Repeat("a", 32), Kind: "self", Reachable: true, FederationRole: "hub",
@@ -154,29 +158,29 @@ func TestFleetCapacityMissingObservations(t *testing.T) {
 	}
 	snapshot := generated.Snapshot{Hosts: []generated.HostSummary{self}}
 	report, err := capacityReportFor(snapshot, now, false)
-	require.NoError(t, err)
-	require.Len(t, report.Hosts, 1)
-	assert.Nil(t, report.Hosts[0].Workload)
-	assert.Equal(t, "missing", report.Hosts[0].Reason)
+	require.NoError(err)
+	require.Len(report.Hosts, 1)
+	assert.Nil(report.Hosts[0].Workload)
+	assert.Equal("missing", report.Hosts[0].Reason)
 	for _, asJSON := range []bool{false, true} {
 		var buf bytes.Buffer
-		require.NoError(t, writeCapacity(&buf, report, asJSON))
-		assert.NotContains(t, buf.String(), "canary")
+		require.NoError(writeCapacity(&buf, report, asJSON))
+		assert.NotContains(buf.String(), "canary")
 	}
 	snapshot.Sessions = []generated.SessionSummary{}
 	for _, poll := range []string{"2026-01-01T12:00:01Z", "bad", ""} {
 		snapshot.Hosts[0].TmuxLastPolledAt = &poll
 		report, err = capacityReportFor(snapshot, now, false)
-		require.NoError(t, err)
-		assert.Equal(t, "unknown", report.Hosts[0].TmuxState)
-		assert.Nil(t, report.Hosts[0].TmuxPolledAt)
-		assert.Equal(t, &visibleWorkload{}, report.Hosts[0].Workload)
+		require.NoError(err)
+		assert.Equal("unknown", report.Hosts[0].TmuxState)
+		assert.Nil(report.Hosts[0].TmuxPolledAt)
+		assert.Equal(&visibleWorkload{}, report.Hosts[0].Workload)
 	}
 	snapshot.Hosts[0].ErrorData = new("failed")
 	report, err = capacityReportFor(snapshot, now, false)
-	require.NoError(t, err)
-	assert.Nil(t, report.Hosts[0].Workload)
-	assert.Equal(t, "error", report.Hosts[0].Reason)
+	require.NoError(err)
+	assert.Nil(report.Hosts[0].Workload)
+	assert.Equal("error", report.Hosts[0].Reason)
 }
 
 func TestFleetCapacityFreshness(t *testing.T) {
@@ -193,6 +197,8 @@ func TestFleetCapacityFreshness(t *testing.T) {
 		{"absent", "", "unknown", "notReported", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
 			host := generated.HostSummary{
 				NodeID: strings.Repeat("a", 32), ID: "a", Reachable: true, Kind: "self",
 				FederationRole: "spoke", TmuxLastPolledAt: new(now.Format(time.RFC3339)),
@@ -204,39 +210,40 @@ func TestFleetCapacityFreshness(t *testing.T) {
 				}
 			}
 			report, err := capacityReportFor(generated.Snapshot{Hosts: []generated.HostSummary{host}}, now, false)
-			require.NoError(t, err)
-			require.Len(t, report.Hosts, 1)
+			require.NoError(err)
+			require.Len(report.Hosts, 1)
 			row := report.Hosts[0]
-			assert.Equal(t, "fresh", row.TmuxState)
-			assert.Equal(t, tc.state, row.CapacityState)
-			assert.Equal(t, tc.reason, row.CapacityReason)
-			assert.Equal(t, tc.age, row.CapacityAgeSeconds)
+			assert.Equal("fresh", row.TmuxState)
+			assert.Equal(tc.state, row.CapacityState)
+			assert.Equal(tc.reason, row.CapacityReason)
+			assert.Equal(tc.age, row.CapacityAgeSeconds)
 			if tc.age != nil {
-				require.NotNil(t, row.CapacitySampledAt)
-				assert.Equal(t, tc.at, row.CapacitySampledAt.Format(time.RFC3339))
+				require.NotNil(row.CapacitySampledAt)
+				assert.Equal(tc.at, row.CapacitySampledAt.Format(time.RFC3339))
 			} else {
-				assert.Nil(t, row.CapacitySampledAt)
+				assert.Nil(row.CapacitySampledAt)
 			}
 			if tc.state != "fresh" {
-				assert.Nil(t, row.Capacity)
+				assert.Nil(row.Capacity)
 				return
 			}
-			require.NotNil(t, row.Capacity)
-			assert.Equal(t, new(0.0), row.Capacity.Load1)
-			assert.Equal(t, new(int64(0)), row.Capacity.MemoryAvailableBytes)
+			require.NotNil(row.Capacity)
+			assert.Equal(new(0.0), row.Capacity.Load1)
+			assert.Equal(new(int64(0)), row.Capacity.MemoryAvailableBytes)
 			var buf bytes.Buffer
-			require.NoError(t, writeCapacity(&buf, report, true))
-			assert.Contains(t, buf.String(), `"memoryAvailableBytes":0`)
-			assert.Contains(t, buf.String(), `"load1":0`)
+			require.NoError(writeCapacity(&buf, report, true))
+			assert.Contains(buf.String(), `"memoryAvailableBytes":0`)
+			assert.Contains(buf.String(), `"load1":0`)
 			buf.Reset()
-			require.NoError(t, writeCapacity(&buf, report, false))
-			assert.Contains(t, buf.String(), tc.at)
-			assert.Contains(t, buf.String(), "0/100")
+			require.NoError(writeCapacity(&buf, report, false))
+			assert.Contains(buf.String(), tc.at)
+			assert.Contains(buf.String(), "0/100")
 		})
 	}
 }
 
 func TestFleetCapacityPartialAndPrivate(t *testing.T) {
+	assert := assert.New(t)
 	now := time.Date(2026, 1, 1, 12, 0, 30, 0, time.UTC)
 	sample := &generated.HostCapacity{SampledAt: now.Format(time.RFC3339), LogicalCPUs: new(int64(4)), Load1: new(-1.0), MemoryAvailableBytes: new(int64(100)), MemoryTotalBytes: new(int64(90))}
 	self := generated.HostSummary{Kind: "self", FederationRole: "hub", ID: "a", NodeID: strings.Repeat("a", 32), Reachable: true, Capacity: sample}
@@ -246,14 +253,14 @@ func TestFleetCapacityPartialAndPrivate(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, report.Hosts, 3)
 	row := report.Hosts[0]
-	assert.Equal(t, "partial", row.CapacityState)
+	assert.Equal("partial", row.CapacityState)
 	require.NotNil(t, row.Capacity)
-	assert.Nil(t, row.Capacity.Load1)
-	assert.Nil(t, row.Capacity.MemoryTotalBytes)
-	assert.Nil(t, row.Capacity.MemoryAvailableBytes)
-	assert.Equal(t, new(int64(4)), row.Capacity.LogicalCPUs)
+	assert.Nil(row.Capacity.Load1)
+	assert.Nil(row.Capacity.MemoryTotalBytes)
+	assert.Nil(row.Capacity.MemoryAvailableBytes)
+	assert.Equal(new(int64(4)), row.Capacity.LogicalCPUs)
 	for _, h := range report.Hosts[1:] {
-		assert.Nil(t, h.Capacity)
-		assert.Nil(t, h.CapacitySampledAt)
+		assert.Nil(h.Capacity)
+		assert.Nil(h.CapacitySampledAt)
 	}
 }

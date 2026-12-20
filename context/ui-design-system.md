@@ -114,6 +114,23 @@ not oversized controls or decorative chrome.
 
 ## Svelte, TypeScript, And Markdown
 
+- **Contributor setup:** Find the checkout root with `git rev-parse
+  --show-toplevel`. From there, use `bun install` for dependencies. The root
+  `package.json` records the package manager and `frontend/package.json` records
+  the Svelte version. Run frontend tools through `./node_modules/.bin/vp`.
+- **Svelte documentation:** Use the checkout's `skills/svelte-core-bestpractices`
+  and `skills/svelte-code-writer`. Do not install another skill with the same
+  name alongside them. From the root, `./node_modules/.bin/vp exec -- svelte-mcp
+  list-sections` discovers documentation and `./node_modules/.bin/vp exec --
+  svelte-mcp get-documentation 'svelte/svelte-reactivity'` retrieves a section.
+  The writer skill describes the autofixer. If the tool is unavailable, the
+  best-practices skill and its `references/` bundle cover a subset of Svelte,
+  including attachments and reactivity. For more detail,
+  consult [Svelte documentation](https://svelte.dev/docs/svelte/overview) for
+  topics outside that subset or links that require the website as their base.
+- **Ownership:** For a shared control, follow the kit-ui contract above and fix
+  its behavior upstream. For Forge-specific behavior, edit the consuming Forge
+  component.
 - Mutate keys on `$state` records (`x[k] = v`) rather than spreading whole
   objects inside `$effect` / `{@attach}` (which loops forever).
 - Keep types precise at the owning module (`frontend/src/lib/routes.ts`); avoid

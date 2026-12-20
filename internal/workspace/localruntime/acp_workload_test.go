@@ -3,11 +3,13 @@ package localruntime
 import (
 	"context"
 	"encoding/json/v2"
+	"math"
 	"net"
 	"net/rpc"
 	"testing"
 	"time"
 
+	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -165,4 +167,74 @@ func FuzzACPWorkload(f *testing.F) {
 		assert.GreaterOrEqual(t, got.ElapsedSeconds, int64(0))
 		assert.Equal(t, got.Timed == 1, got.LastEndedAt != "")
 	})
+}
+
+func TestACPWorkloadSessionCost(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	agent := &ACP{}
+	m := workloadManager(t, &acpOwnerRPC{agent: agent})
+	read := func() *ACPReportedCost {
+		t.Helper()
+		workload, err := m.ACPWorkload(t.Context(), "ws", "chat")
+		require.NoError(err)
+		return workload.SessionCost
+	}
+	update := func(amount float64, currency string) {
+		t.Helper()
+		acpUpdate(t, agent, acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{
+			Cost: &acpsdk.Cost{Amount: amount, Currency: currency},
+		}})
+	}
+	assert := assert.New(t)
+	assert.Nil(read())
+	update(10, "USD")
+	assert.Nil(read(), "usage before the session ID arrives cannot be attributed")
+	agent.sessionID = "session"
+	require.NoError(agent.SessionUpdate(t.Context(), acpsdk.SessionNotification{
+		SessionId: "foreign", Update: acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{
+			Cost: &acpsdk.Cost{Amount: 10, Currency: "USD"},
+		}},
+	}))
+	assert.Nil(read())
+	agent.replaying = true
+	update(10, "USD")
+	agent.importing = true
+	update(10, "USD")
+	agent.replaying = false
+	agent.importing = false
+	assert.Nil(read())
+	update(0, "USD")
+	zero := read()
+	require.NotNil(zero)
+	assert.Zero(zero.Amount)
+	assert.Equal("USD", zero.Currency)
+	_, err := time.Parse(time.RFC3339, zero.ReportedAt)
+	require.NoError(err)
+	update(1.25, "USD")
+	update(1.25, "USD")
+	update(2, "USD")
+	acpUpdate(t, agent, acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{}})
+	latest := read()
+	require.NotNil(latest)
+	assert.InDelta(2, latest.Amount, 0)
+	update(0.5, "EUR")
+	latest = read()
+	require.NotNil(latest)
+	assert.Equal("EUR", latest.Currency)
+	assert.InDelta(0.5, latest.Amount, 0)
+	for _, invalid := range []acpsdk.Cost{
+		{Amount: -1, Currency: "USD"},
+		{Amount: math.NaN(), Currency: "USD"},
+		{Amount: math.Inf(1), Currency: "USD"},
+		{Amount: 1, Currency: "usd"},
+		{Amount: 1, Currency: "PRIVATE_FIXTURE"},
+	} {
+		update(1, "USD")
+		update(invalid.Amount, invalid.Currency)
+		assert.Nil(read())
+	}
+	update(1, "USD")
+	m = workloadManager(t, &acpOwnerRPC{agent: &ACP{sessionID: "session"}})
+	assert.Nil(read())
 }

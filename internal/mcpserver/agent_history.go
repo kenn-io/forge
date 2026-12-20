@@ -5,13 +5,20 @@ type AgentHistory struct {
 	Measurements *AgentMeasurements `json:"measurements,omitempty"`
 }
 
+type AgentSessionCost struct {
+	Amount     float64 `json:"amount"`
+	Currency   string  `json:"currency"`
+	ReportedAt string  `json:"reported_at"`
+}
+
 type AgentMeasurements struct {
-	ObservedAt  string `json:"observed_at"`
-	Busy        bool   `json:"busy"`
-	Blocked     bool   `json:"blocked"`
-	Background  bool   `json:"background"`
-	Queued      int    `json:"queued"`
-	QueuePaused bool   `json:"queue_paused"`
+	SessionCost *AgentSessionCost `json:"session_cost,omitempty"`
+	ObservedAt  string            `json:"observed_at"`
+	Busy        bool              `json:"busy"`
+	Blocked     bool              `json:"blocked"`
+	Background  bool              `json:"background"`
+	Queued      int               `json:"queued"`
+	QueuePaused bool              `json:"queue_paused"`
 
 	Sample            int    `json:"sample"`
 	PossiblyTruncated bool   `json:"possibly_truncated"`

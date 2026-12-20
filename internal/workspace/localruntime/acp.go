@@ -142,6 +142,7 @@ type ACP struct {
 	stepsCalls      map[string]bool
 	agentTurn       bool
 	reportsTurnCost bool
+	reportedCost    *ACPReportedCost
 	// takeoverPending records a turn the agent started after a steer that
 	// no thread status has confirmed yet; the next active status claims it.
 	takeoverPending bool
@@ -627,6 +628,7 @@ func (a *ACP) connect(ctx context.Context, cwd string, mcpServers []acpsdk.McpSe
 				// The new session's updates may arrive before its ID does.
 				a.mu.Lock()
 				a.sessionID = ""
+				a.reportedCost = nil
 				a.mu.Unlock()
 			}
 		}

@@ -73,3 +73,31 @@ func TestWorkspaceAgentHistory(t *testing.T) {
 	assert.Equal([][2]string{{"ws", "chat"}, {"ws", "missing"}}, requested)
 	assert.Zero(otherCalls)
 }
+
+func TestWorkspaceAgentHistoryCost(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	backend := &fakeBackend{workspaceAgentHistoryFn: func(context.Context, string, string) (AgentHistory, error) {
+		return AgentHistory{Status: "observed", Measurements: &AgentMeasurements{
+			SessionCost: &AgentSessionCost{Currency: "USD", Amount: 0, ReportedAt: "2026-01-01T00:00:00Z"},
+		}}, nil
+	}}
+	client := connectMCPTestSession(t, newMCPTestServer(t, backend))
+	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "kenn_forge_list_workspace_agent_sessions",
+		Arguments: map[string]any{"workspace_id": "ws", "history_runtime_key": "chat"},
+	})
+	require.NoError(err)
+	require.False(result.IsError)
+	var out struct {
+		History struct {
+			Measurements struct {
+				SessionCost json.RawMessage `json:"session_cost"`
+			}
+		}
+	}
+	encoded, err := json.Marshal(result.StructuredContent)
+	require.NoError(err)
+	require.NoError(json.Unmarshal(encoded, &out))
+	assert.JSONEq(t, `{"currency":"USD","amount":0,"reported_at":"2026-01-01T00:00:00Z"}`, string(out.History.Measurements.SessionCost))
+}

@@ -3,6 +3,7 @@ package localruntime
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -11,9 +12,30 @@ import (
 // ErrACPWorkloadUnavailable covers absent, replaced and incompatible owners.
 var ErrACPWorkloadUnavailable = errors.New("ACP workload unavailable")
 
+// ACPReportedCost is the latest cumulative session report this owner received.
+// It can cover more than the retained turns and is never restored from disk.
+type ACPReportedCost struct {
+	Amount     float64
+	Currency   string
+	ReportedAt string
+}
+
+func reportedSessionCost(cost *acpsdk.Cost) *ACPReportedCost {
+	if cost.Amount < 0 || math.IsNaN(cost.Amount) || math.IsInf(cost.Amount, 0) || len(cost.Currency) != 3 {
+		return nil
+	}
+	for _, c := range cost.Currency {
+		if c < 'A' || c > 'Z' {
+			return nil
+		}
+	}
+	return &ACPReportedCost{Amount: cost.Amount, Currency: cost.Currency, ReportedAt: time.Now().UTC().Format(time.RFC3339)}
+}
+
 // ACPWorkload describes live owner state and the retained prompt turns.
 // Autonomous work can set Background without contributing a turn.
 type ACPWorkload struct {
+	SessionCost               *ACPReportedCost
 	ObservedAt                string
 	Busy, Blocked, Background bool
 	Queued                    int
@@ -45,6 +67,10 @@ func (o *acpOwnerRPC) Workload(_ struct{}, reply *ACPWorkload) error {
 		Busy:       a.state.Busy, Blocked: a.state.Blocked, Background: a.backgroundLocked(),
 		Queued: len(a.state.Queue), QueuePaused: a.state.QueuePaused,
 		Sample: len(turns), PossiblyTruncated: len(turns) >= acpTurnRecordLimit,
+	}
+	if a.reportedCost != nil {
+		cost := *a.reportedCost
+		reply.SessionCost = &cost
 	}
 	var latest time.Time
 	for i, turn := range turns {

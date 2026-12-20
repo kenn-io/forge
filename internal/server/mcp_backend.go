@@ -456,13 +456,19 @@ func (b mcpBackend) WorkspaceAgentHistory(
 	if err != nil {
 		return mcpserver.AgentHistory{}, mcpapi.McpBackendError(err)
 	}
-	return mcpserver.AgentHistory{Status: "observed", Measurements: &mcpserver.AgentMeasurements{
+	measurements := &mcpserver.AgentMeasurements{
 		ObservedAt: w.ObservedAt, Busy: w.Busy, Blocked: w.Blocked, Background: w.Background,
 		Queued: w.Queued, QueuePaused: w.QueuePaused,
 		Sample: w.Sample, PossiblyTruncated: w.PossiblyTruncated,
 		Open: w.Open, Normal: w.Normal, Errored: w.Errored, Other: w.Other, Unknown: w.Unknown,
 		Timed: w.Timed, ElapsedSeconds: w.ElapsedSeconds, LastEndedAt: w.LastEndedAt,
-	}}, nil
+	}
+	if cost := w.SessionCost; cost != nil {
+		measurements.SessionCost = &mcpserver.AgentSessionCost{
+			Amount: cost.Amount, Currency: cost.Currency, ReportedAt: cost.ReportedAt,
+		}
+	}
+	return mcpserver.AgentHistory{Status: "observed", Measurements: measurements}, nil
 }
 
 func (b mcpBackend) ListWorkspaceAgentSessions(

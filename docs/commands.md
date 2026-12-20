@@ -215,6 +215,28 @@ accepts `--config` and `--timeout` without starting a daemon or opening SQLite.
 For client configuration and HTTP details, see
 [Kenn Forge MCP](kenn-forge-mcp.md).
 
+## Watch workspace agent sessions
+
+```sh
+kenn-forge agent events --workspace w1 --workspace w2
+kenn-forge agent events --workspace w1 --once
+```
+
+Run this against a running daemon. Each version 1 JSON line replaces the
+observations for one `workspace_id`. An `initial` snapshot is followed by
+`change` lines. A `disconnected` line marks a gap. After reconnecting, Forge
+reads the workspace again and emits `resync`. It also checks every 30 seconds.
+Short-lived states can disappear between reads.
+
+Each entry in `sessions` identifies the agent, session ID and runtime session
+key, with its reported state and UTC update time. An empty list means no
+matching live reports unless `unknown` lists a problem with `sessions`.
+A missing report doesn't imply completion. A `done` report ends a turn.
+
+Use Ctrl-C to stop watching. `--once` skips the stream and exits nonzero for
+incomplete results. Exit code 75 indicates a temporary connection failure.
+Check configuration and access before retrying other errors.
+
 ## Install agent activity hooks
 
 If you want to manage lifecycle hooks separately from MCP registration, use

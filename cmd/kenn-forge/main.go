@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.kenn.io/forge/internal/agentevents"
 	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/browserlogin"
 	"go.kenn.io/forge/internal/cli/ghcli"
@@ -201,6 +202,10 @@ func runMain() int {
 // reportFatal prints a daemon version mismatch as plain text: its message ends
 // in the command to run, which the slog wrapper pushes off narrow consoles.
 func reportFatal(stderr io.Writer, err error) int {
+	if errors.Is(err, agentevents.ErrDisconnected) {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 75
+	}
 	if _, ok := errors.AsType[*daemonruntime.VersionMismatchError](err); ok {
 		_, _ = fmt.Fprintln(stderr, tokenauth.RedactKnownSecrets(err.Error()))
 		// configureLogging puts stderr first; send the structured error to the other handlers.

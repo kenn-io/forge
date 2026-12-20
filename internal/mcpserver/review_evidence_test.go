@@ -84,10 +84,15 @@ func TestItemReviewEvidenceRevision(t *testing.T) {
 	a := strings.Repeat("a", 40)
 	b := strings.Repeat("b", 64)
 	for _, tc := range []struct{ head, diff, want string }{
-		{a, "", "unknown"}, {"", a, "unknown"}, {a, a[:7], "unknown"},
-		{a[:7], a[:7], "unknown"}, {a, strings.Repeat("0", 40), "unknown"},
-		{strings.Repeat("g", 40), a, "unknown"}, {a, b, "unknown"},
-		{b, strings.ToUpper(b), "current"}, {b, strings.Repeat("c", 64), "stale"},
+		{a, "", "unknown"},
+		{"", a, "unknown"},
+		{a, a[:7], "unknown"},
+		{a[:7], a[:7], "unknown"},
+		{a, strings.Repeat("0", 40), "unknown"},
+		{strings.Repeat("g", 40), a, "unknown"},
+		{a, b, "unknown"},
+		{b, strings.ToUpper(b), "current"},
+		{b, strings.Repeat("c", 64), "stale"},
 	} {
 		got := reviewEvidence(PullDetail{
 			Pull: &Pull{HeadSHA: tc.head}, ReadReviewThreads: true,

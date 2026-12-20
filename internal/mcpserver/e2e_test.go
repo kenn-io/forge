@@ -628,8 +628,10 @@ func testCachedReviewEvidence(t *testing.T, session *mcp.ClientSession, database
 		Events         json.RawMessage `json:"events"`
 	}
 	args := map[string]any{
-		"item": map[string]any{"type": "pr", "provider": "github", "owner": "acme", "name": "renamed",
-			"platform_repo_id": repoID, "number": 1},
+		"item": map[string]any{
+			"type": "pr", "provider": "github", "owner": "acme", "name": "renamed",
+			"platform_repo_id": repoID, "number": 1,
+		},
 		"include_events": false, "include_review_evidence": true,
 	}
 	const want = `{"read_supported":true,"incomplete":false,"threads":[

@@ -21,6 +21,10 @@ const refreshInterval = 30 * time.Second
 
 var errFrame = errors.New("invalid agent event stream frame")
 
+func temporaryStatus(status int) bool {
+	return status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
+}
+
 func follow(ctx context.Context, client *apiclient.Client, refresh func(context.Context, string) error) error {
 	stream, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -35,7 +39,7 @@ func follow(ctx context.Context, client *apiclient.Client, refresh func(context.
 	}
 	defer response.Body.Close()
 	if status := response.StatusCode; status != http.StatusOK {
-		if status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout {
+		if temporaryStatus(status) {
 			return ErrDisconnected
 		}
 		return fmt.Errorf("cannot subscribe to agent events (HTTP %d)", status)

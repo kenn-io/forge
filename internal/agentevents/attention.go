@@ -50,40 +50,40 @@ type pullKey struct {
 
 // Resolve only visible workspace links, including implicit associations.
 // A route can move between reads, so check the stable key on the result.
-func readFailures(ctx context.Context, client *apiclient.Client, id string) ([]Failure, *Unknown) {
+func readFailures(ctx context.Context, client *apiclient.Client, id string) ([]Failure, *readProblem) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	response, err := client.HTTP.ListWorkspaceTargetsWithResponse(ctx, &generated.ListWorkspaceTargetsRequestOptions{
 		PathParams: &generated.ListWorkspaceTargetsPath{ID: id},
 	})
 	if response == nil {
-		return nil, unavailable("ci", 0)
+		return nil, failedRead("ci", err)
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, unavailable("ci", response.StatusCode)
 	}
-	invalid := &Unknown{Component: "ci", Code: "invalid"}
+	invalid := &readProblem{Unknown: Unknown{Component: "ci", Code: "invalid"}}
 	if err != nil || response.JSON200 == nil || response.JSON200.Targets == nil {
 		return nil, invalid
 	}
 	seen := make(map[pullKey]bool)
 	var failures []Failure
-	var problem *Unknown
+	var problem *readProblem
 	for _, target := range response.JSON200.Targets {
 		if target.Type != generated.WorkspaceTargetTypePr {
 			continue
 		}
 		if target.Unavailable {
-			problem = unavailable("ci", 0)
+			problem = moreSevere(problem, unavailable("ci", 0))
 			continue
 		}
 		if target.Repo == nil || target.Number <= 0 {
-			problem = invalid
+			problem = moreSevere(problem, invalid)
 			continue
 		}
 		key := pullKey{identity(*target.Repo), target.Number}
 		if !key.repo.Valid() || strings.TrimSpace(target.Repo.RepoPath) == "" || strings.ContainsAny(target.Repo.RepoPath, ",|") {
-			problem = invalid
+			problem = moreSevere(problem, invalid)
 			continue
 		}
 		if seen[key] {
@@ -95,7 +95,7 @@ func readFailures(ctx context.Context, client *apiclient.Client, id string) ([]F
 			if issue.denied() {
 				return nil, issue
 			}
-			problem = issue
+			problem = moreSevere(problem, issue)
 		} else if failure != nil {
 			failures = append(failures, *failure)
 		}
@@ -108,18 +108,18 @@ func readFailures(ctx context.Context, client *apiclient.Client, id string) ([]F
 	return failures, problem
 }
 
-func readFailure(ctx context.Context, client *apiclient.Client, key pullKey, path string) (*Failure, *Unknown) {
+func readFailure(ctx context.Context, client *apiclient.Client, key pullKey, path string) (*Failure, *readProblem) {
 	route := key.repo.Provider + "|" + key.repo.PlatformHost + "/" + path
 	response, err := client.HTTP.ListPullsWithResponse(ctx, &generated.ListPullsRequestOptions{
 		Query: &generated.ListPullsQuery{Repo: &route, Numbers: []int64{key.number}, State: new("open"), Attributes: new("failed_ci")},
 	})
 	if response == nil {
-		return nil, unavailable("ci", 0)
+		return nil, failedRead("ci", err)
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, unavailable("ci", response.StatusCode)
 	}
-	invalid := &Unknown{Component: "ci", Code: "invalid"}
+	invalid := &readProblem{Unknown: Unknown{Component: "ci", Code: "invalid"}}
 	if err != nil || response.JSON200 == nil || *response.JSON200 == nil {
 		return nil, invalid
 	}
@@ -128,7 +128,7 @@ func readFailure(ctx context.Context, client *apiclient.Client, key pullKey, pat
 		return nil, nil
 	}
 	if len(pulls) != 1 {
-		return nil, &Unknown{Component: "ci", Code: "ambiguous"}
+		return nil, &readProblem{Unknown: Unknown{Component: "ci", Code: "ambiguous"}}
 	}
 	p := pulls[0]
 	if p.Number != key.number || p.State != generated.MergeRequestResponseStateOpen || identity(p.Repo) != key.repo ||

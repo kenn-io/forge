@@ -284,3 +284,81 @@ func TestAgentActivityChanged(t *testing.T) {
 	require.Len(t, pending, 1)
 	assert.False(t, (<-pending).stale)
 }
+
+func TestAgentEventsOnceFailurePriority(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		workspaces []string
+		temporary  bool
+	}{
+		{"sessions timeout", []string{"timeout", "valid"}, true},
+		{"target disconnect", []string{"targets", "valid"}, true},
+		{"pull disconnect", []string{"pull", "valid"}, true},
+		{"temporary service error", []string{"busy", "valid"}, true},
+		{"bad response first", []string{"invalid", "timeout"}, false},
+		{"bad response last", []string{"timeout", "invalid"}, false},
+		{"permission first", []string{"denied", "targets"}, false},
+		{"permission last", []string{"targets", "denied"}, false},
+		{"mixed pull results", []string{"mixed", "valid"}, false},
+		{"missing metadata", []string{"unavailable", "valid"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			transport := serverfake.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				code := http.StatusOK
+				body := `{"sessions":[]}`
+				const pull = `{"type":"pr","number":9,"repo":{"provider":"github","platform_host":"a.example","platform_repo_id":1,"repo_path":"team/project"}}`
+				switch req.URL.Path {
+				case "/api/v1/workspaces/timeout/agent-sessions":
+					return nil, context.DeadlineExceeded
+				case "/api/v1/workspaces/targets/targets":
+					return nil, io.EOF
+				case "/api/v1/workspaces/invalid/agent-sessions":
+					body = `{"private":`
+				case "/api/v1/workspaces/denied/agent-sessions":
+					code = http.StatusForbidden
+				case "/api/v1/workspaces/busy/targets":
+					code = http.StatusServiceUnavailable
+				case "/api/v1/workspaces/unavailable/targets":
+					body = `{"targets":[{"type":"pr","unavailable":true}]}`
+				case "/api/v1/workspaces/pull/targets":
+					body = `{"targets":[` + pull + `]}`
+				case "/api/v1/workspaces/mixed/targets":
+					body = `{"targets":[{"type":"pr"},` + pull + `]}`
+				case "/api/v1/pulls":
+					return nil, io.ErrUnexpectedEOF
+				default:
+					if strings.HasSuffix(req.URL.Path, "/targets") {
+						body = `{"targets":[]}`
+					}
+				}
+				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			client, err := apiclient.NewWithHTTPClient("http://forge.test", &http.Client{Transport: transport})
+			require.NoError(err)
+			var out bytes.Buffer
+			err = Watch(t.Context(), func() (*apiclient.Client, error) { return client, nil }, Options{Once: true, Workspaces: tc.workspaces}, &out)
+			require.Error(err)
+			if tc.temporary {
+				require.ErrorIs(err, ErrDisconnected)
+			} else {
+				require.NotErrorIs(err, ErrDisconnected)
+			}
+			assert.NotContains(out.String()+err.Error(), "private")
+			assert.NotContains(out.String()+err.Error(), "forge.test")
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			require.Len(lines, len(tc.workspaces))
+			for i, id := range tc.workspaces {
+				var snapshot Snapshot
+				require.NoError(json.Unmarshal([]byte(lines[i]), &snapshot))
+				assert.Equal(id, snapshot.WorkspaceID)
+				if id == "valid" {
+					assert.Empty(snapshot.Unknown)
+				} else {
+					assert.NotEmpty(snapshot.Unknown)
+				}
+			}
+		})
+	}
+}

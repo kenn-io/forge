@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -145,7 +146,7 @@ func (w *watcher) gap(cause error) error {
 }
 
 func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason string) error {
-	var incomplete error
+	var incomplete *readProblem
 	for _, id := range w.opts.Workspaces {
 		current := Snapshot{Version: 1, WorkspaceID: id, Reason: reason}
 		sessions, problem := readSessions(ctx, client, id)
@@ -154,7 +155,8 @@ func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason 
 		}
 		current.Sessions = sessions
 		if problem != nil {
-			current.Unknown = append(current.Unknown, *problem)
+			current.Unknown = append(current.Unknown, problem.Unknown)
+			incomplete = moreSevere(incomplete, problem)
 		}
 		if problem == nil || !problem.denied() {
 			failures, issue := readFailures(ctx, client, id)
@@ -163,7 +165,8 @@ func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason 
 			}
 			current.Failures = failures
 			if issue != nil {
-				current.Unknown = append(current.Unknown, *issue)
+				current.Unknown = append(current.Unknown, issue.Unknown)
+				incomplete = moreSevere(incomplete, issue)
 			}
 		}
 		now := time.Now()
@@ -179,18 +182,37 @@ func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason 
 				return err
 			}
 		}
-		for _, issue := range current.Unknown {
-			if issue.denied() {
-				incomplete = fmt.Errorf("agent observations denied (HTTP %d)", issue.HTTPStatus)
-				if !w.opts.Once {
-					return incomplete
-				}
-			} else if w.opts.Once && incomplete == nil {
-				incomplete = errors.New("incomplete agent observations")
-			}
+		if !w.opts.Once && incomplete != nil && incomplete.denied() {
+			break
 		}
 	}
-	return incomplete
+	switch {
+	case incomplete == nil:
+		return nil
+	case incomplete.denied():
+		return fmt.Errorf("agent observations denied (HTTP %d)", incomplete.HTTPStatus)
+	case !w.opts.Once:
+		return nil // Retry unavailable evidence on the next refresh.
+	case incomplete.temporary:
+		return ErrDisconnected
+	default:
+		return errors.New("incomplete agent observations")
+	}
+}
+
+// Keep retry policy out of the JSON report. A missing target and a dropped
+// connection can both mean unavailable CI, but only the latter merits exit 75.
+type readProblem struct {
+	Unknown
+	temporary bool
+}
+
+// A permission or data problem must not be hidden by a later connection loss.
+func moreSevere(previous, next *readProblem) *readProblem {
+	if previous == nil || next.denied() || previous.temporary && !next.temporary {
+		return next
+	}
+	return previous
 }
 
 func (u Unknown) denied() bool {
@@ -214,21 +236,30 @@ func sameObservations(a, b Snapshot) bool {
 	})
 }
 
-func unavailable(component string, status int) *Unknown {
-	return &Unknown{Component: component, Code: "unavailable", HTTPStatus: status}
+func unavailable(component string, status int) *readProblem {
+	return &readProblem{Unknown: Unknown{Component: component, Code: "unavailable", HTTPStatus: status}, temporary: temporaryStatus(status)}
 }
 
-func readSessions(ctx context.Context, client *apiclient.Client, id string) ([]Session, *Unknown) {
+func failedRead(component string, err error) *readProblem {
+	problem := unavailable(component, 0)
+	_, connection := errors.AsType[*net.OpError](err)
+	network, ok := errors.AsType[net.Error](err)
+	problem.temporary = connection || ok && network.Timeout() || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+	return problem
+}
+
+func readSessions(ctx context.Context, client *apiclient.Client, id string) ([]Session, *readProblem) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	response, err := client.HTTP.ListWorkspaceAgentSessionsWithResponse(ctx, &generated.ListWorkspaceAgentSessionsRequestOptions{PathParams: &generated.ListWorkspaceAgentSessionsPath{ID: id}})
 	if response == nil {
-		return nil, unavailable("sessions", 0)
+		return nil, failedRead("sessions", err)
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, unavailable("sessions", response.StatusCode)
 	}
-	invalid := &Unknown{Component: "sessions", Code: "invalid"}
+	invalid := &readProblem{Unknown: Unknown{Component: "sessions", Code: "invalid"}}
 	if err != nil || response.JSON200 == nil || response.JSON200.Sessions == nil {
 		return nil, invalid
 	}
@@ -251,7 +282,7 @@ func readSessions(ctx context.Context, client *apiclient.Client, id string) ([]S
 	sessions = slices.Compact(sessions)
 	for i := 1; i < len(sessions); i++ {
 		if compare(sessions[i-1], sessions[i]) == 0 {
-			return nil, &Unknown{Component: "sessions", Code: "ambiguous"}
+			return nil, &readProblem{Unknown: Unknown{Component: "sessions", Code: "ambiguous"}}
 		}
 	}
 	return sessions, nil

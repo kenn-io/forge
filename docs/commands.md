@@ -247,9 +247,9 @@ If `unknown` lists `ci`, some evidence was unavailable. Verify the current
 head and check results before acting.
 
 Use Ctrl-C to stop watching. `--once` skips the stream, reports each requested
-workspace and exits nonzero for incomplete results. Exit code 75 indicates a
-temporary connection failure.
-Check configuration and access before retrying other errors.
+workspace and exits nonzero for incomplete results. Exit code 75 means only
+temporary connection or service errors occurred. If any workspace also had
+an access error or invalid data, check the reported problems before retrying.
 
 ## Install agent activity hooks
 

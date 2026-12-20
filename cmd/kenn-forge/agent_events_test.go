@@ -77,6 +77,21 @@ func TestAgentEventsOnce(t *testing.T) {
 		require.Error(runCLI(append(args, extra...), &stdout))
 		assert.Empty(stdout.String())
 	}
+	// Discovery still sees the runtime record after the listener goes away.
+	daemon.Close()
+	stdout.Reset()
+	err = runCLI(append(args, "--workspace", "w2"), &stdout)
+	require.ErrorIs(err, agentevents.ErrDisconnected)
+	assert.Equal(75, reportFatal(io.Discard, err))
+	lines = strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	require.Len(lines, 2)
+	assert.Contains(lines[0], `"workspace_id":"w1"`)
+	assert.Contains(lines[1], `"workspace_id":"w2"`)
+	for _, line := range lines {
+		assert.Contains(line, `"component":"sessions","code":"unavailable"`)
+		assert.Contains(line, `"component":"ci","code":"unavailable"`)
+		assert.NotContains(line, daemon.URL)
+	}
 }
 
 func TestAgentEventsExit(t *testing.T) {

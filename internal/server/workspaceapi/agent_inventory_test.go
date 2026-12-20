@@ -3,6 +3,7 @@ package workspaceapi
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -168,6 +169,17 @@ func TestAgentInventoryPassive(t *testing.T) {
 	}
 	assert.Empty(f.runtime.ListSessions(ws.ID))
 	assert.Equal(before, f.storedChats())
+	require.NoError(f.database.MarkExternalAgentSessionEnded(ctx, "claude", "private-external", reported))
+	f.handler.agentActivity = store
+	ended, err := f.handler.AgentInventory(ctx)
+	require.NoError(err)
+	require.Equal("adopted", ended.Workspaces[0].Agents[0].RuntimeSessionKey)
+	assert.Equal("external", ended.Workspaces[0].Agents[0].Origin)
+	require.NoError(f.database.MarkExternalAgentSessionHandedOff(ctx, "claude", "private-external", reported))
+	handedOff, err := f.handler.AgentInventory(ctx)
+	require.NoError(err)
+	assert.NotEqual("external", handedOff.Workspaces[0].Agents[0].Origin)
+	assert.Equal("unknown", handedOff.Workspaces[0].Agents[0].State)
 	assert.Zero(binds.Load())
 	assert.Zero(launches())
 	pages, commands := owner.received()
@@ -229,10 +241,94 @@ func TestAgentInventoryStarting(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	info := localruntime.SessionInfo{Kind: localruntime.LaunchTargetAgent, Key: "new", TargetKey: "/private/command", Status: localruntime.SessionStatusStarting}
-	agent := observeAgent(t.TempDir(), info, "forge", db.ExternalAgentSession{}, nil, "")
+	agent := observeAgent(t.TempDir(), info, "forge", db.RuntimeConversation{}, nil, "")
 	assert.Equal("starting", agent.Status)
 	assert.Equal("unknown", agent.State)
 	assert.Equal([]string{"no_report"}, agent.Unknowns)
 	assert.Empty(agent.TargetKey)
 	assert.Nil(agent.LastActivityAt)
+}
+
+func TestAgentInventoryDurableReports(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	f, launches := launchingChat(t)
+	owner := newChatOwner("generation")
+	var binds atomic.Int32
+	owner.bind = func() { binds.Add(1) }
+	f.serve(owner)
+	ws, err := f.database.GetWorkspace(ctx, "workspace")
+	require.NoError(err)
+	require.NotNil(ws)
+	for _, session := range []db.WorkspaceRuntimeSession{
+		{SessionKey: "parent", Kind: "agent"},
+		{SessionKey: "t3", Kind: "t3code", T3CodeThreadID: "thread-id", T3CodeEnvironmentID: "environment"},
+	} {
+		session.WorkspaceID, session.Scope, session.TargetKey = ws.ID, "session", session.Kind
+		require.NoError(f.database.UpsertWorkspaceRuntimeSession(ctx, &session))
+	}
+	updated, err := f.database.RecordWorkspaceRuntimeConversation(ctx, "parent", "codex", "parent-id")
+	require.NoError(err)
+	require.True(updated)
+	when := time.Date(2025, 2, 3, 4, 5, 6, 0, time.UTC)
+	store := agentactivity.NewStoreWithClock(t.TempDir(), func() time.Time { return when })
+	f.handler.agentActivity = store
+	require.NoError(store.Record("codex", "parent-id", "parent", ws.WorktreePath, agentactivity.StateWaiting))
+	require.NoError(store.Record("codex", "native", "t3", ws.WorktreePath, agentactivity.StateWorking))
+	when = when.Add(time.Minute)
+	require.NoError(store.Record("claude", "nested", "parent", ws.WorktreePath, agentactivity.StateDone))
+	require.NoError(store.Record("t3code", "thread-id", "t3", ws.WorktreePath, agentactivity.StateApproval))
+	require.NoError(store.Record("acp", "owner-id", chatKey, ws.WorktreePath, agentactivity.StateApproval))
+	inventory, err := f.handler.AgentInventory(ctx)
+	require.NoError(err)
+	require.Len(inventory.Workspaces, 1)
+	agents := inventory.Workspaces[0].Agents
+	require.Len(agents, 3)
+	for _, a := range agents {
+		assert.Equal("unknown", a.Status)
+		assert.Contains(a.Unknowns, "stored_only")
+		if a.RuntimeSessionKey != "t3" {
+			assert.Equal("forge", a.Origin)
+		}
+		switch a.RuntimeSessionKey {
+		case "parent":
+			assert.Equal("waiting", a.State)
+			assert.Equal("codex", a.Agent)
+		case "t3", chatKey:
+			assert.Equal("approval", a.State, a.RuntimeSessionKey)
+			assert.Equal(&when, a.LastActivityAt)
+		}
+	}
+	require.NoError(store.Remove("codex", "parent-id", "parent"))
+	inventory, err = f.handler.AgentInventory(ctx)
+	require.NoError(err)
+	for _, a := range inventory.Workspaces[0].Agents {
+		if a.RuntimeSessionKey == "parent" {
+			assert.Equal("unknown", a.State)
+			assert.Nil(a.LastActivityAt)
+		}
+	}
+	assert.Zero(binds.Load())
+	assert.Zero(launches())
+}
+
+func TestAgentInventoryParked(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t, localruntime.Options{})
+	f.save(false)
+	owner := newChatOwner("generation")
+	owner.parked = true
+	f.serve(owner)
+	status, body := f.do(http.MethodGet, chatKey+"/chat", "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	owner.exit()
+	require.Eventually(t, f.recoveryPending, 5*time.Second, 10*time.Millisecond)
+	got, err := f.handler.AgentInventory(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got.Workspaces, 1)
+	require.Len(t, got.Workspaces[0].Agents, 1)
+	assert.Equal(t, "parked", got.Workspaces[0].Agents[0].Status)
+	assert.Empty(t, f.runtime.ListSessions("workspace"))
 }

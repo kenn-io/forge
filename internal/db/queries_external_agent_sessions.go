@@ -142,6 +142,12 @@ func (d *DB) ListRunningExternalAgentSessions(ctx context.Context) ([]ExternalAg
 	return d.listExternalAgentSessions(ctx, `s.ended_at IS NULL AND s.handed_off_at IS NULL`)
 }
 
+// ListMirroredAgentSessions includes ended sessions until the chat has
+// handed off to a Forge-run agent. Ending a process alone keeps its mirror.
+func (d *DB) ListMirroredAgentSessions(ctx context.Context) ([]ExternalAgentSession, error) {
+	return d.listExternalAgentSessions(ctx, `s.handed_off_at IS NULL AND s.workspace_id != '' AND s.runtime_session_key != ''`)
+}
+
 // ListActiveExternalAgentSessions returns sessions whose outside host may still
 // hold them, oldest first: running sessions and T3 Code-owned sessions (whose
 // idle agent process T3 Code stops and resumes on the next turn).

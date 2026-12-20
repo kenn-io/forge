@@ -32,7 +32,7 @@ func (h *Handler) AgentInventory(ctx context.Context) (agentinventory.Snapshot, 
 	}
 	slices.SortFunc(summaries, func(a, b db.WorkspaceSummary) int { return strings.Compare(a.ID, b.ID) })
 	stored, storedErr := h.db.ListAllWorkspaceRuntimeSessions(ctx)
-	external, externalErr := h.db.ListActiveExternalAgentSessions(ctx)
+	external, externalErr := h.db.ListMirroredAgentSessions(ctx)
 	reports, partial, reportErr := h.agentActivity.SnapshotReports(ctx)
 	if ctx.Err() != nil {
 		return out, ctx.Err()
@@ -59,14 +59,16 @@ func (h *Handler) AgentInventory(ctx context.Context) (agentinventory.Snapshot, 
 		liveByWorkspace[live.WorkspaceID] = append(liveByWorkspace[live.WorkspaceID], live)
 	}
 	storedByWorkspace := make(map[string][]db.WorkspaceRuntimeSession)
+	conversations := make(map[string]db.RuntimeConversation)
 	for _, row := range h.retainedRuntimeSessions(stored) {
 		storedByWorkspace[row.WorkspaceID] = append(storedByWorkspace[row.WorkspaceID], row)
+		if row.ConversationID != "" {
+			conversations[row.SessionKey] = db.RuntimeConversation{Agent: row.ConversationAgent, ID: row.ConversationID}
+		}
 	}
 	adopted := make(map[string]db.ExternalAgentSession)
 	for _, row := range external {
-		if row.RuntimeSessionKey != "" {
-			adopted[row.RuntimeSessionKey] = row
-		}
+		adopted[row.RuntimeSessionKey] = row
 	}
 	byRuntime := make(map[string][]agentactivity.Report)
 	for _, report := range reports {
@@ -94,6 +96,12 @@ func (h *Handler) AgentInventory(ctx context.Context) (agentinventory.Snapshot, 
 			if !info.Kind.IsAgent() || info.Status == localruntime.SessionStatusExited {
 				continue
 			}
+			if !attached[info.Key] {
+				info.Status = "unknown"
+				if parked, ok := h.runtime.ParkedSession(info.Key); ok && parked.WorkspaceID == ws.ID {
+					info.Status = localruntime.SessionStatusParked
+				}
+			}
 			origin := "unknown"
 			mirror := adopted[info.Key]
 			switch {
@@ -101,13 +109,17 @@ func (h *Handler) AgentInventory(ctx context.Context) (agentinventory.Snapshot, 
 				origin = "t3code"
 			case mirror.WorkspaceID == ws.ID && info.Kind == localruntime.LaunchTargetACP:
 				origin = "external"
-			case attached[info.Key] && externalErr == nil:
+			case info.Kind == localruntime.LaunchTargetAgent ||
+				(info.Kind == localruntime.LaunchTargetACP && externalErr == nil):
+				// Only ACP chats can mirror external agents. The runtime
+				// record still identifies the origin after a daemon restart.
 				origin = "forge"
 			}
-			if !attached[info.Key] {
-				info.Status = "unknown"
+			conversation := conversations[info.Key]
+			if origin == "external" {
+				conversation = db.RuntimeConversation{Agent: mirror.Agent, ID: mirror.SessionID}
 			}
-			w.Agents = append(w.Agents, observeAgent(ws.WorktreePath, info, origin, mirror, byRuntime[info.Key], reportGap))
+			w.Agents = append(w.Agents, observeAgent(ws.WorktreePath, info, origin, conversation, byRuntime[info.Key], reportGap))
 		}
 		slices.SortFunc(w.Agents, func(a, b agentinventory.Agent) int {
 			return strings.Compare(a.RuntimeSessionKey, b.RuntimeSessionKey)
@@ -122,7 +134,7 @@ func (h *Handler) AgentInventory(ctx context.Context) (agentinventory.Snapshot, 
 var inventoryTargetKey = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`)
 
 func observeAgent(
-	cwd string, info localruntime.SessionInfo, origin string, mirror db.ExternalAgentSession,
+	cwd string, info localruntime.SessionInfo, origin string, conversation db.RuntimeConversation,
 	reports []agentactivity.Report, reportGap string,
 ) agentinventory.Agent {
 	a := agentinventory.Agent{
@@ -134,51 +146,60 @@ func observeAgent(
 	}
 	if info.Status == "unknown" {
 		a.Unknowns = append(a.Unknowns, "stored_only")
-		if origin == "unknown" {
-			return a
-		}
 	}
 	if strings.TrimSpace(cwd) == "" {
 		a.Unknowns = append(a.Unknowns, "worktree_unavailable")
 		return a
 	}
+	// A mirrored chat gets hooks from the external agent, not an ACP owner.
+	if origin == "external" {
+		info.Kind = localruntime.LaunchTargetAgent
+	}
 	var matches []agentactivity.Report
+	var thread agentactivity.Report
 	for _, report := range reports {
 		if !agentactivity.SameWorkspace(cwd, report.CWD) {
 			continue
 		}
-		if origin == "external" {
-			if report.Agent != mirror.Agent || report.SessionID != mirror.SessionID {
-				continue
-			}
-			// Mirrored chats report through the external agent's own hooks.
-			info.Kind = localruntime.LaunchTargetAgent
-		}
 		if origin == "t3code" && report.Agent == "t3code" {
-			if report.SessionID != info.T3CodeThreadID {
-				continue
+			if report.SessionID == info.T3CodeThreadID {
+				thread = report
 			}
-		} else {
-			agent, ok := reportedAgent(report, info)
-			if !ok {
-				continue
-			}
-			report.Agent = agent
+			continue
 		}
+		agent, ok := reportedAgent(report, info)
+		if !ok {
+			continue
+		}
+		// A nested agent inherits its parent's runtime key. The saved
+		// conversation identifies the parent even after its hook file is gone.
+		if info.Kind != localruntime.LaunchTargetACP && conversation.ID != "" &&
+			(agent != conversation.Agent || report.SessionID != conversation.ID) {
+			continue
+		}
+		report.Agent = agent
 		matches = append(matches, report)
 	}
+	// A T3 Code thread report and a hook describe the same runtime with
+	// different native IDs. Prefer the latest verified observation.
+	var report agentactivity.Report
+	if len(matches) > 0 && singleConversation(matches) {
+		report = matches[0]
+	}
+	if !thread.UpdatedAt.IsZero() && !thread.UpdatedAt.Before(report.UpdatedAt) {
+		report = thread
+	}
 	switch {
-	case len(matches) == 0:
+	case !report.UpdatedAt.IsZero():
+		at := report.UpdatedAt.UTC()
+		a.Agent, a.State, a.LastActivityAt = report.Agent, string(report.State), &at
+	case len(matches) > 0:
+		a.Unknowns = append(a.Unknowns, "ambiguous_report")
+	default:
 		if reportGap == "" {
 			reportGap = "no_report"
 		}
 		a.Unknowns = append(a.Unknowns, reportGap)
-	case !singleConversation(matches):
-		a.Unknowns = append(a.Unknowns, "ambiguous_report")
-	default:
-		report := matches[0]
-		at := report.UpdatedAt.UTC()
-		a.Agent, a.State, a.LastActivityAt = report.Agent, string(report.State), &at
 	}
 	slices.Sort(a.Unknowns)
 	return a

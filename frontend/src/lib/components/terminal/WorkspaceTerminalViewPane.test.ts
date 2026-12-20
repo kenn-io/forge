@@ -309,6 +309,7 @@ describe("WorkspaceTerminalView pane props", () => {
     await screen.findAllByText("feature/peer-workspace");
     expect(mocks.runtimeClient.getFleetWorkspace).toHaveBeenCalledWith(
       { hostKey: "peer", id: "ws-1" },
+      undefined,
       { signal: expect.any(AbortSignal) },
     );
     if (host === "peer") expect(screen.getByRole("button", { name: "PR" })).toBeTruthy();

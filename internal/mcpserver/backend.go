@@ -41,6 +41,7 @@ type LocalBackend interface {
 	GetPullDiff(context.Context, ItemIdentity, bool) (Diff, error)
 	ListLaunchTargets(context.Context) ([]LaunchTarget, error)
 	PreferredWorkspaceAgentTarget(context.Context, time.Time, []string) (string, bool, error)
+	WorkspaceAgentHistory(context.Context, string, string) (AgentHistory, error)
 	ListWorkspaceAgentSessions(context.Context, string) ([]WorkspaceAgentSession, error)
 	GetWorkspace(context.Context, string) (Workspace, error)
 	CreatePullWorkspace(context.Context, ItemIdentity, bool) (Workspace, error)

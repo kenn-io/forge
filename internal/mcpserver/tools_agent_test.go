@@ -168,5 +168,6 @@ func TestListWorkspaceAgentSessionsShowsRuntimeBeforeFirstHook(t *testing.T) {
 	require.Len(out.Runtimes, 1)
 	assert.Equal("runtime-waiting", out.Runtimes[0].RuntimeSessionKey)
 	assert.False(out.Runtimes[0].HookObserved)
+	assert.Nil(out.History)
 	assert.Empty(out.Sessions)
 }

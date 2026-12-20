@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/server/mcpapi"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
+	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
 
@@ -443,6 +444,25 @@ func (b mcpBackend) ListLaunchTargets(context.Context) ([]mcpserver.LaunchTarget
 		})
 	}
 	return out, nil
+}
+
+func (b mcpBackend) WorkspaceAgentHistory(
+	ctx context.Context, workspaceID, key string,
+) (mcpserver.AgentHistory, error) {
+	w, err := b.server.workspaceAPI.WorkspaceAgentHistoryService(ctx, workspaceID, key)
+	if errors.Is(err, localruntime.ErrACPWorkloadUnavailable) {
+		return mcpserver.AgentHistory{Status: "unavailable"}, nil
+	}
+	if err != nil {
+		return mcpserver.AgentHistory{}, mcpapi.McpBackendError(err)
+	}
+	return mcpserver.AgentHistory{Status: "observed", Measurements: &mcpserver.AgentMeasurements{
+		ObservedAt: w.ObservedAt, Busy: w.Busy, Blocked: w.Blocked, Background: w.Background,
+		Queued: w.Queued, QueuePaused: w.QueuePaused,
+		Sample: w.Sample, PossiblyTruncated: w.PossiblyTruncated,
+		Open: w.Open, Normal: w.Normal, Errored: w.Errored, Other: w.Other, Unknown: w.Unknown,
+		Timed: w.Timed, ElapsedSeconds: w.ElapsedSeconds, LastEndedAt: w.LastEndedAt,
+	}}, nil
 }
 
 func (b mcpBackend) ListWorkspaceAgentSessions(

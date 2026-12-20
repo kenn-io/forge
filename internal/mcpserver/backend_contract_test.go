@@ -50,12 +50,18 @@ func TestFederatedBackendRoutesToolsToTheirOwners(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(0, provider.getWorkspaceCalls)
 	assert.Equal(1, local.getWorkspaceCalls)
+
+	_, err = backend.WorkspaceAgentHistory(t.Context(), "ws-local", "chat")
+	require.NoError(err)
+	assert.Zero(provider.historyCalls)
+	assert.Equal(1, local.historyCalls)
 }
 
 type recordingProviderBackend struct {
 	ProviderBackend
 	listPullCalls     int
 	getWorkspaceCalls int
+	historyCalls      int
 }
 
 // GetWorkspace intentionally is not part of ProviderBackend. Keeping this
@@ -78,6 +84,7 @@ type recordingLocalBackend struct {
 	LocalBackend
 	listPullCalls     int
 	getWorkspaceCalls int
+	historyCalls      int
 }
 
 func (b *recordingLocalBackend) GetWorkspace(
@@ -94,4 +101,14 @@ func (b *recordingLocalBackend) ListPulls(
 ) ([]Pull, error) {
 	b.listPullCalls++
 	return nil, nil
+}
+
+func (b *recordingProviderBackend) WorkspaceAgentHistory(context.Context, string, string) (AgentHistory, error) {
+	b.historyCalls++
+	return AgentHistory{}, nil
+}
+
+func (b *recordingLocalBackend) WorkspaceAgentHistory(context.Context, string, string) (AgentHistory, error) {
+	b.historyCalls++
+	return AgentHistory{}, nil
 }

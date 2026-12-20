@@ -64,6 +64,16 @@ func (s *Handler) listWorkspaceAgentSessions(
 	return output, nil
 }
 
+func (s *Handler) WorkspaceAgentHistoryService(
+	ctx context.Context, workspaceID, key string,
+) (localruntime.ACPWorkload, error) {
+	summary, err := s.getRuntimeWorkspace(ctx, workspaceID)
+	if err != nil {
+		return localruntime.ACPWorkload{}, err
+	}
+	return s.runtime.ACPWorkload(ctx, summary.ID, key)
+}
+
 func (s *Handler) ListWorkspaceAgentSessionsService(
 	ctx context.Context, workspaceID string,
 ) ([]AgentSessionResult, error) {

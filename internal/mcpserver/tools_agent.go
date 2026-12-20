@@ -26,7 +26,8 @@ type listAgentTargetsOutput struct {
 }
 
 type listWorkspaceAgentSessionsInput struct {
-	WorkspaceID string `json:"workspace_id"`
+	HistoryRuntimeKey *string `json:"history_runtime_key,omitempty"`
+	WorkspaceID       string  `json:"workspace_id"`
 }
 
 type sendAgentMessageInput struct {
@@ -60,6 +61,7 @@ type workspaceAgentSessionRow struct {
 }
 
 type listWorkspaceAgentSessionsOutput struct {
+	History  *AgentHistory              `json:"history,omitempty"`
 	Runtimes []workspaceAgentRuntimeRow `json:"runtimes"`
 	Sessions []workspaceAgentSessionRow `json:"sessions"`
 }
@@ -80,9 +82,11 @@ func (s *Server) registerAgentTools() {
 		Description: "List configured coding-agent targets.",
 	}, wrapTool(s.listAgentTargets))
 	addTool(s.mcp, &mcp.Tool{
-		Name:        "kenn_forge_list_workspace_agent_sessions",
-		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "List a workspace's live agent runtimes and sessions; hook_observed=false means not reported yet.",
+		Name: "kenn_forge_list_workspace_agent_sessions",
+		Meta: mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
+		Description: "List a workspace's live agent runtimes and sessions; hook_observed=false means not reported yet. " +
+			"Pass history_runtime_key for one attached ACP chat's current queue and state plus stop counts and total elapsed seconds for up to 50 retained prompt turns. " +
+			"Unavailable history has no measurements. A normal stop does not prove task success.",
 	}, wrapTool(s.listWorkspaceAgentSessions))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
@@ -161,6 +165,23 @@ func (s *Server) listWorkspaceAgentSessions(
 	in listWorkspaceAgentSessionsInput,
 ) (listWorkspaceAgentSessionsOutput, error) {
 	workspaceID := strings.TrimSpace(in.WorkspaceID)
+	if in.HistoryRuntimeKey != nil {
+		key := strings.TrimSpace(*in.HistoryRuntimeKey)
+		if workspaceID == "" {
+			return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "workspace_id is required for history")
+		}
+		if key == "" {
+			return listWorkspaceAgentSessionsOutput{}, FieldError("history_runtime_key", "history_runtime_key must not be blank")
+		}
+		// Runtime inventory can attach saved owners. History only observes an existing attachment.
+		history, err := s.backend.WorkspaceAgentHistory(ctx, workspaceID, key)
+		if err != nil {
+			return listWorkspaceAgentSessionsOutput{}, err
+		}
+		return listWorkspaceAgentSessionsOutput{
+			Runtimes: []workspaceAgentRuntimeRow{}, Sessions: []workspaceAgentSessionRow{}, History: &history,
+		}, nil
+	}
 	runtime, err := s.backend.GetWorkspaceRuntime(ctx, workspaceID)
 	if err != nil {
 		return listWorkspaceAgentSessionsOutput{}, err

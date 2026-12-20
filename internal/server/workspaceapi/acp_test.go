@@ -34,8 +34,9 @@ import (
 // The handler test treats the already-running owner as its RPC boundary. SDK
 // and process survival are covered by localruntime's executable fixtures.
 type acpReconnectPeer struct {
-	bindings atomic.Int32
-	done     <-chan struct{}
+	bindings  atomic.Int32
+	snapshots atomic.Int32
+	done      <-chan struct{}
 }
 
 func (p *acpReconnectPeer) Bind(_ localruntime.ACPMCPBinding, _ *struct{}) error {
@@ -44,6 +45,7 @@ func (p *acpReconnectPeer) Bind(_ localruntime.ACPMCPBinding, _ *struct{}) error
 }
 
 func (p *acpReconnectPeer) Snapshot(_ struct{}, reply *localruntime.ACPUpdate) error {
+	p.snapshots.Add(1)
 	reply.Protocol = localruntime.ACPOwnerProtocol
 	reply.State = []byte(`{"messages":[],"connected":true,"busy":false}`)
 	return nil
@@ -95,7 +97,14 @@ func TestACPReattachesOnWorkspaceOpenNotStartup(t *testing.T) {
 	handler := New(Deps{DB: database, Workspaces: workspaces, Runtime: runtime})
 	require.NoError(handler.RestoreRuntimeSessions(ctx))
 	require.NoError(handler.restoreRuntimeSessions(ctx, true))
+	_, err = handler.WorkspaceAgentHistoryService(ctx, "missing", "saved-chat")
+	var problem *httpapi.ProblemError
+	require.ErrorAs(err, &problem)
+	assert.Equal(httpapi.CodeWorkspaceNotFound, problem.Code)
+	_, err = handler.WorkspaceAgentHistoryService(ctx, "workspace", "saved-chat")
+	require.ErrorIs(err, localruntime.ErrACPWorkloadUnavailable)
 	assert.Zero(peer.bindings.Load())
+	assert.Zero(peer.snapshots.Load())
 	assert.Empty(runtime.ListSessions("workspace"))
 	stored, err := database.ListWorkspaceRuntimeSessions(ctx, "workspace")
 	require.NoError(err)
@@ -105,6 +114,11 @@ func TestACPReattachesOnWorkspaceOpenNotStartup(t *testing.T) {
 	require.Len(result.Sessions, 1)
 	assert.Equal(localruntime.SessionStatusRunning, result.Sessions[0].Status)
 	assert.Equal(int32(1), peer.bindings.Load())
+	// This owner predates Workload. Do not fall back to a transcript snapshot.
+	snapshots := peer.snapshots.Load()
+	_, err = handler.WorkspaceAgentHistoryService(ctx, "workspace", "saved-chat")
+	require.ErrorIs(err, localruntime.ErrACPWorkloadUnavailable)
+	assert.Equal(snapshots, peer.snapshots.Load())
 	_, err = handler.GetWorkspaceRuntimeService(ctx, "workspace", false)
 	require.NoError(err)
 	assert.Equal(int32(1), peer.bindings.Load(), "reopening must reuse the attachment")

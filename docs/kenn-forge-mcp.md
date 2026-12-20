@@ -286,6 +286,24 @@ To inspect live agent runtimes and fresh coding sessions, call
 `kenn_forge_list_workspace_agent_sessions`. A runtime with `hook_observed=false`
 has launched but has not reported its first hook.
 
+For one attached ACP chat, call the same tool with
+`{"workspace_id":"ws-a","history_runtime_key":"chat-a"}`. Use the
+`runtime_session_key` from the list. This returns `history` with empty
+`runtimes` and `sessions` arrays. It never opens a chat or reads messages.
+
+- `history.status` is `unavailable` without measurements if the owner is
+  missing, detached, incompatible or changed during the read. An attached
+  owner can report `observed` with `measurements.sample` of zero.
+- At `observed_at`, `queued` counts waiting prompts. `queue_paused`, `busy`,
+  `blocked` (waiting for a person) and `background` describe current state.
+- `sample` counts the latest 50 prompt turns at most, including restored
+  turns and excluding autonomous work. At capacity, `possibly_truncated`
+  is true. `open`, `normal`, `errored`, `other` and `unknown` partition this
+  sample. A normal stop (`end_turn`) does not verify a task or review.
+- `elapsed_seconds` sums wall time including waits for the `timed` turns
+  with valid start and end times. `last_ended_at` is their latest end.
+  With no timed turns there is no duration estimate.
+
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live
 runtime session key, and the message. The tool submits the prompt to that

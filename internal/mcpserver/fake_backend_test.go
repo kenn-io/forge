@@ -33,6 +33,7 @@ type fakeBackend struct {
 	importWorklistFn             func(context.Context, string) (WorklistImportResult, error)
 	listLaunchTargetsFn          func(context.Context) ([]LaunchTarget, error)
 	preferredWorkspaceAgentFn    func(context.Context, time.Time, []string) (string, bool, error)
+	workspaceAgentHistoryFn      func(context.Context, string, string) (AgentHistory, error)
 	listWorkspaceAgentSessionsFn func(context.Context, string) ([]WorkspaceAgentSession, error)
 	getWorkspaceFn               func(context.Context, string) (Workspace, error)
 	createPullWorkspaceFn        func(context.Context, ItemIdentity, bool) (Workspace, error)
@@ -180,6 +181,10 @@ func (b *fakeBackend) PreferredWorkspaceAgentTarget(
 		return b.preferredWorkspaceAgentFn(ctx, since, targetKeys)
 	}
 	return "", false, nil
+}
+
+func (b *fakeBackend) WorkspaceAgentHistory(ctx context.Context, workspaceID, key string) (AgentHistory, error) {
+	return b.workspaceAgentHistoryFn(ctx, workspaceID, key)
 }
 
 func (b *fakeBackend) ListWorkspaceAgentSessions(ctx context.Context, workspaceID string) ([]WorkspaceAgentSession, error) {

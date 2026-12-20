@@ -62,7 +62,7 @@ func readFailures(ctx context.Context, client *apiclient.Client, id string) ([]F
 	if response.StatusCode != http.StatusOK {
 		return nil, unavailable("ci", response.StatusCode)
 	}
-	invalid := &readProblem{Unknown: Unknown{Component: "ci", Code: "invalid"}}
+	invalid := &readProblem{Component: "ci", Code: "invalid"}
 	if err != nil || response.JSON200 == nil || response.JSON200.Targets == nil {
 		return nil, invalid
 	}
@@ -119,7 +119,7 @@ func readFailure(ctx context.Context, client *apiclient.Client, key pullKey, pat
 	if response.StatusCode != http.StatusOK {
 		return nil, unavailable("ci", response.StatusCode)
 	}
-	invalid := &readProblem{Unknown: Unknown{Component: "ci", Code: "invalid"}}
+	invalid := &readProblem{Component: "ci", Code: "invalid"}
 	if err != nil || response.JSON200 == nil || *response.JSON200 == nil {
 		return nil, invalid
 	}
@@ -128,7 +128,7 @@ func readFailure(ctx context.Context, client *apiclient.Client, key pullKey, pat
 		return nil, nil
 	}
 	if len(pulls) != 1 {
-		return nil, &readProblem{Unknown: Unknown{Component: "ci", Code: "ambiguous"}}
+		return nil, &readProblem{Component: "ci", Code: "ambiguous"}
 	}
 	p := pulls[0]
 	if p.Number != key.number || p.State != generated.MergeRequestResponseStateOpen || identity(p.Repo) != key.repo ||

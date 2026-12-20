@@ -237,7 +237,7 @@ func sameObservations(a, b Snapshot) bool {
 }
 
 func unavailable(component string, status int) *readProblem {
-	return &readProblem{Unknown: Unknown{Component: component, Code: "unavailable", HTTPStatus: status}, temporary: temporaryStatus(status)}
+	return &readProblem{Component: component, Code: "unavailable", HTTPStatus: status, temporary: temporaryStatus(status)}
 }
 
 func failedRead(component string, err error) *readProblem {
@@ -259,7 +259,7 @@ func readSessions(ctx context.Context, client *apiclient.Client, id string) ([]S
 	if response.StatusCode != http.StatusOK {
 		return nil, unavailable("sessions", response.StatusCode)
 	}
-	invalid := &readProblem{Unknown: Unknown{Component: "sessions", Code: "invalid"}}
+	invalid := &readProblem{Component: "sessions", Code: "invalid"}
 	if err != nil || response.JSON200 == nil || response.JSON200.Sessions == nil {
 		return nil, invalid
 	}
@@ -282,7 +282,7 @@ func readSessions(ctx context.Context, client *apiclient.Client, id string) ([]S
 	sessions = slices.Compact(sessions)
 	for i := 1; i < len(sessions); i++ {
 		if compare(sessions[i-1], sessions[i]) == 0 {
-			return nil, &readProblem{Unknown: Unknown{Component: "sessions", Code: "ambiguous"}}
+			return nil, &readProblem{Component: "sessions", Code: "ambiguous"}
 		}
 	}
 	return sessions, nil

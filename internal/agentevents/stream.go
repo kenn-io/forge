@@ -144,7 +144,7 @@ func readStream(body io.Reader, last uint64, pending chan hint, idle *time.Timer
 		}
 		h := hint{id: n, stale: event == "reconnect.stale"}
 		switch event {
-		case "reconnect.stale", "workspace_status":
+		case "reconnect.stale", "workspace_status", "agent_activity_changed":
 			h.refresh = true
 		}
 		id, event, data = "", "", ""

@@ -49,13 +49,16 @@ func (s *Handler) receiveAgentHook(
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	conversationHook := input.Body
-	if err := s.agentActivity.HandleEvent(
+	changed, err := s.agentActivity.HandleEventWithChange(
 		ctx, string(integration), &conversationHook, input.RuntimeSessionKey,
-	); err != nil {
+	)
+	if err != nil {
 		slog.Warn("record agent hook activity", "err", err)
 		if input.Body.HookEventName == "SessionEnd" {
 			return nil, httpapi.Internal("record agent hook activity: " + err.Error())
 		}
+	} else if changed {
+		s.hub.Broadcast(Event{Type: "agent_activity_changed", Data: struct{}{}})
 	}
 	s.recordAgentConversation(ctx, string(integration), conversationHook, input.RuntimeSessionKey)
 	if err := s.recordExternalAgentHook(ctx, string(integration), input); err != nil {

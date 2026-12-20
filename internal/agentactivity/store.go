@@ -122,24 +122,33 @@ func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, r
 // hooks, it updates hook.CWD to the Git checkout root, or its canonical path
 // if Git fails, even when the event does not produce an activity report.
 func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
+	_, err := s.HandleEventWithChange(ctx, agent, hook, runtimeSessionKey)
+	return err
+}
+
+// HandleEventWithChange reports whether a successful write created, removed
+// or changed the state of a session. A working heartbeat only updates time.
+func (s *Store) HandleEventWithChange(
+	ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string,
+) (bool, error) {
 	if s == nil || strings.TrimSpace(s.root) == "" {
-		return nil
+		return false, nil
 	}
 	if hook.AgentID != "" {
-		return nil
+		return false, nil
 	}
 	agent = strings.ToLower(strings.TrimSpace(agent))
 	hook.SessionID = strings.TrimSpace(hook.SessionID)
 	runtimeSessionKey = strings.TrimSpace(runtimeSessionKey)
 	if agent == "" || hook.SessionID == "" || runtimeSessionKey == "" {
-		return nil
+		return false, nil
 	}
 
 	state, remove, ok := stateForHook(*hook)
 	select {
 	case s.reportLock <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	defer func() { <-s.reportLock }()
 	cwd, err := canonicalWorkspacePath(hook.CWD)
@@ -151,7 +160,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	if err == nil {
 		hook.CWD = cwd
@@ -160,7 +169,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return s.remove(agent, hook.SessionID, runtimeSessionKey)
 	}
 	if !ok {
-		return nil
+		return false, nil
 	}
 	if err == nil {
 		backgroundTasks, _ := hook.BackgroundTasks.([]any)
@@ -185,7 +194,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// it a completion: an unanswered question or permission prompt
 			// is still pending, and a session never prompted has no
 			// conversation to finish or resume.
-			return nil
+			return false, nil
 		}
 		report.UpdatedAt = s.now().UTC()
 		if ok {
@@ -199,9 +208,12 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 				report.UpdatedAt = previous.UpdatedAt
 			}
 		}
-		return s.writeReport(report)
+		if err := s.writeReport(report); err != nil {
+			return false, err
+		}
+		return !ok || previous.State != report.State || previous.CWD != report.CWD, nil
 	}
-	return nil
+	return false, nil
 }
 
 // Record stores state reported directly by a runtime protocol rather than by a
@@ -264,7 +276,8 @@ func (s *Store) ClearWorking(ctx context.Context, agent, sessionID, runtimeSessi
 	}
 	defer func() { <-s.reportLock }()
 	if report, ok := s.previousReport(agent, sessionID, runtimeSessionKey); ok && report.State == StateWorking {
-		return s.remove(agent, sessionID, runtimeSessionKey)
+		_, err := s.remove(agent, sessionID, runtimeSessionKey)
+		return err
 	}
 	return nil
 }
@@ -281,10 +294,11 @@ func (s *Store) Remove(agent, sessionID, runtimeSessionKey string) error {
 	}
 	s.reportLock <- struct{}{}
 	defer func() { <-s.reportLock }()
-	return s.remove(agent, sessionID, runtimeSessionKey)
+	_, err := s.remove(agent, sessionID, runtimeSessionKey)
+	return err
 }
 
-func (s *Store) remove(agent, sessionID, runtimeSessionKey string) error {
+func (s *Store) remove(agent, sessionID, runtimeSessionKey string) (bool, error) {
 	legacy := s.legacyReportPath(agent, sessionID)
 	paths := []string{s.reportPath(agent, sessionID, runtimeSessionKey)}
 	var errs []error
@@ -323,7 +337,7 @@ func (s *Store) remove(agent, sessionID, runtimeSessionKey string) error {
 	if removed {
 		s.invalidateCache()
 	}
-	return errors.Join(errs...)
+	return removed && len(errs) == 0, errors.Join(errs...)
 }
 
 // AwaitsPerson reports whether a hook leaves the agent waiting on a person: an

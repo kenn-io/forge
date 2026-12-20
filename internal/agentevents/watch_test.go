@@ -245,3 +245,13 @@ func TestAgentEventsSessionEvidence(t *testing.T) {
 	require.Error(err)
 	assert.NotContains(err.Error(), "private")
 }
+
+func TestAgentActivityChanged(t *testing.T) {
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	pending := make(chan hint, 1)
+	err := readStream(strings.NewReader("id: 9\nevent: agent_activity_changed\ndata: {}\n\nid: 10\nevent: unrelated\ndata: {}\n\n"), 8, pending, timer)
+	require.ErrorIs(t, err, ErrDisconnected)
+	require.Len(t, pending, 1)
+	assert.Equal(t, hint{id: 10, refresh: true}, <-pending)
+}

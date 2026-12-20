@@ -646,15 +646,21 @@ func newSyncCommand(request func(context.Context, string, string, url.Values, []
 
 func newWorkspacesCommand(request func(context.Context, string, string, url.Values, []string) error) *cobra.Command {
 	cmd := newSimpleGetCommand("workspaces", "List kenn-forge workspaces", "/workspaces", nil, request)
-	get := &cobra.Command{
-		Use:   "get ID",
-		Short: "Get one workspace",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return request(cmd.Context(), http.MethodGet, "/workspaces/"+url.PathEscape(args[0]), nil, nil)
-		},
+	read := func(name, short, suffix string) *cobra.Command {
+		return &cobra.Command{
+			Use:   name + " ID",
+			Short: short,
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return request(cmd.Context(), http.MethodGet, "/workspaces/"+url.PathEscape(args[0])+suffix, nil, nil)
+			},
+		}
 	}
-	cmd.AddCommand(get)
+	cmd.AddCommand(
+		read("get", "Get one workspace", ""),
+		read("targets", "List the owning item and tracked targets for a workspace", "/targets"),
+		read("agent-sessions", "List live coding sessions that have reported in a workspace", "/agent-sessions"),
+	)
 	return cmd
 }
 

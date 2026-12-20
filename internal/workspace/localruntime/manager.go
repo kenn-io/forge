@@ -1197,17 +1197,27 @@ func (m *Manager) currentTmuxGraphics() bool {
 }
 
 func (m *Manager) ListSessions(workspaceID string) []SessionInfo {
+	sessions := m.snapshotSessions(&workspaceID)
+	slices.SortFunc(sessions, SessionInfo.Compare)
+	return sessions
+}
+
+// SnapshotSessions copies sessions across all scopes without probing their owners.
+func (m *Manager) SnapshotSessions() []SessionInfo {
+	return m.snapshotSessions(nil)
+}
+
+func (m *Manager) snapshotSessions(workspaceID *string) []SessionInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	sessions := make([]SessionInfo, 0)
 	for _, s := range m.sessions {
 		info := s.snapshot()
-		if info.WorkspaceID == workspaceID {
+		if workspaceID == nil || info.WorkspaceID == *workspaceID {
 			sessions = append(sessions, info)
 		}
 	}
-	slices.SortFunc(sessions, SessionInfo.Compare)
 	return sessions
 }
 

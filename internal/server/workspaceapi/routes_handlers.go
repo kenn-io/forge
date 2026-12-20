@@ -2784,14 +2784,7 @@ func (s *Handler) workspaceRuntimeSessions(
 	if err != nil {
 		return nil, err
 	}
-	// A session that exited is gone even before its record is forgotten,
-	// unless it was kept for recovery: it then shows as unavailable, and Stop
-	// forgets it.
-	s.runtimeRecoveryMu.Lock()
-	stored = slices.DeleteFunc(stored, func(session db.WorkspaceRuntimeSession) bool {
-		return s.runtime.Exited(session.SessionKey) && !s.runtimeRecoveryPending[session.SessionKey]
-	})
-	s.runtimeRecoveryMu.Unlock()
+	stored = s.retainedRuntimeSessions(stored)
 	merged := mergeStoredRuntimeSessions(sessions, stored)
 	idle := s.idle.Load()
 	for i := range merged {
@@ -2809,6 +2802,18 @@ func (s *Handler) workspaceRuntimeSessions(
 		}
 	}
 	return merged, nil
+}
+
+func (s *Handler) retainedRuntimeSessions(stored []db.WorkspaceRuntimeSession) []db.WorkspaceRuntimeSession {
+	// A session that exited is gone even before its record is forgotten,
+	// unless it was kept for recovery: it then shows as unavailable, and Stop
+	// forgets it.
+	s.runtimeRecoveryMu.Lock()
+	stored = slices.DeleteFunc(stored, func(session db.WorkspaceRuntimeSession) bool {
+		return s.runtime.Exited(session.SessionKey) && !s.runtimeRecoveryPending[session.SessionKey]
+	})
+	s.runtimeRecoveryMu.Unlock()
+	return stored
 }
 
 func mergeStoredRuntimeSessions(

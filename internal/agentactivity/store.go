@@ -376,27 +376,13 @@ func (s *Store) LiveReportsForWorkspace(cwd string, liveSessionKeys []string) []
 		return nil
 	}
 
-	// Reports saved before terminals had their own name can sit beside a newer copy, and an agent started before the upgrade keeps writing the old one.
-	type identity struct{ agent, session, runtime string }
-	newest := make(map[identity]int)
-	reports := make([]Report, 0)
+	set := reportSet{reports: make([]Report, 0)}
 	for _, report := range s.reports() {
-		if report.CWD != target {
-			continue
+		if _, ok := live[report.RuntimeSessionKey]; ok && report.CWD == target {
+			set.add(report.Report)
 		}
-		if _, ok := live[report.RuntimeSessionKey]; !ok {
-			continue
-		}
-		id := identity{report.Agent, report.SessionID, report.RuntimeSessionKey}
-		if i, ok := newest[id]; ok {
-			if report.UpdatedAt.After(reports[i].UpdatedAt) {
-				reports[i] = report.Report
-			}
-			continue
-		}
-		newest[id] = len(reports)
-		reports = append(reports, report.Report)
 	}
+	reports := set.reports
 	slices.SortFunc(reports, func(a, b Report) int {
 		if order := b.UpdatedAt.Compare(a.UpdatedAt); order != 0 {
 			return order
@@ -410,6 +396,62 @@ func (s *Store) LiveReportsForWorkspace(cwd string, liveSessionKeys []string) []
 		return strings.Compare(a.RuntimeSessionKey, b.RuntimeSessionKey)
 	})
 	return reports
+}
+
+// SnapshotReports scans the local store once without repairing or deleting
+// files. A partial scan keeps readable evidence but cannot prove absence.
+func (s *Store) SnapshotReports(ctx context.Context) ([]Report, bool, error) {
+	if s == nil || strings.TrimSpace(s.root) == "" {
+		return nil, false, os.ErrNotExist
+	}
+	entries, err := os.ReadDir(s.root)
+	if err != nil {
+		return nil, false, err
+	}
+	var set reportSet
+	partial := false
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			partial = true
+			continue
+		}
+		report, err := s.readReport(entry.Name())
+		if err != nil || report.Agent == "" || strings.TrimSpace(report.SessionID) == "" {
+			partial = true
+			continue
+		}
+		set.add(report)
+	}
+	return set.reports, partial, ctx.Err()
+}
+
+// A legacy file and a per-terminal file can both report the same conversation.
+type reportIdentity struct{ cwd, agent, session, runtime string }
+
+type reportSet struct {
+	newest  map[reportIdentity]int
+	reports []Report
+}
+
+func (s *reportSet) add(report Report) {
+	if s.newest == nil {
+		s.newest = make(map[reportIdentity]int)
+	}
+	id := reportIdentity{report.CWD, report.Agent, report.SessionID, report.RuntimeSessionKey}
+	if i, ok := s.newest[id]; ok {
+		if report.UpdatedAt.After(s.reports[i].UpdatedAt) {
+			s.reports[i] = report
+		}
+		return
+	}
+	s.newest[id] = len(s.reports)
+	s.reports = append(s.reports, report)
 }
 
 // SameWorkspace reports whether two paths name the same workspace directory
@@ -531,7 +573,6 @@ func (s *Store) reports() []storedReport {
 		if err != nil {
 			continue
 		}
-		report.Agent = strings.ToLower(strings.TrimSpace(report.Agent))
 		if report.Agent == "" {
 			if removeErr := os.Remove(path); removeErr == nil ||
 				errors.Is(removeErr, os.ErrNotExist) {
@@ -688,6 +729,7 @@ func (s *Store) readReport(path string) (Report, error) {
 		return Report{}, fmt.Errorf("%w %s workspace: %w", errInvalidReport, path, err)
 	}
 	report.CWD = cwd
+	report.Agent = strings.ToLower(strings.TrimSpace(report.Agent))
 	return report, nil
 }
 

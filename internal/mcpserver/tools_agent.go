@@ -30,17 +30,19 @@ type listWorkspaceAgentSessionsInput struct {
 }
 
 type sendAgentMessageInput struct {
-	WorkspaceID       string `json:"workspace_id"`
-	RuntimeSessionKey string `json:"runtime_session_key"`
-	Message           string `json:"message"`
+	ExpectedRevision  *DiffRevision `json:"expected_revision,omitempty"`
+	WorkspaceID       string        `json:"workspace_id"`
+	RuntimeSessionKey string        `json:"runtime_session_key"`
+	Message           string        `json:"message"`
 }
 
 type sendAgentMessageOutput struct {
-	WorkspaceID       string `json:"workspace_id"`
-	RuntimeSessionKey string `json:"runtime_session_key"`
-	TargetKey         string `json:"target_key"`
-	MessageBytes      int    `json:"message_bytes"`
-	SubmittedAt       string `json:"submitted_at"`
+	Revision          *DiffRevision `json:"revision,omitempty"`
+	WorkspaceID       string        `json:"workspace_id"`
+	RuntimeSessionKey string        `json:"runtime_session_key"`
+	TargetKey         string        `json:"target_key"`
+	MessageBytes      int           `json:"message_bytes"`
+	SubmittedAt       string        `json:"submitted_at"`
 }
 
 type agentInitialMessageRow struct {
@@ -87,7 +89,7 @@ func (s *Server) registerAgentTools() {
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Send a follow-up message to a live agent runtime; never launches one.",
+		Description: "Send to a live agent without launching. expected_revision checks the primary PR against cached data. Inspect failures before sending again.",
 	}, wrapTool(s.sendAgentMessage))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_spawn_workspace_with_agent",
@@ -112,6 +114,23 @@ func (s *Server) sendAgentMessage(
 	if !liveAgent {
 		return sendAgentMessageOutput{}, errors.New("runtime session is not a live coding agent")
 	}
+	if in.ExpectedRevision != nil {
+		message, err := normalizeSpawnInitialMessage(in.Message)
+		if err != nil {
+			return sendAgentMessageOutput{}, FieldError("message", "message must be non-blank UTF-8")
+		}
+		in.Message, err = bindRevision(message, *in.ExpectedRevision)
+		if err != nil {
+			return sendAgentMessageOutput{}, err
+		}
+		workspace, err := s.backend.GetWorkspace(ctx, workspaceID)
+		if err != nil {
+			return sendAgentMessageOutput{}, err
+		}
+		if err := s.checkRevision(ctx, workspace.PrimaryPR, in.ExpectedRevision); err != nil {
+			return sendAgentMessageOutput{}, err
+		}
+	}
 	result, err := s.backend.SubmitAgentMessage(ctx, AgentMessageRequest{
 		WorkspaceID: workspaceID, RuntimeSessionKey: runtimeSessionKey, Message: in.Message,
 	})
@@ -119,6 +138,7 @@ func (s *Server) sendAgentMessage(
 		return sendAgentMessageOutput{}, err
 	}
 	return sendAgentMessageOutput{
+		Revision:    in.ExpectedRevision,
 		WorkspaceID: workspaceID, RuntimeSessionKey: runtimeSessionKey,
 		TargetKey: result.TargetKey, MessageBytes: result.MessageBytes,
 		SubmittedAt: formatMCPTime(result.SubmittedAt),

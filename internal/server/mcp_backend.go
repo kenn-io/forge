@@ -616,19 +616,24 @@ func (b mcpBackend) SubmitAgentMessage(
 	result, err := b.server.workspaceAPI.SubmitAgentMessageService(
 		ctx, req.WorkspaceID, req.RuntimeSessionKey, req.Message,
 	)
-	if errors.Is(err, workspaceapi.ErrInitialMessageInputModeNotReady) {
-		return mcpserver.AgentMessageResult{}, &mcpserver.Error{
-			Kind: "unavailable", Code: mcpserver.ErrorCodeInitialMessageInputModeNotReady,
-			Message: err.Error(), Retryable: true,
-		}
-	}
 	if err != nil {
-		return mcpserver.AgentMessageResult{}, mcpapi.McpBackendError(err)
+		return mcpserver.AgentMessageResult{}, mcpAgentMessageError(err)
 	}
 	return mcpserver.AgentMessageResult{
 		TargetKey: result.TargetKey, MessageBytes: result.MessageBytes,
 		SubmittedAt: result.SubmittedAt,
 	}, nil
+}
+
+func mcpAgentMessageError(err error) error {
+	if errors.Is(err, workspaceapi.ErrInitialMessageInputModeNotReady) {
+		return &mcpserver.Error{
+			Kind: "unavailable", Code: mcpserver.ErrorCodeInitialMessageInputModeNotReady,
+			Message: err.Error(), Retryable: true,
+		}
+	}
+	// An internal error may follow a partial write or a lost reply.
+	return mcpapi.McpBackendMutationError(err)
 }
 
 func (b mcpBackend) SubmitInitialMessage(

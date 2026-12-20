@@ -452,3 +452,25 @@ func TestMCPRevisionSyncedBase(t *testing.T) {
 	hub.MergeRequest.State = db.MergeRequestStateMerged
 	assert.Empty(t, mcpPullDetail(hub).DiffBaseSHA)
 }
+
+func TestMCPAgentMessageFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		cause                error
+		kind                 string
+		ambiguous, retryable bool
+	}{
+		{"lost reply", httpapi.Internal("submit agent message failed"), "internal_error", true, false},
+		{"not written", httpapi.Conflict(httpapi.CodeConflict, "not written", nil), "conflict", false, false},
+		{"input not ready", workspaceapi.ErrInitialMessageInputModeNotReady, "unavailable", false, true},
+		{"not sent", httpapi.ServiceUnavailable("not sent"), "unavailable", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var converted *mcpserver.Error
+			require.ErrorAs(t, mcpAgentMessageError(tc.cause), &converted)
+			assert.Equal(t, tc.kind, converted.Kind)
+			assert.Equal(t, tc.ambiguous, converted.Ambiguous)
+			assert.Equal(t, tc.retryable, converted.Retryable)
+		})
+	}
+}

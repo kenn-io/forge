@@ -461,9 +461,12 @@
   .pinned-strip__chips {
     display: flex;
     align-items: center;
+    align-content: flex-start;
     gap: var(--space-1);
     flex-wrap: wrap;
     min-height: 22px;
+    max-height: min(6rem, 25vh);
+    overflow-y: auto;
   }
 
   .pinned-strip__slot {

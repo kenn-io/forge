@@ -328,7 +328,7 @@ func (s *Handler) t3CodeThreadRepositories(ctx context.Context, worktree string,
 		return nil, err
 	}
 	if target != nil {
-		repos.add(target.Identity())
+		repos = repos.with(target.Identity())
 	}
 	return repos, nil
 }

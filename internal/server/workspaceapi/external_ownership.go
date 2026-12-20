@@ -52,11 +52,12 @@ func (s *Handler) projectRegistrationLink(ctx context.Context, projectID string)
 // Neither a changed origin nor an inactive catalog entry releases a saved link.
 type registrationRepositories []platform.RepositoryIdentity
 
-func (repos *registrationRepositories) add(id platform.RepositoryIdentity) {
+func (repos registrationRepositories) with(id platform.RepositoryIdentity) registrationRepositories {
 	id = id.Canonical()
-	if id.Valid() && !slices.Contains(*repos, id) {
-		*repos = append(*repos, id)
+	if id.Valid() && !slices.Contains(repos, id) {
+		return append(repos, id)
 	}
+	return repos
 }
 
 func (s *Handler) workspaceRegistrationRepositories(ctx context.Context, ws *db.Workspace, key platform.RepositoryKey) (registrationRepositories, error) {
@@ -66,9 +67,9 @@ func (s *Handler) workspaceRegistrationRepositories(ctx context.Context, ws *db.
 		if err != nil {
 			return nil, err
 		}
-		repos.add(link)
+		repos = repos.with(link)
 	}
-	repos.add(platform.RepositoryIdentity{Provider: ws.Platform, PlatformHost: ws.PlatformHost, Key: key})
+	repos = repos.with(platform.RepositoryIdentity{Provider: ws.Platform, PlatformHost: ws.PlatformHost, Key: key})
 	if key.IsZero() && ws.RepoID != 0 {
 		// Workspace summaries only include provider keys for active repositories.
 		repo, err := s.db.GetRepoByID(ctx, ws.RepoID)
@@ -76,7 +77,7 @@ func (s *Handler) workspaceRegistrationRepositories(ctx context.Context, ws *db.
 			return nil, err
 		}
 		if repo != nil {
-			repos.add(platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key})
+			repos = repos.with(platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key})
 		}
 	}
 	origin, err := s.externalOrigin(ctx, ws.WorktreePath)
@@ -84,7 +85,7 @@ func (s *Handler) workspaceRegistrationRepositories(ctx context.Context, ws *db.
 		return nil, err
 	}
 	if origin != nil {
-		repos.add(origin.Identity())
+		repos = repos.with(origin.Identity())
 	}
 	return repos, nil
 }

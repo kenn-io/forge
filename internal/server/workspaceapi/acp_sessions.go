@@ -127,8 +127,9 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, summary *db.WorkspaceS
 			if !slices.Contains(repos, r.Repo) {
 				continue
 			}
-			registered[externalSessionID{r.Agent, r.SessionID}] = true
-			if registrationTarget(target, r.Agent) {
+			matches := registrationTarget(target, r.Agent)
+			registered[externalSessionID{r.Agent, r.SessionID}] = matches
+			if matches {
 				chats.External[r.SessionID] = ""
 			}
 		}
@@ -138,7 +139,12 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, summary *db.WorkspaceS
 		return chats, httpapi.Internal("list active external sessions: " + err.Error())
 	}
 	for _, session := range active {
-		if session.T3CodeThreadID == "" && (registered[externalSessionID{session.Agent, session.SessionID}] || externalProcessGone(session)) {
+		if matches, known := registered[externalSessionID{session.Agent, session.SessionID}]; known {
+			// Only add the owner label to a matching registered agent.
+			if !matches || session.T3CodeThreadID == "" {
+				continue
+			}
+		} else if session.T3CodeThreadID == "" && externalProcessGone(session) {
 			continue
 		}
 		if session.WorkspaceID == workspaceID || sameOrSubdirWorkspace(session.CWD, worktreePath) {

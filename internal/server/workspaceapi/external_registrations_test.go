@@ -97,7 +97,10 @@ func TestExternalRegistrationScopesPickerToProviderAndAgent(t *testing.T) {
 	require.True(t, held("claude-chat"))
 	require.False(t, held("codex-chat"))
 	ws.PlatformHost = "second.example"
+	require.True(t, held("claude-chat"), "the checkout still identifies the registered repository")
+	ws.WorktreePath = t.TempDir()
 	require.False(t, held("claude-chat"))
+	ws.WorktreePath = f.worktree
 	ws.PlatformHost = "github.com"
 	require.NoError(t, f.database.RecordExternalAgentSession(ctx, db.ExternalAgentSession{Agent: "claude", SessionID: "native", CWD: f.worktree, HookRepoID: f.repoID}))
 	require.False(t, held("codex-chat"))
@@ -105,6 +108,17 @@ func TestExternalRegistrationScopesPickerToProviderAndAgent(t *testing.T) {
 	require.True(t, held("claude-chat"))
 	require.NoError(t, f.database.DeleteExternalAgentRegistration(ctx, r.ID))
 	require.False(t, held("claude-chat"))
+
+	// A thread link learned later also respects the agent family. Removing
+	// the registration restores T3 Code's independent hold after exit.
+	r, err = f.database.RegisterExternalAgent(ctx, "claude", "native", repo.Identity())
+	require.NoError(t, err)
+	require.NoError(t, f.database.RecordExternalAgentSession(ctx, db.ExternalAgentSession{Agent: "claude", SessionID: "native", CWD: f.worktree, HookRepoID: f.repoID, T3CodeThreadID: "linked"}))
+	require.True(t, held("claude-chat"))
+	require.False(t, held("codex-chat"))
+	require.NoError(t, f.database.MarkExternalAgentSessionEnded(ctx, "claude", "native", time.Now()))
+	require.NoError(t, f.database.DeleteExternalAgentRegistration(ctx, r.ID))
+	require.True(t, held("claude-chat"))
 }
 
 func TestExternalRegistrationBlocksInheritedRuntimeAndRecovery(t *testing.T) {

@@ -200,6 +200,11 @@ Forge may delay adopting other T3 Code threads in that repository. A matching
 hook narrows the hold to the linked thread. Forgetting the registration
 also releases the hold.
 
+Register before the conversation joins a T3 Code thread. If a matching
+hook later identifies the thread, retrying registration returns the same ID
+and its latest observation. Changing the checkout's origin leaves the saved
+workspace or project link protected.
+
 ## Continue an agent you started elsewhere
 
 This is off by default. To turn it on, enable **Settings → Workspaces → Adopt

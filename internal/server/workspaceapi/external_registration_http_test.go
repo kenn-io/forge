@@ -311,3 +311,81 @@ func TestExternalRegistrationPrecedesT3Inventory(t *testing.T) {
 	f.pass(t)
 	require.Len(t, f.sessions(t), 1)
 }
+
+func TestExternalRegistrationT3Evidence(t *testing.T) {
+	f := newExternalSessionFixture(t)
+	ctx := t.Context()
+	repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+	require.NoError(t, err)
+	post := func(session string, status int) ExternalAgentRegistrationResponse {
+		t.Helper()
+		res := f.directRequest(t, http.MethodPost, registrationURL, map[string]any{
+			"agent": "claude", "session_id": session, "repo": repo.Identity(),
+		}, false)
+		require.Equal(t, status, res.Code, res.Body.String())
+		var receipt ExternalAgentRegistrationResponse
+		if status == http.StatusOK {
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &receipt))
+		}
+		return receipt
+	}
+	report := func(session, event, thread string) {
+		t.Helper()
+		res := f.directRequest(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+			"session_id": session, "cwd": f.worktree, "hook_event_name": event,
+		}, false, map[string]string{"X-Kenn-Forge-T3code-Thread": thread})
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	}
+	report("prior", "SessionStart", "already-linked")
+	post("prior", http.StatusConflict)
+	receipt := post("native", http.StatusOK)
+	require.Equal(t, "unknown", receipt.Observation)
+	check := func(state string) {
+		t.Helper()
+		res := f.directRequest(t, http.MethodGet, registrationURL, nil, false)
+		require.Equal(t, http.StatusOK, res.Code)
+		var out ExternalAgentRegistrationsResponse
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &out))
+		require.Len(t, out.Registrations, 1)
+		receipt.Observation = state
+		require.Equal(t, receipt, out.Registrations[0])
+		if state == "stale" {
+			post("native", http.StatusConflict)
+		} else {
+			require.Equal(t, receipt, post("native", http.StatusOK))
+		}
+	}
+	report("native", "UserPromptSubmit", "new-link")
+	check("observed")
+	report("native", "SessionEnd", "")
+	check("ended")
+	gitfixture.Run(t, f.worktree, "remote", "remove", "origin")
+	check("stale")
+	gitfixture.Run(t, f.worktree, "remote", "add", "origin", "git@github.com:acme/widget.git")
+	check("ended")
+	// A runtime actually owning the thread is a conflict even when it
+	// has not yet learned its agent's native conversation ID.
+	require.NoError(t, f.database.InsertWorkspace(ctx, &db.Workspace{
+		ID: "existing", RepoID: f.repoID, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypeAdHoc, ItemKey: "feature", Status: "ready", WorktreePath: f.worktree,
+	}))
+	require.NoError(t, f.database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+		WorkspaceID: "existing", SessionKey: "held", TargetKey: "t3code", Label: "T3 Code", Kind: "t3code", Scope: "session",
+		T3CodeThreadID: "new-link", T3CodeEnvironmentID: "env-test", CreatedAt: time.Now().UTC(),
+	}))
+	check("stale")
+	require.NoError(t, f.database.DeleteWorkspaceRuntimeSession(ctx, "existing", "held"))
+	check("ended")
+	require.NoError(t, f.database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+		WorkspaceID: "existing", SessionKey: "terminal", TargetKey: "claude", Label: "Claude", Kind: "agent",
+		Scope: "session", DisplayRegion: "terminal", CreatedAt: time.Now().UTC(),
+	}))
+	_, err = f.database.RecordWorkspaceRuntimeConversation(ctx, "terminal", "claude", "native")
+	require.NoError(t, err)
+	check("stale")
+	require.NoError(t, f.database.DeleteWorkspaceRuntimeSession(ctx, "existing", "terminal"))
+	check("ended")
+	require.Equal(t, http.StatusNoContent, f.directRequest(t, http.MethodDelete, registrationURL+"/"+receipt.ID, nil, false).Code)
+	post("native", http.StatusConflict)
+
+}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -99,6 +98,7 @@ func (s *Handler) registerExternalAgent(ctx context.Context, input *registerExte
 	if !identity.Valid() {
 		return nil, httpapi.Validation("body.repo", "verified repository identity is required")
 	}
+	defer s.lockRegistrationRepositories(identity)()
 	repo, err := s.db.GetActiveRepoByProviderID(ctx, identity)
 	if err != nil {
 		return nil, httpapi.Internal("read repository failed")
@@ -106,28 +106,24 @@ func (s *Handler) registerExternalAgent(ctx context.Context, input *registerExte
 	if repo == nil || repo.Identity() != identity {
 		return nil, httpapi.NotFound(httpapi.CodeRepoNotFound, "active repository not found", nil)
 	}
-	// T3 inventory may not yet have a thread-to-conversation link.
-	defer s.externalRepositoryLocks.Lock(strconv.FormatInt(repo.ID, 10))()
 	defer s.externalOwnershipLocks.Lock(sessionID)()
 	defer s.externalReportLocks.Lock(sessionID)()
-	occupied, err := s.conversationOwned(ctx, repo, agent, sessionID)
+	evidence, err := s.registrationEvidence(ctx, identity, agent, sessionID)
 	if err != nil {
-		return nil, httpapi.Internal("check native conversation ownership failed")
+		return nil, httpapi.Internal("check external hook failed")
 	}
-	if occupied {
-		return nil, httpapi.Conflict(httpapi.CodeConflict, "conversation is already owned", nil)
+	if evidence.ambiguous || evidence.owned {
+		return nil, httpapi.Conflict(httpapi.CodeConflict, "conversation ownership or origin is ambiguous", nil)
 	}
-	hook, err := s.db.GetExternalAgentSession(ctx, agent, sessionID)
-	if err != nil {
-		return nil, httpapi.Internal("read external hook failed")
-	}
-	if hook != nil {
-		origin, err := s.hookRepository(ctx, hook)
+	if evidence.hook != nil && evidence.hook.T3CodeThreadID != "" {
+		// A pre-existing external thread prevents a new registration. A
+		// link learned after registration is evidence for the same receipt.
+		existing, err := s.db.GetExternalAgentRegistration(ctx, agent, sessionID)
 		if err != nil {
-			return nil, httpapi.Internal("check hook repository failed")
+			return nil, httpapi.Internal("read external registration failed")
 		}
-		if origin != identity || externalSessionOwned(hook) {
-			return nil, httpapi.Conflict(httpapi.CodeConflict, "conversation ownership or origin is ambiguous", nil)
+		if existing == nil || existing.Repo != identity {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, "conversation already belongs to a thread", nil)
 		}
 	}
 	r, err := s.db.RegisterExternalAgent(ctx, agent, sessionID, identity)
@@ -137,71 +133,63 @@ func (s *Handler) registerExternalAgent(ctx context.Context, input *registerExte
 	if err != nil {
 		return nil, httpapi.Internal("save external agent registration failed")
 	}
-	return &httpapi.BodyOutput[ExternalAgentRegistrationResponse]{Body: registrationResponse(r, hook)}, nil
+	return &httpapi.BodyOutput[ExternalAgentRegistrationResponse]{Body: registrationResponse(r, evidence)}, nil
 }
 
-func externalSessionOwned(hook *db.ExternalAgentSession) bool {
-	return hook.T3CodeThreadID != "" || hook.WorkspaceID != "" || hook.RuntimeSessionKey != "" || hook.HandedOffAt != nil
-}
-
-func (s *Handler) conversationOwned(ctx context.Context, repo *db.ActiveRepo, agent, sessionID string) (bool, error) {
+func (s *Handler) conversationOwned(ctx context.Context, repo platform.RepositoryIdentity, agent, sessionID string) (bool, error) {
 	workspaces, err := s.db.ListWorkspaces(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, ws := range workspaces {
-		if ws.ProjectID != "" {
-			repos, err := s.workspaceRegistrationRepositories(ctx, &ws, platform.RepositoryKey{})
-			if err != nil {
-				return false, err
-			}
-			if !slices.Contains(repos, repo.Identity()) {
-				continue
-			}
-		} else if ws.RepoID != repo.ID {
+		// Resolve Git origins only for potential owners. A registration
+		// should not need to run Git in every workspace on this daemon.
+		held, holdErr := s.workspaceHoldsConversation(ctx, &ws, agent, sessionID)
+		if !held && holdErr == nil {
 			continue
 		}
-		rows, err := s.db.ListWorkspaceRuntimeSessions(ctx, ws.ID)
+		repos, err := s.workspaceRegistrationRepositories(ctx, &ws, platform.RepositoryKey{})
 		if err != nil {
 			return false, err
 		}
-		var keys []string
-		for _, row := range rows {
-			if row.ConversationID == sessionID && (row.ConversationAgent == "" || row.ConversationAgent == agent) {
-				return true, nil
-			}
-			keys = append(keys, row.SessionKey)
-		}
-		for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, keys) {
-			if report.SessionID == sessionID && report.Agent == agent {
-				return true, nil
-			}
-		}
-		if s.runtime == nil {
-			continue
-		}
-		chats, err := s.workspaceChats(ctx, ws.ID)
-		if err != nil {
-			return false, err
-		}
-		if held, err := s.runtime.ACPSessionHeld(ws.ID, sessionID, chats); err != nil || held {
-			return held, err
+		if slices.Contains(repos, repo) {
+			return held, holdErr
 		}
 	}
 	return false, nil
 }
 
-func registrationResponse(r db.ExternalAgentRegistration, hook *db.ExternalAgentSession) ExternalAgentRegistrationResponse {
-	repo := ExternalAgentRepository{Provider: r.Repo.Provider, PlatformHost: r.Repo.PlatformHost}
-	repo.PlatformRepoID, repo.BitbucketRepositoryUUID = r.Repo.Key.Wire()
-	result := ExternalAgentRegistrationResponse{ID: r.ID, Agent: r.Agent, Repo: &repo, RegisteredAt: r.RegisteredAt, Observation: "unknown"}
-	if hook != nil {
-		result.Observation = "observed"
-		if hook.EndedAt != nil {
-			result.Observation = "ended"
+func (s *Handler) workspaceHoldsConversation(ctx context.Context, ws *db.Workspace, agent, sessionID string) (bool, error) {
+	rows, err := s.db.ListWorkspaceRuntimeSessions(ctx, ws.ID)
+	if err != nil {
+		return false, err
+	}
+	var keys []string
+	for _, row := range rows {
+		if row.ConversationID == sessionID && (row.ConversationAgent == "" || row.ConversationAgent == agent) {
+			return true, nil
+		}
+		keys = append(keys, row.SessionKey)
+	}
+	for _, report := range s.agentActivity.LiveReportsForWorkspace(ws.WorktreePath, keys) {
+		if report.SessionID == sessionID && report.Agent == agent {
+			return true, nil
 		}
 	}
-	return result
+	if s.runtime == nil {
+		return false, nil
+	}
+	chats, err := s.workspaceChats(ctx, ws.ID)
+	if err != nil {
+		return false, err
+	}
+	return s.runtime.ACPSessionHeld(ws.ID, sessionID, chats)
+}
+
+func registrationResponse(r db.ExternalAgentRegistration, evidence registrationEvidence) ExternalAgentRegistrationResponse {
+	repo := ExternalAgentRepository{Provider: r.Repo.Provider, PlatformHost: r.Repo.PlatformHost}
+	repo.PlatformRepoID, repo.BitbucketRepositoryUUID = r.Repo.Key.Wire()
+	return ExternalAgentRegistrationResponse{ID: r.ID, Agent: r.Agent, Repo: &repo, RegisteredAt: r.RegisteredAt, Observation: evidence.observation()}
 }
 
 func (s *Handler) listExternalAgentRegistrations(ctx context.Context, _ *struct{}) (*httpapi.BodyOutput[ExternalAgentRegistrationsResponse], error) {
@@ -219,22 +207,14 @@ func (s *Handler) listExternalAgentRegistrations(ctx context.Context, _ *struct{
 		if err != nil {
 			return nil, httpapi.Internal("read repository failed")
 		}
-		hook, err := s.db.GetExternalAgentSession(ctx, r.Agent, r.SessionID)
+		evidence, err := s.registrationEvidence(ctx, r.Repo, r.Agent, r.SessionID)
 		if err != nil {
-			return nil, httpapi.Internal("read external hook failed")
+			return nil, httpapi.Internal("check external hook failed")
 		}
-		result := registrationResponse(r, hook)
+		result := registrationResponse(r, evidence)
 		if repo == nil {
 			result.Repo = nil
 			result.Observation = "stale"
-		} else if hook != nil {
-			origin, err := s.hookRepository(ctx, hook)
-			if err != nil {
-				return nil, httpapi.Internal("check hook repository failed")
-			}
-			if origin != r.Repo || externalSessionOwned(hook) {
-				result.Observation = "stale"
-			}
 		}
 		out.Body.Registrations = append(out.Body.Registrations, result)
 	}
@@ -253,6 +233,7 @@ func (s *Handler) deleteExternalAgentRegistration(ctx context.Context, input *fo
 		if r.ID != input.ID {
 			continue
 		}
+		defer s.lockRegistrationRepositories(r.Repo)()
 		defer s.externalOwnershipLocks.Lock(r.SessionID)()
 		defer s.externalReportLocks.Lock(r.SessionID)()
 		if err := s.db.DeleteExternalAgentRegistration(ctx, input.ID); err != nil {

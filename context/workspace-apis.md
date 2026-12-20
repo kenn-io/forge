@@ -85,7 +85,12 @@ for hub launch specs.
   origin resolves to that identity count. Registration, adoption, ACP import
   and removal share a conversation lock. `DELETE /api/v1/external-agent-registrations/{id}`
   restores ordinary policy, including adoption of recently ended sessions.
-  Local projects check both the linked repository and checkout origin.
+  Check the saved workspace or project identity, current verified origin
+  and matching pull request together. Inactive saved identities remain in
+  scope until removal. Lock all repository keys in sorted order before
+  recording a T3 Code runtime. A thread linked before registration blocks
+  admission. A matching direct hook received afterward preserves retries
+  and reports observed or ended unless Forge actually owns the conversation.
   T3 Code inventory lacks a native conversation ID and agent family. A
   registration without verified hook evidence can delay adoption of other
   threads in its repository until a direct hook resolves it or it is forgotten.

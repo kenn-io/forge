@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/platform"
 )
 
 const inventoryThreadID = "mcp:5f0c1e2a-0b7d-4c1e-9a43-2d6f8e1b7c90"
@@ -941,4 +942,64 @@ func TestExternalRegistrationT3CodeProjectWithoutOrigin(t *testing.T) {
 	require.NoError(t, f.database.DeleteExternalAgentRegistration(ctx, r.ID))
 	f.pass(t)
 	require.Len(t, f.sessions(t)["local"], 1)
+}
+
+func TestExternalRegistrationT3CodeRepositoryUnion(t *testing.T) {
+	for _, source := range []string{"project", "workspace", "inactive workspace", "pull request"} {
+		t.Run(source, func(t *testing.T) {
+			f := newT3InventoryFixture(t)
+			ctx := t.Context()
+			repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+			require.NoError(t, err)
+			other := db.RepoIdentity{Platform: "github", PlatformHost: "second.example", Owner: "acme", Name: "widget", Key: repo.Key}
+			_, err = reposeed.Seed(ctx, f.database, other)
+			require.NoError(t, err)
+			cfg := f.handler.configSnapshot()
+			cfg.KnownPlatformHosts = append(cfg.KnownPlatformHosts, projects.KnownPlatformHost{Platform: "github", Host: "second.example"})
+			f.handler.ApplyConfig(cfg)
+			r, err := f.database.RegisterExternalAgent(ctx, "claude", "pending", repo.Identity())
+			require.NoError(t, err)
+			switch source {
+			case "project":
+				registrationProject(t, f.database, sql.NullInt64{Int64: f.repoID, Valid: true}, f.main, f.worktree)
+			case "workspace", "inactive workspace":
+				require.NoError(t, f.database.InsertWorkspace(ctx, &db.Workspace{
+					ID: "local", RepoID: f.repoID, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+					ItemType: db.WorkspaceItemTypeAdHoc, ItemKey: "feature", Status: "ready", WorktreePath: f.worktree,
+				}))
+				if source == "inactive workspace" {
+					replacement := db.GitHubRepoIdentity("github.com", "acme", "widget")
+					replacement.Key = platform.RepositoryIDKey(88)
+					_, err = reposeed.Seed(ctx, f.database, replacement)
+					require.NoError(t, err)
+				}
+			case "pull request":
+				f.openPull(t, "feature/login", f.head)
+				gitfixture.Run(t, f.worktree, "remote", "add", "upstream", "git@github.com:acme/widget.git")
+			}
+			gitfixture.Run(t, f.worktree, "remote", "set-url", "origin", "git@second.example:acme/widget.git")
+			f.setThread(f.worktree, nil)
+			check := func() {
+				t.Helper()
+				f.pass(t)
+				if source == "pull request" {
+					require.Empty(t, f.sessions(t))
+				} else {
+					require.Empty(t, f.sessions(t)["local"])
+				}
+			}
+			check()
+			b, err := f.database.RegisterExternalAgent(ctx, "claude", "other", other.ProviderIdentity())
+			require.NoError(t, err)
+			require.NoError(t, f.database.DeleteExternalAgentRegistration(ctx, r.ID))
+			check()
+			require.NoError(t, f.database.DeleteExternalAgentRegistration(ctx, b.ID))
+			f.pass(t)
+			sessions := f.sessions(t)
+			require.Len(t, sessions, 1)
+			for _, rows := range sessions {
+				require.Len(t, rows, 1)
+			}
+		})
+	}
 }

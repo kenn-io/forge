@@ -48,42 +48,120 @@ func (s *Handler) projectRegistrationLink(ctx context.Context, projectID string)
 	return platform.RepositoryIdentity{Provider: link.Platform, PlatformHost: link.Host, Key: link.Key}.Canonical(), nil
 }
 
-// Project workspaces use project_id instead of repo_id. Either the
-// persisted project link or the checkout's current origin can identify a
-// protected conversation. A changed origin must not lift the original hold.
-func (s *Handler) workspaceRegistrationRepositories(ctx context.Context, ws *db.Workspace, key platform.RepositoryKey) ([]platform.RepositoryIdentity, error) {
+// Registration protection follows every verified identity for a checkout.
+// Neither a changed origin nor an inactive catalog entry releases a saved link.
+type registrationRepositories []platform.RepositoryIdentity
+
+func (repos *registrationRepositories) add(id platform.RepositoryIdentity) {
+	id = id.Canonical()
+	if id.Valid() && !slices.Contains(*repos, id) {
+		*repos = append(*repos, id)
+	}
+}
+
+func (s *Handler) workspaceRegistrationRepositories(ctx context.Context, ws *db.Workspace, key platform.RepositoryKey) (registrationRepositories, error) {
+	var repos registrationRepositories
 	if ws.ProjectID != "" {
-		linked, err := s.projectRegistrationLink(ctx, ws.ProjectID)
+		link, err := s.projectRegistrationLink(ctx, ws.ProjectID)
 		if err != nil {
 			return nil, err
 		}
-		var repos []platform.RepositoryIdentity
-		if linked.Valid() {
-			repos = append(repos, linked)
-		}
-		origin, err := s.externalOrigin(ctx, ws.WorktreePath)
-		if err != nil {
-			return nil, err
-		}
-		if origin != nil && !slices.Contains(repos, origin.Identity()) {
-			repos = append(repos, origin.Identity())
-		}
-		return repos, nil
+		repos.add(link)
 	}
-	// Inactive catalog entries have no key in workspace summaries. Preserve
-	// the original hold even when the route has a new occupant.
-	id := platform.RepositoryIdentity{Provider: ws.Platform, PlatformHost: ws.PlatformHost, Key: key}.Canonical()
+	repos.add(platform.RepositoryIdentity{Provider: ws.Platform, PlatformHost: ws.PlatformHost, Key: key})
 	if key.IsZero() && ws.RepoID != 0 {
+		// Workspace summaries only include provider keys for active repositories.
 		repo, err := s.db.GetRepoByID(ctx, ws.RepoID)
-		if err != nil || repo == nil {
+		if err != nil {
 			return nil, err
 		}
-		id = platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key}.Canonical()
+		if repo != nil {
+			repos.add(platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key})
+		}
 	}
-	if !id.Valid() {
-		return nil, nil
+	origin, err := s.externalOrigin(ctx, ws.WorktreePath)
+	if err != nil {
+		return nil, err
 	}
-	return []platform.RepositoryIdentity{id}, nil
+	if origin != nil {
+		repos.add(origin.Identity())
+	}
+	return repos, nil
+}
+
+// A linked project and a pull request may name different repositories
+// from the checkout. Always lock their stable provider keys in the same order.
+func (s *Handler) lockRegistrationRepositories(repos ...platform.RepositoryIdentity) func() {
+	keys := make([]string, 0, len(repos))
+	for _, repo := range repos {
+		keys = append(keys, repo.Provider+"\x00"+repo.PlatformHost+"\x00"+repo.Key.String())
+	}
+	slices.Sort(keys)
+	var unlock []func()
+	for _, key := range slices.Compact(keys) {
+		unlock = append(unlock, s.externalRepositoryLocks.Lock(key))
+	}
+	return func() {
+		for _, release := range slices.Backward(unlock) {
+			release()
+		}
+	}
+}
+
+// A direct thread link identifies an external conversation. Only a Forge
+// runtime, mirror or handoff establishes that Forge controls the conversation.
+type registrationEvidence struct {
+	hook      *db.ExternalAgentSession
+	ambiguous bool
+	owned     bool
+}
+
+func (e registrationEvidence) observation() string {
+	switch {
+	case e.ambiguous || e.owned:
+		return "stale"
+	case e.hook == nil:
+		return "unknown"
+	case e.hook.EndedAt != nil:
+		return "ended"
+	default:
+		return "observed"
+	}
+}
+
+// Admission and reads must agree when a terminal or saved ACP chat holds
+// the native conversation independently of its hook or thread link.
+func (s *Handler) registrationEvidence(ctx context.Context, repo platform.RepositoryIdentity, agent, sessionID string) (registrationEvidence, error) {
+	e, err := s.registrationHookEvidence(ctx, repo, agent, sessionID)
+	if err != nil || e.owned || e.ambiguous {
+		return e, err
+	}
+	e.owned, err = s.conversationOwned(ctx, repo, agent, sessionID)
+	return e, err
+}
+
+func (s *Handler) registrationHookEvidence(ctx context.Context, repo platform.RepositoryIdentity, agent, sessionID string) (registrationEvidence, error) {
+	hook, err := s.db.GetExternalAgentSession(ctx, agent, sessionID)
+	if err != nil || hook == nil {
+		return registrationEvidence{}, err
+	}
+	origin, err := s.hookRepository(ctx, hook)
+	if err != nil {
+		return registrationEvidence{}, err
+	}
+	e := registrationEvidence{hook: hook, ambiguous: origin != repo, owned: externalSessionOwned(hook)}
+	if hook.T3CodeThreadID != "" {
+		owner, err := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, hook.T3CodeThreadID)
+		if err != nil {
+			return registrationEvidence{}, err
+		}
+		e.owned = e.owned || owner != nil
+	}
+	return e, nil
+}
+
+func externalSessionOwned(hook *db.ExternalAgentSession) bool {
+	return hook.WorkspaceID != "" || hook.RuntimeSessionKey != "" || hook.HandedOffAt != nil
 }
 
 // ACP target keys conventionally start with the agent name. Custom keys

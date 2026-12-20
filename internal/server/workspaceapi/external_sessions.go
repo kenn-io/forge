@@ -468,7 +468,7 @@ func (s *Handler) adoptExternalSession(
 		}
 		// A hook may have superseded this candidate before the lock.
 		latest, err := s.db.GetExternalAgentSession(ctx, session.Agent, session.SessionID)
-		if err != nil || latest == nil || latest.HookRepoID != session.HookRepoID || latest.CWD != session.CWD || externalSessionOwned(latest) {
+		if err != nil || latest == nil || latest.HookRepoID != session.HookRepoID || latest.CWD != session.CWD || latest.T3CodeThreadID != "" || externalSessionOwned(latest) {
 			return err
 		}
 		// If the route changed hands, it cannot establish an unrelated worker.

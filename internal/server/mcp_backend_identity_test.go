@@ -22,6 +22,11 @@ func mcpIdentitySession(t *testing.T) (*mcp.ClientSession, int64) {
 	t.Helper()
 	srv, database, _ := setupTestServer(t)
 	serverfake.SeedPR(t, database, "acme", "widgets", 7)
+	return connectIdentitySession(t, srv), reposeed.SyntheticID(db.GitHubRepoIdentity("github.com", "acme", "widgets"))
+}
+
+func connectIdentitySession(t *testing.T, srv *Server) *mcp.ClientSession {
+	t.Helper()
 	toolServer, err := mcpserver.New(mcpserver.Options{Backend: srv.MCPBackend(), Version: "test"})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, toolServer.Close()) })
@@ -31,7 +36,66 @@ func mcpIdentitySession(t *testing.T) (*mcp.ClientSession, int64) {
 	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: httpServer.URL + "/mcp"}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, session.Close()) })
-	return session, reposeed.SyntheticID(db.GitHubRepoIdentity("github.com", "acme", "widgets"))
+	return session
+}
+
+func TestMCPItemContextExternalIDOnHubAndSpoke(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	hub, database, _ := setupTestServer(t)
+	var repoID int64
+	serverfake.SeedPR(t, database, "acme", "widgets", 7, func(pr *db.MergeRequest) {
+		repoID = pr.RepoID
+		pr.PlatformExternalID = "item-807"
+	})
+	serverfake.SeedPR(t, database, "acme", "widgets", 9)
+	_, err := database.UpsertIssue(t.Context(), &db.Issue{
+		RepoID: repoID, Number: 8, State: "open", PlatformID: 8000, PlatformExternalID: "issue-54",
+	})
+	require.NoError(t, err)
+	hubHTTP := httptest.NewTLSServer(hub)
+	t.Cleanup(hubHTTP.Close)
+	spoke, _ := newFederatedProviderNodeForTest(t, "77777777777777777777777777777777", hubHTTP.URL, hubHTTP.Client())
+	key := reposeed.SyntheticID(db.GitHubRepoIdentity("github.com", "acme", "widgets"))
+
+	// The hub resolves the stale name by ID. The spoke checks the ID at the current route.
+	for _, node := range []struct {
+		name   string
+		server *Server
+		route  string
+	}{{"hub", hub, "renamed-away"}, {"spoke", spoke, "widgets"}} {
+		t.Run(node.name, func(t *testing.T) {
+			session := connectIdentitySession(t, node.server)
+			read := func(args map[string]any) map[string]any {
+				t.Helper()
+				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+					Name: "kenn_forge_get_item_context", Arguments: args,
+				})
+				require.NoError(t, err)
+				require.False(t, result.IsError, "%v", result.Content)
+				out, ok := result.StructuredContent.(map[string]any)
+				require.True(t, ok)
+				return out
+			}
+			for _, tc := range []struct {
+				kind   string
+				number int
+				id     string
+			}{{"pr", 7, "item-807"}, {"issue", 8, "issue-54"}, {"pr", 9, ""}} {
+				args := map[string]any{"item": map[string]any{
+					"type": tc.kind, "number": tc.number, "provider": "github",
+					"platform_repo_id": key, "owner": "acme", "name": node.route,
+				}}
+				defaultOut := read(args)
+				assert.NotContains(t, defaultOut, "platform_external_id")
+				args["include_external_id"] = true
+				out := read(args)
+				if tc.id != "" {
+					defaultOut["platform_external_id"] = tc.id
+				}
+				assert.Equal(t, defaultOut, out, "%s %d", tc.kind, tc.number)
+			}
+		})
+	}
 }
 
 func TestMCPItemContextResolvesIncompleteRepositoryIdentity(t *testing.T) {

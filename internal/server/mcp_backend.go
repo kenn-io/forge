@@ -285,6 +285,7 @@ func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDeta
 		Checks:    make([]mcpserver.Check, 0, len(detail.Checks)),
 	}
 	if detail.MergeRequest != nil {
+		out.PlatformExternalID = detail.MergeRequest.PlatformExternalID
 		pull := mcpserver.Pull{
 			Labels:         mcpapi.McpLabelNames(detail.MergeRequest.Labels),
 			MergeableState: detail.MergeRequest.MergeableState,
@@ -353,6 +354,7 @@ func (b mcpBackend) GetIssue(
 		Events:    make([]mcpserver.DetailEvent, 0, len(detail.Events)),
 	}
 	if detail.Issue != nil {
+		out.PlatformExternalID = detail.Issue.PlatformExternalID
 		issue := mcpserver.Issue{
 			Number: detail.Issue.Number, Title: detail.Issue.Title,
 			State: detail.Issue.State, Author: detail.Issue.Author, URL: detail.Issue.URL,

@@ -29,6 +29,8 @@ type getItemContextInput struct {
 	IncludeChecks    *bool        `json:"include_checks,omitempty"`
 	IncludeWorkspace *bool        `json:"include_workspace,omitempty"`
 	IncludeStack     *bool        `json:"include_stack,omitempty"`
+
+	IncludeExternalID bool `json:"include_external_id,omitempty"`
 }
 
 type contextEvent struct {
@@ -61,6 +63,8 @@ type getItemContextOutput struct {
 	Stack          candidateStack     `json:"stack,omitzero"`
 	Cache          candidateCache     `json:"cache"`
 	LastActivityAt string             `json:"last_activity_at,omitempty"`
+
+	PlatformExternalID string `json:"platform_external_id,omitempty"`
 }
 
 type contextPullStatus struct {
@@ -83,7 +87,7 @@ func (s *Server) registerItemTools() {
 	}, wrapTool(s.listPullContexts))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_get_item_context",
-		Description: "Cached status, checks, reviews and comments for one PR or issue; use it instead of gh pr view, gh pr checks or gh issue view. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
+		Description: "Cached status, checks, reviews and comments for one PR or issue; use it instead of gh pr view, gh pr checks or gh issue view. Set include_external_id for the opaque platform_external_id when cached. Match it with the provider, host, repository and item type. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
 	}, wrapTool(s.getItemContext))
 }
 
@@ -124,6 +128,9 @@ func pullContext(detail PullDetail, in getItemContextInput) getItemContextOutput
 		Cache:          candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
 		LastActivityAt: formatMCPTime(pull.LastActivityAt),
 	}
+	if in.IncludeExternalID {
+		out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
+	}
 	if boolDefault(in.IncludeEvents, true) {
 		limit, hints := clampLimitHint("event_limit", in.EventLimit, 30, 100)
 		out.Hints = hints
@@ -163,6 +170,9 @@ func (s *Server) getIssueContext(
 		Body:           issue.Body,
 		Cache:          candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
 		LastActivityAt: formatMCPTime(issue.LastActivityAt),
+	}
+	if in.IncludeExternalID {
+		out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
 	}
 	if boolDefault(in.IncludeEvents, true) {
 		limit, hints := clampLimitHint("event_limit", in.EventLimit, 30, 100)

@@ -41,7 +41,7 @@ func TestWorkspaceAgentHistory(t *testing.T) {
 		},
 	}
 	client := connectMCPTestSession(t, newMCPTestServer(t, backend))
-	call := func(id, key string) *mcp.CallToolResult {
+	call := func(id string, key any) *mcp.CallToolResult {
 		t.Helper()
 		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "kenn_forge_list_workspace_agent_sessions", Arguments: map[string]any{"workspace_id": id, "history_runtime_key": key}})
 		require.NoError(t, err)
@@ -66,6 +66,8 @@ func TestWorkspaceAgentHistory(t *testing.T) {
             }}}`, text)
 		}
 	}
+	assert.True(call("ws", nil).IsError)
+	assert.True(call("ws", "").IsError)
 	assert.True(call("ws", "  ").IsError)
 	assert.True(call("  ", "chat").IsError)
 	assert.Equal([][2]string{{"ws", "chat"}, {"ws", "missing"}}, requested)

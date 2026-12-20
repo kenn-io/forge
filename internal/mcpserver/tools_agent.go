@@ -25,9 +25,22 @@ type listAgentTargetsOutput struct {
 	Targets []agentTargetRow `json:"targets"`
 }
 
+// A value type keeps null out of the input schema. Only omission may
+// select runtime inventory, since listing can attach saved owners.
+type historyRuntimeKey string
+
+func (k *historyRuntimeKey) UnmarshalText(text []byte) error {
+	key := strings.TrimSpace(string(text))
+	if key == "" {
+		return FieldError("history_runtime_key", "history_runtime_key must not be blank")
+	}
+	*k = historyRuntimeKey(key)
+	return nil
+}
+
 type listWorkspaceAgentSessionsInput struct {
-	HistoryRuntimeKey *string `json:"history_runtime_key,omitempty"`
-	WorkspaceID       string  `json:"workspace_id"`
+	HistoryRuntimeKey historyRuntimeKey `json:"history_runtime_key,omitempty"`
+	WorkspaceID       string            `json:"workspace_id"`
 }
 
 type sendAgentMessageInput struct {
@@ -165,16 +178,11 @@ func (s *Server) listWorkspaceAgentSessions(
 	in listWorkspaceAgentSessionsInput,
 ) (listWorkspaceAgentSessionsOutput, error) {
 	workspaceID := strings.TrimSpace(in.WorkspaceID)
-	if in.HistoryRuntimeKey != nil {
-		key := strings.TrimSpace(*in.HistoryRuntimeKey)
+	if in.HistoryRuntimeKey != "" {
 		if workspaceID == "" {
 			return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "workspace_id is required for history")
 		}
-		if key == "" {
-			return listWorkspaceAgentSessionsOutput{}, FieldError("history_runtime_key", "history_runtime_key must not be blank")
-		}
-		// Runtime inventory can attach saved owners. History only observes an existing attachment.
-		history, err := s.backend.WorkspaceAgentHistory(ctx, workspaceID, key)
+		history, err := s.backend.WorkspaceAgentHistory(ctx, workspaceID, string(in.HistoryRuntimeKey))
 		if err != nil {
 			return listWorkspaceAgentSessionsOutput{}, err
 		}

@@ -117,6 +117,12 @@ type registrationEvidence struct {
 	owned     bool
 }
 
+// A hook can establish activity without identifying a T3 Code thread.
+// Only an unambiguous direct link lets the inventory rule out other threads.
+func (e registrationEvidence) identifiesThread() bool {
+	return !e.ambiguous && !e.owned && e.hook != nil && strings.TrimSpace(e.hook.T3CodeThreadID) != ""
+}
+
 func (e registrationEvidence) observation() string {
 	switch {
 	case e.ambiguous || e.owned:

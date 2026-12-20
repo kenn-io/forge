@@ -91,9 +91,12 @@ for hub launch specs.
   recording a T3 Code runtime. A thread linked before registration blocks
   admission. A matching direct hook received afterward preserves retries
   and reports observed or ended unless Forge actually owns the conversation.
-  T3 Code inventory lacks a native conversation ID and agent family. A
-  registration without verified hook evidence can delay adoption of other
-  threads in its repository until a direct hook resolves it or it is forgotten.
+  T3 Code inventory lacks a native conversation ID and agent family. Each
+  registration blocks new T3 Code adoptions in its repository until a verified
+  direct hook supplies a nonblank thread ID or the registration is forgotten.
+  Activity and exit reports without an ID preserve the current hold. A
+  conflicting ID from the same repository makes the link ambiguous and
+  restores the repository hold until removal.
 - **External agent sessions (`external_sessions.go`):** non-Forge agents
   reporting hooks get an adopted workspace once their worktree matches an open
   PR head (sessions exiting without a workspace stay adoptable 1 hour). Forge

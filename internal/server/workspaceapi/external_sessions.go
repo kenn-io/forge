@@ -268,6 +268,7 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		t3CodeThread = saved.T3CodeThreadID
 	}
 	var hookRepoID int64
+	var matchesRegistration bool
 	if authapi.DirectDaemonRequest(ctx) {
 		origin, err := s.externalOrigin(ctx, hook.CWD)
 		if err != nil {
@@ -275,13 +276,24 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		}
 		if origin != nil {
 			hookRepoID = origin.ID
+			matchesRegistration = registration != nil && origin.Identity() == registration.Repo
 		}
 	}
-	// The T3 inventory has a separate adoption path. A conflicting
-	// retry cannot release an established thread's protection.
-	if registration != nil && saved != nil && saved.T3CodeThreadID != "" &&
-		(saved.HookRepoID != hookRepoID || saved.T3CodeThreadID != t3CodeThread) {
-		return nil
+	// A reused native ID in a different checkout cannot replace a
+	// protected thread. Two different direct links in the same repository
+	// leave the inventory unable to distinguish which thread to protect.
+	if registration != nil && saved != nil && saved.T3CodeThreadID != "" {
+		if saved.HookRepoID != hookRepoID {
+			return nil
+		}
+		if saved.T3CodeThreadID != t3CodeThread {
+			if matchesRegistration {
+				if err := s.db.MarkExternalThreadAmbiguous(ctx, agent, sessionID, hookRepoID); err != nil {
+					return errors.New("record conflicting external thread reports failed")
+				}
+			}
+			return nil
+		}
 	}
 	// A different repository may own a mirrored session with a reused
 	// native ID. Never route a registered hook to that mirror.

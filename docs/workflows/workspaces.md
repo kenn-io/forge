@@ -195,10 +195,12 @@ so turn off automatic adoption first if you still want to keep control.
 
 While adoption is off, Forge discards new hooks for unregistered agents.
 T3 Code lists threads without their native conversation IDs or agent family.
-Until a direct hook identifies the registered conversation in its repository,
-Forge may delay adopting other T3 Code threads in that repository. A matching
-hook narrows the hold to the linked thread. Forgetting the registration
-also releases the hold.
+Forge delays adopting new T3 Code threads in the repository until a verified
+direct hook names the registered conversation's exact, nonblank T3 Code
+thread ID. An activity or exit report without that ID cannot narrow the
+hold. Once linked, only that thread stays protected. Later blank reports
+preserve the link. Conflicting thread IDs in the same repository make the
+link stale and restore the repository hold until you forget the registration.
 
 Register before the conversation joins a T3 Code thread. If a matching
 hook later identifies the thread, retrying registration returns the same ID

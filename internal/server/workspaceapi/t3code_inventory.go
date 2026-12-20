@@ -348,7 +348,7 @@ func (s *Handler) unresolvedThreadRegistration(ctx context.Context, repos regist
 			continue
 		}
 		evidence, err := s.registrationHookEvidence(ctx, r.Repo, r.Agent, r.SessionID)
-		if err != nil || evidence.hook == nil || evidence.ambiguous {
+		if err != nil || !evidence.identifiesThread() {
 			return true, err
 		}
 	}

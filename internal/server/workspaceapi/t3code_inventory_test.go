@@ -1003,3 +1003,103 @@ func TestExternalRegistrationT3CodeRepositoryUnion(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalRegistrationT3CodeNeedsExactLink(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	ctx := t.Context()
+	repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+	require.NoError(t, err)
+	api := externalSessionFixture{mux: f.mux}
+	cfg := f.handler.configSnapshot()
+	cfg.AdoptExternalAgents = false
+	f.handler.ApplyConfig(cfg)
+	r, err := f.database.RegisterExternalAgent(ctx, "claude", "native", repo.Identity())
+	require.NoError(t, err)
+	report := func(event, thread string) {
+		t.Helper()
+		res := api.directRequest(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+			"session_id": "native", "cwd": f.worktree, "hook_event_name": event,
+		}, false, map[string]string{"X-Kenn-Forge-T3code-Thread": thread})
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	}
+	report("UserPromptSubmit", "")
+	f.openPull(t, "feature/login", f.head)
+	cfg.AdoptExternalAgents = true
+	f.handler.ApplyConfig(cfg)
+	f.setThread(f.worktree, nil)
+	f.pass(t)
+	require.Empty(t, f.sessions(t), "a direct hook alone cannot identify the thread")
+	report("SessionEnd", "  ")
+	f.pass(t)
+	require.Empty(t, f.sessions(t), "a blank exit hook cannot identify the thread either")
+	report("SessionStart", inventoryThreadID)
+	report("Stop", "")
+	f.pass(t)
+	require.Empty(t, f.sessions(t))
+	saved, err := f.database.GetExternalAgentSession(ctx, "claude", "native")
+	require.NoError(t, err)
+	require.Equal(t, inventoryThreadID, saved.T3CodeThreadID)
+	f.setThread(f.worktree, map[string]any{"id": "other-thread"})
+	f.pass(t)
+	sessions := f.sessions(t)
+	require.Len(t, sessions, 1)
+	for _, rows := range sessions {
+		require.Len(t, rows, 1)
+		require.Equal(t, "other-thread", rows[0].T3CodeThreadID)
+	}
+	require.Equal(t, http.StatusNoContent, api.directRequest(t, http.MethodDelete, registrationURL+"/"+r.ID, nil, false).Code)
+	f.setThread(f.worktree, nil)
+	f.pass(t)
+	sessions = f.sessions(t)
+	require.Len(t, sessions, 1)
+	for _, rows := range sessions {
+		require.Len(t, rows, 2)
+	}
+}
+
+func TestExternalRegistrationT3CodeConflictingLinks(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	ctx := t.Context()
+	repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+	require.NoError(t, err)
+	r, err := f.database.RegisterExternalAgent(ctx, "claude", "native", repo.Identity())
+	require.NoError(t, err)
+	api := externalSessionFixture{mux: f.mux}
+	hook := map[string]any{"session_id": "native", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit"}
+	for _, thread := range []string{inventoryThreadID, "changed-thread"} {
+		res := api.directRequest(t, http.MethodPost, "/api/v1/agent-hooks/claude", hook, false, map[string]string{"X-Kenn-Forge-T3code-Thread": thread})
+		require.Equal(t, http.StatusOK, res.Code)
+	}
+	f.openPull(t, "feature/login", f.head)
+	for _, thread := range []string{inventoryThreadID, "changed-thread"} {
+		f.setThread(f.worktree, map[string]any{"id": thread})
+		f.pass(t)
+		require.Empty(t, f.sessions(t), "conflicting hooks cannot grant control over either thread")
+	}
+	require.Contains(t, api.directRequest(t, http.MethodGet, registrationURL, nil, false).Body.String(), "stale")
+	require.Equal(t, http.StatusNoContent, api.directRequest(t, http.MethodDelete, registrationURL+"/"+r.ID, nil, false).Code)
+	f.pass(t)
+	require.Len(t, f.sessions(t), 1)
+}
+
+func TestExternalRegistrationT3CodeUnrelatedOrigin(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	ctx := t.Context()
+	repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+	require.NoError(t, err)
+	other := db.RepoIdentity{Platform: "github", PlatformHost: "second.example", Owner: "acme", Name: "widget", Key: repo.Key}
+	_, err = reposeed.Seed(ctx, f.database, other)
+	require.NoError(t, err)
+	_, err = f.database.RegisterExternalAgent(ctx, "claude", "native", other.ProviderIdentity())
+	require.NoError(t, err)
+	api := externalSessionFixture{mux: f.mux}
+	hook := map[string]any{"session_id": "native", "cwd": f.worktree, "hook_event_name": "Stop"}
+	for _, thread := range []string{inventoryThreadID, "changed-thread"} {
+		res := api.directRequest(t, http.MethodPost, "/api/v1/agent-hooks/claude", hook, false, map[string]string{"X-Kenn-Forge-T3code-Thread": thread})
+		require.Equal(t, http.StatusOK, res.Code)
+	}
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, nil)
+	f.pass(t)
+	require.Len(t, f.sessions(t), 1, "a registration on another host cannot hold this thread")
+}

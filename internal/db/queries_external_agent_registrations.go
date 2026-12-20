@@ -82,6 +82,16 @@ func (d *DB) DeleteExternalAgentRegistration(ctx context.Context, id string) err
 	return err
 }
 
+// MarkExternalThreadAmbiguous invalidates the verified association after
+// conflicting direct reports. Keep the original thread ID protected even if
+// its worktree moves. No new hook can replace it while registered.
+func (d *DB) MarkExternalThreadAmbiguous(ctx context.Context, agent, sessionID string, repoID int64) error {
+	_, err := d.rwExecContext(ctx, `
+ UPDATE forge_external_agent_sessions SET hook_repo_id = NULL
+ WHERE agent = ? AND session_id = ? AND hook_repo_id = ? AND t3code_thread_id != ''`, agent, sessionID, repoID)
+	return err
+}
+
 // RegisteredExternalThread reports a direct hook link learned after
 // registration. Thread inventory can create a workspace independently of
 // ordinary external adoption, so it must honor this link as well.

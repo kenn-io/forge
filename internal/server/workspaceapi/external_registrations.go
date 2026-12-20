@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -97,8 +99,6 @@ func (s *Handler) registerExternalAgent(ctx context.Context, input *registerExte
 	if !identity.Valid() {
 		return nil, httpapi.Validation("body.repo", "verified repository identity is required")
 	}
-	defer s.externalOwnershipLocks.Lock(sessionID)()
-	defer s.externalReportLocks.Lock(sessionID)()
 	repo, err := s.db.GetActiveRepoByProviderID(ctx, identity)
 	if err != nil {
 		return nil, httpapi.Internal("read repository failed")
@@ -106,7 +106,11 @@ func (s *Handler) registerExternalAgent(ctx context.Context, input *registerExte
 	if repo == nil || repo.Identity() != identity {
 		return nil, httpapi.NotFound(httpapi.CodeRepoNotFound, "active repository not found", nil)
 	}
-	occupied, err := s.conversationOwned(ctx, repo.ID, agent, sessionID)
+	// T3 inventory may not yet have a thread-to-conversation link.
+	defer s.externalRepositoryLocks.Lock(strconv.FormatInt(repo.ID, 10))()
+	defer s.externalOwnershipLocks.Lock(sessionID)()
+	defer s.externalReportLocks.Lock(sessionID)()
+	occupied, err := s.conversationOwned(ctx, repo, agent, sessionID)
 	if err != nil {
 		return nil, httpapi.Internal("check native conversation ownership failed")
 	}
@@ -140,13 +144,21 @@ func externalSessionOwned(hook *db.ExternalAgentSession) bool {
 	return hook.T3CodeThreadID != "" || hook.WorkspaceID != "" || hook.RuntimeSessionKey != "" || hook.HandedOffAt != nil
 }
 
-func (s *Handler) conversationOwned(ctx context.Context, repoID int64, agent, sessionID string) (bool, error) {
+func (s *Handler) conversationOwned(ctx context.Context, repo *db.ActiveRepo, agent, sessionID string) (bool, error) {
 	workspaces, err := s.db.ListWorkspaces(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, ws := range workspaces {
-		if ws.RepoID != repoID {
+		if ws.ProjectID != "" {
+			repos, err := s.workspaceRegistrationRepositories(ctx, &ws, platform.RepositoryKey{})
+			if err != nil {
+				return false, err
+			}
+			if !slices.Contains(repos, repo.Identity()) {
+				continue
+			}
+		} else if ws.RepoID != repo.ID {
 			continue
 		}
 		rows, err := s.db.ListWorkspaceRuntimeSessions(ctx, ws.ID)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"go.kenn.io/forge/internal/agentactivity"
@@ -256,7 +257,27 @@ func (s *Handler) adoptT3CodeThread(ctx context.Context, thread *t3code.ThreadSh
 	if err != nil || worktree == "" {
 		return err
 	}
-	ws, created, err := s.t3CodeThreadWorkspace(ctx, worktree)
+	ws, match, err := s.t3CodeThreadWorkspace(ctx, worktree)
+	if err != nil || (ws == nil && match == nil) {
+		return err
+	}
+	// Thread shells carry neither the agent family nor the native session.
+	// When adoption was off, a hook before registration was never retained.
+	// Check unresolved registrations before creating a workspace or chat.
+	repo, err := s.t3CodeThreadRepository(ctx, worktree, ws, match)
+	if err != nil {
+		return err
+	}
+	if repo != nil {
+		defer s.externalRepositoryLocks.Lock(strconv.FormatInt(repo.ID, 10))()
+		if held, err := s.unresolvedThreadRegistration(ctx, repo); err != nil || held {
+			return err
+		}
+	}
+	var created bool
+	if match != nil {
+		ws, created, err = s.externalWorkspace(ctx, match)
+	}
 	if err != nil || ws == nil || !workspaceTakesT3CodeThreads(ws) {
 		return err
 	}
@@ -292,29 +313,72 @@ func (s *Handler) t3CodeThreadHasHome(ctx context.Context, threadID string) (boo
 	return s.db.IsT3CodeThreadUnlinked(ctx, threadID)
 }
 
-// t3CodeThreadWorkspace returns the workspace for a thread's worktree: the
-// workspace already on it, or a new external workspace when the worktree holds
-// exactly one open pull request's head. It returns nil when neither applies.
-func (s *Handler) t3CodeThreadWorkspace(ctx context.Context, worktree string) (*workspace.Workspace, bool, error) {
+// Use the checkout origin first. A pull request may also match another
+// remote, and a local project can retain its link after origin disappears.
+func (s *Handler) t3CodeThreadRepository(ctx context.Context, worktree string, ws *workspace.Workspace, match *workspace.ExternalWorktreePR) (*db.ActiveRepo, error) {
+	repo, err := s.externalOrigin(ctx, worktree)
+	if err != nil || repo != nil {
+		return repo, err
+	}
+	if match != nil {
+		route := match.Identity
+		return s.db.GetRepoByIdentity(ctx, db.RepoIdentity{Platform: route.Platform, PlatformHost: route.Host, Owner: route.Owner, Name: route.Name})
+	}
+	if ws != nil && ws.ProjectID != "" {
+		linked, err := s.projectRegistrationLink(ctx, ws.ProjectID)
+		if err != nil || !linked.Valid() {
+			return nil, err
+		}
+		return s.db.GetActiveRepoByProviderID(ctx, linked)
+	}
+	if ws != nil && ws.RepoID != 0 {
+		return s.db.GetActiveRepoByID(ctx, ws.RepoID)
+	}
+	return nil, nil
+}
+
+// A verified direct hook resolves the ambiguity. RegisteredExternalThread
+// independently protects any exact thread link, even after an exit.
+func (s *Handler) unresolvedThreadRegistration(ctx context.Context, repo *db.ActiveRepo) (bool, error) {
+	registrations, err := s.db.ListExternalAgentRegistrations(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range registrations {
+		if r.Repo != repo.Identity() {
+			continue
+		}
+		hook, err := s.db.GetExternalAgentSession(ctx, r.Agent, r.SessionID)
+		if err != nil || hook == nil {
+			return true, err
+		}
+		origin, err := s.hookRepository(ctx, hook)
+		if err != nil || origin != r.Repo {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+// t3CodeThreadWorkspace finds an existing workspace or a pull request
+// without creating anything before registration checks complete.
+func (s *Handler) t3CodeThreadWorkspace(ctx context.Context, worktree string) (*workspace.Workspace, *workspace.ExternalWorktreePR, error) {
 	workspaces, err := s.db.ListWorkspaces(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("list workspaces: %w", err)
+		return nil, nil, fmt.Errorf("list workspaces: %w", err)
 	}
 	for i := range workspaces {
 		// A Forge-made worktree's workspace takes the thread as it is. An
 		// external one is checked against its pull request below, since the
 		// checkout may have moved to another branch.
 		if agentactivity.SameWorkspace(workspaces[i].WorktreePath, worktree) && !workspaces[i].ExternalWorktree {
-			return &workspaces[i], false, nil
+			return &workspaces[i], nil, nil
 		}
 	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, worktree, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())
 	})
-	if err != nil || match == nil {
-		return nil, false, err
-	}
-	return s.externalWorkspace(ctx, match)
+	return nil, match, err
 }
 
 // recordAdoptedT3CodeThread records the thread as the workspace's T3 Code

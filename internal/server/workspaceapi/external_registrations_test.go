@@ -1,6 +1,7 @@
 package workspaceapi
 
 import (
+	"database/sql"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -175,4 +176,67 @@ func TestExternalRegistrationDoesNotMixReusedSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, mirrored)
 	require.Equal(t, "another", mirrored.SessionID)
+}
+
+func registrationProject(t *testing.T, database *db.DB, link sql.NullInt64, root, worktree string) *db.WorkspaceSummary {
+	t.Helper()
+	ctx := t.Context()
+	project, err := database.CreateProject(ctx, db.CreateProjectInput{
+		DisplayName: "Local", LocalPath: root, RepoID: link,
+	})
+	require.NoError(t, err)
+	require.NoError(t, database.InsertWorkspace(ctx, &db.Workspace{
+		ID: "local", ProjectID: project.ID, RepoName: project.DisplayName, WorktreePath: worktree,
+		ItemType: db.WorkspaceItemTypeAdHoc, ItemKey: db.AdHocWorkspaceItemKey("feature"), Status: "ready",
+	}))
+	summary, err := database.GetWorkspaceSummary(ctx, "local")
+	require.NoError(t, err)
+	require.Zero(t, summary.RepoID)
+	return summary
+}
+
+func TestExternalRegistrationLocalProject(t *testing.T) {
+	for name, linked := range map[string]bool{"linked": true, "checkout only": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newExternalSessionFixture(t)
+			ctx := t.Context()
+			repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+			require.NoError(t, err)
+			summary := registrationProject(t, f.database, sql.NullInt64{Int64: f.repoID, Valid: linked}, f.worktree, f.worktree)
+			f.handler.runtime.UpdateTargets([]localruntime.LaunchTarget{
+				{Key: "claude-chat", Kind: localruntime.LaunchTargetACP, Available: true, Command: []string{"never-launched"}},
+			})
+			post := func(session string) int {
+				return f.directRequest(t, http.MethodPost, registrationURL, map[string]any{
+					"agent": "claude", "session_id": session, "repo": repo.Identity(),
+				}, false).Code
+			}
+			require.NoError(t, f.database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+				WorkspaceID: "local", SessionKey: "terminal", TargetKey: "claude", Label: "Claude", Kind: "agent",
+				Scope: "session", DisplayRegion: "terminal", CreatedAt: time.Now().UTC(),
+			}))
+			_, err = f.database.RecordWorkspaceRuntimeConversation(ctx, "terminal", "claude", "owned")
+			require.NoError(t, err)
+			require.Equal(t, http.StatusConflict, post("owned"))
+			require.Equal(t, http.StatusOK, post("outside"))
+			res := f.directRequest(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
+				"session_id": "outside", "cwd": f.worktree, "hook_event_name": "SessionEnd",
+			}, false)
+			require.Equal(t, http.StatusOK, res.Code)
+			checkHeld := func() {
+				t.Helper()
+				chats, err := f.handler.heldWorkspaceChats(ctx, summary, "claude-chat")
+				require.NoError(t, err)
+				require.Contains(t, chats.External, "outside")
+				_, err = f.handler.launchWorkspaceRuntimeService(ctx, "local", "claude-chat", "", "", nil, "outside")
+				require.ErrorContains(t, err, "outside Forge")
+			}
+			checkHeld()
+			if linked {
+				// A changed Git origin must not erase the project's persisted link.
+				gitfixture.Run(t, f.worktree, "remote", "remove", "origin")
+				checkHeld()
+			}
+		})
+	}
 }

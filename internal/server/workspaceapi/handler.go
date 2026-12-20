@@ -197,13 +197,14 @@ type Handler struct {
 	workspaceTmuxPrunedAt      time.Time
 	workspaceTmuxPrunePending  bool
 	workspaceTmuxPruneInFlight bool
-	// Lock order is T3 thread, native ownership, workspace runtime,
-	// then report. ACP import holds ownership through runtime recording.
+	// Lock order is T3 thread, repository, native ownership, workspace
+	// runtime, then report. ACP import holds ownership through runtime recording.
 	// Recovery already holds the workspace lock when it imports a report,
 	// so registration takes both ownership and report locks.
-	externalThreadLocks    httpapi.KeyedLocks
-	externalOwnershipLocks httpapi.KeyedLocks
-	externalReportLocks    httpapi.KeyedLocks
+	externalThreadLocks     httpapi.KeyedLocks
+	externalRepositoryLocks httpapi.KeyedLocks
+	externalOwnershipLocks  httpapi.KeyedLocks
+	externalReportLocks     httpapi.KeyedLocks
 	// workspaceRuntimeLocks serializes one workspace's runtime restores,
 	// resumes, and explicit stops, so slow work in one workspace never holds
 	// up another's.

@@ -2,6 +2,7 @@ package workspaceapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -850,4 +851,94 @@ func TestT3CodeSubscriptionTracksActivityAcrossReconnects(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	assert.Equal(t, 1, f.snapshots)
+}
+
+func TestExternalRegistrationT3CodeEnabledAfterIdleHook(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	ctx := t.Context()
+	repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+	require.NoError(t, err)
+	cfg := f.handler.configSnapshot()
+	cfg.AdoptExternalAgents = false
+	f.handler.ApplyConfig(cfg)
+	api := externalSessionFixture{mux: f.mux}
+	f.setThread(f.worktree, map[string]any{"status": "idle"})
+	hook := map[string]any{"session_id": "native", "cwd": f.worktree, "hook_event_name": "Stop"}
+	res := api.directRequest(t, http.MethodPost, "/api/v1/agent-hooks/claude", hook, false, map[string]string{"X-Kenn-Forge-T3code-Thread": inventoryThreadID})
+	require.Equal(t, http.StatusOK, res.Code)
+	saved, err := f.database.GetExternalAgentSession(ctx, "claude", "native")
+	require.NoError(t, err)
+	require.Nil(t, saved, "adoption off must not retain unrelated hooks")
+	res = api.directRequest(t, http.MethodPost, registrationURL, map[string]any{
+		"agent": "claude", "session_id": "native", "repo": repo.Identity(),
+	}, false)
+	require.Equal(t, http.StatusOK, res.Code)
+	var receipt ExternalAgentRegistrationResponse
+	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &receipt))
+	f.openPull(t, "feature/login", f.head)
+	cfg.AdoptExternalAgents = true
+	f.handler.ApplyConfig(cfg)
+	f.pass(t)
+	require.Empty(t, f.sessions(t))
+	// A pending observation for the same route on another host cannot
+	// delay this repository once its own registration is removed.
+	other := db.RepoIdentity{Platform: "github", PlatformHost: "second.example", Owner: "acme", Name: "widget", Key: repo.Key}
+	_, err = reposeed.Seed(ctx, f.database, other)
+	require.NoError(t, err)
+	_, err = f.database.RegisterExternalAgent(ctx, "claude", "unrelated", other.ProviderIdentity())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNoContent, api.directRequest(t, http.MethodDelete, registrationURL+"/"+receipt.ID, nil, false).Code)
+	f.pass(t)
+	require.Len(t, f.sessions(t), 1)
+}
+
+func TestExternalRegistrationT3CodeDirectLinkSurvivesRestart(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	ctx := t.Context()
+	repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+	require.NoError(t, err)
+	cfg := f.handler.configSnapshot()
+	cfg.AdoptExternalAgents = false
+	previous := New(Deps{DB: f.database, AgentActivity: agentactivity.NewStore(t.TempDir()), Config: cfg})
+	api := externalSessionFixture{mux: http.NewServeMux()}
+	previous.Register(humago.NewWithPrefix(api.mux, "/api/v1", huma.DefaultConfig("previous", "1")))
+	res := api.directRequest(t, http.MethodPost, registrationURL, map[string]any{
+		"agent": "claude", "session_id": "native", "repo": repo.Identity(),
+	}, false)
+	require.Equal(t, http.StatusOK, res.Code)
+	hook := map[string]any{"session_id": "native", "cwd": f.worktree, "hook_event_name": "SessionEnd"}
+	res = api.directRequest(t, http.MethodPost, "/api/v1/agent-hooks/claude", hook, false, map[string]string{"X-Kenn-Forge-T3code-Thread": inventoryThreadID})
+	require.Equal(t, http.StatusOK, res.Code)
+	require.NoError(t, previous.Shutdown(ctx))
+
+	// A fresh handler knows only the persisted registration and direct link.
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, nil)
+	f.pass(t)
+	require.Empty(t, f.sessions(t))
+	f.setThread(f.worktree, map[string]any{"id": "other-thread"})
+	f.pass(t)
+	workspaces := f.sessions(t)
+	require.Len(t, workspaces, 1)
+	for _, rows := range workspaces {
+		require.Len(t, rows, 1)
+		require.Equal(t, "other-thread", rows[0].T3CodeThreadID)
+	}
+}
+
+func TestExternalRegistrationT3CodeProjectWithoutOrigin(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	ctx := t.Context()
+	repo, err := f.database.GetActiveRepoByID(ctx, f.repoID)
+	require.NoError(t, err)
+	registrationProject(t, f.database, sql.NullInt64{Int64: f.repoID, Valid: true}, f.main, f.worktree)
+	r, err := f.database.RegisterExternalAgent(ctx, "claude", "unknown", repo.Identity())
+	require.NoError(t, err)
+	gitfixture.Run(t, f.worktree, "remote", "remove", "origin")
+	f.setThread(f.worktree, nil)
+	f.pass(t)
+	require.Empty(t, f.sessions(t)["local"])
+	require.NoError(t, f.database.DeleteExternalAgentRegistration(ctx, r.ID))
+	f.pass(t)
+	require.Len(t, f.sessions(t)["local"], 1)
 }

@@ -85,6 +85,10 @@ for hub launch specs.
   origin resolves to that identity count. Registration, adoption, ACP import
   and removal share a conversation lock. `DELETE /api/v1/external-agent-registrations/{id}`
   restores ordinary policy, including adoption of recently ended sessions.
+  Local projects check both the linked repository and checkout origin.
+  T3 Code inventory lacks a native conversation ID and agent family. A
+  registration without verified hook evidence can delay adoption of other
+  threads in its repository until a direct hook resolves it or it is forgotten.
 - **External agent sessions (`external_sessions.go`):** non-Forge agents
   reporting hooks get an adopted workspace once their worktree matches an open
   PR head (sessions exiting without a workspace stay adoptable 1 hour). Forge

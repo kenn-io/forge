@@ -193,6 +193,13 @@ conflicting evidence appears as unknown or stale. Keep the registration ID
 to forget it later. Forgetting restores normal adoption and resume behavior,
 so turn off automatic adoption first if you still want to keep control.
 
+While adoption is off, Forge discards new hooks for unregistered agents.
+T3 Code lists threads without their native conversation IDs or agent family.
+Until a direct hook identifies the registered conversation in its repository,
+Forge may delay adopting other T3 Code threads in that repository. A matching
+hook narrows the hold to the linked thread. Forgetting the registration
+also releases the hold.
+
 ## Continue an agent you started elsewhere
 
 This is off by default. To turn it on, enable **Settings → Workspaces → Adopt

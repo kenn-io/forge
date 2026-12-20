@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,7 +116,7 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, summary *db.WorkspaceS
 	}
 	var registered map[externalSessionID]bool
 	if len(registrations) > 0 {
-		repo, err := s.workspaceRegistrationIdentity(ctx, summary)
+		repos, err := s.workspaceRegistrationRepositories(ctx, &summary.Workspace, summary.RepoKey)
 		if err != nil {
 			return chats, httpapi.Internal("read workspace repository failed")
 		}
@@ -123,7 +124,7 @@ func (s *Handler) heldWorkspaceChats(ctx context.Context, summary *db.WorkspaceS
 		registered = make(map[externalSessionID]bool, len(registrations))
 		chats.External = make(map[string]string)
 		for _, r := range registrations {
-			if r.Repo != repo {
+			if !slices.Contains(repos, r.Repo) {
 				continue
 			}
 			registered[externalSessionID{r.Agent, r.SessionID}] = true

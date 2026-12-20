@@ -3,6 +3,7 @@ package workspaceapi
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/forge/internal/db"
@@ -38,18 +39,51 @@ func (s *Handler) externalOrigin(ctx context.Context, cwd string) (*db.ActiveRep
 	return s.db.GetRepoByIdentity(ctx, db.RepoIdentity{Platform: route.Platform, PlatformHost: route.Host, Owner: route.Owner, Name: route.Name})
 }
 
-func (s *Handler) workspaceRegistrationIdentity(ctx context.Context, summary *db.WorkspaceSummary) (platform.RepositoryIdentity, error) {
+func (s *Handler) projectRegistrationLink(ctx context.Context, projectID string) (platform.RepositoryIdentity, error) {
+	project, err := s.db.GetProjectByID(ctx, projectID)
+	if err != nil || project.PlatformIdentity == nil {
+		return platform.RepositoryIdentity{}, err
+	}
+	link := project.PlatformIdentity
+	return platform.RepositoryIdentity{Provider: link.Platform, PlatformHost: link.Host, Key: link.Key}.Canonical(), nil
+}
+
+// Project workspaces use project_id instead of repo_id. Either the
+// persisted project link or the checkout's current origin can identify a
+// protected conversation. A changed origin must not lift the original hold.
+func (s *Handler) workspaceRegistrationRepositories(ctx context.Context, ws *db.Workspace, key platform.RepositoryKey) ([]platform.RepositoryIdentity, error) {
+	if ws.ProjectID != "" {
+		linked, err := s.projectRegistrationLink(ctx, ws.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		var repos []platform.RepositoryIdentity
+		if linked.Valid() {
+			repos = append(repos, linked)
+		}
+		origin, err := s.externalOrigin(ctx, ws.WorktreePath)
+		if err != nil {
+			return nil, err
+		}
+		if origin != nil && !slices.Contains(repos, origin.Identity()) {
+			repos = append(repos, origin.Identity())
+		}
+		return repos, nil
+	}
 	// Inactive catalog entries have no key in workspace summaries. Preserve
 	// the original hold even when the route has a new occupant.
-	if summary.RepoKey.IsZero() && summary.Workspace.RepoID != 0 {
-		repo, err := s.db.GetRepoByID(ctx, summary.Workspace.RepoID)
+	id := platform.RepositoryIdentity{Provider: ws.Platform, PlatformHost: ws.PlatformHost, Key: key}.Canonical()
+	if key.IsZero() && ws.RepoID != 0 {
+		repo, err := s.db.GetRepoByID(ctx, ws.RepoID)
 		if err != nil || repo == nil {
-			return platform.RepositoryIdentity{}, err
+			return nil, err
 		}
-		return platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key}.Canonical(), nil
+		id = platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key}.Canonical()
 	}
-
-	return platform.RepositoryIdentity{Provider: summary.Platform, PlatformHost: summary.PlatformHost, Key: summary.RepoKey}.Canonical(), nil
+	if !id.Valid() {
+		return nil, nil
+	}
+	return []platform.RepositoryIdentity{id}, nil
 }
 
 // ACP target keys conventionally start with the agent name. Custom keys
@@ -82,6 +116,6 @@ func (s *Handler) importAllowed(ctx context.Context, workspaceID, agent, session
 	if err != nil || ws == nil {
 		return false
 	}
-	repo, err := s.workspaceRegistrationIdentity(ctx, ws)
-	return err == nil && repo.Valid() && repo != registration.Repo
+	repos, err := s.workspaceRegistrationRepositories(ctx, &ws.Workspace, ws.RepoKey)
+	return err == nil && len(repos) > 0 && !slices.Contains(repos, registration.Repo)
 }

@@ -21,17 +21,15 @@ const refreshInterval = 30 * time.Second
 
 var errFrame = errors.New("invalid agent event stream frame")
 
-func follow(ctx context.Context, client *apiclient.Client, cursor *uint64, refresh func(context.Context, string) error) error {
+func follow(ctx context.Context, client *apiclient.Client, refresh func(context.Context, string) error) error {
 	stream, cancel := context.WithCancel(ctx)
 	defer cancel()
 	idle := time.AfterFunc(3*refreshInterval, cancel)
 	defer idle.Stop()
-	response, err := client.HTTP.StreamEventsRaw(stream, client.Transport, &generated.StreamEventsRequestOptions{}, func(_ context.Context, req *http.Request) error {
-		if *cursor > 0 {
-			req.Header.Set("Last-Event-ID", strconv.FormatUint(*cursor, 10))
-		}
-		return nil
-	})
+	// A restarted daemon can reuse our last event ID during this read.
+	// Sending it as a cursor would let the hub suppress the new invalidation.
+	// A fresh subscription also avoids replaying a malformed frame forever.
+	response, err := client.HTTP.StreamEventsRaw(stream, client.Transport, &generated.StreamEventsRequestOptions{})
 	if err != nil {
 		return ErrDisconnected
 	}
@@ -51,11 +49,10 @@ func follow(ctx context.Context, client *apiclient.Client, cursor *uint64, refre
 	pending := make(chan hint, 1)
 	done := make(chan struct{})
 	var readErr error
-	start := *cursor
 	go func() {
 		defer close(done)
 		defer close(pending)
-		readErr = readStream(response.Body, start, pending, idle)
+		readErr = readStream(response.Body, pending, idle)
 	}()
 	defer func() { cancel(); <-done }()
 	if err := refresh(stream, "open"); err != nil {
@@ -72,37 +69,34 @@ func follow(ctx context.Context, client *apiclient.Client, cursor *uint64, refre
 		case <-stream.Done():
 			return ErrDisconnected
 		case <-tick.C:
-			next = hint{id: *cursor, refresh: true}
+			next = hint{}
 		case h, ok := <-pending:
 			if !ok {
 				return readErr
 			}
 			next = h
 		}
-		if next.refresh {
-			reason := "change"
-			if next.stale {
-				reason = "resync"
-			}
-			if err := refresh(stream, reason); err != nil {
-				if stream.Err() != nil {
-					return ErrDisconnected
-				}
-				return err
-			}
+
+		reason := "change"
+		if next.stale {
+			reason = "resync"
 		}
-		*cursor = next.id
+		if err := refresh(stream, reason); err != nil {
+			if stream.Err() != nil {
+				return ErrDisconnected
+			}
+			return err
+		}
 	}
 }
 
 type hint struct {
-	id             uint64
-	stale, refresh bool
+	stale bool
 }
 
 // readStream only accepts Forge's id/event/JSON data frames. A single
-// pending hint carries the most recent ID and all unhandled invalidations.
-func readStream(body io.Reader, last uint64, pending chan hint, idle *time.Timer) error {
+// pending hint preserves a resync request across a burst of changes.
+func readStream(body io.Reader, pending chan hint, idle *time.Timer) error {
 	const maxFrame = 1 << 20
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), maxFrame)
@@ -142,19 +136,18 @@ func readStream(body io.Reader, last uint64, pending chan hint, idle *time.Timer
 		if err != nil || n == 0 || event == "" || !jsontext.Value(data).IsValid() {
 			return errFrame
 		}
-		h := hint{id: n, stale: event == "reconnect.stale"}
-		switch event {
-		case "reconnect.stale", "workspace_status", "agent_activity_changed":
-			h.refresh = true
-		}
+		h := hint{stale: event == "reconnect.stale"}
+		kind := event
 		id, event, data = "", "", ""
-		if !h.stale && n <= last {
+		switch kind {
+		case "reconnect.stale", "workspace_status", "agent_activity_changed",
+			"workspace_pr_associated", "workspace_pushed_head_changed", "data_changed",
+			"pr_ci_refreshed", "pr_detail_refreshed":
+		default:
 			continue
 		}
-		last = n
 		select {
 		case previous := <-pending:
-			h.refresh = h.refresh || previous.refresh
 			h.stale = h.stale || previous.stale
 		default:
 		}

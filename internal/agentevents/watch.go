@@ -22,6 +22,7 @@ import (
 type Options struct {
 	Workspaces []string
 	Once       bool
+	StallAfter time.Duration
 }
 
 type Session struct {
@@ -30,12 +31,13 @@ type Session struct {
 	RuntimeSessionKey string    `json:"runtime_session_key"`
 	State             string    `json:"state"`
 	UpdatedAt         time.Time `json:"updated_at"`
+	PossibleStall     bool      `json:"possible_stall,omitzero"`
 }
 
 type Unknown struct {
 	Component  string `json:"component"`
 	Code       string `json:"code"`
-	HTTPStatus int    `json:"http_status,omitempty"`
+	HTTPStatus int    `json:"http_status,omitzero"`
 }
 
 type Snapshot struct {
@@ -44,6 +46,7 @@ type Snapshot struct {
 	Reason      string    `json:"reason"`
 	ObservedAt  time.Time `json:"observed_at"`
 	Sessions    []Session `json:"sessions"`
+	Failures    []Failure `json:"failures"`
 	Unknown     []Unknown `json:"unknown"`
 }
 
@@ -70,7 +73,6 @@ func Watch(ctx context.Context, discover func() (*apiclient.Client, error), opts
 		}
 		return w.refresh(ctx, client, "initial")
 	}
-	var cursor uint64
 	reason := "initial"
 	for {
 		_, err := retry.Do(ctx, retry.Config[struct{}]{
@@ -80,7 +82,7 @@ func Watch(ctx context.Context, discover func() (*apiclient.Client, error), opts
 				client, err := discover()
 				var opened time.Time
 				if err == nil {
-					err = follow(ctx, client, &cursor, func(ctx context.Context, why string) error {
+					err = follow(ctx, client, func(ctx context.Context, why string) error {
 						if why == "open" {
 							why = reason
 							opened = time.Now()
@@ -143,7 +145,7 @@ func (w *watcher) gap(cause error) error {
 }
 
 func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason string) error {
-	var partial bool
+	var incomplete error
 	for _, id := range w.opts.Workspaces {
 		current := Snapshot{Version: 1, WorkspaceID: id, Reason: reason}
 		sessions, problem := readSessions(ctx, client, id)
@@ -153,6 +155,20 @@ func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason 
 		current.Sessions = sessions
 		if problem != nil {
 			current.Unknown = append(current.Unknown, *problem)
+		}
+		if problem == nil || !problem.denied() {
+			failures, issue := readFailures(ctx, client, id)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			current.Failures = failures
+			if issue != nil {
+				current.Unknown = append(current.Unknown, *issue)
+			}
+		}
+		now := time.Now()
+		for i, s := range current.Sessions {
+			current.Sessions[i].PossibleStall = possibleStall(s, now, w.opts.StallAfter)
 		}
 		previous := w.previous[id]
 		if reason == "change" && len(previous.Unknown) > 0 && len(current.Unknown) == 0 {
@@ -164,21 +180,34 @@ func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason 
 			}
 		}
 		for _, issue := range current.Unknown {
-			partial = true
-			if issue.HTTPStatus == http.StatusUnauthorized || issue.HTTPStatus == http.StatusForbidden {
-				return fmt.Errorf("agent observations denied (HTTP %d)", issue.HTTPStatus)
+			if issue.denied() {
+				incomplete = fmt.Errorf("agent observations denied (HTTP %d)", issue.HTTPStatus)
+				if !w.opts.Once {
+					return incomplete
+				}
+			} else if w.opts.Once && incomplete == nil {
+				incomplete = errors.New("incomplete agent observations")
 			}
 		}
 	}
-	if partial && w.opts.Once {
-		return errors.New("incomplete agent observations")
-	}
-	return nil
+	return incomplete
+}
+
+func (u Unknown) denied() bool {
+	return u.HTTPStatus == http.StatusUnauthorized || u.HTTPStatus == http.StatusForbidden
 }
 
 func sameObservations(a, b Snapshot) bool {
+	// A recheck of the same failing revision doesn't signal a new failure.
+	if !slices.EqualFunc(a.Failures, b.Failures, func(x, y Failure) bool {
+		return x.Repo == y.Repo && x.Number == y.Number && x.HeadSHA == y.HeadSHA
+	}) {
+		return false
+	}
 	return slices.Equal(a.Unknown, b.Unknown) && slices.EqualFunc(a.Sessions, b.Sessions, func(x, y Session) bool {
-		if x.State == "working" {
+		// An advisory belongs to a specific working report. Two heartbeats
+		// may both look old by the time we sample them.
+		if x.State == "working" && !x.PossibleStall && !y.PossibleStall {
 			x.UpdatedAt = y.UpdatedAt
 		}
 		return x == y

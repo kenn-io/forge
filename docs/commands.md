@@ -218,23 +218,37 @@ For client configuration and HTTP details, see
 ## Watch workspace agent sessions
 
 ```sh
-kenn-forge agent events --workspace w1 --workspace w2
+kenn-forge agent events --workspace w1 --workspace w2 --stall-after 20m
 kenn-forge agent events --workspace w1 --once
 ```
 
-Run this against a running daemon. Each version 1 JSON line replaces the
+Use a running daemon. Each version 1 JSON line replaces the
 observations for one `workspace_id`. An `initial` snapshot is followed by
 `change` lines. A `disconnected` line marks a gap. After reconnecting, Forge
 reads the workspace again and emits `resync`. It also checks every 30 seconds.
 Short-lived states can disappear between reads.
 
+```json
+{"version":1,"workspace_id":"w1","reason":"initial","observed_at":"2026-01-01T12:00:00Z","sessions":[{"agent":"codex","session_id":"s1","runtime_session_key":"r1","state":"approval","updated_at":"2026-01-01T11:59:59Z"}],"failures":[],"unknown":[]}
+```
+
 Each entry in `sessions` identifies the agent, session ID and runtime session
 key, with its reported state and UTC update time. An empty list means no
 matching live reports unless `unknown` lists a problem with `sessions`.
 A missing report doesn't imply completion. A `done` report ends a turn.
+With `--stall-after 20m`, a working report at least 20 minutes old gets
+`possible_stall: true`. The flag is off by default. Check the worker before
+taking action, since a long operation can be quiet.
 
-Use Ctrl-C to stop watching. `--once` skips the stream and exits nonzero for
-incomplete results. Exit code 75 indicates a temporary connection failure.
+`failures` lists cached failed checks for visible linked open pull requests.
+Each entry includes the repository identity, PR number, head SHA and UTC
+`ci_observed_at`. An empty list doesn't establish that checks passed.
+If `unknown` lists `ci`, some evidence was unavailable. Verify the current
+head and check results before acting.
+
+Use Ctrl-C to stop watching. `--once` skips the stream, reports each requested
+workspace and exits nonzero for incomplete results. Exit code 75 indicates a
+temporary connection failure.
 Check configuration and access before retrying other errors.
 
 ## Install agent activity hooks

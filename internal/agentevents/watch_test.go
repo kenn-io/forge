@@ -83,22 +83,41 @@ func TestAgentEventsReconcile(t *testing.T) {
 			assert.Fail("unexpected request", r.URL.Path)
 		}
 	})
-	var reconnects atomic.Int32
+	var reconnects, resyncReads atomic.Int32
+	resync := make(chan struct{})
 	second := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/events":
+			assert.Empty(r.Header.Get("Last-Event-ID"))
+			assert.Empty(r.URL.RawQuery)
 			w.Header().Set("Content-Type", "text/event-stream")
-			if reconnects.Add(1) == 1 {
-				assert.Equal("8", r.Header.Get("Last-Event-ID"))
-				_, _ = io.WriteString(w, "id: 2\nevent: reconnect.stale\ndata: {}\n\n")
+			attempt := reconnects.Add(1)
+			w.(http.Flusher).Flush()
+			if attempt == 1 {
+				select {
+				case <-resync:
+				case <-r.Context().Done():
+					return
+				}
+				// A restarted hub can issue the previous connection's last ID
+				// while the new snapshot is in progress, with no stale marker.
+				_, _ = io.WriteString(w, "id: 8\nevent: workspace_status\ndata: {}\n\n")
+				_, _ = io.WriteString(w, "id: 9\nevent: workspace_status\ndata: "+strings.Repeat("x", 1<<20)+"\n\n")
 				return
 			}
-			assert.Equal("2", r.Header.Get("Last-Event-ID"))
+			_, _ = io.WriteString(w, "id: 2\nevent: reconnect.stale\ndata: {}\n\n")
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		case "/api/v1/workspaces/w1/agent-sessions":
-			_, _ = io.WriteString(w, `{"sessions":[]}`)
-			if reconnects.Load() == 2 {
+			switch resyncReads.Add(1) {
+			case 1:
+				close(resync)
+				_, _ = io.WriteString(w, `{"sessions":[]}`)
+			case 2:
+				_, _ = io.WriteString(w, reports)
+			case 3:
+				_, _ = io.WriteString(w, `{"sessions":[]}`)
+			default:
 				cancel()
 			}
 		case "/api/v1/workspaces/w1/targets":
@@ -129,13 +148,17 @@ func TestAgentEventsReconcile(t *testing.T) {
 		reasons = append(reasons, snapshot.Reason)
 		snapshots = append(snapshots, snapshot)
 	}
-	require.Equal([]string{"initial", "change", "disconnected", "resync", "resync", "disconnected"}, reasons)
+	require.Equal([]string{"initial", "change", "disconnected", "resync", "change", "disconnected", "resync"}, reasons)
 	require.Len(snapshots[0].Sessions, 2)
 	assert.Equal("approval", snapshots[0].Sessions[0].State)
 	assert.Equal("input", snapshots[0].Sessions[1].State)
 	assert.Equal("done", snapshots[1].Sessions[0].State)
 	assert.Equal("stream", snapshots[2].Unknown[0].Component)
 	assert.Empty(snapshots[3].Sessions)
+	assert.Len(snapshots[4].Sessions, 2)
+	require.Len(snapshots[5].Unknown, 1)
+	assert.Equal("invalid", snapshots[5].Unknown[0].Code)
+	assert.Empty(snapshots[6].Sessions)
 }
 
 func TestAgentEventsDenied(t *testing.T) {
@@ -165,7 +188,7 @@ func TestAgentEventsInvalidFrames(t *testing.T) {
 	} {
 		timer := time.NewTimer(time.Hour)
 		pending := make(chan hint, 1)
-		err := readStream(strings.NewReader(frame), 0, pending, timer)
+		err := readStream(strings.NewReader(frame), pending, timer)
 		timer.Stop()
 		require.ErrorIs(t, err, errFrame)
 		assert.Empty(t, pending)
@@ -229,10 +252,16 @@ func TestAgentEventsSessionEvidence(t *testing.T) {
 	}
 	refresh(one)
 	refresh(later)
+	watch.opts.StallAfter = time.Second
+	refresh(one)
+	refresh(later)
+	refresh(later)
+	assert.Equal(3, strings.Count(out.String(), "\n"))
+	assert.Equal(2, strings.Count(out.String(), `"possible_stall":true`))
 	refresh(done)
 	refresh(done + "," + done)
 	refresh(strings.Replace(done, "00:00:00", "01:00:00", 1))
-	assert.Equal(3, strings.Count(out.String(), "\n"))
+	assert.Equal(5, strings.Count(out.String(), "\n"))
 	refresh(done + "," + one)
 	assert.Contains(out.String(), `"code":"ambiguous"`)
 	refresh(strings.Replace(one, "working", "parked", 1))
@@ -250,8 +279,8 @@ func TestAgentActivityChanged(t *testing.T) {
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	pending := make(chan hint, 1)
-	err := readStream(strings.NewReader("id: 9\nevent: agent_activity_changed\ndata: {}\n\nid: 10\nevent: unrelated\ndata: {}\n\n"), 8, pending, timer)
+	err := readStream(strings.NewReader("id: 9\nevent: agent_activity_changed\ndata: {}\n\nid: 10\nevent: unrelated\ndata: {}\n\n"), pending, timer)
 	require.ErrorIs(t, err, ErrDisconnected)
 	require.Len(t, pending, 1)
-	assert.Equal(t, hint{id: 10, refresh: true}, <-pending)
+	assert.False(t, (<-pending).stale)
 }

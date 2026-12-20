@@ -19,6 +19,9 @@ func newAgentEventsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "events", Short: "Follow reported workspace agent sessions as JSON Lines", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("stall-after") && opts.StallAfter <= 0 {
+				return errors.New("--stall-after must be positive")
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			err := agentevents.Watch(ctx, func() (*apiclient.Client, error) {
@@ -44,5 +47,6 @@ func newAgentEventsCommand() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", config.DefaultConfigPath(), "path to config file")
 	cmd.Flags().StringArrayVar(&opts.Workspaces, "workspace", nil, "workspace ID (repeatable)")
 	cmd.Flags().BoolVar(&opts.Once, "once", false, "read one snapshot per workspace and exit")
+	cmd.Flags().DurationVar(&opts.StallAfter, "stall-after", 0, "flag working reports unchanged for this duration")
 	return cmd
 }

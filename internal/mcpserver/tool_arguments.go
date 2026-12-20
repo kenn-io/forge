@@ -46,6 +46,10 @@ func addTool[In, Out any](server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHa
 	if err != nil {
 		panic(fmt.Sprintf("infer MCP input schema for %s: %v", tool.Name, err))
 	}
+	// An explicit null must never turn a guarded handoff into an unguarded one.
+	if revision := schema.Properties["expected_revision"]; revision != nil {
+		revision.Type, revision.Types = "object", nil
+	}
 	tool.InputSchema = schema
 	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		res, out, err := handler(ctx, req, in)

@@ -279,17 +279,27 @@ func (b mcpBackend) GetPulls(
 
 func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDetail {
 	out := mcpserver.PullDetail{
+		PlatformBaseSHA: detail.PlatformBaseSHA, DiffHeadSHA: detail.DiffHeadSHA, MergeBaseSHA: detail.MergeBaseSHA,
 		DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt,
 		Workspace: mcpapi.McpWorkspaceRef(detail.Workspace),
 		Events:    make([]mcpserver.DetailEvent, 0, len(detail.Events)),
 		Checks:    make([]mcpserver.Check, 0, len(detail.Checks)),
 	}
 	if detail.MergeRequest != nil {
+		out.DiffBaseSHA = detail.MergeRequest.DiffBaseSHA
+		// A hub omits nested diff SHAs. For open and closed PRs only,
+		// verifiedReviewedHeadSHA checks both sides against the provider
+		// snapshot. Merged PRs ignore base drift, so leave those unknown.
+		state := detail.MergeRequest.State
+		if out.DiffBaseSHA == "" && (state == db.MergeRequestStateOpen || state == db.MergeRequestStateClosed) &&
+			detail.ReviewedHeadSHA != "" && detail.ReviewedHeadSHA == detail.DiffHeadSHA && detail.DiffHeadSHA == detail.PlatformHeadSHA {
+			out.DiffBaseSHA = detail.PlatformBaseSHA
+		}
 		pull := mcpserver.Pull{
 			Labels:         mcpapi.McpLabelNames(detail.MergeRequest.Labels),
 			MergeableState: detail.MergeRequest.MergeableState,
 			ReviewDecision: detail.MergeRequest.ReviewDecision,
-			CIStatus:       detail.MergeRequest.CIStatus, HeadSHA: detail.MergeRequest.PlatformHeadSHA,
+			CIStatus:       detail.MergeRequest.CIStatus, HeadSHA: detail.PlatformHeadSHA,
 			Number: detail.MergeRequest.Number, Title: detail.MergeRequest.Title,
 			State: string(detail.MergeRequest.State), Author: detail.MergeRequest.Author,
 			URL: detail.MergeRequest.URL, IsDraft: detail.MergeRequest.IsDraft,

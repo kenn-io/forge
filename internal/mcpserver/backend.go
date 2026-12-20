@@ -292,7 +292,11 @@ type Check struct {
 }
 
 type PullDetail struct {
-	Pull *Pull
+	DiffBaseSHA     string
+	PlatformBaseSHA string
+	DiffHeadSHA     string
+	MergeBaseSHA    string
+	Pull            *Pull
 	// MergeQueueTarget is set when merging the pull request adds it to its
 	// base branch's merge queue.
 	MergeQueueTarget *MergeQueueTarget
@@ -494,6 +498,7 @@ type WorkspaceAgentSession struct {
 }
 
 type Workspace struct {
+	PrimaryPR    *ItemIdentity
 	ID           string
 	Status       string
 	Created      bool

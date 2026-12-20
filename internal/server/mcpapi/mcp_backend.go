@@ -306,8 +306,17 @@ func McpStack(stack pullapi.StackContext) mcpserver.Stack {
 
 func McpWorkspace(result workspaceapi.WorkspaceResult) mcpserver.Workspace {
 	workspace := result.Workspace
+	var primary *mcpserver.ItemIdentity
+	if workspace.ItemType == db.WorkspaceItemTypePullRequest {
+		repo := workspace.Repo
+		primary = &mcpserver.ItemIdentity{
+			Type: "pr", Provider: repo.Provider, PlatformHost: repo.PlatformHost, RepoKey: repo.Key,
+			Owner: repo.Owner, Name: repo.Name, Number: workspace.ItemNumber,
+		}
+	}
 	return mcpserver.Workspace{
-		ID: workspace.ID, Status: workspace.Status, Created: workspace.Created,
+		PrimaryPR: primary,
+		ID:        workspace.ID, Status: workspace.Status, Created: workspace.Created,
 		GitHeadRef: workspace.GitHeadRef, ErrorMessage: workspace.ErrorMessage,
 	}
 }

@@ -38,7 +38,8 @@ func TestGetItemDiffSummaryUsesBackendWithoutReturningPatches(t *testing.T) {
 					Path: "assets/logo.png", OldPath: "assets/old-logo.png",
 					Status: "renamed", IsBinary: true,
 				},
-			}}, nil
+			},
+		}, nil
 	}}
 	s := newMCPTestServer(t, backend)
 
@@ -81,10 +82,13 @@ func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
 			Stale: true, Revision: NewDiffRevision(item, name, "base", "ancestor"),
 			PlatformHeadSHA: "observed", PlatformBaseSHA: "target",
 			Files: []DiffFile{
-				{Path: "src/renamed.go", Status: "renamed", Additions: 1, Deletions: 1,
-					Patch: fmt.Sprintf("diff --git a/src/%s.go b/src/renamed.go\nrename from src/%s.go\nrename to src/renamed.go\n", name, name)},
+				{
+					Path: "src/renamed.go", Status: "renamed", Additions: 1, Deletions: 1,
+					Patch: fmt.Sprintf("diff --git a/src/%s.go b/src/renamed.go\nrename from src/%s.go\nrename to src/renamed.go\n", name, name),
+				},
 				{Path: "assets/logo.png", Status: "modified", IsBinary: true, Patch: "diff --git a/assets/logo.png b/assets/logo.png\nBinary files differ\n"},
-			}}, nil
+			},
+		}, nil
 	}}
 	s := newMCPTestServer(t, backend)
 	input := getItemDiffInput{

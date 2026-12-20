@@ -170,8 +170,7 @@ func TestWorkspaceOverlapUnknown(t *testing.T) {
 	}
 	for _, failure := range []string{"offline", "timeout", "{secret", a} {
 		_, calls, err := runOverlap(t, a, failure, "a", "b")
-		require.Error(t, err)
-		assert.ErrorContains(err, "peer")
+		require.ErrorContains(t, err, "peer")
 		assert.NotContains(err.Error(), "secret")
 		assert.Len(calls, 2)
 	}
@@ -240,7 +239,7 @@ func TestWorkspaceOverlapHTTP(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(`{"id":"a"}`, body)
 	body, err = run("overlap", "a", "missing")
-	assert.ErrorContains(err, "peer workspace unavailable (HTTP 404)")
+	require.ErrorContains(t, err, "peer workspace unavailable (HTTP 404)")
 	assert.Empty(body)
 	body, err = run("overlap", "a", "b", "--path", "dir/name")
 	require.NoError(t, err)

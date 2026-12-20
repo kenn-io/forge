@@ -86,8 +86,10 @@ func newWorkspaceOverlapCommand(fetch listFetcher, stdout io.Writer) *cobra.Comm
 }
 
 func validOverlapPath(path string) bool {
-	return path != "." && fs.ValidPath(path) && !strings.ContainsRune(path, '\x00') &&
-		!strings.HasPrefix(path, "\\") && !(len(path) >= 3 && path[1] == ':' && (path[2] == '/' || path[2] == '\\'))
+	if len(path) >= 3 && path[1] == ':' && (path[2] == '/' || path[2] == '\\') {
+		return false
+	}
+	return path != "." && fs.ValidPath(path) && !strings.ContainsRune(path, '\x00') && !strings.HasPrefix(path, "\\")
 }
 
 func fetchOverlap(ctx context.Context, fetch listFetcher, target overlapTarget, side string, query url.Values) (generated.WorkspaceResponse, cliConfig, error) {

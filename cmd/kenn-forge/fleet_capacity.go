@@ -212,7 +212,7 @@ func capacityHostFor(h generated.HostSummary, now time.Time) capacityHost {
 		row.Kind = h.Kind
 	}
 	switch h.FederationRole {
-	case "hub", "spoke", "devbox":
+	case generated.HostSummaryFederationRoleHub, generated.HostSummaryFederationRoleSpoke, generated.HostSummaryFederationRoleDevbox:
 		row.FederationRole = string(h.FederationRole)
 	}
 	switch h.Platform {
@@ -360,7 +360,7 @@ type capacityReadings struct {
 	MemoryTotalBytes     *int64   `json:"memoryTotalBytes,omitempty"`
 }
 
-func (row capacityHost) readingColumns() string {
+func (row *capacityHost) readingColumns() string {
 	var readings capacityReadings
 	if row.Capacity != nil {
 		readings = *row.Capacity

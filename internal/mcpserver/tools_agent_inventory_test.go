@@ -19,7 +19,8 @@ func TestAgentInventoryTool(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	const tool = "kenn_forge_list_workspace_agent_sessions"
-	reported := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("test", 3600))
+	reported, err := time.Parse(time.RFC3339, "2026-01-02T03:04:05+01:00")
+	require.NoError(err)
 	uuid, err := platform.ParseRepositoryUUID("619f6ed4-5b61-463a-b7f6-380cb38e988e")
 	require.NoError(err)
 	var localCalls, providerCalls, singleCalls atomic.Int32

@@ -216,9 +216,9 @@ func TestAgentInventoryVisibility(t *testing.T) {
 	assert := assert.New(t)
 	related := 42
 	ws := db.WorkspaceSummary{
-		Workspace: db.Workspace{ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 17, AssociatedPRNumber: &related},
-		RepoKey:   platform.RepositoryIDKey(101), SourceItemVisible: true, AssociatedPRVisible: true,
+		RepoKey: platform.RepositoryIDKey(101), SourceItemVisible: true, AssociatedPRVisible: true,
 	}
+	ws.ItemType, ws.ItemNumber, ws.AssociatedPRNumber = db.WorkspaceItemTypeIssue, 17, &related
 	refs := inventoryAssociations(ws, false)
 	require.Len(t, refs, 2)
 	assert.Equal("issue", refs[0].Type)

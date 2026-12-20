@@ -99,6 +99,37 @@ stderr.
 For API request examples and output formats, run `kenn-forge quickstart`. For
 MCP connectivity and client configuration, run `kenn-forge mcp quickstart`.
 
+## Check for overlapping work
+
+Before assigning a file to a second writer, compare the candidate workspace
+with a peer. Repeat `--path` for each proposed repository-relative file.
+
+```sh
+kenn-forge workspaces overlap candidate peer --path src/parser.go
+kenn-forge workspaces overlap candidate peer --base "$BASE_SHA"
+```
+
+Use two workspace IDs on the selected server or two `NODE_ID/ID` pairs on a
+fleet hub. Forge reports each checkout's repository identity, current branch or
+detached HEAD, commit and observation time. A branch name match does not prove
+a shared push target. Local project IDs only match on the same server.
+For fork pull requests, Forge compares paths in the base repository and leaves
+the branch comparison unknown.
+
+`observed_overlap` lists exact paths changed in both checkouts. `planned_overlap`
+checks the proposed paths against the peer, even when the candidate is clean.
+The checks include staged, unstaged and untracked files and both names of a
+rename. Ignored files, submodule pointers and submodule contents are excluded.
+With `--base`, supply the full lowercase commit ID of a known common ancestor
+to include each checkout's net committed changes since that commit. Forge
+never fetches missing commits.
+
+An empty list means no match in the requested scope. Missing evidence can
+leave a list absent or incomplete. Check each side's `reason` and `base_reason`
+before relying on results. A failed request exits nonzero. Matches alone do
+not change the exit status. These reads reserve nothing and edits can happen
+between observations.
+
 ## Relay an API request
 
 Send authenticated HTTP requests to the selected daemon:

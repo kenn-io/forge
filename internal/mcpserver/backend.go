@@ -274,12 +274,19 @@ func (i *ItemIdentity) UnmarshalJSON(data []byte) error {
 	return platform.UnmarshalKeyedJSON(data, (*plain)(i))
 }
 
+type ReviewThread struct {
+	ID          string
+	DiffHeadSHA string
+	Resolved    bool
+}
+
 type DetailEvent struct {
-	EventType string
-	Author    string
-	Summary   string
-	Body      string
-	CreatedAt time.Time
+	ReviewThread *ReviewThread
+	EventType    string
+	Author       string
+	Summary      string
+	Body         string
+	CreatedAt    time.Time
 }
 
 type Check struct {
@@ -302,6 +309,8 @@ type PullDetail struct {
 	Workspace        *WorkspaceRef
 	Stack            *Stack
 	Checks           []Check
+
+	ReadReviewThreads bool
 }
 
 type IssueDetail struct {

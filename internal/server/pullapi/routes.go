@@ -630,7 +630,14 @@ func (s *Handler) getPull(ctx context.Context, input *repoNumberInput) (*getPull
 	return &getPullOutput{Body: body}, nil
 }
 
-func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput) (*getPullOutput, error) {
+type pullDetailMode int
+
+const (
+	interactivePullDetail pullDetailMode = iota
+	cachedPullDetail
+)
+
+func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput, mode pullDetailMode) (*getPullOutput, error) {
 	repo, err := s.lookupRepoByProviderRoute(
 		ctx, input.Provider, input.PlatformHost, input.Owner, input.Name,
 	)
@@ -645,11 +652,13 @@ func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput) 
 		return nil, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
 	}
 
-	body, err := s.buildPullDetailResponse(ctx, mr)
+	body, err := s.buildPullDetailResponse(ctx, mr, mode)
 	if err != nil {
 		return nil, err
 	}
-	s.recordHotView(mr.ID, s.now().UTC())
+	if mode == interactivePullDetail {
+		s.recordHotView(mr.ID, s.now().UTC())
+	}
 
 	return &getPullOutput{Body: body}, nil
 }
@@ -657,6 +666,7 @@ func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput) 
 func (s *Handler) buildPullDetailResponse(
 	ctx context.Context,
 	mr *db.MergeRequest,
+	mode pullDetailMode,
 ) (MergeRequestDetailResponse, error) {
 	events, err := s.db.ListMREvents(ctx, mr.ID)
 	if err != nil {
@@ -682,9 +692,16 @@ func (s *Handler) buildPullDetailResponse(
 	if err != nil || repo == nil {
 		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
 	}
+	// Viewer-specific operations can trigger a provider refresh on a cache miss.
+	var ref httpapi.RepoRefResponse
+	if mode == cachedPullDetail {
+		ref = s.repoRefFromRepo(*repo)
+	} else {
+		ref = s.repoRefWithMergeRequestOperations(ctx, *repo, *mr)
+	}
 	resp := MergeRequestDetailResponse{
 		Events:               eventResponses,
-		Repo:                 s.repoRefWithMergeRequestOperations(ctx, *repo, *mr),
+		Repo:                 ref,
 		RepoOwner:            repo.Owner,
 		RepoName:             repo.Name,
 		PlatformHost:         repo.PlatformHost,
@@ -786,7 +803,7 @@ func (s *Handler) BuildDetail(
 	ctx context.Context,
 	mr *db.MergeRequest,
 ) (MergeRequestDetailResponse, error) {
-	return s.buildPullDetailResponse(ctx, mr)
+	return s.buildPullDetailResponse(ctx, mr, interactivePullDetail)
 }
 
 // overrideMergeableStateForStackConflict reports a PR blocked by a
@@ -1070,7 +1087,7 @@ func (s *Handler) editPRContent(
 		return nil, httpapi.Internal("re-read pull request failed")
 	}
 
-	body, err := s.buildPullDetailResponse(ctx, mr)
+	body, err := s.buildPullDetailResponse(ctx, mr, interactivePullDetail)
 	if err != nil {
 		return nil, err
 	}

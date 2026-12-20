@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -411,7 +412,7 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
 	database := dbtest.Open(t)
-	repoID, _ := seedPull(t, database, 1, "Queued change")
+	repoID, pullID := seedPull(t, database, 1, "Queued change")
 	seedPull(t, database, 2, "Removed change")
 	seedPull(t, database, 3, "Unqueued change")
 	now := time.Now().UTC().Truncate(time.Second)
@@ -440,7 +441,11 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 	}}}
 	// A real GitHub client reports merge queue support. The tools read only
 	// cached state, so its API is never reached.
-	githubAPI := httptest.NewServer(http.NotFoundHandler())
+	var providerCalls atomic.Int32
+	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls.Add(1)
+		http.NotFound(w, r)
+	}))
 	t.Cleanup(githubAPI.Close)
 	client, err := ghclient.NewClient(
 		staticTokenSource("token"), "github.com", nil, nil, ghclient.WithBaseURLForTesting(githubAPI.URL),
@@ -491,7 +496,8 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 		Item struct {
 			Number int `json:"number"`
 		} `json:"item"`
-		PullStatus pullStatus `json:"pull_status"`
+		PullStatus     pullStatus      `json:"pull_status"`
+		ReviewEvidence json.RawMessage `json:"review_evidence"`
 	}
 	wantEntry := &mcpserver.MergeQueueEntry{
 		Branch: "main", Position: 2, State: "awaiting_checks",
@@ -502,6 +508,10 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 		Branch: "release", RemovedAt: now.Format(time.RFC3339), Reason: "FAILED_CHECKS",
 		FailedChecks: []mcpserver.MergeQueueFailedCheck{{Name: "unit", URL: "https://ci.example.test/unit"}},
 	}
+
+	// Read before any other tool can warm the provider's viewer cache.
+	testCachedReviewEvidence(t, session, database, pullID)
+	assert.Zero(providerCalls.Load())
 
 	// Without a repository filter, merge_queue lists every repository's queues.
 	queues := callTool[struct {
@@ -523,10 +533,14 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 		"repo": map[string]any{"provider": "github", "owner": "acme", "name": "widgets"},
 	})
 	assert.Len(repoPulls.Items, 3)
+	for _, item := range repoPulls.Items {
+		assert.Nil(item.ReviewEvidence)
+	}
 
 	detail := callTool[pullContext](t, session, "kenn_forge_get_item_context", map[string]any{
 		"item": map[string]any{"type": "pr", "provider": "github", "owner": "acme", "name": "widgets", "number": 1},
 	})
+	assert.Nil(detail.ReviewEvidence)
 	assert.Equal(wantEntry, detail.PullStatus.MergeQueue)
 	assert.Equal(&mcpserver.MergeQueueTarget{Branch: "main", MergeMethod: "squash"}, detail.PullStatus.MergeQueueTarget)
 
@@ -571,6 +585,72 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 		Items []pullContext `json:"items"`
 	}](t, session, "kenn_forge_list_pull_contexts", map[string]any{"merge_queue": true, "roborev": "clean"})
 	assert.Equal([]int{2}, numbers(queuedClean.Items))
+}
+
+func testCachedReviewEvidence(t *testing.T, session *mcp.ClientSession, database *db.DB, pullID int64) {
+	t.Helper()
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	const fetched = "2026-12-19T01:02:03Z"
+	oldHead := strings.Repeat("a", 40)
+	head := oldHead[:7] + strings.Repeat("b", 33)
+	_, err := database.WriteDB().ExecContext(ctx,
+		"UPDATE forge_merge_requests SET platform_head_sha = ?, detail_fetched_at = ? WHERE id = ?", head, fetched, pullID)
+	require.NoError(err)
+	thread := db.MRReviewThread{
+		ProviderThreadID: "private-marker-thread", ProviderCommentID: "private-marker-comment",
+		Body: "private-marker", AuthorLogin: "private-marker", MetadataJSON: `{"key":"private-marker"}`,
+		Range: db.ReviewLineRange{DiffHeadSHA: oldHead, Path: "private-marker", Side: "right", Line: 2, LineType: "add"},
+	}
+	require.NoError(database.UpsertMRReviewThreads(ctx, pullID, []db.MRReviewThread{thread}))
+	before, err := database.ListMRReviewThreads(ctx, pullID)
+	require.NoError(err)
+	require.Len(before, 1)
+	for _, key := range []string{"root", "reply"} {
+		require.NoError(database.UpsertMREvents(ctx, []db.MREvent{{
+			MergeRequestID: pullID, EventType: "review_comment", DedupeKey: key, ThreadID: &thread.ProviderThreadID,
+			Body: "private-marker", CreatedAt: time.Now().UTC(),
+		}}))
+	}
+
+	repoID := testutil.FixtureRepoID("acme", "widgets")
+	type reviewContext struct {
+		Item struct {
+			Name           string `json:"name"`
+			PlatformRepoID int64  `json:"platform_repo_id"`
+		} `json:"item"`
+		PullStatus struct {
+			HeadSHA string `json:"head_sha"`
+		} `json:"pull_status"`
+		Cache          json.RawMessage `json:"cache"`
+		ReviewEvidence json.RawMessage `json:"review_evidence"`
+		Events         json.RawMessage `json:"events"`
+	}
+	args := map[string]any{
+		"item": map[string]any{"type": "pr", "provider": "github", "owner": "acme", "name": "renamed",
+			"platform_repo_id": repoID, "number": 1},
+		"include_events": false, "include_review_evidence": true,
+	}
+	const want = `{"read_supported":true,"incomplete":false,"threads":[
+		{"id":"%d","diff_head_sha":"%s","resolved":%t,"revision":"stale"}]}`
+	got := callTool[reviewContext](t, session, "kenn_forge_get_item_context", args)
+	assert.Equal(repoID, got.Item.PlatformRepoID)
+	assert.Equal("widgets", got.Item.Name)
+	assert.Nil(got.Events)
+	assert.Equal(head, got.PullStatus.HeadSHA)
+	assert.JSONEq(`{"detail_loaded":true,"detail_fetched_at":"2026-12-19T01:02:03Z"}`, string(got.Cache))
+	assert.JSONEq(fmt.Sprintf(want, before[0].ID, oldHead, false), string(got.ReviewEvidence))
+	assert.NotContains(string(got.ReviewEvidence), "private-marker")
+	after, err := database.ListMRReviewThreads(ctx, pullID)
+	require.NoError(err)
+	assert.Equal(before, after)
+
+	// A later sync resolves the conversation on its original revision.
+	thread.Resolved = true
+	require.NoError(database.UpsertMRReviewThreads(ctx, pullID, []db.MRReviewThread{thread}))
+	resolved := callTool[reviewContext](t, session, "kenn_forge_get_item_context", args)
+	assert.JSONEq(fmt.Sprintf(want, before[0].ID, oldHead, true), string(resolved.ReviewEvidence))
 }
 
 type staticTokenSource string

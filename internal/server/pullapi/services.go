@@ -283,7 +283,7 @@ func (s *Handler) GetServices(ctx context.Context, items []ItemIdentity) ([]Merg
 func (s *Handler) getProviderPulls(ctx context.Context, items []ItemIdentity) ([]MergeRequestDetailResponse, error) {
 	details := make([]MergeRequestDetailResponse, 0, len(items))
 	for _, item := range items {
-		detail, err := s.GetProviderService(ctx, item)
+		detail, err := s.providerPullDetail(ctx, item, cachedPullDetail)
 		if err != nil {
 			return nil, fmt.Errorf("PR %d context: %w", item.Number, err)
 		}
@@ -297,7 +297,13 @@ func (s *Handler) getProviderPulls(ctx context.Context, items []ItemIdentity) ([
 func (s *Handler) GetProviderService(
 	ctx context.Context, item ItemIdentity,
 ) (MergeRequestDetailResponse, error) {
-	output, err := s.getPullRouteCore(ctx, item.routeInput())
+	return s.providerPullDetail(ctx, item, interactivePullDetail)
+}
+
+func (s *Handler) providerPullDetail(
+	ctx context.Context, item ItemIdentity, mode pullDetailMode,
+) (MergeRequestDetailResponse, error) {
+	output, err := s.getPullRouteCore(ctx, item.routeInput(), mode)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err
 	}

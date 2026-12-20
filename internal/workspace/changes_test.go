@@ -140,3 +140,30 @@ func TestObserveChangesUnreadableDirectory(t *testing.T) {
 	assert.Equal(t, "unavailable", obs.Reason)
 	assert.Nil(t, obs.Paths)
 }
+
+func TestObserveChangesExternalReplacement(t *testing.T) {
+	manager, database, ws, root := externalWorkspaceFixture(t)
+	ctx := t.Context()
+	require.NoError(t, manager.Setup(ctx, ws))
+	spec, err := database.GetWorkspaceLaunchSpec(ctx, ws.ID)
+	require.NoError(t, err)
+	require.NotNil(t, spec)
+	require.NotNil(t, spec.Pull)
+	spec.Pull.HeadOID = gitfixture.SHA(t, root, "HEAD")
+	_, err = database.PutRefreshedWorkspaceLaunchSpec(ctx, ws.ID, *spec)
+	require.NoError(t, err)
+	commitInWorktree(t, root, "next.txt")
+	gitfixture.Run(t, root, "checkout", "--detach")
+	obs, err := manager.ObserveChanges(ctx, *ws, "")
+	require.NoError(t, err)
+	require.NotNil(t, obs.Paths)
+	assert.Equal(t, gitfixture.SHA(t, root, "HEAD"), obs.Head)
+
+	require.NoError(t, os.Rename(root, filepath.Join(t.TempDir(), "original")))
+	other := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, other.Dir, "worktree", "add", "--detach", root, "HEAD")
+	obs, err = manager.ObserveChanges(ctx, *ws, "")
+	require.NoError(t, err)
+	assert.Equal(t, "unavailable", obs.Reason)
+	assert.Nil(t, obs.Paths)
+}

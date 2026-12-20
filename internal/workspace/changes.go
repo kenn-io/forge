@@ -90,6 +90,20 @@ func (m *Manager) ObserveChanges(ctx context.Context, ws Workspace, base string)
 	if partial {
 		flags = append(flags, "--no-lazy-fetch")
 	}
+	// Adopted PR checkouts have no Forge marker. Require the persisted
+	// head object to still be present, without assuming it remains HEAD.
+	if ws.ExternalWorktree && ws.RepoID != 0 {
+		if m.db == nil {
+			return unavailable, ctx.Err()
+		}
+		spec, err := m.db.GetWorkspaceLaunchSpec(ctx, ws.ID)
+		if err != nil || spec == nil || spec.Pull == nil || !db.ValidSourceRevision(spec.Pull.HeadOID) {
+			return unavailable, ctx.Err()
+		}
+		if _, err := run("cat-file", "-e", spec.Pull.HeadOID+"^{commit}"); err != nil {
+			return unavailable, ctx.Err()
+		}
+	}
 	// With rename detection off Git reports both affected names independently.
 	status, err := run("status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
 	if err != nil {

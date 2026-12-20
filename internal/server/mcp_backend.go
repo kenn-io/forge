@@ -386,26 +386,32 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	var (
-		stale bool
-		files []mcpserver.DiffFile
-	)
+	var snapshot pullapi.DiffProvenance
+	var diff mcpserver.Diff
 	if includePatches {
-		result, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
+		result, provenance, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {
 			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
+		snapshot = provenance
+		diff.Stale, diff.Files = result.Stale, mcpapi.McpDiffFiles(result.Files)
 	} else {
-		result, err := pulls.GetFilesService(ctx, identity)
+		result, provenance, err := pulls.GetFilesService(ctx, identity)
 		if err != nil {
 			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
+		snapshot = provenance
+		diff.Stale, diff.Files = result.Stale, mcpapi.McpDiffFiles(result.Files)
 	}
-	return mcpserver.Diff{Stale: stale, Files: files}, nil
+	if snapshot.Repository.Key != resolved.Repo.Key ||
+		snapshot.Repository.Provider != item.Provider || snapshot.Repository.PlatformHost != item.PlatformHost {
+		return mcpserver.Diff{}, mcpapi.McpRepositoryIdentityChangedError()
+	}
+	item.RepoKey = snapshot.Repository.Key
+	shas := snapshot.SHAs
+	diff.Revision = mcpserver.NewDiffRevision(item, shas.DiffHeadSHA, shas.DiffBaseSHA, shas.MergeBaseSHA)
+	diff.PlatformHeadSHA, diff.PlatformBaseSHA = shas.PlatformHeadSHA, shas.PlatformBaseSHA
+	return diff, nil
 }
 
 func (b mcpBackend) GetPullStack(

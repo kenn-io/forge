@@ -432,31 +432,45 @@ func pullResponseIdentity(row MergeRequestResponse) providerplane.ItemIdentity {
 	}.Canonical()
 }
 
+// DiffProvenance records the PR snapshot used for a clone read, before
+// any optional commit or range scoping.
+type DiffProvenance struct {
+	Repository platform.RepositoryIdentity
+	SHAs       db.DiffSHAs
+}
+
+func diffProvenance(repo *db.Repo, shas *db.DiffSHAs) DiffProvenance {
+	return DiffProvenance{
+		Repository: platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key},
+		SHAs:       *shas,
+	}
+}
+
 func (s *Handler) GetDiffService(
 	ctx context.Context, item ItemIdentity, query DiffQuery,
-) (httpapi.DiffResponse, error) {
-	output, err := s.getDiffRouteCore(ctx, &getDiffInput{
+) (httpapi.DiffResponse, DiffProvenance, error) {
+	output, provenance, err := s.getDiffRouteCore(ctx, &getDiffInput{
 		Provider: item.Provider, PlatformHost: item.PlatformHost,
 		Owner: item.Owner, Name: item.Name, Number: item.Number,
 		Whitespace: query.Whitespace, Commit: query.Commit, From: query.From, To: query.To,
 	})
 	if err != nil {
-		return httpapi.DiffResponse{}, err
+		return httpapi.DiffResponse{}, DiffProvenance{}, err
 	}
-	return output.Body, nil
+	return output.Body, provenance, nil
 }
 
 func (s *Handler) GetFilesService(
 	ctx context.Context, item ItemIdentity,
-) (httpapi.FilesResponse, error) {
-	output, err := s.getFilesRouteCore(ctx, &getFilesInput{
+) (httpapi.FilesResponse, DiffProvenance, error) {
+	output, provenance, err := s.getFilesRouteCore(ctx, &getFilesInput{
 		Provider: item.Provider, PlatformHost: item.PlatformHost,
 		Owner: item.Owner, Name: item.Name, Number: item.Number,
 	})
 	if err != nil {
-		return httpapi.FilesResponse{}, err
+		return httpapi.FilesResponse{}, DiffProvenance{}, err
 	}
-	return output.Body, nil
+	return output.Body, provenance, nil
 }
 
 func (s *Handler) GetStackService(

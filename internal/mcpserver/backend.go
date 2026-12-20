@@ -313,8 +313,11 @@ type IssueDetail struct {
 }
 
 type Diff struct {
-	Stale bool
-	Files []DiffFile
+	Revision        DiffRevision
+	PlatformHeadSHA string
+	PlatformBaseSHA string
+	Stale           bool
+	Files           []DiffFile
 }
 
 type DiffFile struct {

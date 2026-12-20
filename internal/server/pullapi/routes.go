@@ -2653,15 +2653,15 @@ type getDiffInput struct {
 type getDiffOutput = httpapi.BodyOutput[diffResponse]
 
 type resolvedDiffRange struct {
-	ctx      context.Context
-	platform string
-	host     string
-	owner    string
-	name     string
-	fromSHA  string
-	toSHA    string
-	diffSHAs *db.DiffSHAs
-	stale    bool
+	ctx        context.Context
+	platform   string
+	host       string
+	owner      string
+	name       string
+	fromSHA    string
+	toSHA      string
+	provenance DiffProvenance
+	stale      bool
 }
 
 func (s *Handler) resolveDiffRange(
@@ -2734,20 +2734,20 @@ func (s *Handler) resolveDiffRange(
 	}
 
 	return &resolvedDiffRange{
-		ctx:      ctx,
-		platform: string(repoProviderKind(*repo)),
-		host:     host,
-		owner:    repo.Owner,
-		name:     repo.Name,
-		fromSHA:  diffFrom,
-		toSHA:    diffTo,
-		diffSHAs: shas,
-		stale:    resolved.stale,
+		ctx:        ctx,
+		platform:   string(repoProviderKind(*repo)),
+		host:       host,
+		owner:      repo.Owner,
+		name:       repo.Name,
+		fromSHA:    diffFrom,
+		toSHA:      diffTo,
+		provenance: diffProvenance(repo, shas),
+		stale:      resolved.stale,
 	}, nil
 }
 
 func (s *Handler) getDiff(ctx context.Context, input *getDiffInput) (*getDiffOutput, error) {
-	body, err := s.GetDiffService(ctx, ItemIdentity{
+	body, _, err := s.GetDiffService(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	}, DiffQuery{
@@ -2759,10 +2759,10 @@ func (s *Handler) getDiff(ctx context.Context, input *getDiffInput) (*getDiffOut
 	return &getDiffOutput{Body: body}, nil
 }
 
-func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*getDiffOutput, error) {
+func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*getDiffOutput, DiffProvenance, error) {
 	resolved, err := s.resolveDiffRange(ctx, input)
 	if err != nil {
-		return nil, err
+		return nil, DiffProvenance{}, err
 	}
 	ctx = resolved.ctx
 
@@ -2773,10 +2773,10 @@ func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*g
 	)
 	if err != nil {
 		if errors.Is(err, gitclone.ErrNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, "diff not available: referenced commit not found", nil)
+			return nil, DiffProvenance{}, httpapi.NotFound(httpapi.CodeNotFound, "diff not available: referenced commit not found", nil)
 		}
 		slog.Error("failed to compute diff", "owner", input.Owner, "name", input.Name, "number", input.Number, "err", err)
-		return nil, httpapi.Upstream("failed to compute diff", "", "")
+		return nil, DiffProvenance{}, httpapi.Upstream("failed to compute diff", "", "")
 	}
 
 	result.Stale = resolved.stale
@@ -2785,8 +2785,8 @@ func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*g
 		Stale:               result.Stale,
 		WhitespaceOnlyCount: result.WhitespaceOnlyCount,
 		Files:               result.Files,
-		DiffHeadSHA:         resolved.diffSHAs.DiffHeadSHA,
-	}}, nil
+		DiffHeadSHA:         resolved.provenance.SHAs.DiffHeadSHA,
+	}}, resolved.provenance, nil
 }
 
 // --- File preview ---
@@ -2946,7 +2946,7 @@ type getFilesInput struct {
 type getFilesOutput = httpapi.BodyOutput[filesResponse]
 
 func (s *Handler) getFiles(ctx context.Context, input *getFilesInput) (*getFilesOutput, error) {
-	body, err := s.GetFilesService(ctx, ItemIdentity{
+	body, _, err := s.GetFilesService(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	})
@@ -2956,17 +2956,17 @@ func (s *Handler) getFiles(ctx context.Context, input *getFilesInput) (*getFiles
 	return &getFilesOutput{Body: body}, nil
 }
 
-func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (*getFilesOutput, error) {
+func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (*getFilesOutput, DiffProvenance, error) {
 	resolved, err := s.resolvePullCloneSnapshot(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	})
 	if err != nil {
-		return nil, err
+		return nil, DiffProvenance{}, err
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "file list not available for this pull request", nil)
+		return nil, DiffProvenance{}, httpapi.NotFound(httpapi.CodeNotFound, "file list not available for this pull request", nil)
 	}
 
 	host := repoProviderHost(*repo)
@@ -2976,16 +2976,16 @@ func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (
 	)
 	if err != nil {
 		if errors.Is(err, gitclone.ErrNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, "file list not available: referenced commit not found", nil)
+			return nil, DiffProvenance{}, httpapi.NotFound(httpapi.CodeNotFound, "file list not available: referenced commit not found", nil)
 		}
 		slog.Error("failed to list files", "owner", input.Owner, "name", input.Name, "number", input.Number, "err", err)
-		return nil, httpapi.Upstream("failed to list files", "", "")
+		return nil, DiffProvenance{}, httpapi.Upstream("failed to list files", "", "")
 	}
 
 	return &getFilesOutput{Body: filesResponse{
 		Stale: resolved.stale,
 		Files: files,
-	}}, nil
+	}}, diffProvenance(repo, shas), nil
 }
 
 // validateSHAs checks that all provided SHAs are in the PR's first-parent commit list.

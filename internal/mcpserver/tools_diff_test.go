@@ -2,7 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,20 +20,25 @@ func TestGetItemDiffSummaryUsesBackendWithoutReturningPatches(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ItemIdentity
+	calls := 0
 	var includePatches bool
 	backend := &fakeBackend{getPullDiffFn: func(_ context.Context, item ItemIdentity, patches bool) (Diff, error) {
 		got = item
+		calls++
 		includePatches = patches
-		return Diff{Stale: true, Files: []DiffFile{
-			{
-				Path: "internal/db/queries.go", Status: "modified",
-				Additions: 8, Deletions: 3, Patch: "must not leak",
-			},
-			{
-				Path: "assets/logo.png", OldPath: "assets/old-logo.png",
-				Status: "renamed", IsBinary: true,
-			},
-		}}, nil
+		return Diff{
+			Stale: true, Revision: NewDiffRevision(item, "compared", "base", "ancestor"),
+			PlatformHeadSHA: "observed", PlatformBaseSHA: "target",
+			Files: []DiffFile{
+				{
+					Path: "internal/db/queries.go", Status: "modified",
+					Additions: 8, Deletions: 3, Patch: "must not leak",
+				},
+				{
+					Path: "assets/logo.png", OldPath: "assets/old-logo.png",
+					Status: "renamed", IsBinary: true,
+				},
+			}}, nil
 	}}
 	s := newMCPTestServer(t, backend)
 
@@ -43,6 +50,13 @@ func TestGetItemDiffSummaryUsesBackendWithoutReturningPatches(t *testing.T) {
 	assert.Equal(ItemIdentity{Type: "pr", Provider: "github", PlatformHost: "github.com", RepoKey: platform.RepositoryIDKey(1001), Owner: "acme", Name: "widget", Number: 42}, got)
 	assert.False(includePatches)
 	assert.True(out.Stale)
+	assert.Equal(1, calls)
+	assert.Equal(DiffRevision{
+		Provider: "github", PlatformHost: "github.com", PlatformRepoID: 1001, Number: 42,
+		DiffHeadSHA: "compared", DiffBaseSHA: "base", MergeBaseSHA: "ancestor",
+	}, out.Revision)
+	assert.Equal("observed", out.PlatformHeadSHA)
+	assert.Equal("target", out.PlatformBaseSHA)
 	assert.Equal(8, out.TotalAdditions)
 	assert.Equal(3, out.TotalDeletions)
 	assert.True(out.Files[1].IsBinary)
@@ -56,25 +70,21 @@ func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	calls := 0
-	backend := &fakeBackend{getPullDiffFn: func(_ context.Context, _ ItemIdentity, patches bool) (Diff, error) {
+	backend := &fakeBackend{getPullDiffFn: func(_ context.Context, item ItemIdentity, patches bool) (Diff, error) {
 		assert.True(patches)
 		calls++
-		if calls == 1 {
-			return Diff{Stale: true, Files: []DiffFile{
-				{
-					Path: "src/renamed.go", Status: "renamed", Additions: 1, Deletions: 1,
-					Patch: "diff --git a/src/old.go b/src/renamed.go\nrename from src/old.go\nrename to src/renamed.go\n",
-				},
-				{
-					Path: "assets/logo.png", Status: "modified", IsBinary: true,
-					Patch: "diff --git a/assets/logo.png b/assets/logo.png\nBinary files differ\n",
-				},
-			}}, nil
+		name := "old"
+		if calls == 2 {
+			name = "new"
 		}
-		return Diff{Files: []DiffFile{{
-			Path: "src/new.go", Status: "added", Additions: 1,
-			Patch: "diff --git a/src/new.go b/src/new.go\nnew file mode 100644\n",
-		}}}, nil
+		return Diff{
+			Stale: true, Revision: NewDiffRevision(item, name, "base", "ancestor"),
+			PlatformHeadSHA: "observed", PlatformBaseSHA: "target",
+			Files: []DiffFile{
+				{Path: "src/renamed.go", Status: "renamed", Additions: 1, Deletions: 1,
+					Patch: fmt.Sprintf("diff --git a/src/%s.go b/src/renamed.go\nrename from src/%s.go\nrename to src/renamed.go\n", name, name)},
+				{Path: "assets/logo.png", Status: "modified", IsBinary: true, Patch: "diff --git a/assets/logo.png b/assets/logo.png\nBinary files differ\n"},
+			}}, nil
 	}}
 	s := newMCPTestServer(t, backend)
 	input := getItemDiffInput{
@@ -101,7 +111,16 @@ func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
 	assert.Equal(first.DiffFile.Path, second.DiffFile.Path)
 	secondData, err := os.ReadFile(second.DiffFile.Path)
 	require.NoError(err)
-	assert.Equal("diff --git a/src/new.go b/src/new.go\nnew file mode 100644\n", string(secondData))
+	assert.Equal(2, calls)
+	assert.Equal("old", first.Revision.DiffHeadSHA)
+	assert.Equal("new", second.Revision.DiffHeadSHA)
+	assert.Equal("observed", first.PlatformHeadSHA)
+	assert.Equal("target", first.PlatformBaseSHA)
+	assert.Equal(strings.ReplaceAll(string(firstData), "old.go", "new.go"), string(secondData))
+	assert.Equal(first.DiffFile.Bytes, second.DiffFile.Bytes)
+	assert.Equal(fmt.Sprintf("%x", sha256.Sum256(firstData)), first.DiffFile.SHA256)
+	assert.Equal(fmt.Sprintf("%x", sha256.Sum256(secondData)), second.DiffFile.SHA256)
+	assert.NotEqual(first.DiffFile.SHA256, second.DiffFile.SHA256)
 }
 
 func TestGetItemDiffClassifiesUnavailableIdentityAndLocalFailures(t *testing.T) {

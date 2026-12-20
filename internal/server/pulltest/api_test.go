@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
@@ -3950,4 +3951,33 @@ func (t *lockedGitealikeTransport) GetRepositoryByID(
 	int64,
 ) (gitealike.RepositoryDTO, error) {
 	return t.repo, nil
+}
+
+func TestMCPDiffRevisionFromClone(t *testing.T) {
+	_, database, mergeBase, head, commits, srv := servertest.SetupTestServerWithClonesAndServer(t)
+	repoID, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	require.NoError(t, database.UpdatePlatformSHAs(t.Context(), repoID, 1, commits[1], commits[2]))
+	id := testutil.FixtureRepoID("acme", "widget")
+	item := mcpserver.ItemIdentity{
+		Type: "pr", Provider: "github", PlatformHost: "github.com",
+		Owner: "acme", Name: "widget", RepoKey: platform.RepositoryIDKey(id), Number: 1,
+	}
+	for _, patches := range []bool{false, true} {
+		got, err := srv.MCPBackend().GetPullDiff(t.Context(), item, patches)
+		require.NoError(t, err)
+		assert.Equal(t, mcpserver.DiffRevision{
+			Provider: "github", PlatformHost: "github.com", PlatformRepoID: id, Number: 1,
+			DiffHeadSHA: head, DiffBaseSHA: mergeBase, MergeBaseSHA: mergeBase,
+		}, got.Revision)
+		assert.Equal(t, commits[1], got.PlatformHeadSHA)
+		assert.Equal(t, commits[2], got.PlatformBaseSHA)
+		assert.True(t, got.Stale)
+		require.NotEmpty(t, got.Files)
+		if patches {
+			assert.NotEmpty(t, got.Files[0].Patch)
+		} else {
+			assert.Empty(t, got.Files[0].Patch)
+		}
+	}
 }

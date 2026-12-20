@@ -547,8 +547,10 @@ func TestWorkspaceLookupCatalogOnly(t *testing.T) {
 	require.Len(kata.Matches, 1)
 	assert.Equal([]string{"tracked"}, kata.Matches[0].Roles)
 	assert.Equal([]string{"task_unverified"}, kata.Unknowns)
-	repo := mcpserver.RepositoryIdentity{Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget",
-		Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget"))}
+	repo := mcpserver.RepositoryIdentity{
+		Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget",
+		Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget")),
+	}
 	renamed := db.GitHubRepoIdentity("github.com", "acme", "gadget")
 	renamed.Key = repo.Key
 	_, err = database.ObserveRepository(ctx, renamed)

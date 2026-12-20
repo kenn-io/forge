@@ -66,12 +66,12 @@ func catalogTool(tool *mcp.Tool) *mcp.Tool {
 	}
 	switch tool.Name {
 	case "kenn_forge_list_pull_contexts":
-		rows := schema.Properties["items"]
+		output = schema.CloneSchemas()
+		rows := output.Properties["items"]
 		if rows == nil || rows.Items == nil || rows.Items.Type != "object" || len(rows.Items.Properties) == 0 {
 			return tool
 		}
-		output = schema.CloneSchemas()
-		output.Properties["items"].Items = &jsonschema.Schema{
+		rows.Items = &jsonschema.Schema{
 			Type: "object", Description: "Same shape as kenn_forge_get_item_context.",
 		}
 		changed = true

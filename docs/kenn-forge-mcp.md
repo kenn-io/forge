@@ -303,10 +303,11 @@ For one attached ACP chat, call the same tool with
 - `elapsed_seconds` sums wall time including waits for the `timed` turns
   with valid start and end times. `last_ended_at` is their latest end.
   With no timed turns there is no duration estimate.
-- Optional `session_cost` gives the last cumulative `amount` and `currency`
-  the agent reported to this owner. `reported_at` is the receipt time.
-  The total can include work before the sample. A missing cost is unknown,
-  even after an owner restarts. A reported zero is explicit.
+- Optional `session_cost` gives the last valid cumulative `amount` and
+  `currency` reported to this owner. `reported_at` is when the owner received
+  that report. Later invalid reports leave all three fields unchanged. Zero
+  is a valid amount. The total can include work before the sample. After a
+  restart, cost stays unknown until the new owner receives a valid report.
 
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live

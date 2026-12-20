@@ -12,7 +12,7 @@ import (
 // ErrACPWorkloadUnavailable covers absent, replaced and incompatible owners.
 var ErrACPWorkloadUnavailable = errors.New("ACP workload unavailable")
 
-// ACPReportedCost is the latest cumulative session report this owner received.
+// ACPReportedCost is the last valid cumulative session cost this owner received.
 // It can cover more than the retained turns and is never restored from disk.
 type ACPReportedCost struct {
 	Amount     float64
@@ -20,16 +20,16 @@ type ACPReportedCost struct {
 	ReportedAt string
 }
 
-func reportedSessionCost(cost *acpsdk.Cost) *ACPReportedCost {
+func (a *ACP) recordSessionCostLocked(cost *acpsdk.Cost) {
 	if cost.Amount < 0 || math.IsNaN(cost.Amount) || math.IsInf(cost.Amount, 0) || len(cost.Currency) != 3 {
-		return nil
+		return
 	}
 	for _, c := range cost.Currency {
 		if c < 'A' || c > 'Z' {
-			return nil
+			return
 		}
 	}
-	return &ACPReportedCost{Amount: cost.Amount, Currency: cost.Currency, ReportedAt: time.Now().UTC().Format(time.RFC3339)}
+	a.reportedCost = &ACPReportedCost{Amount: cost.Amount, Currency: cost.Currency, ReportedAt: time.Now().UTC().Format(time.RFC3339)}
 }
 
 // ACPWorkload describes live owner state and the retained prompt turns.

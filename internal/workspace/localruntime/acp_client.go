@@ -68,7 +68,7 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		}
 	case u.UsageUpdate != nil:
 		if cost := u.UsageUpdate.Cost; cost != nil && a.sessionID != "" {
-			a.reportedCost = reportedSessionCost(cost)
+			a.recordSessionCostLocked(cost)
 		}
 		if !a.usageLocked(u.UsageUpdate) {
 			a.mu.Unlock()

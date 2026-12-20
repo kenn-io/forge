@@ -5,6 +5,8 @@ type AgentHistory struct {
 	Measurements *AgentMeasurements `json:"measurements,omitempty"`
 }
 
+// AgentSessionCost is the last valid cumulative cost reported to this owner.
+// ReportedAt is when the owner received that report.
 type AgentSessionCost struct {
 	Amount     float64 `json:"amount"`
 	Currency   string  `json:"currency"`

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/rpc"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -171,6 +172,11 @@ func FuzzACPWorkload(f *testing.F) {
 
 func TestACPWorkloadSessionCost(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, testACPWorkloadSessionCost)
+}
+
+func testACPWorkloadSessionCost(t *testing.T) {
+	t.Helper()
 	require := require.New(t)
 	agent := &ACP{}
 	m := workloadManager(t, &acpOwnerRPC{agent: agent})
@@ -204,6 +210,8 @@ func TestACPWorkloadSessionCost(t *testing.T) {
 	agent.replaying = false
 	agent.importing = false
 	assert.Nil(read())
+	update(-1, "USD")
+	assert.Nil(read(), "invalid usage cannot establish an initial cost")
 	update(0, "USD")
 	zero := read()
 	require.NotNil(zero)
@@ -211,6 +219,9 @@ func TestACPWorkloadSessionCost(t *testing.T) {
 	assert.Equal("USD", zero.Currency)
 	_, err := time.Parse(time.RFC3339, zero.ReportedAt)
 	require.NoError(err)
+	time.Sleep(time.Second) // Advance the fake clock past reported_at's precision.
+	update(-1, "EUR")
+	assert.Equal(zero, read())
 	update(1.25, "USD")
 	update(1.25, "USD")
 	update(2, "USD")
@@ -223,6 +234,7 @@ func TestACPWorkloadSessionCost(t *testing.T) {
 	require.NotNil(latest)
 	assert.Equal("EUR", latest.Currency)
 	assert.InDelta(0.5, latest.Amount, 0)
+	time.Sleep(time.Second)
 	for _, invalid := range []acpsdk.Cost{
 		{Amount: -1, Currency: "USD"},
 		{Amount: math.NaN(), Currency: "USD"},
@@ -230,11 +242,15 @@ func TestACPWorkloadSessionCost(t *testing.T) {
 		{Amount: 1, Currency: "usd"},
 		{Amount: 1, Currency: "PRIVATE_FIXTURE"},
 	} {
-		update(1, "USD")
 		update(invalid.Amount, invalid.Currency)
-		assert.Nil(read())
+		assert.Equal(latest, read(), "invalid usage must preserve the amount, currency and original receipt time")
 	}
-	update(1, "USD")
+	update(0, "USD")
+	recovered := read()
+	require.NotNil(recovered)
+	assert.Zero(recovered.Amount)
+	assert.Equal("USD", recovered.Currency)
+	assert.NotEqual(latest.ReportedAt, recovered.ReportedAt)
 	m = workloadManager(t, &acpOwnerRPC{agent: &ACP{sessionID: "session"}})
 	assert.Nil(read())
 }

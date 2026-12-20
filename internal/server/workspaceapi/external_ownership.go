@@ -31,7 +31,9 @@ func (s *Handler) externalOrigin(ctx context.Context, cwd string) (*db.ActiveRep
 	}
 	route, err := projects.ResolveIdentityFromPathWithKnownPlatforms(ctx, cwd, s.knownProjectPlatformHosts())
 	if err != nil || route == nil {
-		return nil, nil
+		// A checkout can disappear between hooks. Its origin is then
+		// unknown, but cancellation still stops the request.
+		return nil, ctx.Err()
 	}
 	return s.db.GetRepoByIdentity(ctx, db.RepoIdentity{Platform: route.Platform, PlatformHost: route.Host, Owner: route.Owner, Name: route.Name})
 }

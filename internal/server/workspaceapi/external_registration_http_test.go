@@ -2,6 +2,7 @@ package workspaceapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -191,6 +192,18 @@ func TestExternalRegistrationRacesAdoption(t *testing.T) {
 	_, rows := f.adopted(t)
 	require.Len(t, rows, 1)
 	require.Equal(t, http.StatusConflict, f.directRequest(t, http.MethodPost, registrationURL, input, false).Code)
+}
+
+func TestExternalRegistrationUnavailableCheckout(t *testing.T) {
+	f := newExternalSessionFixture(t)
+	gone := filepath.Join(f.worktree, "gone")
+	origin, err := f.handler.externalOrigin(t.Context(), gone)
+	require.NoError(t, err)
+	require.Nil(t, origin)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = f.handler.externalOrigin(ctx, f.worktree)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestExternalRegistrationDoesNotFollowMovedOrigin(t *testing.T) {

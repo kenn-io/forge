@@ -387,5 +387,4 @@ func TestExternalRegistrationT3Evidence(t *testing.T) {
 	check("ended")
 	require.Equal(t, http.StatusNoContent, f.directRequest(t, http.MethodDelete, registrationURL+"/"+receipt.ID, nil, false).Code)
 	post("native", http.StatusConflict)
-
 }

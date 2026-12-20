@@ -6,10 +6,10 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -163,7 +163,7 @@ func TestAgentEventsReconcile(t *testing.T) {
 
 func TestAgentEventsDenied(t *testing.T) {
 	for _, status := range []int{401, 403} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "private", status)
 			})
@@ -171,7 +171,7 @@ func TestAgentEventsDenied(t *testing.T) {
 			opens := 0
 			err := Watch(t.Context(), func() (*apiclient.Client, error) { opens++; return client, nil }, Options{Workspaces: []string{"w1"}}, &output)
 			require.Error(t, err)
-			assert.NotErrorIs(t, err, ErrDisconnected)
+			require.NotErrorIs(t, err, ErrDisconnected)
 			assert.Equal(t, 1, opens)
 			assert.NotContains(t, err.Error()+output.String(), "private")
 		})
@@ -207,7 +207,7 @@ func TestAgentEventsSilence(t *testing.T) {
 				}
 				reader, writer := io.Pipe()
 				go func() { <-req.Context().Done(); _ = writer.Close() }()
-				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: reader}, nil
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: reader}, nil
 			}
 			body := `{"targets":[]}`
 			if strings.HasSuffix(req.URL.Path, "/agent-sessions") {
@@ -217,7 +217,7 @@ func TestAgentEventsSilence(t *testing.T) {
 					body = `{"sessions":[]}`
 				}
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})})
 		require.NoError(t, err)
 		var out bytes.Buffer

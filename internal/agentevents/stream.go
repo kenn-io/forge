@@ -49,11 +49,11 @@ func follow(ctx context.Context, client *apiclient.Client, refresh func(context.
 	pending := make(chan hint, 1)
 	done := make(chan struct{})
 	var readErr error
-	go func() {
+	go func(body io.Reader) {
 		defer close(done)
 		defer close(pending)
-		readErr = readStream(response.Body, pending, idle)
-	}()
+		readErr = readStream(body, pending, idle)
+	}(response.Body)
 	defer func() { cancel(); <-done }()
 	if err := refresh(stream, "open"); err != nil {
 		if stream.Err() != nil {

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,7 +50,7 @@ func TestAgentEventsOnce(t *testing.T) {
 	require.NoError(lock.WriteMetadata(runtimelock.Metadata{ListenAddr: strings.TrimPrefix(daemon.URL, "http://"), BasePath: "/prefix", TokenPath: runtimelock.AuthTokenPath(dataDir), RequireAuth: true}))
 	var stdout bytes.Buffer
 	base := []string{"agent", "events", "--config", configPath, "--once", "--workspace"}
-	args := append(base, "w1")
+	args := slices.Concat(base, []string{"w1"})
 	require.NoError(runCLI(args, &stdout))
 	assert.Contains(stdout.String(), `"updated_at":"2026-01-01T00:00:00Z"`)
 	assert.Contains(stdout.String(), `"unknown":[]`)

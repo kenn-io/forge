@@ -1,6 +1,7 @@
 <script lang="ts">
   import NoCodeHostRepos from "./NoCodeHostRepos.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
@@ -62,7 +63,8 @@
   let searchInput = $state(issues.getIssueSearchQuery() ?? "");
   const searchDebounce = createDebouncedSearch(runtime, "debounce issue sidebar search", applySearch, issues.setIssueSearchQuery);
   const listError = $derived(issues.getIssuesError());
-  const includedSearchTeams = $derived(parseSearchQuery(issues.getIssueSearchQuery() ?? "").includeTeams);
+  const effectiveSearch = $derived(issues.getEffectiveIssueSearchQuery?.() ?? issues.getIssueSearchQuery() ?? "");
+  const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: issues.getRefreshRevision() }));
   const repoLabelFormatter = $derived(
     createRepoLabelFormatter(
@@ -106,7 +108,7 @@
   }
 
   const issueLabelChoices = rememberedLabelChoices(issues.getIssues, issues.getLabelFilters, () =>
-    JSON.stringify([issues.getIssueFilterState(), issues.getIssueSearchQuery(), getGlobalRepo()]),
+    JSON.stringify([issues.getIssueFilterState(), effectiveSearch, getGlobalRepo()]),
   );
   const labelChoices = $derived(issueLabelChoices());
   const filterMenu = $derived(issueListFilterMenu({
@@ -168,7 +170,7 @@
   const renderViewKey = $derived(JSON.stringify([
     getGlobalRepo(),
     issues.getIssueFilterState(),
-    issues.getIssueSearchQuery(),
+    effectiveSearch,
     issues.getIssueFilterStarred(),
     issues.getInvolvesMe(),
     issues.getUnassigned(),
@@ -370,6 +372,16 @@
       {/if}
     </button>
   </div>
+  <PinnedFilterStrip
+    surface="issues"
+    searchText={searchInput}
+    onchange={() => issues.loadIssues()}
+    onclearsearch={() => {
+      searchDebounce.cancel();
+      searchInput = "";
+      issues.setIssueSearchQuery(undefined);
+    }}
+  />
 
   {#if issues.getIssueFilterState() !== "open"}
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>

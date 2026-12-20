@@ -44,6 +44,7 @@ const settingsPayload = makeStartupSnapshot({
       repos: [{ provider: "github", platform_host: "github.com", platform_repo_id: 1102, repo_path: "acme/widgets" }],
     },
   ],
+  pinned_filters: [{ query: "@acme" }, { query: "!@dependabot[bot]", label: "No bots" }],
   activity: activitySettings,
   detail: {
     initial_timeline_entry_limit: 75,
@@ -103,6 +104,7 @@ describe("applySettingsHydration", () => {
   it("hydrates repository presets into the settings store", () => {
     const { settingsStore } = hydrate();
     expect(settingsStore.getRepoPresets()).toEqual(settingsPayload.repo_presets);
+    expect(settingsStore.getPinnedFilters()).toEqual(settingsPayload.pinned_filters);
     expect(settingsStore.getAirplaneMode()).toBe(true);
   });
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "../terminal/workspace-author-filter.js";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
@@ -76,7 +77,7 @@
 
   let { onOpen, onOpenItem }: Props = $props();
   const appRuntime = getAppRuntime();
-  const { detail } = getStores();
+  const { detail, settings, pinnedFilters } = getStores();
   const refreshOwner = $props.id();
   const loadTimeout = "10 seconds";
 
@@ -97,14 +98,17 @@
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
-  const parsedSearch = $derived(parseSearchQuery(searchQuery));
+  const effectiveSearch = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings?.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
+  );
+  const parsedSearch = $derived(parseSearchQuery(effectiveSearch));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   $effect(() => syncSearchTeamMembers(appRuntime, searchTeams, { refreshTrigger: workspaces }));
   const filtered = $derived(
     workspaces.filter(
       (workspace) =>
         workspaceMatchesAuthor(workspace, author) &&
-        workspaceMatchesMobileSearch(workspace, searchQuery, getCachedGitHubTeamMembers),
+        workspaceMatchesMobileSearch(workspace, effectiveSearch, getCachedGitHubTeamMembers),
     ),
   );
   const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames));
@@ -560,6 +564,15 @@
   {/if}
 
   <div class="mobile-workspace-list__scroll" {@attach overlayScrollbars({ axis: "y" })}>
+    <PinnedFilterStrip
+      surface="workspaces"
+      searchText={searchQuery}
+      phone
+      onclearsearch={() => {
+        searchQuery = "";
+        writeSearchFilter("workspaces", undefined);
+      }}
+    />
     {#if listStatus !== "loaded" && workspaces.length === 0}
       <div class="mobile-workspace-list__state">
         <Spinner size={18} />
@@ -567,7 +580,7 @@
       </div>
     {:else if filtered.length === 0}
       <div class="mobile-workspace-list__state">
-        <strong>{searchQuery.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
+        <strong>{effectiveSearch.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
       </div>
     {:else if sortMode === "repo"}
       {#each groups as group (group.key)}

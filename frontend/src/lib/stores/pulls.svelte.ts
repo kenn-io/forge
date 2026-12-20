@@ -65,6 +65,7 @@ export interface PullsStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   optimisticDetailStarUpdate?: (ref: ProviderRouteRef, number: number, starred: boolean, envelopeTick: number) => void;
 }
 
@@ -693,6 +694,9 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return searchQuery;
   }
 
+  const getEffectiveSearchQuery = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
+
   const emptySearch = searchEmptyReporter(runtime);
   function setSearchQuery(q: string | undefined): void {
     searchQuery = q;
@@ -925,6 +929,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function listQuery(params?: PullsParams): PullsParams {
     const globalRepo = getGlobalRepo();
+    const effectiveSearch = getEffectiveSearchQuery();
     const query: PullsParams = {
       state: filterState,
       ...(globalRepo !== undefined && { repo: globalRepo }),
@@ -935,7 +940,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       ...(unassigned === "exclude" && { assigned: true }),
       ...(attributeFilters.length > 0 && { attributes: attributeFilters.join(",") }),
       ...labelFilterParams(labelFilters),
-      ...(searchQuery !== undefined && { q: searchQuery }),
+      ...(effectiveSearch !== undefined && { q: effectiveSearch }),
       ...params,
     };
     return paging.withLimit(query);
@@ -1094,6 +1099,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     clearAttributeFilters,
     setAttributeFilters,
     getSearchQuery,
+    getEffectiveSearchQuery,
     setSearchQuery,
     searchTextChanged: emptySearch.textChanged,
     selectPR,

@@ -944,6 +944,8 @@ func CloneReloadedConfig(in *config.Config) config.Config {
 	out := *in
 	out.AllowedHosts = slices.Clone(in.AllowedHosts)
 	out.Repos = slices.Clone(in.Repos)
+	out.RepoPresets = spokeapi.CloneRepoPresets(in.RepoPresets)
+	out.PinnedFilters = slices.Clone(in.PinnedFilters)
 	out.Platforms = slices.Clone(in.Platforms)
 	out.GitHubOwnerTokens = slices.Clone(in.GitHubOwnerTokens)
 	out.GitHubApps = slices.Clone(in.GitHubApps)

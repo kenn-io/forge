@@ -79,7 +79,7 @@
 
   const runtime = getAppRuntime();
   const kennLinks = kennLinksEnabled();
-  const { worklists, detail: detailStore, issues: issuesStore, settings } = getStores();
+  const { worklists, detail: detailStore, issues: issuesStore, settings, pinnedFilters } = getStores();
   const { toggleSidebar } = getSidebar();
   const paneLayout = getPaneLayoutStore("worklists");
 
@@ -89,9 +89,15 @@
   // The rail unmounts while another list loads or while collapsed, so the view
   // keeps its search and filters for every list.
   let filters = $state({ ...emptyWorklistFilters(), search: readSearchFilter("worklists") ?? "" });
+  const effectiveFilters = $derived({
+    ...filters,
+    search:
+      pinnedFilters?.activeQueryTokens("worklists", settings.getPinnedFilters?.() ?? [], filters.search)
+      ?? filters.search,
+  });
   // Keep team/org roster syncing in the view so collapsing the rail never
   // cancels an in-flight lookup needed for keyboard navigation.
-  const searchTeams = $derived(searchQueryTeams(parseSearchQuery(filters.search)));
+  const searchTeams = $derived(searchQueryTeams(parseSearchQuery(effectiveFilters.search)));
   $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: loadedWorklist }));
   // Either direction needs the server to mark the items that involve the viewer.
   const involvesMe = $derived(filters.items.includes("involves_me") || filters.items.includes("not_involves_me"));
@@ -189,7 +195,7 @@
     }
     if (hasPendingGitHubTeamLookup(searchTeams)) return;
     selectFirstItemOnArrival = null;
-    const rows = untrack(() => worklistStoredRows(worklist.items, filters, getGlobalRepo(), getCachedGitHubTeamMembers));
+    const rows = untrack(() => worklistStoredRows(worklist.items, effectiveFilters, getGlobalRepo(), getCachedGitHubTeamMembers));
     const rememberedKey = untrack(() => lastWorklistItemKey(worklist.id));
     const first = rows.find((item) => worklistItemKey(item) === rememberedKey) ?? rows[0];
     if (first) untrack(() => replaceUrl(buildWorklistRoute(worklist.id, worklistItemSelection(first))));
@@ -233,7 +239,7 @@
   function visibleKeys(list: Worklist): readonly string[] {
     const reported = isSidebarCollapsed ? undefined : visibleOrders.get(list);
     if (reported) return reported;
-    return worklistStoredRows(list.items, filters, getGlobalRepo(), getCachedGitHubTeamMembers).map(worklistItemKey);
+    return worklistStoredRows(list.items, effectiveFilters, getGlobalRepo(), getCachedGitHubTeamMembers).map(worklistItemKey);
   }
 
   // An agent rewrite can drop the open item. Move to the item that now takes
@@ -621,6 +627,7 @@
           onItemsChanged={reloadAfterItemAction}
           onSetHandled={setHandled}
           bind:filters
+          {effectiveFilters}
           onCopyLink={kennLinks && worklist.items.length > 0 ? () => copyLink(worklist) : undefined}
           onVisibleOrder={recordVisibleOrder}
         />

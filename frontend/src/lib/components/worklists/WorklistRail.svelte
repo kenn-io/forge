@@ -30,6 +30,7 @@
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
   import LabelFilterMenu from "../shared/LabelFilterMenu.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import ItemActionsMenu from "../sidebar/ItemActionsMenu.svelte";
   import WorklistRow from "./WorklistRow.svelte";
@@ -71,6 +72,8 @@
     onSetHandled: (items: readonly WorklistItem[], handled: boolean) => void;
     /** The search and filters, owned by the view so they stay as set when another list opens. */
     filters: WorklistFilters;
+    /** Effective filters including active pinned query chips, derived by the parent view. */
+    effectiveFilters: WorklistFilters;
     /** Copies a link that opens this list in another Forge; omitted when links are off. */
     onCopyLink?: (() => void) | undefined;
     /** Receives the keys of the rows on screen, in order, for each list shown. */
@@ -89,6 +92,7 @@
     onItemsChanged,
     onSetHandled,
     filters = $bindable(),
+    effectiveFilters,
     onCopyLink = undefined,
     onVisibleOrder = undefined,
   }: Props = $props();
@@ -106,11 +110,11 @@
   // The header's repository filter narrows the rows, as it narrows the PR and issue lists.
   const repoItems = $derived(worklistItemsInRepos(worklist.items, getGlobalRepo()));
   const closedCount = $derived(repoItems.filter(worklistItemClosed).length);
-  const parsedSearch = $derived(parseSearchQuery(filters.search));
+  const parsedSearch = $derived(parseSearchQuery(effectiveFilters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   const searching = $derived(!isEmptySearchQuery(parsedSearch));
   const shownItems = $derived(
-    worklistItemsMatching(repoItems, stateFilter, filters, getCachedGitHubTeamMembers),
+    worklistItemsMatching(repoItems, stateFilter, effectiveFilters, getCachedGitHubTeamMembers),
   );
   const changedCount = $derived(shownItems.filter(worklistItemNotFresh).length);
   const changedFilterActive = $derived(worklistChangedFilterActive(worklist.items, filters));
@@ -350,6 +354,14 @@
       </span>
     </div>
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
+    <PinnedFilterStrip
+      surface="worklists"
+      searchText={filters.search}
+      onclearsearch={() => {
+        filters.search = "";
+        writeSearchFilter("worklists", undefined);
+      }}
+    />
     <div class="worklist-meta">
       <span>Written by {authorLabel} {formatRelativeTime(worklist.updated_at)}</span>
       {#if changedCount > 0 || changedFilterActive}
@@ -515,6 +527,12 @@
     background: var(--bg-surface);
   }
 
+  .worklist-rail-header > :global(.pinned-strip) {
+    padding: 0;
+    border-bottom: 0;
+    background: transparent;
+  }
+
   .worklist-title-row {
     display: flex;
     align-items: center;
@@ -588,7 +606,7 @@
   /* A long recipe scrolls inside its box so the rows below stay reachable. */
   .worklist-recipe {
     flex-shrink: 0;
-    max-height: min(12rem, 30vh);
+    max-height: min(10rem, 25vh);
     overflow-y: auto;
     margin: 0;
     padding: var(--space-3) var(--space-4);

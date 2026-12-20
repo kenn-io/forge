@@ -1,10 +1,12 @@
 import type { Component } from "svelte";
+import type { GeneratedClient } from "../lib/api/generated-api.js";
 import AppRuntimeHarness from "./AppRuntimeHarness.svelte";
 
 /** AppRuntimeHarness props for a child component that takes `Props`. */
 export type AppRuntimeHarnessProps<Props extends object> = {
   component: Component<Props>;
   componentProps: Props;
+  client?: GeneratedClient | undefined;
 };
 
 /**

@@ -109,7 +109,7 @@ func TestCatalogIsolation(t *testing.T) {
 	}](nil)
 	require.NoError(t, err)
 	source := &mcp.ListToolsResult{
-		Meta: mcp.Meta{"other": "value"}, NextCursor: "page-two", Cacheable: mcp.Cacheable{TTLMs: 10},
+		Meta: mcp.Meta{"other": "value"}, NextCursor: "page-two", TTLMs: 10,
 		Tools: []*mcp.Tool{
 			{Name: "kenn_forge_list_workspace_agent_sessions", OutputSchema: schema},
 			{Name: "unknown", OutputSchema: schema},

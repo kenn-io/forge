@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
@@ -47,7 +48,7 @@ func (s *Handler) listWorkspaceACPSessions(
 	if s.runtime == nil {
 		return nil, httpapi.ServiceUnavailable("workspace runtime not configured")
 	}
-	chats, err := s.heldWorkspaceChats(ctx, summary.ID, summary.WorktreePath)
+	chats, err := s.heldWorkspaceChats(ctx, summary, targetKey)
 	if err != nil {
 		return nil, err
 	}
@@ -102,17 +103,41 @@ func (s *Handler) workspaceChats(ctx context.Context, workspaceID string) (local
 // session in this workspace or worktree. Resume and listing use this so Forge
 // never opens a second agent on a session T3 Code or another external host
 // still owns, even after its mirrored chat tab was closed or before adoption.
-func (s *Handler) heldWorkspaceChats(ctx context.Context, workspaceID, worktreePath string) (localruntime.ACPWorkspaceChats, error) {
+func (s *Handler) heldWorkspaceChats(ctx context.Context, summary *db.WorkspaceSummary, targetKey string) (localruntime.ACPWorkspaceChats, error) {
+	workspaceID, worktreePath := summary.ID, summary.WorktreePath
 	chats, err := s.workspaceChats(ctx, workspaceID)
 	if err != nil || s.db == nil {
 		return chats, err
+	}
+	registrations, err := s.db.ListExternalAgentRegistrations(ctx)
+	if err != nil {
+		return chats, httpapi.Internal("read external agent registrations failed")
+	}
+	var registered map[externalSessionID]bool
+	if len(registrations) > 0 {
+		repo, err := s.workspaceRegistrationIdentity(ctx, summary)
+		if err != nil {
+			return chats, httpapi.Internal("read workspace repository failed")
+		}
+		target, _ := workspaceRuntimeTarget(s.runtime, targetKey)
+		registered = make(map[externalSessionID]bool, len(registrations))
+		chats.External = make(map[string]string)
+		for _, r := range registrations {
+			if r.Repo != repo {
+				continue
+			}
+			registered[externalSessionID{r.Agent, r.SessionID}] = true
+			if registrationTarget(target, r.Agent) {
+				chats.External[r.SessionID] = ""
+			}
+		}
 	}
 	active, err := s.db.ListActiveExternalAgentSessions(ctx)
 	if err != nil {
 		return chats, httpapi.Internal("list active external sessions: " + err.Error())
 	}
 	for _, session := range active {
-		if session.T3CodeThreadID == "" && externalProcessGone(session) {
+		if session.T3CodeThreadID == "" && (registered[externalSessionID{session.Agent, session.SessionID}] || externalProcessGone(session)) {
 			continue
 		}
 		if session.WorkspaceID == workspaceID || sameOrSubdirWorkspace(session.CWD, worktreePath) {

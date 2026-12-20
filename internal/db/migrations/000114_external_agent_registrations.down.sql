@@ -1,0 +1,2 @@
+ALTER TABLE forge_external_agent_sessions DROP COLUMN hook_repo_id;
+DROP TABLE forge_external_agent_registrations;

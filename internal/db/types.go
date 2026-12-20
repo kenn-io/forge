@@ -1751,6 +1751,7 @@ type WorkspaceRuntimeSession struct {
 // RuntimeConversation is the conversation saved on a runtime row, with the
 // worktree of the workspace that owns the row.
 type RuntimeConversation struct {
+	WorkspaceID  string
 	WorktreePath string
 	// CreatedAt is when the row's current runtime started.
 	CreatedAt time.Time

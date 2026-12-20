@@ -6029,13 +6029,13 @@ func (d *DB) UpdateWorkspaceRuntimeSessionLabel(
 func (d *DB) RuntimeSessionConversation(ctx context.Context, sessionKey string) (RuntimeConversation, bool, error) {
 	var conversation RuntimeConversation
 	err := d.roQueryRowContext(ctx, `
-		SELECT w.worktree_path, r.created_at, r.conversation_agent, r.conversation_id,
+		SELECT w.id, w.worktree_path, r.created_at, r.conversation_agent, r.conversation_id,
 		       r.conversation_end_reason
 		FROM forge_workspace_runtime_sessions r
 		JOIN forge_workspaces w ON w.id = r.workspace_id
 		WHERE r.session_key = ?`, sessionKey,
 	).Scan(
-		&conversation.WorktreePath, &conversation.CreatedAt,
+		&conversation.WorkspaceID, &conversation.WorktreePath, &conversation.CreatedAt,
 		&conversation.Agent, &conversation.ID, &conversation.EndReason,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

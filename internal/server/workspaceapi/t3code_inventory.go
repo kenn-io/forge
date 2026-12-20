@@ -242,6 +242,10 @@ func (s *Handler) availableT3CodeTarget() (localruntime.LaunchTarget, bool) {
 }
 
 func (s *Handler) adoptT3CodeThread(ctx context.Context, thread *t3code.ThreadShell, target localruntime.LaunchTarget) error {
+	defer s.externalThreadLocks.Lock(thread.ID)()
+	if held, err := s.db.RegisteredExternalThread(ctx, thread.ID); err != nil || held {
+		return err
+	}
 	if skip, err := s.t3CodeThreadHasHome(ctx, thread.ID); err != nil || skip {
 		return err
 	}

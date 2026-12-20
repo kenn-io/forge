@@ -27,6 +27,8 @@ type ExternalAgentSession struct {
 	// T3CodeThreadID names the T3 Code thread the agent runs in, empty when it
 	// runs anywhere else. T3 Code runs every turn of such a session.
 	T3CodeThreadID string
+	// HookRepoID is the tracked origin verified at direct hook receipt.
+	HookRepoID int64
 	// Prompted records that a hook showed the agent received a prompt. A report
 	// without one never clears it.
 	Prompted    bool
@@ -43,7 +45,7 @@ type ExternalAgentSession struct {
 
 const externalAgentSessionSelect = `
 	SELECT s.agent, s.session_id, s.cwd, s.transcript_path, s.process_id, s.process_start,
-	       s.herdr_pane_id, s.herdr_socket_path, s.t3code_thread_id, s.prompted, s.first_seen_at,
+	       s.herdr_pane_id, s.herdr_socket_path, s.t3code_thread_id, COALESCE(s.hook_repo_id, 0), s.prompted, s.first_seen_at,
 	       s.ended_at, s.workspace_id, s.runtime_session_key, s.handed_off_at
 	FROM forge_external_agent_sessions s`
 
@@ -53,7 +55,7 @@ func scanExternalAgentSession(scanner interface{ Scan(...any) error }) (External
 	err := scanner.Scan(
 		&session.Agent, &session.SessionID, &session.CWD, &session.TranscriptPath,
 		&session.ProcessID, &session.ProcessStart, &session.HerdrPaneID, &session.HerdrSocketPath,
-		&session.T3CodeThreadID, &session.Prompted, &session.FirstSeenAt, &ended, &session.WorkspaceID, &session.RuntimeSessionKey, &handedOff,
+		&session.T3CodeThreadID, &session.HookRepoID, &session.Prompted, &session.FirstSeenAt, &ended, &session.WorkspaceID, &session.RuntimeSessionKey, &handedOff,
 	)
 	if err != nil {
 		return ExternalAgentSession{}, err
@@ -72,27 +74,31 @@ func scanExternalAgentSession(scanner interface{ Scan(...any) error }) (External
 
 // RecordExternalAgentSession saves what a hook reported about a session. A
 // report for a session that ended means it was resumed outside Forge and runs
-// again, unless Forge now runs it. An empty report field keeps the saved value,
-// since agents do not send every field on every event.
+// again, unless Forge now runs it. Keep omitted fields only within the same
+// origin. A reused ID must never inherit another checkout's conversation.
 func (d *DB) RecordExternalAgentSession(ctx context.Context, session ExternalAgentSession) error {
 	_, err := d.rwExecContext(ctx, `
 		INSERT INTO forge_external_agent_sessions
 		    (agent, session_id, cwd, transcript_path, process_id, process_start,
-		     herdr_pane_id, herdr_socket_path, t3code_thread_id, prompted)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		     herdr_pane_id, herdr_socket_path, t3code_thread_id, hook_repo_id, prompted)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?)
 		ON CONFLICT (agent, session_id) DO UPDATE SET
 		    cwd = excluded.cwd,
-		    prompted = prompted OR excluded.prompted,
-		    transcript_path = COALESCE(NULLIF(excluded.transcript_path, ''), transcript_path),
-		    process_id = CASE WHEN excluded.process_id != 0 THEN excluded.process_id ELSE process_id END,
-		    process_start = COALESCE(NULLIF(excluded.process_start, ''), process_start),
+		    hook_repo_id = excluded.hook_repo_id,
+		    prompted = excluded.prompted OR (hook_repo_id IS excluded.hook_repo_id AND prompted),
+		    transcript_path = CASE WHEN hook_repo_id IS NOT excluded.hook_repo_id THEN excluded.transcript_path
+		        ELSE COALESCE(NULLIF(excluded.transcript_path, ''), transcript_path) END,
+		    process_id = CASE WHEN hook_repo_id IS NOT excluded.hook_repo_id OR excluded.process_id != 0
+		        THEN excluded.process_id ELSE process_id END,
+		    process_start = CASE WHEN hook_repo_id IS NOT excluded.hook_repo_id THEN excluded.process_start
+		        ELSE COALESCE(NULLIF(excluded.process_start, ''), process_start) END,
 		    herdr_pane_id = excluded.herdr_pane_id,
 		    herdr_socket_path = excluded.herdr_socket_path,
 		    t3code_thread_id = excluded.t3code_thread_id,
 		    ended_at = NULL
 		WHERE handed_off_at IS NULL`,
 		session.Agent, session.SessionID, session.CWD, session.TranscriptPath,
-		session.ProcessID, session.ProcessStart, session.HerdrPaneID, session.HerdrSocketPath, session.T3CodeThreadID, session.Prompted,
+		session.ProcessID, session.ProcessStart, session.HerdrPaneID, session.HerdrSocketPath, session.T3CodeThreadID, session.HookRepoID, session.Prompted,
 	)
 	if err != nil {
 		return fmt.Errorf("record external agent session: %w", err)

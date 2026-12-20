@@ -3487,6 +3487,73 @@ components:
         value:
           description: The value at the given location
       type: object
+    ExternalAgentRegistrationResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ExternalAgentRegistrationResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        agent:
+          type: string
+        id:
+          type: string
+        observation:
+          description: Last retained hook evidence. Does not establish liveness.
+          enum:
+            - unknown
+            - observed
+            - ended
+            - stale
+          type: string
+        registered_at:
+          format: date-time
+          type: string
+        repo:
+          $ref: "#/components/schemas/ExternalAgentRepository"
+      required:
+        - id
+        - agent
+        - registered_at
+        - observation
+      type: object
+    ExternalAgentRegistrationsResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/ExternalAgentRegistrationsResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        registrations:
+          items:
+            $ref: "#/components/schemas/ExternalAgentRegistrationResponse"
+          type: array
+      required:
+        - registrations
+      type: object
+    ExternalAgentRepository:
+      additionalProperties: false
+      properties:
+        bitbucket_repository_uuid:
+          format: uuid
+          type: string
+        platform_host:
+          type: string
+        platform_repo_id:
+          format: int64
+          type: integer
+        provider:
+          type: string
+      required:
+        - provider
+        - platform_host
+      type: object
     ExternalContextAction:
       additionalProperties: false
       properties:
@@ -8831,6 +8898,27 @@ components:
           type: array
       required:
         - visible
+      type: object
+    RegisterExternalAgentInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/RegisterExternalAgentInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        agent:
+          type: string
+        repo:
+          $ref: "#/components/schemas/ExternalAgentRepository"
+        session_id:
+          type: string
+      required:
+        - agent
+        - session_id
+        - repo
       type: object
     RegisterProjectInputBody:
       additionalProperties: false
@@ -17403,6 +17491,70 @@ paths:
       summary: Stream server events
       tags:
         - System
+  /external-agent-registrations:
+    get:
+      operationId: list-external-agent-registrations
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalAgentRegistrationsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: List local external agent observations
+      tags:
+        - Activity
+    post:
+      operationId: register-external-agent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterExternalAgentInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalAgentRegistrationResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Observe a native agent conversation without adopting it
+      tags:
+        - Activity
+  /external-agent-registrations/{id}:
+    delete:
+      operationId: delete-external-agent-registration
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Forget an external agent registration
+      tags:
+        - Activity
   /external-context/sources:
     get:
       operationId: list-external-context-sources

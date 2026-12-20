@@ -811,6 +811,10 @@ func (h *Handler) importReportedConversation(
 	if len(reports) == 0 {
 		return session
 	}
+	defer h.externalReportLocks.Lock(reports[0].SessionID)()
+	if !h.importAllowed(ctx, session.WorkspaceID, reports[0].Agent, reports[0].SessionID) {
+		return session
+	}
 	// A failed write still resumes this attempt from the report, which stays
 	// with the row for the next one.
 	if _, err := h.db.RecordWorkspaceRuntimeConversation(

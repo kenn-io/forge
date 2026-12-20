@@ -180,6 +180,19 @@ On Windows, ending a conversation with `/clear` or exit clears its badge even
 if another program, such as a virus scanner, has the activity file open. If
 Forge can't clear it, the SessionEnd hook fails and names the file.
 
+## Observe an agent before it opens a pull request
+
+If you run an agent outside Forge, your local client can register its native
+conversation against a tracked repository. You can see the last matching hook
+without opening a workspace or chat. Registration also keeps Forge from
+adopting or resuming the conversation, even after a restart, a session end,
+or a pull request.
+
+An observation records a hook. It cannot establish liveness. Missing or
+conflicting evidence appears as unknown or stale. Keep the registration ID
+to forget it later. Forgetting restores normal adoption and resume behavior,
+so turn off automatic adoption first if you still want to keep control.
+
 ## Continue an agent you started elsewhere
 
 This is off by default. To turn it on, enable **Settings → Workspaces → Adopt
@@ -190,7 +203,7 @@ agents started outside Forge**, or add this to your config:
 adopt_external_agents = true
 ```
 
-With it on and hooks installed, an agent running in any terminal gets a
+With it on and hooks installed, an unregistered agent in any terminal gets a
 workspace when its Git worktree holds the head of an open pull request. The
 workspace uses that worktree and shows the agent's conversation in its chat as
 it happens. Turning it off again stops new workspaces; chats that already

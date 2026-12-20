@@ -1960,6 +1960,63 @@ func (o *StreamEventsRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// RegisterExternalAgentRequestOptions is the options needed to make a request to RegisterExternalAgent.
+type RegisterExternalAgentRequestOptions struct {
+	Body *RegisterExternalAgentBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *RegisterExternalAgentRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *RegisterExternalAgentRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *RegisterExternalAgentRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *RegisterExternalAgentRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// DeleteExternalAgentRegistrationRequestOptions is the options needed to make a request to DeleteExternalAgentRegistration.
+type DeleteExternalAgentRegistrationRequestOptions struct {
+	PathParams *DeleteExternalAgentRegistrationPath
+}
+
+// GetPathParams returns the path params as a map.
+func (o *DeleteExternalAgentRegistrationRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *DeleteExternalAgentRegistrationRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *DeleteExternalAgentRegistrationRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *DeleteExternalAgentRegistrationRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // BeginFederationEnrollmentRequestOptions is the options needed to make a request to BeginFederationEnrollment.
 type BeginFederationEnrollmentRequestOptions struct {
 	Body   *BeginFederationEnrollmentBody
@@ -13902,6 +13959,9 @@ type ClientInterface interface {
 	SearchDocsWithResponse(ctx context.Context, options *SearchDocsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchDocsResp, error)
 	StreamEventsWithResponse(ctx context.Context, options *StreamEventsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StreamEventsResp, error)
 	StreamEventsStreamWithResponse(ctx context.Context, options *StreamEventsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StreamEventsResp, error)
+	ListExternalAgentRegistrationsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListExternalAgentRegistrationsResp, error)
+	RegisterExternalAgentWithResponse(ctx context.Context, options *RegisterExternalAgentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RegisterExternalAgentResp, error)
+	DeleteExternalAgentRegistrationWithResponse(ctx context.Context, options *DeleteExternalAgentRegistrationRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteExternalAgentRegistrationResp, error)
 	ListExternalContextSourcesWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListExternalContextSourcesResp, error)
 	IssueFederationBrowserLoginTicketWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*IssueFederationBrowserLoginTicketResp, error)
 	BeginFederationEnrollmentWithResponse(ctx context.Context, options *BeginFederationEnrollmentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*BeginFederationEnrollmentResp, error)
@@ -18929,6 +18989,196 @@ func (c *Client) StreamEventsWithResponse(ctx context.Context, options *StreamEv
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "StreamEventsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// ListExternalAgentRegistrations List local external agent observations
+func (c *Client) ListExternalAgentRegistrationsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListExternalAgentRegistrationsResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/external-agent-registrations",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/external-agent-registrations")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &ListExternalAgentRegistrationsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(ListExternalAgentRegistrationsErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(ListExternalAgentRegistrationsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListExternalAgentRegistrationsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(ListExternalAgentRegistrationsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ListExternalAgentRegistrationsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// RegisterExternalAgent Observe a native agent conversation without adopting it
+func (c *Client) RegisterExternalAgentWithResponse(ctx context.Context, options *RegisterExternalAgentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RegisterExternalAgentResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/external-agent-registrations",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/external-agent-registrations")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &RegisterExternalAgentResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(RegisterExternalAgentErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(RegisterExternalAgentResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "RegisterExternalAgentResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(RegisterExternalAgentErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "RegisterExternalAgentErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// DeleteExternalAgentRegistration Forget an external agent registration
+func (c *Client) DeleteExternalAgentRegistrationWithResponse(ctx context.Context, options *DeleteExternalAgentRegistrationRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteExternalAgentRegistrationResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/external-agent-registrations/{id}",
+		Method:     "DELETE",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/external-agent-registrations/{id}")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &DeleteExternalAgentRegistrationResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(DeleteExternalAgentRegistrationErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 204:
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(DeleteExternalAgentRegistrationErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "DeleteExternalAgentRegistrationErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -46367,6 +46617,51 @@ func (c *Client) StreamEventsRaw(ctx context.Context, httpClient *http.Client, o
 	return httpClient.Do(req)
 }
 
+// ListExternalAgentRegistrationsRaw returns an unread response. The caller must close its body.
+func (c *Client) ListExternalAgentRegistrationsRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/external-agent-registrations",
+		Method:     "GET",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// RegisterExternalAgentRaw returns an unread response. The caller must close its body.
+func (c *Client) RegisterExternalAgentRaw(ctx context.Context, httpClient *http.Client, options *RegisterExternalAgentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/external-agent-registrations",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// DeleteExternalAgentRegistrationRaw returns an unread response. The caller must close its body.
+func (c *Client) DeleteExternalAgentRegistrationRaw(ctx context.Context, httpClient *http.Client, options *DeleteExternalAgentRegistrationRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/external-agent-registrations/{id}",
+		Method:     "DELETE",
+		Options:    options,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // ListExternalContextSourcesRaw returns an unread response. The caller must close its body.
 func (c *Client) ListExternalContextSourcesRaw(ctx context.Context, httpClient *http.Client, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -54254,6 +54549,54 @@ func NewStreamEventsRequest(ctx context.Context, baseURL string, options *Stream
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewListExternalAgentRegistrationsRequest constructs a typed request for a caller-owned transport.
+func NewListExternalAgentRegistrationsRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/external-agent-registrations",
+		Method:     "GET",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewRegisterExternalAgentRequest constructs a typed request for a caller-owned transport.
+func NewRegisterExternalAgentRequest(ctx context.Context, baseURL string, options *RegisterExternalAgentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/external-agent-registrations",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewDeleteExternalAgentRegistrationRequest constructs a typed request for a caller-owned transport.
+func NewDeleteExternalAgentRegistrationRequest(ctx context.Context, baseURL string, options *DeleteExternalAgentRegistrationRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/external-agent-registrations/{id}",
+		Method:     "DELETE",
+		Options:    options,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewListExternalContextSourcesRequest constructs a typed request for a caller-owned transport.
 func NewListExternalContextSourcesRequest(ctx context.Context, baseURL string, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -61520,6 +61863,16 @@ const (
 	CommentReactionRequestContentRocket   CommentReactionRequestContent = "rocket"
 )
 
+// ExternalAgentRegistrationResponseObservation Last retained hook evidence. Does not establish liveness.
+type ExternalAgentRegistrationResponseObservation string
+
+const (
+	ExternalAgentRegistrationResponseObservationEnded    ExternalAgentRegistrationResponseObservation = "ended"
+	ExternalAgentRegistrationResponseObservationObserved ExternalAgentRegistrationResponseObservation = "observed"
+	ExternalAgentRegistrationResponseObservationStale    ExternalAgentRegistrationResponseObservation = "stale"
+	ExternalAgentRegistrationResponseObservationUnknown  ExternalAgentRegistrationResponseObservation = "unknown"
+)
+
 type ExternalContextCardStatus string
 
 const (
@@ -62370,6 +62723,10 @@ type SearchDocsFolderPath struct {
 }
 
 type GetDocsTreePath struct {
+	ID string `json:"id"`
+}
+
+type DeleteExternalAgentRegistrationPath struct {
 	ID string `json:"id"`
 }
 
@@ -64358,6 +64715,8 @@ type RenameDocsFileBody = DocsRenameFileInputBody
 
 type PublishDocsGitBody = DocsGitPublishInputBody
 
+type RegisterExternalAgentBody = RegisterExternalAgentInputBody
+
 type BeginFederationEnrollmentBody = JoinRequest
 
 type ActivateFederationEnrollmentBody = ActivateEnrollmentInputBody
@@ -65952,6 +66311,16 @@ type SearchDocsResponse = DocsSearchAllOutputBody
 type SearchDocsErrorResponse = ProblemError
 
 type StreamEventsErrorResponse = ProblemError
+
+type ListExternalAgentRegistrationsResponse = ExternalAgentRegistrationsResponse
+
+type ListExternalAgentRegistrationsErrorResponse = ProblemError
+
+type RegisterExternalAgentResponse = ExternalAgentRegistrationResponse
+
+type RegisterExternalAgentErrorResponse = ProblemError
+
+type DeleteExternalAgentRegistrationErrorResponse = ProblemError
 
 type ListExternalContextSourcesResponse = ExternalContextSourcesResponse
 
@@ -67989,6 +68358,32 @@ type StreamEventsResp struct {
 	Error                             *StreamEventsErrorResponse
 	Stream200                         *runtime.Stream[[]byte]
 	ApplicationProblemPlusJSONDefault *StreamEventsErrorResponse
+}
+
+type ListExternalAgentRegistrationsResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *ListExternalAgentRegistrationsErrorResponse
+	JSON200                           *ListExternalAgentRegistrationsResponse
+	ApplicationProblemPlusJSONDefault *ListExternalAgentRegistrationsErrorResponse
+}
+
+type RegisterExternalAgentResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *RegisterExternalAgentErrorResponse
+	JSON200                           *RegisterExternalAgentResponse
+	ApplicationProblemPlusJSONDefault *RegisterExternalAgentErrorResponse
+}
+
+type DeleteExternalAgentRegistrationResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *DeleteExternalAgentRegistrationErrorResponse
+	ApplicationProblemPlusJSONDefault *DeleteExternalAgentRegistrationErrorResponse
 }
 
 type ListExternalContextSourcesResp struct {
@@ -72851,6 +73246,31 @@ type ErrorDetail struct {
 	Value any `json:"value"`
 }
 
+type ExternalAgentRegistrationResponse struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema *string `json:"$schema,omitempty"`
+	Agent  string  `json:"agent"`
+	ID     string  `json:"id"`
+
+	// Observation Last retained hook evidence. Does not establish liveness.
+	Observation  ExternalAgentRegistrationResponseObservation `json:"observation"`
+	RegisteredAt time.Time                                    `json:"registered_at"`
+	Repo         *ExternalAgentRepository                     `json:"repo,omitempty"`
+}
+
+type ExternalAgentRegistrationsResponse struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema        *string                             `json:"$schema,omitempty"`
+	Registrations []ExternalAgentRegistrationResponse `json:"registrations"`
+}
+
+type ExternalAgentRepository struct {
+	BitbucketRepositoryUUID *uuid.UUID `json:"bitbucket_repository_uuid,omitempty"`
+	PlatformHost            string     `json:"platform_host"`
+	PlatformRepoID          *int64     `json:"platform_repo_id,omitempty"`
+	Provider                string     `json:"provider"`
+}
+
 type ExternalContextAction struct {
 	DisabledReason *string                     `json:"disabled_reason,omitempty"`
 	ID             string                      `json:"id"`
@@ -75032,6 +75452,14 @@ type RefreshVisiblePullsInputBody struct {
 
 	// Visible Pull requests the client currently shows.
 	Visible []VisiblePullRef `json:"visible"`
+}
+
+type RegisterExternalAgentInputBody struct {
+	// Schema A URL to the JSON Schema for this object.
+	Schema    *string                 `json:"$schema,omitempty"`
+	Agent     string                  `json:"agent"`
+	Repo      ExternalAgentRepository `json:"repo"`
+	SessionID string                  `json:"session_id"`
 }
 
 type RegisterProjectInputBody struct {

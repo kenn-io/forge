@@ -401,7 +401,8 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 		"session_id": "claude-child", "cwd": f.worktree, "hook_event_name": "UserPromptSubmit",
 	}, hookHeaders)
 	require.Equal(http.StatusOK, childRec.Code, childRec.Body.String())
-	chats, err := f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
+	summary := &db.WorkspaceSummary{ID: f.wsID, WorktreePath: f.worktree}
+	chats, err := f.handler.heldWorkspaceChats(ctx, summary, "claude-chat")
 	require.NoError(err)
 	assert.Equal("T3 Code", chats.External["claude-sub-1"])
 	assert.Equal("T3 Code", chats.External["claude-child"])
@@ -409,7 +410,7 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "SessionEnd",
 	}, hookHeaders)
 	require.Equal(http.StatusOK, endRec.Code, endRec.Body.String())
-	chats, err = f.handler.heldWorkspaceChats(ctx, f.wsID, f.worktree)
+	chats, err = f.handler.heldWorkspaceChats(ctx, summary, "claude-chat")
 	require.NoError(err)
 	assert.Equal("T3 Code", chats.External["claude-sub-1"])
 	assert.Equal("T3 Code", chats.External["claude-child"])

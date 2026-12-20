@@ -5,6 +5,9 @@ import type {
   ActivityAuthorsResponse,
   ActivityResponse,
   AgentHookResponse,
+  DeleteExternalAgentRegistrationPathParameters,
+  ExternalAgentRegistrationResponse,
+  ExternalAgentRegistrationsResponse,
   HookEvent,
   ListActivityAuthorsParams,
   ListActivityParams,
@@ -15,6 +18,7 @@ import type {
   NotificationsResponse,
   ReceiveAgentHookHeaders,
   ReceiveAgentHookPathParameters,
+  RegisterExternalAgentInputBody,
 } from "../models";
 
 import { orvalFetch } from "../../runtime.ts";
@@ -173,6 +177,72 @@ export const receiveAgentHook = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers, ...getHeaders(options?.headers) },
     body: JSON.stringify(hookEvent),
+  });
+};
+
+export const getListExternalAgentRegistrationsUrl = () => {
+  return `/external-agent-registrations`;
+};
+
+/**
+ * @summary List local external agent observations
+ */
+export const listExternalAgentRegistrations = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ExternalAgentRegistrationsResponse> => {
+  return orvalFetch<ExternalAgentRegistrationsResponse>(getListExternalAgentRegistrationsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getRegisterExternalAgentUrl = () => {
+  return `/external-agent-registrations`;
+};
+
+/**
+ * @summary Observe a native agent conversation without adopting it
+ */
+export const registerExternalAgent = async (
+  registerExternalAgentInputBody: NonReadonly<RegisterExternalAgentInputBody>,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ExternalAgentRegistrationResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<ExternalAgentRegistrationResponse>(getRegisterExternalAgentUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(registerExternalAgentInputBody),
+  });
+};
+
+export const getDeleteExternalAgentRegistrationUrl = ({ id }: DeleteExternalAgentRegistrationPathParameters) => {
+  return `/external-agent-registrations/${encodeURIComponent(String(id))}`;
+};
+
+/**
+ * @summary Forget an external agent registration
+ */
+export const deleteExternalAgentRegistration = async (
+  { id }: DeleteExternalAgentRegistrationPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<void> => {
+  return orvalFetch<void>(getDeleteExternalAgentRegistrationUrl({ id }), {
+    ...options,
+    method: "DELETE",
   });
 };
 

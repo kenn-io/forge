@@ -2950,6 +2950,18 @@ func (s *Handler) launchWorkspaceRuntimeService(
 		}
 		return localruntime.SessionInfo{}, httpapi.BadRequest(httpapi.CodeBadRequest, fmt.Sprintf("target %q not available: %s", targetKey, reason), nil)
 	}
+	var chats localruntime.ACPWorkspaceChats
+	if acpSessionID != "" {
+		unlock := s.externalOwnershipLocks.Lock(acpSessionID)
+		defer unlock()
+		chats, err = s.heldWorkspaceChats(ctx, summary, targetKey)
+		if err != nil {
+			return localruntime.SessionInfo{}, err
+		}
+		if err := chats.CheckExternalOwner(acpSessionID); err != nil {
+			return localruntime.SessionInfo{}, workspaceRuntimeLaunchError(err)
+		}
+	}
 	if found && target.Kind.IsAgent() {
 		if err := s.workspaces.ValidateExecutionIdentity(ctx, summary.ID, summary.WorktreePath); err != nil {
 			return localruntime.SessionInfo{}, httpapi.Validation("identity", err.Error())
@@ -2974,10 +2986,6 @@ func (s *Handler) launchWorkspaceRuntimeService(
 		return s.launchT3CodeWorkspaceSession(ctx, summary, target, displayRegion, initialMessage)
 	}
 	if acpSessionID != "" {
-		var chats localruntime.ACPWorkspaceChats
-		if chats, err = s.heldWorkspaceChats(ctx, summary.ID, summary.WorktreePath); err != nil {
-			return localruntime.SessionInfo{}, err
-		}
 		session, err = s.runtime.ResumeACPSession(ctx, summary.ID, summary.WorktreePath, targetKey, acpSessionID, chats, acpOptions)
 	} else {
 		var launchOpts []localruntime.LaunchOption
@@ -3174,6 +3182,10 @@ func (s *Handler) importEarlyConversation(ctx context.Context, workspaceID, sess
 	// Several conversations mean a nested agent reported too, and nothing
 	// tells which is the terminal's own; the next hook decides instead.
 	if len(reports) == 0 || !singleConversation(reports) {
+		return
+	}
+	defer s.externalReportLocks.Lock(reports[0].SessionID)()
+	if !s.importAllowed(ctx, workspaceID, reports[0].Agent, reports[0].SessionID) {
 		return
 	}
 	// A row that already saves a conversation, as a resumed agent's does,

@@ -23,6 +23,11 @@ func (h *Handler) resumeWorkspaceAgent(ctx context.Context, stored db.WorkspaceR
 	if restored.Kind != localruntime.LaunchTargetAgent || stored.ConversationID == "" {
 		return errors.New("no saved agent conversation")
 	}
+	// A recovery may still hold a pre-registration snapshot. Recheck
+	// before preparing the checkout, including on a failed report import.
+	if h.db != nil && !h.importAllowed(ctx, stored.WorkspaceID, stored.ConversationAgent, stored.ConversationID) {
+		return localruntime.ErrACPSessionHeldExternally
+	}
 	if err := h.workspaces.ValidateExecutionIdentity(ctx, restored.WorkspaceID, restored.CWD); err != nil {
 		return fmt.Errorf("validate resumed agent identity: %w", err)
 	}

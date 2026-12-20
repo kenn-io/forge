@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/projects"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
@@ -209,7 +210,7 @@ func (d *mirrorDeliveries) delivered(key, id string) (bool, error) {
 // launch. Hooks are installed for the whole machine, so such an agent reports
 // from anywhere it runs; Forge learns its session, worktree, and transcript
 // with no step from the person running it.
-func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, input *receiveAgentHookInput) error {
+func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, input *receiveAgentHookInput, registration *db.ExternalAgentRegistration) error {
 	hook := input.Body
 	sessionID := strings.TrimSpace(hook.SessionID)
 	if s.db == nil || strings.TrimSpace(input.RuntimeSessionKey) != "" || hook.AgentID != "" ||
@@ -218,7 +219,7 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	}
 	// A T3 Code thread Forge launched or the inventory mapped has a T3 Code
 	// runtime session, which takes the thread's hook activity.
-	if t3Thread := strings.TrimSpace(input.T3CodeThread); t3Thread != "" {
+	if t3Thread := strings.TrimSpace(input.T3CodeThread); t3Thread != "" && registration == nil {
 		owned, ownedErr := s.db.GetWorkspaceRuntimeSessionByT3CodeThread(ctx, t3Thread)
 		if ownedErr != nil {
 			slog.Warn("lookup forge t3code runtime session", "thread_id", t3Thread, "err", ownedErr)
@@ -252,9 +253,9 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		s.externalSessions.forget(externalSessionID{agent, sessionID})
 		return nil
 	}
-	// With adoption off, Forge tracks no new sessions; ones it already follows
-	// keep reporting to their chats.
-	if saved == nil && !s.configSnapshot().AdoptExternalAgents {
+	// With adoption off, retain hooks for registered conversations and
+	// existing mirrors only.
+	if saved == nil && registration == nil && !s.configSnapshot().AdoptExternalAgents {
 		return nil
 	}
 	id := externalSessionID{agent, sessionID}
@@ -263,15 +264,39 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	// T3CODE_THREAD_ID never proves the session left T3 Code, so preserve any
 	// recorded T3 Code thread ownership across process exit.
 	t3CodeThread := strings.TrimSpace(input.T3CodeThread)
-	if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
+	if (registration != nil || hook.HookEventName == "SessionEnd") && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
 		t3CodeThread = saved.T3CodeThreadID
+	}
+	var hookRepoID int64
+	if authapi.DirectDaemonRequest(ctx) {
+		origin, err := s.externalOrigin(ctx, hook.CWD)
+		if err != nil {
+			return errors.New("read external hook repository failed")
+		}
+		if origin != nil {
+			hookRepoID = origin.ID
+		}
+	}
+	// The T3 inventory has a separate adoption path. A conflicting
+	// retry cannot release an established thread's protection.
+	if registration != nil && saved != nil && saved.T3CodeThreadID != "" &&
+		(saved.HookRepoID != hookRepoID || saved.T3CodeThreadID != t3CodeThread) {
+		return nil
+	}
+	// A different repository may own a mirrored session with a reused
+	// native ID. Never route a registered hook to that mirror.
+	if registration != nil && saved != nil && saved.RuntimeSessionKey != "" && (hookRepoID == 0 || saved.HookRepoID != hookRepoID) {
+		return nil
+	}
+	if saved != nil && saved.HookRepoID != hookRepoID {
+		s.externalSessions.forget(id)
 	}
 	processID, _ := strconv.Atoi(input.AgentPID)
 	if err := s.db.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
 		Agent: agent, SessionID: sessionID, CWD: hook.CWD, TranscriptPath: hook.TranscriptPath,
 		ProcessID: processID, ProcessStart: input.AgentStart,
 		HerdrPaneID: input.HerdrPane, HerdrSocketPath: input.HerdrSocket, T3CodeThreadID: t3CodeThread,
-		Prompted: hookShowsPrompt(hook),
+		HookRepoID: hookRepoID, Prompted: hookShowsPrompt(hook),
 	}); err != nil {
 		slog.Warn("record external agent session", "agent", agent, "err", err)
 		return nil
@@ -370,9 +395,7 @@ func (s *Handler) runExternalAgentSessionPass(ctx context.Context) {
 		// reads T3 Code's own state, not from their hooks.
 		if !adopt || session.WorkspaceID != "" || session.T3CodeThreadID != "" ||
 			(session.EndedAt != nil && session.EndedAt.Before(adoptableSince)) ||
-			!s.externalSessions.startCheck(id) ||
-			localruntime.MirroredTranscriptIsRoborev(session.Agent, session.TranscriptPath) ||
-			!externalSessionHasConversation(*session) {
+			!s.externalSessions.startCheck(id) {
 			continue
 		}
 		if err := s.adoptExternalSession(ctx, session, sessions); err != nil {
@@ -431,11 +454,46 @@ func (s *Handler) endExternalSession(ctx context.Context, id externalSessionID, 
 func (s *Handler) adoptExternalSession(
 	ctx context.Context, session *db.ExternalAgentSession, running []db.ExternalAgentSession,
 ) error {
+	unlock := s.externalOwnershipLocks.Lock(session.SessionID)
+	defer unlock()
+	registration, err := s.db.GetExternalAgentRegistration(ctx, session.Agent, session.SessionID)
+	if err != nil {
+		return err
+	}
+	var origin platform.RepositoryIdentity
+	if registration != nil {
+		origin, err = s.hookRepository(ctx, session)
+		if err != nil || !origin.Valid() || origin == registration.Repo {
+			return err
+		}
+		// A hook may have superseded this candidate before the lock.
+		latest, err := s.db.GetExternalAgentSession(ctx, session.Agent, session.SessionID)
+		if err != nil || latest == nil || latest.HookRepoID != session.HookRepoID || latest.CWD != session.CWD || externalSessionOwned(latest) {
+			return err
+		}
+		// If the route changed hands, it cannot establish an unrelated worker.
+		current, err := s.db.GetActiveRepoByProviderID(ctx, registration.Repo)
+		if err != nil || current == nil {
+			return err
+		}
+	}
+	if localruntime.MirroredTranscriptIsRoborev(session.Agent, session.TranscriptPath) ||
+		!externalSessionHasConversation(*session) {
+		return nil
+	}
 	match, err := s.workspacePRMonitor.FindExternalWorktreePR(ctx, session.CWD, func(remote string) *db.PlatformIdentity {
 		return projects.ParseRemoteURLWithKnownPlatforms(remote, s.knownProjectPlatformHosts())
 	})
 	if err != nil || match == nil {
 		return err
+	}
+	if registration != nil {
+		// A second remote may have supplied the PR. Only adopt a positively
+		// disambiguated conversation from another repository.
+		target, err := s.db.GetRepoByIdentity(ctx, db.RepoIdentity{Platform: match.Identity.Platform, PlatformHost: match.Identity.Host, Owner: match.Identity.Owner, Name: match.Identity.Name})
+		if err != nil || target == nil || target.Identity() != origin {
+			return err
+		}
 	}
 	ws, created, err := s.externalWorkspace(ctx, match)
 	if err != nil || ws == nil {

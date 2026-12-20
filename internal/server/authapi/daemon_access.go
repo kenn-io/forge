@@ -1,6 +1,7 @@
 package authapi
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"mime"
@@ -118,10 +119,11 @@ func (p DaemonRequestPolicy) Admit(
 		}
 		return daemonRequestAdmission{BypassProxyHostCheck: true}
 	}
-	return daemonRequestAdmission{
-		BypassProxyHostCheck: gatedAPIRequest &&
-			HasValidBearer(r, p.Token) && direct,
+	authenticated := gatedAPIRequest && direct && HasValidBearer(r, p.Token)
+	if authenticated {
+		*r = *r.WithContext(context.WithValue(r.Context(), directDaemonKey{}, true))
 	}
+	return daemonRequestAdmission{BypassProxyHostCheck: authenticated}
 }
 
 func isDirectLoopbackListenerRequest(r *http.Request, opts HostCheckOptions) bool {
@@ -136,4 +138,13 @@ func isDirectLoopbackListenerRequest(r *http.Request, opts HostCheckOptions) boo
 	}
 	key, err := config.ParseHostKey(r.Host)
 	return err == nil && key.Equal(bind)
+}
+
+type directDaemonKey struct{}
+
+// DirectDaemonRequest reports a direct loopback API request authenticated
+// with this daemon's bearer. Browser and peer credentials do not qualify.
+func DirectDaemonRequest(ctx context.Context) bool {
+	direct, _ := ctx.Value(directDaemonKey{}).(bool)
+	return direct
 }

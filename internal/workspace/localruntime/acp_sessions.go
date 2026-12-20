@@ -56,6 +56,19 @@ func (e acpExternalHoldError) Is(target error) bool {
 	return target == ErrACPSessionHeldExternally
 }
 
+// CheckExternalOwner reports whether another program holds this session.
+// Check before preparing a workspace as well as when importing its chat.
+func (c ACPWorkspaceChats) CheckExternalOwner(sessionID string) error {
+	owner, held := c.External[sessionID]
+	if !held {
+		return nil
+	}
+	if owner != "" {
+		return acpExternalHoldError{owner: owner}
+	}
+	return ErrACPSessionHeldExternally
+}
+
 // acpTarget returns a configured ACP target that can start.
 func (m *Manager) acpTarget(targetKey string) (LaunchTarget, error) {
 	target, err := m.target(targetKey)
@@ -181,11 +194,8 @@ func (m *Manager) importACPLaunchCommand(ctx context.Context, target LaunchTarge
 	if held[resume.sessionID] {
 		return launchCommand{}, ErrACPSessionInUse
 	}
-	if owner, ok := resume.chats.External[resume.sessionID]; ok {
-		if owner != "" {
-			return launchCommand{}, acpExternalHoldError{owner: owner}
-		}
-		return launchCommand{}, ErrACPSessionHeldExternally
+	if err := resume.chats.CheckExternalOwner(resume.sessionID); err != nil {
+		return launchCommand{}, err
 	}
 	sessionID := resume.sessionID
 	// Preparing a tmux launch already starts the owner, which reads its saved

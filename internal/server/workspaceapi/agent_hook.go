@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/kit/agenthook"
 )
@@ -48,6 +49,42 @@ func (s *Handler) receiveAgentHook(
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	// A nested agent can inherit a terminal or T3 Code key. Do not let
+	// its activity become a recoverable Forge conversation.
+	sessionID := strings.TrimSpace(input.Body.SessionID)
+	var registration *db.ExternalAgentRegistration
+	if s.db != nil && sessionID != "" {
+		if thread := strings.TrimSpace(input.T3CodeThread); thread != "" {
+			defer s.externalThreadLocks.Lock(thread)()
+		}
+		if strings.TrimSpace(input.RuntimeSessionKey) == "" {
+			defer s.externalOwnershipLocks.Lock(sessionID)()
+		}
+		defer s.externalReportLocks.Lock(sessionID)()
+		registration, err = s.db.GetExternalAgentRegistration(ctx, string(integration), sessionID)
+		if err != nil {
+			return nil, httpapi.Internal("read external agent registration failed")
+		}
+		if registration != nil && !authapi.DirectDaemonRequest(ctx) {
+			return &receiveAgentHookOutput{}, nil
+		}
+		if registration != nil && strings.TrimSpace(input.RuntimeSessionKey) != "" {
+			origin, err := s.externalOrigin(ctx, input.Body.CWD)
+			if err != nil {
+				return nil, httpapi.Internal("read external hook repository failed")
+			}
+			if origin == nil || origin.Identity() == registration.Repo {
+				return &receiveAgentHookOutput{}, nil
+			}
+			saved, ok, err := s.db.RuntimeSessionConversation(ctx, strings.TrimSpace(input.RuntimeSessionKey))
+			if err != nil {
+				return nil, httpapi.Internal("read runtime conversation failed")
+			}
+			if !ok || !s.importAllowed(ctx, saved.WorkspaceID, string(integration), sessionID) {
+				return &receiveAgentHookOutput{}, nil
+			}
+		}
+	}
 	conversationHook := input.Body
 	if err := s.agentActivity.HandleEvent(
 		ctx, string(integration), &conversationHook, input.RuntimeSessionKey,
@@ -58,7 +95,7 @@ func (s *Handler) receiveAgentHook(
 		}
 	}
 	s.recordAgentConversation(ctx, string(integration), conversationHook, input.RuntimeSessionKey)
-	if err := s.recordExternalAgentHook(ctx, string(integration), input); err != nil {
+	if err := s.recordExternalAgentHook(ctx, string(integration), input, registration); err != nil {
 		return nil, httpapi.Internal(err.Error())
 	}
 

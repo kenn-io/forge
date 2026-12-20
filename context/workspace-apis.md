@@ -78,6 +78,13 @@ for hub launch specs.
   mutating `~/.gemini/antigravity-cli/settings.json`; sibling trust reuse is
   opt-in (`WithSiblingTrustReuse`) and never inherits from parent directories or
   applies to fork/unknown-head PRs.
+- **Observation only:** On the full daemon, send a direct loopback request
+  with its bearer token to `POST /api/v1/external-agent-registrations` with
+  `agent`, native `session_id` and `repo` (a stable `platform.RepositoryIdentity`).
+  GET the collection for retained hook evidence. Only direct hooks whose Git
+  origin resolves to that identity count. Registration, adoption, ACP import
+  and removal share a conversation lock. `DELETE /api/v1/external-agent-registrations/{id}`
+  restores ordinary policy, including adoption of recently ended sessions.
 - **External agent sessions (`external_sessions.go`):** non-Forge agents
   reporting hooks get an adopted workspace once their worktree matches an open
   PR head (sessions exiting without a workspace stay adoptable 1 hour). Forge

@@ -30,8 +30,14 @@ targets are available.
 
 By default, `tools/list` summarizes some output schemas to keep discovery
 small. Each pull row has the shape of `kenn_forge_get_item_context`. Forge
-lists the spawn result's `source` as a nullable object. When session
-results include `dispatch` or `inventory`, Forge lists them the same way.
+lists the following fields as nullable objects when present.
+
+- `source` in the spawn result
+- `revision` in spawn and send results, with the full revision schema in
+  `kenn_forge_get_item_diff`
+- `dispatch`, `inventory` and `history.measurements` in workspace session
+  results, with `history.status` still visible
+
 Clients that cannot set request metadata lose the nested field definitions
 for these objects when generating types. Tool arguments, validation and
 replies stay the same.

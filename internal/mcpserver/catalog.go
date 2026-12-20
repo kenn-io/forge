@@ -50,7 +50,20 @@ func catalogTool(tool *mcp.Tool) *mcp.Tool {
 		return tool
 	}
 	var output *jsonschema.Schema
-	var fields []string
+	var changed bool
+	// Only open optional objects. Keep their parent, including required
+	// siblings such as history.status, exactly as registered.
+	summarize := func(parent *jsonschema.Schema, field string) {
+		if parent == nil {
+			return
+		}
+		child := parent.Properties[field]
+		if child == nil || len(child.Properties) == 0 || !slices.Equal(child.Types, []string{"null", "object"}) {
+			return
+		}
+		parent.Properties[field] = &jsonschema.Schema{Types: []string{"null", "object"}}
+		changed = true
+	}
 	switch tool.Name {
 	case "kenn_forge_list_pull_contexts":
 		rows := schema.Properties["items"]
@@ -61,22 +74,21 @@ func catalogTool(tool *mcp.Tool) *mcp.Tool {
 		output.Properties["items"].Items = &jsonschema.Schema{
 			Type: "object", Description: "Same shape as kenn_forge_get_item_context.",
 		}
+		changed = true
 	case "kenn_forge_list_workspace_agent_sessions":
-		fields = []string{"dispatch", "inventory"}
+		output = schema.CloneSchemas()
+		summarize(output, "dispatch")
+		summarize(output, "inventory")
+		summarize(output.Properties["history"], "measurements")
+	case "kenn_forge_send_agent_message":
+		output = schema.CloneSchemas()
+		summarize(output, "revision")
 	case "kenn_forge_spawn_workspace_with_agent":
-		fields = []string{"source"}
+		output = schema.CloneSchemas()
+		summarize(output, "source")
+		summarize(output, "revision")
 	}
-	for _, field := range fields {
-		child := schema.Properties[field]
-		if child == nil || len(child.Properties) == 0 || !slices.Equal(child.Types, []string{"null", "object"}) {
-			continue
-		}
-		if output == nil {
-			output = schema.CloneSchemas()
-		}
-		output.Properties[field] = &jsonschema.Schema{Types: []string{"null", "object"}}
-	}
-	if output == nil {
+	if !changed {
 		return tool
 	}
 	projected := *tool

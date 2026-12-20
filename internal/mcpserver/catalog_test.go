@@ -76,6 +76,19 @@ func TestCatalogDiscovery(t *testing.T) {
 					sessions[field] = nullable
 				}
 			}
+			if history, ok := sessions["history"].(map[string]any); ok {
+				fields := history["properties"].(map[string]any)
+				require.Contains(fields, "status")
+				if _, ok := fields["measurements"]; ok {
+					fields["measurements"] = nullable
+				}
+			}
+			send := schemas["kenn_forge_send_agent_message"]["properties"].(map[string]any)
+			for _, output := range []map[string]any{send, spawn} {
+				if _, ok := output["revision"]; ok {
+					output["revision"] = nullable
+				}
+			}
 			require.Equal(want.Tools, compact.Tools)
 		})
 	}
@@ -85,10 +98,14 @@ func TestCatalogIsolation(t *testing.T) {
 	type observation struct {
 		State string `json:"state"`
 	}
+	type history struct {
+		Status       string       `json:"status"`
+		Measurements *observation `json:"measurements,omitempty"`
+	}
 	schema, err := jsonschema.For[struct {
 		Dispatch  *observation `json:"dispatch,omitempty"`
 		Inventory *observation `json:"inventory,omitempty"`
-		History   *observation `json:"history,omitempty"`
+		History   *history     `json:"history,omitempty"`
 	}](nil)
 	require.NoError(t, err)
 	source := &mcp.ListToolsResult{
@@ -128,7 +145,10 @@ func TestCatalogIsolation(t *testing.T) {
 				for _, field := range []string{"dispatch", "inventory"} {
 					assert.Equal(&jsonschema.Schema{Types: []string{"null", "object"}}, out.Properties[field])
 				}
-				assert.Contains(out.Properties["history"].Properties, "state")
+				history := out.Properties["history"]
+				assert.Equal([]string{"status"}, history.Required)
+				assert.Equal("string", history.Properties["status"].Type)
+				assert.Equal(&jsonschema.Schema{Types: []string{"null", "object"}}, history.Properties["measurements"])
 			})
 		}
 	})
@@ -143,6 +163,25 @@ func TestCatalogIsolation(t *testing.T) {
 	got, err = failed(t.Context(), "tools/list", &mcp.ListToolsRequest{})
 	require.ErrorIs(t, err, failure)
 	assert.Same(t, source, got)
+}
+
+func TestCatalogRevision(t *testing.T) {
+	type revision struct {
+		Head string `json:"diff_head_sha"`
+	}
+	schema, err := jsonschema.For[struct {
+		Revision *revision `json:"revision,omitempty"`
+	}](nil)
+	require.NoError(t, err)
+	for _, name := range []string{"kenn_forge_send_agent_message", "kenn_forge_spawn_workspace_with_agent"} {
+		tool := &mcp.Tool{Name: name, InputSchema: schema, OutputSchema: schema}
+		projected := catalogTool(tool)
+		require.Same(t, schema, projected.InputSchema)
+		assert.Equal(t, &jsonschema.Schema{Types: []string{"null", "object"}}, projected.OutputSchema.(*jsonschema.Schema).Properties["revision"])
+	}
+	diff := &mcp.Tool{Name: "kenn_forge_get_item_diff", OutputSchema: schema}
+	assert.Same(t, diff, catalogTool(diff))
+	assert.Contains(t, schema.Properties["revision"].Properties, "diff_head_sha")
 }
 
 func TestCatalogUnchangedPage(t *testing.T) {

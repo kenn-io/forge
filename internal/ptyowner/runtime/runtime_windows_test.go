@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/ptyowner"
+	"go.kenn.io/forge/internal/ptysize"
 )
 
 func TestWindowsShellSurvivesAttachmentLoss(t *testing.T) {
@@ -73,6 +74,17 @@ func testShellReconnect(t *testing.T, managerPath string) {
 	}
 	require.NoError(t, pty.Write([]byte("echo %original%-after\r")))
 	require.NotContains(t, readUntil("survived-after"), "survived-before")
+	second := shell.current()
+	second.Close()
+	require.Error(t, pty.Resize(ptysize.FallbackGeometry(88, 32)))
+	require.Error(t, pty.Resize(ptysize.FallbackGeometry(97, 34)))
+	require.Eventually(t, func() bool {
+		return shell.current() != second
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, pty.Write([]byte("mode con & echo %original%-sized\r")))
+	size := readUntil("survived-sized")
+	require.Regexp(t, `:[ \t]+97\b`, size)
+	require.Regexp(t, `:[ \t]+34\b`, size)
 	require.NoError(t, pty.Write([]byte("exit 7\r")))
 	select {
 	case <-done:

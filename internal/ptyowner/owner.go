@@ -353,6 +353,7 @@ func (o *owner) handleAttach(
 	var writeMu sync.Mutex
 	go func() {
 		defer close(writeDone)
+		defer conn.Close()
 		for chunk := range output {
 			writeMu.Lock()
 			err := json.MarshalEncode(enc, Response{
@@ -363,13 +364,15 @@ func (o *owner) handleAttach(
 				return
 			}
 		}
-		code := o.exitCodeAfterOutputClose()
+		code, exited := o.exitCodeAfterOutputClose()
+		if !exited {
+			return
+		}
 		writeMu.Lock()
 		_ = json.MarshalEncode(enc, Response{
 			Type: ResponseExit, OK: true, ExitCode: &code,
 		})
 		writeMu.Unlock()
-		_ = conn.Close()
 	}()
 
 	for {
@@ -603,18 +606,14 @@ func (o *owner) snapshotStatus() Status {
 	}
 }
 
-func (o *owner) currentExitCode() int {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.exitCode
-}
-
-func (o *owner) exitCodeAfterOutputClose() int {
+func (o *owner) exitCodeAfterOutputClose() (int, bool) {
 	select {
 	case <-o.processExited:
+		return o.exitCode, true
 	case <-time.After(ownerExitCodeGracePeriod):
+		// A full subscriber queue closes the stream while the child runs.
+		return 0, false
 	}
-	return o.currentExitCode()
 }
 
 func resolveExecutable(name string) (string, error) {

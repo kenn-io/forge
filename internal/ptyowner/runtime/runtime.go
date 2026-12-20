@@ -50,12 +50,14 @@ type owner struct {
 }
 
 type ownedPTY struct {
-	mu         sync.Mutex
-	attachment *ptyowner.Attachment
-	output     chan []byte
-	nextOffset uint64 // owned by the output forwarder
-	done       chan struct{}
-	cancel     context.CancelFunc
+	mu            sync.Mutex
+	attachment    *ptyowner.Attachment
+	requestedSize ptysize.Geometry
+	appliedSize   ptysize.Geometry
+	output        chan []byte
+	nextOffset    uint64 // owned by the output forwarder
+	done          chan struct{}
+	cancel        context.CancelFunc
 }
 
 func New(client *ptyowner.Client, resolve ExecutableResolver) Owner {
@@ -151,10 +153,12 @@ func attach(ctx context.Context, client *ptyowner.Client, session string) (PTY, 
 		return nil, err
 	}
 	p := &ownedPTY{
-		attachment: a,
-		output:     make(chan []byte, 64),
-		done:       make(chan struct{}),
-		cancel:     cancel,
+		attachment:    a,
+		requestedSize: size,
+		appliedSize:   size,
+		output:        make(chan []byte, 64),
+		done:          make(chan struct{}),
+		cancel:        cancel,
 	}
 	go p.run(ctx, client, session, a)
 	return p, nil
@@ -182,6 +186,11 @@ func (p *ownedPTY) run(
 			}
 			p.mu.Lock()
 			p.attachment = a
+			// Serialize pending resizes with the swap so a newer browser
+			// resize cannot be overwritten by an older failed request.
+			if err := p.resizeLocked(); err != nil {
+				slog.Debug("pty owner resize after reconnect failed", "err", err)
+			}
 			p.mu.Unlock()
 		}
 		if p.forward(ctx, a) {
@@ -243,7 +252,21 @@ func (p *ownedPTY) Write(data []byte) error {
 }
 
 func (p *ownedPTY) Resize(geometry ptysize.Geometry) error {
-	return p.current().Resize(geometry)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requestedSize = geometry
+	return p.resizeLocked()
+}
+
+func (p *ownedPTY) resizeLocked() error {
+	if p.requestedSize == p.appliedSize {
+		return nil
+	}
+	if err := p.attachment.Resize(p.requestedSize); err != nil {
+		return err
+	}
+	p.appliedSize = p.requestedSize
+	return nil
 }
 
 func (p *ownedPTY) ExitCode() int { return p.current().ExitCode() }

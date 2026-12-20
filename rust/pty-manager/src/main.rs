@@ -155,6 +155,8 @@ struct Response<'a> {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_offset: Option<u64>,
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         serialize_with = "serialize_base64_bytes"
@@ -166,6 +168,7 @@ struct Response<'a> {
 
 #[derive(Default)]
 struct Shared {
+    output_bytes: u64,
     output: Vec<u8>,
     title: Option<String>,
     title_parser: TitleParserState,
@@ -184,6 +187,10 @@ struct Shared {
 }
 
 impl Shared {
+    fn replay_offset(&self) -> u64 {
+        self.output_bytes.saturating_sub(MAX_OUTPUT_REPLAY as u64)
+    }
+
     fn replay(&self) -> Vec<u8> {
         self.output[self.output.len().saturating_sub(MAX_OUTPUT_REPLAY)..].to_vec()
     }
@@ -464,6 +471,7 @@ fn handle_conn(
                 ok: false,
                 error: Some("invalid pty owner token".to_string()),
                 exit_code: None,
+                output_offset: None,
                 output: Vec::new(),
                 title: None,
             },
@@ -520,6 +528,7 @@ fn handle_conn(
                     ok: false,
                     error: Some("unknown pty owner request".to_string()),
                     exit_code: None,
+                    output_offset: None,
                     output: Vec::new(),
                     title: None,
                 },
@@ -547,24 +556,23 @@ fn handle_attach(
     };
 
     resize_pty(&runtime.master, first.pty_size());
-    write_response(&mut stream, ok())?;
-
     let (tx, rx) = new_subscriber_channel();
-    let subscription = {
+    let (subscription, offset) = {
         let mut shared = runtime.shared.lock().expect("shared poisoned");
-        subscribe(&mut shared, tx)
+        (subscribe(&mut shared, tx), shared.replay_offset())
     };
-    match subscription {
-        Subscription::Live { subscriber_id } => {
-            active_attachment.subscriber_id = Some(subscriber_id);
+    if let Subscription::Live { subscriber_id } = &subscription {
+        active_attachment.subscriber_id = Some(*subscriber_id);
+    }
+    let mut response = ok();
+    response.output_offset = Some(offset);
+    write_response(&mut stream, response)?;
+    if let Subscription::Complete { replay, exit_code } = subscription {
+        if !replay.is_empty() {
+            write_response(&mut stream, ok_with_output(replay))?;
         }
-        Subscription::Complete { replay, exit_code } => {
-            if !replay.is_empty() {
-                write_response(&mut stream, ok_with_output(replay))?;
-            }
-            write_response(&mut stream, exit(exit_code))?;
-            return Ok(());
-        }
+        write_response(&mut stream, exit(exit_code))?;
+        return Ok(());
     }
 
     let mut output_stream = stream.try_clone()?;
@@ -757,6 +765,7 @@ fn broadcast(shared: &Arc<Mutex<Shared>>, data: &[u8]) {
         if title.is_some() {
             shared.title = title;
         }
+        shared.output_bytes += data.len() as u64;
         shared.output.extend_from_slice(data);
         // Match the Go owner: compact in batches instead of shifting on every chunk.
         if shared.output.len() > 2 * MAX_OUTPUT_REPLAY {
@@ -1099,6 +1108,7 @@ fn ok<'a>() -> Response<'a> {
         ok: true,
         error: None,
         exit_code: None,
+        output_offset: None,
         output: Vec::new(),
         title: None,
     }
@@ -1114,6 +1124,7 @@ fn ok_with_output_and_title<'a>(output: Vec<u8>, title: Option<String>) -> Respo
         ok: true,
         error: None,
         exit_code: None,
+        output_offset: None,
         output,
         title,
     }
@@ -1125,6 +1136,7 @@ fn exit<'a>(exit_code: i32) -> Response<'a> {
         ok: true,
         error: None,
         exit_code: Some(exit_code),
+        output_offset: None,
         output: Vec::new(),
         title: None,
     }
@@ -2632,6 +2644,10 @@ mod tests {
             let expected = &history[history.len().saturating_sub(MAX_OUTPUT_REPLAY)..];
             let shared = shared.lock().expect("shared poisoned");
             assert_eq!(shared.output.len(), stored_len);
+            assert_eq!(
+                shared.replay_offset(),
+                (history.len() - expected.len()) as u64
+            );
             assert_eq!(shared.replay(), expected);
         }
     }

@@ -52,8 +52,8 @@ type owner struct {
 type ownedPTY struct {
 	mu         sync.Mutex
 	attachment *ptyowner.Attachment
-	size       ptysize.Geometry
 	output     chan []byte
+	nextOffset uint64 // owned by the output forwarder
 	done       chan struct{}
 	cancel     context.CancelFunc
 }
@@ -152,7 +152,6 @@ func attach(ctx context.Context, client *ptyowner.Client, session string) (PTY, 
 	}
 	p := &ownedPTY{
 		attachment: a,
-		size:       size,
 		output:     make(chan []byte, 64),
 		done:       make(chan struct{}),
 		cancel:     cancel,
@@ -171,11 +170,10 @@ func (p *ownedPTY) run(
 	defer p.cancel()
 	_, _ = backoff.Retry(ctx, func() (struct{}, error) {
 		if a == nil {
-			p.mu.Lock()
-			size := p.size
-			p.mu.Unlock()
+			// Keep the live PTY's size. Even an unchanged resize makes
+			// ConPTY redraw the entire screen as new output.
 			var err error
-			a, err = client.Attach(ctx, session, size)
+			a, err = client.Attach(ctx, session, ptysize.Geometry{})
 			if err != nil {
 				if errors.Is(err, ptyowner.ErrOwnerGone) && client.Gone(ctx, session) {
 					return struct{}{}, nil
@@ -197,6 +195,13 @@ func (p *ownedPTY) run(
 // forward returns false only when the attachment ended without an exit frame.
 func (p *ownedPTY) forward(ctx context.Context, a *ptyowner.Attachment) bool {
 	defer a.Close()
+	// The owner replays a rolling window. Its start can advance past our
+	// cursor during a long gap, in which case all retained bytes are new.
+	var skip uint64
+	if a.OutputOffset != nil {
+		p.nextOffset = max(p.nextOffset, *a.OutputOffset)
+		skip = p.nextOffset - *a.OutputOffset
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -206,8 +211,17 @@ func (p *ownedPTY) forward(ctx context.Context, a *ptyowner.Attachment) bool {
 				_, exited := a.ExitStatus()
 				return exited
 			}
+			if skip > 0 {
+				n := min(skip, uint64(len(chunk)))
+				skip -= n
+				chunk = chunk[n:]
+				if len(chunk) == 0 {
+					continue
+				}
+			}
 			select {
 			case p.output <- chunk:
+				p.nextOffset += uint64(len(chunk))
 			case <-ctx.Done():
 				return true
 			}
@@ -229,11 +243,7 @@ func (p *ownedPTY) Write(data []byte) error {
 }
 
 func (p *ownedPTY) Resize(geometry ptysize.Geometry) error {
-	p.mu.Lock()
-	p.size = geometry
-	a := p.attachment
-	p.mu.Unlock()
-	return a.Resize(geometry)
+	return p.current().Resize(geometry)
 }
 
 func (p *ownedPTY) ExitCode() int { return p.current().ExitCode() }

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,9 +12,17 @@ import (
 )
 
 func TestWindowsShellSurvivesAttachmentLoss(t *testing.T) {
+	t.Run("Go", func(t *testing.T) { testShellReconnect(t, "") })
+	if path := os.Getenv("KENN_FORGE_PTY_MANAGER_TEST"); path != "" {
+		t.Run("Rust", func(t *testing.T) { testShellReconnect(t, path) })
+	}
+}
+
+func testShellReconnect(t *testing.T, managerPath string) {
+	t.Helper()
 	const session = "shell"
 	root := t.TempDir()
-	client := &ptyowner.Client{Root: root, InProcess: true}
+	client := &ptyowner.Client{Root: root, InProcess: managerPath == "", ManagerPath: managerPath}
 	owner := New(client, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -27,7 +36,7 @@ func TestWindowsShellSurvivesAttachmentLoss(t *testing.T) {
 
 	output := pty.Output()
 	done := pty.Done()
-	readUntil := func(marker string) {
+	readUntil := func(marker string) string {
 		t.Helper()
 		var text strings.Builder
 		for !strings.Contains(text.String(), marker) {
@@ -39,6 +48,7 @@ func TestWindowsShellSurvivesAttachmentLoss(t *testing.T) {
 				require.FailNow(t, "timed out waiting for shell", "%q", marker)
 			}
 		}
+		return text.String()
 	}
 	readUntil("ready")
 	require.NoError(t, pty.Write([]byte("set original=survived\r")))
@@ -62,7 +72,7 @@ func TestWindowsShellSurvivesAttachmentLoss(t *testing.T) {
 	default:
 	}
 	require.NoError(t, pty.Write([]byte("echo %original%-after\r")))
-	readUntil("survived-after")
+	require.NotContains(t, readUntil("survived-after"), "survived-before")
 	require.NoError(t, pty.Write([]byte("exit 7\r")))
 	select {
 	case <-done:

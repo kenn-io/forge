@@ -37,6 +37,7 @@ type LocalBackend interface {
 	KataTargetsAvailable() bool
 	AddWorkspaceTarget(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	ListWorkspaceTargets(context.Context, string) (WorkspaceTargets, error)
+	LookupWorkspaces(context.Context, WorkspaceLookupQuery) (WorkspaceLookupResult, error)
 	RemoveWorkspaceTarget(context.Context, string, string, int64) error
 	GetPullDiff(context.Context, ItemIdentity, bool) (Diff, error)
 	ListLaunchTargets(context.Context) ([]LaunchTarget, error)
@@ -571,7 +572,29 @@ type WorkspaceTarget struct {
 	Unavailable bool                 `json:"unavailable"`
 	Kata        *WorkspaceKataTarget `json:"kata,omitempty"`
 }
+
+type WorkspaceLookupQuery struct {
+	Item ItemIdentity
+}
+
+type WorkspaceMatch struct {
+	WorkspaceID      string   `json:"workspace_id"`
+	Status           string   `json:"status"`
+	ExternalWorktree bool     `json:"external_worktree"`
+	Roles            []string `json:"roles"`
+	Unknowns         []string `json:"unknowns"`
+}
+
+type WorkspaceLookupResult struct {
+	Source     workspaceLookupSourceInput `json:"source"`
+	Scope      string                     `json:"scope"`
+	ObservedAt string                     `json:"observed_at"`
+	Matches    []WorkspaceMatch           `json:"matches"`
+	Unknowns   []string                   `json:"unknowns"`
+}
+
 type WorkspaceTargets struct {
-	Targets       []WorkspaceTarget `json:"targets"`
-	KataAvailable bool              `json:"kata_available"`
+	Lookup        *WorkspaceLookupResult `json:"lookup,omitempty"`
+	Targets       []WorkspaceTarget      `json:"targets"`
+	KataAvailable bool                   `json:"kata_available"`
 }

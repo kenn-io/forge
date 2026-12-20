@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,7 +20,11 @@ import (
 func TestWorkspaceTargetUsesACPScopeOverHTTP(t *testing.T) {
 	assert := assert.New(t)
 	calls := 0
-	s := newMCPTestServer(t, &fakeBackend{addWorkspaceTargetFn: func(_ context.Context, id string, request WorkspaceTargetRequest) (WorkspaceTarget, error) {
+	var lookups atomic.Int32
+	s := newMCPTestServer(t, &fakeBackend{lookupWorkspacesFn: func(context.Context, WorkspaceLookupQuery) (WorkspaceLookupResult, error) {
+		lookups.Add(1)
+		return WorkspaceLookupResult{}, nil
+	}, addWorkspaceTargetFn: func(_ context.Context, id string, request WorkspaceTargetRequest) (WorkspaceTarget, error) {
 		calls++
 		assert.Equal("ws-chat", id)
 		assert.Equal(42, request.Item.Number)
@@ -51,6 +56,12 @@ func TestWorkspaceTargetUsesACPScopeOverHTTP(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(rejected.IsError)
 	assert.Equal(1, calls)
+	reverse, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kenn_forge_list_workspace_targets", Arguments: map[string]any{
+		"source": map[string]any{"type": "item", "item": spawnItemInput(testItemIdentity("pr", 42))},
+	}})
+	require.NoError(t, err)
+	assert.True(reverse.IsError)
+	assert.Zero(lookups.Load())
 }
 
 func TestWorkspaceTargetAcceptsTerminalWorkspaceID(t *testing.T) {
@@ -140,4 +151,78 @@ func TestWorkspaceKataToolFollowsAvailabilityOverHTTP(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, calls)
+}
+
+func TestWorkspaceLookupMCP(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	const tool = "kenn_forge_list_workspace_targets"
+	const cloudID = "5f0c6a1e-2b7d-4c3a-9e8f-0a1b2c3d4e5f"
+	item := itemRefInput{Type: "pr", Provider: "bitbucket", PlatformHost: "bitbucket.org", BitbucketRepositoryUUID: cloudID, Owner: "acme", Name: "widget", Number: 42}
+	source := map[string]any{"type": "item", "item": item}
+	var lookups, writes atomic.Int32
+	local := &fakeBackend{
+		lookupWorkspacesFn: func(_ context.Context, query WorkspaceLookupQuery) (WorkspaceLookupResult, error) {
+			lookups.Add(1)
+			assert.Equal(platform.RepositoryUUIDKey(uuid.MustParse(cloudID)), query.Item.RepoKey)
+			out := NewWorkspaceLookupResult(query.Item)
+			out.Matches = []WorkspaceMatch{
+				{WorkspaceID: "owner", Status: "ready", Roles: []string{"owner"}, Unknowns: []string{}},
+				{WorkspaceID: "tracker", Status: "creating", Roles: []string{"branch", "tracked"}, Unknowns: []string{}},
+			}
+			return out, nil
+		},
+		launchWorkspaceRuntimeFn: func(context.Context, string, string, string) (RuntimeSession, error) {
+			writes.Add(1)
+			return RuntimeSession{}, nil
+		},
+		getWorkspaceRuntimeFn: func(context.Context, string) (WorkspaceRuntime, error) { writes.Add(1); return WorkspaceRuntime{}, nil },
+		submitAgentMessageFn: func(context.Context, AgentMessageRequest) (AgentMessageResult, error) {
+			writes.Add(1)
+			return AgentMessageResult{}, nil
+		},
+		submitInitialMessageFn: func(context.Context, InitialMessageRequest) (InitialMessageStatus, error) {
+			writes.Add(1)
+			return InitialMessageStatus{}, nil
+		},
+		addWorkspaceTargetFn: func(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error) {
+			writes.Add(1)
+			return WorkspaceTarget{}, nil
+		},
+		removeWorkspaceTargetFn: func(context.Context, string, string, int64) error { writes.Add(1); return nil },
+	}
+	s := newMCPTestServer(t, NewFederatedBackend(&fakeBackend{}, local))
+	client := connectMCPTestSession(t, s)
+	for _, args := range []map[string]any{
+		{"workspace_id": "owner", "source": source},
+		{"workspace_id": "", "source": source},
+		{"source": map[string]any{"type": "issue", "item": item}},
+		{"source": map[string]any{"type": "item", "item": item, "kata": map[string]any{"daemon_id": "primary", "project_uid": "p", "issue_uid": "i"}}},
+		{"source": map[string]any{"type": "item", "item": map[string]any{"type": "issue", "number": 42}}},
+	} {
+		response, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		require.NoError(err)
+		assert.True(response.IsError)
+	}
+	assert.Zero(lookups.Load())
+	response, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"source": source}})
+	require.NoError(err)
+	require.False(response.IsError, toolResultText(response))
+	structured, err := json.Marshal(response.StructuredContent)
+	require.NoError(err)
+	assert.JSONEq(toolResultText(response), string(structured))
+	var out WorkspaceTargets
+	require.NoError(json.Unmarshal(structured, &out))
+	require.NotNil(out.Lookup)
+	assert.Equal("local", out.Lookup.Scope)
+	_, err = time.Parse(time.RFC3339, out.Lookup.ObservedAt)
+	require.NoError(err)
+	assert.JSONEq(`{"targets":[],"kata_available":false,"lookup":{
+		"source":{"type":"item","item":{"type":"pr","provider":"bitbucket","platform_host":"bitbucket.org","bitbucket_repository_uuid":"`+cloudID+`","owner":"acme","name":"widget","number":42}},
+		"scope":"local","observed_at":"`+out.Lookup.ObservedAt+`","unknowns":[],
+		"matches":[{"workspace_id":"owner","status":"ready","external_worktree":false,"roles":["owner"],"unknowns":[]},
+			{"workspace_id":"tracker","status":"creating","external_worktree":false,"roles":["branch","tracked"],"unknowns":[]}]
+	}}`, string(structured))
+	assert.Equal(int32(1), lookups.Load())
+	assert.Zero(writes.Load())
 }

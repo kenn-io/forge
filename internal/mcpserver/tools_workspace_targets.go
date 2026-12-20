@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -11,7 +12,12 @@ import (
 type (
 	workspaceScopeKey     struct{}
 	workspaceTargetsInput struct {
-		WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"omit in Forge ACP sessions"`
+		WorkspaceID *string                     `json:"workspace_id,omitempty" jsonschema:"omit in Forge ACP sessions"`
+		Source      *workspaceLookupSourceInput `json:"source,omitempty" jsonschema:"instead of workspace_id outside Forge ACP sessions"`
+	}
+	workspaceLookupSourceInput struct {
+		Type string       `json:"type" jsonschema:"item"`
+		Item itemRefInput `json:"item"`
 	}
 )
 
@@ -54,7 +60,7 @@ func workspaceScope(ctx context.Context, id string) (string, error) {
 // A successful tracking write must not fail on additional response properties.
 func (s *Server) registerWorkspaceTargetTools() {
 	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_add_workspace_target", OutputSchema: map[string]any{"type": "object"}, Description: "Track a PR or issue right after you create it or start work on it; every PR in a stack. The workspace's own item is already tracked. A successful add needs no confirming list. Tracking never changes the workspace owner or push destination."}, wrapTool(s.addWorkspaceTarget))
-	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_list_workspace_targets", OutputSchema: map[string]any{"type": "object"}, Description: "List this workspace's owning item and tracked PRs, issues and Kata tasks; when you do not know which PR or issue this workspace is for, call it instead of gh pr view."}, wrapTool(s.listWorkspaceTargets))
+	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_list_workspace_targets", OutputSchema: map[string]any{"type": "object"}, Description: "List this workspace's owning item and tracked PRs, issues and Kata tasks; when you do not know which PR or issue this workspace is for, call it instead of gh pr view. Outside Forge ACP sessions, pass source {type: item, item: <repository-qualified PR or issue>} instead of workspace_id to find visible local workspaces. Roles are owner, branch (recorded PR association) and tracked (explicit link). This read never opens a chat or attaches a runtime."}, wrapTool(s.listWorkspaceTargets))
 	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_remove_workspace_target", Description: "Remove an explicit tracking link by type and ID; never closes the item."}, wrapTool(s.removeWorkspaceTarget))
 }
 
@@ -95,8 +101,40 @@ func (s *Server) addWorkspaceKataTarget(ctx context.Context, in addWorkspaceKata
 	return s.backend.AddWorkspaceTarget(ctx, id, WorkspaceTargetRequest{Kata: &WorkspaceKataTarget{DaemonID: in.DaemonID, ProjectUID: in.ProjectUID, IssueUID: in.IssueUID}})
 }
 
+// NewWorkspaceLookupResult records the resolved item in the same form the tool accepts.
+func NewWorkspaceLookupResult(item ItemIdentity) WorkspaceLookupResult {
+	return WorkspaceLookupResult{
+		Source:     workspaceLookupSourceInput{Type: "item", Item: spawnItemInput(item)},
+		Scope:      "local",
+		ObservedAt: formatMCPTime(time.Now()),
+		Matches:    []WorkspaceMatch{},
+		Unknowns:   []string{},
+	}
+}
+
 func (s *Server) listWorkspaceTargets(ctx context.Context, in workspaceTargetsInput) (WorkspaceTargets, error) {
-	id, err := workspaceScope(ctx, in.WorkspaceID)
+	if in.Source != nil {
+		if scoped, _ := ctx.Value(workspaceScopeKey{}).(string); scoped != "" || in.WorkspaceID != nil {
+			return WorkspaceTargets{}, FieldError("source", "source cannot be used with workspace_id or in a Forge ACP session")
+		}
+		if strings.TrimSpace(in.Source.Type) != "item" {
+			return WorkspaceTargets{}, FieldError("source.type", "source.type must be item")
+		}
+		item, err := s.itemIdentity(ctx, in.Source.Item, "source.item.")
+		if err != nil {
+			return WorkspaceTargets{}, err
+		}
+		lookup, err := s.backend.LookupWorkspaces(ctx, WorkspaceLookupQuery{Item: item})
+		if err != nil {
+			return WorkspaceTargets{}, err
+		}
+		return WorkspaceTargets{Targets: []WorkspaceTarget{}, KataAvailable: s.backend.KataTargetsAvailable(), Lookup: &lookup}, nil
+	}
+	var workspaceID string
+	if in.WorkspaceID != nil {
+		workspaceID = *in.WorkspaceID
+	}
+	id, err := workspaceScope(ctx, workspaceID)
 	if err != nil {
 		return WorkspaceTargets{}, err
 	}

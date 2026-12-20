@@ -11,6 +11,7 @@ import (
 )
 
 type fakeBackend struct {
+	lookupWorkspacesFn           func(context.Context, WorkspaceLookupQuery) (WorkspaceLookupResult, error)
 	kataTargetsAvailableFn       func() bool
 	addWorkspaceTargetFn         func(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	listWorkspaceTargetsFn       func(context.Context, string) (WorkspaceTargets, error)
@@ -307,4 +308,11 @@ func (b *fakeBackend) RemoveWorkspaceTarget(ctx context.Context, id, kind string
 		return b.removeWorkspaceTargetFn(ctx, id, kind, targetID)
 	}
 	return nil
+}
+
+func (b *fakeBackend) LookupWorkspaces(ctx context.Context, query WorkspaceLookupQuery) (WorkspaceLookupResult, error) {
+	if b.lookupWorkspacesFn != nil {
+		return b.lookupWorkspacesFn(ctx, query)
+	}
+	return NewWorkspaceLookupResult(query.Item), nil
 }

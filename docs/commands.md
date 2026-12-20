@@ -148,6 +148,23 @@ file.
 
 ## Set up and manage a fleet
 
+Use the local daemon's Fleet snapshot to see which operations and workloads
+are visible from this machine. Add `--include-peers` for the same view of peers
+that this daemon can show in Fleet. The CLI never connects directly to a peer.
+
+```sh
+kenn-forge fleet capacity
+kenn-forge fleet capacity --include-peers --json
+```
+
+The table shows workspace write, worktree creation and session creation
+availability. Counts cover distinct listed runtimes that are running, starting
+or in another unrecognized state. They exclude parked, exited and failed
+sessions. A tmux poll older than 30 seconds is stale. Some rows can survive
+a missed poll. Unknown counts appear as `?` (`null` in JSON), including devbox
+work viewed from a spoke. An incomplete snapshot can omit entire machines.
+Use `--timeout` to change the 30-second request timeout.
+
 Configure a hub or spoke and manage fleet enrollment:
 
 ```sh

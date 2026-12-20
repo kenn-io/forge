@@ -1,5 +1,7 @@
 package fleet
 
+import "go.kenn.io/forge/internal/federation"
+
 // PeerResult is the hub's fetch result for one enrolled member.
 // NodeID comes from enrollment and remains authoritative over self-reported
 // payload fields.
@@ -31,9 +33,11 @@ func BuildNeutralAggregate(local RawSnapshot, members []PeerResult) NeutralSnaps
 		Workspaces:            stampedWorkspaces(local.Workspaces, string(local.NodeID)),
 	}
 
-	seen := map[NodeID]bool{local.NodeID: true}
+	seen := map[NodeID]int{local.NodeID: 0}
 	for _, member := range members {
-		if seen[member.NodeID] {
+		if previous, ok := seen[member.NodeID]; ok {
+			// Neither side of an ambiguous identity can supply measurements.
+			out.Hosts[previous].Capacity = nil
 			duplicate := member
 			duplicate.Reachable = false
 			message := "duplicate node ID " + string(member.NodeID)
@@ -41,7 +45,7 @@ func BuildNeutralAggregate(local RawSnapshot, members []PeerResult) NeutralSnaps
 			out.Hosts = append(out.Hosts, neutralMemberHost(duplicate))
 			continue
 		}
-		seen[member.NodeID] = true
+		seen[member.NodeID] = len(out.Hosts)
 		if !member.Reachable || member.Raw == nil {
 			out.Hosts = append(out.Hosts, neutralMemberHost(member))
 			continue
@@ -71,6 +75,7 @@ func neutralLocalHost(raw RawSnapshot, role Role) NeutralHost {
 	}
 	return NeutralHost{
 		NodeID: raw.NodeID, FederationRole: role, Name: name,
+		Capacity: raw.Host.Capacity,
 		Hostname: raw.Host.Hostname, BaseURL: raw.BaseURL,
 		Platform:  raw.Host.Platform,
 		Reachable: true, PlatformAuthenticated: raw.PlatformAuthenticated,
@@ -104,6 +109,9 @@ func neutralMemberHost(member PeerResult) NeutralHost {
 	}
 	if member.Raw == nil {
 		return host
+	}
+	if host.Reachable && host.Error == nil && role == RoleSpoke && member.Raw.NodeID == member.NodeID && federation.ValidNodeID(string(member.NodeID)) {
+		host.Capacity = member.Raw.Host.Capacity
 	}
 	host.Platform = member.Raw.Host.Platform
 	host.Hostname = member.Raw.Host.Hostname

@@ -33,7 +33,7 @@ func TestFleetCapacityProjectedWorkload(t *testing.T) {
 		assert.Equal(t, "Bearer capacity-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"aggregateIncomplete":true,"hosts":[
-  {"id":"b","nodeID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","kind":"remote","federationRole":"hub","name":"same","reachable":true},
+  {"id":"b","nodeID":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","kind":"remote","federationRole":"hub","name":"same","reachable":true,"capacity":{"sampledAt":"2020-01-01T12:00:00Z","logicalCPUs":8}},
   {"id":"a","nodeID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"self","federationRole":"spoke","name":"same","reachable":true,"tmuxLastPolledAt":"2020-01-01T00:00:00Z","operationAvailability":{"sessionEnsure":{"available":false},"workspaceWrite":{"available":true}}},
   {"id":"c","nodeID":"cccccccccccccccccccccccccccccccc","kind":"remote","reachable":false,"error":"/private/canary"},
   {"id":"d","nodeID":"devbox:worker","kind":"devbox","federationRole":"devbox","reachable":true,"tmuxLastPolledAt":"2021-01-01T00:00:00Z"}],
@@ -49,11 +49,13 @@ func TestFleetCapacityProjectedWorkload(t *testing.T) {
 	var got struct {
 		AggregateIncomplete bool `json:"aggregateIncomplete"`
 		Hosts               []struct {
-			NodeID     string           `json:"nodeID"`
-			Workload   any              `json:"workload"`
-			Reason     string           `json:"reason"`
-			Operations map[string]*bool `json:"operationAvailability"`
-			TmuxState  string           `json:"tmuxState"`
+			NodeID        string           `json:"nodeID"`
+			Workload      any              `json:"workload"`
+			Reason        string           `json:"reason"`
+			Operations    map[string]*bool `json:"operationAvailability"`
+			TmuxState     string           `json:"tmuxState"`
+			CapacityState string           `json:"capacityState"`
+			Capacity      any              `json:"capacity"`
 		} `json:"hosts"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -68,6 +70,9 @@ func TestFleetCapacityProjectedWorkload(t *testing.T) {
 	assert.Nil(t, d.Workload)
 	assert.Equal(t, "summaryOnly", d.Reason)
 	assert.Equal(t, "unknown", d.TmuxState)
+	assert.Equal(t, "unknown", a.CapacityState)
+	assert.Equal(t, "stale", b.CapacityState)
+	assert.Nil(t, b.Capacity)
 	assert.Equal(t, "stale", a.TmuxState)
 	assert.Equal(t, map[string]*bool{"workspaceWrite": new(true), "sessionEnsure": new(false), "worktreeCreate": nil}, a.Operations)
 	out, err = runCapacity(t, cfg)
@@ -172,4 +177,83 @@ func TestFleetCapacityMissingObservations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, report.Hosts[0].Workload)
 	assert.Equal(t, "error", report.Hosts[0].Reason)
+}
+
+func TestFleetCapacityFreshness(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 30, 0, time.UTC)
+	for _, tc := range []struct {
+		name, at, state, reason string
+		age                     *float64
+	}{
+		{"zero", "2026-01-01T12:00:00Z", "fresh", "", new(30.0)},
+		{"skew", "2026-01-01T12:00:35Z", "fresh", "", new(-5.0)},
+		{"old", "2026-01-01T11:59:59Z", "stale", "", new(31.0)},
+		{"future", "2026-01-01T12:00:36Z", "unknown", "future", new(-6.0)},
+		{"invalid", "/private/canary", "unknown", "invalidTime", nil},
+		{"absent", "", "unknown", "notReported", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := generated.HostSummary{
+				NodeID: strings.Repeat("a", 32), ID: "a", Reachable: true, Kind: "self",
+				FederationRole: "spoke", TmuxLastPolledAt: new(now.Format(time.RFC3339)),
+			}
+			if tc.at != "" {
+				host.Capacity = &generated.HostCapacity{
+					SampledAt: tc.at, LogicalCPUs: new(int64(4)), Load1: new(0.0),
+					MemoryAvailableBytes: new(int64(0)), MemoryTotalBytes: new(int64(100)),
+				}
+			}
+			report, err := capacityReportFor(generated.Snapshot{Hosts: []generated.HostSummary{host}}, now, false)
+			require.NoError(t, err)
+			require.Len(t, report.Hosts, 1)
+			row := report.Hosts[0]
+			assert.Equal(t, "fresh", row.TmuxState)
+			assert.Equal(t, tc.state, row.CapacityState)
+			assert.Equal(t, tc.reason, row.CapacityReason)
+			assert.Equal(t, tc.age, row.CapacityAgeSeconds)
+			if tc.age != nil {
+				require.NotNil(t, row.CapacitySampledAt)
+				assert.Equal(t, tc.at, row.CapacitySampledAt.Format(time.RFC3339))
+			} else {
+				assert.Nil(t, row.CapacitySampledAt)
+			}
+			if tc.state != "fresh" {
+				assert.Nil(t, row.Capacity)
+				return
+			}
+			require.NotNil(t, row.Capacity)
+			assert.Equal(t, new(0.0), row.Capacity.Load1)
+			assert.Equal(t, new(int64(0)), row.Capacity.MemoryAvailableBytes)
+			var buf bytes.Buffer
+			require.NoError(t, writeCapacity(&buf, report, true))
+			assert.Contains(t, buf.String(), `"memoryAvailableBytes":0`)
+			assert.Contains(t, buf.String(), `"load1":0`)
+			buf.Reset()
+			require.NoError(t, writeCapacity(&buf, report, false))
+			assert.Contains(t, buf.String(), tc.at)
+			assert.Contains(t, buf.String(), "0/100")
+		})
+	}
+}
+
+func TestFleetCapacityPartialAndPrivate(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 30, 0, time.UTC)
+	sample := &generated.HostCapacity{SampledAt: now.Format(time.RFC3339), LogicalCPUs: new(int64(4)), Load1: new(-1.0), MemoryAvailableBytes: new(int64(100)), MemoryTotalBytes: new(int64(90))}
+	self := generated.HostSummary{Kind: "self", FederationRole: "hub", ID: "a", NodeID: strings.Repeat("a", 32), Reachable: true, Capacity: sample}
+	devbox := generated.HostSummary{Kind: "devbox", FederationRole: "devbox", ID: "b", NodeID: "devbox:test", Reachable: true, Capacity: sample}
+	offline := generated.HostSummary{Kind: "remote", FederationRole: "spoke", ID: "c", NodeID: strings.Repeat("c", 32), Capacity: sample}
+	report, err := capacityReportFor(generated.Snapshot{Hosts: []generated.HostSummary{self, devbox, offline}, Sessions: []generated.SessionSummary{}}, now, true)
+	require.NoError(t, err)
+	require.Len(t, report.Hosts, 3)
+	row := report.Hosts[0]
+	assert.Equal(t, "partial", row.CapacityState)
+	require.NotNil(t, row.Capacity)
+	assert.Nil(t, row.Capacity.Load1)
+	assert.Nil(t, row.Capacity.MemoryTotalBytes)
+	assert.Nil(t, row.Capacity.MemoryAvailableBytes)
+	assert.Equal(t, new(int64(4)), row.Capacity.LogicalCPUs)
+	for _, h := range report.Hosts[1:] {
+		assert.Nil(t, h.Capacity)
+		assert.Nil(t, h.CapacitySampledAt)
+	}
 }

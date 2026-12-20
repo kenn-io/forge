@@ -15,12 +15,12 @@ func TestBuildNeutralAggregateStampsNodeIDsAndRetainsDegradedMembers(t *testing.
 	downID := NodeID("cccccccccccccccccccccccccccccccc")
 	local := RawSnapshot{
 		ProtocolVersion: 3, NodeID: localID,
-		Host:     RawHost{Hostname: "studio"},
+		Host:     RawHost{Hostname: "studio", Capacity: &HostCapacity{LogicalCPUs: new(2)}},
 		Projects: []RawProject{{ScopedKey: "repo:/a", Name: "a"}},
 	}
 	member := RawSnapshot{
 		ProtocolVersion: 3, NodeID: memberID,
-		Host:     RawHost{Hostname: "mbp"},
+		Host:     RawHost{Hostname: "mbp", Capacity: &HostCapacity{LogicalCPUs: new(4)}},
 		Projects: []RawProject{{ScopedKey: "repo:/b", Name: "b"}},
 	}
 	timeout := "timeout"
@@ -36,6 +36,10 @@ func TestBuildNeutralAggregateStampsNodeIDsAndRetainsDegradedMembers(t *testing.
 	assert.Equal(string(localID), aggregate.Projects[0].HostKey)
 	assert.Equal(string(memberID), aggregate.Projects[1].HostKey)
 	require.Len(aggregate.Hosts, 4)
+	assert.Equal(local.Host.Capacity, aggregate.Hosts[0].Capacity)
+	assert.Nil(aggregate.Hosts[1].Capacity, "neither duplicate can supply measurements")
+	assert.Nil(aggregate.Hosts[2].Capacity)
+	assert.Nil(aggregate.Hosts[3].Capacity)
 	assert.False(aggregate.Hosts[2].Reachable)
 	assert.Equal("timeout", *aggregate.Hosts[2].Error)
 	assert.False(aggregate.Hosts[3].Reachable)
@@ -48,7 +52,7 @@ func TestBuildNeutralAggregateRejectsSelfReportedNodeMismatch(t *testing.T) {
 	enrolledID := NodeID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 	reportedID := NodeID("cccccccccccccccccccccccccccccccc")
 	member := RawSnapshot{
-		ProtocolVersion: 3, NodeID: reportedID,
+		ProtocolVersion: 3, NodeID: reportedID, Host: RawHost{Capacity: &HostCapacity{LogicalCPUs: new(6)}},
 		Projects: []RawProject{{ScopedKey: "repo:/member"}},
 	}
 	aggregate := BuildNeutralAggregate(
@@ -60,6 +64,7 @@ func TestBuildNeutralAggregateRejectsSelfReportedNodeMismatch(t *testing.T) {
 	assert.False(aggregate.Hosts[1].Reachable)
 	assert.Contains(*aggregate.Hosts[1].Error, "does not match enrollment")
 	assert.Empty(aggregate.Projects)
+	assert.Nil(aggregate.Hosts[1].Capacity)
 }
 
 func TestBuildNeutralAggregatePreservesMemberTerminalFacts(t *testing.T) {
@@ -94,4 +99,29 @@ func TestBuildNeutralAggregatePreservesMemberTerminalFacts(t *testing.T) {
 	require.Len(aggregate.Worktrees, 1)
 	assert.Equal(SessionBackendLocalPTY, aggregate.Worktrees[0].SessionBackend)
 	assert.Equal(string(memberID), aggregate.Worktrees[0].HostKey)
+}
+
+func TestHostCapacityRejectsUntrustedSources(t *testing.T) {
+	local := RawSnapshot{NodeID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	for _, tc := range []struct {
+		name string
+		id   NodeID
+		role Role
+		err  *string
+	}{
+		{"devbox", "devbox:test", RoleDevbox, nil},
+		{"invalid", "hostname", RoleSpoke, nil},
+		{"error", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", RoleSpoke, new("failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := RawSnapshot{NodeID: tc.id, Host: RawHost{Capacity: &HostCapacity{LogicalCPUs: new(4)}}}
+			aggregate := BuildNeutralAggregate(local, []PeerResult{{NodeID: tc.id, Role: tc.role, Err: tc.err, Reachable: true, Raw: &raw}})
+			require.Len(t, aggregate.Hosts, 2)
+			assert.Nil(t, aggregate.Hosts[1].Capacity)
+			aggregate.Hosts[1].Capacity = raw.Host.Capacity
+			view := ProjectForObserver(aggregate, local, Observer{Role: RoleSpoke, NodeID: local.NodeID})
+			require.Len(t, view.Hosts, 2)
+			assert.Nil(t, view.Hosts[1].Capacity)
+		})
+	}
 }

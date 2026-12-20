@@ -776,6 +776,39 @@ from the hub, two from a spoke.
 If the hub goes down, a spoke still works for its own workspaces, though it
 cannot reach other members' workspaces or show current hub-owned provider data.
 
+### Check workload and host readings
+
+Run `kenn-forge fleet capacity` for this machine or add `--include-peers`
+to include the machines visible from this daemon. Add `--json` for scripts.
+The command makes one authenticated request to the local daemon. A spoke
+gets its peers through its hub and sees unknown workload on the hub's
+devboxes. Unreachable hosts, missing session lists and ambiguous identities
+also have unknown counts. A zero count means the snapshot lists no matching
+runtimes. It says nothing about other processes on that machine.
+
+Host readings are off by default. To share them, add
+`report_host_capacity = true` to the existing `[fleet]` section of each
+enabled Linux or macOS daemon you want to measure. This shares that
+machine's readings with everyone who can read its Fleet snapshots, including
+other members through the hub. Setting it on the hub enables only the hub's
+own readings. Remove the setting to stop sampling on the next config reload.
+
+Each local snapshot samples logical CPU count, one-minute load average and
+total and available physical memory in bytes. Linux uses the kernel's
+available-memory estimate when present, otherwise a fallback estimate.
+On macOS, available memory is the sum of free and inactive pages. These are
+host-wide observations. Container limits and execution quotas can be lower.
+Forge never chooses a target or changes permissions based on this report.
+
+`readAt` is the CLI receipt time. `capacitySampledAt` is the source time.
+Both use UTC. The signed `capacityAgeSeconds` is their difference, so clock
+skew can affect it. The CLI accepts readings up to five seconds ahead and
+marks readings older than 30 seconds stale. It withholds measurements for
+stale, invalid or further-ahead samples. Partial samples retain valid
+metrics, including zero. Older daemons, unsupported systems and daemons
+with reporting off can all omit the sample. Workloads and permissions
+remain visible independently.
+
 ### Choose where new workspaces run
 
 To set the fleet member where new workspaces from a Forge UI run by default,

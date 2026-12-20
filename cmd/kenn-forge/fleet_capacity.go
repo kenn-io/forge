@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -32,17 +33,22 @@ type capacityReport struct {
 }
 
 type capacityHost struct {
-	NodeID                string           `json:"nodeID"`
-	Kind                  string           `json:"kind"`
-	FederationRole        string           `json:"federationRole"`
-	Platform              string           `json:"platform"`
-	Reachable             bool             `json:"reachable"`
-	TerminalBackend       string           `json:"terminalBackend"`
-	OperationAvailability map[string]*bool `json:"operationAvailability"`
-	Workload              *visibleWorkload `json:"workload"`
-	Reason                string           `json:"reason,omitempty"`
-	TmuxPolledAt          *time.Time       `json:"tmuxPolledAt"`
-	TmuxState             string           `json:"tmuxState"`
+	NodeID                string            `json:"nodeID"`
+	Kind                  string            `json:"kind"`
+	FederationRole        string            `json:"federationRole"`
+	Platform              string            `json:"platform"`
+	Reachable             bool              `json:"reachable"`
+	TerminalBackend       string            `json:"terminalBackend"`
+	OperationAvailability map[string]*bool  `json:"operationAvailability"`
+	Workload              *visibleWorkload  `json:"workload"`
+	Reason                string            `json:"reason,omitempty"`
+	TmuxPolledAt          *time.Time        `json:"tmuxPolledAt"`
+	TmuxState             string            `json:"tmuxState"`
+	CapacityState         string            `json:"capacityState"`
+	CapacityReason        string            `json:"capacityReason,omitempty"`
+	CapacitySampledAt     *time.Time        `json:"capacitySampledAt"`
+	CapacityAgeSeconds    *float64          `json:"capacityAgeSeconds"`
+	Capacity              *capacityReadings `json:"capacity"`
 }
 
 type visibleWorkload struct {
@@ -56,7 +62,7 @@ func newFleetCapacityCommand(options fleetCLIOptions) *cobra.Command {
 	var timeout time.Duration
 	var peers, asJSON bool
 	cmd := &cobra.Command{
-		Use: "capacity", Short: "Show visible workloads and operation availability", Args: cobra.NoArgs,
+		Use: "capacity", Short: "Show visible workloads, operations and optional host readings", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
@@ -154,6 +160,7 @@ func capacityReportFor(s generated.Snapshot, now time.Time, peers bool) (capacit
 			row.TmuxPolledAt = nil
 			row.TmuxState = "unknown"
 		}
+		row.setCapacity(h, now)
 		report.Hosts = append(report.Hosts, row)
 	}
 	slices.SortStableFunc(report.Hosts, func(a, b capacityHost) int { return strings.Compare(a.NodeID, b.NodeID) })
@@ -276,5 +283,101 @@ func writeCapacity(w io.Writer, report capacityReport, asJSON bool) error {
 			capacityValue(ops[fleet.OpWorkspaceWrite]), capacityValue(ops[fleet.OpWorktreeCreate]), capacityValue(ops[fleet.OpSessionEnsure]),
 			work, h.TmuxState, poll)
 	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintln(tw, "\nNODE\tCPUS\tLOAD1\tAVAILABLE/TOTAL (BYTES)\tHOST SAMPLE\tAGE (S)\tSAMPLED AT")
+	for _, row := range report.Hosts {
+		fmt.Fprintf(tw, "%s\t%s\n", capacityLabel(row.NodeID), row.readingColumns())
+	}
 	return tw.Flush()
+}
+
+// Keep receipt time independent of producer clocks. A small negative age is
+// visible to the caller even when the reading falls within the skew allowance.
+func (row *capacityHost) setCapacity(h generated.HostSummary, now time.Time) {
+	row.CapacityState = "unknown"
+	switch {
+	case row.Reason != "" && row.Reason != "missing":
+		row.CapacityReason = row.Reason
+		return
+	case isCapacityDevbox(h):
+		row.CapacityReason = "devbox"
+		return
+	case row.FederationRole == "" || row.Kind == "":
+		row.CapacityReason = "ambiguous"
+		return
+	case h.Capacity == nil:
+		row.CapacityReason = "notReported"
+		return
+	}
+	c := *h.Capacity
+	at, err := time.Parse(time.RFC3339, c.SampledAt)
+	if err != nil || at.IsZero() {
+		row.CapacityReason = "invalidTime"
+		return
+	}
+	row.CapacitySampledAt = new(at.UTC())
+	age := now.Sub(at)
+	row.CapacityAgeSeconds = new(age.Seconds())
+	switch {
+	case age < -5*time.Second:
+		row.CapacityReason = "future"
+		return
+	case age > capacityStaleAfter:
+		row.CapacityState = "stale"
+		return
+	}
+	if c.LogicalCPUs != nil && *c.LogicalCPUs <= 0 {
+		c.LogicalCPUs = nil
+	}
+	if c.Load1 != nil && (*c.Load1 < 0 || math.IsNaN(*c.Load1) || math.IsInf(*c.Load1, 0)) {
+		c.Load1 = nil
+	}
+	if c.MemoryTotalBytes == nil || c.MemoryAvailableBytes == nil ||
+		*c.MemoryTotalBytes <= 0 || *c.MemoryAvailableBytes < 0 ||
+		*c.MemoryAvailableBytes > *c.MemoryTotalBytes {
+		c.MemoryAvailableBytes, c.MemoryTotalBytes = nil, nil
+	}
+	if c.LogicalCPUs == nil && c.Load1 == nil && c.MemoryTotalBytes == nil {
+		row.CapacityReason = "invalidMetrics"
+		return
+	}
+	row.CapacityState = "fresh"
+	if c.LogicalCPUs == nil || c.Load1 == nil || c.MemoryTotalBytes == nil {
+		row.CapacityState = "partial"
+	}
+	row.Capacity = &capacityReadings{
+		LogicalCPUs: c.LogicalCPUs, Load1: c.Load1,
+		MemoryAvailableBytes: c.MemoryAvailableBytes, MemoryTotalBytes: c.MemoryTotalBytes,
+	}
+}
+
+type capacityReadings struct {
+	LogicalCPUs          *int64   `json:"logicalCPUs,omitempty"`
+	Load1                *float64 `json:"load1,omitempty"`
+	MemoryAvailableBytes *int64   `json:"memoryAvailableBytes,omitempty"`
+	MemoryTotalBytes     *int64   `json:"memoryTotalBytes,omitempty"`
+}
+
+func (row capacityHost) readingColumns() string {
+	var readings capacityReadings
+	if row.Capacity != nil {
+		readings = *row.Capacity
+	}
+	state := row.CapacityState
+	if row.CapacityReason != "" {
+		state = "? (" + row.CapacityReason + ")"
+	}
+	at := "?"
+	if row.CapacitySampledAt != nil {
+		at = row.CapacitySampledAt.Format(time.RFC3339Nano)
+	}
+	age := "?"
+	if row.CapacityAgeSeconds != nil {
+		age = fmt.Sprintf("%.1f", *row.CapacityAgeSeconds)
+	}
+	return fmt.Sprintf("%s\t%s\t%s/%s\t%s\t%s\t%s",
+		capacityValue(readings.LogicalCPUs), capacityValue(readings.Load1),
+		capacityValue(readings.MemoryAvailableBytes), capacityValue(readings.MemoryTotalBytes), state, age, at)
 }

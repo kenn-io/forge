@@ -46,7 +46,17 @@ func (r RepositoryIdentity) ProviderIdentity() platform.RepositoryIdentity {
 
 // ---- raw layer (scoped keys, no UUIDs; spoke-to-hub wire shape) ----
 
+// HostCapacity records OS observations at the producer, independent of execution quotas.
+type HostCapacity struct {
+	SampledAt            string   `json:"sampledAt" doc:"UTC source time (RFC3339)."`
+	LogicalCPUs          *int     `json:"logicalCPUs,omitempty" doc:"Logical processors reported by the host OS."`
+	Load1                *float64 `json:"load1,omitempty" doc:"One-minute load average."`
+	MemoryAvailableBytes *uint64  `json:"memoryAvailableBytes,omitempty" doc:"Estimated available physical memory in bytes."`
+	MemoryTotalBytes     *uint64  `json:"memoryTotalBytes,omitempty" doc:"Total physical memory in bytes."`
+}
+
 type RawHost struct {
+	Capacity         *HostCapacity     `json:"capacity,omitempty"`
 	Hostname         string            `json:"hostname"`
 	Platform         string            `json:"platform"` // "linux" | "macos"
 	Version          string            `json:"version,omitempty"`
@@ -261,6 +271,7 @@ type RawWorkspaceKata struct {
 // NeutralHost is one host record in the hub's observer-independent
 // aggregate. It carries source facts, never projected kind or permissions.
 type NeutralHost struct {
+	Capacity              *HostCapacity     `json:"capacity,omitempty"`
 	Maintenance           bool              `json:"maintenance,omitempty"`
 	NodeID                NodeID            `json:"nodeID"`
 	FederationRole        Role              `json:"federationRole"`
@@ -372,6 +383,7 @@ type Snapshot struct {
 }
 
 type HostSummary struct {
+	Capacity              *HostCapacity                        `json:"capacity,omitempty"`
 	ID                    string                               `json:"id"`
 	ConfigKey             string                               `json:"configKey"`
 	NodeID                string                               `json:"nodeID"`

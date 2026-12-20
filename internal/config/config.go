@@ -1203,6 +1203,8 @@ type Fleet struct {
 	// DeclaredSpokes is operator-owned; Forge never writes it. Members holds
 	// the enrolled state Forge records for declared and CLI-enrolled spokes.
 	DeclaredSpokes []FleetDeclaredSpoke `toml:"declared_spokes,omitempty" json:"-"`
+	// ReportHostCapacity shares this daemon's OS readings with Fleet snapshot readers.
+	ReportHostCapacity bool `toml:"report_host_capacity,omitempty" json:"-"`
 }
 
 func (f *Fleet) RoleOrDefault() FleetRole {

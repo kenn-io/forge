@@ -78,6 +78,7 @@ import type {
   GetFleetWorkspaceFilesDefaultOne,
   GetFleetWorkspaceFilesParams,
   GetFleetWorkspaceFilesPathParameters,
+  GetFleetWorkspaceParams,
   GetFleetWorkspacePathParameters,
   GetFleetWorkspaceRuntimeDefaultOne,
   GetFleetWorkspaceRuntimeParams,
@@ -1867,8 +1868,23 @@ export const deleteFleetWorkspace = async (
   });
 };
 
-export const getGetFleetWorkspaceUrl = ({ hostKey, id }: GetFleetWorkspacePathParameters) => {
-  return `/fleet/hosts/${encodeURIComponent(String(hostKey))}/workspaces/${encodeURIComponent(String(id))}`;
+export const getGetFleetWorkspaceUrl = (
+  { hostKey, id }: GetFleetWorkspacePathParameters,
+  params?: GetFleetWorkspaceParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/fleet/hosts/${encodeURIComponent(String(hostKey))}/workspaces/${encodeURIComponent(String(id))}?${stringifiedParams}`
+    : `/fleet/hosts/${encodeURIComponent(String(hostKey))}/workspaces/${encodeURIComponent(String(id))}`;
 };
 
 /**
@@ -1876,9 +1892,10 @@ export const getGetFleetWorkspaceUrl = ({ hostKey, id }: GetFleetWorkspacePathPa
  */
 export const getFleetWorkspace = async (
   { hostKey, id }: GetFleetWorkspacePathParameters,
+  params?: GetFleetWorkspaceParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<GetFleetWorkspaceDefaultOne> => {
-  return orvalFetch<GetFleetWorkspaceDefaultOne>(getGetFleetWorkspaceUrl({ hostKey, id }), {
+  return orvalFetch<GetFleetWorkspaceDefaultOne>(getGetFleetWorkspaceUrl({ hostKey, id }, params), {
     ...options,
     method: "GET",
   });

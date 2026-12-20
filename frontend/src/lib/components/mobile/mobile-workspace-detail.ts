@@ -16,7 +16,7 @@ export function loadMobileWorkspaceDetail(
         ? client.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7), id: workspaceId }, undefined, {
             signal,
           })
-        : client.FleetService.getFleetWorkspace({ hostKey: hostKey, id: workspaceId }, { signal }),
+        : client.FleetService.getFleetWorkspace({ hostKey, id: workspaceId }, undefined, { signal }),
     ).pipe(Effect.flatMap((payload) => decodeWorkspaceDetail(payload, hostKey)));
   }
   return executeGeneratedApiRequest("load mobile workspace", (client, signal) =>

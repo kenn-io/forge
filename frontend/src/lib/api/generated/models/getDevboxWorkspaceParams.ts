@@ -3,6 +3,10 @@
  */
 
 export type GetDevboxWorkspaceParams = {
+  /** Observe the current branch, HEAD and changed paths. */
+  changes?: boolean;
+  /** With changes, include paths differing from this full ancestor commit ID. */
+  changes_base?: string;
   /** Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks */
   pr_head?: string;
 };

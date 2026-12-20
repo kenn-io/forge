@@ -1865,6 +1865,36 @@ components:
         - dependencies
         - features
       type: object
+    ChangeObservation:
+      additionalProperties: false
+      properties:
+        base:
+          type: string
+        base_reason:
+          type: string
+        branch:
+          description: Current local branch. Omitted for detached HEAD or unavailable observations.
+          type: string
+        committed_paths:
+          description: Paths differing between the requested ancestor and observed HEAD.
+          items:
+            type: string
+          type: array
+        head:
+          type: string
+        observed_at:
+          format: date-time
+          type: string
+        paths:
+          description: Staged, unstaged and untracked names, excluding ignored files and submodules.
+          items:
+            type: string
+          type: array
+        reason:
+          type: string
+      required:
+        - observed_at
+      type: object
     CheckDetail:
       additionalProperties: false
       properties:
@@ -14067,6 +14097,9 @@ components:
         branch_upstream_missing:
           description: True when the current branch has an origin upstream configured but its local remote-tracking ref is absent; clients may offer Push so branch sync can verify or create the remote branch.
           type: boolean
+        changes:
+          $ref: "#/components/schemas/ChangeObservation"
+          description: Live Git observation, only when requested on workspace detail.
         commit_attribution:
           $ref: "#/components/schemas/Attribution"
         commits_ahead:
@@ -15955,6 +15988,20 @@ paths:
     get:
       operationId: get-devbox-workspace
       parameters:
+        - description: Observe the current branch, HEAD and changed paths.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths.
+            type: boolean
+        - description: With changes, include paths differing from this full ancestor commit ID.
+          explode: false
+          in: query
+          name: changes_base
+          schema:
+            description: With changes, include paths differing from this full ancestor commit ID.
+            type: string
         - in: path
           name: id
           required: true
@@ -19204,6 +19251,16 @@ paths:
         - in: path
           name: id
           required: true
+          schema:
+            type: string
+        - description: Observe the current branch, HEAD and changed paths.
+          in: query
+          name: changes
+          schema:
+            type: boolean
+        - description: With changes, include paths differing from this full ancestor commit ID.
+          in: query
+          name: changes_base
           schema:
             type: string
       responses:
@@ -32112,6 +32169,20 @@ paths:
     get:
       operationId: get-workspace
       parameters:
+        - description: Observe the current branch, HEAD and changed paths.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths.
+            type: boolean
+        - description: With changes, include paths differing from this full ancestor commit ID.
+          explode: false
+          in: query
+          name: changes_base
+          schema:
+            description: With changes, include paths differing from this full ancestor commit ID.
+            type: string
         - in: path
           name: id
           required: true

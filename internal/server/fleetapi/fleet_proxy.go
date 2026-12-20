@@ -158,7 +158,11 @@ func (s *Handler) registerFleetOperationRoutes(api huma.API) {
 			method:      http.MethodGet,
 			path:        "/fleet/hosts/{host_key}/workspaces/{id}",
 			summary:     "Get workspace on fleet host",
-			pathParams:  []string{"host_key", "id"},
+			queryParams: []*huma.Param{
+				{Name: "changes", In: "query", Description: "Observe the current branch, HEAD and changed paths.", Schema: &huma.Schema{Type: "boolean"}},
+				{Name: "changes_base", In: "query", Description: "With changes, include paths differing from this full ancestor commit ID.", Schema: &huma.Schema{Type: "string"}},
+			},
+			pathParams: []string{"host_key", "id"},
 			targetPath: func(r *http.Request) string {
 				return "/api/v1/workspaces/" + escapePath(r.PathValue("id"))
 			},

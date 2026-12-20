@@ -282,9 +282,24 @@ of `source`. Pass those two IDs along with the same `agent_target` and
 normalized `initial_message`. Resume targets the existing runtime and does not
 launch a second agent.
 
-To inspect live agent runtimes and fresh coding sessions, call
-`kenn_forge_list_workspace_agent_sessions`. A runtime with `hook_observed=false`
-has launched but has not reported its first hook.
+Call `kenn_forge_list_workspace_agent_sessions` with `workspace_id` to inspect
+one workspace's live runtimes and coding sessions. A runtime with
+`hook_observed=false` has launched but has not reported its first hook.
+
+Pass `{"all_workspaces":true}` instead to read the connected node once without
+opening chats, launching agents or contacting providers. The result puts
+workspaces in `inventory.workspaces` by workspace ID and their `agents` by
+runtime session key. The top-level `runtimes` and `sessions` arrays stay empty.
+Each workspace includes visible cached `associations` such as a source issue
+and a related PR. Execution workers omit provider references.
+
+`inventory.observed_at` marks the end of the read. An agent's `last_activity_at`
+dates its last report, which may be old. Compare `state` (for example, `waiting`
+or `approval`) separately from runtime `status`. A stored chat can have a report
+while its current status is unknown. Check `unknowns` at each level. A worker
+with `no_report` has no matching report. An empty agent list with
+`stored_unavailable`, `reports_unavailable` or `reports_partial` means the read
+was incomplete. Missing evidence does not establish that a worker is idle.
 
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live

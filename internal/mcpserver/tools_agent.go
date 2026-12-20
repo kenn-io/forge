@@ -26,7 +26,8 @@ type listAgentTargetsOutput struct {
 }
 
 type listWorkspaceAgentSessionsInput struct {
-	WorkspaceID string `json:"workspace_id"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	AllWorkspaces bool   `json:"all_workspaces,omitempty"`
 }
 
 type sendAgentMessageInput struct {
@@ -60,8 +61,9 @@ type workspaceAgentSessionRow struct {
 }
 
 type listWorkspaceAgentSessionsOutput struct {
-	Runtimes []workspaceAgentRuntimeRow `json:"runtimes"`
-	Sessions []workspaceAgentSessionRow `json:"sessions"`
+	Inventory *agentInventoryOutput      `json:"inventory,omitempty"`
+	Runtimes  []workspaceAgentRuntimeRow `json:"runtimes"`
+	Sessions  []workspaceAgentSessionRow `json:"sessions"`
 }
 
 type workspaceAgentRuntimeRow struct {
@@ -82,7 +84,7 @@ func (s *Server) registerAgentTools() {
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_list_workspace_agent_sessions",
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "List a workspace's live agent runtimes and sessions; hook_observed=false means not reported yet.",
+		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for a passive inventory of this node.",
 	}, wrapTool(s.listWorkspaceAgentSessions))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
@@ -161,6 +163,15 @@ func (s *Server) listWorkspaceAgentSessions(
 	in listWorkspaceAgentSessionsInput,
 ) (listWorkspaceAgentSessionsOutput, error) {
 	workspaceID := strings.TrimSpace(in.WorkspaceID)
+	if in.AllWorkspaces {
+		if in.WorkspaceID != "" {
+			return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "omit workspace_id when using all_workspaces")
+		}
+		return s.listAgentInventory(ctx)
+	}
+	if workspaceID == "" {
+		return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "provide workspace_id or set all_workspaces to true")
+	}
 	runtime, err := s.backend.GetWorkspaceRuntime(ctx, workspaceID)
 	if err != nil {
 		return listWorkspaceAgentSessionsOutput{}, err

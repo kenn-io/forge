@@ -166,8 +166,9 @@ type ItemListQuery struct {
 }
 
 type WorkspaceRef struct {
-	ID     string
-	Status string
+	ID         string
+	Status     string
+	AgentState *string `json:"agent_state,omitempty" jsonschema:"Reported state of live agents in this workspace. Absence means no report."`
 }
 
 type Pull struct {

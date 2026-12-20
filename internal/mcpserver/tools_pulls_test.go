@@ -31,6 +31,7 @@ func TestListPullContextsReadsPagesWithoutPerPullCalls(t *testing.T) {
 					rows := []Pull{
 						{
 							Number: 1, State: "open", Repository: repo, MergeableState: "clean",
+							Workspace:      &WorkspaceRef{ID: "ws-1", Status: "ready", AgentState: new("approval")},
 							ReviewDecision: "APPROVED", CIStatus: "success", HeadSHA: "head-one",
 							Labels: []string{"bug", "priority: high"}, Body: "large description",
 							DetailLoaded: true, DetailFetchedAt: "2026-09-12T12:00:00Z",
@@ -58,6 +59,9 @@ func TestListPullContextsReadsPagesWithoutPerPullCalls(t *testing.T) {
 			require.NoError(err)
 			require.NoError(json.Unmarshal(encoded, &page))
 			require.Len(page.Items, 2)
+			require.NotNil(page.Items[0].Workspace)
+			assert.Equal(new("approval"), page.Items[0].Workspace.AgentState)
+			assert.Nil(page.Items[1].Workspace)
 			assert.Equal([]string{"bug", "priority: high"}, page.Items[0].Labels)
 			assert.Equal("clean", page.Items[0].PullStatus.MergeableState)
 			assert.Equal("APPROVED", page.Items[0].PullStatus.ReviewDecision)

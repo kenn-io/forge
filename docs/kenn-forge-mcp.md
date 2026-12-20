@@ -28,6 +28,24 @@ retry arguments.
 The tool list exposes 23 curated tools by default, and 24 when Kata task
 targets are available.
 
+By default, `tools/list` summarizes some output schemas to keep discovery
+small. Each pull row has the shape of `kenn_forge_get_item_context`. Forge
+lists the spawn result's `source` as a nullable object. When session
+results include `dispatch` or `inventory`, Forge lists them the same way.
+Clients that cannot set request metadata lose the nested field definitions
+for these objects when generating types. Tool arguments, validation and
+replies stay the same.
+
+A shortened page sets `_meta["io.kenn.forge/fullOutputSchemas"]` to `false`.
+If your client needs the original schemas, include the following metadata
+in the `tools/list` parameters on every page, alongside any cursor.
+Only the boolean `true` requests full schemas. Keep this key out of tool
+arguments.
+
+```json
+{"_meta":{"io.kenn.forge/fullOutputSchemas":true}}
+```
+
 ## On by default
 
 When you omit `mcp.enabled` and `mcp.port`, the companion runs on Forge's own

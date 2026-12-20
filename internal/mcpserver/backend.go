@@ -574,7 +574,10 @@ type WorkspaceTarget struct {
 }
 
 type WorkspaceLookupQuery struct {
-	Item ItemIdentity
+	Item   *ItemIdentity
+	Repo   *RepositoryIdentity
+	Branch string
+	Kata   *WorkspaceKataTarget
 }
 
 type WorkspaceMatch struct {
@@ -586,6 +589,7 @@ type WorkspaceMatch struct {
 }
 
 type WorkspaceLookupResult struct {
+	Evidence   string                     `json:"evidence"`
 	Source     workspaceLookupSourceInput `json:"source"`
 	Scope      string                     `json:"scope"`
 	ObservedAt string                     `json:"observed_at"`

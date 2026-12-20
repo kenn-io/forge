@@ -164,8 +164,10 @@ func TestWorkspaceLookupMCP(t *testing.T) {
 	local := &fakeBackend{
 		lookupWorkspacesFn: func(_ context.Context, query WorkspaceLookupQuery) (WorkspaceLookupResult, error) {
 			lookups.Add(1)
-			assert.Equal(platform.RepositoryUUIDKey(uuid.MustParse(cloudID)), query.Item.RepoKey)
-			out := NewWorkspaceLookupResult(query.Item)
+			if assert.NotNil(query.Item) {
+				assert.Equal(platform.RepositoryUUIDKey(uuid.MustParse(cloudID)), query.Item.RepoKey)
+			}
+			out := NewWorkspaceLookupResult(query)
 			out.Matches = []WorkspaceMatch{
 				{WorkspaceID: "owner", Status: "ready", Roles: []string{"owner"}, Unknowns: []string{}},
 				{WorkspaceID: "tracker", Status: "creating", Roles: []string{"branch", "tracked"}, Unknowns: []string{}},
@@ -219,10 +221,63 @@ func TestWorkspaceLookupMCP(t *testing.T) {
 	require.NoError(err)
 	assert.JSONEq(`{"targets":[],"kata_available":false,"lookup":{
 		"source":{"type":"item","item":{"type":"pr","provider":"bitbucket","platform_host":"bitbucket.org","bitbucket_repository_uuid":"`+cloudID+`","owner":"acme","name":"widget","number":42}},
-		"scope":"local","observed_at":"`+out.Lookup.ObservedAt+`","unknowns":[],
+		"scope":"local","evidence":"catalog","observed_at":"`+out.Lookup.ObservedAt+`","unknowns":[],
 		"matches":[{"workspace_id":"owner","status":"ready","external_worktree":false,"roles":["owner"],"unknowns":[]},
 			{"workspace_id":"tracker","status":"creating","external_worktree":false,"roles":["branch","tracked"],"unknowns":[]}]
 	}}`, string(structured))
 	assert.Equal(int32(1), lookups.Load())
 	assert.Zero(writes.Load())
+}
+
+func TestWorkspaceLookupCatalogSources(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	const tool = "kenn_forge_list_workspace_targets"
+	var calls atomic.Int32
+	s := newMCPTestServer(t, &fakeBackend{
+		lookupWorkspacesFn: func(_ context.Context, query WorkspaceLookupQuery) (WorkspaceLookupResult, error) {
+			calls.Add(1)
+			return NewWorkspaceLookupResult(query), nil
+		},
+	})
+	client := connectMCPTestSession(t, s)
+	for _, source := range []map[string]any{
+		{"type": "adhoc", "adhoc": map[string]any{"repo": spawnRepoInput(testRepository()), "branch": " "}},
+		{"type": "adhoc", "adhoc": map[string]any{"repo": map[string]any{}, "branch": "fix/A"}},
+		{"type": "kata", "kata": map[string]any{"daemon_id": "primary", "issue_uid": " "}},
+		{"type": "kata", "kata": map[string]any{"daemon_id": " ", "issue_uid": "task"}},
+	} {
+		response, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"source": source}})
+		require.NoError(err)
+		assert.True(response.IsError)
+	}
+	assert.Zero(calls.Load())
+	for _, source := range []map[string]any{
+		{"type": "adhoc", "adhoc": map[string]any{"repo": spawnRepoInput(testRepository()), "branch": "fix/A"}},
+		{"type": "kata", "kata": map[string]any{"daemon_id": "primary", "issue_uid": "task", "project_uid": "obsolete"}},
+		{"type": "kata", "kata": map[string]any{"daemon_id": "primary", "issue_uid": "task"}},
+	} {
+		response, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"source": source}})
+		require.NoError(err)
+		require.False(response.IsError, toolResultText(response))
+		data, err := json.Marshal(response.StructuredContent)
+		require.NoError(err)
+		assert.JSONEq(toolResultText(response), string(data))
+		var result WorkspaceTargets
+		require.NoError(json.Unmarshal(data, &result))
+		require.NotNil(result.Lookup)
+		assert.Equal("catalog", result.Lookup.Evidence)
+		assert.Equal([]WorkspaceMatch{}, result.Lookup.Matches)
+		assert.NotContains(string(data), "obsolete")
+		if source["type"] == "kata" {
+			assert.Contains(result.Lookup.Unknowns, "task_unverified")
+			require.NotNil(result.Lookup.Source.Kata)
+			assert.Equal("task", result.Lookup.Source.Kata.IssueUID)
+		} else {
+			require.NotNil(result.Lookup.Source.AdHoc)
+			assert.Equal("fix/A", result.Lookup.Source.AdHoc.Branch)
+			assert.Equal(int64(1001), result.Lookup.Source.AdHoc.Repo.PlatformRepoID)
+		}
+	}
+	assert.Equal(int32(3), calls.Load())
 }

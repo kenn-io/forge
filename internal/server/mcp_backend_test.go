@@ -430,7 +430,7 @@ func TestWorkspaceLookupVisibility(t *testing.T) {
 	srv := New(database, nil, nil, "/", nil, ServerOptions{DisableWorkspaceBackgroundMonitors: true})
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
 	backend := srv.MCPBackend()
-	query := mcpserver.WorkspaceLookupQuery{Item: mcpserver.ItemIdentity{
+	query := mcpserver.WorkspaceLookupQuery{Item: &mcpserver.ItemIdentity{
 		Type: "pr", Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", Number: 42, RepoKey: repo.Key,
 	}}
 	renamed := db.GitHubRepoIdentity("github.com", "acme", "gadget")
@@ -441,6 +441,7 @@ func TestWorkspaceLookupVisibility(t *testing.T) {
 	require.NoError(err)
 	require.Len(got.Matches, 1)
 	assert.Equal("owner", got.Matches[0].WorkspaceID)
+	require.NotNil(got.Source.Item)
 	assert.Equal("gadget", got.Source.Item.Name)
 
 	query.Item.Type = "issue"
@@ -505,7 +506,7 @@ func TestWorkspaceLookupRejectsChangedHubIdentity(t *testing.T) {
 	handler := workspaceapi.New(workspaceapi.Deps{DB: database, WorkspaceTargetSource: source, EnrichmentDisabled: true})
 	t.Cleanup(func() { require.NoError(handler.Shutdown(context.WithoutCancel(t.Context()))) })
 	srv := &Server{db: database, providerSource: source, workspaceAPI: handler}
-	query := mcpserver.WorkspaceLookupQuery{Item: item}
+	query := mcpserver.WorkspaceLookupQuery{Item: &item}
 	got, err := srv.MCPBackend().LookupWorkspaces(t.Context(), query)
 	var backendErr *mcpserver.Error
 	require.ErrorAs(err, &backendErr)
@@ -517,4 +518,53 @@ func TestWorkspaceLookupRejectsChangedHubIdentity(t *testing.T) {
 	require.Len(got.Matches, 1)
 	assert.Equal("owner", got.Matches[0].WorkspaceID)
 	assert.Equal(2, reads)
+}
+
+func TestWorkspaceLookupCatalogOnly(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	database := dbtest.Open(t)
+	ctx := t.Context()
+	require := require.New(t)
+	assert := assert.New(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 42)
+	require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+		ID: "local", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypeAdHoc, ItemKey: db.AdHocWorkspaceItemKey("fix/A"), WorkspaceBranch: "fix/A",
+		WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	_, err := database.CreateKataIssueLink(ctx, db.KataIssueLink{
+		Subject:  db.KataLinkSubject{Kind: db.KataLinkSubjectWorkspace, WorkspaceID: "local"},
+		DaemonID: "offline", ProjectUID: "old", IssueUID: "task",
+	})
+	require.NoError(err)
+	// No workspace manager, Git enrichment, runtime or Kata daemon is available.
+	srv := &Server{db: database}
+	backend := srv.MCPBackend()
+	kata, err := backend.LookupWorkspaces(ctx, mcpserver.WorkspaceLookupQuery{Kata: &mcpserver.WorkspaceKataTarget{
+		DaemonID: "offline", IssueUID: "task", ProjectUID: "different",
+	}})
+	require.NoError(err)
+	require.Len(kata.Matches, 1)
+	assert.Equal([]string{"tracked"}, kata.Matches[0].Roles)
+	assert.Equal([]string{"task_unverified"}, kata.Unknowns)
+	repo := mcpserver.RepositoryIdentity{Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget",
+		Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget"))}
+	renamed := db.GitHubRepoIdentity("github.com", "acme", "gadget")
+	renamed.Key = repo.Key
+	_, err = database.ObserveRepository(ctx, renamed)
+	require.NoError(err)
+	query := mcpserver.WorkspaceLookupQuery{Repo: &repo, Branch: "fix/A"}
+	branch, err := backend.LookupWorkspaces(ctx, query)
+	require.NoError(err)
+	require.Len(branch.Matches, 1)
+	assert.Equal("local", branch.Matches[0].WorkspaceID)
+	require.NotNil(branch.Source.AdHoc)
+	assert.Equal("gadget", branch.Source.AdHoc.Repo.Name)
+	renamed.Key = platform.RepositoryIDKey(1002)
+	_, err = database.ObserveRepository(ctx, renamed)
+	require.NoError(err)
+	_, err = backend.LookupWorkspaces(ctx, query)
+	var lookupErr *mcpserver.Error
+	require.ErrorAs(err, &lookupErr)
+	assert.Equal(string(httpapi.CodeRepoNotFound), lookupErr.Code)
 }

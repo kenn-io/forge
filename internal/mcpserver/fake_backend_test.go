@@ -314,5 +314,5 @@ func (b *fakeBackend) LookupWorkspaces(ctx context.Context, query WorkspaceLooku
 	if b.lookupWorkspacesFn != nil {
 		return b.lookupWorkspacesFn(ctx, query)
 	}
-	return NewWorkspaceLookupResult(query.Item), nil
+	return NewWorkspaceLookupResult(query), nil
 }

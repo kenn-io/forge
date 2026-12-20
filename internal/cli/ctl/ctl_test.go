@@ -829,3 +829,35 @@ func TestPullsAndIssuesPrintSummariesWithLimitHint(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactListsKeepLinkedWorkspace(t *testing.T) {
+	for _, resource := range []string{"pulls", "issues"} {
+		t.Run(resource, func(t *testing.T) {
+			var stdout bytes.Buffer
+			cmd := newCommand(commandDeps{
+				Stdout: &stdout, Stderr: &bytes.Buffer{},
+				Request: func(_ context.Context, _ cliConfig, method, target string, _ []string) ([]byte, error) {
+					assert.Equal(t, http.MethodGet, method)
+					assert.Equal(t, "http://forge.test/api/v1/"+resource+"?limit=51", target)
+					return []byte(`[
+						{"number":1,"workspace":{"id":"ws-1","status":"ready","agent_state":"working"},"body":"long description"},
+						{"number":2,"workspace":{"id":"ws-2","status":"ready"}},
+						{"number":3}
+					]`), nil
+				},
+			})
+			cmd.SetArgs([]string{"--server", "http://forge.test", resource, "--output", "jsonl"})
+			require.NoError(t, cmd.Execute())
+			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+			require.Len(t, lines, 3)
+			var rows [3]map[string]json.RawMessage
+			for i, line := range lines {
+				require.NoError(t, json.Unmarshal([]byte(line), &rows[i]))
+				assert.NotContains(t, rows[i], "body")
+			}
+			assert.JSONEq(t, `{"id":"ws-1","status":"ready","agent_state":"working"}`, string(rows[0]["workspace"]))
+			assert.JSONEq(t, `{"id":"ws-2","status":"ready"}`, string(rows[1]["workspace"]))
+			assert.NotContains(t, rows[2], "workspace")
+		})
+	}
+}

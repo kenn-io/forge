@@ -509,7 +509,8 @@ type listFetcher func(context.Context, string, string, url.Values, []string) (cl
 
 type issueSummary struct {
 	generated.RepoSummaryIssueResponse
-	Repo generated.RepositoryRoute `json:"repo"`
+	Workspace *generated.WorkspaceRef   `json:"workspace,omitempty"`
+	Repo      generated.RepositoryRoute `json:"repo"`
 }
 
 type pullSummary struct {
@@ -521,9 +522,9 @@ type pullSummary struct {
 
 func summarizePulls(row generated.MergeRequestResponse) pullSummary {
 	return pullSummary{
-		Number: row.Number,
-		Repo:   generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
-		Title:  row.Title, Author: row.Author, State: string(row.State),
+		Number: row.Number, Workspace: row.Workspace,
+		Repo:  generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
+		Title: row.Title, Author: row.Author, State: string(row.State),
 		LastActivityAt: row.LastActivityAt.UTC().Format(time.RFC3339), URL: row.URL,
 		IsDraft: row.IsDraft, CIStatus: row.CIStatus, ReviewDecision: row.ReviewDecision,
 	}
@@ -531,9 +532,9 @@ func summarizePulls(row generated.MergeRequestResponse) pullSummary {
 
 func summarizeIssues(row generated.IssueResponse) issueSummary {
 	return issueSummary{
-		Number: row.Number,
-		Repo:   generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
-		Title:  row.Title, Author: row.Author, State: row.State,
+		Number: row.Number, Workspace: row.Workspace,
+		Repo:  generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
+		Title: row.Title, Author: row.Author, State: row.State,
 		LastActivityAt: row.LastActivityAt.UTC().Format(time.RFC3339), URL: row.URL,
 	}
 }

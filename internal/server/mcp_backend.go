@@ -235,7 +235,7 @@ func (b mcpBackend) GetPull(
 	if err != nil {
 		return mcpserver.PullDetail{}, err
 	}
-	detail, err := pulls.GetService(ctx, mcpapi.PullServiceIdentity(mcpapi.ItemAtResolvedRoute(item, resolved.Repo)))
+	detail, err := pulls.GetCachedService(ctx, mcpapi.PullServiceIdentity(mcpapi.ItemAtResolvedRoute(item, resolved.Repo)))
 	if err != nil {
 		return mcpserver.PullDetail{}, mcpapi.McpBackendError(err)
 	}
@@ -279,7 +279,8 @@ func (b mcpBackend) GetPulls(
 
 func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDetail {
 	out := mcpserver.PullDetail{
-		DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt,
+		ReadReviewThreads: detail.Repo.Capabilities.ReadReviewThreads,
+		DetailLoaded:      detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt,
 		Workspace: mcpapi.McpWorkspaceRef(detail.Workspace),
 		Events:    make([]mcpserver.DetailEvent, 0, len(detail.Events)),
 		Checks:    make([]mcpserver.Check, 0, len(detail.Checks)),
@@ -309,10 +310,16 @@ func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDeta
 		}
 	}
 	for _, event := range detail.Events {
-		out.Events = append(out.Events, mcpserver.DetailEvent{
+		mapped := mcpserver.DetailEvent{
 			EventType: event.EventType, Author: event.Author, Summary: event.Summary,
 			Body: event.Body, CreatedAt: event.CreatedAt,
-		})
+		}
+		if thread := event.DiffThread; thread != nil {
+			mapped.ReviewThread = &mcpserver.ReviewThread{
+				ID: thread.ID, DiffHeadSHA: thread.DiffHeadSHA, Resolved: thread.Resolved,
+			}
+		}
+		out.Events = append(out.Events, mapped)
 	}
 	if detail.Stack != nil {
 		stack := mcpserver.Stack{

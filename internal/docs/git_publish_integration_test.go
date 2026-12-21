@@ -831,6 +831,21 @@ func TestIntegrationGitPublishRefusesUnstageableChange(t *testing.T) {
 			},
 			want: "outside/new.md",
 		},
+		{
+			name: "deleted file outside the sparse checkout",
+			setup: func(t *testing.T, g *gitRepo) {
+				t.Helper()
+				g.Write(t, "inside/a.md", "# a\n")
+				g.Write(t, "outside/b.md", "# b\n")
+				g.Stage(t, "inside", "outside")
+				gitfixture.Run(t, g.Dir, "commit", "-m", "add folders")
+				// Git keeps a modified file when its folder leaves the checkout.
+				g.Write(t, "outside/b.md", "# changed\n")
+				gitfixture.Run(t, g.Dir, "sparse-checkout", "set", "inside")
+				require.NoError(t, os.Remove(filepath.Join(g.Dir, "outside", "b.md")))
+			},
+			want: "outside/b.md",
+		},
 		// Git cannot hold both x and x/y, so adding one of them drops the other.
 		{
 			name: "new file under a tracked file missing from the preview",

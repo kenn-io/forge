@@ -449,10 +449,9 @@ func filterPublishable(changes []PublishChange, unmerged []string) []PublishChan
 }
 
 // stagePublishSet puts exactly the given changes in the index, skipping those it
-// already holds. Deletions are removed by exact path, because `git add` on a
-// deleted document that is now a directory stages the directory's files. Files
-// that exist go through `git add`, which applies Git's own rules for letter
-// case, sparse checkouts, and refused paths.
+// already holds. Deletions go through `git rm`, because `git add` on a deleted
+// document that is now a directory stages the directory's files. Both commands
+// apply Git's own rules for letter case, sparse checkouts, and refused paths.
 func (r *Registry) stagePublishSet(ctx context.Context, root string, changes []PublishChange) error {
 	var added, removed []string
 	for _, c := range changes {
@@ -472,7 +471,8 @@ func (r *Registry) stagePublishSet(ctx context.Context, root string, changes []P
 	}
 	if len(removed) > 0 {
 		stdin := strings.NewReader(strings.Join(removed, "\x00") + "\x00")
-		if _, err := r.runGit(ctx, root, stdin, "update-index", "--force-remove", "-z", "--stdin"); err != nil {
+		if _, err := r.runGit(ctx, root, stdin,
+			"--literal-pathspecs", "rm", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return err
 		}
 	}

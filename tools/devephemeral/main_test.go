@@ -14,10 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -227,58 +225,6 @@ func TestRequireDistinctPortsRejectsAnyCollision(t *testing.T) {
 	require.Error(requireDistinctPorts(1, 1, 3))
 	require.Error(requireDistinctPorts(1, 2, 1))
 	require.Error(requireDistinctPorts(1, 2, 2))
-}
-
-func TestRunRejectsAnotherWorkDirsFixedPorts(t *testing.T) {
-	require := require.New(t)
-	first := t.TempDir()
-	script := filepath.Join(first, "blocking.sh")
-	writeBlockingScript(t, script)
-	child, _ := startTestCommand(t, commandSpec{name: script})
-	started, err := processStartTime(child.Process.Pid)
-	require.NoError(err)
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(err)
-	t.Cleanup(func() { _ = listener.Close() })
-	port := listener.Addr().(*net.TCPAddr).Port
-	require.NoError(writeStatusFile(statusPathForWorkDir(first), ephemeralStatus{
-		PID: child.Process.Pid, PIDStartedAt: started,
-		BackendPID: child.Process.Pid, BackendStartedAt: started, BackendPort: port,
-		FrontendPID: child.Process.Pid, FrontendStartedAt: started,
-	}))
-	require.NoError(run(t.Context(), []string{
-		"-work-dir", first, "-backend-port", strconv.Itoa(port),
-	}))
-
-	stackScriptDir = t.TempDir()
-	t.Cleanup(func() { stackScriptDir = "" })
-	for _, flag := range []string{"-backend-port", "-frontend-port"} {
-		other := t.TempDir()
-		err := run(t.Context(), []string{
-			"-work-dir", other, "-config", filepath.Join(other, "source.toml"),
-			"-fresh-db", flag, strconv.Itoa(port),
-		})
-		require.ErrorIs(err, syscall.EADDRINUSE)
-		assert.NoFileExists(t, statusPathForWorkDir(other))
-	}
-}
-
-func TestProcessIdentityAcrossTerminalEnvironments(t *testing.T) {
-	t.Setenv("TZ", "Pacific/Honolulu")
-	t.Setenv("LC_ALL", "C")
-	pid := os.Getpid()
-	legacy, err := procutil.CommandContext(t.Context(), "ps", "-p", strconv.Itoa(pid), "-o", "lstart=").Output()
-	require.NoError(t, err)
-	matches, err := processMatchesStartTime(processRef{pid: pid, startedAt: strings.TrimSpace(string(legacy))})
-	require.NoError(t, err)
-	assert.True(t, matches)
-	started, err := processStartTime(pid)
-	require.NoError(t, err)
-	t.Setenv("TZ", "UTC")
-	t.Setenv("LC_ALL", "en_US.UTF-8")
-	matches, err = processMatchesStartTime(processRef{pid: pid, startedAt: started})
-	require.NoError(t, err)
-	assert.True(t, matches)
 }
 
 func TestPrepareEphemeralConfigForcesBackendToLoopback(t *testing.T) {

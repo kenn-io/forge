@@ -15,7 +15,7 @@ Run this skill outside the Codex sandbox. The inspector needs read access to all
 
 ## Workflow
 
-1. Run the inspector from the checkout root or pass its absolute path:
+1. Run the inspector from the skill directory or pass its absolute path:
 
    ```sh
    uv run --script skills/dev-ephemeral-running-instances/scripts/list_running_instances.py
@@ -32,10 +32,7 @@ Run this skill outside the Codex sandbox. The inspector needs read access to all
 
 For [launch readiness](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness),
 pass `--wait-ready <work-dir>/dev-ephemeral.json` to check only that file.
-This skips discovery and gives the entire check 180 seconds, including
-metadata lookups and retries. It rechecks all three process identities
-after both URLs respond and exits 0 only for `live`. The `--timeout` option
-sets a positive, finite socket timeout in seconds within that budget.
+This skips discovery, waits up to 180 seconds, and exits 0 only for `live`.
 
 ## Clean Shutdown Preparation
 
@@ -62,8 +59,8 @@ Present the generated target list and commands to the user. After approval, run 
 - Discovers `*/kenn-forge/tmp/**/dev-ephemeral.json` under `~/.codex/worktrees` by default. Use `--format json` to see each exact `status_file` path.
 - Resolves the owning git worktree by walking upward to the nearest `.git` directory or file.
 - Reads the branch with `git -C <worktree> branch --show-current`; detached checkouts are reported as `detached HEAD`.
-- Checks each process's state and start time with `ps`. A zombie, a missing start time, or a mismatch prevents a `live` result. Start times marked `UTC` use the C locale. For older files, use the launcher's time zone and locale.
-- Probes `backend_url` and `frontend_url` directly, bypassing proxies and counting the first HTTP response without following redirects.
+- Checks each recorded `pid`, `backend_pid`, and `frontend_pid` with `os.kill(pid, 0)`.
+- Probes recorded `backend_url` and `frontend_url` with a short HTTP timeout.
 - Classifies rows:
   - `live`: launcher/backend/frontend PIDs are alive and both URLs respond with HTTP 2xx or 3xx.
   - `degraded`: at least one PID or URL check is alive/responding, but the full stack is not healthy.

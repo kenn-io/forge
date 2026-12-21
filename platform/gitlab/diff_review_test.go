@@ -866,7 +866,7 @@ func TestGitLabListMergeRequestReviewThreadsReadsContextLinePositions(t *testing
 	assert.Equal(9, *lineRange.NewLine)
 }
 
-func TestGitLabListMergeRequestReviewThreadsCollapsesDiscussionReplies(t *testing.T) {
+func TestGitLabListMergeRequestReviewThreadsListsRepliesAfterRoot(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	created := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
@@ -884,7 +884,7 @@ func TestGitLabListMergeRequestReviewThreadsCollapsesDiscussionReplies(t *testin
 				"notes": [
 					{
 						"id": 101,
-						"type": "DiscussionNote",
+						"type": "DiffNote",
 						"body": "original inline note",
 						"author": {"username": "reviewer"},
 						"system": false,
@@ -903,8 +903,8 @@ func TestGitLabListMergeRequestReviewThreadsCollapsesDiscussionReplies(t *testin
 					},
 					{
 						"id": 102,
-						"type": "DiscussionNote",
-						"body": "reply should not replace original",
+						"type": "DiffNote",
+						"body": "positioned reply",
 						"author": {"username": "other-reviewer"},
 						"system": false,
 						"resolvable": true,
@@ -919,6 +919,24 @@ func TestGitLabListMergeRequestReviewThreadsCollapsesDiscussionReplies(t *testin
 							"new_path": "src/main.go",
 							"new_line": 10
 						}
+					},
+					{
+						"id": 103,
+						"type": "DiffNote",
+						"body": "changed this line in version 2 of the diff",
+						"author": {"username": "author"},
+						"system": true,
+						"resolvable": false,
+						"created_at": "`+created.Add(2*time.Minute).Format(time.RFC3339)+`",
+						"updated_at": "`+created.Add(2*time.Minute).Format(time.RFC3339)+`",
+						"position": {
+							"base_sha": "base",
+							"start_sha": "base",
+							"head_sha": "head",
+							"position_type": "text",
+							"new_path": "src/main.go",
+							"new_line": 9
+						}
 					}
 				]
 			}
@@ -932,12 +950,16 @@ func TestGitLabListMergeRequestReviewThreadsCollapsesDiscussionReplies(t *testin
 	}, 7)
 
 	require.NoError(err)
-	require.Len(threads, 1)
+	require.Len(threads, 2)
 	assert.Equal("discussion-1", threads[0].ProviderThreadID)
 	assert.Equal("101", threads[0].ProviderCommentID)
 	assert.Equal("original inline note", threads[0].Body)
 	assert.Equal("reviewer", threads[0].AuthorLogin)
 	assert.Equal(9, threads[0].Range.Line)
+	assert.Equal("discussion-1", threads[1].ProviderThreadID)
+	assert.Equal("102", threads[1].ProviderCommentID)
+	assert.Equal("positioned reply", threads[1].Body)
+	assert.Equal("other-reviewer", threads[1].AuthorLogin)
 }
 
 func TestGitLabResolveDiffReviewThreadUpdatesDiscussion(t *testing.T) {

@@ -1657,6 +1657,69 @@ func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 	assert.Equal([]string{"unsent summary"}, summaries)
 }
 
+// A review publish refreshes only inline threads, so a reply saved by Forge must
+// already be stored the way that refresh stores it.
+func TestAPIGitLabDiffReplyIsNotDuplicatedByReviewPublish(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	const discussionID = "0123456789abcdef0123456789abcdef01234567"
+	const position = `"position": {"base_sha": "base", "start_sha": "merge-base", "head_sha": "gitlab-head", "position_type": "text", "old_path": "src/main.go", "new_path": "src/main.go", "new_line": 41}`
+	const (
+		root = `{"id": 101, "type": "DiffNote", "body": "please rename this", "author": {"username": "reviewer"},
+			"system": false, "resolvable": true, "resolved": false,
+			"created_at": "2026-06-01T10:00:00Z", "updated_at": "2026-06-01T10:00:00Z", ` + position + `}`
+		reply = `{"id": 102, "type": "DiffNote", "body": "done", "author": {"username": "ada"},
+			"system": false, "resolvable": true, "resolved": false,
+			"created_at": "2026-06-01T11:00:00Z", "updated_at": "2026-06-01T11:00:00Z", ` + position + `}`
+	)
+	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/4242/merge_requests/7/discussions/" + discussionID + "/notes":
+			assert.Equal(http.MethodPost, r.Method)
+			writeRawJSONForTest(w, reply)
+		case "/api/v4/projects/4242/merge_requests/7/discussions":
+			writeRawJSONForTest(w, `[{"id": "`+discussionID+`", "individual_note": false, "notes": [`+root+`,`+reply+`]}]`)
+		case "/api/v4/projects/4242/merge_requests/7/notes":
+			assert.Equal(http.MethodPost, r.Method)
+			writeRawJSONForTest(w, `{"id": 103, "body": "review summary"}`)
+		case "/api/v4/projects/4242/merge_requests/7":
+			writeRawJSONForTest(w, `{"id": 7001, "iid": 7, "updated_at": "2026-06-01T12:00:00Z"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gitlabServer.Close()
+
+	now := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, now)
+	require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "merge-base"))
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(err)
+	require.NotNil(mr)
+
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7"
+	replyRR := testutil.DoJSON(t, srv, http.MethodPost,
+		basePath+"/discussions/"+discussionID+"/reply", map[string]string{"body": "done"})
+	require.Equal(http.StatusCreated, replyRR.Code, replyRR.Body.String())
+	saved, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(saved, 1)
+
+	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/review-draft/publish",
+		map[string]string{"action": "comment", "body": "review summary"})
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+
+	events, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(events, 2)
+	assert.Equal("102", events[0].PlatformExternalID)
+	assert.Equal(saved[0].ID, events[0].ID)
+	assert.Equal("101", events[1].PlatformExternalID)
+}
+
 func setupActualGitLabReviewServer(
 	t *testing.T,
 	gitlabServerURL string,

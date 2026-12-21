@@ -77,7 +77,14 @@ func (c *Client) ReplyToThread(
 		return platform.MergeRequestEvent{}, c.mapGitLabError("reply_to_discussion", err)
 	}
 
-	return mergeRequestNoteEvent(normalizedRef, number, note, discussionID), nil
+	event := mergeRequestNoteEvent(normalizedRef, number, note, discussionID)
+	if note.Position != nil {
+		// Sync stores notes on the diff as review comments. Return the same
+		// type and key so the next refresh updates this reply in place.
+		event.EventType = "review_comment"
+		event.DedupeKey = "review_comment:" + event.PlatformExternalID
+	}
+	return event, nil
 }
 
 func (c *Client) ResolveThread(

@@ -212,17 +212,20 @@ func gitlabLinePosition(side string, line int) *gitlab.LinePositionOptions {
 	return next
 }
 
+// gitlabReviewThreads returns one entry per positioned note, root first. GitLab
+// copies the root's position onto every reply in a diff discussion.
 func gitlabReviewThreads(parentURL string, discussion *gitlab.Discussion) []platform.MergeRequestReviewThread {
 	if discussion == nil {
 		return nil
 	}
+	var threads []platform.MergeRequestReviewThread
 	for _, note := range discussion.Notes {
 		if note == nil || note.System || note.Position == nil {
 			continue
 		}
-		return []platform.MergeRequestReviewThread{gitlabReviewThread(parentURL, discussion.ID, note)}
+		threads = append(threads, gitlabReviewThread(parentURL, discussion.ID, note))
 	}
-	return nil
+	return threads
 }
 
 func gitlabReviewThread(parentURL string, discussionID string, note *gitlab.Note) platform.MergeRequestReviewThread {

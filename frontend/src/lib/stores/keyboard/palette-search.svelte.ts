@@ -314,12 +314,35 @@ function itemMatchesActiveRepo(item: PullRequest | Issue, activeRepoFilter: stri
   const provider = (item.repo?.provider ?? "").toLowerCase();
   const host = (item.repo?.platform_host ?? "").toLowerCase();
   const repoPath = (item.repo?.repo_path ?? `${item.repo_owner ?? ""}/${item.repo_name ?? ""}`).toLowerCase();
-  const canonical = `${provider}|${host}/${repoPath}`;
+  const hostPath = host ? `${host}/${repoPath}` : repoPath;
+  const canonical = `${provider}|${hostPath}`;
   const selected = activeRepoFilter
     .split(",")
     .map((part) => part.trim().toLowerCase())
     .filter(Boolean);
-  return selected.some((entry) => entry === canonical || entry === repoPath || entry.endsWith(`/${repoPath}`));
+  return selected.some((entry) => {
+    // Provider-qualified selections (`provider|host/owner/repo`) must match
+    // provider, host, and path exactly so identical paths on other providers
+    // or hosts never borrow the active-repo boost.
+    if (entry.includes("|")) return entry === canonical;
+    // Host-qualified selections without provider (`host/owner/repo`) match host + path;
+    // bare `owner/repo` matches repoPath only.
+    return entry === hostPath || entry === repoPath;
+  });
+}
+
+function numericItemTier(
+  item: PullRequest | Issue,
+  parsedNum: ParsedItemNumberQuery,
+  activeRepoFilter: string | undefined,
+): number {
+  const exactNumber = item.Number === parsedNum.number;
+  const repoMatch = parsedNum.repoHint === "" || itemMatchesRepoHint(item, parsedNum.repoHint);
+  const open = isItemOpen(item);
+  const activeBoost = itemMatchesActiveRepo(item, activeRepoFilter) ? 0 : 1;
+  if (exactNumber && repoMatch) return (open ? 0 : 2) + activeBoost;
+  if (exactNumber) return (open ? 4 : 6) + activeBoost;
+  return (open ? 8 : 10) + activeBoost;
 }
 
 /**
@@ -353,18 +376,57 @@ export function rankPaletteItems<T extends PullRequest | Issue>(
       .slice(0, limit);
   }
 
-  const tierOf = (item: T): number => {
-    const exactNumber = item.Number === parsedNum.number;
-    const repoMatch = parsedNum.repoHint === "" || itemMatchesRepoHint(item, parsedNum.repoHint);
-    const open = isItemOpen(item);
-    const activeBoost = itemMatchesActiveRepo(item, activeRepoFilter) ? 0 : 1;
-    if (exactNumber && repoMatch) return (open ? 0 : 2) + activeBoost;
-    if (exactNumber) return (open ? 4 : 6) + activeBoost;
-    return (open ? 8 : 10) + activeBoost;
-  };
-
   // Array.prototype.sort is stable in ES2019+, preserving server recency within each tier.
-  return deduped.sort((a, b) => tierOf(a) - tierOf(b)).slice(0, limit);
+  return deduped
+    .sort((a, b) => numericItemTier(a, parsedNum, activeRepoFilter) - numericItemTier(b, parsedNum, activeRepoFilter))
+    .slice(0, limit);
+}
+
+export type MixedPaletteItem = { kind: "pull"; item: PullRequest } | { kind: "issue"; item: Issue };
+
+/**
+ * Ranks PRs and issues together for numeric queries so an open exact-number
+ * issue is promoted above a closed/merged PR or title-only substring PR match.
+ */
+export function rankMixedPaletteItems(
+  pulls: readonly PullRequest[],
+  issues: readonly Issue[],
+  query: string,
+  limit = PALETTE_GROUP_CAP * 2,
+  activeRepoFilter?: string,
+): MixedPaletteItem[] {
+  const combined: MixedPaletteItem[] = [
+    ...pulls.map<MixedPaletteItem>((item) => ({ kind: "pull", item })),
+    ...issues.map<MixedPaletteItem>((item) => ({ kind: "issue", item })),
+  ];
+  const parsedNum = parseItemNumberQuery(query);
+  if (parsedNum === null) return combined.slice(0, limit);
+  return combined
+    .sort(
+      (a, b) =>
+        numericItemTier(a.item, parsedNum, activeRepoFilter) - numericItemTier(b.item, parsedNum, activeRepoFilter),
+    )
+    .slice(0, limit);
+}
+
+/**
+ * Resolves a `repo#number` hint against known repository catalog entries into
+ * canonical `provider|host/repo_path` filter values so server queries filter
+ * before `LIMIT`. Returns `undefined` when no hint is present or when no known
+ * repository matches (caller still applies strict client-side hint filtering).
+ */
+export function matchingRepoFilterValues(repos: readonly PaletteRepoEntry[], repoHint: string): string | undefined {
+  const hint = repoHint.trim().toLowerCase();
+  if (!hint) return undefined;
+  const matched = repos
+    .filter((repo) => {
+      if (repo.isAll || !repo.filterValue) return false;
+      const haystack = `${repo.repoPath} ${repo.owner}/${repo.name} ${repo.name}`.toLowerCase();
+      return haystack.includes(hint);
+    })
+    .map((repo) => repo.filterValue);
+  if (matched.length === 0) return undefined;
+  return Array.from(new Set(matched)).join(",");
 }
 
 /**

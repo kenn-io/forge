@@ -15,6 +15,8 @@ export type PaletteItemSearchQuery = {
   scope: "all" | "items" | "pr" | "issue";
   query: string;
   activeRepoFilter?: string | undefined;
+  /** Canonical repo filter(s) resolved from a `repo#number` hint before server pagination. */
+  repoFilters?: string | undefined;
 };
 
 export interface PaletteItemMatches {
@@ -22,10 +24,18 @@ export interface PaletteItemMatches {
   issues: Issue[];
 }
 
+/**
+ * Fetch enough exact-number rows across repos before ranking so open/active
+ * repository hits are not dropped by server pagination when many repos share
+ * the same PR or issue number.
+ */
+export const NUMBER_SEARCH_FETCH_LIMIT = 50;
+
 export function itemSearchQueryFor(
   semanticActive: boolean,
   parsed: ParsedQuery,
   activeRepoFilter?: string,
+  repoFilters?: string,
 ): PaletteItemSearchQuery | null {
   if (semanticActive) return null;
   if (parsed.scope !== "all" && parsed.scope !== "items" && parsed.scope !== "pr" && parsed.scope !== "issue") {
@@ -36,13 +46,13 @@ export function itemSearchQueryFor(
     scope: parsed.scope,
     query: parsed.query,
     ...(activeRepoFilter ? { activeRepoFilter } : {}),
+    ...(repoFilters ? { repoFilters } : {}),
   };
 }
 
 function filterByRepoHint<T extends PullRequest | Issue>(rows: T[], repoHint: string): T[] {
   if (!repoHint) return rows;
-  const matched = rows.filter((row) => itemMatchesRepoHint(row, repoHint));
-  return matched.length > 0 ? matched : rows;
+  return rows.filter((row) => itemMatchesRepoHint(row, repoHint));
 }
 
 /**
@@ -56,18 +66,23 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
   const wantPulls = query.scope === "all" || query.scope === "items" || query.scope === "pr";
   const wantIssues = query.scope === "all" || query.scope === "items" || query.scope === "issue";
 
-  const listPulls = (params: { numbers?: number[]; q?: string; state: string; limit: number }) =>
+  const listPulls = (params: { numbers?: number[]; q?: string; repo?: string; state: string; limit: number }) =>
     executeGeneratedApiRequest("search command palette pull requests", (client, signal) =>
       client.PullRequestsService.listPulls(params, { signal }),
     ).pipe(Effect.map((rows) => rows ?? []));
 
-  const listIssues = (params: { numbers?: number[]; q?: string; state: string; limit: number }) =>
+  const listIssues = (params: { numbers?: number[]; q?: string; repo?: string; state: string; limit: number }) =>
     executeGeneratedApiRequest("search command palette issues", (client, signal) =>
       client.IssuesService.listIssues(params, { signal }),
     ).pipe(Effect.map((rows) => rows ?? []));
 
   if (parsedNum !== null && parsedNum.explicitHash) {
-    const params = { numbers: [parsedNum.number], state: "all", limit: PALETTE_GROUP_CAP };
+    const params = {
+      numbers: [parsedNum.number],
+      ...(query.repoFilters ? { repo: query.repoFilters } : {}),
+      state: "all",
+      limit: NUMBER_SEARCH_FETCH_LIMIT,
+    };
     const [pulls, issues] = yield* Effect.all(
       [
         wantPulls ? listPulls(params) : Effect.succeed<PullRequest[]>([]),
@@ -92,7 +107,7 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
   }
 
   if (parsedNum !== null) {
-    const numberParams = { numbers: [parsedNum.number], state: "all", limit: PALETTE_GROUP_CAP };
+    const numberParams = { numbers: [parsedNum.number], state: "all", limit: NUMBER_SEARCH_FETCH_LIMIT };
     const textParams = { q: query.query, state: "all", limit: PALETTE_GROUP_CAP };
     const [exactPulls, textPulls, exactIssues, textIssues] = yield* Effect.all(
       [

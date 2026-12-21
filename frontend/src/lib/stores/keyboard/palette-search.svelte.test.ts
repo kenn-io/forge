@@ -3,8 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   collectLocalPaletteItems,
   groupResults,
+  matchingRepoFilterValues,
   parseItemNumberQuery,
   parsePaletteQuery,
+  rankMixedPaletteItems,
   rankPaletteItems,
   scorePaletteText,
   type PaletteRepoEntry,
@@ -455,6 +457,42 @@ describe("rankPaletteItems", () => {
 
     const ranked = rankPaletteItems([alpha, beta], "99", 10, "github|github.com/acme/beta");
     expect(ranked.map((p) => p.repo_name)).toEqual(["beta", "alpha"]);
+
+    // Provider-qualified selections must not boost an identical owner/name on a different provider/host.
+    const gitlabAlpha = pull(99, "GitLab Alpha PR", {
+      repo_name: "alpha",
+      repo: {
+        provider: "gitlab",
+        platform_host: "gitlab.example.com",
+        owner: "acme",
+        name: "alpha",
+        repo_path: "acme/alpha",
+      } as PullRequest["repo"],
+    });
+    const crossProvider = rankPaletteItems([alpha, gitlabAlpha], "99", 10, "gitlab|gitlab.example.com/acme/alpha");
+    expect(crossProvider.map((p) => p.repo.provider)).toEqual(["gitlab", "github"]);
+  });
+});
+
+describe("rankMixedPaletteItems & matchingRepoFilterValues", () => {
+  it("lifts an open exact-number issue above a closed PR and a title-only PR match", () => {
+    const titleOnlyPR = pull(425, "advance pin to a1234b56", { State: "open" });
+    const mergedPR = pull(1234, "old merged PR", { State: "merged" });
+    const openIssue = issue(1234, "active issue", { State: "open" });
+
+    const mixed = rankMixedPaletteItems([titleOnlyPR, mergedPR], [openIssue], "1234");
+    expect(mixed.map((m) => `${m.kind}#${m.item.Number}:${m.item.State}`)).toEqual([
+      "issue#1234:open",
+      "pull#1234:merged",
+      "pull#425:open",
+    ]);
+  });
+
+  it("resolves repo hints to canonical filter values and returns undefined when unknown", () => {
+    const entries = [repo("acme", "alpha"), repo("acme", "beta")];
+    expect(matchingRepoFilterValues(entries, "alpha")).toBe("github|github.com/acme/alpha");
+    expect(matchingRepoFilterValues(entries, "acme")).toBe("github|github.com/acme/alpha,github|github.com/acme/beta");
+    expect(matchingRepoFilterValues(entries, "missing")).toBeUndefined();
   });
 });
 

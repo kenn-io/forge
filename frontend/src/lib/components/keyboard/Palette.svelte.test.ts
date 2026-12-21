@@ -258,7 +258,7 @@ describe("Palette", () => {
       const { rerender } = render(Palette, { props: {} });
       openPalette();
       await rerender({});
-      await fireEvent.click(screen.getByRole("button", { name: /Focus destination/ }));
+      await fireEvent.click(screen.getByRole("option", { name: /Focus destination/ }));
       await rerender({});
 
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
@@ -648,11 +648,11 @@ describe("Palette", () => {
       expect(within(list).getByText("parser line break issue")).toBeTruthy();
     });
     expect(listPulls).toHaveBeenCalledWith(
-      { numbers: [1234], state: "all", limit: 10 },
+      { numbers: [1234], state: "all", limit: 50 },
       { signal: expect.any(AbortSignal) },
     );
     expect(listIssues).toHaveBeenCalledWith(
-      { numbers: [1234], state: "all", limit: 10 },
+      { numbers: [1234], state: "all", limit: 50 },
       { signal: expect.any(AbortSignal) },
     );
 
@@ -703,7 +703,7 @@ describe("Palette", () => {
     expect(listPulls).not.toHaveBeenCalled();
     expect(listIssues).toHaveBeenCalledTimes(1);
     expect(listIssues).toHaveBeenCalledWith(
-      { numbers: [1234], state: "all", limit: 10 },
+      { numbers: [1234], state: "all", limit: 50 },
       { signal: expect.any(AbortSignal) },
     );
     expect(screen.queryByText("Alpha issue")).toBeNull();
@@ -1105,5 +1105,150 @@ describe("Palette", () => {
     input.setSelectionRange(3, 3);
     await fireEvent.keyDown(input, { key: "c", metaKey: true });
     expect(writeText).toHaveBeenCalledWith(pull.URL);
+  });
+
+  it("uses direct indexed number lookup even when Meaning mode is remembered", async () => {
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    const openPR = {
+      ...mockPullFixture(42),
+      ID: 1234,
+      Number: 1234,
+      Title: "Direct number hit",
+    } as unknown as PullRequest;
+    const listPulls = vi.fn(async () => [openPR]);
+    const listIssues = vi.fn(async () => []);
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const { rerender } = render(Palette, { props: { client } });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "#1234" } });
+    await waitFor(() => expect(screen.getByText("Direct number hit")).toBeTruthy());
+    expect(listPulls).toHaveBeenCalledWith(
+      { numbers: [1234], state: "all", limit: 50 },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("ranks an open exact-number issue above a merged or title-only PR so Enter opens the open issue", async () => {
+    const titleOnlyPR = {
+      ...mockPullFixture(42),
+      ID: 425,
+      Number: 425,
+      State: "open",
+      Title: "bump pin to a1234b56",
+    } as unknown as PullRequest;
+    const mergedPR = {
+      ...mockPullFixture(42),
+      ID: 1234,
+      Number: 1234,
+      State: "merged",
+      Title: "Old merged PR",
+    } as unknown as PullRequest;
+    const openIssue = {
+      ...mockIssueFixture(7),
+      ID: 9234,
+      Number: 1234,
+      State: "open",
+      Title: "Active exact issue",
+    } as unknown as Issue;
+    const onOpenItem = vi.fn();
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: vi.fn(async () => [titleOnlyPR, mergedPR]) },
+      IssuesService: { listIssues: vi.fn(async () => [openIssue]) },
+    });
+    const { rerender } = render(Palette, { props: { client, onOpenItem } });
+    openPalette();
+    await rerender({ client, onOpenItem });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "1234" } });
+    await waitFor(() => expect(screen.getByText("Active exact issue")).toBeTruthy());
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenItem).toHaveBeenCalledWith(expect.objectContaining({ itemType: "issue", number: 1234 }));
+  });
+
+  it("returns no results when repo#number does not match any returned repository", async () => {
+    const betaPR = {
+      ...mockPullFixture(42),
+      ID: 42,
+      Number: 42,
+      Title: "Beta change",
+      repo_owner: "acme",
+      repo_name: "beta",
+      repo: { ...mockPullFixture(42).repo, owner: "acme", name: "beta", repo_path: "acme/beta" },
+    } as unknown as PullRequest;
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: vi.fn(async () => [betaPR]) },
+      IssuesService: { listIssues: vi.fn(async () => []) },
+    });
+    const { rerender } = render(Palette, { props: { client } });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "nonexistent#42" } });
+    await waitFor(() => expect(screen.getByText("No results")).toBeTruthy());
+    expect(screen.queryByText("Beta change")).toBeNull();
+  });
+
+  it("uses tracked_repo_path for renamed configured repos, passes repo filter on repo#number, and updates footer hints", async () => {
+    registerScopedActions("test-footer", [action("test.settings", "Open settings", "global")]);
+    const listPulls = vi.fn(async () => []);
+    const listIssues = vi.fn(async () => []);
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const stores = {
+      pulls: { getPulls: () => [], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+      settings: {
+        getConfiguredRepos: () => [
+          {
+            provider: "github",
+            platform_host: "github.com",
+            owner: "acme",
+            name: "old-name",
+            repo_path: "acme/old-name",
+            tracked_repo_path: "acme/new-name",
+            is_glob: false,
+            matched_repo_count: 1,
+          },
+        ],
+      },
+    };
+    const { rerender } = render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({ client });
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    const footer = dialog.querySelector(".palette-footer")!;
+    expect(dialog.querySelector('[role="listbox"]')).not.toBeNull();
+    // Command row highlighted: shows "run", omits "new tab" and "copy".
+    expect(footer.textContent).toContain("↵ run");
+    expect(footer.textContent).not.toContain("new tab");
+    expect(footer.textContent).not.toContain("copy");
+
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "new-name#77" } });
+    await waitFor(() =>
+      expect(listPulls).toHaveBeenCalledWith(
+        { numbers: [77], repo: "github|github.com/acme/new-name", state: "all", limit: 50 },
+        { signal: expect.any(AbortSignal) },
+      ),
+    );
+
+    await fireEvent.input(input, { target: { value: "@new-name" } });
+    expect(screen.getByText("acme/new-name")).toBeTruthy();
+    expect(footer.textContent).toContain("↵ filter");
+    expect(footer.textContent).toContain("⌘↵ source");
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(getGlobalRepo()).toBe("github|github.com/acme/new-name");
   });
 });

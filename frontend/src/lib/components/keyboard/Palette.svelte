@@ -21,14 +21,20 @@
     TextInput,
   } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
-  import type { Issue, PullRequest } from "../../api/types.js";
+  import type { Issue, PullRequest, RepoCatalog } from "../../api/types.js";
   import {
     buildIssueRoute,
     buildPullRequestRoute,
     buildRepoBrowserRoute,
     type RoutedItemRef,
   } from "../../routes.js";
-  import { repositoryKeyFromWire } from "../../api/repository-key.js";
+  import { canonicalProvider } from "../../api/provider-routes.js";
+  import {
+    repositoryKeyFromCatalog,
+    repositoryKeyFromWire,
+    sameRepositoryKey,
+  } from "../../api/repository-key.js";
+  import { RepositoryReads } from "../../api/repository-reads.js";
   import type { DocsAPI } from "../../api/docs/api.js";
   import type { BodySnippet } from "../../api/docs/types.js";
   import { docsHref } from "../../api/docs/route.js";
@@ -43,9 +49,11 @@
   import {
     collectLocalPaletteItems,
     groupResults,
+    matchingRepoFilterValues,
     paletteItemKey,
     parseItemNumberQuery,
     parsePaletteQuery,
+    rankMixedPaletteItems,
     type PaletteRepoEntry,
     type PaletteWorkspaceEntry,
   } from "../../stores/keyboard/palette-search.svelte.js";
@@ -75,7 +83,7 @@
   import { getWorkspaceRepoCatalog } from "../../stores/workspace-repo-catalog.svelte.js";
   import { providerQualifiedRepoFilterValue } from "../../utils/repo-filter-values.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import { navigate } from "../../stores/router.svelte.js";
+  import { navigate, withBasePath } from "../../stores/router.svelte.js";
   import type { Action, RecentsState } from "../../stores/keyboard/types.js";
 
   const RECENT_CAP = 8;
@@ -151,6 +159,7 @@
   let itemSearchResult = $state<ItemSearchResult | null>(null);
   let itemSearchLoading = $state(false);
   let fetchedWorkspaces = $state<PaletteWorkspaceEntry[]>([]);
+  let fetchedRepos = $state.raw<RepoCatalog[]>([]);
   let workspacesLoading = $state(false);
   let workspacesFetchedForOpen = $state(false);
   let workspacesError = $state<string | null>(null);
@@ -159,7 +168,8 @@
 
   const activeRepoFilter = $derived(getGlobalRepo());
   const parsed = $derived(parsePaletteQuery(query));
-  const isNumericQuery = $derived(parsed.query !== "" && parseItemNumberQuery(parsed.query) !== null);
+  const parsedNumber = $derived(parsed.query !== "" ? parseItemNumberQuery(parsed.query) : null);
+  const isNumericQuery = $derived(parsedNumber !== null);
   const showSearchModeToggle = $derived(
     parsed.scope === "all" || parsed.scope === "items" || parsed.scope === "pr" || parsed.scope === "issue",
   );
@@ -175,9 +185,6 @@
     }
   });
   const semanticQuery = $derived(semanticQueryFor(searchMode, parsed));
-  const itemSearchQuery = $derived(
-    isPaletteOpen() ? itemSearchQueryFor(semanticQuery !== null, parsed, activeRepoFilter) : null,
-  );
 
   // Hydrate recents + initial prefix on open and reset state on close.
   $effect(() => {
@@ -220,49 +227,142 @@
     });
   });
 
+  // Subscribe to the shared repository catalog on open so wildcard-tracked and
+  // renamed repositories appear in `@` / `repo:` and `repo#number` resolution.
+  $effect(() => {
+    if (!isPaletteOpen()) return;
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.gen(function* () {
+          const reads = yield* RepositoryReads;
+          yield* Effect.sync(() => {
+            if (reads.snapshot !== undefined) fetchedRepos = reads.snapshot;
+          });
+          const refreshed = yield* reads.refresh;
+          yield* Effect.sync(() => {
+            fetchedRepos = refreshed ?? [];
+          });
+        }),
+        {
+          operation: "load command palette repository catalog",
+          safeContext: {},
+          onFailure: () => {},
+        },
+      ),
+    );
+    return execution.interrupt;
+  });
+
+  function splitOwnerAndName(repoPath: string, fallbackOwner = "", fallbackName = ""): { owner: string; name: string } {
+    const parts = repoPath.split("/").filter(Boolean);
+    if (parts.length >= 2) {
+      return { owner: parts.slice(0, -1).join("/"), name: parts[parts.length - 1]! };
+    }
+    return { owner: fallbackOwner, name: fallbackName };
+  }
+
   const repoEntries = $derived.by<PaletteRepoEntry[]>(() => {
     const entries: PaletteRepoEntry[] = [];
-    const seen = new Set<string>();
     const configured = stores?.settings?.getConfiguredRepos?.() ?? [];
+    const hiddenRepos = configured.filter((repo) => !repo.is_glob && repo.hidden_from_ui);
+    const isHidden = (candidate: PaletteRepoEntry): boolean =>
+      hiddenRepos.some((hidden) => {
+        if (
+          canonicalProvider(hidden.provider) !== canonicalProvider(candidate.provider) ||
+          hidden.platform_host !== (candidate.platformHost ?? "")
+        ) {
+          return false;
+        }
+        const hiddenKey = repositoryKeyFromWire(hidden);
+        if (hiddenKey && candidate.repositoryKey) {
+          return sameRepositoryKey(hiddenKey, candidate.repositoryKey);
+        }
+        return [hidden.tracked_repo_path, hidden.repo_path, `${hidden.owner}/${hidden.name}`].some(
+          (path) => path === candidate.repoPath,
+        );
+      });
+
+    const addEntry = (candidate: PaletteRepoEntry): void => {
+      if (!candidate.filterValue || isHidden(candidate)) return;
+      const existingIdx = entries.findIndex((existing) => existing.filterValue === candidate.filterValue);
+      if (existingIdx >= 0) {
+        const existing = entries[existingIdx]!;
+        if (!existing.repositoryKey && candidate.repositoryKey) entries[existingIdx] = candidate;
+        else if (existing.isPrivate === undefined && candidate.isPrivate !== undefined) {
+          entries[existingIdx] = { ...existing, isPrivate: candidate.isPrivate };
+        }
+        return;
+      }
+      entries.push(candidate);
+    };
+
     for (const repo of configured) {
       if (repo.hidden_from_ui || repo.is_glob) continue;
+      // Prefer the provider-verified current path over the configured route so
+      // renamed repositories filter and open cleanly.
+      const repoPath = repo.tracked_repo_path || repo.repo_path || `${repo.owner}/${repo.name}`;
+      const provider = canonicalProvider(repo.provider);
       const filterValue = providerQualifiedRepoFilterValue({
-        provider: repo.provider,
+        provider,
         platformHost: repo.platform_host,
-        repoPath: repo.repo_path,
-        isGlob: repo.is_glob,
+        repoPath,
+        isGlob: false,
       });
-      if (!filterValue || seen.has(filterValue)) continue;
-      seen.add(filterValue);
-      entries.push({
+      if (!filterValue) continue;
+      const { owner, name } = splitOwnerAndName(repoPath, repo.owner, repo.name);
+      addEntry({
         filterValue,
-        provider: repo.provider,
+        provider,
         platformHost: repo.platform_host,
         repositoryKey: repositoryKeyFromWire(repo),
-        owner: repo.owner,
-        name: repo.name,
-        repoPath: repo.repo_path,
-        label: repo.repo_path,
+        owner,
+        name,
+        repoPath,
+        label: repoPath,
         isPrivate: repo.private,
       });
     }
+
+    for (const repo of fetchedRepos) {
+      const repoPath = `${repo.Owner}/${repo.Name}`;
+      const provider = canonicalProvider(repo.Platform);
+      const filterValue = providerQualifiedRepoFilterValue({
+        provider,
+        platformHost: repo.PlatformHost,
+        repoPath,
+        isGlob: false,
+      });
+      if (!filterValue) continue;
+      addEntry({
+        filterValue,
+        provider,
+        platformHost: repo.PlatformHost,
+        repositoryKey: repositoryKeyFromCatalog(repo),
+        owner: repo.Owner,
+        name: repo.Name,
+        repoPath,
+        label: repoPath,
+        isPrivate: repo.Private,
+      });
+    }
+
     for (const catalogEntry of getWorkspaceRepoCatalog()) {
-      if (!catalogEntry.value || seen.has(catalogEntry.value)) continue;
-      const parts = catalogEntry.repo_path.split("/").filter(Boolean);
-      if (parts.length < 2) continue;
-      seen.add(catalogEntry.value);
-      entries.push({
+      if (!catalogEntry.value) continue;
+      const { owner, name } = splitOwnerAndName(catalogEntry.repo_path);
+      if (!owner || !name) continue;
+      addEntry({
         filterValue: catalogEntry.value,
-        provider: catalogEntry.provider,
+        provider: canonicalProvider(catalogEntry.provider),
         platformHost: catalogEntry.platform_host,
         repositoryKey: catalogEntry.repositoryKey,
-        owner: parts.slice(0, -1).join("/"),
-        name: parts[parts.length - 1]!,
+        owner,
+        name,
         repoPath: catalogEntry.repo_path,
         label: catalogEntry.repo_path,
         isPrivate: catalogEntry.private,
       });
     }
+
     if (activeRepoFilter && entries.length > 0) {
       entries.unshift({
         filterValue: "",
@@ -276,6 +376,15 @@
     }
     return entries;
   });
+
+  const resolvedHintRepoFilters = $derived(
+    parsedNumber?.repoHint ? matchingRepoFilterValues(repoEntries, parsedNumber.repoHint) : undefined,
+  );
+  const itemSearchQuery = $derived(
+    isPaletteOpen()
+      ? itemSearchQueryFor(semanticQuery !== null, parsed, activeRepoFilter, resolvedHintRepoFilters)
+      : null,
+  );
 
   // Merge workspaces attached to already-loaded Activity subjects (0 ms) with
   // the full workspace list fetched on demand for `ws:` or unified text search.
@@ -622,15 +731,31 @@
     const itemStatusError = !itemSearchLoading && itemSearchResult?.ok === false;
 
     if (isNumericQuery) {
-      // Direct number queries lift PRs and issues to the very top so Enter
-      // jumps immediately.
-      pushSection("pulls", "Pull requests", pullRows, {
+      // Rank PRs and issues together on numeric lookups so an open exact-number
+      // issue beats a closed/merged PR or title-only substring PR match.
+      const mixedRows = rankMixedPaletteItems(
+        shownPulls,
+        shownIssues,
+        parsed.query,
+        shownPulls.length + shownIssues.length,
+        activeRepoFilter,
+      ).map((entry) =>
+        entry.kind === "pull"
+          ? { key: `pr|${pullKey(entry.item)}`, result: entry satisfies FlatResult }
+          : {
+              key: `issue|${itemKey(entry.item.repo.provider, entry.item.repo.platform_host, entry.item.repo.repo_path, entry.item.Number)}`,
+              result: entry satisfies FlatResult,
+            },
+      );
+      const numericTitle =
+        parsed.scope === "pr"
+          ? "Pull requests"
+          : parsed.scope === "issue"
+            ? "Issues"
+            : "Pull requests and issues";
+      pushSection("items", numericTitle, mixedRows, {
         status: itemStatus,
         statusError: itemStatusError,
-      });
-      pushSection("issues", "Issues", issueRows, {
-        status: pullRows.length === 0 ? itemStatus : undefined,
-        statusError: pullRows.length === 0 ? itemStatusError : false,
       });
       pushSection("workspaces", "Workspaces", workspaceRows);
       pushSection("commands", "Commands", commandRows);
@@ -798,7 +923,7 @@
 
   function openItem(ref: RoutedItemRef, newTab = false): void {
     if (newTab) {
-      window.open(routeForItem(ref), "_blank", "noopener");
+      window.open(withBasePath(routeForItem(ref)), "_blank", "noopener");
       return;
     }
     if (onOpenItem) {
@@ -812,7 +937,7 @@
     switch (result.kind) {
       case "pull":
       case "issue":
-        return result.item.URL || (typeof window !== "undefined" ? new URL(routeForItem({
+        return result.item.URL || (typeof window !== "undefined" ? new URL(withBasePath(routeForItem({
           itemType: result.kind === "pull" ? "pr" : "issue",
           provider: result.item.repo.provider,
           platformHost: result.item.repo.platform_host,
@@ -820,20 +945,20 @@
           name: result.item.repo.name,
           repoPath: result.item.repo.repo_path,
           number: result.item.Number,
-        }), window.location.origin).toString() : null);
+        })), window.location.origin).toString() : null);
       case "recent-pr":
       case "recent-issue": {
         const loaded = loadedItemFor(result);
         if (loaded?.URL) return loaded.URL;
         return typeof window !== "undefined"
-          ? new URL(routeForItem(result.ref), window.location.origin).toString()
+          ? new URL(withBasePath(routeForItem(result.ref)), window.location.origin).toString()
           : null;
       }
       case "repo":
         return result.item.isAll ? null : result.item.repoPath;
       case "workspace":
         return typeof window !== "undefined"
-          ? new URL(workspaceRouteFor(result.item), window.location.origin).toString()
+          ? new URL(withBasePath(workspaceRouteFor(result.item)), window.location.origin).toString()
           : null;
       case "doc":
         return result.item.rel_path;
@@ -926,14 +1051,14 @@
     if (result.kind === "workspace") {
       const route = workspaceRouteFor(result.item);
       closePalette();
-      if (secondary) window.open(route, "_blank", "noopener");
+      if (secondary) window.open(withBasePath(route), "_blank", "noopener");
       else navigate(route);
       return;
     }
     if (result.kind === "doc") {
       const href = docsHref({ mode: "docs", folder: result.item.folder, doc: result.item.rel_path });
       closePalette();
-      if (secondary) window.open(href, "_blank", "noopener");
+      if (secondary) window.open(withBasePath(href), "_blank", "noopener");
       else if (onOpenDoc) onOpenDoc(result.item.folder, result.item.rel_path);
       else navigate(href);
       return;
@@ -1028,6 +1153,21 @@
     }
   }
 
+  const primaryActionLabel = $derived.by(() => {
+    if (!highlighted) return "open";
+    if (highlighted.kind === "command") return "run";
+    if (highlighted.kind === "repo") return "filter";
+    return "open";
+  });
+
+  const secondaryActionLabel = $derived.by(() => {
+    if (!highlighted || highlighted.kind === "command") return null;
+    if (highlighted.kind === "repo") return highlighted.item.isAll ? null : "source";
+    return "new tab";
+  });
+
+  const canCopyHighlighted = $derived(highlighted !== null && copyableTextFor(highlighted) !== null);
+
   const modalActions: ModalFrameAction[] = [
     {
       id: "palette.close",
@@ -1088,13 +1228,14 @@
           {/if}
         {/snippet}
       </TextInput>
-      <div id={LISTBOX_ID} class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
+      <!-- kit-ui-check-ignore: command palette picker renders heterogeneous command/item/repo/workspace/doc sections with modal keyboard handling -->
+      <div id={LISTBOX_ID} role="listbox" aria-label="Search results" class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
         {#if !hasResults}
           <div class="palette-row palette-row-disabled">No results</div>
         {:else}
           {#each sections as section (section.id)}
-            <div class="palette-group">
-              <div class="palette-group-header"><span>{section.title}</span>{#if section.status}<span
+            <div class="palette-group" role="group" aria-labelledby={`palette-group-${section.id}`}>
+              <div id={`palette-group-${section.id}`} class="palette-group-header"><span>{section.title}</span>{#if section.status}<span
                     class="palette-group-status"
                     class:palette-group-status--error={section.statusError}
                   >{section.status}</span>{/if}</div>
@@ -1103,9 +1244,10 @@
                 {@const isHighlighted = entry.flatIdx === highlightIndex}
                 <button
                   id={`palette-option-${entry.flatIdx}`}
+                  role="option"
+                  aria-selected={isHighlighted ? "true" : "false"}
                   class="palette-row"
                   class:palette-row-highlight={isHighlighted}
-                  aria-current={isHighlighted ? "true" : undefined}
                   type="button"
                   onclick={(event) => selectRowAt(entry.flatIdx, event.metaKey || event.ctrlKey)}
                 >
@@ -1248,9 +1390,13 @@
       <div class="palette-footer">
         <div class="palette-footer-hints">
           <span>↑↓ navigate</span>
-          <span>↵ open</span>
-          <span>⌘↵ {highlighted?.kind === "repo" ? "source" : "new tab"}</span>
-          <span>⌘C copy</span>
+          <span>↵ {primaryActionLabel}</span>
+          {#if secondaryActionLabel}
+            <span>⌘↵ {secondaryActionLabel}</span>
+          {/if}
+          {#if canCopyHighlighted}
+            <span>⌘C copy</span>
+          {/if}
         </div>
         <div class="palette-footer-prefixes">
           <button type="button" class="palette-prefix-chip" tabindex="-1" onclick={() => applyPrefix("#")}>

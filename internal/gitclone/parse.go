@@ -218,8 +218,7 @@ func matchFileDiff(
 	pathIndex diffFilePathIndex,
 	fd *godiff.FileDiff,
 ) (int, bool) {
-	newPath := normalizeDiffHeaderPath(fd.NewName)
-	oldPath := normalizeDiffHeaderPath(fd.OrigName)
+	oldPath, newPath := diffHeaderPaths(fd)
 
 	if newPath != "" {
 		candidates := pathIndex.paths[newPath]
@@ -290,10 +289,31 @@ func candidatesHaveOldPaths(files []DiffFile, candidates []int) bool {
 	return false
 }
 
-func normalizeDiffHeaderPath(path string) string {
+// diffHeaderPaths returns the exact old and new paths of a patch entry, or ""
+// for a side that does not exist. go-diff trims the whole ---/+++ line to drop
+// the tab Git puts after a path with a space, which also drops whitespace that
+// ends the path. The "diff --git" line still ends with the new path, and a
+// "rename from" or "copy from" line with the old one, so take it from there.
+func diffHeaderPaths(fd *godiff.FileDiff) (oldPath, newPath string) {
+	var oldEnd, newEnd string
+	for _, header := range fd.Extended {
+		end := header[len(strings.TrimSpace(header)):]
+		switch {
+		case strings.HasPrefix(header, "diff --git "):
+			oldEnd, newEnd = end, end
+		case strings.HasPrefix(header, "rename from "), strings.HasPrefix(header, "copy from "):
+			oldEnd = end
+		}
+	}
+	return normalizeDiffHeaderPath(fd.OrigName, oldEnd), normalizeDiffHeaderPath(fd.NewName, newEnd)
+}
+
+func normalizeDiffHeaderPath(path, end string) string {
 	if path == "" || path == "/dev/null" {
 		return ""
 	}
+	// Names go-diff reads from the Git headers still have their ending.
+	path = strings.TrimSuffix(path, end) + end
 	if strings.HasPrefix(path, "a/") || strings.HasPrefix(path, "b/") {
 		return path[2:]
 	}

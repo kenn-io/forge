@@ -1127,8 +1127,7 @@ func (s *Handler) mergeRequestEventResponses(
 }
 
 func dbReviewLineRange(input diffReviewLineRange) (db.ReviewLineRange, error) {
-	path := strings.TrimSpace(input.Path)
-	if path == "" {
+	if input.Path == "" {
 		return db.ReviewLineRange{}, huma.Error400BadRequest("review range path is required")
 	}
 	side := strings.ToLower(strings.TrimSpace(input.Side))
@@ -1166,8 +1165,8 @@ func dbReviewLineRange(input diffReviewLineRange) (db.ReviewLineRange, error) {
 		return db.ReviewLineRange{}, huma.Error400BadRequest("review range start_line must be before line")
 	}
 	return db.ReviewLineRange{
-		Path:        path,
-		OldPath:     strings.TrimSpace(input.OldPath),
+		Path:        input.Path,
+		OldPath:     input.OldPath,
 		Side:        side,
 		StartSide:   startSide,
 		StartLine:   input.StartLine,

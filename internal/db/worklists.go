@@ -683,8 +683,8 @@ func worklistItemClosed(item WorklistItem) bool {
 
 // CompareWorklistItem derives an item's freshness and changes from its
 // recorded state and its live synced row, or nil when the row is no longer
-// visible. An item is gone once it is no longer visible or an open item was
-// merged, closed, or added to a merge queue; it is changed by new commits,
+// visible. An item is gone once it is no longer visible, was merged or closed
+// since it was written, or is in a merge queue; it is changed by new commits,
 // new comments, a CI or review change, or a reopen. A pull request the queue
 // removes without merging is open again and no longer gone.
 func CompareWorklistItem(
@@ -709,7 +709,7 @@ func CompareWorklistItem(
 	if reviewChanged {
 		changes.ReviewFrom, changes.ReviewTo = snapshot.ReviewDecision, live.ReviewDecision
 	}
-	if !worklistStateTerminal(snapshot.State) && (live.MergeQueued || worklistStateTerminal(live.State)) {
+	if live.MergeQueued || stateChanged && worklistStateTerminal(live.State) {
 		return WorklistGone, changes
 	}
 	if stateChanged || changes.NewCommits || changes.NewComments > 0 || ciChanged || reviewChanged {

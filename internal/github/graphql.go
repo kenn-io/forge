@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -227,16 +228,14 @@ func adaptCheckRun(gql *platformgithub.GraphQLCheckRunFields) *gh.CheckRun {
 }
 
 // checkContextWorkflowRuns returns the workflow run behind each GitHub Actions
-// check, without repeats. A suite takes its run's conclusion.
+// check. A suite takes its run's conclusion.
 func checkContextWorkflowRuns(contexts []platformgithub.GraphQLCheckContext) []*gh.WorkflowRun {
 	var runs []*gh.WorkflowRun
-	seen := make(map[int64]bool)
 	for i := range contexts {
 		suite := &contexts[i].CheckRun.CheckSuite
-		if suite.WorkflowRun == nil || seen[suite.DatabaseId] {
+		if suite.WorkflowRun == nil {
 			continue
 		}
-		seen[suite.DatabaseId] = true
 		runs = append(runs, &gh.WorkflowRun{
 			ID:           new(suite.WorkflowRun.DatabaseId),
 			WorkflowID:   new(suite.WorkflowRun.Workflow.DatabaseId),
@@ -314,17 +313,15 @@ type BulkPR struct {
 	// or empty when the repository enforces no decision). It is computed by the
 	// provider over the PR's full review history, so it does not depend on the
 	// Reviews connection being complete.
-	ReviewDecision    string
-	Comments          []*gh.IssueComment
-	CommentVisibility map[int64]platformgithub.CommentVisibility
-	Reviews           []*gh.PullRequestReview
-	ReviewThreads     []platform.MergeRequestReviewThread
-	Commits           []*gh.RepositoryCommit
-	TimelineEvents    []platformgithub.PullRequestTimelineEvent
-	CheckRuns         []*gh.CheckRun
-	// WorkflowRuns are the runs CheckRuns belong to, or empty when GitHub
-	// refuses them.
-	WorkflowRuns          []*gh.WorkflowRun
+	ReviewDecision        string
+	Comments              []*gh.IssueComment
+	CommentVisibility     map[int64]platformgithub.CommentVisibility
+	Reviews               []*gh.PullRequestReview
+	ReviewThreads         []platform.MergeRequestReviewThread
+	Commits               []*gh.RepositoryCommit
+	TimelineEvents        []platformgithub.PullRequestTimelineEvent
+	CheckRuns             []*gh.CheckRun
+	WorkflowRuns          []*gh.WorkflowRun // the runs behind CheckRuns, unless GitHub refused them
 	Statuses              []*gh.RepoStatus
 	CommentsComplete      bool
 	ReviewsComplete       bool
@@ -489,9 +486,10 @@ type GraphQLFetcher struct {
 	// mergeBypassRejected latches when this host's schema has no
 	// viewerCanMergeAsAdmin field.
 	mergeBypassRejected atomic.Bool
-	// workflowRunsRefused latches when this credential may not read workflow
-	// runs, so later bulk reads leave them out instead of failing every cycle.
-	workflowRunsRefused atomic.Bool
+	// workflowRunsRefused holds the repositories whose workflow runs this
+	// credential may not read, by repoRouteMapKey. Later bulk reads of them
+	// leave the runs out instead of failing every cycle.
+	workflowRunsRefused sync.Map
 }
 
 type GraphQLFetcherOption func(*graphQLFetcherOptions)
@@ -675,7 +673,8 @@ func (g *GraphQLFetcher) FetchRepoPRsByID(ctx context.Context, owner, name strin
 
 func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, nodeIDs []string, includeNativeStacks, full bool) (*RepoBulkResult, error) {
 	includeNativeStacks = includeNativeStacks && !g.nativeStacksRejected.Load()
-	includeWorkflowRuns := !g.workflowRunsRefused.Load()
+	_, workflowRunsRefused := g.workflowRunsRefused.Load(repoRouteMapKey(owner, name))
+	includeWorkflowRuns := !workflowRunsRefused
 	result, err := g.fetchRepoPRsWithPageSize(
 		ctx, owner, name, topLevelPageSize, includeNativeStacks, includeWorkflowRuns, nodeIDs, full,
 	)
@@ -701,13 +700,13 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 			"owner", owner, "name", name,
 			"err", err, "retryPageSize", retryPageSize,
 		)
-		dropWorkflowRuns := includeWorkflowRuns && isReadRefused(err)
+		refused := includeWorkflowRuns && isReadRefused(err)
 		result, err = g.fetchRepoPRsWithPageSize(
 			ctx, owner, name, retryPageSize, includeNativeStacks,
-			includeWorkflowRuns && !dropWorkflowRuns, nodeIDs, full,
+			includeWorkflowRuns && !refused, nodeIDs, full,
 		)
-		if err == nil && dropWorkflowRuns {
-			g.workflowRunsRefused.Store(true)
+		if err == nil && refused {
+			g.workflowRunsRefused.Store(repoRouteMapKey(owner, name), true)
 		}
 	}
 	return result, err

@@ -19,21 +19,12 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-// actionsJob is one GitHub Actions job as both APIs report it: a check run in
-// the check suite of its workflow run.
+// actionsJob is the only job of one GitHub Actions run as both APIs report it:
+// a check run in the check suite of its workflow run.
 type actionsJob struct {
 	id, suite, workflow int64
 	event, name         string
 	conclusion          string
-	// runConclusion is the whole run's conclusion; empty means the job's.
-	runConclusion string
-}
-
-func (j actionsJob) suiteConclusion() string {
-	if j.runConclusion != "" {
-		return j.runConclusion
-	}
-	return j.conclusion
 }
 
 func (j actionsJob) url() string {
@@ -51,7 +42,7 @@ func restClientFor(jobs []actionsJob, refuseWorkflowRuns bool) *mockClient {
 		})
 		runs[job.suite] = &gh.WorkflowRun{
 			ID: new(job.suite + 1), WorkflowID: new(job.workflow), CheckSuiteID: new(job.suite), Event: new(job.event),
-			Status: new("completed"), Conclusion: new(job.suiteConclusion()),
+			Status: new("completed"), Conclusion: new(job.conclusion),
 		}
 	}
 	mock.listAllWorkflowRunsFn = func(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
@@ -69,15 +60,13 @@ func restClientFor(jobs []actionsJob, refuseWorkflowRuns bool) *mockClient {
 	return mock
 }
 
-// checkContextNodes renders jobs as rollup contexts. GitHub returns only the
-// fields a query selects.
-func checkContextNodes(jobs []actionsJob, query string, workflowRuns bool) string {
+func checkContextNodes(jobs []actionsJob, workflowRuns bool) string {
 	nodes := make([]string, 0, len(jobs))
 	for _, job := range jobs {
 		suite := fmt.Sprintf(`"databaseId":%d,"createdAt":"2026-04-28T12:00:00Z","app":{"name":"GitHub Actions"}`, job.suite)
-		if workflowRuns && strings.Contains(query, "workflowRun ") {
+		if workflowRuns {
 			suite += fmt.Sprintf(`,"conclusion":%q,"workflowRun":{"databaseId":%d,"event":%q,"workflow":{"databaseId":%d}}`,
-				strings.ToUpper(job.suiteConclusion()), job.suite+1, job.event, job.workflow)
+				strings.ToUpper(job.conclusion), job.suite+1, job.event, job.workflow)
 		}
 		nodes = append(nodes, fmt.Sprintf(
 			`{"__typename":"CheckRun","databaseId":%d,"name":%q,"status":"COMPLETED","conclusion":%q,"detailsUrl":%q,"checkSuite":{%s}}`,
@@ -86,18 +75,21 @@ func checkContextNodes(jobs []actionsJob, query string, workflowRuns bool) strin
 	return strings.Join(nodes, ",")
 }
 
-// bulkFetcher serves one open pull request whose rollup holds jobs. A server
-// that refuses workflow runs fails the whole query, as GitHub does for a
-// credential without Actions read access. asked records whether each query
-// asked for workflow runs.
-func bulkFetcher(t *testing.T, jobs []actionsJob, refuseWorkflowRuns bool) (fetcher *GraphQLFetcher, asked *[]bool) {
+// bulkFetcher serves one open pull request whose rollup holds jobs. For the
+// repository named refused, asking for workflow runs fails the whole query, as
+// it does on GitHub for a credential without Actions read access. asked records
+// whether each query asked for workflow runs.
+func bulkFetcher(t *testing.T, jobs []actionsJob, refused string) (fetcher *GraphQLFetcher, asked *[]bool) {
 	t.Helper()
 	asked = &[]bool{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var request struct {
 			Query     string
-			Variables struct{ WorkflowRuns bool }
+			Variables struct {
+				Name         string
+				WorkflowRuns bool
+			}
 		}
 		if err := json.Unmarshal(body, &request, json.MatchCaseInsensitiveNames(true)); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -105,13 +97,13 @@ func bulkFetcher(t *testing.T, jobs []actionsJob, refuseWorkflowRuns bool) (fetc
 		}
 		*asked = append(*asked, request.Variables.WorkflowRuns)
 		w.Header().Set("Content-Type", "application/json")
-		if refuseWorkflowRuns && request.Variables.WorkflowRuns {
+		if request.Variables.WorkflowRuns && refused != "" && request.Variables.Name == refused {
 			_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`))
 			return
 		}
 		node := graphQLPRNode(blockingChecksHead, "MERGEABLE", "", fmt.Sprintf(
 			`{"contexts":{"nodes":[%s],"pageInfo":{"hasNextPage":false}}}`,
-			checkContextNodes(jobs, request.Query, request.Variables.WorkflowRuns)))
+			checkContextNodes(jobs, request.Variables.WorkflowRuns)))
 		if strings.Contains(request.Query, "nodes(ids:") {
 			_, _ = fmt.Fprintf(w, `{"data":{"nodes":[%s]}}`, node)
 			return
@@ -159,7 +151,7 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
 		},
 		{
-			name: "one workflow run for two triggers counts twice",
+			name: "one workflow with two triggers counts twice",
 			jobs: []actionsJob{
 				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
 				{id: 2, suite: 200, workflow: 7, event: "push", name: "test", conclusion: "success"},
@@ -204,14 +196,24 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 			want:       []checkRow{{"test (linux)", "success"}},
 		},
 		{
-			name:    "refused workflow runs keep every run's job, because either may be current",
+			name: "a cancelled run does not hide the failure of the run before it",
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 200, workflow: 7, event: "pull_request", name: "test", conclusion: "cancelled"},
+				{id: 3, suite: 300, workflow: 7, event: "pull_request", name: "lint", conclusion: "success"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"lint", "success"}, {"test", "failure"}},
+		},
+		{
+			name:    "without workflow access the newest suite's job replaces the failure",
 			refused: true,
 			jobs: []actionsJob{
 				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
-				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+				{id: 2, suite: 200, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
 			},
-			wantStatus: "failure",
-			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
+			wantStatus: "success",
+			want:       []checkRow{{"test", "success"}},
 		},
 	}
 	for _, tt := range tests {
@@ -229,8 +231,12 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 			})
 			t.Run("GraphQL", func(t *testing.T) {
 				syncer, repo, repoID := seedBlockingChecksMR(t, &mockClient{}, "")
-				fetcher, _ := bulkFetcher(t, tt.jobs, tt.refused)
-				result, err := fetcher.FetchRepoPRsByID(t.Context(), "owner", "repo", []string{"PR_1"}, false)
+				refused := ""
+				if tt.refused {
+					refused = "repo"
+				}
+				fetcher, _ := bulkFetcher(t, tt.jobs, refused)
+				result, err := fetcher.FetchRepoPRs(t.Context(), "owner", "repo", false)
 				require.NoError(t, err)
 				require.Len(t, result.PullRequests, 1)
 
@@ -247,18 +253,22 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 	}
 }
 
-// A credential without Actions read access must keep its bulk reads: one
-// refusal drops workflow runs from the query for good.
-func TestBulkReadStopsAskingForRefusedWorkflowRuns(t *testing.T) {
-	fetcher, asked := bulkFetcher(t, nil, true)
-
-	for range 2 {
-		result, err := fetcher.FetchRepoPRs(t.Context(), "owner", "repo", false)
+// A credential without Actions read access must keep its bulk reads, and one
+// repository's refusal must not cost another repository its workflow runs.
+func TestBulkReadStopsAskingOnlyTheRepositoryThatRefusedWorkflowRuns(t *testing.T) {
+	fetcher, asked := bulkFetcher(t, nil, "private")
+	read := func(result *RepoBulkResult, err error) {
+		t.Helper()
 		require.NoError(t, err)
 		require.Len(t, result.PullRequests, 1)
 	}
 
-	assert.Equal(t, []bool{true, false, false}, *asked)
+	read(fetcher.FetchRepoPRs(t.Context(), "owner", "private", false))
+	read(fetcher.FetchRepoPRs(t.Context(), "owner", "public", false))
+	read(fetcher.FetchRepoPRsByID(t.Context(), "owner", "public", []string{"PR_1"}, false))
+	read(fetcher.FetchRepoPRs(t.Context(), "owner", "private", false))
+
+	assert.Equal(t, []bool{true, false, true, true, false}, *asked)
 }
 
 // A commit status can carry any name, so one named after a missing required

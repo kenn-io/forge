@@ -268,7 +268,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 	s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
 	checkRuns = platformgithub.WithoutReplacedRuns(checkRuns, workflowRuns)
 	checks := platformgithub.WithBlockingChecks(
-		platformgithub.NormalizeCIChecks(platform.RepoRef{}, checkRuns, combined),
+		platformgithub.NormalizeCIChecks(platform.RepoRef{}, checkRuns, combined, workflowRuns),
 		checkRuns, required, workflowRuns,
 	)
 	checksJSON := ""
@@ -323,11 +323,11 @@ func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, 
 }
 
 // awaitsWorkflow reports a stored entry that only a run of its workflow
-// resolves. Forge names the app on a required workflow and leaves it empty on a
-// required context, which any app may report.
+// resolves. A required workflow's entry names GitHub Actions as its app; a
+// required context's entry has none, because any app may report it.
 func awaitsWorkflow(check db.CICheck) bool {
 	return check.Origin == platform.CICheckOriginWorkflowRun ||
-		(check.Origin == platform.CICheckOriginRequiredRule && check.App == platformgithub.ActionsAppName)
+		(check.Origin == platform.CICheckOriginRequiredRule && check.App != "")
 }
 
 // ciHasWorkflowRunEntry reports a stored failed run that created no check. A

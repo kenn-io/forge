@@ -15,12 +15,12 @@ import (
 )
 
 func overallCIStatus(runs []*gh.CheckRun, combined *gh.CombinedStatus) string {
-	checks := platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined)
+	checks := platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined, nil)
 	return platformgithub.DeriveOverallCIStatus(checks, combined)
 }
 
 func ciChecksJSON(runs []*gh.CheckRun, combined *gh.CombinedStatus) string {
-	encoded, err := json.Marshal(dbCIChecks(platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined)))
+	encoded, err := json.Marshal(dbCIChecks(platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined, nil)))
 	if err != nil {
 		panic(err)
 	}
@@ -1088,19 +1088,15 @@ func TestNormalizeCIChecks_NewestCheckSuiteWinsOverLaterRerun(t *testing.T) {
 			Name:       &name,
 			Status:     &completed,
 			Conclusion: &conclusion,
-			App:        &gh.App{Name: new("GitHub Actions")},
 			CheckSuite: &gh.CheckSuite{ID: new(suite)},
 		}
 	}
-	workflowRun := func(id, suite int64) *gh.WorkflowRun {
-		return &gh.WorkflowRun{ID: &id, WorkflowID: new(int64(7)), CheckSuiteID: &suite, Event: new("pull_request")}
-	}
-	runs := platformgithub.WithoutReplacedRuns([]*gh.CheckRun{
+	runs := []*gh.CheckRun{
 		run(127213226444, 113855087338, success),
 		run(127200000000, 113855599698, failure), // first attempt, replaced by the rerun below
 		run(127498397407, 113855599698, success),
 		run(127498373439, 113869302290, cancelled),
-	}, []*gh.WorkflowRun{workflowRun(1, 113855087338), workflowRun(2, 113855599698), workflowRun(3, 113869302290)})
+	}
 
 	var checks []db.CICheck
 	require.NoError(json.Unmarshal([]byte(ciChecksJSON(runs, nil)), &checks))

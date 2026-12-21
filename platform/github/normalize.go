@@ -510,12 +510,16 @@ func NormalizeIssueCommentEvent(
 	}
 }
 
+// NormalizeCIChecks lists the current result of each check. Workflows can share
+// a job name, so workflowRuns tells their jobs apart. A check whose workflow run
+// is not listed counts as the same check as others of its app and name.
 func NormalizeCIChecks(
 	repo platform.RepoRef,
 	runs []*gh.CheckRun,
 	combined *gh.CombinedStatus,
+	workflowRuns []*gh.WorkflowRun,
 ) []platform.CICheck {
-	return normalizeCIChecks(repo, runs, combinedStatuses(combined))
+	return normalizeCIChecks(repo, runs, combinedStatuses(combined), workflowRuns)
 }
 
 func DeriveOverallCIStatus(checks []platform.CICheck, combined *gh.CombinedStatus) string {
@@ -610,7 +614,12 @@ func normalizeCIChecks(
 	repo platform.RepoRef,
 	runs []*gh.CheckRun,
 	statuses []*gh.RepoStatus,
+	workflowRuns []*gh.WorkflowRun,
 ) []platform.CICheck {
+	triggers := make(map[int64]workflowTrigger, len(workflowRuns))
+	for _, run := range workflowRuns {
+		triggers[run.GetCheckSuiteID()] = triggerOf(run)
+	}
 	candidates := make([]ciCheckCandidate, 0, len(runs)+len(statuses))
 	for _, r := range runs {
 		candidates = append(candidates, ciCheckCandidate{
@@ -627,7 +636,7 @@ func normalizeCIChecks(
 					timestampTime(r.CompletedAt),
 				),
 			},
-			key:   checkRunDedupeKey(r),
+			key:   checkRunDedupeKey(r, triggers[r.GetCheckSuite().GetID()]),
 			suite: r.GetCheckSuite().GetID(),
 			at:    checkRunRecency(r),
 			id:    r.GetID(),
@@ -796,10 +805,10 @@ func deriveCIStatusFromChecks(checks []platform.CICheck) string {
 
 // ciCheckCandidateIsNewer prefers the run from the newer check suite, then the
 // higher provider ID, because GitHub assigns check suite, check run, and commit
-// status IDs in creation order. A rerun in an older suite gets a newer check
-// run ID than a cancelled run in a newer suite, yet GitHub still counts the
-// cancelled run, so the suite decides first. Timestamps order candidates only
-// when an ID is missing, as for GraphQL status contexts.
+// status IDs in creation order. A rerun of an older workflow run gets a newer
+// check run ID than a newer workflow run's cancelled run, yet GitHub still
+// counts the cancelled run, so the suite decides first. Timestamps order
+// candidates only when an ID is missing, as for GraphQL status contexts.
 func ciCheckCandidateIsNewer(existing, candidate ciCheckCandidate) bool {
 	if existing.suite != 0 && candidate.suite != 0 && existing.suite != candidate.suite {
 		return candidate.suite > existing.suite
@@ -842,20 +851,12 @@ func checkRunRecency(r *gh.CheckRun) time.Time {
 	return timestampTime(r.CompletedAt)
 }
 
-// checkRunDedupeKey identifies what a newer check run replaces. Workflows can
-// share a job name, so a GitHub Actions job is only known to be the same within
-// one check suite, which holds every attempt of one workflow run.
-// WithoutReplacedRuns compares jobs across runs, where the workflow is known.
-func checkRunDedupeKey(r *gh.CheckRun) string {
+func checkRunDedupeKey(r *gh.CheckRun, trigger workflowTrigger) string {
 	name := r.GetName()
 	if name == "" {
 		return ""
 	}
-	key := "check-run\x00" + appName(r) + "\x00" + name
-	if appName(r) == ActionsAppName {
-		key += "\x00" + strconv.FormatInt(r.GetCheckSuite().GetID(), 10)
-	}
-	return key
+	return fmt.Sprintf("check-run\x00%s\x00%s\x00%d\x00%s", appName(r), name, trigger.workflowID, trigger.event)
 }
 
 func repoStatusDedupeKey(s *gh.RepoStatus) string {

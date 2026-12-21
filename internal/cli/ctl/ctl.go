@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -737,7 +738,7 @@ func writeResponse(w io.Writer, format string, body []byte) error {
 	}
 
 	var payload any
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(body, &payload, json.WithUnmarshalers(json.UnmarshalFromFunc(decodeExactInteger))); err != nil {
 		_, writeErr := w.Write(body)
 		return writeErr
 	}
@@ -745,6 +746,24 @@ func writeResponse(w io.Writer, format string, body []byte) error {
 		return encodeJSONLines(w, payload)
 	}
 	return encodeStructured(w, format, payload)
+}
+
+// decodeExactInteger decodes JSON integers into int64. The default for an any
+// target is float64, which rounds integers beyond 2^53.
+func decodeExactInteger(dec *jsontext.Decoder, value *any) error {
+	if dec.PeekKind() != '0' {
+		return errors.ErrUnsupported
+	}
+	number, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if integer, err := number.Int(); err == nil {
+		*value = integer
+		return nil
+	}
+	*value, err = number.Float()
+	return err
 }
 
 func encodeJSONLines(w io.Writer, payload any) error {

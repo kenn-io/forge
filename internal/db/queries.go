@@ -4254,7 +4254,7 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			SELECT dedupe_key FROM forge_issue_events
 			WHERE issue_id = ?2 AND event_type = ?3
 			  AND platform_external_id = ?4 AND platform_external_id <> ''
-		) AND observed_event_key <> ?1`)
+		) AND (observed_event_key <> ?1 OR source_url <> ?5)`)
 	if err != nil {
 		return fmt.Errorf("prepare rekey issue PR references: %w", err)
 	}

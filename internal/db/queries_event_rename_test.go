@@ -165,28 +165,36 @@ func TestIssueSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 
 	// The new path sorts after the old one, so a stale link cannot pass by
 	// sorting first.
+	giteaEvents := func(issueRepo, ref platform.RepoRef) []platform.IssueEvent {
+		return gitealike.NormalizeIssueTimelineEvents(ref.Platform, issueRepo, 1, []gitealike.TimelineEventDTO{{
+			ID: 21, Type: "pull_ref", Created: renameTestTime,
+			Reference: &gitealike.IssueReferenceDTO{
+				Owner: ref.Owner, Repo: ref.Name, Number: 5, IsPullRequest: true,
+				HTMLURL: "https://" + ref.Host + "/" + ref.RepoPath + "/pulls/5",
+			},
+		}})
+	}
 	for _, tt := range []struct {
+		name    string
 		kind    platform.Kind
 		wantURL string
 		events  func(ref platform.RepoRef) []platform.IssueEvent
 	}{
-		{platform.KindGitea, "https://code.example.test/demo/zulu/pulls/5", func(ref platform.RepoRef) []platform.IssueEvent {
-			return gitealike.NormalizeIssueTimelineEvents(ref.Platform, ref, 1, []gitealike.TimelineEventDTO{{
-				ID: 21, Type: "pull_ref", Created: renameTestTime,
-				Reference: &gitealike.IssueReferenceDTO{
-					Owner: ref.Owner, Repo: ref.Name, Number: 5, IsPullRequest: true,
-					HTMLURL: "https://" + ref.Host + "/" + ref.RepoPath + "/pulls/5",
-				},
-			}})
+		{"gitea", platform.KindGitea, "https://code.example.test/demo/zulu/pulls/5", func(ref platform.RepoRef) []platform.IssueEvent {
+			return giteaEvents(ref, ref)
 		}},
-		{platform.KindGitLab, "https://code.example.test/demo/zulu/-/merge_requests/5", func(ref platform.RepoRef) []platform.IssueEvent {
+		// The event key names the issue's repository, so it does not change.
+		{"gitea, only the pull request's repository", platform.KindGitea, "https://code.example.test/demo/zulu/pulls/5", func(ref platform.RepoRef) []platform.IssueEvent {
+			return giteaEvents(renameTestRef(platform.KindGitea, "tracker"), ref)
+		}},
+		{"gitlab", platform.KindGitLab, "https://code.example.test/demo/zulu/-/merge_requests/5", func(ref platform.RepoRef) []platform.IssueEvent {
 			return gitlab.NormalizeIssueRelatedMergeRequests(ref, 1, []*gitlabapi.BasicMergeRequest{{
 				ID: 21, IID: 5, UpdatedAt: &renameTestTime,
 				WebURL: "https://" + ref.Host + "/" + ref.RepoPath + "/-/merge_requests/5",
 			}})
 		}},
 	} {
-		t.Run(string(tt.kind), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)

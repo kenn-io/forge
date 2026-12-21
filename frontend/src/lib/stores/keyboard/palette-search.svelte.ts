@@ -454,15 +454,25 @@ export function rankMixedPaletteItems(
 export function matchingRepoFilterValues(repos: readonly PaletteRepoEntry[], repoHint: string): string | undefined {
   const hint = repoHint.trim().toLowerCase();
   if (!hint) return undefined;
-  const matched = repos
-    .filter((repo) => {
-      if (repo.isAll || !repo.filterValue) return false;
-      const haystack = `${repo.repoPath} ${repo.owner}/${repo.name} ${repo.name}`.toLowerCase();
-      return haystack.includes(hint);
-    })
-    .map((repo) => repo.filterValue);
-  if (matched.length === 0) return undefined;
-  return Array.from(new Set(matched)).join(",");
+  const exactPaths: string[] = [];
+  const exactNames: string[] = [];
+  const substrings: string[] = [];
+  for (const repo of repos) {
+    if (repo.isAll || !repo.filterValue) continue;
+    const repoPath = repo.repoPath.trim().toLowerCase();
+    const ownerName = `${repo.owner}/${repo.name}`.trim().toLowerCase();
+    const name = repo.name.trim().toLowerCase();
+    if (repoPath === hint || ownerName === hint) {
+      exactPaths.push(repo.filterValue);
+    } else if (!hint.includes("/") && name === hint) {
+      exactNames.push(repo.filterValue);
+    } else if (`${repoPath} ${ownerName} ${name}`.includes(hint)) {
+      substrings.push(repo.filterValue);
+    }
+  }
+  const preferred = exactPaths.length > 0 ? exactPaths : exactNames.length > 0 ? exactNames : substrings;
+  if (preferred.length === 0) return undefined;
+  return Array.from(new Set(preferred)).join(",");
 }
 
 /**

@@ -1269,24 +1269,32 @@ describe("Palette", () => {
     expect(getGlobalRepo()).toBe("github|github.com/acme/new-name");
   });
 
-  it("requests title_contains alongside q and keeps Unicode-folded local hits when the server omits them", async () => {
+  it("requests title_contains alongside q for both pulls and issues so Unicode-folded hits survive server responses", async () => {
     const unicodePR = {
       ...mockPullFixture(42),
       ID: 70,
       Number: 70,
-      Title: "ÉQUIPE dashboard",
+      Title: "ÉQUIPE PR dashboard",
     } as unknown as PullRequest;
+    const unicodeIssue = {
+      ...mockIssueFixture(7),
+      ID: 71,
+      Number: 71,
+      Title: "ÉQUIPE issue tracker",
+    } as unknown as Issue;
     const listPulls = vi.fn(async (params?: { title_contains?: string; q?: string }) =>
       params?.title_contains ? [unicodePR] : [],
     );
-    const listIssues = vi.fn(async () => []);
+    const listIssues = vi.fn(async (params?: { title_contains?: string; q?: string }) =>
+      params?.title_contains ? [unicodeIssue] : [],
+    );
     const client = makeGeneratedClient({
       PullRequestsService: { listPulls },
       IssuesService: { listIssues },
     });
     const stores = {
       pulls: { getPulls: () => [unicodePR], getSelectedPR: () => null },
-      issues: { getIssues: () => [], getSelectedIssue: () => null },
+      issues: { getIssues: () => [unicodeIssue], getSelectedIssue: () => null },
     };
     const { rerender } = render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
     openPalette();
@@ -1300,14 +1308,29 @@ describe("Palette", () => {
         { signal: expect.any(AbortSignal) },
       ),
     );
-    expect(screen.getByText("ÉQUIPE dashboard")).toBeTruthy();
+    await waitFor(() =>
+      expect(listIssues).toHaveBeenCalledWith(
+        { title_contains: "équipe", state: "all", limit: 10 },
+        { signal: expect.any(AbortSignal) },
+      ),
+    );
+    expect(screen.getByText("ÉQUIPE PR dashboard")).toBeTruthy();
+    expect(screen.getByText("ÉQUIPE issue tracker")).toBeTruthy();
   });
 
   it("does not abort workspace fetches per keystroke and retries ws: after a failed background load", async () => {
+    type WorkspacesResponse = Awaited<
+      ReturnType<ReturnType<typeof makeGeneratedClient>["WorkspacesService"]["listWorkspaces"]>
+    >;
+    const firstPending = Promise.withResolvers<WorkspacesResponse>();
+    let firstSignal: AbortSignal | null | undefined;
     let calls = 0;
-    const listWorkspaces = vi.fn(async () => {
+    const listWorkspaces = vi.fn(async (options?: { signal?: AbortSignal | null | undefined }) => {
       calls++;
-      if (calls === 1) throw new Error("temporary failure");
+      if (calls === 1) {
+        firstSignal = options?.signal;
+        return firstPending.promise;
+      }
       return {
         workspaces: [
           {
@@ -1320,9 +1343,7 @@ describe("Palette", () => {
             repo: { repo_path: "acme/widgets" },
           },
         ],
-      } as unknown as Awaited<
-        ReturnType<ReturnType<typeof makeGeneratedClient>["WorkspacesService"]["listWorkspaces"]>
-      >;
+      } as unknown as WorkspacesResponse;
     });
     const client = makeGeneratedClient({
       PullRequestsService: { listPulls: vi.fn(async () => []) },
@@ -1338,13 +1359,19 @@ describe("Palette", () => {
     await rerender({ client });
     const input = screen.getByRole("textbox", { name: "Search command palette" });
 
-    // Rapid typing in `all` scope triggers only one background workspace load.
+    // Rapid typing while the first background workspace load is still in flight
+    // must keep it running without aborting or issuing duplicate requests.
     await fireEvent.input(input, { target: { value: "re" } });
+    await waitFor(() => expect(listWorkspaces).toHaveBeenCalledTimes(1));
     await fireEvent.input(input, { target: { value: "rec" } });
     await fireEvent.input(input, { target: { value: "reco" } });
+    expect(listWorkspaces).toHaveBeenCalledTimes(1);
+    expect(firstSignal?.aborted).toBe(false);
+
+    // Reject the in-flight background load, then enter explicit `ws:` to verify retry.
+    firstPending.reject(new Error("temporary failure"));
     await waitFor(() => expect(listWorkspaces).toHaveBeenCalledTimes(1));
 
-    // Entering explicit `ws:` retries once and shows the recovered workspace.
     await fireEvent.input(input, { target: { value: "ws:rec" } });
     await waitFor(() => expect(screen.getByText("Recovered workspace")).toBeTruthy());
     expect(listWorkspaces).toHaveBeenCalledTimes(2);

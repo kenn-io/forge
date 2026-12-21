@@ -2196,6 +2196,32 @@ func TestListPullRequestsTitleContainsCasefolds(t *testing.T) { //nolint:tparall
 	}
 }
 
+func TestListIssuesTitleContainsCasefolds(t *testing.T) { //nolint:tparallel // subtests share the seeded database.
+	t.Parallel()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	insertTestIssue(t, d, repoID, 1, "Straße repair", baseTime())
+	insertTestIssue(t, d, repoID, 2, "ÉQUIPE dashboard", baseTime().Add(time.Minute))
+	insertTestIssue(t, d, repoID, 3, "Newer unrelated issue", baseTime().Add(2*time.Minute))
+	for _, tc := range []struct {
+		query string
+		want  []int
+	}{
+		{"strasse", []int{1}},
+		{"équipe", []int{2}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rows, err := d.ListIssues(t.Context(), ListIssuesOpts{TitleContains: tc.query, State: "all", Limit: 1})
+			require.NoError(t, err)
+			var numbers []int
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			assert.ElementsMatch(t, tc.want, numbers)
+		})
+	}
+}
+
 func TestListPullRequestsFilterBySearch(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

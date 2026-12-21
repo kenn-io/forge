@@ -78,7 +78,14 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
       client.PullRequestsService.listPulls(params, { signal }),
     ).pipe(Effect.map((rows) => rows ?? []));
 
-  const listIssues = (params: { numbers?: number[]; q?: string; repo?: string; state: string; limit: number }) =>
+  const listIssues = (params: {
+    numbers?: number[];
+    q?: string;
+    title_contains?: string;
+    repo?: string;
+    state: string;
+    limit: number;
+  }) =>
     executeGeneratedApiRequest("search command palette issues", (client, signal) =>
       client.IssuesService.listIssues(params, { signal }),
     ).pipe(Effect.map((rows) => rows ?? []));
@@ -138,12 +145,13 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
   if (parsedNum !== null) {
     const titleParams = { title_contains: query.query, state: "all", limit: PALETTE_GROUP_CAP };
     const textParams = { q: query.query, state: "all", limit: PALETTE_GROUP_CAP };
-    const [exactPulls, titlePulls, textPulls, exactIssues, textIssues] = yield* Effect.all(
+    const [exactPulls, titlePulls, textPulls, exactIssues, titleIssues, textIssues] = yield* Effect.all(
       [
         wantPulls ? fetchNumberPulls(parsedNum.number, undefined) : Effect.succeed<PullRequest[]>([]),
         wantPulls ? listPulls(titleParams) : Effect.succeed<PullRequest[]>([]),
         wantPulls ? listPulls(textParams) : Effect.succeed<PullRequest[]>([]),
         wantIssues ? fetchNumberIssues(parsedNum.number, undefined) : Effect.succeed<Issue[]>([]),
+        wantIssues ? listIssues(titleParams) : Effect.succeed<Issue[]>([]),
         wantIssues ? listIssues(textParams) : Effect.succeed<Issue[]>([]),
       ],
       { concurrency: "unbounded" },
@@ -155,25 +163,32 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
         PALETTE_GROUP_CAP,
         query.activeRepoFilter,
       ),
-      issues: rankPaletteItems([...exactIssues, ...textIssues], query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
+      issues: rankPaletteItems(
+        [...exactIssues, ...titleIssues, ...textIssues],
+        query.query,
+        PALETTE_GROUP_CAP,
+        query.activeRepoFilter,
+      ),
     } satisfies PaletteItemMatches;
   }
 
-  // Request `title_contains` alongside `q` for pulls so Unicode case-folded
-  // title matches are never dropped or buried behind newer repo/author hits.
+  // Request `title_contains` alongside `q` for both pulls and issues so
+  // Unicode case-folded title matches are never dropped or buried behind newer
+  // repo/author hits.
   const titleParams = { title_contains: query.query, state: "all", limit: PALETTE_GROUP_CAP };
   const textParams = { q: query.query, state: "all", limit: PALETTE_GROUP_CAP };
-  const [titlePulls, textPulls, issues] = yield* Effect.all(
+  const [titlePulls, textPulls, titleIssues, textIssues] = yield* Effect.all(
     [
       wantPulls ? listPulls(titleParams) : Effect.succeed<PullRequest[]>([]),
       wantPulls ? listPulls(textParams) : Effect.succeed<PullRequest[]>([]),
+      wantIssues ? listIssues(titleParams) : Effect.succeed<Issue[]>([]),
       wantIssues ? listIssues(textParams) : Effect.succeed<Issue[]>([]),
     ],
     { concurrency: "unbounded" },
   );
   return {
     pulls: rankPaletteItems([...titlePulls, ...textPulls], query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
-    issues: rankPaletteItems(issues, query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
+    issues: rankPaletteItems([...titleIssues, ...textIssues], query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
   } satisfies PaletteItemMatches;
 });
 

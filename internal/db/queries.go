@@ -3612,6 +3612,10 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 		conds = append(conds, cond)
 		conds = []string{exactItemKeysCondition("forge_issues", "i", conds)}
 	}
+	if opts.TitleContains != "" {
+		conds = append(conds, "instr("+casefoldSQLFunction+"(i.title), "+casefoldSQLFunction+"(?)) > 0")
+		args = append(args, opts.TitleContains)
+	}
 	if opts.Search != "" {
 		cond, condArgs := listSearchCondition("i", opts.Search)
 		if cond != "" {

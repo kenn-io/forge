@@ -488,10 +488,16 @@ describe("rankMixedPaletteItems & matchingRepoFilterValues", () => {
     ]);
   });
 
-  it("resolves repo hints to canonical filter values and returns undefined when unknown", () => {
-    const entries = [repo("acme", "alpha"), repo("acme", "beta")];
+  it("resolves repo hints to canonical filter values, preferring exact paths/names over substring matches", () => {
+    const entries = [repo("acme", "alpha"), repo("acme", "alpha-docs"), repo("acme", "beta")];
+    expect(matchingRepoFilterValues(entries, "acme/alpha")).toBe("github|github.com/acme/alpha");
     expect(matchingRepoFilterValues(entries, "alpha")).toBe("github|github.com/acme/alpha");
-    expect(matchingRepoFilterValues(entries, "acme")).toBe("github|github.com/acme/alpha,github|github.com/acme/beta");
+    expect(matchingRepoFilterValues(entries, "alph")).toBe(
+      "github|github.com/acme/alpha,github|github.com/acme/alpha-docs",
+    );
+    expect(matchingRepoFilterValues(entries, "acme")).toBe(
+      "github|github.com/acme/alpha,github|github.com/acme/alpha-docs,github|github.com/acme/beta",
+    );
     expect(matchingRepoFilterValues(entries, "missing")).toBeUndefined();
   });
 });

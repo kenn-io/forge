@@ -26,7 +26,8 @@ type listAgentTargetsOutput struct {
 }
 
 type listWorkspaceAgentSessionsInput struct {
-	WorkspaceID string `json:"workspace_id"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	DispatchID  string `json:"dispatch_id,omitempty"`
 }
 
 type sendAgentMessageInput struct {
@@ -60,8 +61,10 @@ type workspaceAgentSessionRow struct {
 }
 
 type listWorkspaceAgentSessionsOutput struct {
-	Runtimes []workspaceAgentRuntimeRow `json:"runtimes"`
-	Sessions []workspaceAgentSessionRow `json:"sessions"`
+	Dispatch     *agentDispatchReceipt      `json:"dispatch,omitempty"`
+	LiveObserved *bool                      `json:"live_observed,omitempty"`
+	Runtimes     []workspaceAgentRuntimeRow `json:"runtimes"`
+	Sessions     []workspaceAgentSessionRow `json:"sessions"`
 }
 
 type workspaceAgentRuntimeRow struct {
@@ -82,7 +85,7 @@ func (s *Server) registerAgentTools() {
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_list_workspace_agent_sessions",
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "List a workspace's live agent runtimes and sessions; hook_observed=false means not reported yet.",
+		Description: "Pass workspace_id for live agent runtimes and sessions (hook_observed=false means not reported yet), or dispatch_id alone for a historical handoff receipt on this node. A receipt never proves liveness.",
 	}, wrapTool(s.listWorkspaceAgentSessions))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
@@ -90,9 +93,11 @@ func (s *Server) registerAgentTools() {
 		Description: "Send a follow-up message to a live agent runtime; never launches one.",
 	}, wrapTool(s.sendAgentMessage))
 	addTool(s.mcp, &mcp.Tool{
-		Name:        "kenn_forge_spawn_workspace_with_agent",
-		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Create or reuse a workspace for a PR, issue, Kata task (source.type kata, same IDs as kenn_forge_add_workspace_kata_target) or ad-hoc branch, launch one coding agent with one initial message, and wait for its session. An invalid_request, not_found or tool_error error without workspace_id and not ambiguous launched nothing: fix the input and retry. After a timeout or any other failure, never repeat a source call: each one launches a runtime. If the error has workspace_id and runtime_session_key, call again with resume, agent_target set to its target_key, and the same initial_message. Without them, for a PR or issue get the workspace from kenn_forge_get_item_context, check kenn_forge_list_workspace_agent_sessions at most twice, then resume or report it; for a Kata task or ad-hoc work report the outcome as unknown. Report the returned IDs. Do not register the handed-off item in your workspace.",
+		Name: "kenn_forge_spawn_workspace_with_agent",
+		Meta: mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
+		Description: "Launch one agent with one prompt on a PR, issue, Kata task (same IDs as kenn_forge_add_workspace_kata_target) or ad-hoc branch. " +
+			"Save a fresh dispatch_id UUID before calling with source. Identical keyed retries on this node return recorded evidence. After a lost reply pass dispatch_id alone to kenn_forge_list_workspace_agent_sessions here. Never change IDs to retry. " +
+			"Unkeyed source calls each launch a runtime. Retry only invalid_request, not_found or tool_error without workspace_id or ambiguity. Otherwise resume on the same daemon with workspace_id, runtime_session_key, agent_target and the same initial_message. For missing IDs on PRs or issues check kenn_forge_get_item_context then kenn_forge_list_workspace_agent_sessions at most twice. Report IDs or uncertainty. Do not register the item in your workspace.",
 	}, wrapTool(s.spawnWorkspaceWithAgent))
 }
 
@@ -160,7 +165,16 @@ func (s *Server) listWorkspaceAgentSessions(
 	ctx context.Context,
 	in listWorkspaceAgentSessionsInput,
 ) (listWorkspaceAgentSessionsOutput, error) {
+	if in.DispatchID != "" {
+		if in.WorkspaceID != "" {
+			return listWorkspaceAgentSessionsOutput{}, FieldError("dispatch_id", "provide only one of dispatch_id or workspace_id")
+		}
+		return s.lookupAgentDispatch(ctx, in.DispatchID)
+	}
 	workspaceID := strings.TrimSpace(in.WorkspaceID)
+	if workspaceID == "" {
+		return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "provide workspace_id or dispatch_id")
+	}
 	runtime, err := s.backend.GetWorkspaceRuntime(ctx, workspaceID)
 	if err != nil {
 		return listWorkspaceAgentSessionsOutput{}, err

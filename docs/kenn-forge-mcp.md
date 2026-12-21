@@ -276,11 +276,47 @@ one initial message, and waits for the resulting live hook session. It does not
 clean up a workspace or runtime after a later failure. The response uses
 `stage` and `initial_message.state` as the authoritative handoff evidence.
 
+### Recover a lost handoff response
+
+Before calling spawn, save the execution node and a fresh, lowercase UUID.
+Include it as `dispatch_id` alongside `source` and `initial_message`. If the
+response goes missing, call `kenn_forge_list_workspace_agent_sessions` on
+that same node with only the ID.
+
+```json
+{"dispatch_id":"e1685351-ee01-4c45-b377-77afd3c772b4"}
+```
+
+Read `dispatch.outcome` (`complete`, `failed` or `unconfirmed`), `stage` and
+any failure's `ambiguous` flag. A launch can send the prompt before the
+runtime key is recorded. An unconfirmed dispatch may still be running.
+The receipt describes the last recorded handoff, even after workspace
+removal. With `live_observed=false`, empty session lists say nothing about
+current activity. Inspect the workspace separately using `workspace_id`.
+If the outcome is uncertain, report it and avoid sending more input.
+
+Forge reserves each ID in the local execution database before creating a
+workspace and keeps it across restarts without expiry. It stores a request
+digest and handoff evidence without the prompt text. Identical keyed retries
+return recorded evidence. Changing the message, requested target or resolved
+source returns `dispatchConflict`. Prefer a stable provider repository ID
+because route-only requests must resolve the route again. A timeout change
+does not change the request identity.
+
+`dispatchNotFound` means the ID is unknown on this node. `dispatchUnavailable`
+means Forge could not confirm the receipt. Never switch nodes, use a fresh ID
+or drop the key to retry an uncertain launch. Restoring an older database or
+dropping the receipt table can lose this protection.
+
+### Resume an unkeyed handoff
+
 If prompt submission or hook observation times out after the response includes
 a workspace ID and runtime session key, call the same tool with `resume` instead
 of `source`. Pass those two IDs along with the same `agent_target` and
 normalized `initial_message`. Resume targets the existing runtime and does not
-launch a second agent.
+launch a second agent. Its prompt duplicate check lasts only until daemon
+restart. Check delivery independently after a restart. `resume` cannot take
+a `dispatch_id`.
 
 To inspect live agent runtimes and fresh coding sessions, call
 `kenn_forge_list_workspace_agent_sessions`. A runtime with `hook_observed=false`

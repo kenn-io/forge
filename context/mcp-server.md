@@ -155,6 +155,10 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   (`internal/server/kata/workspace.go::Handler.createKataWorkspace`).
 - Readiness waits and input-not-ready retries use the shared handoff package, the same one the
   workspace agent-handoff endpoint uses (`internal/workspace/agenthandoff/agenthandoff.go::Deliver`).
+- A source call with `dispatch_id` reserves its UUID in the execution database before workspace
+  creation. Keep the reservation after deletion and across listeners. Replays never repeat runtime
+  work, even if launch delivered a prompt before a checkpoint. The ID-only session lookup reads
+  historical evidence locally and makes no liveness claim (`internal/mcpserver/tools_agent_dispatch.go`).
 - A resume names the existing workspace and runtime, repeats the same target and prompt through the
   duplicate guard, and never launches another agent.
 - Ambiguous workspace or runtime mutations are never retried or cleaned up. Only the exact

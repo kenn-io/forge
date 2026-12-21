@@ -44,6 +44,7 @@ type adHocWorkspaceSource struct {
 }
 
 type spawnWorkspaceWithAgentInput struct {
+	DispatchID     string                `json:"dispatch_id,omitempty"`
 	Source         *workspaceSourceInput `json:"source,omitempty"`
 	Resume         *agentHandoffResume   `json:"resume,omitempty"`
 	AgentTarget    string                `json:"agent_target,omitempty" jsonschema:"omit for the most used agent"`
@@ -70,6 +71,8 @@ type spawnedRuntime struct {
 }
 
 type spawnWorkspaceWithAgentOutput struct {
+	DispatchID     string                    `json:"dispatch_id,omitempty"`
+	Replayed       bool                      `json:"replayed,omitempty"`
 	Stage          string                    `json:"stage"`
 	Source         *workspaceSourceInput     `json:"source,omitempty"`
 	Workspace      spawnedWorkspace          `json:"workspace"`
@@ -95,9 +98,16 @@ func (s *Server) spawnWorkspaceWithAgent(
 		}
 	}
 
-	out := spawnWorkspaceWithAgentOutput{Source: in.Source}
-	workspace, runtime, err := s.prepareAgentHandoff(ctx, in, &out)
-	if err != nil {
+	out := spawnWorkspaceWithAgentOutput{Source: in.Source, DispatchID: in.DispatchID}
+	var recorder *dispatchRecorder
+	if in.DispatchID != "" {
+		recorder, err = s.startDispatch(ctx, in, &out)
+		if err != nil || out.Replayed {
+			return out, err
+		}
+	}
+	workspace, runtime, err := s.prepareAgentHandoff(ctx, in, &out, recorder)
+	if err != nil || out.Replayed {
 		return out, err
 	}
 
@@ -108,7 +118,7 @@ func (s *Server) spawnWorkspaceWithAgent(
 		out.InitialMessage = &messageStatus
 	}
 	if err != nil {
-		return out, handoffFailure(ctx, err, out, "runtime_launched", "message_delivered")
+		return out, recorder.fail(ctx, out, err, "message_delivered")
 	}
 	if messageStatus.State != "delivered" {
 		stateErr := &Error{
@@ -117,26 +127,35 @@ func (s *Server) spawnWorkspaceWithAgent(
 			Ambiguous: messageStatus.State == "pending" || messageStatus.State == "uncertain",
 			Details:   map[string]any{"initial_message_state": messageStatus.State},
 		}
-		return out, handoffFailure(
-			ctx, stateErr, out, "runtime_launched", "message_delivered",
-		)
+		return out, recorder.fail(ctx, out, stateErr, "message_delivered")
 	}
 	out.Stage = "message_delivered"
+	if err := recorder.save(ctx, out, nil); err != nil {
+		return out, err
+	}
 
 	codingSession, err := s.waitForCodingSession(
 		ctx, workspace.ID, runtime.Key, runtime.TargetKey,
 	)
 	if err != nil {
-		return out, handoffFailure(ctx, err, out, "message_delivered", "coding_session_observed")
+		return out, recorder.fail(ctx, out, err, "coding_session_observed")
 	}
 	out.Stage = "coding_session_observed"
 	out.CodingSession = &codingSession
-	return out, nil
+	return out, recorder.save(ctx, out, nil)
 }
 
 func validateSpawnWorkspaceInput(
 	in spawnWorkspaceWithAgentInput,
 ) (spawnWorkspaceWithAgentInput, time.Duration, error) {
+	if in.DispatchID != "" {
+		if err := validateDispatchID(in.DispatchID); err != nil {
+			return in, 0, err
+		}
+		if in.Resume != nil {
+			return in, 0, FieldError("dispatch_id", "dispatch_id is only valid with source")
+		}
+	}
 	timeout := defaultAgentHandoffTimeout
 	if strings.TrimSpace(in.Timeout) != "" {
 		parsed, err := time.ParseDuration(strings.TrimSpace(in.Timeout))
@@ -171,38 +190,43 @@ func validateSpawnWorkspaceInput(
 		}
 		return in, timeout, nil
 	}
-	in.Source.Type = strings.ToLower(strings.TrimSpace(in.Source.Type))
-	switch in.Source.Type {
+	return in, timeout, in.Source.normalize()
+}
+
+func (source *workspaceSourceInput) normalize() error {
+	source.Type = strings.ToLower(strings.TrimSpace(source.Type))
+	switch source.Type {
 	case "item":
-		if in.Source.Item == nil || in.Source.AdHoc != nil || in.Source.Kata != nil {
-			return in, 0, errors.New("source must contain exactly one tagged item")
+		if source.Item == nil || source.AdHoc != nil || source.Kata != nil {
+			return errors.New("source must contain exactly one tagged item")
 		}
 	case "adhoc":
-		if in.Source.AdHoc == nil || in.Source.Item != nil || in.Source.Kata != nil {
-			return in, 0, errors.New("source must contain exactly one tagged adhoc repo")
+		if source.AdHoc == nil || source.Item != nil || source.Kata != nil {
+			return errors.New("source must contain exactly one tagged adhoc repo")
 		}
-		in.Source.AdHoc.Branch = strings.TrimSpace(in.Source.AdHoc.Branch)
+		source.AdHoc.Branch = strings.TrimSpace(source.AdHoc.Branch)
 	case "kata":
-		kata := in.Source.Kata
-		if kata == nil || in.Source.Item != nil || in.Source.AdHoc != nil {
-			return in, 0, errors.New("source must contain exactly one tagged kata task")
+		kata := source.Kata
+		if kata == nil || source.Item != nil || source.AdHoc != nil {
+			return errors.New("source must contain exactly one tagged kata task")
 		}
 		kata.DaemonID = strings.TrimSpace(kata.DaemonID)
 		kata.ProjectUID = strings.TrimSpace(kata.ProjectUID)
 		kata.IssueUID = strings.TrimSpace(kata.IssueUID)
 		if kata.DaemonID == "" || kata.ProjectUID == "" || kata.IssueUID == "" {
-			return in, 0, errors.New("source.kata requires daemon_id, project_uid and issue_uid")
+			return errors.New("source.kata requires daemon_id, project_uid and issue_uid")
 		}
 	default:
-		return in, 0, errors.New("source.type must be item, adhoc or kata")
+		return errors.New("source.type must be item, adhoc or kata")
 	}
-	return in, timeout, nil
+	return nil
 }
 
 func (s *Server) prepareAgentHandoff(
 	ctx context.Context,
 	in spawnWorkspaceWithAgentInput,
 	out *spawnWorkspaceWithAgentOutput,
+	recorder *dispatchRecorder,
 ) (Workspace, RuntimeSession, error) {
 	if in.Resume != nil {
 		return s.resumeAgentHandoff(ctx, in, out)
@@ -233,36 +257,44 @@ func (s *Server) prepareAgentHandoff(
 		return Workspace{}, RuntimeSession{}, err
 	}
 
+	if recorder != nil {
+		if err := recorder.reserve(ctx, in.AgentTarget, out); err != nil || out.Replayed {
+			return Workspace{}, RuntimeSession{}, err
+		}
+	}
 	workspace, reused, err := s.resolveOrCreateWorkspace(ctx, *in.Source)
 	if err != nil {
-		return Workspace{}, RuntimeSession{}, handoffFailure(
-			ctx, err, *out, "", "workspace_created",
-		)
+		return Workspace{}, RuntimeSession{}, recorder.fail(ctx, *out, err, "workspace_created")
 	}
 	if in.Source.AdHoc != nil && in.Source.AdHoc.Branch == "" {
-		out.Source.AdHoc.Branch = workspace.GitHeadRef
+		// Keep the caller's request for an automatic branch unchanged.
+		branch := *in.Source.AdHoc
+		branch.Branch = workspace.GitHeadRef
+		out.Source = &workspaceSourceInput{Type: in.Source.Type, AdHoc: &branch}
 	}
 	out.Stage = "workspace_created"
 	out.Workspace = spawnedWorkspace{ID: workspace.ID, Status: workspace.Status, Reused: reused}
+	if err := recorder.save(ctx, *out, nil); err != nil {
+		return workspace, RuntimeSession{}, err
+	}
 
 	workspace, err = s.waitForWorkspaceReady(ctx, workspace.ID)
 	out.Workspace.Status = workspace.Status
 	if err != nil {
-		return workspace, RuntimeSession{}, handoffFailure(
-			ctx, err, *out, "workspace_created", "workspace_ready",
-		)
+		return workspace, RuntimeSession{}, recorder.fail(ctx, *out, err, "workspace_ready")
 	}
 	out.Stage = "workspace_ready"
+	if err := recorder.save(ctx, *out, nil); err != nil {
+		return workspace, RuntimeSession{}, err
+	}
 
 	runtime, err := s.backend.LaunchWorkspaceRuntime(ctx, workspace.ID, in.AgentTarget, in.InitialMessage)
 	if err != nil {
-		return workspace, RuntimeSession{}, handoffFailure(
-			ctx, err, *out, "workspace_ready", "runtime_launched",
-		)
+		return workspace, RuntimeSession{}, recorder.fail(ctx, *out, err, "runtime_launched")
 	}
 	out.Stage = "runtime_launched"
 	out.Runtime = spawnedRuntimeFrom(runtime)
-	return workspace, runtime, nil
+	return workspace, runtime, recorder.save(ctx, *out, nil)
 }
 
 func (s *Server) resumeAgentHandoff(
@@ -743,6 +775,14 @@ func handoffFailure(
 		result.Kind = "agent_handoff_timeout"
 		result.Message = "agent handoff timed out"
 	}
+	addHandoffDetails(result, state, lastCompletedStage, failedStage)
+	return result
+}
+
+func addHandoffDetails(result *Error, state spawnWorkspaceWithAgentOutput, lastCompletedStage, failedStage string) {
+	if state.DispatchID != "" {
+		result.Details["dispatch_id"] = state.DispatchID
+	}
 	if failedStage != "" {
 		result.Details["failed_stage"] = failedStage
 	}
@@ -765,5 +805,4 @@ func handoffFailure(
 	if state.InitialMessage != nil {
 		result.Details["initial_message_state"] = state.InitialMessage.State
 	}
-	return result
 }

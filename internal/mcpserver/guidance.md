@@ -42,11 +42,11 @@ Recommended flow:
    targets, and an explicitly requested local workspace/agent handoff.
 8. Launch a coding agent only when the user explicitly requests a handoff.
    Discover valid keys with `kenn_forge_list_agent_targets`, then call
-   `kenn_forge_spawn_workspace_with_agent` with one PR, issue, or ad-hoc source
+   `kenn_forge_spawn_workspace_with_agent` with one PR, issue, Kata or ad-hoc source
    and one initial message. Report the workspace and runtime identifiers even
    when a later stage fails.
-9. Use `kenn_forge_list_workspace_agent_sessions` for fresh coding session
-   IDs and states. Terminal agents report them through hooks; ACP agents
+9. Use `kenn_forge_list_workspace_agent_sessions` with `workspace_id` for fresh
+   coding session IDs and states. Terminal agents report them through hooks; ACP agents
    through their ACP connection. Do not infer IDs from terminal text. To
    continue work in a live runtime, call `kenn_forge_send_agent_message` with
    its workspace ID, runtime session key, and the follow-up message. An ACP
@@ -139,12 +139,13 @@ Handoff flow:
 
 ```text
 1. Call kenn_forge_list_agent_targets and select an available coding agent.
-2. Call kenn_forge_spawn_workspace_with_agent once with the selected source,
-   target, and initial message.
-3. Do not retry an ambiguous workspace or runtime mutation. If prompt delivery
-   or session observation times out after a runtime identifier is returned, call
-   the tool with resume, the returned workspace and runtime identifiers, and
-   the same target and initial message. Resume never launches another runtime.
+2. Save the execution node and a fresh dispatch_id UUID before calling
+   kenn_forge_spawn_workspace_with_agent with that ID, source, target and prompt.
+3. If the response is lost, pass dispatch_id alone to
+   kenn_forge_list_workspace_agent_sessions on that node. Inspect current
+   activity separately by workspace_id. Report uncertainty without relaunching
+   or resending input. For unkeyed timeouts on the same daemon, resume requires
+   both returned IDs, the same target and the same prompt.
 4. Report every returned workspace, runtime, prompt-delivery, and coding-session
    identifier or state.
 5. For later instructions, call `kenn_forge_send_agent_message` with the

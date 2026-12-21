@@ -56,6 +56,36 @@ port = 8123
 	assert.Equal("http://127.0.0.1:8123/api/v1/repos", got.url)
 }
 
+func TestWorkspaceReads(t *testing.T) {
+	for _, tc := range []struct{ name, path, body string }{
+		{"get", "/workspaces/branch%2Fone", `{"id":"branch/one"}`},
+		{"targets", "/workspaces/branch%2Fone/targets", `{"targets":[{"type":"pr","number":42,"source":"owner"}]}`},
+		{"agent-sessions", "/workspaces/branch%2Fone/agent-sessions", `{"sessions":[{"agent":"codex","state":"input"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			var requests []string
+			cmd := newCommand(commandDeps{
+				Stdout: &stdout, Stderr: &bytes.Buffer{},
+				Request: func(_ context.Context, _ cliConfig, method, target string, args []string) ([]byte, error) {
+					requests = append(requests, method+" "+target)
+					assert.Empty(t, args)
+					return []byte(tc.body), nil
+				},
+			})
+			cmd.SetArgs([]string{"--server", "http://forge.test", "workspaces", tc.name, "branch/one", "--output", "jsonl"})
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, []string{"GET http://forge.test/api/v1" + tc.path}, requests)
+			assert.JSONEq(t, tc.body, stdout.String())
+			for _, ids := range [][]string{nil, {"one", "two"}} {
+				cmd.SetArgs(append([]string{"--server", "http://forge.test", "workspaces", tc.name}, ids...))
+				require.Error(t, cmd.Execute())
+			}
+			assert.Len(t, requests, 1)
+		})
+	}
+}
+
 func TestActivityForwardsLimit(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

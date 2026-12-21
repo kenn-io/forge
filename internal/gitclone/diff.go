@@ -334,14 +334,15 @@ func diffRawNoRenameArgs(mergeBase, headSHA string, hideWhitespace bool) []strin
 
 // DiffArgs builds a git diff argument list with external diff drivers and
 // textconv filters disabled, so repo-local config can never execute commands
-// during diff generation. It also fixes the color and path prefixes ParsePatch
-// expects, which repo-local config can change; --default-prefix needs Git 2.41.
+// during diff generation. It also fixes the color, path prefixes and submodule
+// format ParsePatch expects, which repo-local config can change;
+// --default-prefix needs Git 2.41.
 // All diff invocations, including the worktree diffs in internal/workspace,
 // must build their arguments through this helper.
 func DiffArgs(args ...string) []string {
-	result := make([]string, 0, len(args)+6)
+	result := make([]string, 0, len(args)+7)
 	result = append(result, "diff", "--no-ext-diff", "--no-textconv",
-		"--no-color", "--src-prefix=a/", "--dst-prefix=b/")
+		"--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short")
 	return append(result, args...)
 }
 

@@ -353,6 +353,33 @@ func TestWorktreeDiffIgnoresDisplayConfig(t *testing.T) {
 	}
 }
 
+func TestWorktreeDiffIgnoresSubmoduleFormatConfig(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	source := gitfixture.NewRepository(t, false)
+	recorded := gitfixture.SHA(t, source.Dir, "HEAD")
+	source.Write(t, "next.txt", "next\n")
+	source.Stage(t, ".")
+	gitfixture.Run(t, source.Dir, "commit", "-m", "next")
+	work := gitfixture.DivergenceWorktree(t)
+	runWorkspaceTestGit(t, work, "clone", source.Dir, "lib")
+	lib := filepath.Join(work, "lib")
+	runWorkspaceTestGit(t, lib, "checkout", "--detach", recorded)
+	runWorkspaceTestGit(t, work, "add", "lib")
+	runWorkspaceTestGit(t, work, "commit", "-m", "add lib")
+	runWorkspaceTestGit(t, work, "config", "--local", "diff.submodule", "log")
+	next := gitfixture.SHA(t, source.Dir, "HEAD")
+	runWorkspaceTestGit(t, lib, "checkout", "--detach", next)
+
+	diff, ok, err := WorktreeDiff(t.Context(), work, WorktreeDiffBaseHead, false)
+
+	require.NoError(err)
+	require.True(ok)
+	require.Len(diff.Files, 1)
+	assert.Contains(t, diff.Files[0].Patch,
+		"-Subproject commit "+recorded+"\n+Subproject commit "+next+"\n")
+}
+
 func TestWorktreeFileDiffAgainstHeadScopesPatchToOnePath(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

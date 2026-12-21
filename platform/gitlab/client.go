@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -794,7 +793,8 @@ func (c *Client) ListMergeRequestCIChecks(
 		if err != nil {
 			return nil, c.mapGitLabError("list_merge_request_ci_checks", err)
 		}
-		if !slices.Contains(commit.ParentIDs, headSHA) {
+		// The parents are the target, then the merge request's head.
+		if len(commit.ParentIDs) != 2 || commit.ParentIDs[1] != headSHA {
 			return nil, nil
 		}
 	}

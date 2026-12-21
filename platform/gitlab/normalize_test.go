@@ -250,6 +250,15 @@ func TestNormalizeDetailedMergeRequestPrefersHeadPipelineStatus(t *testing.T) {
 	assert.Equal(t, "failure", mr.CIStatus)
 }
 
+func TestNormalizeDetailedMergeRequestLeavesOutStatusOfAnotherCommit(t *testing.T) {
+	mr := NormalizeDetailedMergeRequest(testGitLabRepoRef(), &gitlab.MergeRequest{
+		IID: 7, State: "opened", SHA: "head",
+		HeadPipeline: &gitlab.Pipeline{ID: 101, SHA: "built", Status: "success"},
+	})
+
+	assert.Empty(t, mr.CIStatus)
+}
+
 func TestNormalizeMergeRequestLeavesMergedByEmptyWhenGitLabOmitsMergeUser(t *testing.T) {
 	mr := NormalizeMergeRequest(testGitLabRepoRef(), &gitlab.BasicMergeRequest{
 		ID:       1001,
@@ -563,6 +572,8 @@ func TestGitLabCIStatusMappingTable(t *testing.T) {
 	}{
 		{name: "created", gitlab: "created", status: "in_progress", overall: "pending"},
 		{name: "waiting for resource", gitlab: "waiting_for_resource", status: "in_progress", overall: "pending"},
+		{name: "waiting for callback", gitlab: "waiting_for_callback", status: "in_progress", overall: "pending"},
+		{name: "canceling", gitlab: "canceling", status: "in_progress", overall: "pending"},
 		{name: "preparing", gitlab: "preparing", status: "in_progress", overall: "pending"},
 		{name: "pending", gitlab: "pending", status: "in_progress", overall: "pending"},
 		{name: "running", gitlab: "running", status: "in_progress", overall: "pending"},

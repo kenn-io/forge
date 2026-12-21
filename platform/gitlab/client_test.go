@@ -997,7 +997,7 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 			w.Header().Set("X-Next-Page", "2")
 			writeJSON(w, `[{"id": 1001, "iid": 7, "project_id": 42, "title": "MR one", "state": "opened", "pipeline": {"id": 501, "status": "running"}}]`)
 		case "/api/v4/projects/42/merge_requests/7":
-			writeJSON(w, `{"id": 1001, "iid": 7, "project_id": 42, "title": "MR detail", "state": "opened", "source_branch": "feature", "target_branch": "main", "sha": "abc", "draft": false, "work_in_progress": true, "pipeline": {"id": 501, "status": "success"}}`)
+			writeJSON(w, `{"id": 1001, "iid": 7, "project_id": 42, "title": "MR detail", "state": "opened", "source_branch": "feature", "target_branch": "main", "sha": "abc", "draft": false, "work_in_progress": true, "pipeline": {"id": 501, "sha": "abc", "status": "success"}}`)
 		case "/api/v4/projects/42/merge_requests/7/discussions":
 			writeJSON(w, `[
 				{"id": "disc1", "notes": [
@@ -1218,6 +1218,11 @@ func TestListMergeRequestCIChecksUsesTheHeadPipeline(t *testing.T) {
 			name: "merged results pipeline for an older head", mrSHA: "head",
 			headPipeline: `{"id": 101, "project_id": 42, "sha": "built", "ref": "refs/merge-requests/7/merge", "status": "success"}`,
 			parents:      []string{"base", "old-head"},
+		},
+		{
+			name: "merged results pipeline for an older head on a target that is now the head", mrSHA: "head",
+			headPipeline: `{"id": 101, "project_id": 42, "sha": "built", "ref": "refs/merge-requests/7/merge", "status": "success"}`,
+			parents:      []string{"head", "old-head"},
 		},
 		{
 			name: "branch pipeline for a commit dropped from the head", mrSHA: "head",

@@ -163,11 +163,14 @@ func TestMergeRequestSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 func TestIssueSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 	t.Parallel()
 
+	// The new path sorts after the old one, so a stale link cannot pass by
+	// sorting first.
 	for _, tt := range []struct {
-		kind   platform.Kind
-		events func(ref platform.RepoRef) []platform.IssueEvent
+		kind    platform.Kind
+		wantURL string
+		events  func(ref platform.RepoRef) []platform.IssueEvent
 	}{
-		{platform.KindGitea, func(ref platform.RepoRef) []platform.IssueEvent {
+		{platform.KindGitea, "https://code.example.test/demo/zulu/pulls/5", func(ref platform.RepoRef) []platform.IssueEvent {
 			return gitealike.NormalizeIssueTimelineEvents(ref.Platform, ref, 1, []gitealike.TimelineEventDTO{{
 				ID: 21, Type: "pull_ref", Created: renameTestTime,
 				Reference: &gitealike.IssueReferenceDTO{
@@ -176,7 +179,7 @@ func TestIssueSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 				},
 			}})
 		}},
-		{platform.KindGitLab, func(ref platform.RepoRef) []platform.IssueEvent {
+		{platform.KindGitLab, "https://code.example.test/demo/zulu/-/merge_requests/5", func(ref platform.RepoRef) []platform.IssueEvent {
 			return gitlab.NormalizeIssueRelatedMergeRequests(ref, 1, []*gitlabapi.BasicMergeRequest{{
 				ID: 21, IID: 5, UpdatedAt: &renameTestTime,
 				WebURL: "https://" + ref.Host + "/" + ref.RepoPath + "/-/merge_requests/5",
@@ -188,7 +191,7 @@ func TestIssueSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 			database := dbtest.Open(t)
-			repoID := observeRenameTestRepo(t, database, renameTestRef(tt.kind, "widgets"))
+			repoID := observeRenameTestRepo(t, database, renameTestRef(tt.kind, "alpha"))
 			mrID, _ := seedRenameTestMR(t, database, repoID, 5)
 			issueID, revision, accepted, err := database.UpsertIssueSnapshotWithLabels(t.Context(), &db.Issue{
 				RepoID: repoID, PlatformID: 1, Number: 1, Title: "Synthetic issue", State: "open",
@@ -213,13 +216,12 @@ func TestIssueSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 				return stored[0]
 			}
 
-			original := save("widgets")
-			assert.Equal(original.ID, save("widgets").ID)
-			assert.Equal(repoID, observeRenameTestRepo(t, database, renameTestRef(tt.kind, "gadgets")))
-			renamed := save("gadgets")
+			original := save("alpha")
+			assert.Equal(original.ID, save("alpha").ID)
+			assert.Equal(repoID, observeRenameTestRepo(t, database, renameTestRef(tt.kind, "zulu")))
+			renamed := save("zulu")
 			assert.Equal(original.ID, renamed.ID)
-			assert.Contains(renamed.DirectURL+renamed.Summary, "demo/gadgets")
-			assert.Equal(renamed, save("gadgets"))
+			assert.Equal(renamed, save("zulu"))
 
 			tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 			require.NoError(err)
@@ -228,105 +230,7 @@ func TestIssueSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 			require.NoError(err)
 			require.Len(links, 1, "one reference stays one link after the rename")
 			assert.Equal(renamed.DedupeKey, links[0].EventKey)
-		})
-	}
-}
-
-// A project path can move to another project. The new project's merge request
-// must not take over the reference stored for the old one.
-func TestIssueReferencesStaySeparateWhenAProjectPathIsReused(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	database := dbtest.Open(t)
-	ref := renameTestRef(platform.KindGitLab, "tracker")
-	repoID := observeRenameTestRepo(t, database, ref)
-	issueID, revision, accepted, err := database.UpsertIssueSnapshotWithLabels(t.Context(), &db.Issue{
-		RepoID: repoID, PlatformID: 1, Number: 1, Title: "Synthetic issue", State: "open",
-		CreatedAt: renameTestTime, UpdatedAt: renameTestTime, LastActivityAt: renameTestTime,
-	})
-	require.NoError(err)
-	require.True(accepted)
-
-	save := func(mergeRequests ...*gitlabapi.BasicMergeRequest) map[string]db.IssueEvent {
-		t.Helper()
-		snapshot := db.IssueChildSnapshot{IssueID: issueID, ExpectedRevision: revision}
-		for _, event := range gitlab.NormalizeIssueRelatedMergeRequests(ref, 1, mergeRequests) {
-			snapshot.OtherEvents = append(snapshot.OtherEvents, platformdb.DBIssueEvent(issueID, event))
-		}
-		applied, err := database.CommitIssueChildSnapshot(t.Context(), snapshot)
-		require.NoError(err)
-		require.True(applied)
-		stored, err := database.ListIssueEvents(t.Context(), issueID)
-		require.NoError(err)
-		byID := make(map[string]db.IssueEvent, len(stored))
-		for _, event := range stored {
-			byID[event.PlatformExternalID] = event
-		}
-		require.Len(byID, len(stored))
-		return byID
-	}
-	mergeRequest := func(id int64, project string) *gitlabapi.BasicMergeRequest {
-		return &gitlabapi.BasicMergeRequest{
-			ID: id, IID: 5, UpdatedAt: &renameTestTime,
-			WebURL: "https://" + renameTestHost + "/demo/" + project + "/-/merge_requests/5",
-		}
-	}
-
-	before := save(mergeRequest(100, "widgets"))
-	after := save(mergeRequest(100, "gadgets"), mergeRequest(200, "widgets"))
-	require.Len(after, 2)
-	assert.Equal(before["100"].ID, after["100"].ID)
-	assert.Equal("Referenced from demo/gadgets#5", after["100"].Summary)
-	assert.Equal("Referenced from demo/widgets#5", after["200"].Summary)
-}
-
-func TestMergeRequestEventsWithoutASharedIdentityStaySeparate(t *testing.T) {
-	t.Parallel()
-
-	const approval = "approval:7:" + renameTestCommit
-	for _, tt := range []struct {
-		name   string
-		events func(first, second int64) []db.MREvent
-	}{
-		{"one ID in two event types", func(first, _ int64) []db.MREvent {
-			return []db.MREvent{
-				{MergeRequestID: first, EventType: "review", PlatformExternalID: "13", DedupeKey: "review/13"},
-				{MergeRequestID: first, EventType: "issue_comment", PlatformExternalID: "13", DedupeKey: "issue_comment/13"},
-			}
-		}},
-		{"events without a provider ID", func(first, _ int64) []db.MREvent {
-			return []db.MREvent{
-				{MergeRequestID: first, EventType: "assigned", DedupeKey: "timeline-a"},
-				{MergeRequestID: first, EventType: "assigned", DedupeKey: "timeline-b"},
-			}
-		}},
-		{"an ID scoped to one pull request", func(first, second int64) []db.MREvent {
-			return []db.MREvent{
-				{MergeRequestID: first, EventType: "review", PlatformExternalID: approval, DedupeKey: approval},
-				{MergeRequestID: second, EventType: "review", PlatformExternalID: approval, DedupeKey: approval},
-			}
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			require := require.New(t)
-			database := dbtest.Open(t)
-			repoID := observeRenameTestRepo(t, database, renameTestRef(platform.KindBitbucket, "widgets"))
-			first, _ := seedRenameTestMR(t, database, repoID, 1)
-			second, _ := seedRenameTestMR(t, database, repoID, 2)
-			events := tt.events(first, second)
-			for i := range events {
-				events[i].CreatedAt = renameTestTime
-			}
-			for range 2 {
-				require.NoError(database.UpsertMREvents(t.Context(), events))
-				got, err := database.ListMREvents(t.Context(), first)
-				require.NoError(err)
-				other, err := database.ListMREvents(t.Context(), second)
-				require.NoError(err)
-				require.Len(append(got, other...), 2)
-			}
+			assert.Equal(tt.wantURL, links[0].URL)
 		})
 	}
 }

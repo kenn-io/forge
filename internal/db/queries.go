@@ -4249,7 +4249,7 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 	}
 	defer refStmt.Close()
 	refKeyStmt, err := tx.PrepareContext(ctx, `
-		UPDATE forge_issue_pr_references SET observed_event_key = ?1
+		UPDATE forge_issue_pr_references SET observed_event_key = ?1, source_url = ?5
 		WHERE issue_id = ?2 AND observed_event_key = (
 			SELECT dedupe_key FROM forge_issue_events
 			WHERE issue_id = ?2 AND event_type = ?3
@@ -4265,10 +4265,10 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		canonicalizeIssueEventTimestamps(e)
 		ref, isRef := issuePRReferenceFromEvent(*e)
 		if isRef {
-			// A reference already stored for this event follows its key, so the
-			// event stays one link when a rename changes the key.
+			// A reference already stored for this event takes its new key and
+			// URL, so the event stays one current link after a rename.
 			if _, err := refKeyStmt.ExecContext(
-				ctx, e.DedupeKey, e.IssueID, e.EventType, e.PlatformExternalID,
+				ctx, e.DedupeKey, e.IssueID, e.EventType, e.PlatformExternalID, ref.SourceURL,
 			); err != nil {
 				return fmt.Errorf("rekey issue PR reference (dedupe_key=%s): %w", e.DedupeKey, err)
 			}

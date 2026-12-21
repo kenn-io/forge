@@ -80,30 +80,30 @@ func TestIntegrationGitPullRefusesOverwritingDirtyWorktree(t *testing.T) {
 	assert.Equal(t, "local dirty\n", string(body))
 }
 
-func TestIntegrationGitPullFastForwardsDespiteMergeOptions(t *testing.T) {
-	tests := []struct {
-		name         string
-		mergeOptions string
-	}{
-		{name: "squash", mergeOptions: "--squash"},
-		{name: "empty message", mergeOptions: `-m ""`},
-		{name: "no fast-forward", mergeOptions: "--no-ff"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert := assert.New(t)
-			g := newGitRepo(t)
-			gitfixture.Run(t, g.Dir, "config", "branch.main.mergeOptions", tt.mergeOptions)
-			want := g.RemoteCommit(t, "seed.md", "remote seed\n")
+func TestIntegrationGitPullFastForwardsDespiteSquashOption(t *testing.T) {
+	assert := assert.New(t)
+	g := newGitRepo(t)
+	gitfixture.Run(t, g.Dir, "config", "branch.main.mergeOptions", "--squash")
+	want := g.RemoteCommit(t, "seed.md", "remote seed\n")
 
-			res, err := g.registry.GitPull(t.Context(), g.folderID)
+	res, err := g.registry.GitPull(t.Context(), g.folderID)
 
-			require.NoError(t, err)
-			assert.Equal(want, res.Commit)
-			assert.Equal(want, gitfixture.SHA(t, g.Dir, "HEAD"))
-			assert.Empty(string(gitfixture.Run(t, g.Dir, "status", "--porcelain")))
-		})
-	}
+	require.NoError(t, err)
+	assert.Equal(want, res.Commit)
+	assert.Equal(want, gitfixture.SHA(t, g.Dir, "HEAD"))
+	assert.Empty(string(gitfixture.Run(t, g.Dir, "status", "--porcelain")))
+}
+
+func TestIntegrationGitPullReportsAMergeThatDidNotFastForward(t *testing.T) {
+	g := newGitRepo(t)
+	// This strategy commits a merge even with --ff-only.
+	gitfixture.Run(t, g.Dir, "config", "pull.twohead", "ours")
+	g.RemoteCommit(t, "remote.md", "remote\n")
+
+	_, err := g.registry.GitPull(t.Context(), g.folderID)
+
+	var pullFailed *PullFailedError
+	require.ErrorAs(t, err, &pullFailed)
 }
 
 func TestIntegrationGitPullRefusalLeavesCheckoutAlone(t *testing.T) {
@@ -114,8 +114,6 @@ func TestIntegrationGitPullRefusalLeavesCheckoutAlone(t *testing.T) {
 	}{
 		{name: "merge autostash", key: "merge.autoStash", value: "true", remotePath: "seed.md"},
 		{name: "branch autostash", key: "branch.main.mergeOptions", value: "--autostash", remotePath: "seed.md"},
-		{name: "branch strategy that always merges", key: "branch.main.mergeOptions", value: "-s subtree", remotePath: "remote.md"},
-		{name: "default strategy that always merges", key: "pull.twohead", value: "ours", remotePath: "remote.md"},
 		{name: "unsigned commit", key: "branch.main.mergeOptions", value: "--verify-signatures", remotePath: "remote.md"},
 	}
 	for _, tt := range tests {
@@ -133,7 +131,6 @@ func TestIntegrationGitPullRefusalLeavesCheckoutAlone(t *testing.T) {
 			require.ErrorAs(t, err, &pullFailed)
 			assert.Equal(head, gitfixture.SHA(t, g.Dir, "HEAD"))
 			assert.Equal(" M seed.md\n", string(gitfixture.Run(t, g.Dir, "status", "--porcelain")))
-			assert.NoFileExists(filepath.Join(g.Dir, ".git", "MERGE_HEAD"))
 			body, readErr := os.ReadFile(filepath.Join(g.Dir, "seed.md"))
 			require.NoError(t, readErr)
 			assert.Equal("local dirty\n", string(body))

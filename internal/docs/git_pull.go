@@ -116,13 +116,11 @@ func (r *Registry) GitPull(ctx context.Context, folderID string) (PullResponse, 
 	if !canFastForward {
 		return PullResponse{}, ErrDiverged
 	}
-	// merge.* and branch.<name>.mergeOptions also apply here, and some of them
-	// make --ff-only exit 0 with conflicts or without moving HEAD. --quiet is
-	// one of the overrides: without it, an empty configured -m skips the HEAD
-	// update. The config itself stays in effect because it can hold safety
-	// options such as --verify-signatures.
+	// The user's merge.* and branch.<name>.mergeOptions settings apply here too.
+	// With autostash or squash, --ff-only can exit 0 and leave conflicts or an
+	// unmoved HEAD. A configured strategy cannot be unset, so check the result.
 	if _, err := r.runGit(ctx, v.Path, nil,
-		"merge", "--ff-only", "--no-autostash", "--no-squash", "--no-commit", "--quiet", "FETCH_HEAD",
+		"merge", "--ff-only", "--no-autostash", "--no-squash", "FETCH_HEAD",
 	); err != nil {
 		return PullResponse{}, &PullFailedError{Stderr: gitStderr(err)}
 	}
@@ -130,15 +128,9 @@ func (r *Registry) GitPull(ctx context.Context, folderID string) (PullResponse, 
 	if err != nil {
 		return PullResponse{}, err
 	}
-	if pulled == head {
-		// The "ours" and "subtree" strategies always create a merge commit, even
-		// with --ff-only, and no flag unsets a configured strategy. --no-commit
-		// stopped that merge before its commit, so it can still be undone.
-		if _, err := r.runGit(ctx, v.Path, nil, "merge", "--abort"); err != nil {
-			return PullResponse{}, &PullFailedError{Stderr: gitStderr(err)}
-		}
+	if pulled != fetchHead {
 		return PullResponse{}, &PullFailedError{Stderr: fmt.Sprintf(
-			"the merge strategy set in branch.%s.mergeOptions or pull.twohead cannot fast-forward", branch,
+			"git merge did not fast-forward %s to %s; check the merge options in your Git config", branch, fetchHead[:7],
 		)}
 	}
 	res.Commit = pulled

@@ -4,7 +4,6 @@ import {
   effectiveRenderBudget,
   measureRowHeight,
   observeElementHeight,
-  revealWhenNear,
   targetBudgetForScroll,
 } from "./render-budget.js";
 
@@ -56,14 +55,55 @@ describe("effectiveRenderBudget", () => {
 });
 
 describe("targetBudgetForScroll", () => {
-  it("advances by step when viewport is unavailable or at zero offset", () => {
-    expect(targetBudgetForScroll(null, 100, 34, 200)).toBe(300);
-    expect(targetBudgetForScroll({ scrollTop: 0, clientHeight: 0 }, 100, 34, 200)).toBe(300);
+  it("advances by step when viewport is unavailable, unlaid-out, or above the unmounted spacer", () => {
+    expect(
+      targetBudgetForScroll({ viewport: null, currentBudget: 100, unmountedRows: 1900, spacerHeightPx: 64_600 }),
+    ).toBe(300);
+    expect(
+      targetBudgetForScroll({
+        viewport: { scrollTop: 0, clientHeight: 0, scrollHeight: 0 },
+        currentBudget: 100,
+        unmountedRows: 1900,
+        spacerHeightPx: 64_600,
+      }),
+    ).toBe(300);
+    // 100 mounted PRs with 4 events each take ~14,000px; scrolling near the bottom of
+    // those mounted rows (depthIntoSpacer <= 0) must advance by one step, not explode.
+    expect(
+      targetBudgetForScroll({
+        viewport: { scrollTop: 12_800, clientHeight: 800, scrollHeight: 280_000 },
+        currentBudget: 100,
+        unmountedRows: 1900,
+        spacerHeightPx: 266_000,
+        step: 200,
+      }),
+    ).toBe(300);
   });
 
-  it("jumps directly to cover deep scrollbar thumb drags", () => {
-    // 25,000px scrollTop + 800px viewport at 34px/row = ~759 rows + 100 lookahead = 859.
-    expect(targetBudgetForScroll({ scrollTop: 25_000, clientHeight: 800 }, 100, 34, 200)).toBe(859);
+  it("jumps proportionally into the spacer on deep drags without overshooting expanded threads", () => {
+    // 2,000 PRs with 4 events each (~140px/thread): 100 mounted (14,000px) + 1,900 unmounted (266,000px).
+    // Dragging to 50% (bottom = 140,000px -> 126,000px into spacer) needs ~900 more rows + 100 lookahead = 1,100.
+    expect(
+      targetBudgetForScroll({
+        viewport: { scrollTop: 139_200, clientHeight: 800, scrollHeight: 280_000 },
+        currentBudget: 100,
+        unmountedRows: 1900,
+        spacerHeightPx: 266_000,
+        step: 200,
+      }),
+    ).toBe(1100);
+  });
+
+  it("caps deep drags at the remaining unmounted row count", () => {
+    expect(
+      targetBudgetForScroll({
+        viewport: { scrollTop: 279_200, clientHeight: 800, scrollHeight: 280_000 },
+        currentBudget: 100,
+        unmountedRows: 1900,
+        spacerHeightPx: 266_000,
+        step: 200,
+      }),
+    ).toBe(2000);
   });
 });
 
@@ -119,30 +159,6 @@ describe("observeElementHeight", () => {
     height = 56;
     callback!([], {} as ResizeObserver);
     expect(seen).toEqual([34, 56]);
-    cleanup?.();
-  });
-});
-
-describe("revealWhenNear", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("does not observe or fire when disabled", () => {
-    const observe = vi.fn();
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        observe = observe;
-        disconnect() {}
-      },
-    );
-    const onReveal = vi.fn();
-    const attach = revealWhenNear(onReveal, { enabled: false });
-    const el = document.createElement("div");
-    const cleanup = attach(el);
-    expect(observe).not.toHaveBeenCalled();
-    expect(onReveal).not.toHaveBeenCalled();
     cleanup?.();
   });
 });

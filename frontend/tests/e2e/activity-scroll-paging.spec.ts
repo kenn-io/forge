@@ -170,6 +170,59 @@ test("threaded activity keeps scrollHeight stable with expanded events across ma
   expect(Math.abs(finalHeight - initialHeight) / initialHeight).toBeLessThan(0.15);
 });
 
+test("ordinary scrolling through expanded threads advances by one step without mounting the full list", async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.route("**/api/v1/activity**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/thread-events")) return route.fulfill({ json: { items: [], capped: false } });
+    if (url.pathname !== "/api/v1/activity") return route.fallback();
+    // 600 PRs with 4 events each (expanded by default).
+    const items = Array.from({ length: 600 }, (_, idx) =>
+      Array.from({ length: 4 }, (_, evIdx) => ({
+        ...event(idx + 1),
+        id: `comment:${idx + 1}:${evIdx + 1}`,
+        cursor: `comment:${idx + 1}:${evIdx + 1}`,
+      })),
+    ).flat();
+    await route.fulfill({
+      json: {
+        items,
+        capped: false,
+        item_activity: [],
+        item_activity_capped: false,
+        next_subject_cursor: "",
+      },
+    });
+  });
+
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.goto("/?view=threaded");
+  const viewport = page.getByRole("region", { name: "Threaded activity" });
+  await expect(page.getByText("Pull request 1", { exact: true })).toBeVisible();
+  await expect(page.locator(".item-row")).toHaveCount(100);
+
+  // Scroll right up to the end of the first 100 mounted threads (not a deep drag).
+  await viewport.evaluate((node) => {
+    const sentinel = node.querySelector<HTMLElement>(".render-sentinel");
+    const sentinelTop = sentinel ? sentinel.offsetTop : 0;
+    node.scrollTop = Math.max(0, sentinelTop - node.clientHeight - 200);
+  });
+
+  // Must grow by one +200 step (100 -> 300), not explode to all 600 rows.
+  await expect(page.locator(".item-row")).toHaveCount(300);
+
+  // A 50% drag on 600 rows should mount ~400 rows (300 + lookahead), not all 600.
+  await viewport.evaluate((node) => {
+    node.scrollTop = Math.round(node.scrollHeight * 0.5);
+  });
+  await expect(page.getByText("Pull request 310", { exact: true })).toBeVisible();
+  const mountedAtHalf = await page.locator(".item-row").count();
+  expect(mountedAtHalf).toBeGreaterThanOrEqual(320);
+  expect(mountedAtHalf).toBeLessThan(520);
+});
+
 test("flat activity scrolls to the next page", async ({ page }) => {
   await mockApi(page);
   await page.route("**/api/v1/activity**", async (route) => {

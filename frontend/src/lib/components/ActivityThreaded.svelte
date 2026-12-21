@@ -471,8 +471,23 @@
       (grouping.getGroupByRepo() ? unmountedStats.groups * measuredHeaderHeight : 0),
   );
 
+  const hasMountedEvents = $derived.by(() => {
+    for (const group of visibleGrouped) {
+      for (const entry of group.items) {
+        if (
+          entry.kind === "item" &&
+          entry.group.displayEvents.length > 0 &&
+          activity.isThreadItemExpanded(itemKeyOf(entry.group))
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+
   $effect(() => {
-    void [compact, mountedCount, grouping.getGroupByRepo()];
+    void [compact, mountedCount, hasMountedEvents, grouping.getGroupByRepo()];
     if (!viewport || mountedCount === 0) return;
     const stopRow = observeElementHeight(viewport, ".item-row", DEFAULT_ROW_HEIGHT_PX, (next) => {
       if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
@@ -491,8 +506,13 @@
   });
 
   function revealMoreRows(): void {
-    if (activity.isActivityLoading()) return;
-    renderBudget = targetBudgetForScroll(viewport, mountBudget, measuredRowHeight, RENDER_BUDGET_STEP);
+    renderBudget = targetBudgetForScroll({
+      viewport,
+      currentBudget: mountBudget,
+      unmountedRows: unmountedStats.entries,
+      spacerHeightPx: unmountedSpacerHeight,
+      step: RENDER_BUDGET_STEP,
+    });
   }
 
   function branchEntryFromRow(row: ActivityRow): BranchEntry {
@@ -1027,7 +1047,7 @@
       class="render-sentinel"
       style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
       aria-hidden="true"
-      {@attach revealWhenNear(revealMoreRows, { enabled: !activity.isActivityLoading() })}
+      {@attach revealWhenNear(revealMoreRows)}
     ></div>
   {/key}
 {:else}

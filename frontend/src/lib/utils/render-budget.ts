@@ -102,29 +102,44 @@ export function observeElementHeight(
   return () => observer.disconnect();
 }
 
-/**
- * Computes the next render budget when the sentinel nears or enters the
- * viewport. Always advances by at least `step`, and jumps directly to cover
- * `viewport.scrollTop + viewport.clientHeight` when the user drags the
- * scrollbar thumb deep into the unmounted spacer.
- */
-export function targetBudgetForScroll(
-  viewport: Pick<HTMLElement, "scrollTop" | "clientHeight"> | null | undefined,
-  currentBudget: number,
-  rowHeight: number,
-  step = RENDER_BUDGET_STEP,
-): number {
-  const stepped = currentBudget + step;
-  if (!viewport || rowHeight <= 0) return stepped;
-  const bottomPx = viewport.scrollTop + viewport.clientHeight;
-  if (bottomPx <= 0) return stepped;
-  const needed = Math.ceil(bottomPx / rowHeight) + Math.ceil(step / 2);
-  return Math.max(stepped, needed);
+export interface ScrollBudgetTarget {
+  viewport: Pick<HTMLElement, "scrollTop" | "clientHeight" | "scrollHeight"> | null | undefined;
+  currentBudget: number;
+  unmountedRows: number;
+  spacerHeightPx: number;
+  step?: number;
 }
 
-export interface RevealWhenNearOptions {
-  margin?: string;
-  enabled?: boolean;
+/**
+ * Computes the next render budget when the sentinel nears or enters the
+ * viewport. Always advances by at least `step`, and measures how deep the
+ * viewport reaches into the trailing unmounted spacer so deep scrollbar thumb
+ * drags mount enough rows in one pass without overshooting when mounted items
+ * include expanded event rows or group headers.
+ */
+export function targetBudgetForScroll({
+  viewport,
+  currentBudget,
+  unmountedRows,
+  spacerHeightPx,
+  step = RENDER_BUDGET_STEP,
+}: ScrollBudgetTarget): number {
+  const stepped = currentBudget + step;
+  if (
+    !viewport ||
+    unmountedRows <= 0 ||
+    spacerHeightPx <= 0 ||
+    viewport.scrollHeight <= spacerHeightPx ||
+    viewport.scrollTop + viewport.clientHeight <= 0
+  ) {
+    return stepped;
+  }
+  const mountedContentBottom = viewport.scrollHeight - spacerHeightPx;
+  const depthIntoSpacer = viewport.scrollTop + viewport.clientHeight - mountedContentBottom;
+  if (depthIntoSpacer <= 0) return stepped;
+  const estimatedRows = Math.ceil((depthIntoSpacer * unmountedRows) / spacerHeightPx);
+  const target = currentBudget + Math.min(unmountedRows, estimatedRows + Math.ceil(step / 2));
+  return Math.max(stepped, target);
 }
 
 function scrollParent(node: Element): Element | null {
@@ -137,21 +152,13 @@ function scrollParent(node: Element): Element | null {
 
 /**
  * Attach to a sentinel placed after the mounted rows. Calls `onReveal` when
- * the sentinel comes within `margin` of the scroll container's visible area
- * while `enabled` is true. Re-create the attachment whenever the budget grows
- * (read the budget inside the attachment factory) so a sentinel that stays
- * visible fires again.
+ * the sentinel comes within `margin` of the scroll container's visible area.
+ * Re-create the attachment whenever the budget grows (read the budget inside
+ * the attachment factory) so a sentinel that stays visible fires again.
  */
-export function revealWhenNear(
-  onReveal: () => void,
-  marginOrOptions: string | RevealWhenNearOptions = "800px",
-): Attachment<Element> {
-  const options: RevealWhenNearOptions =
-    typeof marginOrOptions === "string" ? { margin: marginOrOptions } : marginOrOptions;
-  const margin = options.margin ?? "800px";
-  const enabled = options.enabled ?? true;
+export function revealWhenNear(onReveal: () => void, margin = "800px"): Attachment<Element> {
   return (node) => {
-    if (!enabled || typeof IntersectionObserver === "undefined") return;
+    if (typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) onReveal();

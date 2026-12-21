@@ -364,8 +364,13 @@
   });
 
   function revealMoreRows(): void {
-    if (pulls.isLoading()) return;
-    renderBudget = targetBudgetForScroll(listViewport, mountBudget, measuredRowHeight, RENDER_BUDGET_STEP);
+    renderBudget = targetBudgetForScroll({
+      viewport: listViewport,
+      currentBudget: mountBudget,
+      unmountedRows: unmountedCount,
+      spacerHeightPx: unmountedSpacerHeight,
+      step: RENDER_BUDGET_STEP,
+    });
   }
 
   // On-screen order: rows in collapsed groups or not yet mounted are not
@@ -640,7 +645,7 @@
             class="render-sentinel"
             style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
             aria-hidden="true"
-            {@attach revealWhenNear(revealMoreRows, { enabled: !pulls.isLoading() })}
+            {@attach revealWhenNear(revealMoreRows)}
           ></div>
         {/key}
       {/if}

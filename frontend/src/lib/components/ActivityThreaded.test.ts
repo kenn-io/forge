@@ -95,6 +95,7 @@ const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) 
 
 const scopeKey = new SvelteMap<"key", string>();
 const loading = new SvelteMap<"loading", boolean>();
+const expandedState = new SvelteMap<"expanded", boolean>();
 
 // Only the row-budget tests use small limits; the other tests need all their rows built.
 const smallBudget = vi.hoisted(() => ({ value: false }));
@@ -120,7 +121,7 @@ vi.mock("../context.js", () => ({
       getHideOrgName: () => hideOrgName.value,
     },
     activity: {
-      isThreadItemExpanded: () => expanded.value,
+      isThreadItemExpanded: () => expandedState.get("expanded") ?? expanded.value,
       toggleThreadItem,
       getActivityScopeKey: () => scopeKey.get("key") ?? "scope",
       isActivityLoading: () => loading.get("loading") ?? false,
@@ -134,6 +135,7 @@ describe("ActivityThreaded collapse", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     expanded.value = true;
     groupByRepo.value = false;
@@ -143,6 +145,7 @@ describe("ActivityThreaded collapse", () => {
     toggleThreadItem.mockClear();
     scopeKey.clear();
     loading.clear();
+    expandedState.clear();
   });
 
   it("shows events when the item is expanded", () => {
@@ -194,7 +197,7 @@ describe("ActivityThreaded collapse", () => {
     expect(container.querySelectorAll(".item-row")).toHaveLength(7);
   });
 
-  it("reserves proportional spacer height for unmounted rows and pauses expansion while loading", async () => {
+  it("reserves proportional spacer height for unmounted rows and still reveals loaded rows during background loads", async () => {
     smallBudget.value = true;
     const reachEnd = stubReachEnd();
     loading.set("loading", true);
@@ -209,13 +212,39 @@ describe("ActivityThreaded collapse", () => {
     expect(sentinel?.style.height).toBe("340px");
     expect(container.querySelectorAll(".item-row")).toHaveLength(2);
 
-    // While loading, sentinel expansion must not run.
-    loading.set("loading", false);
-    await tick();
+    // Even while loading is true (e.g. bulk activity fetch), scrolling reveals
+    // already-loaded rows so the user never stares at blank spacer space.
     reachEnd();
     await tick();
     expect(container.querySelectorAll(".item-row")).toHaveLength(6);
     expect(container.querySelector<HTMLElement>(".render-sentinel")?.style.height).toBe("204px");
+  });
+
+  it("re-measures event row height as soon as a collapsed thread expands", async () => {
+    smallBudget.value = true;
+    expandedState.set("expanded", false);
+    const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("event-row")) return { height: 40 } as DOMRect;
+      return origGetBoundingClientRect.call(this);
+    });
+    const items = [
+      activityItem("e1", { item_number: 1, item_title: "PR 1" }),
+      activityItem("e2", { item_number: 2, item_title: "PR 2" }),
+      activityItem("e3", { item_number: 3, item_title: "PR 3" }),
+      activityItem("e4", { item_number: 4, item_title: "PR 4" }),
+    ];
+    const { container } = render(ActivityThreaded, {
+      props: { items, onSelectItem: undefined },
+    });
+    await tick();
+    // Collapsed: 2 unmounted entries * 34px = 68px.
+    expect(container.querySelector<HTMLElement>(".render-sentinel")?.style.height).toBe("68px");
+
+    // Expand all: .event-row mounts and is measured at 40px -> 2*34 + 2*40 = 148px.
+    expandedState.set("expanded", true);
+    await tick();
+    expect(container.querySelector<HTMLElement>(".render-sentinel")?.style.height).toBe("148px");
   });
 
   it("includes unmounted expanded event rows and unmounted repo headers in reserved spacer height", async () => {

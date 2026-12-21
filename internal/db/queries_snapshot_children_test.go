@@ -247,6 +247,8 @@ func TestInlineSnapshotRemovesOnlyTheOrdinaryCopyOfItsNotes(t *testing.T) {
 		{name: "same note on another merge request", externalID: "101", threadID: &thread, otherMR: true, kept: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			require := require.New(t)
 			ctx := t.Context()
 			database := openTestDB(t)

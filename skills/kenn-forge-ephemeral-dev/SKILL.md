@@ -42,9 +42,9 @@ Use `make dev-ephemeral` when the user wants a local kenn-forge dev stack withou
 ## Check readiness
 
 The launcher writes the status file before either service has to accept
-connections. Once the launcher prints the status path, run the
+connections. Start `make dev-ephemeral` in the background, wait for it to print the status path, then run the
 [instance inspector](../dev-ephemeral-running-instances/SKILL.md) from the
-same checkout in another terminal. Use the exact path for your run, including
+same checkout. Use the exact path for your run, including
 any custom `-work-dir`. For the default stack, run
 
 ```sh

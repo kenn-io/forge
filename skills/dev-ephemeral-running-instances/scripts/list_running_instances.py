@@ -161,7 +161,7 @@ def http_check(url: Any, timeout: float) -> Check:
         return Check(False, "missing")
     request = urllib.request.Request(url, method="GET")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
             status = response.getcode()
     except urllib.error.HTTPError as exc:
         return Check(200 <= exc.code < 400, f"http:{exc.code}")
@@ -170,7 +170,7 @@ def http_check(url: Any, timeout: float) -> Check:
     return Check(200 <= status < 400, f"http:{status}")
 
 
-def make_instance(status_file: Path, timeout: float, *, wait: bool = False) -> Instance:
+def make_instance(status_file: Path, timeout: float, *, wait: bool = False, deadline: float | None = None) -> Instance:
     worktree = find_worktree(status_file)
     run_dir = status_file.parent.name
     try:
@@ -222,8 +222,12 @@ def make_instance(status_file: Path, timeout: float, *, wait: bool = False) -> I
     if wait and not all(check.alive for check in (launcher, backend_pid, frontend_pid)):
         backend_http = frontend_http = Check(False, "not checked")
     else:
-        backend_http = http_check(data.get("backend_url"), timeout)
-        frontend_http = http_check(data.get("frontend_url"), timeout)
+        def probe(url: Any) -> Check:
+            remaining = deadline - time.monotonic() if deadline is not None else timeout
+            return http_check(url, min(timeout, remaining)) if remaining > 0 else Check(False, "timeout")
+
+        backend_http = probe(data.get("backend_url"))
+        frontend_http = probe(data.get("frontend_url"))
 
     pid_checks = (launcher, backend_pid, frontend_pid)
     http_checks = (backend_http, frontend_http)
@@ -246,7 +250,7 @@ def make_instance(status_file: Path, timeout: float, *, wait: bool = False) -> I
         )
     else:
         status = "stale"
-        reason = "no recorded PIDs are alive and neither URL responds"
+        reason = "no recorded PIDs are alive" if wait else "no recorded PIDs are alive and neither URL responds"
 
     return Instance(
         status=status,
@@ -276,8 +280,7 @@ def summarize_failures(checks: dict[str, Check]) -> str:
 def wait_ready(status_file: Path, timeout: float) -> Instance:
     deadline = time.monotonic() + READY_TIMEOUT
     while True:
-        remaining = deadline - time.monotonic()
-        instance = make_instance(status_file, min(timeout, remaining), wait=True)
+        instance = make_instance(status_file, timeout, wait=True, deadline=deadline)
         if instance.status in ("live", "invalid") or not all(
             check.alive for check in (instance.pid_check, instance.backend_pid_check, instance.frontend_pid_check)
         ):

@@ -47,7 +47,7 @@ class DevEphemeralReadinessTest(unittest.TestCase):
 
         children = [self.enterContext(subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)) for _ in range(2)]
         self.data = {"pid": os.getpid(), "backend_pid": children[0].pid, "frontend_pid": children[1].pid, "backend_url": listen() + "/backend", "frontend_url": listen() + "/frontend"}
-        self.enterContext(patch.dict(os.environ, {"NO_PROXY": "*"}))
+        self.enterContext(patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}, clear=True))
 
     def run_inspector(self, *args):
         self.status.write_text(json.dumps(self.data))
@@ -92,3 +92,24 @@ class DevEphemeralReadinessTest(unittest.TestCase):
                 self.assertEqual(self.requests, {"backend": 0, "frontend": 0})
                 self.assertEqual(self.clock, 0)
                 self.data[field] = original
+
+    def test_deadline_expires_between_probes(self):
+        def probe(url, timeout):
+            self.clock += 181
+            return inspector.Check(True, "http:200")
+
+        with patch.object(inspector, "http_check", side_effect=probe) as check:
+            code, rows, err = self.run_inspector("--wait-ready", self.status, "--format", "json")
+        self.assertEqual(check.call_count, 1)
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[0]["status"], "degraded")
+        self.assertIn(self.data["frontend_url"], err)
+        self.assertIn(str(self.status), err)
+
+    def test_all_dead_pids_report_unchecked_urls(self):
+        for field in ("pid", "backend_pid", "frontend_pid"):
+            self.data[field] = 0
+        code, rows, _ = self.run_inspector("--wait-ready", self.status, "--format", "json")
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[0]["reason"], "no recorded PIDs are alive")
+        self.assertEqual(self.requests, {"backend": 0, "frontend": 0})

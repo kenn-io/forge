@@ -37,7 +37,7 @@ type LocalBackend interface {
 	KataTargetsAvailable() bool
 	AddWorkspaceTarget(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	ListWorkspaceTargets(context.Context, string) (WorkspaceTargets, error)
-	LookupWorkspaces(context.Context, WorkspaceLookupQuery) (WorkspaceLookupResult, error)
+	LookupWorkspaces(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
 	RemoveWorkspaceTarget(context.Context, string, string, int64) error
 	GetPullDiff(context.Context, ItemIdentity, bool) (Diff, error)
 	ListLaunchTargets(context.Context) ([]LaunchTarget, error)
@@ -573,28 +573,16 @@ type WorkspaceTarget struct {
 	Kata        *WorkspaceKataTarget `json:"kata,omitempty"`
 }
 
-type WorkspaceLookupQuery struct {
-	Item   *ItemIdentity
-	Repo   *RepositoryIdentity
-	Branch string
-	Kata   *WorkspaceKataTarget
-}
-
 type WorkspaceMatch struct {
 	WorkspaceID      string   `json:"workspace_id"`
 	Status           string   `json:"status"`
 	ExternalWorktree bool     `json:"external_worktree"`
 	Roles            []string `json:"roles"`
-	Unknowns         []string `json:"unknowns"`
 }
 
 type WorkspaceLookupResult struct {
-	Evidence   string                     `json:"evidence"`
-	Source     workspaceLookupSourceInput `json:"source"`
-	Scope      string                     `json:"scope"`
-	ObservedAt string                     `json:"observed_at"`
-	Matches    []WorkspaceMatch           `json:"matches"`
-	Unknowns   []string                   `json:"unknowns"`
+	Item    ItemIdentity     `json:"item"`
+	Matches []WorkspaceMatch `json:"matches"`
 }
 
 type WorkspaceTargets struct {

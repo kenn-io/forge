@@ -261,21 +261,20 @@ func (s *Server) searchItems(ctx context.Context, in searchItemsInput) (searchIt
 	}
 
 	var pulls, issues []searchResult
-	var pullsCapped, issuesCapped bool
 	if includePR {
-		pulls, pullsCapped, err = s.searchPulls(ctx, in.Query, in.Semantic, state, repo, limit)
+		pulls, err = s.searchPulls(ctx, in.Query, in.Semantic, state, repo, limit)
 		if err != nil {
 			return searchItemsOutput{}, err
 		}
 	}
 	if includeIssue && state != "merged" {
-		issues, issuesCapped, err = s.searchIssues(ctx, in.Query, in.Semantic, state, repo, limit)
+		issues, err = s.searchIssues(ctx, in.Query, in.Semantic, state, repo, limit)
 		if err != nil {
 			return searchItemsOutput{}, err
 		}
 	}
 	results := mergeSearchResults(pulls, issues, in.Semantic)
-	capped := pullsCapped || issuesCapped || len(results) > limit
+	capped := len(results) > limit
 	results = results[:min(limit, len(results))]
 	out := searchItemsOutput{Results: results, Capped: capped}
 	if len(results) == 0 {
@@ -300,7 +299,8 @@ func (s *Server) searchItems(ctx context.Context, in searchItemsInput) (searchIt
 
 // searchPulls asks the list for the exact state, so the provider owner
 // filters before it ranks or pages. The tool's closed excludes merged pull
-// requests, which the list calls closed_unmerged.
+// requests, which the list calls closed_unmerged. One row past limit shows
+// that there are more.
 func (s *Server) searchPulls(
 	ctx context.Context,
 	text string,
@@ -308,7 +308,7 @@ func (s *Server) searchPulls(
 	state string,
 	repo RepositoryIdentity,
 	limit int,
-) ([]searchResult, bool, error) {
+) ([]searchResult, error) {
 	if state == "closed" {
 		state = "closed_unmerged"
 	}
@@ -316,7 +316,7 @@ func (s *Server) searchPulls(
 		Repository: repo, State: state, Text: text, Semantic: semantic, Limit: limit + 1,
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	out := make([]searchResult, 0, len(rows))
 	for _, row := range rows {
@@ -328,7 +328,7 @@ func (s *Server) searchPulls(
 			recency:        listRecency(row.LastActivityAt, row.WorkspaceRecencyAt),
 		})
 	}
-	return out, len(out) > limit, nil
+	return out, nil
 }
 
 func (s *Server) searchIssues(
@@ -338,12 +338,12 @@ func (s *Server) searchIssues(
 	state string,
 	repo RepositoryIdentity,
 	limit int,
-) ([]searchResult, bool, error) {
+) ([]searchResult, error) {
 	rows, err := s.backend.ListIssues(ctx, ItemListQuery{
 		Repository: repo, State: state, Text: text, Semantic: semantic, Limit: limit + 1,
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	out := make([]searchResult, 0, len(rows))
 	for _, row := range rows {
@@ -355,7 +355,7 @@ func (s *Server) searchIssues(
 			recency:        listRecency(row.LastActivityAt, row.WorkspaceRecencyAt),
 		})
 	}
-	return out, len(out) > limit, nil
+	return out, nil
 }
 
 func itemTypeSelection(values []string) (bool, bool, error) {

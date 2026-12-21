@@ -238,6 +238,18 @@ func TestNormalizeDetailedMergeRequestPreservesResultCommitSHA(t *testing.T) {
 	}
 }
 
+// GitLab leaves pipeline on the last pipeline that started or passed, so it can
+// still name an older passing one after the head pipeline failed.
+func TestNormalizeDetailedMergeRequestPrefersHeadPipelineStatus(t *testing.T) {
+	mr := NormalizeDetailedMergeRequest(testGitLabRepoRef(), &gitlab.MergeRequest{
+		IID: 7, State: "opened",
+		Pipeline:     &gitlab.PipelineInfo{ID: 100, Status: "success"},
+		HeadPipeline: &gitlab.Pipeline{ID: 101, Status: "failed"},
+	})
+
+	assert.Equal(t, "failure", mr.CIStatus)
+}
+
 func TestNormalizeMergeRequestLeavesMergedByEmptyWhenGitLabOmitsMergeUser(t *testing.T) {
 	mr := NormalizeMergeRequest(testGitLabRepoRef(), &gitlab.BasicMergeRequest{
 		ID:       1001,

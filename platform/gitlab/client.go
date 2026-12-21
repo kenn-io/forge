@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -760,6 +761,46 @@ func (c *Client) ListCIChecks(
 	return []platform.CICheck{NormalizePipeline(normalizedRef, pipelines[0])}, nil
 }
 
+// ListMergeRequestCIChecks reports the merge request's head pipeline. The
+// project lookup, which cannot tell it from a tag pipeline on the same commit,
+// answers only when GitLab names no head pipeline.
+func (c *Client) ListMergeRequestCIChecks(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+	headSHA string,
+) ([]platform.CICheck, error) {
+	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	mr, _, err := c.api.MergeRequests.GetMergeRequest(pid, int64(number), nil, gitlab.WithContext(ctx))
+	if err != nil {
+		return nil, c.mapGitLabError("list_merge_request_ci_checks", err)
+	}
+	pipeline := mr.HeadPipeline
+	if pipeline == nil {
+		return c.ListCIChecks(ctx, normalizedRef, headSHA)
+	}
+	if pipeline.SHA != headSHA {
+		// GitLab runs a merged results pipeline on a commit it creates from the
+		// head, under a merge request ref other than head. Any other pipeline
+		// here is for a different head: GitLab can still name the previous
+		// head's after a push, or the head can have moved past headSHA.
+		if !strings.HasPrefix(pipeline.Ref, "refs/merge-requests/") || strings.HasSuffix(pipeline.Ref, "/head") {
+			return nil, nil
+		}
+		commit, _, err := c.api.Commits.GetCommit(pid, pipeline.SHA, nil, gitlab.WithContext(ctx))
+		if err != nil {
+			return nil, c.mapGitLabError("list_merge_request_ci_checks", err)
+		}
+		if !slices.Contains(commit.ParentIDs, headSHA) {
+			return nil, nil
+		}
+	}
+	return []platform.CICheck{NormalizePipeline(normalizedRef, pipelineInfo(mr))}, nil
+}
+
 func (c *Client) listMergeRequestCommits(
 	ctx context.Context,
 	pid any,
@@ -1117,9 +1158,8 @@ func pipelineInfo(mr *gitlab.MergeRequest) *gitlab.PipelineInfo {
 	if mr == nil {
 		return nil
 	}
-	if mr.Pipeline != nil {
-		return mr.Pipeline
-	}
+	// pipeline can still name an older passing one: GitLab updates it only when
+	// a pipeline starts running or passes.
 	if mr.HeadPipeline != nil {
 		return &gitlab.PipelineInfo{
 			ID:        mr.HeadPipeline.ID,
@@ -1133,7 +1173,7 @@ func pipelineInfo(mr *gitlab.MergeRequest) *gitlab.PipelineInfo {
 			UpdatedAt: mr.HeadPipeline.UpdatedAt,
 		}
 	}
-	return nil
+	return mr.Pipeline
 }
 
 var (
@@ -1144,6 +1184,7 @@ var (
 	_ platform.ReleaseReader                  = (*Client)(nil)
 	_ platform.TagReader                      = (*Client)(nil)
 	_ platform.CIReader                       = (*Client)(nil)
+	_ platform.MergeRequestCIReader           = (*Client)(nil)
 	_ platform.ThreadReplier                  = (*Client)(nil)
 	_ platform.ThreadResolver                 = (*Client)(nil)
 	_ platform.AssigneeMutator                = (*Client)(nil)

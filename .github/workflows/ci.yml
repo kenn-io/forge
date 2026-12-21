@@ -208,9 +208,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "0.13.6"
+          version: "0.13.15"
           enable-cache: false
 
       - name: Restore Bun package cache
@@ -272,9 +272,9 @@ jobs:
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1.22.0
+        uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          version: "1.8.0"
+          version: "1.10.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -282,9 +282,9 @@ jobs:
       - name: Install root dependencies
         run: kit-retry 3 5 vp install
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "0.13.6"
+          version: "0.13.15"
           enable-cache: false
 
       - name: Build the website and documentation
@@ -373,7 +373,7 @@ jobs:
           docker buildx bake -f docker-bake.hcl --print gitlab-fixture-runtime gitlab-fixture \
             | jq -e '(.target | keys) == ["gitlab-fixture", "gitlab-fixture-runtime"]'
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -388,9 +388,9 @@ jobs:
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1.22.0
+        uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          version: "1.8.0"
+          version: "1.10.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -415,7 +415,7 @@ jobs:
         run: ./node_modules/.bin/vp run -w check
 
       # MISE_ENV matches the Go test jobs so both restore the same tool cache.
-      - uses: jdx/mise-action@v5.2.7
+      - uses: jdx/mise-action@v5.6.1
         if: matrix.lane != 'frontend'
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -497,7 +497,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -509,7 +509,7 @@ jobs:
 
       # glab and fj back the provider CLI credential tests, which skip when
       # the binary is absent and would otherwise never run in CI.
-      - uses: jdx/mise-action@v5.2.7
+      - uses: jdx/mise-action@v5.6.1
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
         env:
@@ -550,7 +550,7 @@ jobs:
 
       - name: Publish unit test report
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) }}
-        uses: dorny/test-reporter@v3.2.0
+        uses: dorny/test-reporter@v3.3.1
         with:
           name: Go unit tests (${{ matrix.shard }})
           path: gotestsum/unit-${{ matrix.shard }}.json
@@ -576,7 +576,7 @@ jobs:
 
       - name: Publish live GraphQL test report
         if: ${{ !cancelled() && hashFiles('gotestsum/graphql-live.json') != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: dorny/test-reporter@v3.2.0
+        uses: dorny/test-reporter@v3.3.1
         with:
           name: Go live GraphQL tests
           path: gotestsum/graphql-live.json
@@ -599,7 +599,7 @@ jobs:
 
       - name: Publish integration test report
         if: ${{ !cancelled() && hashFiles('gotestsum/integration.json') != '' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) }}
-        uses: dorny/test-reporter@v3.2.0
+        uses: dorny/test-reporter@v3.3.1
         with:
           name: Go integration tests
           path: gotestsum/integration.json
@@ -627,9 +627,9 @@ jobs:
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1.22.0
+        uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          version: "1.8.0"
+          version: "1.10.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -677,7 +677,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -847,7 +847,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -975,7 +975,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1074,7 +1074,7 @@ jobs:
 
       - name: Publish race test report
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) }}
-        uses: dorny/test-reporter@v3.2.0
+        uses: dorny/test-reporter@v3.3.1
         with:
           name: Go race tests (${{ matrix.shard }}, ${{ matrix.part }}/2)
           path: gotestsum/race-${{ matrix.shard }}-${{ matrix.part }}.json
@@ -1180,7 +1180,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1195,9 +1195,9 @@ jobs:
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1.22.0
+        uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          version: "1.8.0"
+          version: "1.10.0"
           node-version-file: package.json
           cache: false
           run-install: false
@@ -1258,7 +1258,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1509,7 +1509,7 @@ jobs:
           chmod +x "$PWD/cmd/e2e-server/e2e-server"
           echo "PLAYWRIGHT_E2E_SERVER_BINARY=$PWD/cmd/e2e-server/e2e-server" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1524,9 +1524,9 @@ jobs:
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1.22.0
+        uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          version: "1.8.0"
+          version: "1.10.0"
           node-version-file: package.json
           cache: false
           run-install: false

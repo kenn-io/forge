@@ -36,7 +36,9 @@
     INITIAL_RENDER_BUDGET,
     RENDER_BUDGET_STEP,
     effectiveRenderBudget,
+    measureRowHeight,
     revealWhenNear,
+    targetBudgetForScroll,
   } from "../utils/render-budget.js";
 
   const { grouping, activity } = getStores();
@@ -431,8 +433,21 @@
     return visible;
   });
 
+  const DEFAULT_ROW_HEIGHT_PX = 34;
+  let measuredRowHeight = $state(DEFAULT_ROW_HEIGHT_PX);
+  const unmountedCount = $derived(Math.max(0, entryCount - mountBudget));
+  const unmountedSpacerHeight = $derived(unmountedCount * measuredRowHeight);
+
+  $effect(() => {
+    void [compact, mountedCount];
+    if (!viewport || mountedCount === 0) return;
+    const next = measureRowHeight(viewport, ".item-row", DEFAULT_ROW_HEIGHT_PX);
+    if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+  });
+
   function revealMoreRows(): void {
-    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+    if (activity.isActivityLoading()) return;
+    renderBudget = targetBudgetForScroll(viewport, mountBudget, measuredRowHeight, RENDER_BUDGET_STEP);
   }
 
   function branchEntryFromRow(row: ActivityRow): BranchEntry {
@@ -959,9 +974,16 @@
   {/if}
 </div>
 {#if entryCount > mountBudget}
-  <!-- Re-created per budget so a sentinel that stays visible fires again. -->
+  <!-- Re-created per budget so a sentinel that stays visible fires again.
+       Reserves estimated height for unmounted rows so the scrollbar thumb
+       stays proportional and never jumps as rows mount. -->
   {#key mountBudget}
-    <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+    <div
+      class="render-sentinel"
+      style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+      aria-hidden="true"
+      {@attach revealWhenNear(revealMoreRows, { enabled: !activity.isActivityLoading() })}
+    ></div>
   {/key}
 {:else}
   {@render children?.()}
@@ -1190,7 +1212,8 @@
 
 
   .render-sentinel {
-    height: 1px;
+    min-height: 1px;
+    overflow-anchor: none;
   }
 
   :global(.threaded-scrollbox) {

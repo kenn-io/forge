@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupResults, parseItemNumberQuery, parsePaletteQuery, rankPaletteItems } from "./palette-search.svelte.js";
+import {
+  collectLocalPaletteItems,
+  groupResults,
+  parseItemNumberQuery,
+  parsePaletteQuery,
+  rankPaletteItems,
+  scorePaletteText,
+  type PaletteRepoEntry,
+  type PaletteWorkspaceEntry,
+} from "./palette-search.svelte.js";
 import type { Action } from "./types.js";
-import type { Issue, PullRequest } from "../../api/types.js";
+import type { ActivitySubject, Issue, PullRequest } from "../../api/types.js";
 
 const noop = (): void => {};
 const trueWhen = (): boolean => true;
@@ -57,6 +66,28 @@ function issue(num: number, title: string, extra: Partial<Issue> = {}): Issue {
   } as Issue;
 }
 
+function repo(owner: string, name: string): PaletteRepoEntry {
+  return {
+    filterValue: `github|github.com/${owner}/${name}`,
+    provider: "github",
+    platformHost: "github.com",
+    owner,
+    name,
+    repoPath: `${owner}/${name}`,
+    label: `${owner}/${name}`,
+  };
+}
+
+function workspace(id: string, title: string, extra: Partial<PaletteWorkspaceEntry> = {}): PaletteWorkspaceEntry {
+  return {
+    id,
+    repoPath: "acme/widgets",
+    title,
+    status: "ready",
+    ...extra,
+  };
+}
+
 describe("parsePaletteQuery", () => {
   it("recognizes the > command prefix and trims the remainder", () => {
     expect(parsePaletteQuery(">refresh")).toEqual({
@@ -69,18 +100,27 @@ describe("parsePaletteQuery", () => {
     });
   });
 
-  it("recognizes pr: prefix", () => {
+  it("recognizes # item prefix for numbers and text", () => {
+    expect(parsePaletteQuery("#")).toEqual({ scope: "items", query: "" });
+    expect(parsePaletteQuery("#1234")).toEqual({ scope: "items", query: "#1234" });
+    expect(parsePaletteQuery("#auth fix")).toEqual({ scope: "items", query: "auth fix" });
+  });
+
+  it("recognizes pr: and issue: prefixes", () => {
     expect(parsePaletteQuery("pr:fix")).toEqual({
       scope: "pr",
       query: "fix",
     });
-  });
-
-  it("recognizes issue: prefix", () => {
     expect(parsePaletteQuery("issue:bug")).toEqual({
       scope: "issue",
       query: "bug",
     });
+  });
+
+  it("recognizes @ and repo: repository prefixes and ws: workspace prefix", () => {
+    expect(parsePaletteQuery("@widgets")).toEqual({ scope: "repo", query: "widgets" });
+    expect(parsePaletteQuery("repo:acme/alpha")).toEqual({ scope: "repo", query: "acme/alpha" });
+    expect(parsePaletteQuery("ws:auth")).toEqual({ scope: "workspace", query: "auth" });
   });
 
   it("falls back to all-scope for plain input", () => {
@@ -94,35 +134,76 @@ describe("parsePaletteQuery", () => {
     });
     expect(parsePaletteQuery("")).toEqual({ scope: "all", query: "" });
   });
+});
 
-  it("returns the reserved marker for repo: and ws: with empty query", () => {
-    const repo = parsePaletteQuery("repo:abc");
-    const ws = parsePaletteQuery("ws:abc");
-    expect(repo).toEqual({ scope: "reserved", query: "" });
-    expect(ws).toEqual({ scope: "reserved", query: "" });
-    // Type-level guard: query is the literal "" string.
-    if (repo.scope === "reserved") {
-      const empty: "" = repo.query;
-      expect(empty).toBe("");
-    }
+describe("scorePaletteText", () => {
+  it("ranks exact > prefix > word boundary > mid-word > fuzzy subsequence", () => {
+    const exact = scorePaletteText("Settings", "settings");
+    const prefix = scorePaletteText("Settings page", "settings");
+    const boundary = scorePaletteText("Open settings", "settings");
+    const mid = scorePaletteText("Presets", "set");
+    const fuzzy = scorePaletteText("Split pane right", "spr");
+
+    expect(exact).toBeGreaterThan(prefix);
+    expect(prefix).toBeGreaterThan(boundary);
+    expect(boundary).toBeGreaterThan(mid);
+    expect(fuzzy).toBeGreaterThan(0);
+    expect(scorePaletteText("Toggle theme", "xyz")).toBe(0);
+  });
+
+  it("supports Unicode case folding", () => {
+    expect(scorePaletteText("Straße repair", "strasse")).toBeGreaterThan(0);
+    expect(scorePaletteText("ΟΔΟΣΑ repair", "ΟΔΟΣ")).toBeGreaterThan(0);
   });
 });
 
 describe("groupResults", () => {
-  const commands = [action("cmd.alpha", "Alpha command"), action("cmd.beta", "Beta")];
+  const commands = [
+    action("cmd.alpha", "Alpha command"),
+    action("cmd.beta", "Beta"),
+    action("pane.splitRight", "Split pane right"),
+  ];
   const pulls = [pull(1, "Fix bug"), pull(2, "Add feature")];
   const issues = [issue(10, "Crash on launch"), issue(11, "Add feature request")];
+  const repos = [repo("acme", "alpha"), repo("acme", "widgets")];
+  const workspaces = [workspace("ws-1", "Fix login flow", { branch: "fix/login", itemNumber: 42 })];
 
-  it("scope=command suppresses pulls and issues", () => {
+  it("scope=command suppresses pulls, issues, repos, and workspaces", () => {
     const out = groupResults({
       commands,
       pulls,
       issues,
+      repos,
+      workspaces,
       parsed: { scope: "command", query: "alpha" },
     });
     expect(out.commands.map((c) => c.id)).toEqual(["cmd.alpha"]);
     expect(out.pulls).toEqual([]);
     expect(out.issues).toEqual([]);
+    expect(out.repos).toEqual([]);
+    expect(out.workspaces).toEqual([]);
+  });
+
+  it("fuzzy-matches commands by word initials", () => {
+    const out = groupResults({
+      commands,
+      pulls: [],
+      issues: [],
+      parsed: { scope: "command", query: "spr" },
+    });
+    expect(out.commands.map((c) => c.id)).toEqual(["pane.splitRight"]);
+  });
+
+  it("scope=items filters both pulls and issues while hiding commands", () => {
+    const out = groupResults({
+      commands,
+      pulls,
+      issues,
+      parsed: { scope: "items", query: "feature" },
+    });
+    expect(out.commands).toEqual([]);
+    expect(out.pulls.map((p) => p.Number)).toEqual([2]);
+    expect(out.issues.map((i) => i.Number)).toEqual([11]);
   });
 
   it("scope=pr suppresses commands and issues", () => {
@@ -149,23 +230,58 @@ describe("groupResults", () => {
     expect(out.issues.map((i) => i.Number)).toEqual([10]);
   });
 
-  it("scope=all with empty query returns all input items unfiltered up to the cap", () => {
+  it("scope=repo filters repositories only", () => {
     const out = groupResults({
       commands,
       pulls,
       issues,
+      repos,
+      workspaces,
+      parsed: { scope: "repo", query: "wid" },
+    });
+    expect(out.repos.map((r) => r.repoPath)).toEqual(["acme/widgets"]);
+    expect(out.commands).toEqual([]);
+    expect(out.pulls).toEqual([]);
+    expect(out.workspaces).toEqual([]);
+  });
+
+  it("scope=workspace filters workspaces by title, branch, or item number", () => {
+    const out = groupResults({
+      commands,
+      pulls,
+      issues,
+      repos,
+      workspaces,
+      parsed: { scope: "workspace", query: "login" },
+    });
+    expect(out.workspaces.map((w) => w.id)).toEqual(["ws-1"]);
+    expect(out.commands).toEqual([]);
+    expect(out.pulls).toEqual([]);
+  });
+
+  it("scope=all with empty query hides repos/workspaces and returns commands/pulls/issues up to the cap", () => {
+    const out = groupResults({
+      commands,
+      pulls,
+      issues,
+      repos,
+      workspaces,
       parsed: { scope: "all", query: "" },
     });
     expect(out.commands).toHaveLength(commands.length);
     expect(out.pulls).toHaveLength(pulls.length);
     expect(out.issues).toHaveLength(issues.length);
+    expect(out.repos).toEqual([]);
+    expect(out.workspaces).toEqual([]);
   });
 
-  it("scope=all with text filters by substring across all three groups", () => {
+  it("scope=all with text filters across commands, pulls, issues, repos, and workspaces", () => {
     const out = groupResults({
       commands,
       pulls,
       issues,
+      repos,
+      workspaces,
       parsed: { scope: "all", query: "feature" },
     });
     expect(out.commands).toEqual([]);
@@ -183,16 +299,6 @@ describe("groupResults", () => {
     expect(street.pulls.map((p) => p.Number)).toEqual([1]);
     const greek = groupResults({ ...input, parsed: { scope: "pr", query: "ΟΔΟΣ" } });
     expect(greek.pulls.map((p) => p.Number)).toEqual([2]);
-  });
-
-  it("scope=reserved returns three empty arrays regardless of inputs", () => {
-    const out = groupResults({
-      commands,
-      pulls,
-      issues,
-      parsed: { scope: "reserved", query: "" },
-    });
-    expect(out).toEqual({ commands: [], pulls: [], issues: [] });
   });
 
   it("caps each group at 10 entries after filtering", () => {
@@ -249,7 +355,7 @@ describe("groupResults", () => {
       commands: [],
       pulls: [otherPR, alphaPR],
       issues: [targetIssue],
-      parsed: { scope: "all", query: "#1234" },
+      parsed: { scope: "items", query: "#1234" },
     });
     expect(hashed.pulls.map((p) => p.Number)).toEqual([1234]);
     expect(hashed.issues.map((i) => i.Number)).toEqual([1234]);
@@ -323,5 +429,79 @@ describe("rankPaletteItems", () => {
 
     const ranked = rankPaletteItems([subMatch, mergedExact, openExact, openExact], "1234");
     expect(ranked.map((p) => `${p.repo_name}#${p.Number}`)).toEqual(["alpha#1234", "beta#1234", "widgets#425"]);
+  });
+
+  it("breaks ties between open exact-number hits using the active global repo filter", () => {
+    const alpha = pull(99, "Alpha PR", {
+      repo_name: "alpha",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "alpha",
+        repo_path: "acme/alpha",
+      } as PullRequest["repo"],
+    });
+    const beta = pull(99, "Beta PR", {
+      repo_name: "beta",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "beta",
+        repo_path: "acme/beta",
+      } as PullRequest["repo"],
+    });
+
+    const ranked = rankPaletteItems([alpha, beta], "99", 10, "github|github.com/acme/beta");
+    expect(ranked.map((p) => p.repo_name)).toEqual(["beta", "alpha"]);
+  });
+});
+
+describe("collectLocalPaletteItems", () => {
+  it("surfaces Activity subjects immediately and deduplicates behind loaded pulls/issues", () => {
+    const loaded = [pull(10, "Loaded PR title")];
+    const subjects: ActivitySubject[] = [
+      {
+        activity_at: "2026-04-27T12:00:00Z",
+        event_ledger_revision: "",
+        item_author: "alice",
+        item_number: 10,
+        item_state: "open",
+        item_title: "Duplicate Activity PR title",
+        item_type: "pr",
+        item_url: "https://github.com/acme/widgets/pull/10",
+        platform_host: "github.com",
+        repo_owner: "acme",
+        repo_name: "widgets",
+        repo: loaded[0]!.repo,
+      },
+      {
+        activity_at: "2026-04-27T13:00:00Z",
+        event_ledger_revision: "",
+        item_author: "bob",
+        item_number: 25,
+        item_state: "open",
+        item_title: "Activity-only issue",
+        item_type: "issue",
+        item_url: "https://github.com/acme/widgets/issues/25",
+        platform_host: "github.com",
+        repo_owner: "acme",
+        repo_name: "widgets",
+        repo: loaded[0]!.repo,
+      },
+    ];
+
+    const out = collectLocalPaletteItems({
+      loadedPulls: loaded,
+      loadedIssues: [],
+      itemActivity: subjects,
+    });
+
+    expect(out.pulls).toHaveLength(1);
+    expect(out.pulls[0]!.Title).toBe("Loaded PR title");
+    expect(out.issues).toHaveLength(1);
+    expect(out.issues[0]!.Number).toBe(25);
+    expect(out.issues[0]!.Title).toBe("Activity-only issue");
   });
 });

@@ -8,12 +8,14 @@ import { dispatchKeydown as dispatchKeydownWithRuntime } from "../../stores/keyb
 import { makeAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { closePalette, openPalette, resetPaletteState } from "../../stores/keyboard/palette-state.svelte.js";
+import { getGlobalRepo, setGlobalRepo } from "../../stores/filter.svelte.js";
 import { registerScopedActions, resetRegistry } from "../../stores/keyboard/registry.svelte.js";
 import { RECENTS_KEY } from "../../stores/keyboard/recents.svelte.js";
 import type { Action, Context } from "../../stores/keyboard/types.js";
 import { resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
 import { SEARCH_MODE_KEY } from "../../stores/keyboard/palette-semantic.js";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
+import type { ListWorkspacesOutputBody } from "../../api/generated/models/index.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { mockIssueFixture, mockPullFixture } from "../../../test/mockApiFetch.js";
@@ -54,6 +56,7 @@ describe("Palette", () => {
     resetPaletteState();
     resetModalStack();
     resetRegistry();
+    setGlobalRepo(undefined);
     localStorage.clear();
   });
 
@@ -90,16 +93,15 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
   });
 
-  it("renders preview placeholder when no results", async () => {
+  it("renders empty state when no results exist", async () => {
     const { rerender } = render(Palette, { props: {} });
     openPalette();
     await rerender({});
-    const preview = screen.getByRole("dialog", { name: "Command palette" }).querySelector(".palette-preview");
-    expect(preview).not.toBeNull();
-    expect(preview!.textContent ?? "").toContain("Highlight a result to preview it");
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    expect(dialog.textContent ?? "").toContain("No results");
   });
 
-  it("preview reflects the highlighted command when results exist", async () => {
+  it("highlights the first result and exposes aria-activedescendant", async () => {
     registerScopedActions("test", [
       action("test.first", "First Action", "view-pulls"),
       action("test.second", "Second Action", "global"),
@@ -107,32 +109,35 @@ describe("Palette", () => {
     const { rerender } = render(Palette, { props: {} });
     openPalette();
     await rerender({});
-    const preview = screen.getByRole("dialog", { name: "Command palette" }).querySelector(".palette-preview");
-    expect(preview).not.toBeNull();
-    const text = preview!.textContent ?? "";
-    expect(text).toContain("First Action");
-    expect(text).toContain("Scope: view-pulls");
-  });
-
-  it("ArrowDown moves highlight to the next row and the preview updates", async () => {
-    registerScopedActions("test", [
-      action("test.first", "First Action", "view-pulls"),
-      action("test.second", "Second Action", "global"),
-    ]);
-    const { rerender } = render(Palette, { props: {} });
-    openPalette();
-    await rerender({});
-    const dialog = screen.getByRole("dialog", {
-      name: "Command palette",
-    });
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const input = screen.getByRole("textbox", { name: "Search command palette" });
+    const highlighted = dialog.querySelector(".palette-row-highlight");
+    expect(highlighted?.textContent ?? "").toContain("First Action");
+    expect(input.getAttribute("aria-activedescendant")).toBe(highlighted?.id);
+  });
+
+  it("ArrowDown and Ctrl+N move highlight forward; ArrowUp and Ctrl+P move back", async () => {
+    registerScopedActions("test", [
+      action("test.first", "First Action", "view-pulls"),
+      action("test.second", "Second Action", "global"),
+    ]);
+    const { rerender } = render(Palette, { props: {} });
+    openPalette();
+    await rerender({});
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
     await fireEvent.keyDown(input, { key: "ArrowDown" });
     await rerender({});
-    const preview = dialog.querySelector(".palette-preview");
-    expect(preview).not.toBeNull();
-    const text = preview!.textContent ?? "";
-    expect(text).toContain("Second Action");
-    expect(text).toContain("Scope: global");
+    expect(dialog.querySelector(".palette-row-highlight")?.textContent ?? "").toContain("Second Action");
+
+    await fireEvent.keyDown(input, { key: "p", ctrlKey: true });
+    await rerender({});
+    expect(dialog.querySelector(".palette-row-highlight")?.textContent ?? "").toContain("First Action");
+
+    await fireEvent.keyDown(input, { key: "n", ctrlKey: true });
+    await rerender({});
+    expect(dialog.querySelector(".palette-row-highlight")?.textContent ?? "").toContain("Second Action");
   });
 
   it("ArrowUp at the top is a no-op", async () => {
@@ -143,17 +148,11 @@ describe("Palette", () => {
     const { rerender } = render(Palette, { props: {} });
     openPalette();
     await rerender({});
-    const dialog = screen.getByRole("dialog", {
-      name: "Command palette",
-    });
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const input = screen.getByRole("textbox", { name: "Search command palette" });
     await fireEvent.keyDown(input, { key: "ArrowUp" });
     await rerender({});
-    const preview = dialog.querySelector(".palette-preview");
-    expect(preview).not.toBeNull();
-    const text = preview!.textContent ?? "";
-    expect(text).toContain("First Action");
-    expect(text).toContain("Scope: view-pulls");
+    expect(dialog.querySelector(".palette-row-highlight")?.textContent ?? "").toContain("First Action");
   });
 
   it("Enter runs the highlighted command's handler and closes the palette", async () => {
@@ -476,21 +475,21 @@ describe("Palette", () => {
     openPalette();
     await rerender({ client });
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
-    const preview = (): string => dialog.querySelector(".palette-preview")?.textContent ?? "";
+    const highlighted = (): string => dialog.querySelector(".palette-row-highlight")?.textContent ?? "";
     const input = screen.getByRole("textbox", { name: "Search command palette" });
     await fireEvent.input(input, { target: { value: "flaky" } });
     await waitFor(() => expect(dialog.querySelectorAll(".palette-row")).toHaveLength(4));
     for (let i = 0; i < 3; i++) await fireEvent.keyDown(input, { key: "ArrowDown" });
-    await waitFor(() => expect(preview()).toContain("Speed up cache warmup"));
+    await waitFor(() => expect(highlighted()).toContain("Speed up cache warmup"));
 
     await fireEvent.click(within(dialog).getByRole("radio", { name: "Title" }));
-    await waitFor(() => expect(preview()).toContain("Flaky one"));
+    await waitFor(() => expect(highlighted()).toContain("Flaky one"));
 
     await fireEvent.keyDown(input, { key: "ArrowDown" });
-    await waitFor(() => expect(preview()).toContain("Flaky two"));
+    await waitFor(() => expect(highlighted()).toContain("Flaky two"));
     await fireEvent.click(within(dialog).getByRole("radio", { name: "Meaning" }));
     await waitFor(() => expect(dialog.querySelectorAll(".palette-row")).toHaveLength(4));
-    expect(preview()).toContain("Flaky one");
+    expect(highlighted()).toContain("Flaky one");
   });
 
   it("Meaning mode waits for a pause in typing and never shows a superseded result", async () => {
@@ -740,22 +739,26 @@ describe("Palette", () => {
     await rerender({ client });
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const input = screen.getByRole("textbox", { name: "Search command palette" });
+    const pullGroup = () =>
+      [...dialog.querySelectorAll(".palette-group")].find(
+        (group) => group.querySelector(".palette-group-header > span")?.textContent === "Pull requests",
+      );
+    const pullStatus = () => pullGroup()?.querySelector(".palette-group-status")?.textContent ?? null;
     const pullRows = () =>
-      [...dialog.querySelectorAll(".palette-group")]
-        .filter((group) => group.querySelector(".palette-group-header")?.textContent === "Pull requests")
-        .map((group) =>
-          [...group.querySelectorAll(".palette-row-disabled, .palette-row-label")].map((row) => row.textContent),
-        );
+      [...(pullGroup()?.querySelectorAll(".palette-row-label") ?? [])].map((row) => row.textContent);
 
     await fireEvent.input(input, { target: { value: "cache" } });
     await waitFor(() => expect(pending.has("cache")).toBe(true));
-    expect(pullRows()).toEqual([["Searching...", "Cache warmup"]]);
+    expect(pullStatus()).toBe("Searching...");
+    expect(pullRows()).toEqual(["Cache warmup"]);
 
     pending.get("cache")!.resolve([titled(3, "Older cache repair")]);
-    await waitFor(() => expect(pullRows()).toEqual([["Older cache repair"]]));
+    await waitFor(() => expect(pullRows()).toEqual(["Older cache repair"]));
+    expect(pullStatus()).toBeNull();
 
     await fireEvent.input(input, { target: { value: "cache w" } });
-    expect(pullRows()).toEqual([["Searching...", "Cache warmup"]]);
+    expect(pullStatus()).toBe("Searching...");
+    expect(pullRows()).toEqual(["Cache warmup"]);
     await waitFor(() => expect(pending.has("cache w")).toBe(true));
     pending
       .get("cache w")!
@@ -765,7 +768,8 @@ describe("Palette", () => {
           new Response(null, { status: 503 }),
         ),
       );
-    await waitFor(() => expect(pullRows()).toEqual([["Service Unavailable", "Cache warmup"]]));
+    await waitFor(() => expect(pullStatus()).toBe("Service Unavailable"));
+    expect(pullRows()).toEqual(["Cache warmup"]);
   });
 
   it.each([
@@ -896,10 +900,10 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "first" } });
     await waitFor(() => expect(docsSearch).toHaveBeenCalledWith("first", 11, expect.any(AbortSignal)));
     await fireEvent.input(input, { target: { value: "second" } });
-    await waitFor(() => expect(screen.getAllByText("second.md")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText("second.md")).toHaveLength(1));
     await waitFor(() => expect(firstSignal?.aborted).toBe(true));
     expect(screen.queryAllByText("first.md")).toHaveLength(0);
-    expect(screen.getAllByText("second.md")).toHaveLength(2);
+    expect(screen.getAllByText("second.md")).toHaveLength(1);
   });
 
   it("selects injected Docs results with their callback", async () => {
@@ -931,5 +935,175 @@ describe("Palette", () => {
     await waitFor(() => expect(within(list!).getByText("finance/budget.md")).toBeTruthy());
     await fireEvent.click(within(list!).getByText("finance/budget.md"));
     expect(onOpenDoc).toHaveBeenCalledWith("notes", "finance/budget.md");
+  });
+
+  it("matches loaded Activity subjects in 0ms before the server answers", async () => {
+    const base = mockPullFixture(42);
+    const listPulls = vi.fn(() => new Promise<PullRequest[]>(() => {}));
+    const listIssues = vi.fn(() => new Promise<Issue[]>(() => {}));
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const stores = {
+      pulls: { getPulls: () => [], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+      activity: {
+        getActivityItems: () => [],
+        getWorkspaceActivity: () => [],
+        getItemActivity: () => [
+          {
+            activity_at: "2026-04-27T12:00:00Z",
+            event_ledger_revision: "",
+            item_author: "alice",
+            item_number: 1482,
+            item_state: "open",
+            item_title: "Restore deleted rows on sync",
+            item_type: "pr",
+            item_url: "https://github.com/acme/widgets/pull/1482",
+            platform_host: "github.com",
+            repo_owner: "acme",
+            repo_name: "widgets",
+            repo: base.repo,
+          },
+        ],
+      },
+    };
+    const { rerender } = render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "1482" } });
+    // Available immediately from Activity without waiting for the pending server call.
+    expect(screen.getByText("Restore deleted rows on sync")).toBeTruthy();
+  });
+
+  it("filters repositories with @ and updates the global repo filter", async () => {
+    const stores = {
+      pulls: { getPulls: () => [], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+      settings: {
+        getConfiguredRepos: () => [
+          {
+            provider: "github",
+            platform_host: "github.com",
+            owner: "acme",
+            name: "alpha",
+            repo_path: "acme/alpha",
+            is_glob: false,
+            matched_repo_count: 1,
+          },
+          {
+            provider: "github",
+            platform_host: "github.com",
+            owner: "acme",
+            name: "widgets",
+            repo_path: "acme/widgets",
+            is_glob: false,
+            matched_repo_count: 1,
+          },
+        ],
+      },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({});
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "@wid" } });
+    expect(screen.getByText("acme/widgets")).toBeTruthy();
+    expect(screen.queryByText("acme/alpha")).toBeNull();
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(getGlobalRepo()).toBe("github|github.com/acme/widgets");
+  });
+
+  it("searches workspaces with ws: and navigates on Enter", async () => {
+    const listWorkspaces = vi.fn(
+      async () =>
+        ({
+          workspaces: [
+            {
+              id: "ws-auth",
+              status: "ready",
+              repo_owner: "acme",
+              repo_name: "widgets",
+              item_type: "pr",
+              item_number: 42,
+              mr_title: "Auth token refresh",
+              git_head_ref: "fix/auth-refresh",
+              repo: mockPullFixture(42).repo,
+            },
+          ],
+        }) as unknown as ListWorkspacesOutputBody,
+    );
+    const client = makeGeneratedClient({
+      WorkspacesService: { listWorkspaces },
+    });
+    const { rerender } = render(Palette, { props: { client } });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "ws:auth" } });
+    await waitFor(() => expect(screen.getByText("Auth token refresh")).toBeTruthy());
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(window.location.pathname).toBe("/terminal/ws-auth");
+  });
+
+  it("shows cached title and state for recents even when item lists are unloaded", async () => {
+    localStorage.setItem(
+      RECENTS_KEY,
+      JSON.stringify({
+        version: 1,
+        items: [
+          {
+            kind: "pr",
+            ref: {
+              itemType: "pr",
+              provider: "github",
+              platformHost: "github.com",
+              owner: "acme",
+              name: "widgets",
+              repoPath: "acme/widgets",
+              number: 91,
+            },
+            title: "Cached PR title",
+            state: "merged",
+            lastSelectedAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    );
+    const { rerender } = render(Palette, { props: {} });
+    openPalette();
+    await rerender({});
+    expect(screen.getByText("Cached PR title")).toBeTruthy();
+    expect(screen.getByText(/merged/i)).toBeTruthy();
+  });
+
+  it("supports opening with an initial > prefix and copying the highlighted URL with Cmd+C", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const pull = { ...mockPullFixture(42), Title: "Copyable PR" } as unknown as PullRequest;
+    const stores = {
+      pulls: { getPulls: () => [pull], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    openPalette(">");
+    await rerender({});
+    const input = screen.getByRole("textbox", { name: "Search command palette" }) as HTMLInputElement;
+    expect(input.value).toBe(">");
+
+    await fireEvent.input(input, { target: { value: "pr:" } });
+    input.setSelectionRange(3, 3);
+    await fireEvent.keyDown(input, { key: "c", metaKey: true });
+    expect(writeText).toHaveBeenCalledWith(pull.URL);
   });
 });

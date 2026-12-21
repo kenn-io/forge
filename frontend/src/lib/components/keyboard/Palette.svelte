@@ -1,19 +1,31 @@
 <script lang="ts">
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
+  import ItemKindChip from "../shared/ItemKindChip.svelte";
+  import ItemStateChip from "../shared/ItemStateChip.svelte";
+  import WorkspaceIndicator from "../shared/WorkspaceIndicator.svelte";
+  import KbdBadge from "./KbdBadge.svelte";
   import { Effect } from "effect";
   import { tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppServices } from "../../app/runtime.js";
 
-  import type { ModalFrameAction } from "../../stores/keyboard/keyspec.js";
+  import type { KeySpec, ModalFrameAction } from "../../stores/keyboard/keyspec.js";
   import { getStores } from "../../context.js";
-  import ItemStateChip from "../shared/ItemStateChip.svelte";
-  import { formatRelativeTime, overlayScrollbars, SearchByMeaningHint, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
+  import {
+    Chip,
+    copyToClipboard,
+    formatRelativeTime,
+    overlayScrollbars,
+    SearchByMeaningHint,
+    SegmentedControl,
+    TextInput,
+  } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
   import type { Issue, PullRequest } from "../../api/types.js";
   import {
     buildIssueRoute,
     buildPullRequestRoute,
+    buildRepoBrowserRoute,
     type RoutedItemRef,
   } from "../../routes.js";
   import { repositoryKeyFromWire } from "../../api/repository-key.js";
@@ -22,18 +34,24 @@
   import { docsHref } from "../../api/docs/route.js";
   import {
     closePalette,
+    getPaletteInitialQuery,
     isPaletteOpen,
   } from "../../stores/keyboard/palette-state.svelte.js";
   import { buildContext } from "../../stores/keyboard/context.svelte.js";
   import { getAllActions } from "../../stores/keyboard/registry.svelte.js";
   import { isActionVisible } from "../../stores/keyboard/visibility.js";
   import {
+    collectLocalPaletteItems,
     groupResults,
     paletteItemKey,
+    parseItemNumberQuery,
     parsePaletteQuery,
+    type PaletteRepoEntry,
+    type PaletteWorkspaceEntry,
   } from "../../stores/keyboard/palette-search.svelte.js";
   import {
     itemSearchQueryFor,
+    loadPaletteWorkspaces,
     searchPaletteItems,
     type PaletteItemMatches,
   } from "../../stores/keyboard/palette-items.js";
@@ -53,12 +71,20 @@
     type PaletteSearchMode,
     type SemanticMatches,
   } from "../../stores/keyboard/palette-semantic.js";
+  import { getGlobalRepo, setGlobalRepo } from "../../stores/filter.svelte.js";
+  import { getWorkspaceRepoCatalog } from "../../stores/workspace-repo-catalog.svelte.js";
+  import { providerQualifiedRepoFilterValue } from "../../utils/repo-filter-values.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { navigate } from "../../stores/router.svelte.js";
   import type { Action, RecentsState } from "../../stores/keyboard/types.js";
 
   const RECENT_CAP = 8;
   const DOC_SEARCH_DISPLAY_LIMIT = 10;
-  const ITEM_SEARCH_DEBOUNCE_MS = 75;
+  // Direct `#number` / numeric lookups hit indexed SQLite paths (<1 ms), so
+  // dispatch almost immediately; wait slightly longer on free text to coalesce
+  // typing bursts.
+  const NUMBER_SEARCH_DEBOUNCE_MS = 20;
+  const TEXT_SEARCH_DEBOUNCE_MS = 60;
   const MODE_SEARCH_DEBOUNCE_MS = 150;
   // Each semantic query embeds the text on the server, so wait for a pause
   // in typing.
@@ -67,6 +93,7 @@
     { value: "text", label: "Title" },
     { value: "meaning", label: "Meaning", title: "Rank titles, descriptions, and comments by meaning" },
   ];
+  const LISTBOX_ID = "palette-results-list";
 
   interface DocResult {
     kind: "doc";
@@ -123,56 +150,176 @@
   let semanticLoading = $state(false);
   let itemSearchResult = $state<ItemSearchResult | null>(null);
   let itemSearchLoading = $state(false);
+  let fetchedWorkspaces = $state<PaletteWorkspaceEntry[]>([]);
+  let workspacesLoading = $state(false);
+  let workspacesFetchedForOpen = $state(false);
+  let workspacesError = $state<string | null>(null);
   let inputEl = $state<HTMLInputElement | undefined>();
   const runtime = getAppRuntime();
 
+  const activeRepoFilter = $derived(getGlobalRepo());
   const parsed = $derived(parsePaletteQuery(query));
+  const isNumericQuery = $derived(parsed.query !== "" && parseItemNumberQuery(parsed.query) !== null);
+  const showSearchModeToggle = $derived(
+    parsed.scope === "all" || parsed.scope === "items" || parsed.scope === "pr" || parsed.scope === "issue",
+  );
+  const scopeBadge = $derived.by(() => {
+    switch (parsed.scope) {
+      case "command": return "Commands";
+      case "items": return "PRs & Issues";
+      case "pr": return "PRs";
+      case "issue": return "Issues";
+      case "repo": return "Repos";
+      case "workspace": return "Workspaces";
+      default: return null;
+    }
+  });
   const semanticQuery = $derived(semanticQueryFor(searchMode, parsed));
   const itemSearchQuery = $derived(
-    isPaletteOpen() ? itemSearchQueryFor(semanticQuery !== null, parsed) : null,
+    isPaletteOpen() ? itemSearchQueryFor(semanticQuery !== null, parsed, activeRepoFilter) : null,
   );
 
-  // Hydrate recents on open and reset query on close so reopening starts fresh.
+  // Hydrate recents + initial prefix on open and reset state on close.
   $effect(() => {
     if (!isPaletteOpen()) {
       untrack(() => {
         query = "";
+        fetchedWorkspaces = [];
+        workspacesLoading = false;
+        workspacesFetchedForOpen = false;
+        workspacesError = null;
       });
       return;
     }
     untrack(() => {
       pruneStale();
       recents = readRecents();
+      query = getPaletteInitialQuery();
     });
   });
+
   const visibleCommands = $derived.by(() => {
     if (!stores) {
-      // Test-fixture path: with no Provider there is no Context to evaluate
-      // `when` predicates against, so surface every registered action so the
-      // unit tests can drive preview/highlight behavior without standing up
-      // the full app context. Production callers always provide stores.
       return getAllActions();
     }
     const ctx = buildContext(stores);
     return getAllActions().filter((a) => isActionVisible(a, ctx));
   });
+
+  // Combine loaded pulls/issues with items already present in the Activity
+  // store so `Cmd-K` matches visible Activity items in 0 ms before the server
+  // search answers.
+  const localItems = $derived.by(() => {
+    if (!stores) return { pulls: [] as PullRequest[], issues: [] as Issue[] };
+    return collectLocalPaletteItems({
+      loadedPulls: stores.pulls?.getPulls?.() ?? [],
+      loadedIssues: stores.issues?.getIssues?.() ?? [],
+      activityItems: stores.activity?.getActivityItems?.() ?? [],
+      itemActivity: stores.activity?.getItemActivity?.() ?? [],
+      workspaceActivity: stores.activity?.getWorkspaceActivity?.() ?? [],
+    });
+  });
+
+  const repoEntries = $derived.by<PaletteRepoEntry[]>(() => {
+    const entries: PaletteRepoEntry[] = [];
+    const seen = new Set<string>();
+    const configured = stores?.settings?.getConfiguredRepos?.() ?? [];
+    for (const repo of configured) {
+      if (repo.hidden_from_ui || repo.is_glob) continue;
+      const filterValue = providerQualifiedRepoFilterValue({
+        provider: repo.provider,
+        platformHost: repo.platform_host,
+        repoPath: repo.repo_path,
+        isGlob: repo.is_glob,
+      });
+      if (!filterValue || seen.has(filterValue)) continue;
+      seen.add(filterValue);
+      entries.push({
+        filterValue,
+        provider: repo.provider,
+        platformHost: repo.platform_host,
+        repositoryKey: repositoryKeyFromWire(repo),
+        owner: repo.owner,
+        name: repo.name,
+        repoPath: repo.repo_path,
+        label: repo.repo_path,
+        isPrivate: repo.private,
+      });
+    }
+    for (const catalogEntry of getWorkspaceRepoCatalog()) {
+      if (!catalogEntry.value || seen.has(catalogEntry.value)) continue;
+      const parts = catalogEntry.repo_path.split("/").filter(Boolean);
+      if (parts.length < 2) continue;
+      seen.add(catalogEntry.value);
+      entries.push({
+        filterValue: catalogEntry.value,
+        provider: catalogEntry.provider,
+        platformHost: catalogEntry.platform_host,
+        repositoryKey: catalogEntry.repositoryKey,
+        owner: parts.slice(0, -1).join("/"),
+        name: parts[parts.length - 1]!,
+        repoPath: catalogEntry.repo_path,
+        label: catalogEntry.repo_path,
+        isPrivate: catalogEntry.private,
+      });
+    }
+    if (activeRepoFilter && entries.length > 0) {
+      entries.unshift({
+        filterValue: "",
+        provider: "",
+        owner: "",
+        name: "",
+        repoPath: "All repositories",
+        label: "All repositories",
+        isAll: true,
+      });
+    }
+    return entries;
+  });
+
+  // Merge workspaces attached to already-loaded Activity subjects (0 ms) with
+  // the full workspace list fetched on demand for `ws:` or unified text search.
+  const allWorkspaces = $derived.by<PaletteWorkspaceEntry[]>(() => {
+    const byId = new Map<string, PaletteWorkspaceEntry>();
+    for (const ws of fetchedWorkspaces) {
+      byId.set(`${ws.fleetHostKey ?? ""}|${ws.id}`, ws);
+    }
+    const workspaceSubjects = stores?.activity?.getWorkspaceActivity?.() ?? [];
+    for (const subject of workspaceSubjects) {
+      const ws = subject.workspace;
+      if (!ws?.id) continue;
+      const key = `|${ws.id}`;
+      if (byId.has(key)) continue;
+      byId.set(key, {
+        id: ws.id,
+        repoPath: subject.repo.repo_path,
+        itemType: subject.item_type,
+        itemNumber: subject.item_number,
+        title: subject.item_title || `#${subject.item_number}`,
+        status: ws.status || "ready",
+        ...(ws.agent_state ? { agentState: ws.agent_state } : {}),
+        updatedAt: subject.activity_at,
+      });
+    }
+    return [...byId.values()];
+  });
+
   const grouped = $derived(
     groupResults({
       commands: visibleCommands,
-      pulls: stores ? stores.pulls.getPulls() : [],
-      issues: stores ? stores.issues.getIssues() : [],
+      pulls: localItems.pulls,
+      issues: localItems.issues,
+      repos: repoEntries,
+      workspaces: allWorkspaces,
+      activeRepoFilter,
       parsed,
     }),
   );
+
   const modeDocRows = $derived<DocResult[]>(
     docsResult?.ok ? docsResult.rows : [],
   );
-  const modeFeedbackCount = $derived(
-    (modeLoading ? 1 : 0) +
-      (docsResult?.ok === false ? 1 : 0) +
-      (semanticLoading || semanticResult?.ok === false ? 1 : 0) +
-      (itemSearchLoading || itemSearchResult?.ok === false ? 1 : 0),
-  );
+
   // Meaning mode replaces matches with the server's semantic ranking; Title
   // mode shows instant local matches while the server search runs across all
   // PRs and issues (open, closed, and merged), then adopts the server response.
@@ -196,6 +343,47 @@
     writeSearchMode(searchMode);
     inputEl?.focus();
   }
+
+  function applyPrefix(prefix: string): void {
+    query = prefix;
+    inputEl?.focus();
+  }
+
+  // Load workspaces lazily when `ws:` is active (or on multi-char unified text
+  // search when mounted inside the app) and cache for this palette open session.
+  $effect(() => {
+    const open = isPaletteOpen();
+    const wantExplicit = parsed.scope === "workspace";
+    const wantUnified = Boolean(stores) && parsed.scope === "all" && parsed.query.length >= 2 && !isNumericQuery;
+    if (!open || workspacesFetchedForOpen || (!wantExplicit && !wantUnified)) {
+      return;
+    }
+
+    workspacesLoading = true;
+    workspacesError = null;
+    const execution = untrack(() => runtime.runCommand(
+      loadPaletteWorkspaces().pipe(
+        Effect.tap((rows) => Effect.sync(() => {
+          fetchedWorkspaces = rows;
+          workspacesFetchedForOpen = true;
+        })),
+        Effect.ensuring(Effect.sync(() => {
+          workspacesLoading = false;
+        })),
+      ),
+      {
+        operation: "list command palette workspaces",
+        safeContext: { scope: parsed.scope },
+        onFailure: (failure) => {
+          workspacesFetchedForOpen = true;
+          if (parsed.scope === "workspace") {
+            workspacesError = semanticFailureMessage(failure, "Could not load workspaces");
+          }
+        },
+      },
+    ));
+    return execution.interrupt;
+  });
 
   $effect(() => {
     const open = isPaletteOpen();
@@ -237,10 +425,13 @@
       return;
     }
 
+    const delayMs = parseItemNumberQuery(search.query) !== null
+      ? NUMBER_SEARCH_DEBOUNCE_MS
+      : TEXT_SEARCH_DEBOUNCE_MS;
     itemSearchResult = null;
     itemSearchLoading = true;
     const execution = untrack(() => runtime.runCommand(
-      Effect.sleep(`${ITEM_SEARCH_DEBOUNCE_MS} millis`).pipe(
+      Effect.sleep(`${delayMs} millis`).pipe(
         Effect.andThen(searchPaletteItems(search)),
         Effect.tap((matches) => Effect.sync(() => {
           showItemSearchResult({ ok: true, ...matches });
@@ -318,19 +509,33 @@
   });
 
   type RecentResult =
-    | { kind: "recent-pr"; ref: RoutedItemRef; lastSelectedAt: string }
-    | { kind: "recent-issue"; ref: RoutedItemRef; lastSelectedAt: string };
+    | { kind: "recent-pr"; ref: RoutedItemRef; lastSelectedAt: string; title?: string; state?: string }
+    | { kind: "recent-issue"; ref: RoutedItemRef; lastSelectedAt: string; title?: string; state?: string };
 
   type FlatResult =
     | { kind: "command"; item: Action }
     | { kind: "pull"; item: PullRequest }
     | { kind: "issue"; item: Issue }
+    | { kind: "repo"; item: PaletteRepoEntry }
+    | { kind: "workspace"; item: PaletteWorkspaceEntry }
     | { kind: "doc"; item: DocResult }
     | RecentResult;
 
+  interface IndexedRow {
+    key: string;
+    flatIdx: number;
+    result: FlatResult;
+  }
+
+  interface PaletteSection {
+    id: string;
+    title: string;
+    status?: string | undefined;
+    statusError?: boolean | undefined;
+    rows: IndexedRow[];
+  }
+
   // Recents only appear in the empty-state view (no query, default scope).
-  // Reserved prefixes (`repo:`, `ws:`) and any active filter/scope take over
-  // and hide the recents section so the user's typed intent dominates.
   const recentResults = $derived<RecentResult[]>(
     parsed.scope === "all" && parsed.query === ""
       ? recents.items.slice(0, RECENT_CAP).map<RecentResult>((item) =>
@@ -339,37 +544,134 @@
                 kind: "recent-pr",
                 ref: item.ref,
                 lastSelectedAt: item.lastSelectedAt,
+                ...(item.title !== undefined ? { title: item.title } : {}),
+                ...(item.state !== undefined ? { state: item.state } : {}),
               }
             : {
                 kind: "recent-issue",
                 ref: item.ref,
                 lastSelectedAt: item.lastSelectedAt,
+                ...(item.title !== undefined ? { title: item.title } : {}),
+                ...(item.state !== undefined ? { state: item.state } : {}),
               },
         )
       : [],
   );
 
-  const hasResults = $derived(
-    grouped.commands.length +
-      shownPulls.length +
-      shownIssues.length +
-      modeDocRows.length +
-      modeFeedbackCount +
-      recentResults.length >
-      0,
-  );
+  // Build ordered display sections and flat index table together so highlight
+  // indices are always exact regardless of section ordering.
+  const sectionModel = $derived.by(() => {
+    const sections: PaletteSection[] = [];
+    const flat: FlatResult[] = [];
 
-  const flatResults = $derived<FlatResult[]>([
-    ...recentResults,
-    ...grouped.commands.map<FlatResult>((c) => ({ kind: "command", item: c })),
-    ...shownPulls.map<FlatResult>((p) => ({ kind: "pull", item: p })),
-    ...shownIssues.map<FlatResult>((i) => ({ kind: "issue", item: i })),
-    ...modeDocRows.map<FlatResult>((item) => ({ kind: "doc", item })),
-  ]);
+    const pushSection = (
+      id: string,
+      title: string,
+      items: Array<{ key: string; result: FlatResult }>,
+      options?: { status?: string | undefined; statusError?: boolean | undefined },
+    ): void => {
+      if (items.length === 0) return;
+      const rows: IndexedRow[] = items.map((entry) => {
+        const flatIdx = flat.length;
+        flat.push(entry.result);
+        return { key: entry.key, flatIdx, result: entry.result };
+      });
+      sections.push({
+        id,
+        title,
+        ...(options?.status ? { status: options.status } : {}),
+        ...(options?.statusError ? { statusError: true } : {}),
+        rows,
+      });
+    };
+
+    const pullRows = shownPulls.map((pr) => ({
+      key: `pr|${pullKey(pr)}`,
+      result: { kind: "pull", item: pr } satisfies FlatResult,
+    }));
+    const issueRows = shownIssues.map((issue) => ({
+      key: `issue|${itemKey(issue.repo.provider, issue.repo.platform_host, issue.repo.repo_path, issue.Number)}`,
+      result: { kind: "issue", item: issue } satisfies FlatResult,
+    }));
+    const commandRows = grouped.commands.map((command) => ({
+      key: `cmd|${command.id}`,
+      result: { kind: "command", item: command } satisfies FlatResult,
+    }));
+    const repoRows = grouped.repos.map((repo) => ({
+      key: `repo|${repo.filterValue || "all"}`,
+      result: { kind: "repo", item: repo } satisfies FlatResult,
+    }));
+    const workspaceRows = grouped.workspaces.map((ws) => ({
+      key: `ws|${ws.fleetHostKey ?? ""}|${ws.id}`,
+      result: { kind: "workspace", item: ws } satisfies FlatResult,
+    }));
+    const docRows = modeDocRows.map((doc) => ({
+      key: `doc|${doc.folder}/${doc.rel_path}`,
+      result: { kind: "doc", item: doc } satisfies FlatResult,
+    }));
+    const recentEntries = recentResults.map((recent) => ({
+      key: `${recent.kind}|${itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repoPath, recent.ref.number)}`,
+      result: recent satisfies FlatResult,
+    }));
+
+    const itemStatus = itemSearchLoading
+      ? "Searching..."
+      : itemSearchResult?.ok === false
+        ? itemSearchResult.error
+        : undefined;
+    const itemStatusError = !itemSearchLoading && itemSearchResult?.ok === false;
+
+    if (isNumericQuery) {
+      // Direct number queries lift PRs and issues to the very top so Enter
+      // jumps immediately.
+      pushSection("pulls", "Pull requests", pullRows, {
+        status: itemStatus,
+        statusError: itemStatusError,
+      });
+      pushSection("issues", "Issues", issueRows, {
+        status: pullRows.length === 0 ? itemStatus : undefined,
+        statusError: pullRows.length === 0 ? itemStatusError : false,
+      });
+      pushSection("workspaces", "Workspaces", workspaceRows);
+      pushSection("commands", "Commands", commandRows);
+      pushSection("repos", "Repositories", repoRows);
+      pushSection("docs", "Docs", docRows);
+    } else {
+      pushSection("recents", "Recently used", recentEntries);
+      pushSection("commands", "Commands", commandRows);
+      pushSection("pulls", "Pull requests", pullRows, {
+        status: itemStatus,
+        statusError: itemStatusError,
+      });
+      pushSection("issues", "Issues", issueRows, {
+        status: pullRows.length === 0 ? itemStatus : undefined,
+        statusError: pullRows.length === 0 ? itemStatusError : false,
+      });
+      pushSection("repos", "Repositories", repoRows);
+      pushSection("workspaces", "Workspaces", workspaceRows, {
+        status: workspacesLoading ? "Loading..." : undefined,
+      });
+      pushSection("docs", "Docs", docRows);
+    }
+
+    return { sections, flat };
+  });
+
+  const sections = $derived(sectionModel.sections);
+  const flatResults = $derived(sectionModel.flat);
+
+  const hasFeedback = $derived(
+    modeLoading ||
+      docsResult?.ok === false ||
+      semanticLoading ||
+      semanticResult?.ok === false ||
+      (itemSearchLoading && shownPulls.length === 0 && shownIssues.length === 0) ||
+      (itemSearchResult?.ok === false && shownPulls.length === 0 && shownIssues.length === 0) ||
+      (parsed.scope === "workspace" && (workspacesLoading || workspacesError !== null)),
+  );
+  const hasResults = $derived(flatResults.length > 0 || hasFeedback);
 
   // Reset the highlight when the palette, query, or search mode changes.
-  // The first match is the assumed pick, and keeping a stale offset across
-  // keystrokes makes the preview jump around as the result list rebuilds.
   $effect(() => {
     void [query, searchMode, isPaletteOpen()];
     untrack(() => {
@@ -377,8 +679,7 @@
     });
   });
 
-  // Clamp highlightIndex back into range when the result list shrinks. When
-  // empty, leave it at 0 — `highlighted` will still be null.
+  // Clamp highlightIndex back into range when the result list shrinks.
   $effect(() => {
     const n = flatResults.length;
     if (n === 0) return;
@@ -396,10 +697,17 @@
   const highlighted = $derived<FlatResult | null>(
     flatResults[highlightIndex] ?? null,
   );
+  const activeOptionId = $derived(
+    highlighted !== null ? `palette-option-${highlightIndex}` : undefined,
+  );
 
   function isSameResult(a: FlatResult, b: FlatResult): boolean {
     if (a.kind === "pull" && b.kind === "pull") return paletteItemKey(a.item) === paletteItemKey(b.item);
     if (a.kind === "issue" && b.kind === "issue") return paletteItemKey(a.item) === paletteItemKey(b.item);
+    if (a.kind === "repo" && b.kind === "repo") return a.item.filterValue === b.item.filterValue;
+    if (a.kind === "workspace" && b.kind === "workspace") {
+      return a.item.id === b.item.id && (a.item.fleetHostKey ?? "") === (b.item.fleetHostKey ?? "");
+    }
     return "item" in a && "item" in b && a.item === b.item;
   }
 
@@ -414,11 +722,8 @@
       : Math.max(0, flatResults.findIndex((row) => isSameResult(row, previous)));
   }
 
-  // Scroll the highlighted row into view when arrow keys move past the
-  // visible window. Without this, the highlight class moves but the
-  // .palette-list scroll position doesn't follow, leaving the user staring
-  // at a list where the "selected" row is offscreen. jsdom (used by the
-  // unit tests) doesn't implement scrollIntoView, so guard the call.
+  // Scroll the highlighted row into view when keyboard navigation moves past
+  // the visible window.
   $effect(() => {
     void highlightIndex;
     if (!paletteEl) return;
@@ -428,8 +733,6 @@
     }
   });
 
-  // Owner, name, and number repeat across providers and hosts, and Meaning
-  // mode searches every repository, so row keys name the provider and host.
   function itemKey(provider: string, platformHost: string | undefined, repoPath: string, num: number): string {
     return `${provider}|${platformHost ?? ""}|${repoPath}#${num}`;
   }
@@ -438,58 +741,125 @@
     return itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number);
   }
 
-  function refMatchesPull(ref: RoutedItemRef, pr: PullRequest): boolean {
+  function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): boolean {
     return (
-      ref.repoPath === pr.repo.repo_path &&
-      ref.number === pr.Number &&
-      ref.provider === pr.repo.provider &&
-      (ref.platformHost ?? "") === (pr.repo.platform_host ?? "")
+      ref.repoPath === item.repo.repo_path &&
+      ref.number === item.Number &&
+      ref.provider === item.repo.provider &&
+      (ref.platformHost ?? "") === (item.repo.platform_host ?? "")
     );
   }
 
-  function refMatchesIssue(ref: RoutedItemRef, issue: Issue): boolean {
-    return (
-      ref.repoPath === issue.repo.repo_path &&
-      ref.number === issue.Number &&
-      ref.provider === issue.repo.provider &&
-      (ref.platformHost ?? "") === (issue.repo.platform_host ?? "")
-    );
+  function loadedItemFor(recent: RecentResult): PullRequest | Issue | undefined {
+    const list = recent.kind === "recent-pr" ? localItems.pulls : localItems.issues;
+    return list.find((item) => refMatchesItem(recent.ref, item));
   }
 
-  function loadedPullFor(ref: RoutedItemRef): PullRequest | undefined {
-    if (!stores) return undefined;
-    return stores.pulls.getPulls().find((pr) => refMatchesPull(ref, pr));
+  function recentTitle(recent: RecentResult): string {
+    const loaded = loadedItemFor(recent);
+    if (loaded?.Title) return loaded.Title;
+    if (recent.title) return recent.title;
+    return recent.kind === "recent-pr" ? "Pull request" : "Issue";
   }
 
-  function loadedIssueFor(ref: RoutedItemRef): Issue | undefined {
-    if (!stores) return undefined;
-    return stores.issues.getIssues().find((issue) => refMatchesIssue(ref, issue));
+  function recentState(recent: RecentResult): string | undefined {
+    const loaded = loadedItemFor(recent);
+    if (loaded) {
+      if ("IsDraft" in loaded && loaded.IsDraft) return "draft";
+      if (loaded.State) return loaded.State.toLowerCase();
+    }
+    return recent.state?.toLowerCase();
   }
 
-  function openItem(ref: RoutedItemRef): void {
+  function primaryBinding(action: Action): KeySpec | null {
+    if (!action.binding) return null;
+    return Array.isArray(action.binding) ? action.binding[0] ?? null : action.binding;
+  }
+
+  function isRepoActive(repo: PaletteRepoEntry): boolean {
+    if (repo.isAll) return !activeRepoFilter;
+    if (!activeRepoFilter) return false;
+    return activeRepoFilter
+      .split(",")
+      .map((part) => part.trim().toLowerCase())
+      .includes(repo.filterValue.toLowerCase());
+  }
+
+  function workspaceRouteFor(ws: PaletteWorkspaceEntry): string {
+    if (ws.fleetHostKey) {
+      return `/terminal/fleet/${encodeURIComponent(ws.fleetHostKey)}/${encodeURIComponent(ws.id)}`;
+    }
+    return `/terminal/${encodeURIComponent(ws.id)}`;
+  }
+
+  function routeForItem(ref: RoutedItemRef): string {
+    return ref.itemType === "pr" ? buildPullRequestRoute(ref) : buildIssueRoute(ref);
+  }
+
+  function openItem(ref: RoutedItemRef, newTab = false): void {
+    if (newTab) {
+      window.open(routeForItem(ref), "_blank", "noopener");
+      return;
+    }
     if (onOpenItem) {
       onOpenItem(ref);
       return;
     }
-    navigate(ref.itemType === "pr" ? buildPullRequestRoute(ref) : buildIssueRoute(ref));
+    navigate(routeForItem(ref));
   }
 
-  function runHighlighted(): void {
+  function copyableTextFor(result: FlatResult): string | null {
+    switch (result.kind) {
+      case "pull":
+      case "issue":
+        return result.item.URL || (typeof window !== "undefined" ? new URL(routeForItem({
+          itemType: result.kind === "pull" ? "pr" : "issue",
+          provider: result.item.repo.provider,
+          platformHost: result.item.repo.platform_host,
+          owner: result.item.repo.owner,
+          name: result.item.repo.name,
+          repoPath: result.item.repo.repo_path,
+          number: result.item.Number,
+        }), window.location.origin).toString() : null);
+      case "recent-pr":
+      case "recent-issue": {
+        const loaded = loadedItemFor(result);
+        if (loaded?.URL) return loaded.URL;
+        return typeof window !== "undefined"
+          ? new URL(routeForItem(result.ref), window.location.origin).toString()
+          : null;
+      }
+      case "repo":
+        return result.item.isAll ? null : result.item.repoPath;
+      case "workspace":
+        return typeof window !== "undefined"
+          ? new URL(workspaceRouteFor(result.item), window.location.origin).toString()
+          : null;
+      case "doc":
+        return result.item.rel_path;
+      default:
+        return null;
+    }
+  }
+
+  function copyHighlighted(): boolean {
+    const result = highlighted;
+    if (result === null) return false;
+    const text = copyableTextFor(result);
+    if (!text) return false;
+    void copyToClipboard(text).then((copied) => {
+      if (copied) showFlash("Copied link");
+    });
+    return true;
+  }
+
+  function runHighlighted(secondary = false): void {
     const result = highlighted;
     if (result === null) return;
     if (result.kind === "command") {
-      // Close before invoking the handler so navigation-style commands
-      // (e.g. nav.settings) don't race the modal teardown — the route
-      // change can unmount the palette host while the handler runs.
       const action = result.item;
       const ctxStores = stores;
       closePalette();
-      // The unit-test fixture mounts the palette without a Provider, so
-      // `stores` is undefined and `buildContext` cannot run. Hand the
-      // handler an empty context object in that case — production
-      // actions all read `stores()` via their own getter, so the only
-      // handlers that actually invoke through the test fixture are the
-      // simple ones the unit tests register.
       const ctx = ctxStores
         ? buildContext(ctxStores)
         : ({} as ReturnType<typeof buildContext>);
@@ -508,12 +878,12 @@
         repoPath: pr.repo.repo_path,
         number: pr.Number,
       };
-      // Persist before navigating so the recents store reflects the pick
-      // even if the route change tears the palette down before any
-      // post-navigate hooks would run.
-      writeRecent("pr", ref);
+      writeRecent("pr", ref, {
+        title: pr.Title,
+        state: (pr.IsDraft ? "draft" : pr.State).toLowerCase(),
+      });
       closePalette();
-      openItem(ref);
+      openItem(ref, secondary);
       return;
     }
     if (result.kind === "issue") {
@@ -528,30 +898,61 @@
         repoPath: issue.repo.repo_path,
         number: issue.Number,
       };
-      writeRecent("issue", ref);
+      writeRecent("issue", ref, {
+        title: issue.Title,
+        state: issue.State.toLowerCase(),
+      });
       closePalette();
-      openItem(ref);
+      openItem(ref, secondary);
+      return;
+    }
+    if (result.kind === "repo") {
+      const repo = result.item;
+      closePalette();
+      if (secondary && !repo.isAll) {
+        navigate(buildRepoBrowserRoute({
+          provider: repo.provider,
+          platformHost: repo.platformHost,
+          repositoryKey: repo.repositoryKey,
+          owner: repo.owner,
+          name: repo.name,
+          repoPath: repo.repoPath,
+        }));
+      } else {
+        setGlobalRepo(repo.isAll ? undefined : repo.filterValue);
+      }
+      return;
+    }
+    if (result.kind === "workspace") {
+      const route = workspaceRouteFor(result.item);
+      closePalette();
+      if (secondary) window.open(route, "_blank", "noopener");
+      else navigate(route);
       return;
     }
     if (result.kind === "doc") {
+      const href = docsHref({ mode: "docs", folder: result.item.folder, doc: result.item.rel_path });
       closePalette();
-      if (onOpenDoc) onOpenDoc(result.item.folder, result.item.rel_path);
-      else navigate(docsHref({ mode: "docs", folder: result.item.folder, doc: result.item.rel_path }));
+      if (secondary) window.open(href, "_blank", "noopener");
+      else if (onOpenDoc) onOpenDoc(result.item.folder, result.item.rel_path);
+      else navigate(href);
       return;
     }
     if (result.kind === "recent-pr") {
-      // Refresh the timestamp + bump to the front. The destination view
-      // tolerates a missing record itself, so we don't pre-filter recents
-      // against the currently-loaded pulls.
-      writeRecent("pr", result.ref);
+      writeRecent("pr", result.ref, {
+        title: recentTitle(result),
+        state: recentState(result),
+      });
       closePalette();
-      openItem(result.ref);
+      openItem(result.ref, secondary);
       return;
     }
-    // recent-issue
-    writeRecent("issue", result.ref);
+    writeRecent("issue", result.ref, {
+      title: recentTitle(result),
+      state: recentState(result),
+    });
     closePalette();
-    openItem(result.ref);
+    openItem(result.ref, secondary);
   }
 
   function openSearchByMeaningSettings(): void {
@@ -578,8 +979,6 @@
         ),
         Effect.catch((error) =>
           Effect.sync(() => {
-            // Mirror dispatch.svelte.ts/runHandler: log and keep the palette
-            // host alive so a throwing handler doesn't crash the app.
             console.error(`palette action ${action.id} failed`, error);
           }),
         ),
@@ -592,27 +991,40 @@
     );
   }
 
-  function selectRowAt(index: number): void {
+  function selectRowAt(index: number, secondary = false): void {
     highlightIndex = index;
-    runHighlighted();
+    runHighlighted(secondary);
   }
 
-  function bodyExcerpt(body: string | undefined): string {
-    if (!body) return "";
-    return body.slice(0, 200);
+  function moveHighlight(delta: number): void {
+    const last = flatResults.length - 1;
+    if (last < 0) return;
+    const next = Math.max(0, Math.min(last, highlightIndex + delta));
+    highlightMoved ||= next !== highlightIndex;
+    highlightIndex = next;
   }
 
   function onPaletteKeyDown(e: KeyboardEvent): void {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
-      const last = flatResults.length - 1;
-      if (last < 0) return;
-      const next = Math.max(0, Math.min(last, highlightIndex + (e.key === "ArrowDown" ? 1 : -1)));
-      highlightMoved ||= next !== highlightIndex;
-      highlightIndex = next;
+      moveHighlight(1);
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "p")) {
+      e.preventDefault();
+      moveHighlight(-1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      runHighlighted();
+      runHighlighted(e.metaKey || e.ctrlKey);
+    } else if (
+      (e.metaKey || e.ctrlKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.key.toLowerCase() === "c" &&
+      inputEl &&
+      inputEl.selectionStart === inputEl.selectionEnd
+    ) {
+      if (copyHighlighted()) {
+        e.preventDefault();
+      }
     }
   }
 
@@ -637,7 +1049,7 @@
   <Modal
     open
     ariaLabel="Command palette"
-    width={920}
+    width={680}
     frameId="palette"
     actions={modalActions}
     onClose={closePalette}
@@ -648,85 +1060,143 @@
         block
         size="md"
         value={query}
-        placeholder={searchMode === "meaning"
-          ? "Describe the work to find, or search commands and docs..."
-          : "Search PRs, issues, commands, docs..."}
+        placeholder={searchMode === "meaning" && showSearchModeToggle
+          ? "Describe work by meaning, or #number, >cmd, @repo, ws:..."
+          : "Jump to #number, PR, issue, @repo, ws:, or >command..."}
         ariaLabel="Search command palette"
+        ariaControls={LISTBOX_ID}
+        {...(activeOptionId ? { ariaActivedescendant: activeOptionId } : {})}
+        ariaAutocomplete="list"
         autofocus
         bind:inputEl
         oninput={(value) => (query = value)}
         onkeydown={onPaletteKeyDown}
       >
+        {#snippet prefix()}
+          {#if scopeBadge}
+            <Chip size="xs" tone="info" class="palette-scope-badge">{scopeBadge}</Chip>
+          {/if}
+        {/snippet}
         {#snippet suffix()}
-          <SegmentedControl
-            ariaLabel="Match pull requests and issues by"
-            options={SEARCH_MODE_OPTIONS}
-            value={searchMode}
-            onchange={setSearchMode}
-          />
+          {#if showSearchModeToggle}
+            <SegmentedControl
+              ariaLabel="Match pull requests and issues by"
+              options={SEARCH_MODE_OPTIONS}
+              value={searchMode}
+              onchange={setSearchMode}
+            />
+          {/if}
         {/snippet}
       </TextInput>
-    <div class="palette-body">
-      <div class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
-        {#if parsed.scope === "reserved"}
-          <div class="palette-row palette-row-disabled">
-            Repo and workspace search land in v2. Try
-            <code>pr:</code>
-            or
-            <code>issue:</code>
-            instead.
-          </div>
-        {:else if !hasResults}
+      <div id={LISTBOX_ID} class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
+        {#if !hasResults}
           <div class="palette-row palette-row-disabled">No results</div>
         {:else}
-          {#if recentResults.length > 0}
+          {#each sections as section (section.id)}
             <div class="palette-group">
-              <div class="palette-group-header">Recently used</div>
-              {#each recentResults as recent, ri (recent.kind + "|" + itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repoPath, recent.ref.number))}
-                {@const flatIdx = ri}
+              <div class="palette-group-header"><span>{section.title}</span>{#if section.status}<span
+                    class="palette-group-status"
+                    class:palette-group-status--error={section.statusError}
+                  >{section.status}</span>{/if}</div>
+              {#each section.rows as entry (entry.key)}
+                {@const row = entry.result}
+                {@const isHighlighted = entry.flatIdx === highlightIndex}
                 <button
-                  class="palette-row {flatIdx === highlightIndex
-                    ? 'palette-row-highlight'
-                    : ''}"
+                  id={`palette-option-${entry.flatIdx}`}
+                  class="palette-row"
+                  class:palette-row-highlight={isHighlighted}
+                  aria-current={isHighlighted ? "true" : undefined}
                   type="button"
-                  onclick={() => selectRowAt(flatIdx)}
+                  onclick={(event) => selectRowAt(entry.flatIdx, event.metaKey || event.ctrlKey)}
                 >
-                  <span class="palette-row-tag">
-                    {recent.ref.owner}/{recent.ref.name} #{recent.ref.number}
-                  </span>
-                  <span class="palette-row-label">
-                    {recent.kind === "recent-pr" ? "PR" : "Issue"}
-                  </span>
+                  {#if row.kind === "recent-pr" || row.kind === "recent-issue"}
+                    {@const state = recentState(row)}
+                    <ItemKindChip kind={row.kind === "recent-pr" ? "pr" : "issue"} size="xs" class="palette-row-kind" />
+                    <span class="palette-row-tag palette-row-ref">
+                      {row.ref.owner}/{row.ref.name} #{row.ref.number}
+                    </span>
+                    <span class="palette-row-label">{recentTitle(row)}</span>
+                    {#if state}
+                      <ItemStateChip {state} class="palette-row-state" />
+                    {/if}
+                    <span class="palette-row-meta">{formatRelativeTime(row.lastSelectedAt)}</span>
+                  {:else if row.kind === "pull"}
+                    {@const pr = row.item}
+                    <ItemKindChip kind="pr" size="xs" class="palette-row-kind" />
+                    <span class="palette-row-tag palette-row-ref">
+                      {pr.repo_owner}/{pr.repo_name} #{pr.Number}<RepoPrivateIcon isPrivate={pr.repo.private} />
+                    </span>
+                    <span class="palette-row-label">{pr.Title}</span>
+                    <ItemStateChip state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()} class="palette-row-state" />
+                    {#if pr.LastActivityAt || pr.UpdatedAt}
+                      <span class="palette-row-meta">{formatRelativeTime(pr.LastActivityAt || pr.UpdatedAt)}</span>
+                    {/if}
+                  {:else if row.kind === "issue"}
+                    {@const issue = row.item}
+                    <ItemKindChip kind="issue" size="xs" class="palette-row-kind" />
+                    <span class="palette-row-tag palette-row-ref">
+                      {issue.repo_owner}/{issue.repo_name} #{issue.Number}<RepoPrivateIcon isPrivate={issue.repo.private} />
+                    </span>
+                    <span class="palette-row-label">{issue.Title}</span>
+                    <ItemStateChip state={issue.State.toLowerCase()} class="palette-row-state" />
+                    {#if issue.LastActivityAt || issue.UpdatedAt}
+                      <span class="palette-row-meta">{formatRelativeTime(issue.LastActivityAt || issue.UpdatedAt)}</span>
+                    {/if}
+                  {:else if row.kind === "command"}
+                    {@const command = row.item}
+                    {@const binding = primaryBinding(command)}
+                    <span class="palette-row-label">{command.label}</span>
+                    {#if binding}
+                      <KbdBadge {binding} />
+                    {:else}
+                      <span class="palette-row-tag">{command.id}</span>
+                    {/if}
+                  {:else if row.kind === "repo"}
+                    {@const repo = row.item}
+                    <span class="palette-row-label">
+                      {repo.label}{#if !repo.isAll}<RepoPrivateIcon isPrivate={repo.isPrivate} />{/if}
+                    </span>
+                    {#if !repo.isAll && repo.platformHost}
+                      <span class="palette-row-meta">{repo.platformHost}</span>
+                    {/if}
+                    {#if isRepoActive(repo)}
+                      <Chip size="xs" tone="info" class="palette-row-state">Active</Chip>
+                    {/if}
+                  {:else if row.kind === "workspace"}
+                    {@const ws = row.item}
+                    <WorkspaceIndicator status={ws.status} size={13} />
+                    {#if ws.repoPath || ws.itemNumber}
+                      <span class="palette-row-tag palette-row-ref">
+                        {ws.repoPath}{ws.itemNumber ? ` #${ws.itemNumber}` : ""}
+                      </span>
+                    {/if}
+                    <span class="palette-row-label">{ws.title}</span>
+                    {#if ws.fleetHostName}
+                      <span class="palette-row-meta">{ws.fleetHostName}</span>
+                    {:else if ws.branch && ws.branch !== ws.title}
+                      <span class="palette-row-meta palette-row-branch">{ws.branch}</span>
+                    {/if}
+                  {:else}
+                    {@const doc = row.item}
+                    <span class="palette-row-tag">{doc.folder_name}</span>
+                    <span class="palette-row-label">{doc.rel_path}</span>
+                    {#if doc.hit_type === "body" && doc.line}
+                      <span class="palette-row-meta">:{doc.line}</span>
+                    {/if}
+                  {/if}
                 </button>
               {/each}
             </div>
-          {/if}
-          {#if grouped.commands.length > 0}
-            <div class="palette-group">
-              <div class="palette-group-header">Commands</div>
-              {#each grouped.commands as command, ci (command.id)}
-                {@const flatIdx = recentResults.length + ci}
-                <button
-                  class="palette-row {flatIdx === highlightIndex
-                    ? 'palette-row-highlight'
-                    : ''}"
-                  type="button"
-                  onclick={() => selectRowAt(flatIdx)}
-                >
-                  <span class="palette-row-label">{command.label}</span>
-                  <span class="palette-row-tag">{command.id}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
+          {/each}
+
           {#if semanticLoading}
             <div class="palette-group">
-              <div class="palette-group-header">Pull requests and issues</div>
+              <div class="palette-group-header"><span>Pull requests and issues</span></div>
               <div class="palette-row palette-row-disabled">Ranking by meaning...</div>
             </div>
           {:else if semanticResult?.ok === false}
             <div class="palette-group">
-              <div class="palette-group-header">Pull requests and issues</div>
+              <div class="palette-group-header"><span>Pull requests and issues</span></div>
               {#if semanticResult.off}
                 <div class="palette-row palette-row-disabled">
                   <SearchByMeaningHint labels={{ turnOn: "Set up" }} onturnon={openSearchByMeaningSettings} />
@@ -736,196 +1206,66 @@
               {/if}
             </div>
           {/if}
+
           {#if itemSearchLoading && shownPulls.length === 0 && shownIssues.length === 0}
             <div class="palette-group">
-              <div class="palette-group-header">Pull requests and issues</div>
+              <div class="palette-group-header"><span>Pull requests and issues</span></div>
               <div class="palette-row palette-row-disabled">Searching...</div>
             </div>
           {:else if itemSearchResult?.ok === false && shownPulls.length === 0 && shownIssues.length === 0}
             <div class="palette-group">
-              <div class="palette-group-header">Pull requests and issues</div>
+              <div class="palette-group-header"><span>Pull requests and issues</span></div>
               <div class="palette-row palette-row-disabled palette-row-wrap">{itemSearchResult.error}</div>
             </div>
           {/if}
-          {#if shownPulls.length > 0 || (itemSearchLoading && (parsed.scope === "all" || parsed.scope === "pr") && shownPulls.length > 0) || (itemSearchResult?.ok === false && shownPulls.length > 0)}
+
+          {#if parsed.scope === "workspace" && workspacesLoading && grouped.workspaces.length === 0}
             <div class="palette-group">
-              <div class="palette-group-header">Pull requests</div>
-              {#if itemSearchLoading}
-                <div class="palette-row palette-row-disabled">Searching...</div>
-              {:else if itemSearchResult?.ok === false}
-                <div class="palette-row palette-row-disabled palette-row-wrap">{itemSearchResult.error}</div>
-              {/if}
-              {#each shownPulls as pr, pi (pullKey(pr))}
-                {@const flatIdx =
-                  recentResults.length + grouped.commands.length + pi}
-                <button
-                  class="palette-row {flatIdx === highlightIndex
-                    ? 'palette-row-highlight'
-                    : ''}"
-                  type="button"
-                  onclick={() => selectRowAt(flatIdx)}
-                >
-                  <span class="palette-row-tag">
-                    {pr.repo_owner}/{pr.repo_name} #{pr.Number}<RepoPrivateIcon isPrivate={pr.repo.private} />
-                  </span>
-                  <span class="palette-row-label">{pr.Title}</span>
-                  <ItemStateChip state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()} class="palette-row-state" />
-                </button>
-              {/each}
+              <div class="palette-group-header"><span>Workspaces</span></div>
+              <div class="palette-row palette-row-disabled">Loading workspaces...</div>
+            </div>
+          {:else if parsed.scope === "workspace" && workspacesError && grouped.workspaces.length === 0}
+            <div class="palette-group">
+              <div class="palette-group-header"><span>Workspaces</span></div>
+              <div class="palette-row palette-row-disabled palette-row-wrap">{workspacesError}</div>
             </div>
           {/if}
-          {#if shownIssues.length > 0}
-            <div class="palette-group">
-              <div class="palette-group-header">Issues</div>
-              {#each shownIssues as issue, ii (itemKey(issue.repo.provider, issue.repo.platform_host, issue.repo.repo_path, issue.Number))}
-                {@const flatIdx =
-                  recentResults.length +
-                  grouped.commands.length +
-                  shownPulls.length +
-                  ii}
-                <button
-                  class="palette-row {flatIdx === highlightIndex
-                    ? 'palette-row-highlight'
-                    : ''}"
-                  type="button"
-                  onclick={() => selectRowAt(flatIdx)}
-                >
-                  <span class="palette-row-tag">
-                    {issue.repo_owner}/{issue.repo_name} #{issue.Number}<RepoPrivateIcon isPrivate={issue.repo.private} />
-                  </span>
-                  <span class="palette-row-label">{issue.Title}</span>
-                  <ItemStateChip state={issue.State.toLowerCase()} class="palette-row-state" />
-                </button>
-              {/each}
-            </div>
-          {/if}
+
           {#if modeLoading}
             <div class="palette-group">
-              <div class="palette-group-header">Docs</div>
+              <div class="palette-group-header"><span>Docs</span></div>
               <div class="palette-row palette-row-disabled">Searching docs...</div>
             </div>
           {/if}
           {#if docsResult?.ok === false}
             <div class="palette-group">
-              <div class="palette-group-header">Docs</div>
+              <div class="palette-group-header"><span>Docs</span></div>
               <div class="palette-row palette-row-disabled">Docs search failed: {docsResult.error}</div>
             </div>
-          {:else if modeDocRows.length > 0}
-            <div class="palette-group">
-              <div class="palette-group-header">Docs</div>
-              {#each modeDocRows as doc, di (doc.folder + "/" + doc.rel_path)}
-                {@const flatIdx =
-                  recentResults.length +
-                  grouped.commands.length +
-                  shownPulls.length +
-                  shownIssues.length +
-                  di}
-                <button
-                  class="palette-row {flatIdx === highlightIndex
-                    ? 'palette-row-highlight'
-                    : ''}"
-                  type="button"
-                  onclick={() => selectRowAt(flatIdx)}
-                >
-                  <span class="palette-row-tag">{doc.folder_name}</span>
-                  <span class="palette-row-label">{doc.rel_path}</span>
-                </button>
-              {/each}
-            </div>
           {/if}
         {/if}
       </div>
-      <div class="palette-preview" {@attach overlayScrollbars({ axis: "y" })}>
-        {#if highlighted === null}
-          <div class="preview-empty">Highlight a result to preview it</div>
-        {:else if highlighted.kind === "command"}
-          {@const action = highlighted.item}
-          <div class="preview-title">{action.label}</div>
-          <div class="preview-subtitle">Scope: {action.scope}</div>
-          <div class="preview-meta">Available when: context-conditional</div>
-        {:else if highlighted.kind === "pull"}
-          {@const pr = highlighted.item}
-          <div class="preview-header">
-            <div class="preview-title">{pr.Title}</div>
-            <ItemStateChip
-              state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()}
-              class="preview-badge"
-            />
-          </div>
-          <div class="preview-subtitle">
-            {pr.repo_owner}/{pr.repo_name} #{pr.Number}
-          </div>
-          {#if pr.UpdatedAt}
-            <div class="preview-meta">Updated {formatRelativeTime(pr.UpdatedAt)}</div>
-          {/if}
-          {#if pr.Body}
-            <div class="preview-body">{bodyExcerpt(pr.Body)}</div>
-          {/if}
-        {:else if highlighted.kind === "issue"}
-          {@const issue = highlighted.item}
-          <div class="preview-header">
-            <div class="preview-title">{issue.Title}</div>
-            <ItemStateChip
-              state={issue.State.toLowerCase()}
-              class="preview-badge"
-            />
-          </div>
-          <div class="preview-subtitle">
-            {issue.repo_owner}/{issue.repo_name} #{issue.Number}
-          </div>
-          {#if issue.UpdatedAt}
-            <div class="preview-meta">Updated {formatRelativeTime(issue.UpdatedAt)}</div>
-          {/if}
-          {#if issue.Body}
-            <div class="preview-body">{bodyExcerpt(issue.Body)}</div>
-          {/if}
-        {:else if highlighted.kind === "doc"}
-          {@const doc = highlighted.item}
-          <div class="preview-title">{doc.rel_path}</div>
-          <div class="preview-subtitle">{doc.folder_name}</div>
-          <div class="preview-meta">
-            {doc.hit_type === "body" && doc.line ? `Line ${doc.line}` : "Filename match"}
-          </div>
-          {#if doc.snippet}
-            <div class="preview-body">{doc.snippet.text}</div>
-          {/if}
-        {:else if highlighted.kind === "recent-pr"}
-          {@const ref = highlighted.ref}
-          {@const loaded = loadedPullFor(ref)}
-          <div class="preview-title">
-            {loaded ? loaded.Title : `${ref.owner}/${ref.name} #${ref.number}`}
-          </div>
-          <div class="preview-subtitle">
-            {ref.provider}{ref.platformHost ? ` · ${ref.platformHost}` : ""}
-          </div>
-          <div class="preview-meta">
-            Last used {formatRelativeTime(highlighted.lastSelectedAt)}
-          </div>
-          {#if loaded?.Body}
-            <div class="preview-body">{bodyExcerpt(loaded.Body)}</div>
-          {/if}
-        {:else}
-          {@const ref = highlighted.ref}
-          {@const loaded = loadedIssueFor(ref)}
-          <div class="preview-title">
-            {loaded ? loaded.Title : `${ref.owner}/${ref.name} #${ref.number}`}
-          </div>
-          <div class="preview-subtitle">
-            {ref.provider}{ref.platformHost ? ` · ${ref.platformHost}` : ""}
-          </div>
-          <div class="preview-meta">
-            Last used {formatRelativeTime(highlighted.lastSelectedAt)}
-          </div>
-          {#if loaded?.Body}
-            <div class="preview-body">{bodyExcerpt(loaded.Body)}</div>
-          {/if}
-        {/if}
-      </div>
-    </div>
       <div class="palette-footer">
-        <span>up/down navigate</span>
-        <span>enter run</span>
-        <span>esc close</span>
+        <div class="palette-footer-hints">
+          <span>↑↓ navigate</span>
+          <span>↵ open</span>
+          <span>⌘↵ {highlighted?.kind === "repo" ? "source" : "new tab"}</span>
+          <span>⌘C copy</span>
+        </div>
+        <div class="palette-footer-prefixes">
+          <button type="button" class="palette-prefix-chip" tabindex="-1" onclick={() => applyPrefix("#")}>
+            <code>#</code> item
+          </button>
+          <button type="button" class="palette-prefix-chip" tabindex="-1" onclick={() => applyPrefix("@")}>
+            <code>@</code> repo
+          </button>
+          <button type="button" class="palette-prefix-chip" tabindex="-1" onclick={() => applyPrefix("ws:")}>
+            <code>ws:</code> ws
+          </button>
+          <button type="button" class="palette-prefix-chip" tabindex="-1" onclick={() => applyPrefix(">")}>
+            <code>&gt;</code> cmd
+          </button>
+        </div>
       </div>
     </div>
   </Modal>
@@ -945,7 +1285,7 @@
 
   :global(.palette-input.kit-text-input) {
     height: 48px;
-    padding: 0 16px;
+    padding: 0 14px;
     border: none;
     border-bottom: 1px solid var(--border-muted);
     border-radius: 0;
@@ -953,23 +1293,29 @@
     font-size: var(--font-size-lg);
   }
 
-  .palette-body {
-    display: grid;
-    grid-template-columns: 420px 1fr;
-    overflow: hidden;
+  :global(.palette-scope-badge) {
+    flex: 0 0 auto;
   }
 
   .palette-list {
-    border-right: 1px solid var(--border-muted);
     overflow-y: auto;
+    padding: 4px 0;
   }
 
   .palette-group {
     padding: 4px 0;
   }
 
+  .palette-group + .palette-group {
+    border-top: 1px solid var(--border-muted);
+  }
+
   .palette-group-header {
-    padding: 6px 16px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 14px 4px;
     font-size: var(--font-size-2xs);
     font-weight: 600;
     letter-spacing: var(--letter-spacing-label, 0.06em);
@@ -977,12 +1323,24 @@
     color: var(--text-secondary);
   }
 
+  .palette-group-status {
+    font-weight: 500;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--text-muted);
+  }
+
+  .palette-group-status--error {
+    color: var(--accent-red);
+  }
+
   .palette-row {
     width: 100%;
+    min-height: 36px;
     display: flex;
     align-items: center;
-    gap: var(--space-3);
-    padding: 6px 16px;
+    gap: var(--space-2);
+    padding: 6px 14px;
     background: transparent;
     border: none;
     color: var(--text-primary);
@@ -1004,8 +1362,14 @@
     box-shadow: inset 2px 0 0 0 var(--accent-blue, var(--text-primary));
   }
 
+  :global(.palette-row-kind),
+  :global(.palette-row-state) {
+    flex: 0 0 auto;
+  }
+
   .palette-row-label {
     flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1017,8 +1381,27 @@
     flex: 0 0 auto;
   }
 
-  :global(.palette-row-state) {
+  .palette-row-ref {
+    font-family: var(--font-mono, monospace);
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .palette-row-meta {
+    color: var(--text-muted);
+    font-size: var(--font-size-xs);
     flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .palette-row-branch {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono, monospace);
   }
 
   .palette-row-disabled {
@@ -1035,66 +1418,49 @@
     white-space: normal;
   }
 
-  .palette-row-disabled code {
-    font-family: var(--font-mono, monospace);
-    font-size: var(--font-size-xs);
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--bg-surface-hover);
-    margin: 0 2px;
-  }
-
-  .palette-preview {
-    padding: 16px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .preview-empty {
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-    font-style: italic;
-  }
-
-  .preview-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .preview-title {
-    color: var(--text-primary);
-    font-size: var(--font-size-lg);
-    font-weight: 600;
-    flex: 1 1 auto;
-  }
-
-  .preview-subtitle {
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-  }
-
-  .preview-meta {
-    color: var(--text-muted);
-    font-size: var(--font-size-xs);
-  }
-
-  .preview-body {
-    color: var(--text-primary);
-    font-size: var(--font-size-sm);
-    line-height: 1.5;
-    white-space: pre-wrap;
-    margin-top: 4px;
-  }
-
   .palette-footer {
-    padding: 6px 12px;
+    padding: 6px 14px;
     border-top: 1px solid var(--border-muted);
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
     display: flex;
-    gap: 16px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .palette-footer-hints,
+  .palette-footer-prefixes {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .palette-footer-prefixes {
+    gap: 6px;
+  }
+
+  .palette-prefix-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 1px 6px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-sm, 4px);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--font-size-2xs);
+    cursor: pointer;
+  }
+
+  .palette-prefix-chip:hover {
+    color: var(--text-primary);
+    background: var(--bg-surface-hover);
+  }
+
+  .palette-prefix-chip code {
+    font-family: var(--font-mono, monospace);
+    color: var(--text-primary);
   }
 </style>

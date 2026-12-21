@@ -7,21 +7,36 @@ import {
   PALETTE_GROUP_CAP,
   parseItemNumberQuery,
   rankPaletteItems,
+  type PaletteWorkspaceEntry,
   type ParsedQuery,
 } from "./palette-search.svelte.js";
 
-export type PaletteItemSearchQuery = { scope: "all" | "pr" | "issue"; query: string };
+export type PaletteItemSearchQuery = {
+  scope: "all" | "items" | "pr" | "issue";
+  query: string;
+  activeRepoFilter?: string | undefined;
+};
 
 export interface PaletteItemMatches {
   pulls: PullRequest[];
   issues: Issue[];
 }
 
-export function itemSearchQueryFor(semanticActive: boolean, parsed: ParsedQuery): PaletteItemSearchQuery | null {
+export function itemSearchQueryFor(
+  semanticActive: boolean,
+  parsed: ParsedQuery,
+  activeRepoFilter?: string,
+): PaletteItemSearchQuery | null {
   if (semanticActive) return null;
-  if (parsed.scope !== "all" && parsed.scope !== "pr" && parsed.scope !== "issue") return null;
+  if (parsed.scope !== "all" && parsed.scope !== "items" && parsed.scope !== "pr" && parsed.scope !== "issue") {
+    return null;
+  }
   if (parsed.query === "") return null;
-  return { scope: parsed.scope, query: parsed.query };
+  return {
+    scope: parsed.scope,
+    query: parsed.query,
+    ...(activeRepoFilter ? { activeRepoFilter } : {}),
+  };
 }
 
 function filterByRepoHint<T extends PullRequest | Issue>(rows: T[], repoHint: string): T[] {
@@ -38,8 +53,8 @@ function filterByRepoHint<T extends PullRequest | Issue>(rows: T[], repoHint: st
  */
 export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (query: PaletteItemSearchQuery) {
   const parsedNum = parseItemNumberQuery(query.query);
-  const wantPulls = query.scope === "all" || query.scope === "pr";
-  const wantIssues = query.scope === "all" || query.scope === "issue";
+  const wantPulls = query.scope === "all" || query.scope === "items" || query.scope === "pr";
+  const wantIssues = query.scope === "all" || query.scope === "items" || query.scope === "issue";
 
   const listPulls = (params: { numbers?: number[]; q?: string; state: string; limit: number }) =>
     executeGeneratedApiRequest("search command palette pull requests", (client, signal) =>
@@ -61,8 +76,18 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
       { concurrency: "unbounded" },
     );
     return {
-      pulls: rankPaletteItems(filterByRepoHint(pulls, parsedNum.repoHint), query.query, PALETTE_GROUP_CAP),
-      issues: rankPaletteItems(filterByRepoHint(issues, parsedNum.repoHint), query.query, PALETTE_GROUP_CAP),
+      pulls: rankPaletteItems(
+        filterByRepoHint(pulls, parsedNum.repoHint),
+        query.query,
+        PALETTE_GROUP_CAP,
+        query.activeRepoFilter,
+      ),
+      issues: rankPaletteItems(
+        filterByRepoHint(issues, parsedNum.repoHint),
+        query.query,
+        PALETTE_GROUP_CAP,
+        query.activeRepoFilter,
+      ),
     } satisfies PaletteItemMatches;
   }
 
@@ -79,8 +104,8 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
       { concurrency: "unbounded" },
     );
     return {
-      pulls: rankPaletteItems([...exactPulls, ...textPulls], query.query, PALETTE_GROUP_CAP),
-      issues: rankPaletteItems([...exactIssues, ...textIssues], query.query, PALETTE_GROUP_CAP),
+      pulls: rankPaletteItems([...exactPulls, ...textPulls], query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
+      issues: rankPaletteItems([...exactIssues, ...textIssues], query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
     } satisfies PaletteItemMatches;
   }
 
@@ -93,7 +118,40 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
     { concurrency: "unbounded" },
   );
   return {
-    pulls: rankPaletteItems(pulls, query.query, PALETTE_GROUP_CAP),
-    issues: rankPaletteItems(issues, query.query, PALETTE_GROUP_CAP),
+    pulls: rankPaletteItems(pulls, query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
+    issues: rankPaletteItems(issues, query.query, PALETTE_GROUP_CAP, query.activeRepoFilter),
   } satisfies PaletteItemMatches;
+});
+
+/**
+ * Fetches active workspaces for palette quick-jump (`ws:` and unified search).
+ */
+export const loadPaletteWorkspaces = Effect.fn("Palette.loadWorkspaces")(function* () {
+  const response = yield* executeGeneratedApiRequest("list command palette workspaces", (client, signal) =>
+    client.WorkspacesService.listWorkspaces({ signal }),
+  );
+  const raw = response?.workspaces ?? [];
+  return raw
+    .filter((ws) => ws && typeof ws.id === "string" && ws.id !== "")
+    .map<PaletteWorkspaceEntry>((ws) => {
+      const repoPath = ws.repo?.repo_path || (ws.repo_owner && ws.repo_name ? `${ws.repo_owner}/${ws.repo_name}` : "");
+      const title =
+        ws.mr_title?.trim() ||
+        ws.tmux_pane_title?.trim() ||
+        ws.git_head_ref?.trim() ||
+        (ws.item_number ? `#${ws.item_number}` : ws.id);
+      return {
+        id: ws.id,
+        repoPath,
+        ...(ws.item_type ? { itemType: ws.item_type } : {}),
+        ...(ws.item_number && ws.item_number > 0 ? { itemNumber: ws.item_number } : {}),
+        title,
+        ...(ws.git_head_ref ? { branch: ws.git_head_ref } : {}),
+        status: ws.status || "ready",
+        ...(ws.agent_state ? { agentState: ws.agent_state } : {}),
+        ...(ws.tmux_last_output_at || ws.item_last_activity_at || ws.created_at
+          ? { updatedAt: ws.tmux_last_output_at || ws.item_last_activity_at || ws.created_at }
+          : {}),
+      };
+    });
 });

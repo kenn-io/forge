@@ -570,7 +570,7 @@ func (c *Client) ListMergeRequestComments(ctx context.Context, ref platform.Repo
 // listMergeRequestDiscussionEvents drains the shared discussions page fetcher
 // without the canonical ordinary-comment filter: the live event surface keeps
 // system-note events (assignment and lifecycle history) and replies inside
-// inline threads, which the archive comments dataset deliberately excludes.
+// inline threads.
 func (c *Client) listMergeRequestDiscussionEvents(
 	ctx context.Context,
 	pid any,

@@ -2432,7 +2432,11 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 			    (merge_request_id, platform_id, platform_external_id, event_type, author, author_association, summary, body,
 			     metadata_json, created_at, dedupe_key, direct_url, thread_id, position_json, resolvable, resolved, commit_author, repo_id)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, `+mrEventCommitAuthorSQL("?4", "?9")+`, (SELECT repo_id FROM forge_merge_requests WHERE id = ?1))
-			ON CONFLICT(merge_request_id, dedupe_key) DO UPDATE SET
+			-- No conflict target: a stored event matches by its dedupe key or by
+			-- its provider ID. Some keys contain the repository path, so a rename
+			-- changes the key of an event whose provider ID stays the same.
+			ON CONFLICT DO UPDATE SET
+			    dedupe_key    = excluded.dedupe_key,
 			    platform_id   = excluded.platform_id,
 			    platform_external_id = excluded.platform_external_id,
 			    event_type    = excluded.event_type,
@@ -2462,7 +2466,8 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 			    resolved = CASE WHEN excluded.thread_id IS NULL
 			        THEN resolved ELSE excluded.resolved END
 			-- Keep this guard in sync with every effective SET expression above.
-			WHERE platform_id IS NOT excluded.platform_id
+			WHERE dedupe_key IS NOT excluded.dedupe_key
+			OR platform_id IS NOT excluded.platform_id
 			OR platform_external_id IS NOT excluded.platform_external_id
 			OR event_type IS NOT excluded.event_type
 			OR author IS NOT CASE WHEN forge_mr_events.event_type = 'merged' AND excluded.event_type = 'merged' AND TRIM(excluded.author) = '' THEN forge_mr_events.author ELSE excluded.author END
@@ -4184,8 +4189,10 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			    (issue_id, platform_id, platform_external_id, event_type, author, summary, body,
 			     metadata_json, created_at, dedupe_key, direct_url, thread_id, repo_id)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, (SELECT repo_id FROM forge_issues WHERE id = ?1))
-			ON CONFLICT(issue_id, dedupe_key) DO UPDATE SET
+			-- No conflict target, for the same reason as upsertMREventsTx.
+			ON CONFLICT DO UPDATE SET
 			    issue_id       = excluded.issue_id,
+			    dedupe_key     = excluded.dedupe_key,
 			    platform_id    = excluded.platform_id,
 			    platform_external_id = excluded.platform_external_id,
 			    event_type     = excluded.event_type,
@@ -4196,8 +4203,9 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			    created_at     = excluded.created_at,
 			    direct_url     = COALESCE(NULLIF(excluded.direct_url, ''), direct_url),
 			    thread_id  = COALESCE(excluded.thread_id, thread_id)
-			-- Keep this guard in sync with every non-key SET expression above.
-			WHERE platform_id IS NOT excluded.platform_id
+			-- Keep this guard in sync with every SET expression above except issue_id.
+			WHERE dedupe_key IS NOT excluded.dedupe_key
+			OR platform_id IS NOT excluded.platform_id
 			OR platform_external_id IS NOT excluded.platform_external_id
 			OR event_type IS NOT excluded.event_type
 			OR author IS NOT excluded.author
@@ -4240,10 +4248,31 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		return fmt.Errorf("prepare materialize issue PR references: %w", err)
 	}
 	defer refStmt.Close()
+	refKeyStmt, err := tx.PrepareContext(ctx, `
+		UPDATE forge_issue_pr_references SET observed_event_key = ?1
+		WHERE issue_id = ?2 AND observed_event_key = (
+			SELECT dedupe_key FROM forge_issue_events
+			WHERE issue_id = ?2 AND event_type = ?3
+			  AND platform_external_id = ?4 AND platform_external_id <> ''
+		) AND observed_event_key <> ?1`)
+	if err != nil {
+		return fmt.Errorf("prepare rekey issue PR references: %w", err)
+	}
+	defer refKeyStmt.Close()
 
 	for i := range events {
 		e := &events[i]
 		canonicalizeIssueEventTimestamps(e)
+		ref, isRef := issuePRReferenceFromEvent(*e)
+		if isRef {
+			// A reference already stored for this event follows its key, so the
+			// event stays one link when a rename changes the key.
+			if _, err := refKeyStmt.ExecContext(
+				ctx, e.DedupeKey, e.IssueID, e.EventType, e.PlatformExternalID,
+			); err != nil {
+				return fmt.Errorf("rekey issue PR reference (dedupe_key=%s): %w", e.DedupeKey, err)
+			}
+		}
 		if _, err := stmt.ExecContext(ctx,
 			e.IssueID, e.PlatformID, e.PlatformExternalID, e.EventType, e.Author,
 			e.Summary, e.Body, e.MetadataJSON, e.CreatedAt,
@@ -4251,8 +4280,7 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		); err != nil {
 			return fmt.Errorf("insert issue event (dedupe_key=%s): %w", e.DedupeKey, err)
 		}
-		ref, ok := issuePRReferenceFromEvent(*e)
-		if !ok {
+		if !isRef {
 			continue
 		}
 		if _, err := refStmt.ExecContext(

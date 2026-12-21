@@ -466,9 +466,11 @@
     return { entries, events, groups };
   });
   const unmountedSpacerHeight = $derived(
-    unmountedStats.entries * measuredRowHeight +
-      unmountedStats.events * measuredEventHeight +
-      (grouping.getGroupByRepo() ? unmountedStats.groups * measuredHeaderHeight : 0),
+    Math.round(
+      unmountedStats.entries * measuredRowHeight +
+        unmountedStats.events * measuredEventHeight +
+        (grouping.getGroupByRepo() ? unmountedStats.groups * measuredHeaderHeight : 0),
+    ),
   );
 
   const hasMountedEvents = $derived.by(() => {

@@ -117,13 +117,20 @@ describe("measureRowHeight", () => {
     expect(measureRowHeight(container, ".row", 34)).toBe(34);
   });
 
-  it("returns rounded rendered height when measured", () => {
+  it("returns rendered height including vertical margins without truncating sub-pixels", () => {
     const container = document.createElement("div");
     const row = document.createElement("div");
     row.className = "row";
-    vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 35.6 } as DOMRect);
+    row.style.marginTop = "4px";
+    row.style.marginBottom = "2px";
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 35.5 } as DOMRect);
     container.append(row);
-    expect(measureRowHeight(container, ".row", 34)).toBe(36);
+    document.body.append(container);
+    try {
+      expect(measureRowHeight(container, ".row", 34)).toBe(41.5);
+    } finally {
+      container.remove();
+    }
   });
 });
 

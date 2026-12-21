@@ -55,16 +55,20 @@ export function applyGroupRenderBudget<G extends BudgetedGroup<T>, T>(
 }
 
 /**
- * Measures the rendered height of a representative element inside `container`
- * so the trailing unmounted spacer matches real row/header heights (keeping the
- * scrollbar thumb proportional without jumping as more rows mount).
+ * Measures the rendered height (including vertical margins) of a representative
+ * element inside `container` so the trailing unmounted spacer matches real
+ * row/header heights without drifting across hundreds of unmounted entries.
  */
 export function measureRowHeight(container: Element | null | undefined, selector: string, fallbackPx: number): number {
   if (!container) return fallbackPx;
   const row = container.querySelector<HTMLElement>(selector);
   if (!row) return fallbackPx;
   const height = row.getBoundingClientRect().height;
-  return Number.isFinite(height) && height >= 16 ? Math.round(height) : fallbackPx;
+  if (!Number.isFinite(height) || height < 16) return fallbackPx;
+  const style = typeof getComputedStyle === "function" ? getComputedStyle(row) : null;
+  const marginTop = style ? Number.parseFloat(style.marginTop) || 0 : 0;
+  const marginBottom = style ? Number.parseFloat(style.marginBottom) || 0 : 0;
+  return height + marginTop + marginBottom;
 }
 
 /**

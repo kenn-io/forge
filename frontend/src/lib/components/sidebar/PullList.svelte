@@ -340,7 +340,7 @@
   let measuredRowHeight = $state(68);
   let measuredHeaderHeight = $state(DEFAULT_HEADER_HEIGHT_PX);
   const unmountedSpacerHeight = $derived(
-    unmountedCount * measuredRowHeight + unmountedGroupCount * measuredHeaderHeight,
+    Math.round(unmountedCount * measuredRowHeight + unmountedGroupCount * measuredHeaderHeight),
   );
 
   $effect(() => {

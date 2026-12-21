@@ -90,9 +90,8 @@ func TestGetItemContextIssueOmitsDisabledEventsAndBlankExternalID(t *testing.T) 
 	includeEvents := false
 
 	out, err := s.getItemContext(t.Context(), getItemContextInput{
-		Item:              itemRefInput{Type: "issue", Provider: "github", PlatformRepoID: 1001, Owner: "acme", Name: "widget", Number: 7},
-		IncludeEvents:     &includeEvents,
-		IncludeExternalID: true,
+		Item:          itemRefInput{Type: "issue", Provider: "github", PlatformRepoID: 1001, Owner: "acme", Name: "widget", Number: 7},
+		IncludeEvents: &includeEvents,
 	})
 
 	require.NoError(err)
@@ -133,7 +132,7 @@ func TestGetItemContextPassesBitbucketCloudUUIDToBackendAsKey(t *testing.T) {
 
 	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
 		Name: "kenn_forge_get_item_context",
-		Arguments: map[string]any{"include_external_id": true, "item": map[string]any{
+		Arguments: map[string]any{"item": map[string]any{
 			"type": "pr", "provider": "bitbucket", "platform_host": "bitbucket.org",
 			"bitbucket_repository_uuid": "{5F0C6A1E-2B7D-4C3A-9E8F-0A1B2C3D4E5F}",
 			"owner":                     "acme", "name": "widget", "number": 42,

@@ -29,8 +29,6 @@ type getItemContextInput struct {
 	IncludeChecks    *bool        `json:"include_checks,omitempty"`
 	IncludeWorkspace *bool        `json:"include_workspace,omitempty"`
 	IncludeStack     *bool        `json:"include_stack,omitempty"`
-
-	IncludeExternalID bool `json:"include_external_id,omitempty"`
 }
 
 type contextEvent struct {
@@ -87,7 +85,7 @@ func (s *Server) registerItemTools() {
 	}, wrapTool(s.listPullContexts))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_get_item_context",
-		Description: "Cached status, checks, reviews and comments for one PR or issue; use it instead of gh pr view, gh pr checks or gh issue view. Set include_external_id for the opaque platform_external_id when cached. Match it with the provider, host, repository and item type. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
+		Description: "Cached status, checks, reviews and comments for one PR or issue. Use instead of gh pr view, gh pr checks or gh issue view. When present, match the opaque platform_external_id with the provider, host, repository and item type. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
 	}, wrapTool(s.getItemContext))
 }
 
@@ -112,7 +110,9 @@ func (s *Server) getPullContext(
 	if detail.Pull == nil {
 		return getItemContextOutput{}, errors.New("pull detail missing pull")
 	}
-	return pullContext(detail, in), nil
+	out := pullContext(detail, in)
+	out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
+	return out, nil
 }
 
 func pullContext(detail PullDetail, in getItemContextInput) getItemContextOutput {
@@ -127,9 +127,6 @@ func pullContext(detail PullDetail, in getItemContextInput) getItemContextOutput
 		},
 		Cache:          candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
 		LastActivityAt: formatMCPTime(pull.LastActivityAt),
-	}
-	if in.IncludeExternalID {
-		out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
 	}
 	if boolDefault(in.IncludeEvents, true) {
 		limit, hints := clampLimitHint("event_limit", in.EventLimit, 30, 100)
@@ -166,13 +163,11 @@ func (s *Server) getIssueContext(
 	}
 	issue := *detail.Issue
 	out := getItemContextOutput{
-		Item:           issue.itemRef(),
-		Body:           issue.Body,
-		Cache:          candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
-		LastActivityAt: formatMCPTime(issue.LastActivityAt),
-	}
-	if in.IncludeExternalID {
-		out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
+		Item:               issue.itemRef(),
+		PlatformExternalID: strings.TrimSpace(detail.PlatformExternalID),
+		Body:               issue.Body,
+		Cache:              candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
+		LastActivityAt:     formatMCPTime(issue.LastActivityAt),
 	}
 	if boolDefault(in.IncludeEvents, true) {
 		limit, hints := clampLimitHint("event_limit", in.EventLimit, 30, 100)

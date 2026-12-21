@@ -65,17 +65,6 @@ func TestMCPItemContextExternalIDOnHubAndSpoke(t *testing.T) {
 	}{{"hub", hub, "renamed-away"}, {"spoke", spoke, "widgets"}} {
 		t.Run(node.name, func(t *testing.T) {
 			session := connectIdentitySession(t, node.server)
-			read := func(args map[string]any) map[string]any {
-				t.Helper()
-				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-					Name: "kenn_forge_get_item_context", Arguments: args,
-				})
-				require.NoError(t, err)
-				require.False(t, result.IsError, "%v", result.Content)
-				out, ok := result.StructuredContent.(map[string]any)
-				require.True(t, ok)
-				return out
-			}
 			for _, tc := range []struct {
 				kind   string
 				number int
@@ -85,14 +74,18 @@ func TestMCPItemContextExternalIDOnHubAndSpoke(t *testing.T) {
 					"type": tc.kind, "number": tc.number, "provider": "github",
 					"platform_repo_id": key, "owner": "acme", "name": node.route,
 				}}
-				defaultOut := read(args)
-				assert.NotContains(t, defaultOut, "platform_external_id")
-				args["include_external_id"] = true
-				out := read(args)
-				if tc.id != "" {
-					defaultOut["platform_external_id"] = tc.id
+				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+					Name: "kenn_forge_get_item_context", Arguments: args,
+				})
+				require.NoError(t, err)
+				require.False(t, result.IsError, "%v", result.Content)
+				out, ok := result.StructuredContent.(map[string]any)
+				require.True(t, ok)
+				if tc.id == "" {
+					assert.NotContains(t, out, "platform_external_id")
+				} else {
+					assert.Equal(t, tc.id, out["platform_external_id"], "%s %d", tc.kind, tc.number)
 				}
-				assert.Equal(t, defaultOut, out, "%s %d", tc.kind, tc.number)
 			}
 		})
 	}

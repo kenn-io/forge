@@ -94,6 +94,35 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 }
 
+func TestRepositoryFilterWithoutProvider(t *testing.T) {
+	assert := assert.New(t)
+	github := testRepository()
+	gitlab := RepositoryIdentity{
+		Provider: "gitlab", PlatformHost: "git.example.test", Key: platform.RepositoryIDKey(2001),
+		Owner: "Acme", Name: "Widget", RepoPath: "Acme/Widget",
+	}
+	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+		return []RepositorySummary{{Repository: github}, {Repository: gitlab}}, nil
+	}}
+	s := newMCPTestServer(t, backend)
+	filter := repoFilterInput{RepoPath: "acme/widget"}
+	_, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	var failure *Error
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("invalid_request", failure.Kind)
+	assert.ElementsMatch([]RepositoryIdentity{github, gitlab}, failure.Details["candidates"])
+
+	filter.PlatformHost = "GIT.EXAMPLE.TEST"
+	got, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	require.NoError(t, err)
+	assert.Equal(gitlab, got)
+
+	filter.PlatformHost = "other.example.test"
+	_, err = s.repositoryFilter(t.Context(), filter, "repo.")
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("repoNotFound", failure.Code)
+}
+
 func TestListReposUsesBackendSummaries(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

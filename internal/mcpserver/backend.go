@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/worklist"
 )
@@ -316,6 +317,7 @@ type IssueDetail struct {
 }
 
 type Diff struct {
+	SHAs  db.DiffSHAs
 	Stale bool
 	Files []DiffFile
 }

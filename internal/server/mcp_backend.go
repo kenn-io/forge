@@ -388,26 +388,18 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	var (
-		stale bool
-		files []mcpserver.DiffFile
-	)
 	if includePatches {
-		result, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
+		result, shas, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {
 			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
-	} else {
-		result, err := pulls.GetFilesService(ctx, identity)
-		if err != nil {
-			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
-		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
+		return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
 	}
-	return mcpserver.Diff{Stale: stale, Files: files}, nil
+	result, shas, err := pulls.GetFilesService(ctx, identity)
+	if err != nil {
+		return mcpserver.Diff{}, mcpapi.McpBackendError(err)
+	}
+	return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
 }
 
 func (b mcpBackend) GetPullStack(

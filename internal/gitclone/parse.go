@@ -3,6 +3,7 @@ package gitclone
 import (
 	"bytes"
 	"strings"
+	"unicode"
 
 	godiff "github.com/sourcegraph/go-diff/diff"
 )
@@ -297,15 +298,20 @@ func candidatesHaveOldPaths(files []DiffFile, candidates []int) bool {
 func diffHeaderPaths(fd *godiff.FileDiff) (oldPath, newPath string) {
 	var oldEnd, newEnd string
 	for _, header := range fd.Extended {
-		end := header[len(strings.TrimSpace(header)):]
-		switch {
-		case strings.HasPrefix(header, "diff --git "):
-			oldEnd, newEnd = end, end
-		case strings.HasPrefix(header, "rename from "), strings.HasPrefix(header, "copy from "):
-			oldEnd = end
+		if strings.HasPrefix(header, "diff --git ") {
+			oldEnd = trailingSpace(header)
+			newEnd = oldEnd
+		} else if from, ok := strings.CutPrefix(header, "rename from "); ok {
+			oldEnd = trailingSpace(from)
+		} else if from, ok := strings.CutPrefix(header, "copy from "); ok {
+			oldEnd = trailingSpace(from)
 		}
 	}
 	return normalizeDiffHeaderPath(fd.OrigName, oldEnd), normalizeDiffHeaderPath(fd.NewName, newEnd)
+}
+
+func trailingSpace(s string) string {
+	return s[len(strings.TrimRightFunc(s, unicode.IsSpace)):]
 }
 
 func normalizeDiffHeaderPath(path, end string) string {

@@ -27,6 +27,7 @@ func TestDiffKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
 
 	const moved = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n"
 	const renamed = "alpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\ngolf\nhotel\n"
+	const named = "red\norange\nyellow\ngreen\nblue\nindigo\nviolet\nblack\n"
 	commit()
 	write("notes.md", "plain before\n")
 	write("notes.md ", "trailing before\n")
@@ -36,6 +37,7 @@ func TestDiffKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
 	write("gone.md ", "removed file\n")
 	write("moved.md ", moved)
 	write("renamed.md", renamed)
+	write("  ", named)
 	write("café.md", "accent before\n")
 	write("café.md ", "accent trailing before\n")
 	write("image.bin", "same\x00")
@@ -53,6 +55,8 @@ func TestDiffKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
 	write("target.md", moved+"nine\n")
 	remove("renamed.md")
 	write("renamed.md ", renamed+"india\n")
+	remove("  ")
+	write("named.md", named+"white\n")
 	write("café.md", "accent after\n")
 	write("café.md ", "accent trailing after\n")
 	write("image.bin ", "after\x00")
@@ -131,6 +135,10 @@ func TestDiffKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
 		"renamed.md ": {
 			oldPath: "renamed.md", status: "renamed",
 			changes: []string{"add india"},
+		},
+		"named.md": {
+			oldPath: "  ", status: "renamed",
+			changes: []string{"add white"},
 		},
 		"café.md": {
 			oldPath: "café.md", status: "modified",

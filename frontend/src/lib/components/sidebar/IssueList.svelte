@@ -38,7 +38,9 @@
     RENDER_BUDGET_STEP,
     applyGroupRenderBudget,
     effectiveRenderBudget,
+    measureRowHeight,
     revealWhenNear,
+    targetBudgetForScroll,
   } from "../../utils/render-budget.js";
   import {
     buildIssueRoute,
@@ -213,12 +215,25 @@
     displayGroups === null ? null : applyGroupRenderBudget(displayGroups, mountBudget),
   );
   const renderedFlatIssues = $derived(issues.getFilteredIssues().slice(0, mountBudget));
-  const hasUnmountedRows = $derived(
-    renderedGroups === null ? issues.getFilteredIssues().length > mountBudget : renderedGroups.truncated,
+  const unmountedCount = $derived(
+    renderedGroups === null
+      ? Math.max(0, issues.getFilteredIssues().length - renderedFlatIssues.length)
+      : renderedGroups.unmountedCount,
   );
+  const hasUnmountedRows = $derived(unmountedCount > 0);
+  const DEFAULT_ROW_HEIGHT_PX = 60;
+  let measuredRowHeight = $state(DEFAULT_ROW_HEIGHT_PX);
+  const unmountedSpacerHeight = $derived(unmountedCount * measuredRowHeight);
+
+  $effect(() => {
+    void [renderedFlatIssues.length, renderedGroups?.groups.length];
+    const next = measureRowHeight(listViewport, ".issue-item", DEFAULT_ROW_HEIGHT_PX);
+    if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+  });
 
   function revealMoreRows(): void {
-    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+    if (issues.isIssuesLoading()) return;
+    renderBudget = targetBudgetForScroll(listViewport, mountBudget, measuredRowHeight, RENDER_BUDGET_STEP);
   }
 
   // On-screen order: issues in collapsed groups or not yet mounted are not
@@ -468,7 +483,12 @@
       {/if}
       {#if hasUnmountedRows}
         {#key mountBudget}
-          <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+          <div
+            class="render-sentinel"
+            style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+            aria-hidden="true"
+            {@attach revealWhenNear(revealMoreRows, { enabled: !issues.isIssuesLoading() })}
+          ></div>
         {/key}
       {/if}
     {/if}
@@ -497,7 +517,8 @@
 
 <style>
   .render-sentinel {
-    height: 1px;
+    min-height: 1px;
+    overflow-anchor: none;
   }
 
   .issue-list {

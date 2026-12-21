@@ -43,7 +43,9 @@
     RENDER_BUDGET_STEP,
     applyGroupRenderBudget,
     effectiveRenderBudget,
+    measureRowHeight,
     revealWhenNear,
+    targetBudgetForScroll,
   } from "../../utils/render-budget.js";
   import {
     buildPullRequestFilesRoute,
@@ -328,12 +330,23 @@
     when: !narrowTable && pulls.isTablePartShown("when"),
   });
   const renderedFlatRows = $derived(flatRows.slice(0, mountBudget));
-  const hasUnmountedRows = $derived(
-    renderedGroups === null ? flatRows.length > mountBudget : renderedGroups.truncated,
+  const unmountedCount = $derived(
+    renderedGroups === null ? Math.max(0, flatRows.length - renderedFlatRows.length) : renderedGroups.unmountedCount,
   );
+  const hasUnmountedRows = $derived(unmountedCount > 0);
+  const fallbackRowHeight = $derived(tableLayout ? 34 : 68);
+  let measuredRowHeight = $state(68);
+  const unmountedSpacerHeight = $derived(unmountedCount * measuredRowHeight);
+
+  $effect(() => {
+    void [tableLayout, renderedFlatRows.length, renderedGroups?.groups.length];
+    const next = measureRowHeight(listViewport, ".pull-item", fallbackRowHeight);
+    if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+  });
 
   function revealMoreRows(): void {
-    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+    if (pulls.isLoading()) return;
+    renderBudget = targetBudgetForScroll(listViewport, mountBudget, measuredRowHeight, RENDER_BUDGET_STEP);
   }
 
   // On-screen order: rows in collapsed groups or not yet mounted are not
@@ -604,7 +617,12 @@
       </div>
       {#if hasUnmountedRows}
         {#key mountBudget}
-          <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+          <div
+            class="render-sentinel"
+            style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+            aria-hidden="true"
+            {@attach revealWhenNear(revealMoreRows, { enabled: !pulls.isLoading() })}
+          ></div>
         {/key}
       {/if}
     {/if}
@@ -948,7 +966,8 @@
   }
 
   .render-sentinel {
-    height: 1px;
+    min-height: 1px;
+    overflow-anchor: none;
   }
 
   .diff-files-wrap {

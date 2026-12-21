@@ -71,6 +71,31 @@ test("returns to a loaded older activity item", async ({ page }) => {
   await expect(older).toBeInViewport();
 });
 
+test("threaded activity keeps scrollHeight stable and mounts deep rows without scrollbar jumps", async ({ page }) => {
+  await mockApi(page);
+  await routeSubjects(page, 400, 0);
+  await page.goto("/?view=threaded");
+  const viewport = page.getByRole("region", { name: "Threaded activity" });
+  await expect(page.getByText("Pull request 1", { exact: true })).toBeVisible();
+
+  const initialHeight = await viewport.evaluate((node) => node.scrollHeight);
+  // 400 rows must reserve full estimated height immediately (~400 * ~34px),
+  // not collapse to only the initial 100 mounted rows (~3,400px).
+  expect(initialHeight).toBeGreaterThan(10_000);
+
+  // Jump straight to ~75% down the scroll track (simulating a scrollbar thumb drag).
+  await viewport.evaluate((node) => {
+    node.scrollTop = Math.round(node.scrollHeight * 0.75);
+  });
+  await expect(page.getByText("Pull request 300", { exact: true })).toBeAttached();
+
+  const heightAfterExpand = await viewport.evaluate((node) => node.scrollHeight);
+  // Because the unmounted spacer shrinks by the height of the newly mounted
+  // rows, total scrollHeight stays within 15% of its initial value instead of
+  // tripling and snapping the scrollbar thumb upward.
+  expect(Math.abs(heightAfterExpand - initialHeight) / initialHeight).toBeLessThan(0.15);
+});
+
 test("flat activity scrolls to the next page", async ({ page }) => {
   await mockApi(page);
   await page.route("**/api/v1/activity**", async (route) => {

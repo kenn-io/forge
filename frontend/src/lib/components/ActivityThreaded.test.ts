@@ -194,6 +194,30 @@ describe("ActivityThreaded collapse", () => {
     expect(container.querySelectorAll(".item-row")).toHaveLength(7);
   });
 
+  it("reserves proportional spacer height for unmounted rows and pauses expansion while loading", async () => {
+    smallBudget.value = true;
+    const reachEnd = stubReachEnd();
+    loading.set("loading", true);
+    const { container } = render(ActivityThreaded, {
+      props: { items: [], itemActivity: projection(12), onSelectItem: undefined },
+    });
+    await tick();
+
+    // 12 total entries - 2 mounted = 10 unmounted * 34px fallback row height = 340px.
+    const sentinel = container.querySelector<HTMLElement>(".render-sentinel");
+    expect(sentinel).not.toBeNull();
+    expect(sentinel?.style.height).toBe("340px");
+    expect(container.querySelectorAll(".item-row")).toHaveLength(2);
+
+    // While loading, sentinel expansion must not run.
+    loading.set("loading", false);
+    await tick();
+    reachEnd();
+    await tick();
+    expect(container.querySelectorAll(".item-row")).toHaveLength(6);
+    expect(container.querySelector<HTMLElement>(".render-sentinel")?.style.height).toBe("204px");
+  });
+
   const selectedRow = { itemType: "pr" as const, owner: "acme", name: "widgets", number: 1 };
   const builtRows = (container: HTMLElement) => [...container.querySelectorAll(".item-row")];
   const removedCount = (rows: Element[]) => rows.filter((row) => !row.isConnected).length;

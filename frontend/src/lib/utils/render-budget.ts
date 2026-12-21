@@ -26,24 +26,67 @@ export interface BudgetedGroup<T> {
 export function applyGroupRenderBudget<G extends BudgetedGroup<T>, T>(
   groups: readonly G[],
   budget: number,
-): { groups: G[]; truncated: boolean } {
+): { groups: G[]; truncated: boolean; unmountedCount: number } {
   const out: G[] = [];
   let remaining = budget;
+  let unmountedCount = 0;
   for (const group of groups) {
     if (group.collapsed) {
-      out.push(group);
+      if (unmountedCount === 0) out.push(group);
       continue;
     }
-    if (remaining <= 0) return { groups: out, truncated: true };
+    if (remaining <= 0) {
+      unmountedCount += group.items.length;
+      continue;
+    }
     if (group.items.length <= remaining) {
       out.push(group);
       remaining -= group.items.length;
       continue;
     }
     out.push({ ...group, items: group.items.slice(0, remaining) });
-    return { groups: out, truncated: true };
+    unmountedCount += group.items.length - remaining;
+    remaining = 0;
   }
-  return { groups: out, truncated: false };
+  return { groups: out, truncated: unmountedCount > 0, unmountedCount };
+}
+
+/**
+ * Measures the rendered height of a representative row inside `container` so
+ * the trailing unmounted spacer matches real row heights (keeping the scrollbar
+ * thumb proportional without jumping as more rows mount).
+ */
+export function measureRowHeight(container: Element | null | undefined, selector: string, fallbackPx: number): number {
+  if (!container) return fallbackPx;
+  const row = container.querySelector<HTMLElement>(selector);
+  if (!row) return fallbackPx;
+  const height = row.getBoundingClientRect().height;
+  return Number.isFinite(height) && height >= 16 ? Math.round(height) : fallbackPx;
+}
+
+/**
+ * Computes the next render budget when the sentinel nears or enters the
+ * viewport. Always advances by at least `step`, and jumps directly to cover
+ * `viewport.scrollTop + viewport.clientHeight` when the user drags the
+ * scrollbar thumb deep into the unmounted spacer.
+ */
+export function targetBudgetForScroll(
+  viewport: Pick<HTMLElement, "scrollTop" | "clientHeight"> | null | undefined,
+  currentBudget: number,
+  rowHeight: number,
+  step = RENDER_BUDGET_STEP,
+): number {
+  const stepped = currentBudget + step;
+  if (!viewport || rowHeight <= 0) return stepped;
+  const bottomPx = viewport.scrollTop + viewport.clientHeight;
+  if (bottomPx <= 0) return stepped;
+  const needed = Math.ceil(bottomPx / rowHeight) + Math.ceil(step / 2);
+  return Math.max(stepped, needed);
+}
+
+export interface RevealWhenNearOptions {
+  margin?: string;
+  enabled?: boolean;
 }
 
 function scrollParent(node: Element): Element | null {
@@ -56,13 +99,21 @@ function scrollParent(node: Element): Element | null {
 
 /**
  * Attach to a sentinel placed after the mounted rows. Calls `onReveal` when
- * the sentinel comes within `margin` of the scroll container's visible area.
- * Re-create the attachment whenever the budget grows (read the budget inside
- * the attachment factory) so a sentinel that stays visible fires again.
+ * the sentinel comes within `margin` of the scroll container's visible area
+ * while `enabled` is true. Re-create the attachment whenever the budget grows
+ * (read the budget inside the attachment factory) so a sentinel that stays
+ * visible fires again.
  */
-export function revealWhenNear(onReveal: () => void, margin = "800px"): Attachment<Element> {
+export function revealWhenNear(
+  onReveal: () => void,
+  marginOrOptions: string | RevealWhenNearOptions = "800px",
+): Attachment<Element> {
+  const options: RevealWhenNearOptions =
+    typeof marginOrOptions === "string" ? { margin: marginOrOptions } : marginOrOptions;
+  const margin = options.margin ?? "800px";
+  const enabled = options.enabled ?? true;
   return (node) => {
-    if (typeof IntersectionObserver === "undefined") return;
+    if (!enabled || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) onReveal();

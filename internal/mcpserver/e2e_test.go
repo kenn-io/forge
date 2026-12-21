@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	mcpserver "go.kenn.io/forge/internal/mcpserver"
+	"go.kenn.io/forge/internal/platformdb"
 	forgeserver "go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/mcpapi"
@@ -541,6 +542,7 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 		"item": map[string]any{"type": "pr", "provider": "github", "owner": "acme", "name": "widgets", "number": 1},
 	})
 	assert.Nil(detail.ReviewEvidence)
+	assert.Zero(providerCalls.Load())
 	assert.Equal(wantEntry, detail.PullStatus.MergeQueue)
 	assert.Equal(&mcpserver.MergeQueueTarget{Branch: "main", MergeMethod: "squash"}, detail.PullStatus.MergeQueueTarget)
 
@@ -598,21 +600,22 @@ func testCachedReviewEvidence(t *testing.T, session *mcp.ClientSession, database
 	_, err := database.WriteDB().ExecContext(ctx,
 		"UPDATE forge_merge_requests SET platform_head_sha = ?, detail_fetched_at = ? WHERE id = ?", head, fetched, pullID)
 	require.NoError(err)
-	thread := db.MRReviewThread{
+	thread := platform.MergeRequestReviewThread{
 		ProviderThreadID: "private-marker-thread", ProviderCommentID: "private-marker-comment",
 		Body: "private-marker", AuthorLogin: "private-marker", MetadataJSON: `{"key":"private-marker"}`,
-		Range: db.ReviewLineRange{DiffHeadSHA: oldHead, Path: "private-marker", Side: "right", Line: 2, LineType: "add"},
+		Range: platform.DiffReviewLineRange{DiffHeadSHA: oldHead, Path: "private-marker", Side: "right", Line: 2, LineType: "add"},
 	}
-	require.NoError(database.UpsertMRReviewThreads(ctx, pullID, []db.MRReviewThread{thread}))
+	reply := thread
+	reply.ProviderCommentID = "private-marker-reply"
+	events, threads := platformdb.DBReviewThreads([]platform.MergeRequestReviewThread{thread, reply})
+	for i := range events {
+		events[i].MergeRequestID = pullID
+	}
+	require.NoError(database.UpsertMRReviewThreads(ctx, pullID, threads))
+	require.NoError(database.UpsertMREvents(ctx, events))
 	before, err := database.ListMRReviewThreads(ctx, pullID)
 	require.NoError(err)
 	require.Len(before, 1)
-	for _, key := range []string{"root", "reply"} {
-		require.NoError(database.UpsertMREvents(ctx, []db.MREvent{{
-			MergeRequestID: pullID, EventType: "review_comment", DedupeKey: key, ThreadID: &thread.ProviderThreadID,
-			Body: "private-marker", CreatedAt: time.Now().UTC(),
-		}}))
-	}
 
 	repoID := testutil.FixtureRepoID("acme", "widgets")
 	type reviewContext struct {
@@ -649,8 +652,7 @@ func testCachedReviewEvidence(t *testing.T, session *mcp.ClientSession, database
 	assert.Equal(before, after)
 
 	// A later sync resolves the conversation on its original revision.
-	thread.Resolved = true
-	require.NoError(database.UpsertMRReviewThreads(ctx, pullID, []db.MRReviewThread{thread}))
+	require.NoError(database.SetMRReviewThreadResolved(ctx, pullID, before[0].ID, true, new(time.Now().UTC())))
 	resolved := callTool[reviewContext](t, session, "kenn_forge_get_item_context", args)
 	assert.JSONEq(fmt.Sprintf(want, before[0].ID, oldHead, true), string(resolved.ReviewEvidence))
 }

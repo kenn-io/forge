@@ -578,6 +578,9 @@ func (s *HubProviderSource) GetPull(
 	if err != nil {
 		return pullapi.MergeRequestDetailResponse{}, err
 	}
+	if item.CacheOnly {
+		httpRequest.Header.Set("Cache-Control", "only-if-cached")
+	}
 	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &detail); err != nil {
 		return pullapi.MergeRequestDetailResponse{}, err
 	}

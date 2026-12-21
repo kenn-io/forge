@@ -52,6 +52,7 @@ type ItemIdentity struct {
 	Owner        string `json:"owner"`
 	Name         string `json:"name"`
 	Number       int    `json:"number" minimum:"1"`
+	CacheOnly    bool   `json:"-"`
 }
 
 type StackContext struct {
@@ -237,6 +238,12 @@ func (s *Handler) RowsForItems(
 	return rows, nil
 }
 
+// GetCachedService skips viewer lookups and hot-view tracking, including on the hub.
+func (s *Handler) GetCachedService(ctx context.Context, item ItemIdentity) (MergeRequestDetailResponse, error) {
+	item.CacheOnly = true
+	return s.GetService(ctx, item)
+}
+
 func (s *Handler) GetService(
 	ctx context.Context, item ItemIdentity,
 ) (MergeRequestDetailResponse, error) {
@@ -292,37 +299,12 @@ func (s *Handler) getProviderPulls(ctx context.Context, items []ItemIdentity) ([
 	return details, nil
 }
 
-// GetCachedService returns one pull detail without refreshing viewer-specific
-// UI operations or recording an interactive hot view on a local/hub node.
-func (s *Handler) GetCachedService(ctx context.Context, item ItemIdentity) (MergeRequestDetailResponse, error) {
-	subjects, discardSubjects := s.startWorkspaceSubjects(ctx)
-	defer discardSubjects()
-	var detail MergeRequestDetailResponse
-	var err error
-	if s.providerSource != nil {
-		detail, err = s.providerSource.GetPull(ctx, item)
-	} else {
-		detail, err = s.providerPullDetail(ctx, item, cachedPullDetail)
-	}
-	if err != nil {
-		return MergeRequestDetailResponse{}, err
-	}
-	detail.Workspace = nil
-	return s.overlayLocalPullDetail(detail, subjects), nil
-}
-
 // GetProviderService returns hub-owned pull detail without a
 // workspace reference from the hub machine.
 func (s *Handler) GetProviderService(
 	ctx context.Context, item ItemIdentity,
 ) (MergeRequestDetailResponse, error) {
-	return s.providerPullDetail(ctx, item, interactivePullDetail)
-}
-
-func (s *Handler) providerPullDetail(
-	ctx context.Context, item ItemIdentity, mode pullDetailMode,
-) (MergeRequestDetailResponse, error) {
-	output, err := s.getPullRouteCore(ctx, item.routeInput(), mode)
+	output, err := s.getPullRouteCore(ctx, item)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err
 	}

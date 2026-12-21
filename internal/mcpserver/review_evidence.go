@@ -9,12 +9,12 @@ import (
 )
 
 type contextReviewEvidence struct {
-	ReadSupported bool                  `json:"read_supported"`
-	Incomplete    bool                  `json:"incomplete"`
-	Threads       []contextReviewThread `json:"threads"`
+	ReadSupported bool           `json:"read_supported"`
+	Incomplete    bool           `json:"incomplete"`
+	Threads       []ReviewThread `json:"threads"`
 }
 
-type contextReviewThread struct {
+type ReviewThread struct {
 	ID          string `json:"id"`
 	DiffHeadSHA string `json:"diff_head_sha"`
 	Resolved    bool   `json:"resolved"`
@@ -25,8 +25,8 @@ func reviewEvidence(detail PullDetail) *contextReviewEvidence {
 	head := detail.Pull.HeadSHA
 	out := &contextReviewEvidence{
 		ReadSupported: detail.ReadReviewThreads,
-		Incomplete:    !detail.ReadReviewThreads || !detail.DetailLoaded || detail.DetailFetchedAt == "" || !reviewHeadKnown(head),
-		Threads:       []contextReviewThread{},
+		Incomplete:    !detail.ReadReviewThreads || !detail.DetailLoaded || detail.DetailFetchedAt == "",
+		Threads:       []ReviewThread{},
 	}
 	byID := make(map[string]*ReviewThread)
 	for _, event := range detail.Events {
@@ -47,17 +47,15 @@ func reviewEvidence(detail PullDetail) *contextReviewEvidence {
 		byID[thread.ID] = thread
 	}
 	for _, id := range slices.Sorted(maps.Keys(byID)) {
-		thread := byID[id]
-		if thread == nil {
+		if byID[id] == nil {
 			continue
 		}
-		revision := reviewRevision(head, thread.DiffHeadSHA)
-		if revision == "unknown" {
+		thread := *byID[id]
+		thread.Revision = reviewRevision(head, thread.DiffHeadSHA)
+		if thread.Revision == "unknown" {
 			out.Incomplete = true
 		}
-		out.Threads = append(out.Threads, contextReviewThread{
-			ID: id, DiffHeadSHA: thread.DiffHeadSHA, Resolved: thread.Resolved, Revision: revision,
-		})
+		out.Threads = append(out.Threads, thread)
 	}
 	// A PR detail refresh may skip or fail the thread read and still advance
 	// detail_fetched_at. With no observations, coverage is unknown.

@@ -16,13 +16,14 @@ func TestItemReviewEvidence(t *testing.T) {
 	b := a[:7] + strings.Repeat("b", 33)
 	old := DetailEvent{EventType: "review_comment", ReviewThread: &ReviewThread{ID: "10", DiffHeadSHA: a, Resolved: true}}
 	current := DetailEvent{EventType: "review_comment", ReviewThread: &ReviewThread{ID: "2", DiffHeadSHA: b}}
-	s := newMCPTestServer(t, &fakeBackend{getPullFn: func(context.Context, ItemIdentity) (PullDetail, error) {
+	backend := &fakeBackend{getPullFn: func(context.Context, ItemIdentity) (PullDetail, error) {
 		return PullDetail{
 			Pull:              &Pull{HeadSHA: b, ReviewDecision: "APPROVED", Repository: testRepository()},
 			ReadReviewThreads: true, DetailLoaded: true, DetailFetchedAt: "2026-12-19T01:02:03Z",
 			Events: []DetailEvent{current, old, old, {EventType: "review_comment"}},
 		}, nil
-	}})
+	}}
+	s := newMCPTestServer(t, backend)
 	item := itemRefInput{Type: "pr", Provider: "github", PlatformRepoID: 1001, Owner: "acme", Name: "widget", Number: 7}
 	for show, count := range map[bool]int{false: 0, true: 1} {
 		out, err := s.getItemContext(t.Context(), getItemContextInput{
@@ -34,12 +35,14 @@ func TestItemReviewEvidence(t *testing.T) {
 		assert.Equal(b, out.PullStatus.HeadSHA)
 		assert.Equal(&contextReviewEvidence{
 			ReadSupported: true, Incomplete: true,
-			Threads: []contextReviewThread{
+			Threads: []ReviewThread{
 				{ID: "10", DiffHeadSHA: a, Resolved: true, Revision: "stale"},
 				{ID: "2", DiffHeadSHA: b, Revision: "current"},
 			},
 		}, out.ReviewEvidence)
 	}
+
+	assert.Zero(t, backend.getPullsCalls)
 
 	item.Type = "issue"
 	_, err := s.getItemContext(t.Context(), getItemContextInput{Item: item, IncludeReviewEvidence: true})
@@ -50,15 +53,15 @@ func TestItemReviewEvidenceCoverage(t *testing.T) {
 	head := strings.Repeat("b", 40)
 	a := DetailEvent{EventType: "review_comment", ReviewThread: &ReviewThread{ID: "1", DiffHeadSHA: head}}
 	b := DetailEvent{EventType: "review_comment", ReviewThread: &ReviewThread{ID: "1", DiffHeadSHA: head, Resolved: true}}
-	empty := []contextReviewThread{}
-	observed := []contextReviewThread{{ID: "1", DiffHeadSHA: head, Revision: "current"}}
+	empty := []ReviewThread{}
+	observed := []ReviewThread{{ID: "1", DiffHeadSHA: head, Revision: "current"}}
 	const fetched = "2026-12-19T01:02:03Z"
 	for _, tc := range []struct {
 		name              string
 		supported, loaded bool
 		fetched           string
 		events            []DetailEvent
-		want              []contextReviewThread
+		want              []ReviewThread
 	}{
 		{"no review events", true, true, fetched, nil, empty},
 		{"ordinary comment", true, true, fetched, []DetailEvent{{EventType: "issue_comment"}}, empty},

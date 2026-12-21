@@ -274,12 +274,6 @@ func (i *ItemIdentity) UnmarshalJSON(data []byte) error {
 	return platform.UnmarshalKeyedJSON(data, (*plain)(i))
 }
 
-type ReviewThread struct {
-	ID          string
-	DiffHeadSHA string
-	Resolved    bool
-}
-
 type DetailEvent struct {
 	ReviewThread *ReviewThread
 	EventType    string

@@ -68,6 +68,7 @@ type repoNumberInput struct {
 	Owner        string `path:"owner"`
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
+	CacheControl string `header:"Cache-Control" hidden:"true"`
 }
 
 type getPullOutput = httpapi.BodyOutput[MergeRequestDetailResponse]
@@ -620,6 +621,7 @@ func (s *Handler) getPull(ctx context.Context, input *repoNumberInput) (*getPull
 	var body MergeRequestDetailResponse
 	var err error
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
+		item.CacheOnly = input.CacheControl == "only-if-cached"
 		body, err = s.GetProviderService(ctx, item)
 	} else {
 		body, err = s.GetService(ctx, item)
@@ -630,14 +632,7 @@ func (s *Handler) getPull(ctx context.Context, input *repoNumberInput) (*getPull
 	return &getPullOutput{Body: body}, nil
 }
 
-type pullDetailMode int
-
-const (
-	interactivePullDetail pullDetailMode = iota
-	cachedPullDetail
-)
-
-func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput, mode pullDetailMode) (*getPullOutput, error) {
+func (s *Handler) getPullRouteCore(ctx context.Context, input ItemIdentity) (*getPullOutput, error) {
 	repo, err := s.lookupRepoByProviderRoute(
 		ctx, input.Provider, input.PlatformHost, input.Owner, input.Name,
 	)
@@ -652,11 +647,11 @@ func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput, 
 		return nil, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
 	}
 
-	body, err := s.buildPullDetailResponse(ctx, mr, mode)
+	body, err := s.buildPullDetailResponse(ctx, mr, input.CacheOnly)
 	if err != nil {
 		return nil, err
 	}
-	if mode == interactivePullDetail {
+	if !input.CacheOnly {
 		s.recordHotView(mr.ID, s.now().UTC())
 	}
 
@@ -666,7 +661,7 @@ func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput, 
 func (s *Handler) buildPullDetailResponse(
 	ctx context.Context,
 	mr *db.MergeRequest,
-	mode pullDetailMode,
+	cacheOnly bool,
 ) (MergeRequestDetailResponse, error) {
 	events, err := s.db.ListMREvents(ctx, mr.ID)
 	if err != nil {
@@ -694,7 +689,7 @@ func (s *Handler) buildPullDetailResponse(
 	}
 	// Viewer-specific operations can trigger a provider refresh on a cache miss.
 	var ref httpapi.RepoRefResponse
-	if mode == cachedPullDetail {
+	if cacheOnly {
 		ref = s.repoRefFromRepo(*repo)
 	} else {
 		ref = s.repoRefWithMergeRequestOperations(ctx, *repo, *mr)
@@ -803,7 +798,7 @@ func (s *Handler) BuildDetail(
 	ctx context.Context,
 	mr *db.MergeRequest,
 ) (MergeRequestDetailResponse, error) {
-	return s.buildPullDetailResponse(ctx, mr, interactivePullDetail)
+	return s.buildPullDetailResponse(ctx, mr, false)
 }
 
 // overrideMergeableStateForStackConflict reports a PR blocked by a
@@ -1087,7 +1082,7 @@ func (s *Handler) editPRContent(
 		return nil, httpapi.Internal("re-read pull request failed")
 	}
 
-	body, err := s.buildPullDetailResponse(ctx, mr, interactivePullDetail)
+	body, err := s.buildPullDetailResponse(ctx, mr, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2952,13 +2947,7 @@ func previewMediaType(path string, data []byte) string {
 
 // --- Files (lightweight) ---
 
-type getFilesInput struct {
-	Provider     string `path:"provider"`
-	PlatformHost string
-	Owner        string `path:"owner"`
-	Name         string `path:"name"`
-	Number       int    `path:"number"`
-}
+type getFilesInput = repoNumberInput
 
 type getFilesOutput = httpapi.BodyOutput[filesResponse]
 

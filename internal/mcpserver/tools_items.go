@@ -87,7 +87,7 @@ func (s *Server) registerItemTools() {
 	}, wrapTool(s.listPullContexts))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_get_item_context",
-		Description: "Cached status, checks, reviews and comments for one PR or issue; use it instead of gh pr view, gh pr checks or gh issue view. For PRs, include_review_evidence compares observed inline threads with the cached head regardless of event limits. detail_fetched_at dates only the PR. Thread freshness and review completion are unverified. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
+		Description: "Cached status, checks, reviews and comments for one PR or issue; use it instead of gh pr view, gh pr checks or gh issue view. For PRs, include_review_evidence compares inline threads with the cached head even when events are limited or off. detail_fetched_at cannot confirm thread freshness or review completion. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
 	}, wrapTool(s.getItemContext))
 }
 

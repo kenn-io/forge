@@ -320,8 +320,9 @@ func (c *kataDaemonClient) IssueDetail(
 	if err != nil {
 		return nil, err
 	}
-	if err := c.requireSuccess("issue detail", result.status); err != nil {
-		return nil, err
+	// A partial response may still be valid JSON but omit relationships.
+	if result.status != http.StatusOK {
+		return nil, fmt.Errorf("kata daemon %q issue detail returned HTTP %d", c.daemon.ID, result.status)
 	}
 	if !jsontext.Value(result.body).IsValid() {
 		return nil, fmt.Errorf("decode Kata daemon %q issue detail response: invalid JSON", c.daemon.ID)

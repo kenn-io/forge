@@ -408,10 +408,16 @@ func (h *Handler) resolveProviderKataLinkSubject(
 	if err != nil {
 		return db.KataLinkSubject{}, httpapi.ProviderRouteLookupError(err)
 	}
+	return h.providerSubjectByRepoID(ctx, kind, repo.ID, number)
+}
+
+func (h *Handler) providerSubjectByRepoID(
+	ctx context.Context, kind db.KataLinkSubjectKind, repoID int64, number int,
+) (db.KataLinkSubject, error) {
 	var externalID string
 	switch kind {
 	case db.KataLinkSubjectIssue:
-		issue, err := h.db.GetVisibleIssueByRepoIDAndNumber(ctx, repo.ID, number)
+		issue, err := h.db.GetVisibleIssueByRepoIDAndNumber(ctx, repoID, number)
 		if err != nil {
 			return db.KataLinkSubject{}, httpapi.Internal("get issue failed")
 		}
@@ -420,7 +426,7 @@ func (h *Handler) resolveProviderKataLinkSubject(
 		}
 		externalID = strings.TrimSpace(issue.PlatformExternalID)
 	case db.KataLinkSubjectPullRequest:
-		pull, err := h.db.GetVisibleMergeRequestByRepoIDAndNumber(ctx, repo.ID, number)
+		pull, err := h.db.GetVisibleMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 		if err != nil {
 			return db.KataLinkSubject{}, httpapi.Internal("get pull request failed")
 		}
@@ -439,6 +445,6 @@ func (h *Handler) resolveProviderKataLinkSubject(
 		)
 	}
 	return db.KataLinkSubject{
-		Kind: kind, RepoID: repo.ID, ProviderItemExternalID: externalID,
+		Kind: kind, RepoID: repoID, ProviderItemExternalID: externalID,
 	}, nil
 }

@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"go.kenn.io/forge/internal/db"
+	katacatalog "go.kenn.io/forge/internal/kata"
 	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/kata"
 	"go.kenn.io/forge/internal/server/mcpapi"
 	"go.kenn.io/forge/internal/server/providerapi"
 	"go.kenn.io/forge/internal/server/worklistapi"
@@ -44,6 +47,46 @@ func (b mcpBackend) GetWorklist(ctx context.Context, id int64) (mcpserver.Workli
 		return mcpserver.Worklist{}, mcpapi.McpBackendError(err)
 	}
 	return mcpapi.McpWorklist(worklist), nil
+}
+
+// CheckWorklistKata never substitutes a spoke's local daemon or provider
+// rows for the hub's direct links.
+func (b mcpBackend) CheckWorklistKata(
+	ctx context.Context, checks []mcpserver.WorklistKataCheck,
+) ([]katacatalog.WorklistEvidence, error) {
+	var out []katacatalog.WorklistEvidence
+	if b.server.providerSource != nil || b.server.kataAPI == nil {
+		reason := "unavailable"
+		if b.server.providerSource != nil {
+			reason = "hub_required"
+		}
+		out = make([]katacatalog.WorklistEvidence, len(checks))
+		for i, check := range checks {
+			out[i] = katacatalog.UnknownWorklistEvidence(reason, check.Requires)
+		}
+	} else {
+		requests := make([]kata.WorklistCheck, len(checks))
+		for i, check := range checks {
+			requests[i] = kata.WorklistCheck{DaemonID: check.DaemonID, Task: check.Task, Requires: check.Requires}
+			if check.MissingLive {
+				continue
+			}
+			repo, err := b.resolveRepository(ctx, check.Item.Repository())
+			if err != nil {
+				continue
+			}
+			requests[i].Subject = db.WorkspaceSubjectKey{RepoID: repo.ID, ItemType: check.Item.Type, ItemNumber: check.Item.Number}
+		}
+		out = b.server.kataAPI.CheckWorklist(ctx, requests)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	now := b.server.now().UTC().Format(time.RFC3339)
+	for i := range out {
+		out[i].ObservedAt = now
+	}
+	return out, nil
 }
 
 func (b mcpBackend) ListWorklists(

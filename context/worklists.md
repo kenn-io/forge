@@ -21,7 +21,28 @@ through.
   owner/name alone (`context/platform-sync-invariants.md`); a link naming only
   owner/name is resolved to stable identity before writing.
 - Worklists cover pull requests and issues from every supported provider.
-  Kata tasks are out of scope for now.
+  Kata tasks stay in Kata. An agent may check a provider item's direct Kata
+  link when reading a saved list.
+
+## Optional Kata evidence
+
+Pass `kata_checks` to `kenn_forge_get_worklist` on the owning node. Each check
+takes the keyed `item`, `daemon_id`, `project_uid`, `issue_uid`, and `requires`
+with expected direct `{project_uid, issue_uid}` pairs on the daemon. Supply
+full uppercase UIDs and use `[]` for a known root. Source expectations
+independently. A credential can hide a link absent from both sets.
+
+- Checked rows gain `kata_evidence` with `links_match`, an `unexpected_links`
+  count and `requires` in input order. Only expected visible incoming `blocks`
+  links get status, closure reason, evidence presence and dispute flags.
+- `ready` records Kata project ready membership. `same_revision` compares
+  `ready_revision` with issue `revision`. Ownership, lease and pending lease
+  presence, and attention are separate observations. Omitted claim fields do
+  not prove availability. A read-only daemon may withhold these fields.
+- Missing facts are unknown or inapplicable. Check `unknown_reason` on both
+  task and prerequisites. Spokes report `hub_required` on successful hub reads.
+- Checks share bounded reads within one request and leave the saved list and
+  marks intact. Generated apps and ordinary reads stay cache-only.
 
 ## Freshness
 

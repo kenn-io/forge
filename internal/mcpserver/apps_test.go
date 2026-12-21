@@ -77,3 +77,19 @@ func TestAppToolKeepsTypedCacheFailure(t *testing.T) {
 	require.True(t, result.IsError)
 	assert.Contains(t, result.Meta, toolErrorMetaKey)
 }
+
+func TestAppRejectsWorklistKataChecks(t *testing.T) {
+	calls := 0
+	backend := &fakeBackend{getWorklistFn: func(context.Context, int64) (Worklist, error) {
+		calls++
+		return Worklist{}, nil
+	}}
+	for _, key := range []string{"kata_checks", "KATA_CHECKS"} {
+		_, err := CallAppTool(t.Context(), backend, "kenn_forge_get_worklist", map[string]any{"worklist_id": 1, key: []any{}})
+		require.Error(t, err)
+	}
+	assert.Zero(t, calls)
+	_, err := CallAppTool(t.Context(), backend, "kenn_forge_get_worklist", map[string]any{"worklist_id": 1})
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+}

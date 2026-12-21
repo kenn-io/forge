@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/kata"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/worklist"
 )
@@ -27,6 +28,7 @@ type ProviderBackend interface {
 
 	PutWorklist(context.Context, WorklistPut) (WorklistPutResult, error)
 	GetWorklist(context.Context, int64) (Worklist, error)
+	CheckWorklistKata(context.Context, []WorklistKataCheck) ([]kata.WorklistEvidence, error)
 	ListWorklists(context.Context, bool) ([]WorklistSummary, error)
 	DismissWorklist(context.Context, int64) (WorklistDismissal, error)
 	ClearWorklistMarks(context.Context, int64) (WorklistMarksCleared, error)
@@ -437,6 +439,8 @@ type WorklistItem struct {
 	// HandledAt is when the maintainer marked the item handled; nil when
 	// unhandled. It is independent of freshness.
 	HandledAt *string `json:"handled_at"`
+	// KataEvidence is present only for explicitly checked rows.
+	KataEvidence *kata.WorklistEvidence `json:"kata_evidence,omitempty"`
 }
 
 type WorklistItemState struct {

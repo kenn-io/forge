@@ -7,11 +7,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/kata"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/worklist"
 )
@@ -375,4 +377,94 @@ func TestPutWorklistRejectsInvalidRouteOnlyListBeforeResolvingRoutes(t *testing.
 	assert.Equal(t, "invalid_request", backendErr.Kind)
 	assert.Equal(t, "items", backendErr.Details["field"])
 	assert.Zero(t, lookups)
+}
+
+func TestGetWorklistKataChecks(t *testing.T) {
+	const project = "01J00000000000000000000001"
+	const task = "01J00000000000000000000002"
+	item := testItemIdentity("issue", 7)
+	item.Provider, item.PlatformHost = "bitbucket", "bitbucket.org"
+	item.RepoKey = platform.RepositoryUUIDKey(uuid.MustParse("5f0c6a1e-2b7d-4c3a-9e8f-0a1b2c3d4e5f"))
+	handled := "2026-03-05T00:00:00Z"
+	calls := 0
+	backend := &fakeBackend{
+		getWorklistFn: func(context.Context, int64) (Worklist, error) {
+			return Worklist{Items: []WorklistItem{
+				{Item: testItemIdentity("pr", 7)},
+				{Item: item, Section: "Waiting", HandledAt: &handled, Snapshot: WorklistItemState{State: "closed"}, Live: &WorklistItemState{State: "closed"}},
+			}}, nil
+		},
+		checkWorklistKataFn: func(_ context.Context, checks []WorklistKataCheck) ([]kata.WorklistEvidence, error) {
+			calls++
+			assert.Equal(t, []WorklistKataCheck{{Item: item, DaemonID: "primary", Task: kata.TaskKey{ProjectUID: project, IssueUID: task}, Requires: []kata.TaskKey{}}}, checks)
+			return []kata.WorklistEvidence{{Ready: new(false), LinksMatch: new(true), Requires: []kata.PrerequisiteEvidence{}}}, nil
+		},
+	}
+	session := connectMCPTestSession(t, newMCPTestServer(t, backend))
+	read := func(checks ...any) *mcp.CallToolResult {
+		t.Helper()
+		arguments := map[string]any{"worklist_id": 5}
+		if checks != nil {
+			arguments["kata_checks"] = checks
+		}
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kenn_forge_get_worklist", Arguments: arguments})
+		require.NoError(t, err)
+		return result
+	}
+	assert := assert.New(t)
+	ordinary := read()
+	require.False(t, ordinary.IsError)
+	assert.NotContains(ordinary.Content[0].(*mcp.TextContent).Text, "kata_evidence")
+	assert.Zero(calls)
+	check := map[string]any{"item": item, "daemon_id": "primary", "project_uid": project, "issue_uid": task, "requires": []any{}}
+	checked := read(check)
+	require.False(t, checked.IsError, "%v", checked.Content)
+	raw, err := json.Marshal(checked.StructuredContent)
+	require.NoError(t, err)
+	var got Worklist
+	require.NoError(t, json.Unmarshal(raw, &got))
+	require.Len(t, got.Items, 2)
+	assert.Nil(got.Items[0].KataEvidence)
+	row := got.Items[1]
+	require.NotNil(t, row.KataEvidence)
+	assert.Equal(new(false), row.KataEvidence.Ready)
+	assert.Equal("Waiting", row.Section)
+	assert.Equal("closed", row.Snapshot.State)
+	assert.Equal(&handled, row.HandledAt)
+	assert.JSONEq(string(raw), checked.Content[0].(*mcp.TextContent).Text)
+	require.True(t, read(check, check).IsError)
+	for _, tc := range []struct {
+		key   string
+		value any
+	}{
+		{"item", testItemIdentity("pr", 8)},
+		{"item", map[string]any{"type": "issue", "provider": "bitbucket", "owner": "acme", "name": "widget", "number": 7}},
+		{"issue_uid", "short"},
+		{"issue_uid", strings.ToLower(task)},
+		{"daemon_id", " "},
+		{"requires", []kata.TaskKey{{ProjectUID: project, IssueUID: project}, {ProjectUID: project, IssueUID: project}}},
+		{"requires", nil},
+		{"requires", []kata.TaskKey{{ProjectUID: project, IssueUID: task}}},
+	} {
+		original := check[tc.key]
+		check[tc.key] = tc.value
+		result := read(check)
+		assert.True(result.IsError, "%s: %v", tc.key, result.Content)
+		check[tc.key] = original
+	}
+	delete(check, "requires")
+	assert.True(read(check).IsError)
+	assert.Equal(1, calls)
+}
+
+func FuzzWorklistKataUID(f *testing.F) {
+	f.Add("01J00000000000000000000001")
+	f.Add("01j00000000000000000000001")
+	f.Add("81J00000000000000000000001")
+	f.Add("01J0000000000000000000000I")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, uid string) {
+		valid := len(uid) == 26 && uid[0] >= '0' && uid[0] <= '7' && strings.Trim(uid, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") == ""
+		assert.Equal(t, valid, fullKataUID(uid))
+	})
 }

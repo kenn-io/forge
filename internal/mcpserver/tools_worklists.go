@@ -47,7 +47,10 @@ func (s *Server) registerWorklistTools() {
 	}, wrapTool(s.putWorklist))
 	addTool(s.mcp, &mcp.Tool{
 		Name: "kenn_forge_get_worklist", OutputSchema: map[string]any{"type": "object"},
-		Description: "Read a worklist: its recipe, each item's freshness (fresh, changed or gone; a PR in a merge queue is gone) and handled marks. To refresh, rerun the recipe's searches and put the whole list again.",
+		Description: "Read a worklist's recipe, freshness and handled marks. A queued PR counts as gone. " +
+			"On the owner, optional kata_checks add direct link, prerequisite and ready revision evidence for keyed items. " +
+			"Pass full uppercase UIDs and expected direct prerequisites. Missing facts are unknown. " +
+			"To refresh the saved list, rerun the recipe's searches and put the whole list again.",
 	}, wrapTool(s.getWorklist))
 	addTool(s.mcp, &mcp.Tool{
 		Name: "kenn_forge_list_worklists", OutputSchema: map[string]any{"type": "object"},
@@ -111,13 +114,6 @@ func (s *Server) putWorklist(ctx context.Context, in putWorklistInput) (Worklist
 		return WorklistPutResult{}, err
 	}
 	return s.backend.PutWorklist(ctx, put)
-}
-
-func (s *Server) getWorklist(ctx context.Context, in worklistIDInput) (Worklist, error) {
-	if in.WorklistID <= 0 {
-		return Worklist{}, FieldError("worklist_id", "worklist_id is required")
-	}
-	return s.backend.GetWorklist(ctx, in.WorklistID)
 }
 
 func (s *Server) listWorklists(ctx context.Context, in listWorklistsInput) (listWorklistsOutput, error) {

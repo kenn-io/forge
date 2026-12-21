@@ -7,11 +7,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/kata"
 	"go.kenn.io/forge/platform"
 )
 
 type fakeBackend struct {
 	lookupWorkspacesFn           func(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
+	checkWorklistKataFn          func(context.Context, []WorklistKataCheck) ([]kata.WorklistEvidence, error)
 	kataTargetsAvailableFn       func() bool
 	addWorkspaceTargetFn         func(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	listWorkspaceTargetsFn       func(context.Context, string) (WorkspaceTargets, error)
@@ -68,6 +70,13 @@ func (b *fakeBackend) GetWorklist(ctx context.Context, id int64) (Worklist, erro
 		return b.getWorklistFn(ctx, id)
 	}
 	return Worklist{}, nil
+}
+
+func (b *fakeBackend) CheckWorklistKata(ctx context.Context, checks []WorklistKataCheck) ([]kata.WorklistEvidence, error) {
+	if b.checkWorklistKataFn != nil {
+		return b.checkWorklistKataFn(ctx, checks)
+	}
+	return nil, nil
 }
 
 func (b *fakeBackend) ListWorklists(ctx context.Context, includeDismissed bool) ([]WorklistSummary, error) {

@@ -69,7 +69,13 @@ func CallAppTool(ctx context.Context, backend Backend, name string, arguments ma
 	case "kenn_forge_list_repos", "kenn_forge_list_pull_contexts", "kenn_forge_get_item_context",
 		"kenn_forge_list_activity", "kenn_forge_search_items", "kenn_forge_find_review_candidates",
 		"kenn_forge_get_stack_context",
-		"kenn_forge_list_worklists", "kenn_forge_get_worklist":
+		"kenn_forge_list_worklists":
+	case "kenn_forge_get_worklist":
+		for field := range arguments {
+			if strings.EqualFold(field, "kata_checks") {
+				return nil, &Error{Kind: "forbidden", Message: "generated apps cannot request fresh Kata evidence"}
+			}
+		}
 	default:
 		return nil, &Error{Kind: "forbidden", Message: "generated apps may only call cached Forge read tools"}
 	}

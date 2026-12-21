@@ -6,6 +6,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
+	katacatalog "go.kenn.io/forge/internal/kata"
 	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -269,6 +272,10 @@ func TestFederatedWorklistsHaveOneHubOwner(t *testing.T) {
 	assert.Equal("Merge today", listed[0].Title)
 	read, err := nodeB.MCPBackend().GetWorklist(t.Context(), put.WorklistID)
 	require.NoError(err)
+	rows, err := nodeB.MCPBackend().CheckWorklistKata(t.Context(), []mcpserver.WorklistKataCheck{{Item: worklistTestItem(repo, "pr", 42)}})
+	require.NoError(err)
+	require.Len(rows, 1)
+	assert.Equal("hub_required", rows[0].UnknownReason)
 	require.Len(read.Items, 1)
 	assert.Equal(worklistTestItem(repo, "pr", 42), read.Items[0].Item)
 	assert.Equal(new(7), read.Items[0].Score)
@@ -557,4 +564,86 @@ func TestWorklistItemsInUnconfiguredRepositoriesAreGone(t *testing.T) {
 	require.Len(read.Items, 2)
 	assert.Equal("gone", read.Items[0].Freshness)
 	assert.Nil(read.Items[0].Live)
+}
+
+func TestMCPWorklistKataEvidence(t *testing.T) { //nolint:paralleltest // t.Setenv writes KATA_HOME
+	const project = "01J00000000000000000000001"
+	const task = "01J00000000000000000000002"
+	var calls atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, http.MethodGet, r.Method)
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/api/v1/issues/" + task:
+			_, _ = w.Write([]byte(`{"issue":{"uid":"` + task + `","project_uid":"` + project + `","project_id":7,"revision":2,"status":"open","body":"private"},"links":[]}`))
+		case "/api/v1/projects/7/ready":
+			_, _ = w.Write([]byte(`{"issues":[]}`))
+		default:
+			assert.Fail(t, "unexpected request", r.URL.Path)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname = \"primary\"\nurl = \""+daemon.URL+"\"\n"), 0o600))
+	srv, database, _ := setupTestServer(t)
+	ctx := t.Context()
+	serverfake.SeedPR(t, database, "acme", "widget", 42, func(pr *db.MergeRequest) { pr.PlatformExternalID = "external" })
+	repo, err := database.GetRepoByIdentity(ctx, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	require.NotNil(t, repo)
+	item := worklistTestItem(repo, "pr", 42)
+	backend := srv.MCPBackend()
+	put, err := backend.PutWorklist(ctx, mcpserver.WorklistPut{Title: "Review", Items: []mcpserver.WorklistPutItem{{Item: item}}})
+	require.NoError(t, err)
+	_, err = database.CreateKataIssueLink(ctx, db.KataIssueLink{
+		Subject:  db.KataLinkSubject{Kind: db.KataLinkSubjectPullRequest, RepoID: repo.ID, ProviderItemExternalID: "external"},
+		DaemonID: "primary", ProjectUID: project, IssueUID: task,
+	})
+	require.NoError(t, err)
+	before := countWorklistChangedEvents(t, srv)
+	list, err := backend.GetWorklist(ctx, put.WorklistID)
+	require.NoError(t, err)
+	assert := assert.New(t)
+	assert.Zero(calls.Load())
+	checks := []mcpserver.WorklistKataCheck{{
+		Item: item, DaemonID: "primary", Task: katacatalog.TaskKey{ProjectUID: project, IssueUID: task},
+	}}
+	rows, err := backend.CheckWorklistKata(ctx, checks)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Empty(rows[0].UnknownReason)
+	assert.Equal(new(false), rows[0].Ready)
+	assert.Equal(new(true), rows[0].LinksMatch)
+	_, err = time.Parse(time.RFC3339, rows[0].ObservedAt)
+	require.NoError(t, err)
+	assert.Equal(int32(3), calls.Load())
+	after, err := backend.GetWorklist(ctx, put.WorklistID)
+	require.NoError(t, err)
+	assert.Equal(list, after)
+	assert.Equal(before, countWorklistChangedEvents(t, srv))
+
+	// Displace the original repository between reading the list and checking
+	// its link. Even a matching link on the replacement must not be consulted.
+	replacement, err := database.ObserveRepository(ctx, db.RepoIdentity{
+		Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(2002),
+		Owner: "acme", Name: "widget",
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, repo.ID, replacement.Repository.ID)
+	serverfake.SeedPRForRepo(t, database, replacement.Repository.ID, "github.com", "acme", "widget", 42,
+		func(pr *db.MergeRequest) { pr.PlatformExternalID = "replacement" })
+	_, err = database.CreateKataIssueLink(ctx, db.KataIssueLink{
+		Subject:  db.KataLinkSubject{Kind: db.KataLinkSubjectPullRequest, RepoID: replacement.Repository.ID, ProviderItemExternalID: "replacement"},
+		DaemonID: "primary", ProjectUID: project, IssueUID: task,
+	})
+	require.NoError(t, err)
+	stale, err := backend.CheckWorklistKata(ctx, checks)
+	require.NoError(t, err)
+	require.Len(t, stale, 1)
+	assert.Equal("unavailable", stale[0].UnknownReason)
+	assert.Nil(stale[0].Ready)
+	assert.Equal(int32(3), calls.Load())
 }

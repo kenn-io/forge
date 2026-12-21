@@ -2175,13 +2175,14 @@ func TestListPullRequestsTitleContainsCasefolds(t *testing.T) { //nolint:tparall
 	t.Parallel()
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "owner", "repo")
-	insertTestMR(t, d, repoID, 1, "Straße repair", baseTime())
+	insertTestMR(t, d, repoID, 1, "Straße parser repair", baseTime())
 	insertTestMR(t, d, repoID, 5, "ΟΔΟΣΑ repair", baseTime())
 	for _, tc := range []struct {
 		query string
 		want  []int
 	}{
 		{"strasse", []int{1}},
+		{"strasse repair", []int{1}},
 		{"ΟΔΟΣ", []int{5}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
@@ -2200,7 +2201,7 @@ func TestListIssuesTitleContainsCasefolds(t *testing.T) { //nolint:tparallel // 
 	t.Parallel()
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "owner", "repo")
-	insertTestIssue(t, d, repoID, 1, "Straße repair", baseTime())
+	insertTestIssue(t, d, repoID, 1, "Straße parser repair", baseTime())
 	insertTestIssue(t, d, repoID, 2, "ÉQUIPE dashboard", baseTime().Add(time.Minute))
 	insertTestIssue(t, d, repoID, 3, "Newer unrelated issue", baseTime().Add(2*time.Minute))
 	for _, tc := range []struct {
@@ -2208,6 +2209,7 @@ func TestListIssuesTitleContainsCasefolds(t *testing.T) { //nolint:tparallel // 
 		want  []int
 	}{
 		{"strasse", []int{1}},
+		{"strasse repair", []int{1}},
 		{"équipe", []int{2}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {

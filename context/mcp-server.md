@@ -137,8 +137,6 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   plus `io.kenn.forge/error` metadata; never reduce typed failures to message-only errors (`internal/mcpserver/tools_read.go::wrapTool`).
 - Failed calls carry no `structuredContent`, which clients read as a real empty result; partial
   evidence belongs in error details (`internal/mcpserver/server.go::omitErrorStructuredContent`).
-- Diff summaries and exports identify the cached PR comparison in `revision`. Compare
-  `diff_file.sha256` to the bytes you actually review. A later read can see a different snapshot.
 - Each full-diff handoff stays within 10 MiB; the temp store is LRU-bounded by
   `[mcp].diff_cache_mb`, and returned paths may be replaced or evicted by any later write.
 - Stage diff replacements fully before touching published state: a failed write never removes the
@@ -157,12 +155,6 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   (`internal/server/kata/workspace.go::Handler.createKataWorkspace`).
 - Readiness waits and input-not-ready retries use the shared handoff package, the same one the
   workspace agent-handoff endpoint uses (`internal/workspace/agenthandoff/agenthandoff.go::Deliver`).
-- For a PR handoff or follow-up, pass the diff's `revision` as `expected_revision`. Forge checks
-  the primary PR before workspace creation, launch and each send. This checks cached observations
-  only. Verify provider freshness and the actual checkout separately before acting.
-- Keep the same revision on resume. On a revision error, stop and inspect the reported IDs
-  and initial-message state. Launch may have delivered a prompt. Runtime status alone cannot
-  identify the prompt. Reconcile any lost reply before another attempt.
 - A resume names the existing workspace and runtime, repeats the same target and prompt through the
   duplicate guard, and never launches another agent.
 - Ambiguous workspace or runtime mutations are never retried or cleaned up. Only the exact

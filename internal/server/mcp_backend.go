@@ -279,27 +279,17 @@ func (b mcpBackend) GetPulls(
 
 func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDetail {
 	out := mcpserver.PullDetail{
-		PlatformBaseSHA: detail.PlatformBaseSHA, DiffHeadSHA: detail.DiffHeadSHA, MergeBaseSHA: detail.MergeBaseSHA,
 		DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt,
 		Workspace: mcpapi.McpWorkspaceRef(detail.Workspace),
 		Events:    make([]mcpserver.DetailEvent, 0, len(detail.Events)),
 		Checks:    make([]mcpserver.Check, 0, len(detail.Checks)),
 	}
 	if detail.MergeRequest != nil {
-		out.DiffBaseSHA = detail.MergeRequest.DiffBaseSHA
-		// A hub omits nested diff SHAs. For open and closed PRs only,
-		// verifiedReviewedHeadSHA checks both sides against the provider
-		// snapshot. Merged PRs ignore base drift, so leave those unknown.
-		state := detail.MergeRequest.State
-		if out.DiffBaseSHA == "" && (state == db.MergeRequestStateOpen || state == db.MergeRequestStateClosed) &&
-			detail.ReviewedHeadSHA != "" && detail.ReviewedHeadSHA == detail.DiffHeadSHA && detail.DiffHeadSHA == detail.PlatformHeadSHA {
-			out.DiffBaseSHA = detail.PlatformBaseSHA
-		}
 		pull := mcpserver.Pull{
 			Labels:         mcpapi.McpLabelNames(detail.MergeRequest.Labels),
 			MergeableState: detail.MergeRequest.MergeableState,
 			ReviewDecision: detail.MergeRequest.ReviewDecision,
-			CIStatus:       detail.MergeRequest.CIStatus, HeadSHA: detail.PlatformHeadSHA,
+			CIStatus:       detail.MergeRequest.CIStatus, HeadSHA: detail.MergeRequest.PlatformHeadSHA,
 			Number: detail.MergeRequest.Number, Title: detail.MergeRequest.Title,
 			State: string(detail.MergeRequest.State), Author: detail.MergeRequest.Author,
 			URL: detail.MergeRequest.URL, IsDraft: detail.MergeRequest.IsDraft,
@@ -396,32 +386,18 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	var snapshot pullapi.DiffProvenance
-	var diff mcpserver.Diff
 	if includePatches {
-		result, provenance, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
+		result, shas, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {
 			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 		}
-		snapshot = provenance
-		diff.Stale, diff.Files = result.Stale, mcpapi.McpDiffFiles(result.Files)
-	} else {
-		result, provenance, err := pulls.GetFilesService(ctx, identity)
-		if err != nil {
-			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
-		}
-		snapshot = provenance
-		diff.Stale, diff.Files = result.Stale, mcpapi.McpDiffFiles(result.Files)
+		return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
 	}
-	if snapshot.Repository.Key != resolved.Repo.Key ||
-		snapshot.Repository.Provider != item.Provider || snapshot.Repository.PlatformHost != item.PlatformHost {
-		return mcpserver.Diff{}, mcpapi.McpRepositoryIdentityChangedError()
+	result, shas, err := pulls.GetFilesService(ctx, identity)
+	if err != nil {
+		return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 	}
-	item.RepoKey = snapshot.Repository.Key
-	shas := snapshot.SHAs
-	diff.Revision = mcpserver.NewDiffRevision(item, shas.DiffHeadSHA, shas.DiffBaseSHA, shas.MergeBaseSHA)
-	diff.PlatformHeadSHA, diff.PlatformBaseSHA = shas.PlatformHeadSHA, shas.PlatformBaseSHA
-	return diff, nil
+	return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
 }
 
 func (b mcpBackend) GetPullStack(
@@ -616,24 +592,19 @@ func (b mcpBackend) SubmitAgentMessage(
 	result, err := b.server.workspaceAPI.SubmitAgentMessageService(
 		ctx, req.WorkspaceID, req.RuntimeSessionKey, req.Message,
 	)
+	if errors.Is(err, workspaceapi.ErrInitialMessageInputModeNotReady) {
+		return mcpserver.AgentMessageResult{}, &mcpserver.Error{
+			Kind: "unavailable", Code: mcpserver.ErrorCodeInitialMessageInputModeNotReady,
+			Message: err.Error(), Retryable: true,
+		}
+	}
 	if err != nil {
-		return mcpserver.AgentMessageResult{}, mcpAgentMessageError(err)
+		return mcpserver.AgentMessageResult{}, mcpapi.McpBackendError(err)
 	}
 	return mcpserver.AgentMessageResult{
 		TargetKey: result.TargetKey, MessageBytes: result.MessageBytes,
 		SubmittedAt: result.SubmittedAt,
 	}, nil
-}
-
-func mcpAgentMessageError(err error) error {
-	if errors.Is(err, workspaceapi.ErrInitialMessageInputModeNotReady) {
-		return &mcpserver.Error{
-			Kind: "unavailable", Code: mcpserver.ErrorCodeInitialMessageInputModeNotReady,
-			Message: err.Error(), Retryable: true,
-		}
-	}
-	// An internal error may follow a partial write or a lost reply.
-	return mcpapi.McpBackendMutationError(err)
 }
 
 func (b mcpBackend) SubmitInitialMessage(

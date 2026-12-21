@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/worklist"
 )
@@ -292,11 +293,7 @@ type Check struct {
 }
 
 type PullDetail struct {
-	DiffBaseSHA     string
-	PlatformBaseSHA string
-	DiffHeadSHA     string
-	MergeBaseSHA    string
-	Pull            *Pull
+	Pull *Pull
 	// MergeQueueTarget is set when merging the pull request adds it to its
 	// base branch's merge queue.
 	MergeQueueTarget *MergeQueueTarget
@@ -317,11 +314,9 @@ type IssueDetail struct {
 }
 
 type Diff struct {
-	Revision        DiffRevision
-	PlatformHeadSHA string
-	PlatformBaseSHA string
-	Stale           bool
-	Files           []DiffFile
+	SHAs  db.DiffSHAs
+	Stale bool
+	Files []DiffFile
 }
 
 type DiffFile struct {
@@ -498,7 +493,6 @@ type WorkspaceAgentSession struct {
 }
 
 type Workspace struct {
-	PrimaryPR    *ItemIdentity
 	ID           string
 	Status       string
 	Created      bool

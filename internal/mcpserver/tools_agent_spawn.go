@@ -44,12 +44,11 @@ type adHocWorkspaceSource struct {
 }
 
 type spawnWorkspaceWithAgentInput struct {
-	ExpectedRevision *DiffRevision         `json:"expected_revision,omitempty"`
-	Source           *workspaceSourceInput `json:"source,omitempty"`
-	Resume           *agentHandoffResume   `json:"resume,omitempty"`
-	AgentTarget      string                `json:"agent_target,omitempty" jsonschema:"omit for the most used agent"`
-	InitialMessage   string                `json:"initial_message"`
-	Timeout          string                `json:"timeout,omitempty"`
+	Source         *workspaceSourceInput `json:"source,omitempty"`
+	Resume         *agentHandoffResume   `json:"resume,omitempty"`
+	AgentTarget    string                `json:"agent_target,omitempty" jsonschema:"omit for the most used agent"`
+	InitialMessage string                `json:"initial_message"`
+	Timeout        string                `json:"timeout,omitempty"`
 }
 
 type agentHandoffResume struct {
@@ -71,7 +70,6 @@ type spawnedRuntime struct {
 }
 
 type spawnWorkspaceWithAgentOutput struct {
-	Revision       *DiffRevision             `json:"revision,omitempty"`
 	Stage          string                    `json:"stage"`
 	Source         *workspaceSourceInput     `json:"source,omitempty"`
 	Workspace      spawnedWorkspace          `json:"workspace"`
@@ -97,26 +95,20 @@ func (s *Server) spawnWorkspaceWithAgent(
 		}
 	}
 
-	out := spawnWorkspaceWithAgentOutput{Source: in.Source, Revision: in.ExpectedRevision}
+	out := spawnWorkspaceWithAgentOutput{Source: in.Source}
 	workspace, runtime, err := s.prepareAgentHandoff(ctx, in, &out)
 	if err != nil {
 		return out, err
 	}
 
 	messageStatus, err := s.submitInitialAgentMessage(
-		ctx, workspace, runtime, in.InitialMessage, in.ExpectedRevision,
+		ctx, workspace.ID, runtime.Key, runtime.TargetKey, in.InitialMessage,
 	)
 	if messageStatus.State != "" {
 		out.InitialMessage = &messageStatus
 	}
 	if err != nil {
-		failure := handoffFailure(ctx, err, out, "runtime_launched", "message_delivered")
-		// The launch used our prompt. On a rejected resume, a delivered
-		// status can belong to a different initial message on this runtime.
-		if in.ExpectedRevision != nil && (in.Resume != nil || messageStatus.State != "delivered") {
-			failure.Ambiguous = true
-		}
-		return out, failure
+		return out, handoffFailure(ctx, err, out, "runtime_launched", "message_delivered")
 	}
 	if messageStatus.State != "delivered" {
 		stateErr := &Error{
@@ -161,12 +153,6 @@ func validateSpawnWorkspaceInput(
 	if err != nil {
 		return in, 0, err
 	}
-	if in.ExpectedRevision != nil {
-		message, err = bindRevision(message, *in.ExpectedRevision)
-		if err != nil {
-			return in, 0, err
-		}
-	}
 	in.InitialMessage = message
 	if (in.Source == nil) == (in.Resume == nil) {
 		return in, 0, errors.New("provide exactly one of source or resume")
@@ -186,10 +172,6 @@ func validateSpawnWorkspaceInput(
 		return in, timeout, nil
 	}
 	in.Source.Type = strings.ToLower(strings.TrimSpace(in.Source.Type))
-	if in.ExpectedRevision != nil && (in.Source.Type != "item" || in.Source.Item == nil ||
-		!strings.EqualFold(strings.TrimSpace(in.Source.Item.Type), "pr")) {
-		return in, 0, FieldError("source", "expected_revision requires a PR source")
-	}
 	switch in.Source.Type {
 	case "item":
 		if in.Source.Item == nil || in.Source.AdHoc != nil || in.Source.Kata != nil {
@@ -251,7 +233,7 @@ func (s *Server) prepareAgentHandoff(
 		return Workspace{}, RuntimeSession{}, err
 	}
 
-	workspace, reused, err := s.resolveOrCreateWorkspace(ctx, *in.Source, in.ExpectedRevision)
+	workspace, reused, err := s.resolveOrCreateWorkspace(ctx, *in.Source)
 	if err != nil {
 		return Workspace{}, RuntimeSession{}, handoffFailure(
 			ctx, err, *out, "", "workspace_created",
@@ -271,9 +253,6 @@ func (s *Server) prepareAgentHandoff(
 		)
 	}
 	out.Stage = "workspace_ready"
-	if err := s.checkRevision(ctx, workspace.PrimaryPR, in.ExpectedRevision); err != nil {
-		return workspace, RuntimeSession{}, handoffFailure(ctx, err, *out, "workspace_ready", "runtime_launched")
-	}
 
 	runtime, err := s.backend.LaunchWorkspaceRuntime(ctx, workspace.ID, in.AgentTarget, in.InitialMessage)
 	if err != nil {
@@ -466,7 +445,7 @@ func (s *Server) defaultAgentTarget(
 
 func (s *Server) resolveOrCreateWorkspace(
 	ctx context.Context,
-	source workspaceSourceInput, expected *DiffRevision,
+	source workspaceSourceInput,
 ) (Workspace, bool, error) {
 	if source.Item != nil {
 		item, err := source.Item.normalize("source.item.")
@@ -475,7 +454,7 @@ func (s *Server) resolveOrCreateWorkspace(
 		}
 		switch item.Type {
 		case "pr":
-			return s.resolveOrCreatePRWorkspace(ctx, item, expected)
+			return s.resolveOrCreatePRWorkspace(ctx, item)
 		case "issue":
 			return s.resolveOrCreateIssueWorkspace(ctx, item)
 		}
@@ -497,9 +476,9 @@ func (s *Server) resolveOrCreateWorkspace(
 
 func (s *Server) resolveOrCreatePRWorkspace(
 	ctx context.Context,
-	item ItemIdentity, expected *DiffRevision,
+	item ItemIdentity,
 ) (Workspace, bool, error) {
-	detail, err := s.pullForHandoff(ctx, item, expected)
+	detail, err := s.backend.GetPull(ctx, item)
 	if err != nil {
 		return Workspace{}, false, err
 	}
@@ -513,7 +492,7 @@ func (s *Server) resolveOrCreatePRWorkspace(
 	if !isWorkspaceAlreadyExistsError(err) {
 		return Workspace{}, false, err
 	}
-	detail, readErr := s.pullForHandoff(ctx, item, expected)
+	detail, readErr := s.backend.GetPull(ctx, item)
 	if readErr != nil {
 		return Workspace{}, false, readErr
 	}
@@ -644,34 +623,20 @@ func (s *Server) agentHandoffPoller() agenthandoff.Poller {
 
 func (s *Server) submitInitialAgentMessage(
 	ctx context.Context,
-	workspace Workspace, runtime RuntimeSession,
-	message string, expected *DiffRevision,
+	workspaceID string,
+	runtimeSessionKey string,
+	targetKey string,
+	message string,
 ) (agentInitialMessageRow, error) {
-	var guardErr error
 	messageStatus, err := agenthandoff.Deliver(ctx, s.agentHandoffPoller(),
 		func(ctx context.Context) (InitialMessageStatus, error) {
-			guardErr = s.checkRevision(ctx, workspace.PrimaryPR, expected)
-			if guardErr != nil {
-				return InitialMessageStatus{}, guardErr
-			}
 			return s.backend.SubmitInitialMessage(ctx, InitialMessageRequest{
-				WorkspaceID: workspace.ID, RuntimeSessionKey: runtime.Key,
-				TargetKey: runtime.TargetKey, Message: message,
+				WorkspaceID: workspaceID, RuntimeSessionKey: runtimeSessionKey,
+				TargetKey: targetKey, Message: message,
 			})
 		},
-		func(err error) bool { return guardErr == nil && isInputModeNotReady(err) },
+		isInputModeNotReady,
 	)
-	if guardErr != nil {
-		// Launch may itself have sent the message. A runtime status is
-		// evidence only, never proof that this particular prompt matched.
-		statusCtx, cancel := context.WithTimeout(ctx, messageStatusRecoveryTimeout)
-		defer cancel()
-		status, statusErr := s.backend.GetInitialMessage(statusCtx, workspace.ID, runtime.Key)
-		if statusErr != nil {
-			status = InitialMessageStatus{}
-		}
-		return initialMessageStatusRow(status), guardErr
-	}
 	if err == nil {
 		return initialMessageStatusRow(messageStatus), nil
 	}
@@ -680,7 +645,7 @@ func (s *Server) submitInitialAgentMessage(
 		return initialMessageStatusRow(messageStatus), err
 	}
 	recoveredStatus, recoveryErr := s.recoverInitialMessageStatus(
-		ctx, workspace.ID, runtime.Key, backendErr,
+		ctx, workspaceID, runtimeSessionKey, backendErr,
 	)
 	if recoveryErr != nil {
 		return initialMessageStatusRow(messageStatus), recoveryErr

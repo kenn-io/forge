@@ -30,19 +30,17 @@ type listWorkspaceAgentSessionsInput struct {
 }
 
 type sendAgentMessageInput struct {
-	ExpectedRevision  *DiffRevision `json:"expected_revision,omitempty"`
-	WorkspaceID       string        `json:"workspace_id"`
-	RuntimeSessionKey string        `json:"runtime_session_key"`
-	Message           string        `json:"message"`
+	WorkspaceID       string `json:"workspace_id"`
+	RuntimeSessionKey string `json:"runtime_session_key"`
+	Message           string `json:"message"`
 }
 
 type sendAgentMessageOutput struct {
-	Revision          *DiffRevision `json:"revision,omitempty"`
-	WorkspaceID       string        `json:"workspace_id"`
-	RuntimeSessionKey string        `json:"runtime_session_key"`
-	TargetKey         string        `json:"target_key"`
-	MessageBytes      int           `json:"message_bytes"`
-	SubmittedAt       string        `json:"submitted_at"`
+	WorkspaceID       string `json:"workspace_id"`
+	RuntimeSessionKey string `json:"runtime_session_key"`
+	TargetKey         string `json:"target_key"`
+	MessageBytes      int    `json:"message_bytes"`
+	SubmittedAt       string `json:"submitted_at"`
 }
 
 type agentInitialMessageRow struct {
@@ -89,12 +87,12 @@ func (s *Server) registerAgentTools() {
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Send to a live agent without launching. expected_revision checks the primary PR against cached data. Inspect failures before sending again.",
+		Description: "Send a follow-up message to a live agent runtime; never launches one.",
 	}, wrapTool(s.sendAgentMessage))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_spawn_workspace_with_agent",
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Create or reuse a workspace for a PR, issue, Kata task (source.type kata, same IDs as kenn_forge_add_workspace_kata_target) or ad-hoc branch, launch one coding agent with one initial message, and wait for its session. For PRs, pass the cached diff revision as expected_revision. Stop on revision errors and inspect delivery status. An invalid_request, not_found or tool_error error without workspace_id and not ambiguous launched nothing: fix the input and retry. After a timeout or any other failure, never repeat a source call: each one launches a runtime. If the error has workspace_id and runtime_session_key, call again with resume, agent_target set to its target_key, and the same initial_message and expected_revision. Without them, for a PR or issue get the workspace from kenn_forge_get_item_context, check kenn_forge_list_workspace_agent_sessions at most twice, then resume or report it; for a Kata task or ad-hoc work report the outcome as unknown. Report the returned IDs. Do not register the handed-off item in your workspace.",
+		Description: "Create or reuse a workspace for a PR, issue, Kata task (source.type kata, same IDs as kenn_forge_add_workspace_kata_target) or ad-hoc branch, launch one coding agent with one initial message, and wait for its session. An invalid_request, not_found or tool_error error without workspace_id and not ambiguous launched nothing: fix the input and retry. After a timeout or any other failure, never repeat a source call: each one launches a runtime. If the error has workspace_id and runtime_session_key, call again with resume, agent_target set to its target_key, and the same initial_message. Without them, for a PR or issue get the workspace from kenn_forge_get_item_context, check kenn_forge_list_workspace_agent_sessions at most twice, then resume or report it; for a Kata task or ad-hoc work report the outcome as unknown. Report the returned IDs. Do not register the handed-off item in your workspace.",
 	}, wrapTool(s.spawnWorkspaceWithAgent))
 }
 
@@ -114,23 +112,6 @@ func (s *Server) sendAgentMessage(
 	if !liveAgent {
 		return sendAgentMessageOutput{}, errors.New("runtime session is not a live coding agent")
 	}
-	if in.ExpectedRevision != nil {
-		message, err := normalizeSpawnInitialMessage(in.Message)
-		if err != nil {
-			return sendAgentMessageOutput{}, FieldError("message", "message must be non-blank UTF-8")
-		}
-		in.Message, err = bindRevision(message, *in.ExpectedRevision)
-		if err != nil {
-			return sendAgentMessageOutput{}, err
-		}
-		workspace, err := s.backend.GetWorkspace(ctx, workspaceID)
-		if err != nil {
-			return sendAgentMessageOutput{}, err
-		}
-		if err := s.checkRevision(ctx, workspace.PrimaryPR, in.ExpectedRevision); err != nil {
-			return sendAgentMessageOutput{}, err
-		}
-	}
 	result, err := s.backend.SubmitAgentMessage(ctx, AgentMessageRequest{
 		WorkspaceID: workspaceID, RuntimeSessionKey: runtimeSessionKey, Message: in.Message,
 	})
@@ -138,7 +119,6 @@ func (s *Server) sendAgentMessage(
 		return sendAgentMessageOutput{}, err
 	}
 	return sendAgentMessageOutput{
-		Revision:    in.ExpectedRevision,
 		WorkspaceID: workspaceID, RuntimeSessionKey: runtimeSessionKey,
 		TargetKey: result.TargetKey, MessageBytes: result.MessageBytes,
 		SubmittedAt: formatMCPTime(result.SubmittedAt),

@@ -3953,10 +3953,11 @@ func (t *lockedGitealikeTransport) GetRepositoryByID(
 	return t.repo, nil
 }
 
-func TestMCPDiffRevisionFromClone(t *testing.T) {
+func TestMCPDiffSHAsFromClone(t *testing.T) {
 	_, database, mergeBase, head, commits, srv := servertest.SetupTestServerWithClonesAndServer(t)
 	repoID, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
 	require.NoError(t, err)
+	require.NoError(t, database.UpdateDiffSHAs(t.Context(), repoID, 1, head, commits[3], mergeBase))
 	require.NoError(t, database.UpdatePlatformSHAs(t.Context(), repoID, 1, commits[1], commits[2]))
 	id := testutil.FixtureRepoID("acme", "widget")
 	item := mcpserver.ItemIdentity{
@@ -3966,12 +3967,9 @@ func TestMCPDiffRevisionFromClone(t *testing.T) {
 	for _, patches := range []bool{false, true} {
 		got, err := srv.MCPBackend().GetPullDiff(t.Context(), item, patches)
 		require.NoError(t, err)
-		assert.Equal(t, mcpserver.DiffRevision{
-			Provider: "github", PlatformHost: "github.com", PlatformRepoID: id, Number: 1,
-			DiffHeadSHA: head, DiffBaseSHA: mergeBase, MergeBaseSHA: mergeBase,
-		}, got.Revision)
-		assert.Equal(t, commits[1], got.PlatformHeadSHA)
-		assert.Equal(t, commits[2], got.PlatformBaseSHA)
+		assert.Equal(t, head, got.SHAs.DiffHeadSHA)
+		assert.Equal(t, commits[3], got.SHAs.DiffBaseSHA)
+		assert.Equal(t, mergeBase, got.SHAs.MergeBaseSHA)
 		assert.True(t, got.Stale)
 		require.NotEmpty(t, got.Files)
 		if patches {

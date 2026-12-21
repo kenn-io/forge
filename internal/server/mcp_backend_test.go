@@ -19,8 +19,6 @@ import (
 	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/forge/internal/server/mcpapi"
-	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/testutil"
@@ -414,63 +412,4 @@ func TestMCPBackendRejectsIDWhoseRouteWasReusedByAnotherRepository(t *testing.T)
 	require.ErrorAs(err, &backendErr)
 	assert.Equal("not_found", backendErr.Kind)
 	assert.Equal(string(httpapi.CodeRepoNotFound), backendErr.Code)
-}
-
-func TestMCPRevisionMapping(t *testing.T) {
-	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "example.org", Key: platform.RepositoryIDKey(7), Owner: "acme", Name: "widget"}
-	detail := mcpPullDetail(pullapi.MergeRequestDetailResponse{
-		MergeRequest: &db.MergeRequest{Number: 8}, Repo: repo, PlatformHeadSHA: "observed", PlatformBaseSHA: "base", DiffHeadSHA: "compared", MergeBaseSHA: "ancestor",
-	})
-	require.NotNil(t, detail.Pull)
-	assert.Equal(t, "observed", detail.Pull.HeadSHA)
-	assert.Equal(t, "base", detail.PlatformBaseSHA)
-	assert.Equal(t, "compared", detail.DiffHeadSHA)
-	assert.Equal(t, "ancestor", detail.MergeBaseSHA)
-	result := workspaceapi.WorkspaceResult{Workspace: workspaceapi.WorkspaceResponse{Repo: repo, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 8}}
-	assert.Equal(t, &mcpserver.ItemIdentity{Type: "pr", Provider: "github", PlatformHost: "example.org", RepoKey: platform.RepositoryIDKey(7), Owner: "acme", Name: "widget", Number: 8}, mcpapi.McpWorkspace(result).PrimaryPR)
-	result.Workspace.ItemType = db.WorkspaceItemTypeIssue
-	assert.Nil(t, mcpapi.McpWorkspace(result).PrimaryPR)
-}
-
-func TestMCPRevisionSyncedBase(t *testing.T) {
-	detail := pullapi.MergeRequestDetailResponse{
-		Repo:            httpapi.RepoRefResponse{Provider: "github", PlatformHost: "example.org", Key: platform.RepositoryIDKey(7), Owner: "acme", Name: "widget"},
-		MergeRequest:    &db.MergeRequest{Number: 8, State: db.MergeRequestStateOpen, DiffBaseSHA: "other"},
-		PlatformHeadSHA: "head", DiffHeadSHA: "head", PlatformBaseSHA: "base",
-	}
-	assert.Equal(t, "other", mcpPullDetail(detail).DiffBaseSHA)
-	// A spoke receives no nested diff SHAs. Only a verified snapshot
-	// establishes that its synced base is the same as the provider base.
-	encoded, err := json.Marshal(detail)
-	require.NoError(t, err)
-	var hub pullapi.MergeRequestDetailResponse
-	require.NoError(t, json.Unmarshal(encoded, &hub))
-	require.NotNil(t, hub.MergeRequest)
-	assert.Empty(t, mcpPullDetail(hub).DiffBaseSHA)
-	hub.ReviewedHeadSHA = "head"
-	assert.Equal(t, "base", mcpPullDetail(hub).DiffBaseSHA)
-	hub.MergeRequest.State = db.MergeRequestStateMerged
-	assert.Empty(t, mcpPullDetail(hub).DiffBaseSHA)
-}
-
-func TestMCPAgentMessageFailures(t *testing.T) {
-	for _, tc := range []struct {
-		name                 string
-		cause                error
-		kind                 string
-		ambiguous, retryable bool
-	}{
-		{"lost reply", httpapi.Internal("submit agent message failed"), "internal_error", true, false},
-		{"not written", httpapi.Conflict(httpapi.CodeConflict, "not written", nil), "conflict", false, false},
-		{"input not ready", workspaceapi.ErrInitialMessageInputModeNotReady, "unavailable", false, true},
-		{"not sent", httpapi.ServiceUnavailable("not sent"), "unavailable", false, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var converted *mcpserver.Error
-			require.ErrorAs(t, mcpAgentMessageError(tc.cause), &converted)
-			assert.Equal(t, tc.kind, converted.Kind)
-			assert.Equal(t, tc.ambiguous, converted.Ambiguous)
-			assert.Equal(t, tc.retryable, converted.Retryable)
-		})
-	}
 }

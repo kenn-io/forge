@@ -34,27 +34,6 @@ type diffFileRow struct {
 	Deletions   int    `json:"deletions"`
 }
 
-// DiffRevision binds a reviewed comparison to a PR across repository renames.
-type DiffRevision struct {
-	Provider                string `json:"provider"`
-	PlatformHost            string `json:"platform_host"`
-	PlatformRepoID          int64  `json:"platform_repo_id,omitempty"`
-	BitbucketRepositoryUUID string `json:"bitbucket_repository_uuid,omitempty"`
-	Number                  int    `json:"number"`
-	DiffHeadSHA             string `json:"diff_head_sha"`
-	DiffBaseSHA             string `json:"diff_base_sha"`
-	MergeBaseSHA            string `json:"merge_base_sha"`
-}
-
-func NewDiffRevision(item ItemIdentity, head, base, mergeBase string) DiffRevision {
-	id, uuid := repositoryKeyFields(item.RepoKey)
-	return DiffRevision{
-		Provider: item.Provider, PlatformHost: item.PlatformHost,
-		PlatformRepoID: id, BitbucketRepositoryUUID: uuid, Number: item.Number,
-		DiffHeadSHA: head, DiffBaseSHA: base, MergeBaseSHA: mergeBase,
-	}
-}
-
 type diffFileHandle struct {
 	SHA256 string `json:"sha256"`
 	Path   string `json:"path"`
@@ -62,21 +41,21 @@ type diffFileHandle struct {
 }
 
 type getItemDiffOutput struct {
-	Revision        DiffRevision    `json:"revision"`
-	PlatformHeadSHA string          `json:"platform_head_sha"`
-	PlatformBaseSHA string          `json:"platform_base_sha"`
-	Stale           bool            `json:"stale"`
-	TotalAdditions  int             `json:"total_additions"`
-	TotalDeletions  int             `json:"total_deletions"`
-	Files           []diffFileRow   `json:"files"`
-	DiffFile        *diffFileHandle `json:"diff_file,omitempty"`
+	DiffHeadSHA    string          `json:"diff_head_sha"`
+	DiffBaseSHA    string          `json:"diff_base_sha"`
+	MergeBaseSHA   string          `json:"merge_base_sha"`
+	Stale          bool            `json:"stale"`
+	TotalAdditions int             `json:"total_additions"`
+	TotalDeletions int             `json:"total_deletions"`
+	Files          []diffFileRow   `json:"files"`
+	DiffFile       *diffFileHandle `json:"diff_file,omitempty"`
 }
 
 func (s *Server) registerDiffTools() {
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_get_item_diff",
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Cached PR diff summary and revision. emit_diff_file exports a replaceable temp file. Verify its sha256 before review." + itemIdentityHint,
+		Description: "Cached PR diff file summary; emit_diff_file writes the full diff to a temp file." + itemIdentityHint,
 	}, wrapTool(s.getItemDiff))
 }
 
@@ -125,9 +104,11 @@ func (s *Server) getItemDiff(ctx context.Context, in getItemDiffInput) (getItemD
 
 func diffOutputFromFiles(resp Diff) getItemDiffOutput {
 	out := getItemDiffOutput{
-		Revision: resp.Revision, PlatformHeadSHA: resp.PlatformHeadSHA, PlatformBaseSHA: resp.PlatformBaseSHA,
-		Stale: resp.Stale,
-		Files: make([]diffFileRow, 0, len(resp.Files)),
+		DiffHeadSHA:  resp.SHAs.DiffHeadSHA,
+		DiffBaseSHA:  resp.SHAs.DiffBaseSHA,
+		MergeBaseSHA: resp.SHAs.MergeBaseSHA,
+		Stale:        resp.Stale,
+		Files:        make([]diffFileRow, 0, len(resp.Files)),
 	}
 	for _, file := range resp.Files {
 		out.TotalAdditions += file.Additions

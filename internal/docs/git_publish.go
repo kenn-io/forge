@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -86,9 +87,10 @@ const (
 )
 
 type PublishChange struct {
-	Path    string          `json:"path"`
-	OldPath string          `json:"old_path,omitempty"`
-	Status  GitChangeStatus `json:"status"`
+	Path           string          `json:"path"`
+	OldPath        string          `json:"old_path,omitempty"`
+	Status         GitChangeStatus `json:"status"`
+	WorktreeRename bool            `json:"-"`
 	// Staged reports that the index already holds the whole change.
 	Staged bool `json:"-"`
 }
@@ -144,6 +146,7 @@ func computePublishSet(records []PorcelainRecord) PublishSet {
 		}
 		if isRenameOrCopy(rec.X) || isRenameOrCopy(rec.Y) {
 			change.OldPath = rec.OldPath
+			change.WorktreeRename = rec.Y == 'R'
 		}
 		set.Changes = append(set.Changes, change)
 	}
@@ -405,7 +408,7 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (Pu
 		return PublishResponse{}, err
 	}
 	if err := r.stagePublishSet(ctx, v.Path, publishable); err != nil {
-		return PublishResponse{}, fmt.Errorf("git update-index: %w", err)
+		return PublishResponse{}, fmt.Errorf("staging changes: %w", err)
 	}
 	commitSHA, err := r.runCommit(ctx, v.Path, message)
 	if err != nil {
@@ -445,26 +448,70 @@ func filterPublishable(changes []PublishChange, unmerged []string) []PublishChan
 	return out
 }
 
-// stagePublishSet puts exactly the given changes in the index. update-index
-// touches only the paths it is given, while `git add` also stages the files
-// inside a directory that replaced a deleted document, and drops entries that
-// conflict with a new path. A change the index already holds is skipped. Git
-// lists tracked changes before untracked files, so a deleted document leaves the
-// index before the files in its replacement directory are added.
+// stagePublishSet puts exactly the given changes in the index, skipping those it
+// already holds. Deletions are removed by exact path, because `git add` on a
+// deleted document that is now a directory stages the directory's files. Files
+// that exist go through `git add`, which applies Git's own rules for letter
+// case, sparse checkouts, and refused paths.
 func (r *Registry) stagePublishSet(ctx context.Context, root string, changes []PublishChange) error {
-	var paths strings.Builder
+	var added, removed []string
 	for _, c := range changes {
-		if c.Staged {
-			continue
-		}
-		paths.WriteString(c.Path + "\x00")
-		if c.OldPath != "" {
-			paths.WriteString(c.OldPath + "\x00")
+		switch {
+		case c.Staged:
+		case c.Status == GitChangeDeleted:
+			removed = append(removed, c.Path)
+		default:
+			added = append(added, c.Path)
+			if c.WorktreeRename {
+				removed = append(removed, c.OldPath)
+			}
 		}
 	}
-	_, err := r.runGit(ctx, root, strings.NewReader(paths.String()),
-		"update-index", "--add", "--remove", "-z", "--stdin")
-	return err
+	if err := r.assertDropsNoTrackedFile(ctx, root, added, removed); err != nil {
+		return err
+	}
+	if len(removed) > 0 {
+		stdin := strings.NewReader(strings.Join(removed, "\x00") + "\x00")
+		if _, err := r.runGit(ctx, root, stdin, "update-index", "--force-remove", "-z", "--stdin"); err != nil {
+			return err
+		}
+	}
+	if len(added) > 0 {
+		stdin := strings.NewReader(strings.Join(added, "\x00") + "\x00")
+		if _, err := r.runGit(ctx, root, stdin,
+			"--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// assertDropsNoTrackedFile refuses a publish that would delete a tracked file
+// outside it. The index cannot hold both x and x/y, and `git add` of one
+// silently drops the other.
+func (r *Registry) assertDropsNoTrackedFile(ctx context.Context, root string, added, removed []string) error {
+	paths, err := r.worktreePaths(ctx, root)
+	if err != nil {
+		return err
+	}
+	isAdded := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		isAdded[p] = false
+	}
+	for _, p := range removed {
+		delete(isAdded, p)
+	}
+	for _, p := range added {
+		isAdded[p] = true
+	}
+	for p := range isAdded {
+		for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+			if dirAdded, ok := isAdded[dir]; ok && (dirAdded || isAdded[p]) {
+				return fmt.Errorf("git cannot store both %s and %s, so publishing would delete a tracked file that is not in the preview", dir, p)
+			}
+		}
+	}
+	return nil
 }
 
 func (r *Registry) runCommit(ctx context.Context, root, message string) (string, error) {

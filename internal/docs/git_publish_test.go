@@ -81,7 +81,7 @@ func TestComputePublishSet(t *testing.T) {
 			want:    PublishSet{Changes: []PublishChange{{Path: "new.md", Status: GitChangeUntracked}}},
 		},
 		{
-			name:    "index rename includes old and new paths",
+			name:    "index rename is already staged",
 			records: []PorcelainRecord{{X: 'R', Y: ' ', Path: "new.md", OldPath: "old.md"}},
 			want: PublishSet{Changes: []PublishChange{{
 				Path: "new.md", OldPath: "old.md", Status: GitChangeRenamed, Staged: true,
@@ -117,10 +117,10 @@ func TestComputePublishSet(t *testing.T) {
 			want:    PublishSet{Changes: []PublishChange{{Path: "gone.md", Status: GitChangeDeleted}}},
 		},
 		{
-			name:    "worktree rename still needs staging",
+			name:    "worktree rename carries old path and worktree flag",
 			records: []PorcelainRecord{{X: ' ', Y: 'R', Path: "new.md", OldPath: "old.md"}},
 			want: PublishSet{Changes: []PublishChange{{
-				Path: "new.md", OldPath: "old.md", Status: GitChangeRenamed,
+				Path: "new.md", OldPath: "old.md", Status: GitChangeRenamed, WorktreeRename: true,
 			}}},
 		},
 		{

@@ -39,9 +39,12 @@ export function writeSearchMode(mode: PaletteSearchMode): void {
 // palette should match titles instead.
 export function semanticQueryFor(mode: PaletteSearchMode, parsed: ParsedQuery): SemanticQuery | null {
   if (mode !== "meaning") return null;
-  if (parsed.scope !== "all" && parsed.scope !== "pr" && parsed.scope !== "issue") return null;
-  if (parsed.query.length < SEMANTIC_MIN_QUERY_LENGTH) return null;
-  return { scope: parsed.scope, query: parsed.query };
+  if (parsed.scope !== "all" && parsed.scope !== "items" && parsed.scope !== "pr" && parsed.scope !== "issue") {
+    return null;
+  }
+  const query = parsed.query.startsWith("#") ? parsed.query.slice(1).trim() : parsed.query;
+  if (query.length < SEMANTIC_MIN_QUERY_LENGTH) return null;
+  return { scope: parsed.scope === "items" ? "all" : parsed.scope, query };
 }
 
 // rankByMeaning reads the best matches in every state, since related or

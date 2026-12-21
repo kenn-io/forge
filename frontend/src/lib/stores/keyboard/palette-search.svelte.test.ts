@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupResults, parsePaletteQuery } from "./palette-search.svelte.js";
+import { groupResults, parseItemNumberQuery, parsePaletteQuery, rankPaletteItems } from "./palette-search.svelte.js";
 import type { Action } from "./types.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 
@@ -19,12 +19,42 @@ function action(id: string, label = id): Action {
   };
 }
 
-function pull(num: number, title: string): PullRequest {
-  return { Number: num, Title: title } as PullRequest;
+function pull(num: number, title: string, extra: Partial<PullRequest> = {}): PullRequest {
+  return {
+    Number: num,
+    Title: title,
+    State: "open",
+    Author: "alice",
+    repo_owner: "acme",
+    repo_name: "widgets",
+    repo: {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    },
+    ...extra,
+  } as PullRequest;
 }
 
-function issue(num: number, title: string): Issue {
-  return { Number: num, Title: title } as Issue;
+function issue(num: number, title: string, extra: Partial<Issue> = {}): Issue {
+  return {
+    Number: num,
+    Title: title,
+    State: "open",
+    Author: "bob",
+    repo_owner: "acme",
+    repo_name: "widgets",
+    repo: {
+      provider: "github",
+      platform_host: "github.com",
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    },
+    ...extra,
+  } as Issue;
 }
 
 describe("parsePaletteQuery", () => {
@@ -189,5 +219,109 @@ describe("groupResults", () => {
       parsed: { scope: "pr", query: "" },
     });
     expect(out.pulls).toHaveLength(10);
+  });
+
+  it("matches pulls and issues by number, #number, repo#number, and multi-token repo + number", () => {
+    const alphaPR = pull(1234, "fix(sync): restore deleted rows", {
+      repo_owner: "acme",
+      repo_name: "alpha",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "alpha",
+        repo_path: "acme/alpha",
+      } as PullRequest["repo"],
+    });
+    const otherPR = pull(425, "bump pin to a1234b56");
+    const targetIssue = issue(1234, "parser line breaks");
+
+    const bare = groupResults({
+      commands: [],
+      pulls: [otherPR, alphaPR],
+      issues: [targetIssue],
+      parsed: { scope: "all", query: "1234" },
+    });
+    expect(bare.pulls.map((p) => p.Number)).toEqual([1234, 425]);
+    expect(bare.issues.map((i) => i.Number)).toEqual([1234]);
+
+    const hashed = groupResults({
+      commands: [],
+      pulls: [otherPR, alphaPR],
+      issues: [targetIssue],
+      parsed: { scope: "all", query: "#1234" },
+    });
+    expect(hashed.pulls.map((p) => p.Number)).toEqual([1234]);
+    expect(hashed.issues.map((i) => i.Number)).toEqual([1234]);
+
+    const repoHashed = groupResults({
+      commands: [],
+      pulls: [otherPR, alphaPR],
+      issues: [targetIssue],
+      parsed: { scope: "all", query: "alpha#1234" },
+    });
+    expect(repoHashed.pulls.map((p) => p.Number)).toEqual([1234]);
+    expect(repoHashed.issues).toEqual([]);
+
+    const multiToken = groupResults({
+      commands: [],
+      pulls: [otherPR, alphaPR],
+      issues: [targetIssue],
+      parsed: { scope: "all", query: "alpha 1234" },
+    });
+    expect(multiToken.pulls.map((p) => p.Number)).toEqual([1234]);
+    expect(multiToken.issues).toEqual([]);
+  });
+});
+
+describe("parseItemNumberQuery", () => {
+  it("parses bare numbers, #number, and repo#number", () => {
+    expect(parseItemNumberQuery("1234")).toEqual({ number: 1234, explicitHash: false, repoHint: "" });
+    expect(parseItemNumberQuery("#1234")).toEqual({ number: 1234, explicitHash: true, repoHint: "" });
+    expect(parseItemNumberQuery("alpha#1234")).toEqual({ number: 1234, explicitHash: true, repoHint: "alpha" });
+    expect(parseItemNumberQuery("Acme/Alpha#1234")).toEqual({
+      number: 1234,
+      explicitHash: true,
+      repoHint: "acme/alpha",
+    });
+  });
+
+  it("returns null for non-number or multi-word queries", () => {
+    expect(parseItemNumberQuery("")).toBeNull();
+    expect(parseItemNumberQuery("0")).toBeNull();
+    expect(parseItemNumberQuery("#0")).toBeNull();
+    expect(parseItemNumberQuery("fix #1234")).toBeNull();
+    expect(parseItemNumberQuery("1234a")).toBeNull();
+  });
+});
+
+describe("rankPaletteItems", () => {
+  it("deduplicates items and lifts open exact-number hits above merged and substring hits", () => {
+    const subMatch = pull(425, "bump pin to a1234b56", { State: "open" });
+    const mergedExact = pull(1234, "old merged PR", {
+      State: "merged",
+      repo_name: "beta",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "beta",
+        repo_path: "acme/beta",
+      } as PullRequest["repo"],
+    });
+    const openExact = pull(1234, "active PR", {
+      State: "open",
+      repo_name: "alpha",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "alpha",
+        repo_path: "acme/alpha",
+      } as PullRequest["repo"],
+    });
+
+    const ranked = rankPaletteItems([subMatch, mergedExact, openExact, openExact], "1234");
+    expect(ranked.map((p) => `${p.repo_name}#${p.Number}`)).toEqual(["alpha#1234", "beta#1234", "widgets#425"]);
   });
 });

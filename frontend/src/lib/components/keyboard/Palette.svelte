@@ -16,6 +16,7 @@
     buildPullRequestRoute,
     type RoutedItemRef,
   } from "../../routes.js";
+  import { repositoryKeyFromWire } from "../../api/repository-key.js";
   import type { DocsAPI } from "../../api/docs/api.js";
   import type { BodySnippet } from "../../api/docs/types.js";
   import { docsHref } from "../../api/docs/route.js";
@@ -28,8 +29,14 @@
   import { isActionVisible } from "../../stores/keyboard/visibility.js";
   import {
     groupResults,
+    paletteItemKey,
     parsePaletteQuery,
   } from "../../stores/keyboard/palette-search.svelte.js";
+  import {
+    itemSearchQueryFor,
+    searchPaletteItems,
+    type PaletteItemMatches,
+  } from "../../stores/keyboard/palette-items.js";
   import {
     pruneStale,
     readRecents,
@@ -51,6 +58,7 @@
 
   const RECENT_CAP = 8;
   const DOC_SEARCH_DISPLAY_LIMIT = 10;
+  const ITEM_SEARCH_DEBOUNCE_MS = 75;
   const MODE_SEARCH_DEBOUNCE_MS = 150;
   // Each semantic query embeds the text on the server, so wait for a pause
   // in typing.
@@ -74,8 +82,8 @@
     | ({ ok: true } & SemanticMatches)
     | { ok: false; error: string; off: boolean };
 
-  type TitleSearchResult =
-    | { ok: true; pulls: PullRequest[] }
+  type ItemSearchResult =
+    | ({ ok: true } & PaletteItemMatches)
     | { ok: false; error: string };
 
   type DocsSearchResult =
@@ -85,11 +93,13 @@
   interface Props {
     docsSearch?: DocsAPI["searchAll"] | undefined;
     onOpenDoc?: ((folder: string, relPath: string) => void) | undefined;
+    onOpenItem?: ((ref: RoutedItemRef) => void) | undefined;
   }
 
   let {
     docsSearch = undefined,
     onOpenDoc = undefined,
+    onOpenItem = undefined,
   }: Props = $props();
 
   // getStores() returns undefined when the palette is mounted outside the
@@ -111,32 +121,25 @@
   let searchMode = $state<PaletteSearchMode>(readSearchMode());
   let semanticResult = $state<SemanticSearchResult | null>(null);
   let semanticLoading = $state(false);
-  let titleResult = $state<TitleSearchResult | null>(null);
-  let titleLoading = $state(false);
+  let itemSearchResult = $state<ItemSearchResult | null>(null);
+  let itemSearchLoading = $state(false);
   let inputEl = $state<HTMLInputElement | undefined>();
   const runtime = getAppRuntime();
 
   const parsed = $derived(parsePaletteQuery(query));
   const semanticQuery = $derived(semanticQueryFor(searchMode, parsed));
-  // Limited lists can omit title matches, including after workspace filtering.
-  const titleQuery = $derived(
-    stores &&
-      isPaletteOpen() &&
-      semanticQuery === null &&
-      (parsed.scope === "all" || parsed.scope === "pr") &&
-      parsed.query !== "" &&
-      stores.pulls.needsTitleSearch()
-      ? parsed.query
-      : null,
+  const itemSearchQuery = $derived(
+    isPaletteOpen() ? itemSearchQueryFor(semanticQuery !== null, parsed) : null,
   );
 
-  // Hydrate the recents snapshot once per palette open: prune stale entries
-  // (>30 days) first, then capture the post-prune state. We deliberately don't
-  // re-read on every render because each readRecents() call hits localStorage
-  // and rebuilds the items array, which would defeat the snapshot semantics
-  // expected by the recently-used section.
+  // Hydrate recents on open and reset query on close so reopening starts fresh.
   $effect(() => {
-    if (!isPaletteOpen()) return;
+    if (!isPaletteOpen()) {
+      untrack(() => {
+        query = "";
+      });
+      return;
+    }
     untrack(() => {
       pruneStale();
       recents = readRecents();
@@ -168,20 +171,24 @@
     (modeLoading ? 1 : 0) +
       (docsResult?.ok === false ? 1 : 0) +
       (semanticLoading || semanticResult?.ok === false ? 1 : 0) +
-      (titleLoading || titleResult?.ok === false ? 1 : 0),
+      (itemSearchLoading || itemSearchResult?.ok === false ? 1 : 0),
   );
-  // Meaning mode replaces the title matches with the server's ranking, best
-  // first; commands and docs keep matching locally. A title search keeps the
-  // loaded matches until a successful server response arrives.
+  // Meaning mode replaces matches with the server's semantic ranking; Title
+  // mode shows instant local matches while the server search runs across all
+  // PRs and issues (open, closed, and merged), then adopts the server response.
   const shownPulls = $derived<PullRequest[]>(
     semanticQuery !== null
       ? semanticResult?.ok ? semanticResult.pulls : []
-      : titleQuery !== null && titleResult?.ok
-        ? titleResult.pulls
+      : itemSearchQuery !== null && itemSearchResult?.ok
+        ? itemSearchResult.pulls
         : grouped.pulls,
   );
   const shownIssues = $derived<Issue[]>(
-    semanticQuery === null ? grouped.issues : semanticResult?.ok ? semanticResult.issues : [],
+    semanticQuery !== null
+      ? semanticResult?.ok ? semanticResult.issues : []
+      : itemSearchQuery !== null && itemSearchResult?.ok
+        ? itemSearchResult.issues
+        : grouped.issues,
   );
 
   function setSearchMode(value: string): void {
@@ -223,33 +230,32 @@
   });
 
   $effect(() => {
-    const title = titleQuery;
-    const pullStore = stores?.pulls;
-    if (title === null || !pullStore) {
-      titleResult = null;
-      titleLoading = false;
+    const search = itemSearchQuery;
+    if (search === null) {
+      itemSearchResult = null;
+      itemSearchLoading = false;
       return;
     }
 
-    titleResult = null;
-    titleLoading = true;
+    itemSearchResult = null;
+    itemSearchLoading = true;
     const execution = untrack(() => runtime.runCommand(
-      Effect.sleep(`${MODE_SEARCH_DEBOUNCE_MS} millis`).pipe(
-        Effect.andThen(pullStore.searchTitlesEffect(title)),
-        Effect.tap((pulls) => Effect.sync(() => {
-          showTitleResult({ ok: true, pulls });
+      Effect.sleep(`${ITEM_SEARCH_DEBOUNCE_MS} millis`).pipe(
+        Effect.andThen(searchPaletteItems(search)),
+        Effect.tap((matches) => Effect.sync(() => {
+          showItemSearchResult({ ok: true, ...matches });
         })),
         Effect.ensuring(Effect.sync(() => {
-          titleLoading = false;
+          itemSearchLoading = false;
         })),
       ),
       {
-        operation: "search pull request titles",
-        safeContext: { queryLength: title.length },
+        operation: "search command palette items",
+        safeContext: { queryLength: search.query.length, scope: search.scope },
         onFailure: (failure) => {
-          showTitleResult({
+          showItemSearchResult({
             ok: false,
-            error: semanticFailureMessage(failure, "Title search failed"),
+            error: semanticFailureMessage(failure, "Search failed"),
           });
         },
       },
@@ -392,16 +398,17 @@
   );
 
   function isSameResult(a: FlatResult, b: FlatResult): boolean {
-    if (a.kind === "pull" && b.kind === "pull") return pullKey(a.item) === pullKey(b.item);
+    if (a.kind === "pull" && b.kind === "pull") return paletteItemKey(a.item) === paletteItemKey(b.item);
+    if (a.kind === "issue" && b.kind === "issue") return paletteItemKey(a.item) === paletteItemKey(b.item);
     return "item" in a && "item" in b && a.item === b.item;
   }
 
   // The server's rows replace the loaded matches, so the same index can name a
   // different item. Follow the highlighted item, or go back to the first result
   // when it is gone.
-  function showTitleResult(result: TitleSearchResult): void {
+  function showItemSearchResult(result: ItemSearchResult): void {
     const previous = highlightMoved ? highlighted : null;
-    titleResult = result;
+    itemSearchResult = result;
     highlightIndex = previous === null
       ? 0
       : Math.max(0, flatResults.findIndex((row) => isSameResult(row, previous)));
@@ -459,6 +466,14 @@
     return stores.issues.getIssues().find((issue) => refMatchesIssue(ref, issue));
   }
 
+  function openItem(ref: RoutedItemRef): void {
+    if (onOpenItem) {
+      onOpenItem(ref);
+      return;
+    }
+    navigate(ref.itemType === "pr" ? buildPullRequestRoute(ref) : buildIssueRoute(ref));
+  }
+
   function runHighlighted(): void {
     const result = highlighted;
     if (result === null) return;
@@ -487,6 +502,7 @@
         itemType: "pr",
         provider: pr.repo.provider,
         platformHost: pr.repo.platform_host,
+        repositoryKey: repositoryKeyFromWire(pr.repo),
         owner: pr.repo.owner,
         name: pr.repo.name,
         repoPath: pr.repo.repo_path,
@@ -497,7 +513,7 @@
       // post-navigate hooks would run.
       writeRecent("pr", ref);
       closePalette();
-      navigate(buildPullRequestRoute(ref));
+      openItem(ref);
       return;
     }
     if (result.kind === "issue") {
@@ -506,6 +522,7 @@
         itemType: "issue",
         provider: issue.repo.provider,
         platformHost: issue.repo.platform_host,
+        repositoryKey: repositoryKeyFromWire(issue.repo),
         owner: issue.repo.owner,
         name: issue.repo.name,
         repoPath: issue.repo.repo_path,
@@ -513,7 +530,7 @@
       };
       writeRecent("issue", ref);
       closePalette();
-      navigate(buildIssueRoute(ref));
+      openItem(ref);
       return;
     }
     if (result.kind === "doc") {
@@ -528,13 +545,13 @@
       // against the currently-loaded pulls.
       writeRecent("pr", result.ref);
       closePalette();
-      navigate(buildPullRequestRoute(result.ref));
+      openItem(result.ref);
       return;
     }
     // recent-issue
     writeRecent("issue", result.ref);
     closePalette();
-    navigate(buildIssueRoute(result.ref));
+    openItem(result.ref);
   }
 
   function openSearchByMeaningSettings(): void {
@@ -719,13 +736,24 @@
               {/if}
             </div>
           {/if}
-          {#if shownPulls.length > 0 || titleLoading || titleResult?.ok === false}
+          {#if itemSearchLoading && shownPulls.length === 0 && shownIssues.length === 0}
+            <div class="palette-group">
+              <div class="palette-group-header">Pull requests and issues</div>
+              <div class="palette-row palette-row-disabled">Searching...</div>
+            </div>
+          {:else if itemSearchResult?.ok === false && shownPulls.length === 0 && shownIssues.length === 0}
+            <div class="palette-group">
+              <div class="palette-group-header">Pull requests and issues</div>
+              <div class="palette-row palette-row-disabled palette-row-wrap">{itemSearchResult.error}</div>
+            </div>
+          {/if}
+          {#if shownPulls.length > 0 || (itemSearchLoading && (parsed.scope === "all" || parsed.scope === "pr") && shownPulls.length > 0) || (itemSearchResult?.ok === false && shownPulls.length > 0)}
             <div class="palette-group">
               <div class="palette-group-header">Pull requests</div>
-              {#if titleLoading}
-                <div class="palette-row palette-row-disabled">Searching pull requests...</div>
-              {:else if titleResult?.ok === false}
-                <div class="palette-row palette-row-disabled palette-row-wrap">{titleResult.error}</div>
+              {#if itemSearchLoading}
+                <div class="palette-row palette-row-disabled">Searching...</div>
+              {:else if itemSearchResult?.ok === false}
+                <div class="palette-row palette-row-disabled palette-row-wrap">{itemSearchResult.error}</div>
               {/if}
               {#each shownPulls as pr, pi (pullKey(pr))}
                 {@const flatIdx =
@@ -741,6 +769,7 @@
                     {pr.repo_owner}/{pr.repo_name} #{pr.Number}<RepoPrivateIcon isPrivate={pr.repo.private} />
                   </span>
                   <span class="palette-row-label">{pr.Title}</span>
+                  <ItemStateChip state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()} class="palette-row-state" />
                 </button>
               {/each}
             </div>
@@ -765,6 +794,7 @@
                     {issue.repo_owner}/{issue.repo_name} #{issue.Number}<RepoPrivateIcon isPrivate={issue.repo.private} />
                   </span>
                   <span class="palette-row-label">{issue.Title}</span>
+                  <ItemStateChip state={issue.State.toLowerCase()} class="palette-row-state" />
                 </button>
               {/each}
             </div>
@@ -925,7 +955,7 @@
 
   .palette-body {
     display: grid;
-    grid-template-columns: 360px 1fr;
+    grid-template-columns: 420px 1fr;
     overflow: hidden;
   }
 
@@ -950,8 +980,8 @@
   .palette-row {
     width: 100%;
     display: flex;
-    align-items: baseline;
-    gap: var(--space-4);
+    align-items: center;
+    gap: var(--space-3);
     padding: 6px 16px;
     background: transparent;
     border: none;
@@ -984,6 +1014,10 @@
   .palette-row-tag {
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
+    flex: 0 0 auto;
+  }
+
+  :global(.palette-row-state) {
     flex: 0 0 auto;
   }
 

@@ -14,7 +14,6 @@ import type { Action, Context } from "../../stores/keyboard/types.js";
 import { resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
 import { SEARCH_MODE_KEY } from "../../stores/keyboard/palette-semantic.js";
 import { GeneratedProblemResponse } from "../../api/runtime.js";
-import { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 import { makeGeneratedClient } from "../../testing/generated-client.js";
 import { mockIssueFixture, mockPullFixture } from "../../../test/mockApiFetch.js";
@@ -583,25 +582,137 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
   });
 
-  it("searches unloaded titles for short Meaning queries", async () => {
+  it("searches unloaded PRs and issues on the server for short Meaning queries", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const pull = { ...mockPullFixture(42), Title: "UI repair" } as unknown as PullRequest;
-    const search = vi.fn(() => Effect.succeed([pull]));
-    const stores = {
-      pulls: {
-        getPulls: () => [],
-        getSelectedPR: () => null,
-        needsTitleSearch: () => true,
-        searchTitlesEffect: search,
-      },
-      issues: { getIssues: () => [], getSelectedIssue: () => null },
-    };
-    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    const listPulls = vi.fn(async () => [pull]);
+    const listIssues = vi.fn(async () => []);
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const { rerender } = render(Palette, { props: { client } });
     openPalette();
-    await rerender({});
+    await rerender({ client });
     await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), { target: { value: "ui" } });
-    await waitFor(() => expect(search).toHaveBeenCalledWith("ui"));
+    await waitFor(() =>
+      expect(listPulls).toHaveBeenCalledWith({ q: "ui", state: "all", limit: 10 }, { signal: expect.any(AbortSignal) }),
+    );
     expect((await screen.findAllByText("UI repair")).length).toBeGreaterThan(0);
+  });
+
+  it("jumps directly to a PR or issue by number across all states even without loaded lists", async () => {
+    const openPR = {
+      ...mockPullFixture(42),
+      ID: 1234,
+      Number: 1234,
+      State: "open",
+      Title: "fix(sync): restore deleted rows",
+    } as unknown as PullRequest;
+    const mergedPR = {
+      ...mockPullFixture(42),
+      ID: 425,
+      Number: 425,
+      State: "merged",
+      Title: "Advance pin to a1234b56",
+    } as unknown as PullRequest;
+    const closedIssue = {
+      ...mockIssueFixture(7),
+      ID: 9234,
+      Number: 1234,
+      State: "closed",
+      Title: "parser line break issue",
+    } as unknown as Issue;
+    const listPulls = vi.fn(async (params?: { numbers?: number[]; q?: string }) => {
+      if (params?.numbers?.includes(1234)) return [openPR];
+      return [mergedPR, openPR];
+    });
+    const listIssues = vi.fn(async (params?: { numbers?: number[]; q?: string }) => {
+      if (params?.numbers?.includes(1234)) return [closedIssue];
+      return [];
+    });
+    const onOpenItem = vi.fn();
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const { rerender } = render(Palette, { props: { client, onOpenItem } });
+    openPalette();
+    await rerender({ client, onOpenItem });
+    const dialog = screen.getByRole("dialog", { name: "Command palette" });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    const list = dialog.querySelector<HTMLElement>(".palette-list")!;
+    await fireEvent.input(input, { target: { value: "1234" } });
+    await waitFor(() => {
+      expect(within(list).getByText("fix(sync): restore deleted rows")).toBeTruthy();
+      expect(within(list).getByText("parser line break issue")).toBeTruthy();
+    });
+    expect(listPulls).toHaveBeenCalledWith(
+      { numbers: [1234], state: "all", limit: 10 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(listIssues).toHaveBeenCalledWith(
+      { numbers: [1234], state: "all", limit: 10 },
+      { signal: expect.any(AbortSignal) },
+    );
+
+    // Exact #1234 open PR is highlighted first; Enter opens it via onOpenItem.
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenItem).toHaveBeenCalledWith(
+      expect.objectContaining({ itemType: "pr", number: 1234, owner: "acme", name: "widgets" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+  });
+
+  it("uses exact number lookup only for #number and repo#number queries and invokes onOpenItem for issues", async () => {
+    const baseIssue = mockIssueFixture(7);
+    const issueA = {
+      ...baseIssue,
+      ID: 1,
+      Number: 1234,
+      State: "open",
+      Title: "Alpha issue",
+      repo_owner: "acme",
+      repo_name: "alpha",
+      repo: { ...baseIssue.repo, owner: "acme", name: "alpha", repo_path: "acme/alpha" },
+    } as unknown as Issue;
+    const issueB = {
+      ...baseIssue,
+      ID: 2,
+      Number: 1234,
+      State: "closed",
+      Title: "Beta issue",
+      repo_owner: "acme",
+      repo_name: "beta",
+      repo: { ...baseIssue.repo, owner: "acme", name: "beta", repo_path: "acme/beta" },
+    } as unknown as Issue;
+    const listPulls = vi.fn(async () => []);
+    const listIssues = vi.fn(async () => [issueA, issueB]);
+    const onOpenItem = vi.fn();
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const { rerender } = render(Palette, { props: { client, onOpenItem } });
+    openPalette();
+    await rerender({ client, onOpenItem });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "issue:beta#1234" } });
+    await waitFor(() => expect(screen.getAllByText("Beta issue").length).toBeGreaterThan(0));
+    expect(listPulls).not.toHaveBeenCalled();
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(listIssues).toHaveBeenCalledWith(
+      { numbers: [1234], state: "all", limit: 10 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(screen.queryByText("Alpha issue")).toBeNull();
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenItem).toHaveBeenCalledWith(
+      expect.objectContaining({ itemType: "issue", number: 1234, owner: "acme", name: "beta" }),
+    );
   });
 
   it("Title mode keeps loaded matches until the server answers", async () => {
@@ -609,22 +720,24 @@ describe("Palette", () => {
       ({ ...mockPullFixture(42), ID: number, Number: number, Title: title }) as unknown as PullRequest;
     const loaded = [titled(1, "Cache warmup"), titled(2, "Login redirect")];
     const pending = new Map<string, { resolve: (rows: PullRequest[]) => void; reject: (error: Error) => void }>();
+    const listPulls = vi.fn(
+      (params?: { q?: string }) =>
+        new Promise<PullRequest[]>((resolve, reject) => pending.set(params?.q ?? "", { resolve, reject })),
+    );
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues: vi.fn(async () => []) },
+    });
     const stores = {
       pulls: {
         getPulls: () => loaded,
         getSelectedPR: () => null,
-        needsTitleSearch: () => true,
-        searchTitlesEffect: (title: string) =>
-          Effect.tryPromise({
-            try: () => new Promise<PullRequest[]>((resolve, reject) => pending.set(title, { resolve, reject })),
-            catch: (cause) => cause,
-          }),
       },
       issues: { getIssues: () => [], getSelectedIssue: () => null },
     };
-    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    const { rerender } = render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
     openPalette();
-    await rerender({});
+    await rerender({ client });
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const input = screen.getByRole("textbox", { name: "Search command palette" });
     const pullRows = () =>
@@ -636,18 +749,23 @@ describe("Palette", () => {
 
     await fireEvent.input(input, { target: { value: "cache" } });
     await waitFor(() => expect(pending.has("cache")).toBe(true));
-    expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
+    expect(pullRows()).toEqual([["Searching...", "Cache warmup"]]);
 
     pending.get("cache")!.resolve([titled(3, "Older cache repair")]);
     await waitFor(() => expect(pullRows()).toEqual([["Older cache repair"]]));
 
     await fireEvent.input(input, { target: { value: "cache w" } });
-    expect(pullRows()).toEqual([["Searching pull requests...", "Cache warmup"]]);
+    expect(pullRows()).toEqual([["Searching...", "Cache warmup"]]);
     await waitFor(() => expect(pending.has("cache w")).toBe(true));
     pending
       .get("cache w")!
-      .reject(new ApiProblemError({ operation: "list pulls", problem: { code: "serviceUnavailable" } }));
-    await waitFor(() => expect(pullRows()).toEqual([["Title search failed", "Cache warmup"]]));
+      .reject(
+        new GeneratedProblemResponse(
+          { status: 503, code: "serviceUnavailable", title: "Service Unavailable" },
+          new Response(null, { status: 503 }),
+        ),
+      );
+    await waitFor(() => expect(pullRows()).toEqual([["Service Unavailable", "Cache warmup"]]));
   });
 
   it.each([
@@ -683,18 +801,20 @@ describe("Palette", () => {
     const loaded = loadedNumbers.map(pull);
     const response = Promise.withResolvers<PullRequest[]>();
     const request = vi.fn(() => response.promise);
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: request },
+      IssuesService: { listIssues: vi.fn(async () => issues) },
+    });
     const stores = {
       pulls: {
         getPulls: () => loaded,
         getSelectedPR: () => null,
-        needsTitleSearch: () => true,
-        searchTitlesEffect: () => Effect.tryPromise({ try: request, catch: (cause) => cause }),
       },
       issues: { getIssues: () => issues, getSelectedIssue: () => null },
     };
-    const { rerender } = render(Palette, { props: {}, context: new Map([[STORES_KEY, stores]]) });
+    const { rerender } = render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
     openPalette();
-    await rerender({});
+    await rerender({ client });
     const input = screen.getByRole("textbox", { name: "Search command palette" });
     await fireEvent.input(input, { target: { value: "cache" } });
     for (let i = 0; i < down; i++) await fireEvent.keyDown(input, { key: "ArrowDown" });
@@ -702,8 +822,8 @@ describe("Palette", () => {
     await waitFor(() => expect(request).toHaveBeenCalled());
 
     if (rows) response.resolve(rows.map(pull));
-    else response.reject(TransientTransportError.make({ operation: "list pulls", cause: new Error("offline") }));
-    await waitFor(() => expect(screen.queryByText("Searching pull requests...")).toBeNull());
+    else response.reject(new TypeError("offline"));
+    await waitFor(() => expect(screen.queryByText("Searching...")).toBeNull());
     await fireEvent.keyDown(input, { key: "Enter" });
 
     const [recent] = JSON.parse(localStorage.getItem(RECENTS_KEY)!).items;

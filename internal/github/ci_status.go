@@ -61,7 +61,7 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		return nil, fmt.Errorf("resolve CI reader for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	requestedAt := s.nowUTC()
-	checks, err := ciReader.ListCIChecks(ctx, platformRepoRef(repo), headSHA)
+	checks, err := listMergeRequestCIChecks(ctx, ciReader, repo, number, headSHA)
 	if err != nil {
 		if errors.Is(err, platform.ErrUnsupportedCapability) {
 			return nil, nil
@@ -86,6 +86,17 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		return nil, fmt.Errorf("update CI status for MR #%d: %w", number, err)
 	}
 	return nil, nil
+}
+
+// listMergeRequestCIChecks asks for the merge request's own CI where the
+// provider can report it, and for the head commit's CI otherwise.
+func listMergeRequestCIChecks(
+	ctx context.Context, reader platform.CIReader, repo RepoRef, number int, headSHA string,
+) ([]platform.CICheck, error) {
+	if mrReader, ok := reader.(platform.MergeRequestCIReader); ok {
+		return mrReader.ListMergeRequestCIChecks(ctx, platformRepoRef(repo), number, headSHA)
+	}
+	return reader.ListCIChecks(ctx, platformRepoRef(repo), headSHA)
 }
 
 // RefreshMRCIStatusForRepository refreshes CI only while repo still owns its

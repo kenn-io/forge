@@ -293,7 +293,8 @@ type Check struct {
 }
 
 type PullDetail struct {
-	Pull *Pull
+	Pull               *Pull
+	PlatformExternalID string
 	// MergeQueueTarget is set when merging the pull request adds it to its
 	// base branch's merge queue.
 	MergeQueueTarget *MergeQueueTarget
@@ -306,11 +307,12 @@ type PullDetail struct {
 }
 
 type IssueDetail struct {
-	Issue           *Issue
-	Events          []DetailEvent
-	DetailLoaded    bool
-	DetailFetchedAt string
-	Workspace       *WorkspaceRef
+	Issue              *Issue
+	PlatformExternalID string
+	Events             []DetailEvent
+	DetailLoaded       bool
+	DetailFetchedAt    string
+	Workspace          *WorkspaceRef
 }
 
 type Diff struct {

@@ -23,15 +23,21 @@ class DevEphemeralReadinessTest(unittest.TestCase):
         self.status.parent.mkdir(parents=True)
         self.requests = {"backend": 0, "frontend": 0}
         self.frontend_late = False
+        self.frontend_redirect = False
         self.clock = 0.0
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 name = self.path.strip("/")
-                fixture.requests[name] += 1
+                fixture.requests[name] = fixture.requests.get(name, 0) + 1
+                if name == "frontend" and fixture.frontend_redirect:
+                    self.send_response(302)
+                    self.send_header("Location", "/missing")
+                    self.end_headers()
+                    return
                 late = name == "frontend" and fixture.frontend_late and fixture.requests[name] == 1
-                self.send_response(503 if late else 200)
+                self.send_response(404 if name == "missing" else 503 if late else 200)
                 self.end_headers()
 
             def log_message(self, *args):
@@ -81,6 +87,22 @@ class DevEphemeralReadinessTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(rows[0]["status"], "live")
         self.assertEqual(self.requests, {"backend": 2, "frontend": 2})
+
+    def test_redirect_is_ready_without_requesting_target(self):
+        self.frontend_redirect = True
+        code, rows, _ = self.run_inspector("--wait-ready", self.status, "--format", "json")
+        self.assertEqual(code, 0)
+        self.assertEqual(rows[0]["status"], "live")
+        self.assertNotIn("missing", self.requests)
+
+    def test_malformed_url_is_degraded(self):
+        self.data["frontend_url"] = "bad"
+        code, rows, err = self.run_inspector("--wait-ready", self.status, "--format", "json")
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[0]["status"], "degraded")
+        self.assertNotIn("Traceback", err)
+        self.assertIn("bad", err)
+        self.assertIn(str(self.status), err)
 
     def test_dead_pid_skips_requests(self):
         for field in ("pid", "backend_pid", "frontend_pid"):

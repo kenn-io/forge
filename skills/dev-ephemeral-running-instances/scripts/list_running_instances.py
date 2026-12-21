@@ -156,12 +156,17 @@ def pid_check(value: Any) -> Check:
     return Check(True, "alive")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def http_check(url: Any, timeout: float) -> Check:
     if not isinstance(url, str) or not url:
         return Check(False, "missing")
-    request = urllib.request.Request(url, method="GET")
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
+        request = urllib.request.Request(url, method="GET")
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(request, timeout=timeout) as response:
             status = response.getcode()
     except urllib.error.HTTPError as exc:
         return Check(200 <= exc.code < 400, f"http:{exc.code}")

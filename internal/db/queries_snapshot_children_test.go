@@ -227,6 +227,64 @@ func TestMergeRequestChildSnapshotCommitsProviderActivityAndEventAtomically(t *t
 	assert.Equal("provider reply", events[0].Body)
 }
 
+// Providers other than GitLab number ordinary and inline comments separately, so
+// a shared comment ID alone does not make two rows the same note.
+func TestInlineSnapshotRemovesOnlyTheOrdinaryCopyOfItsNotes(t *testing.T) {
+	t.Parallel()
+
+	thread, otherThread := "thread-1", "thread-2"
+	for _, tc := range []struct {
+		name       string
+		externalID string
+		threadID   *string
+		otherMR    bool
+		kept       int
+	}{
+		{name: "same note", externalID: "101", threadID: &thread},
+		{name: "same ID outside any thread", externalID: "101", kept: 1},
+		{name: "same ID in another thread", externalID: "101", threadID: &otherThread, kept: 1},
+		{name: "another reply in the thread", externalID: "102", threadID: &thread, kept: 1},
+		{name: "same note on another merge request", externalID: "101", threadID: &thread, otherMR: true, kept: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			database := openTestDB(t)
+			repoID := insertTestRepo(t, database, "example", "notes")
+			mrID := insertTestMR(t, database, repoID, 1, "PR", baseTime())
+			commentMRID := mrID
+			if tc.otherMR {
+				commentMRID = insertTestMR(t, database, repoID, 2, "other PR", baseTime())
+			}
+			require.NoError(database.UpsertMREvents(ctx, []MREvent{{
+				MergeRequestID: commentMRID, PlatformExternalID: tc.externalID, EventType: "issue_comment",
+				DedupeKey: "ordinary", CreatedAt: baseTime(), ThreadID: tc.threadID,
+			}}))
+			mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+			require.NoError(err)
+
+			applied, err := database.CommitMergeRequestChildSnapshot(ctx, MergeRequestChildSnapshot{
+				MergeRequestID: mrID, ExpectedRevision: mr.SnapshotRevision,
+				InlineCommentsComplete: true,
+				ReviewThreads:          []MRReviewThread{{ProviderThreadID: thread, ProviderCommentID: "101"}},
+				InlineComments: []MREvent{{
+					MergeRequestID: mrID, PlatformExternalID: "101", EventType: "review_comment",
+					DedupeKey: "review_comment:101", CreatedAt: baseTime(), ThreadID: &thread,
+				}},
+			})
+			require.NoError(err)
+			require.True(applied)
+
+			ordinary, err := database.ListMREventsOfType(ctx, commentMRID, "issue_comment")
+			require.NoError(err)
+			require.Len(ordinary, tc.kept)
+			inline, err := database.ListMREventsOfType(ctx, mrID, "review_comment")
+			require.NoError(err)
+			require.Len(inline, 1)
+		})
+	}
+}
+
 func TestUpsertMREventsUpdatesChangedFields(t *testing.T) {
 	id := int64(42)
 	association, thread := "MEMBER", "thread"

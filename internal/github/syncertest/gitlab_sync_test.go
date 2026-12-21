@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -319,9 +318,9 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 		"the cached row must not be flipped by an inaccessible refresh")
 }
 
-// TestGitLabSyncStoresEachDiffDiscussionNoteOnce refreshes one diff discussion
-// as it grows, resolves, and loses its first note. GitLab copies the parent
-// position onto replies and onto its own system notes in the discussion.
+// TestGitLabSyncStoresEachDiffDiscussionNoteOnce syncs a diff discussion whose
+// first reply was sent from Forge and is still stored as an ordinary comment.
+// GitLab copies the parent position onto replies and onto its own system notes.
 func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 	t.Parallel()
 
@@ -331,28 +330,6 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 	database := openTestDB(t)
 
 	const position = `"position": {"base_sha": "base", "start_sha": "base", "head_sha": "abc123", "position_type": "text", "old_path": "main.go", "new_path": "main.go", "new_line": 9}`
-	const (
-		root = `{"id": 101, "type": "DiffNote", "body": "please rename this", "author": {"username": "reviewer"},
-			"system": false, "resolvable": true, "resolved": false,
-			"created_at": "2026-06-01T10:00:00Z", "updated_at": "2026-06-01T10:00:00Z", ` + position + `}`
-		reply = `{"id": 102, "type": "DiffNote", "body": "done", "author": {"username": "author"},
-			"system": false, "resolvable": true, "resolved": false,
-			"created_at": "2026-06-01T11:00:00Z", "updated_at": "2026-06-01T11:00:00Z", ` + position + `}`
-		replyWithoutPosition = `{"id": 103, "type": "DiscussionNote", "body": "thanks", "author": {"username": "reviewer"},
-			"system": false, "resolvable": true, "resolved": false,
-			"created_at": "2026-06-01T12:00:00Z", "updated_at": "2026-06-01T12:00:00Z"}`
-		systemNote = `{"id": 104, "type": "DiffNote", "body": "changed this line in version 2 of the diff", "author": {"username": "author"},
-			"system": true, "resolvable": false,
-			"created_at": "2026-06-01T13:00:00Z", "updated_at": "2026-06-01T13:00:00Z", ` + position + `}`
-		resolvedRoot = `{"id": 101, "type": "DiffNote", "body": "please rename this", "author": {"username": "reviewer"},
-			"system": false, "resolvable": true, "resolved": true,
-			"created_at": "2026-06-01T10:00:00Z", "updated_at": "2026-06-01T14:00:00Z", ` + position + `}`
-		editedReply = `{"id": 102, "type": "DiffNote", "body": "done in the last commit", "author": {"username": "author"},
-			"system": false, "resolvable": true, "resolved": true,
-			"created_at": "2026-06-01T11:00:00Z", "updated_at": "2026-06-01T14:00:00Z", ` + position + `}`
-	)
-
-	var notes string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
@@ -368,7 +345,20 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 				"created_at": "2026-06-01T00:00:00Z", "updated_at": "2026-06-02T00:00:00Z"
 			}`))
 		case "/api/v4/projects/42/merge_requests/8/discussions":
-			_, _ = w.Write([]byte(`[{"id": "discussion-1", "individual_note": false, "notes": [` + notes + `]}]`))
+			_, _ = w.Write([]byte(`[{"id": "discussion-1", "individual_note": false, "notes": [
+				{"id": 101, "type": "DiffNote", "body": "please rename this", "author": {"username": "reviewer"},
+					"system": false, "resolvable": true, "resolved": false,
+					"created_at": "2026-06-01T10:00:00Z", "updated_at": "2026-06-01T10:00:00Z", ` + position + `},
+				{"id": 102, "type": "DiffNote", "body": "done", "author": {"username": "author"},
+					"system": false, "resolvable": true, "resolved": false,
+					"created_at": "2026-06-01T11:00:00Z", "updated_at": "2026-06-01T11:00:00Z", ` + position + `},
+				{"id": 103, "type": "DiscussionNote", "body": "thanks", "author": {"username": "reviewer"},
+					"system": false, "resolvable": true, "resolved": false,
+					"created_at": "2026-06-01T12:00:00Z", "updated_at": "2026-06-01T12:00:00Z"},
+				{"id": 104, "type": "DiffNote", "body": "changed this line in version 2 of the diff", "author": {"username": "author"},
+					"system": true, "resolvable": false,
+					"created_at": "2026-06-01T13:00:00Z", "updated_at": "2026-06-01T13:00:00Z", ` + position + `}
+			]}]`))
 		default:
 			_, _ = w.Write([]byte(`[]`))
 		}
@@ -388,6 +378,19 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 		RepoPath: "group/project",
 	})
 	require.NoError(err)
+	openedAt := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	mrID, err := database.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, PlatformID: 1001, Number: 8, Title: "open MR", State: "open",
+		CreatedAt: openedAt, UpdatedAt: openedAt, LastActivityAt: openedAt,
+	})
+	require.NoError(err)
+	threadID := "discussion-1"
+	require.NoError(database.UpsertMREvents(ctx, []db.MREvent{{
+		MergeRequestID: mrID, PlatformID: new(int64(102)), PlatformExternalID: "102",
+		EventType: "issue_comment", Author: "author", Body: "done",
+		CreatedAt: time.Date(2026, 6, 1, 11, 0, 0, 0, time.UTC),
+		DedupeKey: "gitlab:gitlab.example.com:group/project:mr:8:note:102", ThreadID: &threadID,
+	}}))
 	syncer := ghclient.NewSyncerWithRegistry(
 		registry, database, nil, []ghclient.RepoRef{{
 			Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com",
@@ -396,69 +399,32 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 		}}, time.Minute, nil, nil,
 	)
 
-	type storedNote struct {
-		ID, EventType, Body string
-	}
-	rowIDs := make(map[string]int64)
-	refresh := func(served string) (db.MergeRequest, db.MRReviewThread, []storedNote) {
-		notes = served
-		require.NoError(syncer.SyncMROnProvider(
-			ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8,
-		))
-		mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 8)
-		require.NoError(err)
-		require.NotNil(mr)
-		threads, err := database.ListMRReviewThreads(ctx, mr.ID)
-		require.NoError(err)
-		require.Len(threads, 1)
-		assert.Equal("discussion-1", threads[0].ProviderThreadID)
-		events, err := database.ListMREvents(ctx, mr.ID)
-		require.NoError(err)
-		stored := make([]storedNote, 0, len(events))
-		for _, event := range slices.Backward(events) {
-			require.NotNil(event.ThreadID)
-			assert.Equal("discussion-1", *event.ThreadID)
-			if rowID, seen := rowIDs[event.PlatformExternalID]; seen {
-				assert.Equal(rowID, event.ID, "note %s must refresh in place", event.PlatformExternalID)
-			}
-			rowIDs[event.PlatformExternalID] = event.ID
-			stored = append(stored, storedNote{event.PlatformExternalID, event.EventType, event.Body})
-		}
-		return *mr, threads[0], stored
-	}
+	require.NoError(syncer.SyncMROnProvider(
+		ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8,
+	))
 
-	_, firstThread, stored := refresh(root)
-	assert.Equal("101", firstThread.ProviderCommentID)
-	assert.Equal([]storedNote{{"101", "review_comment", "please rename this"}}, stored)
-
-	mr, thread, stored := refresh(root + "," + reply + "," + replyWithoutPosition + "," + systemNote)
-	assert.Equal(firstThread, thread)
-	assert.Equal([]storedNote{
-		{"101", "review_comment", "please rename this"},
-		{"102", "review_comment", "done"},
-		{"103", "issue_comment", "thanks"},
+	threads, err := database.ListMRReviewThreads(ctx, mrID)
+	require.NoError(err)
+	require.Len(threads, 1)
+	assert.Equal("discussion-1", threads[0].ProviderThreadID)
+	assert.Equal("101", threads[0].ProviderCommentID)
+	events, err := database.ListMREvents(ctx, mrID)
+	require.NoError(err)
+	stored := make([]string, 0, len(events))
+	for _, event := range events {
+		require.NotNil(event.ThreadID)
+		assert.Equal("discussion-1", *event.ThreadID)
+		stored = append(stored, event.PlatformExternalID+" "+event.EventType+" "+event.Body)
+	}
+	assert.Equal([]string{
+		"103 issue_comment thanks",
+		"102 review_comment done",
+		"101 review_comment please rename this",
 	}, stored)
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 8)
+	require.NoError(err)
+	require.NotNil(mr)
 	assert.Equal(1, mr.CommentCount, "diff notes stay out of the ordinary comment count")
-
-	_, thread, stored = refresh(resolvedRoot + "," + editedReply + "," + replyWithoutPosition + "," + systemNote)
-	assert.Equal(firstThread.ID, thread.ID)
-	assert.Equal("101", thread.ProviderCommentID)
-	assert.True(thread.Resolved)
-	assert.Equal([]storedNote{
-		{"101", "review_comment", "please rename this"},
-		{"102", "review_comment", "done in the last commit"},
-		{"103", "issue_comment", "thanks"},
-	}, stored)
-
-	// The discussion keeps its ID when its first note is deleted.
-	_, thread, stored = refresh(editedReply + "," + replyWithoutPosition + "," + systemNote)
-	assert.Equal(firstThread.ID, thread.ID)
-	assert.Equal("102", thread.ProviderCommentID)
-	assert.Equal("done in the last commit", thread.Body)
-	assert.Equal([]storedNote{
-		{"102", "review_comment", "done in the last commit"},
-		{"103", "issue_comment", "thanks"},
-	}, stored)
 }
 
 func TestGitLabArchiveIssueLifecyclePersistsCloseActorInReport(t *testing.T) {

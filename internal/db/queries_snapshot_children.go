@@ -159,6 +159,17 @@ func (d *DB) CommitMergeRequestChildSnapshot(
 			if err := upsertMREventsTx(ctx, tx, snapshot.InlineComments); err != nil {
 				return err
 			}
+			// Forge stores a GitLab reply it sends as an ordinary comment. Drop
+			// that row once the inline comments list the same note.
+			if _, err := tx.ExecContext(ctx, `
+				DELETE FROM forge_mr_events
+				WHERE merge_request_id = ?1 AND event_type = 'issue_comment'
+				  AND (thread_id, platform_external_id) IN (
+					SELECT thread_id, platform_external_id FROM forge_mr_events
+					WHERE merge_request_id = ?1 AND event_type = 'review_comment'
+				  )`, snapshot.MergeRequestID); err != nil {
+				return fmt.Errorf("delete ordinary copies of mr inline comments: %w", err)
+			}
 		}
 		if snapshot.DerivedFields != nil {
 			if _, err := tx.ExecContext(ctx, `

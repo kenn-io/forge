@@ -61,6 +61,8 @@ type getItemContextOutput struct {
 	Stack          candidateStack     `json:"stack,omitzero"`
 	Cache          candidateCache     `json:"cache"`
 	LastActivityAt string             `json:"last_activity_at,omitempty"`
+
+	PlatformExternalID string `json:"platform_external_id,omitempty"`
 }
 
 type contextPullStatus struct {
@@ -83,7 +85,7 @@ func (s *Server) registerItemTools() {
 	}, wrapTool(s.listPullContexts))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_get_item_context",
-		Description: "Cached status, checks, reviews and comments for one PR or issue; use it instead of gh pr view, gh pr checks or gh issue view. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
+		Description: "Cached status, checks, reviews and comments for one PR or issue. Use instead of gh pr view, gh pr checks or gh issue view. When present, match the opaque platform_external_id with the provider, host, repository and item type. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
 	}, wrapTool(s.getItemContext))
 }
 
@@ -108,7 +110,9 @@ func (s *Server) getPullContext(
 	if detail.Pull == nil {
 		return getItemContextOutput{}, errors.New("pull detail missing pull")
 	}
-	return pullContext(detail, in), nil
+	out := pullContext(detail, in)
+	out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
+	return out, nil
 }
 
 func pullContext(detail PullDetail, in getItemContextInput) getItemContextOutput {
@@ -159,10 +163,11 @@ func (s *Server) getIssueContext(
 	}
 	issue := *detail.Issue
 	out := getItemContextOutput{
-		Item:           issue.itemRef(),
-		Body:           issue.Body,
-		Cache:          candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
-		LastActivityAt: formatMCPTime(issue.LastActivityAt),
+		Item:               issue.itemRef(),
+		PlatformExternalID: strings.TrimSpace(detail.PlatformExternalID),
+		Body:               issue.Body,
+		Cache:              candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
+		LastActivityAt:     formatMCPTime(issue.LastActivityAt),
 	}
 	if boolDefault(in.IncludeEvents, true) {
 		limit, hints := clampLimitHint("event_limit", in.EventLimit, 30, 100)

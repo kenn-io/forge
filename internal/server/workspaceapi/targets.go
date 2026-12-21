@@ -329,6 +329,19 @@ func workspaceTargetResponse(id int64, repo db.Repo, kind string, number int, so
 	return WorkspaceTarget{ID: id, Repo: &httpapi.RepoRefResponse{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key, Owner: repo.Owner, Name: repo.Name, RepoPath: repo.RepoPath}, Type: kind, Number: number, URL: metadata.URL, Title: metadata.Title, State: metadata.State, Source: source}
 }
 
+// WorkspacesForItemService checks the requested target once, regardless of
+// how many local workspaces track it. A lookup never refreshes missing items.
+func (s *Handler) WorkspacesForItemService(ctx context.Context, repo db.Repo, kind string, number int) ([]db.WorkspaceMatch, error) {
+	if _, err := s.readWorkspaceTarget(ctx, repo, kind, number, false); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.WorkspacesForItem(ctx, db.WorkspaceSubjectKey{RepoID: repo.ID, ItemType: kind, ItemNumber: number})
+	if err != nil {
+		return nil, httpapi.Internal("look up workspaces failed")
+	}
+	return rows, nil
+}
+
 func (s *Handler) readWorkspaceTarget(ctx context.Context, repo db.Repo, kind string, number int, refreshMissing bool) (WorkspaceTargetMetadata, error) {
 	active, err := s.db.GetActiveRepoByID(ctx, repo.ID)
 	if err != nil {

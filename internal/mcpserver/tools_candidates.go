@@ -42,8 +42,9 @@ type candidateActivity struct {
 }
 
 type candidateWorkspace struct {
-	Exists bool   `json:"exists"`
-	ID     string `json:"id,omitempty"`
+	AgentState *string `json:"agent_state,omitempty"`
+	Exists     bool    `json:"exists"`
+	ID         string  `json:"id,omitempty"`
 }
 
 type candidateStack struct {
@@ -445,7 +446,7 @@ func workspaceFromRef(ref *WorkspaceRef) candidateWorkspace {
 	if ref == nil || ref.ID == "" {
 		return candidateWorkspace{}
 	}
-	return candidateWorkspace{Exists: true, ID: ref.ID}
+	return candidateWorkspace{Exists: true, ID: ref.ID, AgentState: ref.AgentState}
 }
 
 func reasonForActivity(activityType, author string) string {

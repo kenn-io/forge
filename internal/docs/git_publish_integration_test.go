@@ -651,3 +651,142 @@ func TestIntegrationGitPublishStagesLiteralPathspec(t *testing.T) {
 	out := strings.TrimSpace(string(gitfixture.Run(t, g.Dir, "ls-tree", "--name-only", res.Commit)))
 	assert.Contains(strings.Split(out, "\n"), ":x.md")
 }
+
+func TestIntegrationGitPublishCommitsExactlyThePreviewedChanges(t *testing.T) {
+	cases := []struct {
+		name    string
+		setup   func(t *testing.T, g *gitRepo)
+		preview []string
+		commit  []string
+	}{
+		{
+			name: "deleted file replaced by a directory",
+			setup: func(t *testing.T, g *gitRepo) {
+				t.Helper()
+				require.NoError(t, os.Remove(filepath.Join(g.Dir, "seed.md")))
+				g.Write(t, "seed.md/intro.md", "# intro\n")
+				g.Write(t, "seed.md/figure.csv", "1,2\n")
+				g.Write(t, "chart.csv", "3,4\n")
+			},
+			preview: []string{"seed.md", "seed.md/intro.md"},
+			commit:  []string{"D\tseed.md", "A\tseed.md/intro.md"},
+		},
+		{
+			name: "staged deletion replaced by a directory",
+			setup: func(t *testing.T, g *gitRepo) {
+				t.Helper()
+				gitfixture.Run(t, g.Dir, "rm", "seed.md")
+				g.Write(t, "seed.md/intro.md", "# intro\n")
+				g.Write(t, "seed.md/figure.csv", "1,2\n")
+			},
+			preview: []string{"seed.md", "seed.md/intro.md"},
+			commit:  []string{"D\tseed.md", "A\tseed.md/intro.md"},
+		},
+		{
+			name: "staged deletion alongside an unstaged file",
+			setup: func(t *testing.T, g *gitRepo) {
+				t.Helper()
+				gitfixture.Run(t, g.Dir, "rm", "seed.md")
+				g.Write(t, "note.md", "# note\n")
+			},
+			preview: []string{"seed.md", "note.md"},
+			commit:  []string{"D\tseed.md", "A\tnote.md"},
+		},
+		{
+			name: "staged rename whose old path is now a directory",
+			setup: func(t *testing.T, g *gitRepo) {
+				t.Helper()
+				gitfixture.Run(t, g.Dir, "mv", "seed.md", "moved.md")
+				g.Write(t, "seed.md/figure.csv", "1,2\n")
+			},
+			preview: []string{"moved.md"},
+			commit:  []string{"D\tseed.md", "A\tmoved.md"},
+		},
+		{
+			name: "worktree rename whose old path is now a directory",
+			setup: func(t *testing.T, g *gitRepo) {
+				t.Helper()
+				require.NoError(t, os.Rename(filepath.Join(g.Dir, "seed.md"), filepath.Join(g.Dir, "moved.md")))
+				gitfixture.Run(t, g.Dir, "add", "--intent-to-add", "moved.md")
+				g.Write(t, "seed.md/figure.csv", "1,2\n")
+			},
+			preview: []string{"moved.md"},
+			commit:  []string{"D\tseed.md", "A\tmoved.md"},
+		},
+		{
+			name: "nested repository named like a document",
+			setup: func(t *testing.T, g *gitRepo) {
+				t.Helper()
+				advanceNestedRepository(t, g, "manual.md")
+				g.Write(t, "note.md", "# note\n")
+			},
+			preview: []string{"note.md"},
+			commit:  []string{"A\tnote.md"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			g := newGitRepo(t)
+			tc.setup(t, g)
+
+			changes, err := g.registry.GitChanges(t.Context(), g.folderID)
+			require.NoError(err)
+			previewed := make([]string, 0, len(changes.Changes))
+			for _, change := range changes.Changes {
+				previewed = append(previewed, change.Path)
+			}
+			require.ElementsMatch(tc.preview, previewed)
+
+			res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+
+			require.NoError(err)
+			committed := string(gitfixture.Run(t, g.Dir, "show", "--name-status", "--no-renames", "--format=", res.Commit))
+			assert.ElementsMatch(t, tc.commit, strings.Split(strings.TrimSpace(committed), "\n"))
+		})
+	}
+}
+
+// advanceNestedRepository commits a nested repository at path, then moves the
+// nested HEAD so the worktree revision differs from the recorded one.
+func advanceNestedRepository(t *testing.T, g *gitRepo, path string) {
+	t.Helper()
+	source := gitfixture.NewRepository(t, false)
+	source.Write(t, "seed.md", "second revision\n")
+	gitfixture.Run(t, source.Dir, "commit", "-am", "second revision")
+	gitfixture.Run(t, g.Dir, "clone", source.Dir, path)
+	g.Stage(t, path)
+	gitfixture.Run(t, g.Dir, "commit", "-m", "add nested repository")
+	gitfixture.Run(t, filepath.Join(g.Dir, path), "reset", "--hard", "HEAD~1")
+}
+
+func TestIntegrationGitPublishRefusesStagedNestedRepositoryRevision(t *testing.T) {
+	g := newGitRepo(t)
+	advanceNestedRepository(t, g, "manual.md")
+	g.Stage(t, "manual.md")
+	g.Write(t, "note.md", "# note\n")
+
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+
+	require.ErrorIs(t, err, ErrIndexNotClean)
+}
+
+func TestIntegrationGitPublishRefusesToDropFileMissingFromPreview(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	g := newGitRepo(t)
+	g.Write(t, "data", "1,2\n")
+	g.Stage(t, "data")
+	gitfixture.Run(t, g.Dir, "commit", "-m", "add data")
+	head := gitfixture.SHA(t, g.Dir, "HEAD")
+	// Git cannot hold both data and data/note.md, so committing the note would
+	// also delete the data file, which the preview does not list.
+	require.NoError(os.Remove(filepath.Join(g.Dir, "data")))
+	g.Write(t, "data/note.md", "# note\n")
+
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+
+	require.Error(err)
+	assert.Equal(head, gitfixture.SHA(t, g.Dir, "HEAD"))
+	assert.Empty(gitfixture.Run(t, g.Dir, "diff", "--cached", "--name-only"))
+}

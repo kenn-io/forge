@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,24 +16,48 @@ type PorcelainRecord struct {
 	Y       byte
 	Path    string
 	OldPath string
+	// Submodule marks a nested repository (mode 160000) in HEAD, the index, or
+	// the worktree.
+	Submodule bool
 }
 
+// parsePorcelainRecords reads `git status --porcelain=v2 -z` output. Unlike
+// version 1, version 2 says which entries are nested repositories.
 func parsePorcelainRecords(data []byte) ([]PorcelainRecord, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	scanner.Split(splitNUL)
 	var out []PorcelainRecord
 	for scanner.Scan() {
-		record := scanner.Bytes()
-		if len(record) < 4 {
+		kind, rest, _ := strings.Cut(scanner.Text(), " ")
+		var fieldCount int
+		switch kind {
+		case "?", "!":
+			out = append(out, PorcelainRecord{X: kind[0], Y: kind[0], Path: filepath.ToSlash(rest)})
+			continue
+		case "1":
+			fieldCount = 8
+		case "2":
+			fieldCount = 9
+		case "u":
+			fieldCount = 10
+		default:
 			continue
 		}
-		rec := PorcelainRecord{
-			X:    record[0],
-			Y:    record[1],
-			Path: filepath.ToSlash(string(record[3:])),
+		// Every tracked entry starts with XY and the submodule state and ends
+		// with the path, which may itself contain spaces.
+		fields := strings.SplitN(rest, " ", fieldCount)
+		if len(fields) != fieldCount || len(fields[0]) != 2 {
+			return nil, fmt.Errorf("malformed status entry %q", scanner.Text())
 		}
-		if isRenameOrCopy(rec.X) || isRenameOrCopy(rec.Y) {
+		xy := strings.ReplaceAll(fields[0], ".", " ")
+		rec := PorcelainRecord{
+			X:         xy[0],
+			Y:         xy[1],
+			Path:      filepath.ToSlash(fields[fieldCount-1]),
+			Submodule: strings.HasPrefix(fields[1], "S"),
+		}
+		if kind == "2" {
 			if !scanner.Scan() {
 				return nil, fmt.Errorf("malformed rename: missing source path for %q", rec.Path)
 			}
@@ -63,10 +86,11 @@ const (
 )
 
 type PublishChange struct {
-	Path           string          `json:"path"`
-	OldPath        string          `json:"old_path,omitempty"`
-	Status         GitChangeStatus `json:"status"`
-	WorktreeRename bool            `json:"-"`
+	Path    string          `json:"path"`
+	OldPath string          `json:"old_path,omitempty"`
+	Status  GitChangeStatus `json:"status"`
+	// Staged reports that the index already holds the whole change.
+	Staged bool `json:"-"`
 }
 
 type PublishSet struct {
@@ -96,7 +120,7 @@ func computePublishSet(records []PorcelainRecord) PublishSet {
 				continue
 			}
 		}
-		if !isMarkdownPath(rec.Path) {
+		if rec.Submodule || !isMarkdownPath(rec.Path) {
 			set.IgnoredNonMarkdownCount++
 			if isIndexEntry(rec.X) {
 				set.UnrelatedStagedPresent = true
@@ -116,12 +140,10 @@ func computePublishSet(records []PorcelainRecord) PublishSet {
 		change := PublishChange{
 			Path:   rec.Path,
 			Status: classifyPublish(rec.X, rec.Y),
+			Staged: rec.Y == ' ',
 		}
 		if isRenameOrCopy(rec.X) || isRenameOrCopy(rec.Y) {
 			change.OldPath = rec.OldPath
-			if !isRenameOrCopy(rec.X) && isRenameOrCopy(rec.Y) {
-				change.WorktreeRename = true
-			}
 		}
 		set.Changes = append(set.Changes, change)
 	}
@@ -270,7 +292,7 @@ func (r *Registry) readPorcelain(ctx context.Context, root string) ([]PorcelainR
 	out, err := r.runGit(ctx, root, nil,
 		"--no-optional-locks",
 		"-c", "color.status=false",
-		"status", "--porcelain=v1", "-z",
+		"status", "--porcelain=v2", "-z",
 		"--untracked-files=all",
 		"--ignored",
 	)
@@ -383,7 +405,7 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (Pu
 		return PublishResponse{}, err
 	}
 	if err := r.stagePublishSet(ctx, v.Path, publishable); err != nil {
-		return PublishResponse{}, fmt.Errorf("git add: %w", err)
+		return PublishResponse{}, fmt.Errorf("git update-index: %w", err)
 	}
 	commitSHA, err := r.runCommit(ctx, v.Path, message)
 	if err != nil {
@@ -423,28 +445,26 @@ func filterPublishable(changes []PublishChange, unmerged []string) []PublishChan
 	return out
 }
 
+// stagePublishSet puts exactly the given changes in the index. update-index
+// touches only the paths it is given, while `git add` also stages the files
+// inside a directory that replaced a deleted document, and drops entries that
+// conflict with a new path. A change the index already holds is skipped. Git
+// lists tracked changes before untracked files, so a deleted document leaves the
+// index before the files in its replacement directory are added.
 func (r *Registry) stagePublishSet(ctx context.Context, root string, changes []PublishChange) error {
-	args := []string{"--literal-pathspecs", "add", "-A", "--"}
+	var paths strings.Builder
 	for _, c := range changes {
-		args = append(args, c.Path)
-		if c.OldPath == "" {
+		if c.Staged {
 			continue
 		}
-		if c.WorktreeRename {
-			args = append(args, c.OldPath)
-			continue
-		}
-		_, statErr := os.Stat(filepath.Join(root, c.OldPath))
-		if statErr == nil {
-			args = append(args, c.OldPath)
-		} else if !errors.Is(statErr, fs.ErrNotExist) {
-			return fmt.Errorf("stat old path %s: %w", c.OldPath, statErr)
+		paths.WriteString(c.Path + "\x00")
+		if c.OldPath != "" {
+			paths.WriteString(c.OldPath + "\x00")
 		}
 	}
-	if _, err := r.runGit(ctx, root, nil, args...); err != nil {
-		return err
-	}
-	return nil
+	_, err := r.runGit(ctx, root, strings.NewReader(paths.String()),
+		"update-index", "--add", "--remove", "-z", "--stdin")
+	return err
 }
 
 func (r *Registry) runCommit(ctx context.Context, root, message string) (string, error) {

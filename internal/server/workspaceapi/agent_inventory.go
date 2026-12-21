@@ -20,7 +20,7 @@ type WorkspaceAgentReports struct {
 // ListAllWorkspaceAgentSessions reads the local workspace list without opening
 // chats. GetWorkspaceRuntimeService would attach ACP owners even for a non-viewer.
 func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]WorkspaceAgentReports, error) {
-	if h.workspaces == nil || h.runtime == nil {
+	if h.workspaces == nil || h.runtime == nil || h.db == nil {
 		return nil, httpapi.ServiceUnavailable("workspace agent sessions not configured")
 	}
 	if err := ctx.Err(); err != nil {
@@ -35,10 +35,13 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 	byWorkspace := make(map[string][]db.WorkspaceRuntimeSession)
 	for _, row := range h.retainedRuntimeSessions(stored) {
 		byWorkspace[row.WorkspaceID] = append(byWorkspace[row.WorkspaceID], row)
-		// A nested agent inherits the terminal's key. Only its saved
-		// conversation identifies which report belongs to the terminal.
-		if reports != nil && row.ConversationID != "" && row.Kind == string(localruntime.LaunchTargetAgent) {
+		// Nested agents can inherit a terminal key or T3 Code thread.
+		// The thread's own reports use the thread ID, checked below.
+		if reports != nil && row.ConversationID != "" && row.Kind != string(localruntime.LaunchTargetACP) {
 			reports[row.SessionKey] = slices.DeleteFunc(reports[row.SessionKey], func(r agentactivity.Report) bool {
+				if row.Kind == string(localruntime.LaunchTargetT3Code) && r.Agent == row.Kind {
+					return false
+				}
 				return r.SessionID != row.ConversationID || r.Agent != row.ConversationAgent
 			})
 		}
@@ -59,11 +62,22 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 				continue
 			}
 			latest := AgentSessionResult{RuntimeSessionKey: info.Key}
+			var mirror *db.ExternalAgentSession
+			if info.Kind == localruntime.LaunchTargetACP && len(reports[info.Key]) > 0 {
+				mirror, err = h.db.GetExternalAgentSessionByRuntimeKey(ctx, info.Key)
+				if err != nil {
+					w.Incomplete = true
+				}
+			}
 			for _, report := range reports[info.Key] {
 				if !agentactivity.SameWorkspace(ws.WorktreePath, report.CWD) || !report.UpdatedAt.After(latest.UpdatedAt) {
 					continue
 				}
-				if info.Kind == localruntime.LaunchTargetT3Code && report.Agent == "t3code" {
+				if mirror != nil && mirror.HandedOffAt == nil {
+					if mirror.WorkspaceID != ws.ID || report.Agent != mirror.Agent || report.SessionID != mirror.SessionID {
+						continue
+					}
+				} else if info.Kind == localruntime.LaunchTargetT3Code && report.Agent == "t3code" {
 					if report.SessionID != info.T3CodeThreadID {
 						continue
 					}

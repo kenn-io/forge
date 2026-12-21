@@ -108,6 +108,7 @@ func TestAllWorkspaceAgentSessionsPassive(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(ws)
 	for _, session := range []db.WorkspaceRuntimeSession{
+		{SessionKey: "mirror", Kind: "acp"},
 		{SessionKey: "thread", Kind: "t3code", T3CodeThreadID: "private-thread", T3CodeEnvironmentID: "private-host"},
 		{SessionKey: "terminal", Kind: "shell"},
 		{SessionKey: "parent", Kind: "agent"},
@@ -118,24 +119,42 @@ func TestAllWorkspaceAgentSessionsPassive(t *testing.T) {
 	reported := time.Date(2025, 2, 3, 4, 5, 6, 0, time.UTC)
 	store := agentactivity.NewStoreWithClock(t.TempDir(), func() time.Time { return reported })
 	f.handler.agentActivity = store
+	require.NoError(f.database.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
+		Agent: "claude", SessionID: "external", CWD: ws.WorktreePath,
+	}))
+	require.NoError(f.database.AdoptExternalAgentSession(ctx, "claude", "external", ws.ID, "mirror"))
+	require.NoError(store.Record("claude", "external", "mirror", ws.WorktreePath, agentactivity.StateApproval))
+	_, err = f.database.RecordWorkspaceRuntimeConversation(ctx, "thread", "codex", "native")
+	require.NoError(err)
 	require.NoError(store.Record("codex", "hook", chatKey, ws.WorktreePath, agentactivity.StateDone))
 	require.NoError(store.Record("t3code", "private-thread", "thread", ws.WorktreePath, agentactivity.StateApproval))
 	_, err = f.database.RecordWorkspaceRuntimeConversation(ctx, "parent", "codex", "original")
 	require.NoError(err)
 	require.NoError(store.Record("claude", "nested", "parent", ws.WorktreePath, agentactivity.StateDone))
+	approvalAt := reported
+	reported = reported.Add(time.Minute)
+	require.NoError(store.Record("claude", "nested", "mirror", ws.WorktreePath, agentactivity.StateDone))
+	require.NoError(store.Record("codex", "external", "mirror", ws.WorktreePath, agentactivity.StateDone))
+	require.NoError(store.Record("codex", "nested", "thread", ws.WorktreePath, agentactivity.StateDone))
 	before := f.storedChats()
 	got, err := f.handler.ListAllWorkspaceAgentSessions(ctx)
 	require.NoError(err)
 	require.Len(got, 1)
+	assert.False(got[0].Incomplete)
 	assert.Equal([]AgentSessionResult{
 		{RuntimeSessionKey: chatKey},
+		{RuntimeSessionKey: "mirror", State: agentactivity.StateApproval, UpdatedAt: approvalAt},
 		{RuntimeSessionKey: "parent"},
-		{RuntimeSessionKey: "thread", State: agentactivity.StateApproval, UpdatedAt: reported},
+		{RuntimeSessionKey: "thread", State: agentactivity.StateApproval, UpdatedAt: approvalAt},
 	}, got[0].Sessions)
+	require.NoError(f.database.MarkExternalAgentSessionHandedOff(ctx, "claude", "external", reported))
+	require.NoError(store.Remove("t3code", "private-thread", "thread"))
 	require.NoError(store.Record("acp", "owner", chatKey, ws.WorktreePath, agentactivity.StateInput))
 	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
 	require.NoError(err)
 	assert.Contains(got[0].Sessions, AgentSessionResult{RuntimeSessionKey: chatKey, State: agentactivity.StateInput, UpdatedAt: reported})
+	assert.Contains(got[0].Sessions, AgentSessionResult{RuntimeSessionKey: "mirror"})
+	assert.Contains(got[0].Sessions, AgentSessionResult{RuntimeSessionKey: "thread"})
 	assert.Empty(f.runtime.ListSessions(ws.ID))
 	assert.Equal(before, f.storedChats())
 	assert.Zero(binds.Load())
@@ -157,6 +176,16 @@ func TestAllWorkspaceAgentSessionsUnavailable(t *testing.T) {
 	assert.True(got[0].Incomplete)
 	assert.Len(got[0].Sessions, 1)
 	f.handler.agentActivity = agentactivity.NewStore(t.TempDir())
+	ws, err := f.database.GetWorkspace(ctx, "workspace")
+	require.NoError(err)
+	require.NotNil(ws)
+	require.NoError(f.handler.agentActivity.Record("claude", "external", chatKey, ws.WorktreePath, agentactivity.StateApproval))
+	_, err = f.database.WriteDB().ExecContext(ctx, "DROP TABLE forge_external_agent_sessions")
+	require.NoError(err)
+	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
+	require.NoError(err)
+	assert.True(got[0].Incomplete)
+	assert.Empty(got[0].Sessions[0].State)
 	_, err = f.database.WriteDB().ExecContext(ctx, "DROP TABLE forge_workspace_runtime_sessions")
 	require.NoError(err)
 	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)

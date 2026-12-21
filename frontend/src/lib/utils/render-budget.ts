@@ -26,17 +26,20 @@ export interface BudgetedGroup<T> {
 export function applyGroupRenderBudget<G extends BudgetedGroup<T>, T>(
   groups: readonly G[],
   budget: number,
-): { groups: G[]; truncated: boolean; unmountedCount: number } {
+): { groups: G[]; truncated: boolean; unmountedCount: number; unmountedGroupCount: number } {
   const out: G[] = [];
   let remaining = budget;
   let unmountedCount = 0;
+  let unmountedGroupCount = 0;
   for (const group of groups) {
     if (group.collapsed) {
       if (unmountedCount === 0) out.push(group);
+      else unmountedGroupCount++;
       continue;
     }
     if (remaining <= 0) {
       unmountedCount += group.items.length;
+      unmountedGroupCount++;
       continue;
     }
     if (group.items.length <= remaining) {
@@ -48,13 +51,13 @@ export function applyGroupRenderBudget<G extends BudgetedGroup<T>, T>(
     unmountedCount += group.items.length - remaining;
     remaining = 0;
   }
-  return { groups: out, truncated: unmountedCount > 0, unmountedCount };
+  return { groups: out, truncated: unmountedCount > 0, unmountedCount, unmountedGroupCount };
 }
 
 /**
- * Measures the rendered height of a representative row inside `container` so
- * the trailing unmounted spacer matches real row heights (keeping the scrollbar
- * thumb proportional without jumping as more rows mount).
+ * Measures the rendered height of a representative element inside `container`
+ * so the trailing unmounted spacer matches real row/header heights (keeping the
+ * scrollbar thumb proportional without jumping as more rows mount).
  */
 export function measureRowHeight(container: Element | null | undefined, selector: string, fallbackPx: number): number {
   if (!container) return fallbackPx;
@@ -62,6 +65,41 @@ export function measureRowHeight(container: Element | null | undefined, selector
   if (!row) return fallbackPx;
   const height = row.getBoundingClientRect().height;
   return Number.isFinite(height) && height >= 16 ? Math.round(height) : fallbackPx;
+}
+
+/**
+ * Measures the first element matching `selector` inside `container` and
+ * re-measures whenever the container or that element resizes (for example when
+ * crossing a responsive `@container` breakpoint between one- and two-line rows).
+ */
+export function observeElementHeight(
+  container: Element | null | undefined,
+  selector: string,
+  fallbackPx: number,
+  onChange: (heightPx: number) => void,
+): (() => void) | undefined {
+  if (!container) return undefined;
+  let last = measureRowHeight(container, selector, fallbackPx);
+  onChange(last);
+  if (typeof ResizeObserver === "undefined") return undefined;
+
+  let observedTarget: Element | null = container.querySelector<HTMLElement>(selector);
+  const observer = new ResizeObserver(() => {
+    const current = container.querySelector<HTMLElement>(selector);
+    if (current !== observedTarget) {
+      if (observedTarget) observer.unobserve(observedTarget);
+      observedTarget = current;
+      if (observedTarget) observer.observe(observedTarget);
+    }
+    const next = measureRowHeight(container, selector, fallbackPx);
+    if (next !== last) {
+      last = next;
+      onChange(next);
+    }
+  });
+  observer.observe(container);
+  if (observedTarget) observer.observe(observedTarget);
+  return () => observer.disconnect();
 }
 
 /**

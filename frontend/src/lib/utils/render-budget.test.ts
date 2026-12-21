@@ -3,6 +3,7 @@ import {
   applyGroupRenderBudget,
   effectiveRenderBudget,
   measureRowHeight,
+  observeElementHeight,
   revealWhenNear,
   targetBudgetForScroll,
 } from "./render-budget.js";
@@ -14,11 +15,12 @@ const group = (key: string, size: number, collapsed = false) => ({
 });
 
 describe("applyGroupRenderBudget", () => {
-  it("mounts rows across groups in display order up to the budget and counts unmounted rows", () => {
-    const result = applyGroupRenderBudget([group("a", 3), group("b", 4), group("c", 2)], 5);
+  it("mounts rows across groups in display order up to the budget and counts unmounted rows and groups", () => {
+    const result = applyGroupRenderBudget([group("a", 3), group("b", 4), group("c", 2), group("d", 3, true)], 5);
 
     expect(result.truncated).toBe(true);
     expect(result.unmountedCount).toBe(4);
+    expect(result.unmountedGroupCount).toBe(2);
     expect(result.groups.map((g) => [g.key, g.items])).toEqual([
       ["a", ["a0", "a1", "a2"]],
       ["b", ["b0", "b1"]],
@@ -30,6 +32,7 @@ describe("applyGroupRenderBudget", () => {
 
     expect(result.truncated).toBe(false);
     expect(result.unmountedCount).toBe(0);
+    expect(result.unmountedGroupCount).toBe(0);
     expect(result.groups.map((g) => [g.key, g.items.length])).toEqual([
       ["a", 50],
       ["b", 2],
@@ -81,6 +84,42 @@ describe("measureRowHeight", () => {
     vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 35.6 } as DOMRect);
     container.append(row);
     expect(measureRowHeight(container, ".row", 34)).toBe(36);
+  });
+});
+
+describe("observeElementHeight", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("re-measures when ResizeObserver fires after layout changes", () => {
+    let callback: ResizeObserverCallback | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          callback = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const container = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "row";
+    let height = 34;
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => ({ height }) as DOMRect);
+    container.append(row);
+
+    const seen: number[] = [];
+    const cleanup = observeElementHeight(container, ".row", 34, (px) => seen.push(px));
+    expect(seen).toEqual([34]);
+
+    height = 56;
+    callback!([], {} as ResizeObserver);
+    expect(seen).toEqual([34, 56]);
+    cleanup?.();
   });
 });
 

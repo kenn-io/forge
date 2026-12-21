@@ -36,7 +36,7 @@
     INITIAL_RENDER_BUDGET,
     RENDER_BUDGET_STEP,
     effectiveRenderBudget,
-    measureRowHeight,
+    observeElementHeight,
     revealWhenNear,
     targetBudgetForScroll,
   } from "../utils/render-budget.js";
@@ -434,15 +434,60 @@
   });
 
   const DEFAULT_ROW_HEIGHT_PX = 34;
+  const DEFAULT_EVENT_HEIGHT_PX = 26;
+  const DEFAULT_HEADER_HEIGHT_PX = 30;
   let measuredRowHeight = $state(DEFAULT_ROW_HEIGHT_PX);
-  const unmountedCount = $derived(Math.max(0, entryCount - mountBudget));
-  const unmountedSpacerHeight = $derived(unmountedCount * measuredRowHeight);
+  let measuredEventHeight = $state(DEFAULT_EVENT_HEIGHT_PX);
+  let measuredHeaderHeight = $state(DEFAULT_HEADER_HEIGHT_PX);
+  const unmountedStats = $derived.by(() => {
+    let remaining = mountBudget;
+    let entries = 0;
+    let events = 0;
+    let groups = 0;
+    for (const group of grouped) {
+      if (remaining >= group.items.length) {
+        remaining -= group.items.length;
+        continue;
+      }
+      if (remaining === 0) groups++;
+      for (let i = remaining; i < group.items.length; i++) {
+        entries++;
+        const entry = group.items[i]!;
+        if (
+          entry.kind === "item" &&
+          entry.group.displayEvents.length > 0 &&
+          activity.isThreadItemExpanded(itemKeyOf(entry.group))
+        ) {
+          events += entry.group.displayEvents.length;
+        }
+      }
+      remaining = 0;
+    }
+    return { entries, events, groups };
+  });
+  const unmountedSpacerHeight = $derived(
+    unmountedStats.entries * measuredRowHeight +
+      unmountedStats.events * measuredEventHeight +
+      (grouping.getGroupByRepo() ? unmountedStats.groups * measuredHeaderHeight : 0),
+  );
 
   $effect(() => {
-    void [compact, mountedCount];
+    void [compact, mountedCount, grouping.getGroupByRepo()];
     if (!viewport || mountedCount === 0) return;
-    const next = measureRowHeight(viewport, ".item-row", DEFAULT_ROW_HEIGHT_PX);
-    if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    const stopRow = observeElementHeight(viewport, ".item-row", DEFAULT_ROW_HEIGHT_PX, (next) => {
+      if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    });
+    const stopEvent = observeElementHeight(viewport, ".event-row", DEFAULT_EVENT_HEIGHT_PX, (next) => {
+      if (next !== untrack(() => measuredEventHeight)) measuredEventHeight = next;
+    });
+    const stopHeader = observeElementHeight(viewport, ".repo-header", DEFAULT_HEADER_HEIGHT_PX, (next) => {
+      if (next !== untrack(() => measuredHeaderHeight)) measuredHeaderHeight = next;
+    });
+    return () => {
+      stopRow?.();
+      stopEvent?.();
+      stopHeader?.();
+    };
   });
 
   function revealMoreRows(): void {

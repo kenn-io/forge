@@ -71,29 +71,103 @@ test("returns to a loaded older activity item", async ({ page }) => {
   await expect(older).toBeInViewport();
 });
 
-test("threaded activity keeps scrollHeight stable and mounts deep rows without scrollbar jumps", async ({ page }) => {
+test("threaded activity keeps scrollHeight stable across deep drags, expanded events, repo groups, and resizes", async ({
+  page,
+}) => {
   await mockApi(page);
-  await routeSubjects(page, 400, 0);
+  await routeSubjects(page, 700, 0);
+  await page.setViewportSize({ width: 1200, height: 800 });
   await page.goto("/?view=threaded");
   const viewport = page.getByRole("region", { name: "Threaded activity" });
   await expect(page.getByText("Pull request 1", { exact: true })).toBeVisible();
 
   const initialHeight = await viewport.evaluate((node) => node.scrollHeight);
-  // 400 rows must reserve full estimated height immediately (~400 * ~34px),
-  // not collapse to only the initial 100 mounted rows (~3,400px).
-  expect(initialHeight).toBeGreaterThan(10_000);
+  // 700 rows must reserve full estimated height immediately (~700 * ~34px).
+  expect(initialHeight).toBeGreaterThan(18_000);
 
-  // Jump straight to ~75% down the scroll track (simulating a scrollbar thumb drag).
-  await viewport.evaluate((node) => {
-    node.scrollTop = Math.round(node.scrollHeight * 0.75);
+  // Resizing the threaded scroll container across the 479px two-line container
+  // breakpoint updates reserved height immediately before any new batch mounts.
+  const scrollbox = page.locator(".threaded-scrollbox");
+  await scrollbox.evaluate((node: HTMLElement) => {
+    node.style.width = "360px";
   });
-  await expect(page.getByText("Pull request 300", { exact: true })).toBeAttached();
+  await expect(page.locator(".item-table-headers")).toBeHidden();
+  await expect.poll(() => viewport.evaluate((node) => node.scrollHeight)).toBeGreaterThan(initialHeight * 1.25);
+
+  await scrollbox.evaluate((node: HTMLElement) => {
+    node.style.width = "";
+  });
+  await expect(page.locator(".item-table-headers")).toBeVisible();
+  await expect
+    .poll(() => viewport.evaluate((node, base) => Math.abs(node.scrollHeight - base) / base, initialHeight))
+    .toBeLessThan(0.15);
+
+  // Jump past a single +200 reveal increment (100 + 200 = 300) to ~80% depth
+  // (~row 560) and verify a row at the viewport is actually visible (not blank spacer).
+  await viewport.evaluate((node) => {
+    node.scrollTop = Math.round(node.scrollHeight * 0.8);
+  });
+  await expect(page.getByText("Pull request 565", { exact: true })).toBeVisible();
 
   const heightAfterExpand = await viewport.evaluate((node) => node.scrollHeight);
-  // Because the unmounted spacer shrinks by the height of the newly mounted
-  // rows, total scrollHeight stays within 15% of its initial value instead of
-  // tripling and snapping the scrollbar thumb upward.
   expect(Math.abs(heightAfterExpand - initialHeight) / initialHeight).toBeLessThan(0.15);
+});
+
+test("threaded activity keeps scrollHeight stable with expanded events across many small repo groups", async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.route("**/api/v1/activity**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/thread-events")) return route.fulfill({ json: { items: [], capped: false } });
+    if (url.pathname !== "/api/v1/activity") return route.fallback();
+    // 180 single-item repos, each with 2 events (expanded by default).
+    const items = Array.from({ length: 180 }, (_, idx) => {
+      const repoName = `repo-${String(idx + 1).padStart(3, "0")}`;
+      const base = subject(idx + 1);
+      const repo = { ...base.repo, name: repoName, repo_path: `acme/${repoName}` };
+      return [
+        {
+          ...event(idx + 1),
+          id: `comment:${idx + 1}:1`,
+          cursor: `comment:${idx + 1}:1`,
+          repo_name: repoName,
+          repo,
+        },
+        {
+          ...event(idx + 1),
+          id: `review:${idx + 1}:2`,
+          cursor: `review:${idx + 1}:2`,
+          activity_type: "review",
+          repo_name: repoName,
+          repo,
+        },
+      ];
+    }).flat();
+    await route.fulfill({
+      json: {
+        items,
+        capped: false,
+        item_activity: [],
+        item_activity_capped: false,
+        next_subject_cursor: "",
+      },
+    });
+  });
+
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.goto("/?view=threaded");
+  const viewport = page.getByRole("region", { name: "Threaded activity" });
+  await expect(page.getByText("Pull request 1", { exact: true })).toBeVisible();
+
+  const initialHeight = await viewport.evaluate((node) => node.scrollHeight);
+  await viewport.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(page.getByText("Pull request 180", { exact: true })).toBeVisible();
+
+  const finalHeight = await viewport.evaluate((node) => node.scrollHeight);
+  expect(Math.abs(finalHeight - initialHeight) / initialHeight).toBeLessThan(0.15);
 });
 
 test("flat activity scrolls to the next page", async ({ page }) => {

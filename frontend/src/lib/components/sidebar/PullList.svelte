@@ -43,7 +43,7 @@
     RENDER_BUDGET_STEP,
     applyGroupRenderBudget,
     effectiveRenderBudget,
-    measureRowHeight,
+    observeElementHeight,
     revealWhenNear,
     targetBudgetForScroll,
   } from "../../utils/render-budget.js";
@@ -333,15 +333,34 @@
   const unmountedCount = $derived(
     renderedGroups === null ? Math.max(0, flatRows.length - renderedFlatRows.length) : renderedGroups.unmountedCount,
   );
+  const unmountedGroupCount = $derived(renderedGroups === null ? 0 : renderedGroups.unmountedGroupCount);
   const hasUnmountedRows = $derived(unmountedCount > 0);
   const fallbackRowHeight = $derived(tableLayout ? 34 : 68);
+  const DEFAULT_HEADER_HEIGHT_PX = 30;
   let measuredRowHeight = $state(68);
-  const unmountedSpacerHeight = $derived(unmountedCount * measuredRowHeight);
+  let measuredHeaderHeight = $state(DEFAULT_HEADER_HEIGHT_PX);
+  const unmountedSpacerHeight = $derived(
+    unmountedCount * measuredRowHeight + unmountedGroupCount * measuredHeaderHeight,
+  );
 
   $effect(() => {
     void [tableLayout, renderedFlatRows.length, renderedGroups?.groups.length];
-    const next = measureRowHeight(listViewport, ".pull-item", fallbackRowHeight);
-    if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    if (!listViewport) return;
+    const stopRow = observeElementHeight(listViewport, ".pull-item", fallbackRowHeight, (next) => {
+      if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    });
+    const stopHeader = observeElementHeight(
+      listViewport,
+      ".sidebar-group-heading",
+      DEFAULT_HEADER_HEIGHT_PX,
+      (next) => {
+        if (next !== untrack(() => measuredHeaderHeight)) measuredHeaderHeight = next;
+      },
+    );
+    return () => {
+      stopRow?.();
+      stopHeader?.();
+    };
   });
 
   function revealMoreRows(): void {

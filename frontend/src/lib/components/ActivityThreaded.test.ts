@@ -218,6 +218,43 @@ describe("ActivityThreaded collapse", () => {
     expect(container.querySelector<HTMLElement>(".render-sentinel")?.style.height).toBe("204px");
   });
 
+  it("includes unmounted expanded event rows and unmounted repo headers in reserved spacer height", async () => {
+    smallBudget.value = true;
+    groupByRepo.value = true;
+    expanded.value = true;
+    const makeRepoEvent = (repoName: string, itemNum: number, suffix: string) =>
+      activityItem(`${repoName}-${itemNum}-${suffix}`, {
+        item_number: itemNum,
+        item_title: `${repoName} PR ${itemNum}`,
+        repo_name: repoName,
+        repo: {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: repoName,
+          repo_path: `acme/${repoName}`,
+        },
+      });
+    // 4 single-item repos, each with 2 events. Initial budget=2 mounts repos 1 & 2,
+    // leaving 2 unmounted entries, 4 unmounted expanded events, and 2 unmounted repo headers:
+    // 2*34 + 4*26 + 2*30 = 68 + 104 + 60 = 232px.
+    const items = [
+      makeRepoEvent("r1", 1, "a"),
+      makeRepoEvent("r1", 1, "b"),
+      makeRepoEvent("r2", 2, "a"),
+      makeRepoEvent("r2", 2, "b"),
+      makeRepoEvent("r3", 3, "a"),
+      makeRepoEvent("r3", 3, "b"),
+      makeRepoEvent("r4", 4, "a"),
+      makeRepoEvent("r4", 4, "b"),
+    ];
+    const { container } = render(ActivityThreaded, {
+      props: { items, onSelectItem: undefined },
+    });
+    await tick();
+    expect(container.querySelector<HTMLElement>(".render-sentinel")?.style.height).toBe("232px");
+  });
+
   const selectedRow = { itemType: "pr" as const, owner: "acme", name: "widgets", number: 1 };
   const builtRows = (container: HTMLElement) => [...container.querySelectorAll(".item-row")];
   const removedCount = (rows: Element[]) => rows.filter((row) => !row.isConnected).length;

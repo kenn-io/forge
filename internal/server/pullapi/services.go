@@ -441,29 +441,29 @@ func pullResponseIdentity(row MergeRequestResponse) providerplane.ItemIdentity {
 
 func (s *Handler) GetDiffService(
 	ctx context.Context, item ItemIdentity, query DiffQuery,
-) (httpapi.DiffResponse, error) {
-	output, err := s.getDiffRouteCore(ctx, &getDiffInput{
+) (httpapi.DiffResponse, db.DiffSHAs, error) {
+	output, shas, err := s.getDiffRouteCore(ctx, &getDiffInput{
 		Provider: item.Provider, PlatformHost: item.PlatformHost,
 		Owner: item.Owner, Name: item.Name, Number: item.Number,
 		Whitespace: query.Whitespace, Commit: query.Commit, From: query.From, To: query.To,
 	})
 	if err != nil {
-		return httpapi.DiffResponse{}, err
+		return httpapi.DiffResponse{}, db.DiffSHAs{}, err
 	}
-	return output.Body, nil
+	return output.Body, shas, nil
 }
 
 func (s *Handler) GetFilesService(
 	ctx context.Context, item ItemIdentity,
-) (httpapi.FilesResponse, error) {
-	output, err := s.getFilesRouteCore(ctx, &getFilesInput{
+) (httpapi.FilesResponse, db.DiffSHAs, error) {
+	output, shas, err := s.getFilesRouteCore(ctx, &getFilesInput{
 		Provider: item.Provider, PlatformHost: item.PlatformHost,
 		Owner: item.Owner, Name: item.Name, Number: item.Number,
 	})
 	if err != nil {
-		return httpapi.FilesResponse{}, err
+		return httpapi.FilesResponse{}, db.DiffSHAs{}, err
 	}
-	return output.Body, nil
+	return output.Body, shas, nil
 }
 
 func (s *Handler) GetStackService(

@@ -92,9 +92,10 @@ type searchItemsInput struct {
 }
 
 type searchResult struct {
-	Item           itemRef  `json:"item"`
-	LastActivityAt string   `json:"last_activity_at"`
-	Score          *float32 `json:"score,omitempty" jsonschema:"similarity to the query when semantic is set; compare only within one response"`
+	Workspace      *WorkspaceRef `json:"workspace,omitempty"`
+	Item           itemRef       `json:"item"`
+	LastActivityAt string        `json:"last_activity_at"`
+	Score          *float32      `json:"score,omitempty" jsonschema:"similarity to the query when semantic is set; compare only within one response"`
 	// key orders results; it is not part of the tool output.
 	key candidateKey
 }
@@ -327,6 +328,7 @@ func (s *Server) searchPulls(
 			Item:           row.itemRef(),
 			LastActivityAt: formatMCPTime(row.LastActivityAt),
 			Score:          row.SearchScore,
+			Workspace:      row.Workspace,
 			key:            row.itemKey(),
 		})
 	}
@@ -353,6 +355,7 @@ func (s *Server) searchIssues(
 			Item:           row.itemRef(),
 			LastActivityAt: formatMCPTime(row.LastActivityAt),
 			Score:          row.SearchScore,
+			Workspace:      row.Workspace,
 			key:            row.itemKey(),
 		})
 	}

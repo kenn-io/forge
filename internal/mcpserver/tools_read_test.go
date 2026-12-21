@@ -125,6 +125,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 			return []Pull{{
 				Number: 42, Title: "Retry budget", State: "open", Author: "alice",
 				URL:            "https://example.test/pulls/42",
+				Workspace:      &WorkspaceRef{ID: "ws-pr", Status: "ready", AgentState: new("working")},
 				LastActivityAt: time.Date(2026, 7, 1, 14, 0, 0, 0, time.UTC),
 				Repository:     testRepository(), Body: "must not be returned",
 			}}, nil
@@ -134,6 +135,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 			return []Issue{{
 				Number: 7, Title: "Retry docs", State: "open", Author: "bob",
 				URL:            "https://example.test/issues/7",
+				Workspace:      &WorkspaceRef{ID: "ws-issue", Status: "ready"},
 				LastActivityAt: time.Date(2026, 7, 1, 15, 0, 0, 0, time.UTC),
 				Repository:     testRepository(), Body: "must not be returned",
 			}}, nil
@@ -155,6 +157,15 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 	raw, err := json.Marshal(out)
 	require.NoError(err)
 	assert.NotContains(string(raw), "must not be returned")
+	var results struct {
+		Results []struct {
+			Workspace json.RawMessage `json:"workspace"`
+		} `json:"results"`
+	}
+	require.NoError(json.Unmarshal(raw, &results))
+	require.Len(results.Results, 2)
+	assert.JSONEq(`{"ID":"ws-issue","Status":"ready"}`, string(results.Results[0].Workspace))
+	assert.JSONEq(`{"ID":"ws-pr","Status":"ready","agent_state":"working"}`, string(results.Results[1].Workspace))
 }
 
 func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {

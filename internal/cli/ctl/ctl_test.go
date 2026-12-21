@@ -56,6 +56,36 @@ port = 8123
 	assert.Equal("http://127.0.0.1:8123/api/v1/repos", got.url)
 }
 
+func TestWorkspaceReads(t *testing.T) {
+	for _, tc := range []struct{ name, path, body string }{
+		{"get", "/workspaces/branch%2Fone", `{"id":"branch/one"}`},
+		{"targets", "/workspaces/branch%2Fone/targets", `{"targets":[{"type":"pr","number":42,"source":"owner"}]}`},
+		{"agent-sessions", "/workspaces/branch%2Fone/agent-sessions", `{"sessions":[{"agent":"codex","state":"input"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			var requests []string
+			cmd := newCommand(commandDeps{
+				Stdout: &stdout, Stderr: &bytes.Buffer{},
+				Request: func(_ context.Context, _ cliConfig, method, target string, args []string) ([]byte, error) {
+					requests = append(requests, method+" "+target)
+					assert.Empty(t, args)
+					return []byte(tc.body), nil
+				},
+			})
+			cmd.SetArgs([]string{"--server", "http://forge.test", "workspaces", tc.name, "branch/one", "--output", "jsonl"})
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, []string{"GET http://forge.test/api/v1" + tc.path}, requests)
+			assert.JSONEq(t, tc.body, stdout.String())
+			for _, ids := range [][]string{nil, {"one", "two"}} {
+				cmd.SetArgs(append([]string{"--server", "http://forge.test", "workspaces", tc.name}, ids...))
+				require.Error(t, cmd.Execute())
+			}
+			assert.Len(t, requests, 1)
+		})
+	}
+}
+
 func TestActivityForwardsLimit(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -826,6 +856,38 @@ func TestPullsAndIssuesPrintSummariesWithLimitHint(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+func TestCompactListsKeepLinkedWorkspace(t *testing.T) {
+	for _, resource := range []string{"pulls", "issues"} {
+		t.Run(resource, func(t *testing.T) {
+			var stdout bytes.Buffer
+			cmd := newCommand(commandDeps{
+				Stdout: &stdout, Stderr: &bytes.Buffer{},
+				Request: func(_ context.Context, _ cliConfig, method, target string, _ []string) ([]byte, error) {
+					assert.Equal(t, http.MethodGet, method)
+					assert.Equal(t, "http://forge.test/api/v1/"+resource+"?limit=51", target)
+					return []byte(`[
+						{"number":1,"workspace":{"id":"ws-1","status":"ready","agent_state":"working"},"body":"long description"},
+						{"number":2,"workspace":{"id":"ws-2","status":"ready"}},
+						{"number":3}
+					]`), nil
+				},
+			})
+			cmd.SetArgs([]string{"--server", "http://forge.test", resource, "--output", "jsonl"})
+			require.NoError(t, cmd.Execute())
+			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+			require.Len(t, lines, 3)
+			var rows [3]map[string]json.RawMessage
+			for i, line := range lines {
+				require.NoError(t, json.Unmarshal([]byte(line), &rows[i]))
+				assert.NotContains(t, rows[i], "body")
+			}
+			assert.JSONEq(t, `{"id":"ws-1","status":"ready","agent_state":"working"}`, string(rows[0]["workspace"]))
+			assert.JSONEq(t, `{"id":"ws-2","status":"ready"}`, string(rows[1]["workspace"]))
+			assert.NotContains(t, rows[2], "workspace")
 		})
 	}
 }

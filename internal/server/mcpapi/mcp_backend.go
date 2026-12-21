@@ -182,7 +182,7 @@ func McpWorkspaceRef(ref *workspaceapi.WorkspaceRef) *mcpserver.WorkspaceRef {
 	if ref == nil {
 		return nil
 	}
-	return &mcpserver.WorkspaceRef{ID: ref.ID, Status: ref.Status}
+	return &mcpserver.WorkspaceRef{ID: ref.ID, Status: ref.Status, AgentState: ref.AgentState}
 }
 
 func McpPull(row pullapi.MergeRequestResponse) mcpserver.Pull {

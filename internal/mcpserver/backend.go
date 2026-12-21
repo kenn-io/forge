@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/worklist"
 )
@@ -37,6 +38,7 @@ type LocalBackend interface {
 	KataTargetsAvailable() bool
 	AddWorkspaceTarget(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	ListWorkspaceTargets(context.Context, string) (WorkspaceTargets, error)
+	LookupWorkspaces(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
 	RemoveWorkspaceTarget(context.Context, string, string, int64) error
 	GetPullDiff(context.Context, ItemIdentity, bool) (Diff, error)
 	ListLaunchTargets(context.Context) ([]LaunchTarget, error)
@@ -166,8 +168,9 @@ type ItemListQuery struct {
 }
 
 type WorkspaceRef struct {
-	ID     string
-	Status string
+	ID         string
+	Status     string
+	AgentState *string `json:"agent_state,omitempty" jsonschema:"Reported state of live agents in this workspace. Absence means no report."`
 }
 
 type Pull struct {
@@ -293,7 +296,8 @@ type Check struct {
 }
 
 type PullDetail struct {
-	Pull *Pull
+	Pull               *Pull
+	PlatformExternalID string
 	// MergeQueueTarget is set when merging the pull request adds it to its
 	// base branch's merge queue.
 	MergeQueueTarget *MergeQueueTarget
@@ -308,14 +312,16 @@ type PullDetail struct {
 }
 
 type IssueDetail struct {
-	Issue           *Issue
-	Events          []DetailEvent
-	DetailLoaded    bool
-	DetailFetchedAt string
-	Workspace       *WorkspaceRef
+	Issue              *Issue
+	PlatformExternalID string
+	Events             []DetailEvent
+	DetailLoaded       bool
+	DetailFetchedAt    string
+	Workspace          *WorkspaceRef
 }
 
 type Diff struct {
+	SHAs  db.DiffSHAs
 	Stale bool
 	Files []DiffFile
 }
@@ -574,7 +580,21 @@ type WorkspaceTarget struct {
 	Unavailable bool                 `json:"unavailable"`
 	Kata        *WorkspaceKataTarget `json:"kata,omitempty"`
 }
+
+type WorkspaceMatch struct {
+	WorkspaceID      string   `json:"workspace_id"`
+	Status           string   `json:"status"`
+	ExternalWorktree bool     `json:"external_worktree"`
+	Roles            []string `json:"roles"`
+}
+
+type WorkspaceLookupResult struct {
+	Item    ItemIdentity     `json:"item"`
+	Matches []WorkspaceMatch `json:"matches"`
+}
+
 type WorkspaceTargets struct {
-	Targets       []WorkspaceTarget `json:"targets"`
-	KataAvailable bool              `json:"kata_available"`
+	Lookup        *WorkspaceLookupResult `json:"lookup,omitempty"`
+	Targets       []WorkspaceTarget      `json:"targets"`
+	KataAvailable bool                   `json:"kata_available"`
 }

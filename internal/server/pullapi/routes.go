@@ -2759,7 +2759,7 @@ func (s *Handler) resolveDiffRange(
 }
 
 func (s *Handler) getDiff(ctx context.Context, input *getDiffInput) (*getDiffOutput, error) {
-	body, err := s.GetDiffService(ctx, ItemIdentity{
+	body, _, err := s.GetDiffService(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	}, DiffQuery{
@@ -2771,10 +2771,10 @@ func (s *Handler) getDiff(ctx context.Context, input *getDiffInput) (*getDiffOut
 	return &getDiffOutput{Body: body}, nil
 }
 
-func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*getDiffOutput, error) {
+func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*getDiffOutput, db.DiffSHAs, error) {
 	resolved, err := s.resolveDiffRange(ctx, input)
 	if err != nil {
-		return nil, err
+		return nil, db.DiffSHAs{}, err
 	}
 	ctx = resolved.ctx
 
@@ -2785,10 +2785,10 @@ func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*g
 	)
 	if err != nil {
 		if errors.Is(err, gitclone.ErrNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, "diff not available: referenced commit not found", nil)
+			return nil, db.DiffSHAs{}, httpapi.NotFound(httpapi.CodeNotFound, "diff not available: referenced commit not found", nil)
 		}
 		slog.Error("failed to compute diff", "owner", input.Owner, "name", input.Name, "number", input.Number, "err", err)
-		return nil, httpapi.Upstream("failed to compute diff", "", "")
+		return nil, db.DiffSHAs{}, httpapi.Upstream("failed to compute diff", "", "")
 	}
 
 	result.Stale = resolved.stale
@@ -2798,7 +2798,7 @@ func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*g
 		WhitespaceOnlyCount: result.WhitespaceOnlyCount,
 		Files:               result.Files,
 		DiffHeadSHA:         resolved.diffSHAs.DiffHeadSHA,
-	}}, nil
+	}}, *resolved.diffSHAs, nil
 }
 
 // --- File preview ---
@@ -2952,7 +2952,7 @@ type getFilesInput = repoNumberInput
 type getFilesOutput = httpapi.BodyOutput[filesResponse]
 
 func (s *Handler) getFiles(ctx context.Context, input *getFilesInput) (*getFilesOutput, error) {
-	body, err := s.GetFilesService(ctx, ItemIdentity{
+	body, _, err := s.GetFilesService(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	})
@@ -2962,17 +2962,17 @@ func (s *Handler) getFiles(ctx context.Context, input *getFilesInput) (*getFiles
 	return &getFilesOutput{Body: body}, nil
 }
 
-func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (*getFilesOutput, error) {
+func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (*getFilesOutput, db.DiffSHAs, error) {
 	resolved, err := s.resolvePullCloneSnapshot(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	})
 	if err != nil {
-		return nil, err
+		return nil, db.DiffSHAs{}, err
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "file list not available for this pull request", nil)
+		return nil, db.DiffSHAs{}, httpapi.NotFound(httpapi.CodeNotFound, "file list not available for this pull request", nil)
 	}
 
 	host := repoProviderHost(*repo)
@@ -2982,16 +2982,16 @@ func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (
 	)
 	if err != nil {
 		if errors.Is(err, gitclone.ErrNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, "file list not available: referenced commit not found", nil)
+			return nil, db.DiffSHAs{}, httpapi.NotFound(httpapi.CodeNotFound, "file list not available: referenced commit not found", nil)
 		}
 		slog.Error("failed to list files", "owner", input.Owner, "name", input.Name, "number", input.Number, "err", err)
-		return nil, httpapi.Upstream("failed to list files", "", "")
+		return nil, db.DiffSHAs{}, httpapi.Upstream("failed to list files", "", "")
 	}
 
 	return &getFilesOutput{Body: filesResponse{
 		Stale: resolved.stale,
 		Files: files,
-	}}, nil
+	}}, *shas, nil
 }
 
 // validateSHAs checks that all provided SHAs are in the PR's first-parent commit list.

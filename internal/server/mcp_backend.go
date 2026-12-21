@@ -286,6 +286,7 @@ func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDeta
 		Checks:    make([]mcpserver.Check, 0, len(detail.Checks)),
 	}
 	if detail.MergeRequest != nil {
+		out.PlatformExternalID = detail.MergeRequest.PlatformExternalID
 		pull := mcpserver.Pull{
 			Labels:         mcpapi.McpLabelNames(detail.MergeRequest.Labels),
 			MergeableState: detail.MergeRequest.MergeableState,
@@ -360,6 +361,7 @@ func (b mcpBackend) GetIssue(
 		Events:    make([]mcpserver.DetailEvent, 0, len(detail.Events)),
 	}
 	if detail.Issue != nil {
+		out.PlatformExternalID = detail.Issue.PlatformExternalID
 		issue := mcpserver.Issue{
 			Number: detail.Issue.Number, Title: detail.Issue.Title,
 			State: detail.Issue.State, Author: detail.Issue.Author, URL: detail.Issue.URL,
@@ -393,26 +395,18 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	var (
-		stale bool
-		files []mcpserver.DiffFile
-	)
 	if includePatches {
-		result, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
+		result, shas, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {
 			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
-	} else {
-		result, err := pulls.GetFilesService(ctx, identity)
-		if err != nil {
-			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
-		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
+		return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
 	}
-	return mcpserver.Diff{Stale: stale, Files: files}, nil
+	result, shas, err := pulls.GetFilesService(ctx, identity)
+	if err != nil {
+		return mcpserver.Diff{}, mcpapi.McpBackendError(err)
+	}
+	return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
 }
 
 func (b mcpBackend) GetPullStack(

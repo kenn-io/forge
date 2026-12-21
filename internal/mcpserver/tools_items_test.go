@@ -73,11 +73,12 @@ func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
 	assert.True(out.Cache.DetailLoaded)
 }
 
-func TestGetItemContextIssueCanOmitEvents(t *testing.T) {
+func TestGetItemContextIssueOmitsDisabledEventsAndBlankExternalID(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{getIssueFn: func(context.Context, ItemIdentity) (IssueDetail, error) {
 		return IssueDetail{
+			PlatformExternalID: "   ",
 			Issue: &Issue{
 				Number: 7, Title: "Retry docs", State: "open", Author: "bob",
 				Body: "full issue body", Repository: testRepository(),
@@ -100,6 +101,7 @@ func TestGetItemContextIssueCanOmitEvents(t *testing.T) {
 	raw, err := json.Marshal(out)
 	require.NoError(err)
 	assert.NotContains(string(raw), `"events"`)
+	assert.NotContains(string(raw), `"platform_external_id"`)
 }
 
 func TestTruncateBytesPreservesUTF8(t *testing.T) {
@@ -114,9 +116,11 @@ func TestGetItemContextPassesBitbucketCloudUUIDToBackendAsKey(t *testing.T) {
 	require := require.New(t)
 	repositoryUUID := uuid.MustParse("5f0c6a1e-2b7d-4c3a-9e8f-0a1b2c3d4e5f")
 	var got ItemIdentity
+	var reads int
 	backend := &fakeBackend{getPullFn: func(_ context.Context, item ItemIdentity) (PullDetail, error) {
 		got = item
-		return PullDetail{Pull: &Pull{
+		reads++
+		return PullDetail{PlatformExternalID: " bb:PR/0042 ", Pull: &Pull{
 			Number: 42, State: "open",
 			Repository: RepositoryIdentity{
 				Provider: "bitbucket", PlatformHost: "bitbucket.org", Key: item.RepoKey,
@@ -137,13 +141,16 @@ func TestGetItemContextPassesBitbucketCloudUUIDToBackendAsKey(t *testing.T) {
 
 	require.NoError(err)
 	require.False(result.IsError, "%v", result.Content)
+	assert.Equal(1, reads)
 	assert.Equal(platform.RepositoryUUIDKey(repositoryUUID), got.RepoKey)
 	encoded, err := json.Marshal(result.StructuredContent)
 	require.NoError(err)
 	var out struct {
-		Item map[string]any `json:"item"`
+		Item               map[string]any `json:"item"`
+		PlatformExternalID string         `json:"platform_external_id"`
 	}
 	require.NoError(json.Unmarshal(encoded, &out))
+	assert.Equal("bb:PR/0042", out.PlatformExternalID)
 	assert.Equal("5f0c6a1e-2b7d-4c3a-9e8f-0a1b2c3d4e5f", out.Item["bitbucket_repository_uuid"])
 	assert.InDelta(0, out.Item["platform_repo_id"], 0)
 }

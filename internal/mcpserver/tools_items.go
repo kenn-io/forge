@@ -108,7 +108,7 @@ func (s *Server) getItemContext(ctx context.Context, in getItemContextInput) (ge
 func (s *Server) getPullContext(
 	ctx context.Context, item ItemIdentity, in getItemContextInput,
 ) (getItemContextOutput, error) {
-	detail, err := s.itemPullDetail(ctx, item, in.IncludeReviewEvidence)
+	detail, err := s.backend.GetPull(ctx, item)
 	if err != nil {
 		return getItemContextOutput{}, err
 	}
@@ -116,22 +116,6 @@ func (s *Server) getPullContext(
 		return getItemContextOutput{}, errors.New("pull detail missing pull")
 	}
 	return pullContext(detail, in), nil
-}
-
-func (s *Server) itemPullDetail(ctx context.Context, item ItemIdentity, cacheOnly bool) (PullDetail, error) {
-	if !cacheOnly {
-		return s.backend.GetPull(ctx, item)
-	}
-	// The cached batch read skips UI action availability, which can refresh
-	// the viewer identity from the provider even on a single-item read.
-	details, err := s.backend.GetPulls(ctx, []ItemIdentity{item})
-	if err != nil {
-		return PullDetail{}, err
-	}
-	if len(details) != 1 {
-		return PullDetail{}, errors.New("expected one cached pull detail")
-	}
-	return details[0], nil
 }
 
 func pullContext(detail PullDetail, in getItemContextInput) getItemContextOutput {

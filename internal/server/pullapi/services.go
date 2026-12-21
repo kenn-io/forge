@@ -283,13 +283,32 @@ func (s *Handler) GetServices(ctx context.Context, items []ItemIdentity) ([]Merg
 func (s *Handler) getProviderPulls(ctx context.Context, items []ItemIdentity) ([]MergeRequestDetailResponse, error) {
 	details := make([]MergeRequestDetailResponse, 0, len(items))
 	for _, item := range items {
-		detail, err := s.providerPullDetail(ctx, item, cachedPullDetail)
+		detail, err := s.GetProviderService(ctx, item)
 		if err != nil {
 			return nil, fmt.Errorf("PR %d context: %w", item.Number, err)
 		}
 		details = append(details, detail)
 	}
 	return details, nil
+}
+
+// GetCachedService returns one pull detail without refreshing viewer-specific
+// UI operations or recording an interactive hot view on a local/hub node.
+func (s *Handler) GetCachedService(ctx context.Context, item ItemIdentity) (MergeRequestDetailResponse, error) {
+	subjects, discardSubjects := s.startWorkspaceSubjects(ctx)
+	defer discardSubjects()
+	var detail MergeRequestDetailResponse
+	var err error
+	if s.providerSource != nil {
+		detail, err = s.providerSource.GetPull(ctx, item)
+	} else {
+		detail, err = s.providerPullDetail(ctx, item, cachedPullDetail)
+	}
+	if err != nil {
+		return MergeRequestDetailResponse{}, err
+	}
+	detail.Workspace = nil
+	return s.overlayLocalPullDetail(detail, subjects), nil
 }
 
 // GetProviderService returns hub-owned pull detail without a

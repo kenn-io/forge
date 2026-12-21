@@ -235,7 +235,7 @@ func (b mcpBackend) GetPull(
 	if err != nil {
 		return mcpserver.PullDetail{}, err
 	}
-	detail, err := pulls.GetService(ctx, mcpapi.PullServiceIdentity(mcpapi.ItemAtResolvedRoute(item, resolved.Repo)))
+	detail, err := pulls.GetCachedService(ctx, mcpapi.PullServiceIdentity(mcpapi.ItemAtResolvedRoute(item, resolved.Repo)))
 	if err != nil {
 		return mcpserver.PullDetail{}, mcpapi.McpBackendError(err)
 	}

@@ -573,8 +573,13 @@ func (s *Syncer) syncMRForRepoResolved(
 		existing.PlatformHeadSHA != normalized.PlatformHeadSHA
 	if existing != nil {
 		normalized.CommentCount = existing.CommentCount
-		normalized.ReviewDecision = existing.ReviewDecision
-		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+		// GitHub's REST pull request carries no review decision; the detail
+		// refresh below re-observes it. Any other stored decision came from
+		// this same response, so an empty one means the review was withdrawn.
+		if ghPR != nil {
+			normalized.ReviewDecision = existing.ReviewDecision
+			normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+		}
 		preserveMergeableStateIfOmitted(normalized, existing)
 		preserveMergedAtIfOmitted(normalized, existing)
 		// CI is tied to the head SHA. If the head moved we must clear the

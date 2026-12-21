@@ -42,7 +42,7 @@ func (d *DB) activityPageWalks(ctx context.Context, table, activity string, repo
 func titleContainsCondition(column, raw string) (string, []any) {
 	terms := strings.Fields(raw)
 	if len(terms) == 0 {
-		return "", nil
+		return "", []any{}
 	}
 	parts := make([]string, 0, len(terms))
 	args := make([]any, 0, len(terms))

@@ -965,6 +965,9 @@ func TestCompleteGitHubRepositoryConversionMergesDuplicateNodeIDs(t *testing.T) 
 	insertTestIssueWithOptions(t, d, testIssue(duplicateID, 2))
 	insertTestIssueWithOptions(t, d, testIssue(duplicateID, 3))
 	insertTestMR(t, d, duplicateID, 3, "Moved pull", baseTime())
+	require.NoError(d.RecordExternalAgentSession(ctx, ExternalAgentSession{
+		Agent: "codex", SessionID: "external", HookRepoID: duplicateID,
+	}))
 	insertLaunchSpecForTest(t, d, "ws-duplicate", duplicateID, `{
 		"repository":{"provider":"github","platform_host":"github.com","platform_repo_id":0}}`)
 
@@ -977,6 +980,10 @@ func TestCompleteGitHubRepositoryConversionMergesDuplicateNodeIDs(t *testing.T) 
 	duplicate, err := d.GetRepoByID(ctx, duplicateID)
 	require.NoError(err)
 	assert.Nil(duplicate, "the duplicate row is merged away")
+	session, err := d.GetExternalAgentSession(ctx, "codex", "external")
+	require.NoError(err)
+	require.NotNil(session)
+	assert.Equal(keptID, session.HookRepoID)
 
 	rows, err := d.ReadDB().QueryContext(ctx,
 		`SELECT number FROM forge_issues WHERE repo_id = ? ORDER BY number`, keptID)

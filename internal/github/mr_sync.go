@@ -898,7 +898,8 @@ func clearUnknownMergeableStateTime(mr *db.MergeRequest) {
 // CarryMergeRequestDerivedFields copies sync-derived columns a provider
 // snapshot cannot represent — comment count, review decision, and CI state —
 // from the stored row onto normalized, so committing a fetched or
-// mutation-returned snapshot does not erase them. CI status and checks are
+// mutation-returned snapshot does not erase them. Bitbucket snapshots do carry
+// a review decision, and that one is kept. CI status and checks are
 // head-derived and carried only while the head is unchanged (see the
 // SHA-sensitive sync rules). The ci_had_pending flag and the detail-fetched
 // marker are owned by the snapshot upsert itself (the stored flag always
@@ -909,8 +910,10 @@ func CarryMergeRequestDerivedFields(normalized, existing *db.MergeRequest) {
 		return
 	}
 	normalized.CommentCount = existing.CommentCount
-	normalized.ReviewDecision = existing.ReviewDecision
-	normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	if normalized.ReviewDecision == "" {
+		normalized.ReviewDecision = existing.ReviewDecision
+		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	}
 	carryCIStateOnSameHead(normalized, existing)
 }
 

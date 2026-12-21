@@ -330,6 +330,8 @@ func NormalizeMergeRequestDiscussions(
 		if discussion == nil {
 			continue
 		}
+		// Review-thread reads store the root; its replies are ordinary comments.
+		root := gitlabReviewThreadRoot(discussion)
 		for _, note := range discussion.Notes {
 			if note == nil {
 				continue
@@ -341,7 +343,7 @@ func NormalizeMergeRequestDiscussions(
 				}
 				continue
 			}
-			if note.Position != nil {
+			if note == root {
 				continue
 			}
 			events = append(events, platform.MergeRequestEvent{

@@ -318,9 +318,8 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 		"the cached row must not be flipped by an inaccessible refresh")
 }
 
-// TestGitLabSyncStoresEachDiffDiscussionNoteOnce syncs a diff discussion whose
-// first reply was sent from Forge and is still stored as an ordinary comment.
-// GitLab copies the parent position onto replies and onto its own system notes.
+// TestGitLabSyncStoresEachDiffDiscussionNoteOnce syncs one diff discussion.
+// GitLab copies the root's position onto replies and onto its own system notes.
 func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 	t.Parallel()
 
@@ -378,19 +377,6 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 		RepoPath: "group/project",
 	})
 	require.NoError(err)
-	openedAt := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	mrID, err := database.UpsertMergeRequest(ctx, &db.MergeRequest{
-		RepoID: repoID, PlatformID: 1001, Number: 8, Title: "open MR", State: "open",
-		CreatedAt: openedAt, UpdatedAt: openedAt, LastActivityAt: openedAt,
-	})
-	require.NoError(err)
-	threadID := "discussion-1"
-	require.NoError(database.UpsertMREvents(ctx, []db.MREvent{{
-		MergeRequestID: mrID, PlatformID: new(int64(102)), PlatformExternalID: "102",
-		EventType: "issue_comment", Author: "author", Body: "done",
-		CreatedAt: time.Date(2026, 6, 1, 11, 0, 0, 0, time.UTC),
-		DedupeKey: "gitlab:gitlab.example.com:group/project:mr:8:note:102", ThreadID: &threadID,
-	}}))
 	syncer := ghclient.NewSyncerWithRegistry(
 		registry, database, nil, []ghclient.RepoRef{{
 			Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com",
@@ -403,12 +389,16 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 		ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8,
 	))
 
-	threads, err := database.ListMRReviewThreads(ctx, mrID)
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 8)
+	require.NoError(err)
+	require.NotNil(mr)
+	assert.Equal(2, mr.CommentCount)
+	threads, err := database.ListMRReviewThreads(ctx, mr.ID)
 	require.NoError(err)
 	require.Len(threads, 1)
 	assert.Equal("discussion-1", threads[0].ProviderThreadID)
 	assert.Equal("101", threads[0].ProviderCommentID)
-	events, err := database.ListMREvents(ctx, mrID)
+	events, err := database.ListMREvents(ctx, mr.ID)
 	require.NoError(err)
 	stored := make([]string, 0, len(events))
 	for _, event := range events {
@@ -418,13 +408,9 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 	}
 	assert.Equal([]string{
 		"103 issue_comment thanks",
-		"102 review_comment done",
+		"102 issue_comment done",
 		"101 review_comment please rename this",
 	}, stored)
-	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 8)
-	require.NoError(err)
-	require.NotNil(mr)
-	assert.Equal(1, mr.CommentCount, "diff notes stay out of the ordinary comment count")
 }
 
 func TestGitLabArchiveIssueLifecyclePersistsCloseActorInReport(t *testing.T) {

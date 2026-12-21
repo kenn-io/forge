@@ -35,8 +35,6 @@ export interface PaletteRepoEntry {
 
 export interface PaletteWorkspaceEntry {
   id: string;
-  fleetHostKey?: string | undefined;
-  fleetHostName?: string | undefined;
   repoPath: string;
   itemType?: string | undefined;
   itemNumber?: number | undefined;
@@ -150,9 +148,33 @@ export function itemRepoSearchText(item: PullRequest | Issue): string {
   return parts.join(" ").toLowerCase();
 }
 
+export function repoHintMatchRank(item: PullRequest | Issue, repoHint: string): number {
+  const hint = repoHint.trim().toLowerCase();
+  if (!hint) return 3;
+  const fullPaths = new Set<string>();
+  const repoNames = new Set<string>();
+  const addPath = (path: string | undefined) => {
+    const clean = path?.trim().toLowerCase();
+    if (!clean) return;
+    fullPaths.add(clean);
+    const last = clean.split("/").pop();
+    if (last) repoNames.add(last);
+  };
+  addPath(item.repo?.repo_path);
+  if (item.repo_owner || item.repo_name) addPath(`${item.repo_owner ?? ""}/${item.repo_name ?? ""}`);
+  if (item.repo?.owner || item.repo?.name) addPath(`${item.repo.owner}/${item.repo.name}`);
+  if (item.repo?.name) repoNames.add(item.repo.name.trim().toLowerCase());
+  if (item.repo_name) repoNames.add(item.repo_name.trim().toLowerCase());
+
+  if (fullPaths.has(hint)) return 3;
+  if (!hint.includes("/") && repoNames.has(hint)) return 2;
+  if (itemRepoSearchText(item).includes(hint)) return 1;
+  return 0;
+}
+
 export function itemMatchesRepoHint(item: PullRequest | Issue, repoHint: string): boolean {
   if (!repoHint) return true;
-  return itemRepoSearchText(item).includes(repoHint.toLowerCase());
+  return repoHintMatchRank(item, repoHint) > 0;
 }
 
 function isWordBoundaryChar(code: number): boolean {
@@ -169,7 +191,8 @@ function isWordBoundaryChar(code: number): boolean {
  * - Ordered character subsequence with word-start & consecutive bonuses: 0.25..0.68
  * Returns 0 when the needle does not match.
  */
-export function scorePaletteText(rawText: string, rawNeedle: string): number {
+export function scorePaletteText(rawText: string, rawNeedle: string, options?: { allowFuzzy?: boolean }): number {
+  const allowFuzzy = options?.allowFuzzy ?? true;
   const needle = caseFold(rawNeedle.trim());
   if (needle.length === 0) return 1;
   const text = caseFold(rawText);
@@ -190,7 +213,7 @@ export function scorePaletteText(rawText: string, rawNeedle: string): number {
 
   // Fuzzy subsequence matching: require >= 2 chars to avoid noisy single-char jumps
   // (single-char queries already matched via substring above if present).
-  if (needle.length < 2) return 0;
+  if (!allowFuzzy || needle.length < 2) return 0;
 
   let textIdx = 0;
   let score = 0;
@@ -238,7 +261,7 @@ export function scorePaletteText(rawText: string, rawNeedle: string): number {
   return Math.max(0.2, Math.min(0.68, normalized * 0.68));
 }
 
-function scoreMultiField(fields: readonly string[], query: string): number {
+function scoreMultiField(fields: readonly string[], query: string, allowFuzzy = true): number {
   const tokens = query.trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return 1;
 
@@ -248,7 +271,7 @@ function scoreMultiField(fields: readonly string[], query: string): number {
     const field = fields[i];
     if (!field) continue;
     const weight = i === 0 ? 1 : 0.92;
-    const s = scorePaletteText(field, query) * weight;
+    const s = scorePaletteText(field, query, { allowFuzzy }) * weight;
     if (s > fullBest) fullBest = s;
   }
   if (tokens.length === 1) return fullBest;
@@ -261,7 +284,7 @@ function scoreMultiField(fields: readonly string[], query: string): number {
       const field = fields[i];
       if (!field) continue;
       const weight = i === 0 ? 1 : 0.92;
-      const s = scorePaletteText(field, token) * weight;
+      const s = scorePaletteText(field, token, { allowFuzzy }) * weight;
       if (s > best) best = s;
     }
     if (best === 0) return 0;
@@ -337,18 +360,30 @@ function numericItemTier(
   activeRepoFilter: string | undefined,
 ): number {
   const exactNumber = item.Number === parsedNum.number;
-  const repoMatch = parsedNum.repoHint === "" || itemMatchesRepoHint(item, parsedNum.repoHint);
   const open = isItemOpen(item);
   const activeBoost = itemMatchesActiveRepo(item, activeRepoFilter) ? 0 : 1;
-  if (exactNumber && repoMatch) return (open ? 0 : 2) + activeBoost;
-  if (exactNumber) return (open ? 4 : 6) + activeBoost;
-  return (open ? 8 : 10) + activeBoost;
+  const stateTier = (open ? 0 : 2) + activeBoost;
+  if (parsedNum.repoHint !== "") {
+    // Exact full path (3) > exact repo name (2) > substring (1) > none (0),
+    // ranked ahead of open/closed state so `acme/forge#12` beats `acme/forge-docs#12`.
+    const hintRank = repoHintMatchRank(item, parsedNum.repoHint);
+    return (exactNumber ? 0 : 16) + (3 - hintRank) * 4 + stateTier;
+  }
+  return (exactNumber ? 0 : 4) + stateTier;
+}
+
+function titleMatchesQuery(item: PullRequest | Issue, query: string): boolean {
+  const tokens = query.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const titleFolded = caseFold(item.Title ?? "");
+  return tokens.every((token) => titleFolded.includes(caseFold(token)));
 }
 
 /**
- * Deduplicates PR/issue candidates and lifts exact item-number matches (open
- * items first, active repo filter breaking ties) above substring matches,
- * preserving source order within tiers.
+ * Deduplicates PR/issue candidates and lifts exact item-number matches (exact
+ * repo hint precision first, then open items, then active repo filter) or
+ * Unicode case-folded title matches above metadata-only matches, preserving
+ * source order within tiers.
  */
 export function rankPaletteItems<T extends PullRequest | Issue>(
   items: readonly T[],
@@ -367,12 +402,13 @@ export function rankPaletteItems<T extends PullRequest | Issue>(
 
   const parsedNum = parseItemNumberQuery(query);
   if (parsedNum === null) {
-    if (!activeRepoFilter) return deduped.slice(0, limit);
     return deduped
-      .sort(
-        (a, b) =>
-          Number(itemMatchesActiveRepo(b, activeRepoFilter)) - Number(itemMatchesActiveRepo(a, activeRepoFilter)),
-      )
+      .sort((a, b) => {
+        const titleDiff = Number(titleMatchesQuery(b, query)) - Number(titleMatchesQuery(a, query));
+        if (titleDiff !== 0) return titleDiff;
+        if (!activeRepoFilter) return 0;
+        return Number(itemMatchesActiveRepo(b, activeRepoFilter)) - Number(itemMatchesActiveRepo(a, activeRepoFilter));
+      })
       .slice(0, limit);
   }
 
@@ -550,9 +586,14 @@ export function groupResults(input: GroupResultsInput): GroupedResults {
   const allMatch = query.length === 0;
   const parsedNum = allMatch ? null : parseItemNumberQuery(query);
 
+  const allowFuzzyCommands = parsed.scope === "command";
   const filteredCommands = allMatch
     ? commands.slice(0, PALETTE_GROUP_CAP)
-    : rankByScore(commands, (action) => scoreMultiField([action.label, action.id], query), PALETTE_GROUP_CAP);
+    : rankByScore(
+        commands,
+        (action) => scoreMultiField([action.label, action.id], query, allowFuzzyCommands),
+        PALETTE_GROUP_CAP,
+      );
 
   const filteredPulls = allMatch
     ? pulls.slice(0, PALETTE_GROUP_CAP)
@@ -586,14 +627,7 @@ export function groupResults(input: GroupResultsInput): GroupedResults {
         workspaces,
         (ws) =>
           scoreMultiField(
-            [
-              ws.title,
-              ws.branch ?? "",
-              ws.itemNumber ? `#${ws.itemNumber}` : "",
-              ws.repoPath,
-              ws.fleetHostName ?? "",
-              ws.id,
-            ],
+            [ws.title, ws.branch ?? "", ws.itemNumber ? `#${ws.itemNumber}` : "", ws.repoPath, ws.id],
             query,
           ),
         PALETTE_GROUP_CAP,

@@ -4,6 +4,7 @@
   import ItemStateChip from "../shared/ItemStateChip.svelte";
   import WorkspaceIndicator from "../shared/WorkspaceIndicator.svelte";
   import KbdBadge from "./KbdBadge.svelte";
+  import { kbdGlyph } from "./useKbdLabel.js";
   import { Effect } from "effect";
   import { tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -162,6 +163,7 @@
   let fetchedRepos = $state.raw<RepoCatalog[]>([]);
   let workspacesLoading = $state(false);
   let workspacesFetchedForOpen = $state(false);
+  let workspacesBackgroundFailed = $state(false);
   let workspacesError = $state<string | null>(null);
   let inputEl = $state<HTMLInputElement | undefined>();
   const runtime = getAppRuntime();
@@ -194,6 +196,7 @@
         fetchedWorkspaces = [];
         workspacesLoading = false;
         workspacesFetchedForOpen = false;
+        workspacesBackgroundFailed = false;
         workspacesError = null;
       });
       return;
@@ -240,7 +243,9 @@
           });
           const refreshed = yield* reads.refresh;
           yield* Effect.sync(() => {
-            fetchedRepos = refreshed ?? [];
+            preserveHighlightAround(() => {
+              fetchedRepos = refreshed ?? [];
+            });
           });
         }),
         {
@@ -391,15 +396,14 @@
   const allWorkspaces = $derived.by<PaletteWorkspaceEntry[]>(() => {
     const byId = new Map<string, PaletteWorkspaceEntry>();
     for (const ws of fetchedWorkspaces) {
-      byId.set(`${ws.fleetHostKey ?? ""}|${ws.id}`, ws);
+      byId.set(ws.id, ws);
     }
     const workspaceSubjects = stores?.activity?.getWorkspaceActivity?.() ?? [];
     for (const subject of workspaceSubjects) {
       const ws = subject.workspace;
       if (!ws?.id) continue;
-      const key = `|${ws.id}`;
-      if (byId.has(key)) continue;
-      byId.set(key, {
+      if (byId.has(ws.id)) continue;
+      byId.set(ws.id, {
         id: ws.id,
         repoPath: subject.repo.repo_path,
         itemType: subject.item_type,
@@ -458,13 +462,26 @@
     inputEl?.focus();
   }
 
+  // Discrete trigger so typing within a scope never restarts or aborts an
+  // in-flight workspace fetch on each keystroke.
+  const workspaceLoadTrigger = $derived<"none" | "background" | "explicit">(
+    !isPaletteOpen()
+      ? "none"
+      : parsed.scope === "workspace"
+        ? "explicit"
+        : Boolean(stores) && parsed.scope === "all" && parsed.query.length >= 2 && !isNumericQuery
+          ? "background"
+          : "none",
+  );
+
   // Load workspaces lazily when `ws:` is active (or on multi-char unified text
   // search when mounted inside the app) and cache for this palette open session.
   $effect(() => {
-    const open = isPaletteOpen();
-    const wantExplicit = parsed.scope === "workspace";
-    const wantUnified = Boolean(stores) && parsed.scope === "all" && parsed.query.length >= 2 && !isNumericQuery;
-    if (!open || workspacesFetchedForOpen || (!wantExplicit && !wantUnified)) {
+    const trigger = workspaceLoadTrigger;
+    if (trigger === "none" || workspacesFetchedForOpen) {
+      return;
+    }
+    if (trigger === "background" && workspacesBackgroundFailed) {
       return;
     }
 
@@ -473,8 +490,12 @@
     const execution = untrack(() => runtime.runCommand(
       loadPaletteWorkspaces().pipe(
         Effect.tap((rows) => Effect.sync(() => {
-          fetchedWorkspaces = rows;
+          preserveHighlightAround(() => {
+            fetchedWorkspaces = rows;
+          });
           workspacesFetchedForOpen = true;
+          workspacesBackgroundFailed = false;
+          workspacesError = null;
         })),
         Effect.ensuring(Effect.sync(() => {
           workspacesLoading = false;
@@ -482,11 +503,13 @@
       ),
       {
         operation: "list command palette workspaces",
-        safeContext: { scope: parsed.scope },
+        safeContext: { trigger },
         onFailure: (failure) => {
-          workspacesFetchedForOpen = true;
-          if (parsed.scope === "workspace") {
-            workspacesError = semanticFailureMessage(failure, "Could not load workspaces");
+          workspacesError = semanticFailureMessage(failure, "Could not load workspaces");
+          if (trigger === "explicit") {
+            workspacesFetchedForOpen = true;
+          } else {
+            workspacesBackgroundFailed = true;
           }
         },
       },
@@ -509,7 +532,9 @@
       Effect.sleep(`${SEMANTIC_SEARCH_DEBOUNCE_MS} millis`).pipe(
         Effect.andThen(rankByMeaning(semantic)),
         Effect.tap((matches) => Effect.sync(() => {
-          semanticResult = { ok: true, ...matches };
+          preserveHighlightAround(() => {
+            semanticResult = { ok: true, ...matches };
+          });
         })),
         Effect.ensuring(Effect.sync(() => {
           semanticLoading = false;
@@ -519,7 +544,9 @@
         operation: "rank command palette items by meaning",
         safeContext: { queryLength: semantic.query.length, scope: semantic.scope },
         onFailure: (failure) => {
-          semanticResult = { ok: false, error: semanticFailureMessage(failure), off: semanticSearchOff(failure) };
+          preserveHighlightAround(() => {
+            semanticResult = { ok: false, error: semanticFailureMessage(failure), off: semanticSearchOff(failure) };
+          });
         },
       },
     ));
@@ -595,12 +622,14 @@
             ...(hit.snippet !== undefined ? { snippet: hit.snippet } : {}),
           }));
           const truncated = response.truncated || rows.length > DOC_SEARCH_DISPLAY_LIMIT;
-          docsResult = {
-            ok: true,
-            rows: truncated ? rows.slice(0, DOC_SEARCH_DISPLAY_LIMIT) : rows,
-            truncated,
-            ...(response.warnings !== undefined ? { warnings: response.warnings } : {}),
-          };
+          preserveHighlightAround(() => {
+            docsResult = {
+              ok: true,
+              rows: truncated ? rows.slice(0, DOC_SEARCH_DISPLAY_LIMIT) : rows,
+              truncated,
+              ...(response.warnings !== undefined ? { warnings: response.warnings } : {}),
+            };
+          });
         })),
         Effect.ensuring(Effect.sync(() => {
           modeLoading = false;
@@ -610,7 +639,9 @@
         operation: "search command palette modes",
         safeContext: { queryLength: q.length },
         onFailure: (failure) => {
-          docsResult = { ok: false, error: failure instanceof Error ? failure.message : String(failure) };
+          preserveHighlightAround(() => {
+            docsResult = { ok: false, error: failure instanceof Error ? failure.message : String(failure) };
+          });
         },
       },
     ));
@@ -667,6 +698,49 @@
       : [],
   );
 
+  // Detect owner/repo#number entries that appear on more than one provider or
+  // host so mirrored recents and search hits include provider and host in
+  // their visible label and accessible option name.
+  const duplicateRecentShortRefs = $derived.by(() => {
+    const hostsByShort = new Map<string, Set<string>>();
+    for (const item of recentResults) {
+      const short = `${item.ref.owner}/${item.ref.name}#${item.ref.number}`;
+      const hosts = hostsByShort.get(short) ?? new Set<string>();
+      hosts.add(`${item.ref.provider}|${item.ref.platformHost}`);
+      hostsByShort.set(short, hosts);
+    }
+    return new Set([...hostsByShort.entries()].filter(([, hosts]) => hosts.size > 1).map(([key]) => key));
+  });
+
+  const duplicateItemShortRefs = $derived.by(() => {
+    const hostsByShort = new Map<string, Set<string>>();
+    const record = (owner: string, name: string, number: number, provider: string, host: string) => {
+      const short = `${owner}/${name}#${number}`;
+      const hosts = hostsByShort.get(short) ?? new Set<string>();
+      hosts.add(`${provider}|${host}`);
+      hostsByShort.set(short, hosts);
+    };
+    for (const pr of shownPulls) record(pr.repo_owner, pr.repo_name, pr.Number, pr.repo.provider, pr.repo.platform_host);
+    for (const issue of shownIssues) {
+      record(issue.repo_owner, issue.repo_name, issue.Number, issue.repo.provider, issue.repo.platform_host);
+    }
+    return new Set([...hostsByShort.entries()].filter(([, hosts]) => hosts.size > 1).map(([key]) => key));
+  });
+
+  function formatItemRefLabel(
+    owner: string,
+    name: string,
+    number: number,
+    provider: string | undefined,
+    platformHost: string | undefined,
+    ambiguous: boolean,
+  ): string {
+    const base = `${owner}/${name} #${number}`;
+    if (!ambiguous) return base;
+    const hostPrefix = [provider, platformHost].filter(Boolean).join(" · ");
+    return hostPrefix ? `${hostPrefix}/${base}` : base;
+  }
+
   // Build ordered display sections and flat index table together so highlight
   // indices are always exact regardless of section ordering.
   const sectionModel = $derived.by(() => {
@@ -711,7 +785,7 @@
       result: { kind: "repo", item: repo } satisfies FlatResult,
     }));
     const workspaceRows = grouped.workspaces.map((ws) => ({
-      key: `ws|${ws.fleetHostKey ?? ""}|${ws.id}`,
+      key: `ws|${ws.id}`,
       result: { kind: "workspace", item: ws } satisfies FlatResult,
     }));
     const docRows = modeDocRows.map((doc) => ({
@@ -827,24 +901,41 @@
   );
 
   function isSameResult(a: FlatResult, b: FlatResult): boolean {
+    if (a.kind !== b.kind) return false;
     if (a.kind === "pull" && b.kind === "pull") return paletteItemKey(a.item) === paletteItemKey(b.item);
     if (a.kind === "issue" && b.kind === "issue") return paletteItemKey(a.item) === paletteItemKey(b.item);
+    if (a.kind === "command" && b.kind === "command") return a.item.id === b.item.id;
     if (a.kind === "repo" && b.kind === "repo") return a.item.filterValue === b.item.filterValue;
     if (a.kind === "workspace" && b.kind === "workspace") {
-      return a.item.id === b.item.id && (a.item.fleetHostKey ?? "") === (b.item.fleetHostKey ?? "");
+      return a.item.id === b.item.id;
     }
-    return "item" in a && "item" in b && a.item === b.item;
+    if (a.kind === "doc" && b.kind === "doc") {
+      return a.item.folder === b.item.folder && a.item.rel_path === b.item.rel_path;
+    }
+    if ((a.kind === "recent-pr" && b.kind === "recent-pr") || (a.kind === "recent-issue" && b.kind === "recent-issue")) {
+      return (
+        itemKey(a.ref.provider, a.ref.platformHost, a.ref.repoPath, a.ref.number) ===
+        itemKey(b.ref.provider, b.ref.platformHost, b.ref.repoPath, b.ref.number)
+      );
+    }
+    return false;
   }
 
-  // The server's rows replace the loaded matches, so the same index can name a
-  // different item. Follow the highlighted item, or go back to the first result
-  // when it is gone.
-  function showItemSearchResult(result: ItemSearchResult): void {
+  // Late async results (server search, semantic ranking, catalog/workspace/docs
+  // loads) can insert or reorder rows above the current index. Preserve the
+  // user's highlighted row when they moved selection; otherwise keep index 0.
+  function preserveHighlightAround(update: () => void): void {
     const previous = highlightMoved ? highlighted : null;
-    itemSearchResult = result;
+    update();
     highlightIndex = previous === null
       ? 0
       : Math.max(0, flatResults.findIndex((row) => isSameResult(row, previous)));
+  }
+
+  function showItemSearchResult(result: ItemSearchResult): void {
+    preserveHighlightAround(() => {
+      itemSearchResult = result;
+    });
   }
 
   // Scroll the highlighted row into view when keyboard navigation moves past
@@ -911,9 +1002,6 @@
   }
 
   function workspaceRouteFor(ws: PaletteWorkspaceEntry): string {
-    if (ws.fleetHostKey) {
-      return `/terminal/fleet/${encodeURIComponent(ws.fleetHostKey)}/${encodeURIComponent(ws.id)}`;
-    }
     return `/terminal/${encodeURIComponent(ws.id)}`;
   }
 
@@ -1253,9 +1341,17 @@
                 >
                   {#if row.kind === "recent-pr" || row.kind === "recent-issue"}
                     {@const state = recentState(row)}
+                    {@const shortRef = `${row.ref.owner}/${row.ref.name}#${row.ref.number}`}
                     <ItemKindChip kind={row.kind === "recent-pr" ? "pr" : "issue"} size="xs" class="palette-row-kind" />
                     <span class="palette-row-tag palette-row-ref">
-                      {row.ref.owner}/{row.ref.name} #{row.ref.number}
+                      {formatItemRefLabel(
+                        row.ref.owner,
+                        row.ref.name,
+                        row.ref.number,
+                        row.ref.provider,
+                        row.ref.platformHost,
+                        duplicateRecentShortRefs.has(shortRef),
+                      )}
                     </span>
                     <span class="palette-row-label">{recentTitle(row)}</span>
                     {#if state}
@@ -1264,9 +1360,17 @@
                     <span class="palette-row-meta">{formatRelativeTime(row.lastSelectedAt)}</span>
                   {:else if row.kind === "pull"}
                     {@const pr = row.item}
+                    {@const shortRef = `${pr.repo_owner}/${pr.repo_name}#${pr.Number}`}
                     <ItemKindChip kind="pr" size="xs" class="palette-row-kind" />
                     <span class="palette-row-tag palette-row-ref">
-                      {pr.repo_owner}/{pr.repo_name} #{pr.Number}<RepoPrivateIcon isPrivate={pr.repo.private} />
+                      {formatItemRefLabel(
+                        pr.repo_owner,
+                        pr.repo_name,
+                        pr.Number,
+                        pr.repo.provider,
+                        pr.repo.platform_host,
+                        duplicateItemShortRefs.has(shortRef),
+                      )}<RepoPrivateIcon isPrivate={pr.repo.private} />
                     </span>
                     <span class="palette-row-label">{pr.Title}</span>
                     <ItemStateChip state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()} class="palette-row-state" />
@@ -1275,9 +1379,17 @@
                     {/if}
                   {:else if row.kind === "issue"}
                     {@const issue = row.item}
+                    {@const shortRef = `${issue.repo_owner}/${issue.repo_name}#${issue.Number}`}
                     <ItemKindChip kind="issue" size="xs" class="palette-row-kind" />
                     <span class="palette-row-tag palette-row-ref">
-                      {issue.repo_owner}/{issue.repo_name} #{issue.Number}<RepoPrivateIcon isPrivate={issue.repo.private} />
+                      {formatItemRefLabel(
+                        issue.repo_owner,
+                        issue.repo_name,
+                        issue.Number,
+                        issue.repo.provider,
+                        issue.repo.platform_host,
+                        duplicateItemShortRefs.has(shortRef),
+                      )}<RepoPrivateIcon isPrivate={issue.repo.private} />
                     </span>
                     <span class="palette-row-label">{issue.Title}</span>
                     <ItemStateChip state={issue.State.toLowerCase()} class="palette-row-state" />
@@ -1313,9 +1425,7 @@
                       </span>
                     {/if}
                     <span class="palette-row-label">{ws.title}</span>
-                    {#if ws.fleetHostName}
-                      <span class="palette-row-meta">{ws.fleetHostName}</span>
-                    {:else if ws.branch && ws.branch !== ws.title}
+                    {#if ws.branch && ws.branch !== ws.title}
                       <span class="palette-row-meta palette-row-branch">{ws.branch}</span>
                     {/if}
                   {:else}
@@ -1392,10 +1502,10 @@
           <span>↑↓ navigate</span>
           <span>↵ {primaryActionLabel}</span>
           {#if secondaryActionLabel}
-            <span>⌘↵ {secondaryActionLabel}</span>
+            <span>{kbdGlyph({ key: "↵", ctrlOrMeta: true })} {secondaryActionLabel}</span>
           {/if}
           {#if canCopyHighlighted}
-            <span>⌘C copy</span>
+            <span>{kbdGlyph({ key: "c", ctrlOrMeta: true })} copy</span>
           {/if}
         </div>
         <div class="palette-footer-prefixes">

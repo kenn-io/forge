@@ -701,7 +701,11 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "issue:beta#1234" } });
     await waitFor(() => expect(screen.getAllByText("Beta issue").length).toBeGreaterThan(0));
     expect(listPulls).not.toHaveBeenCalled();
-    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(listIssues).toHaveBeenCalledWith(
+      { numbers: [1234], state: "open", limit: 50 },
+      { signal: expect.any(AbortSignal) },
+    );
     expect(listIssues).toHaveBeenCalledWith(
       { numbers: [1234], state: "all", limit: 50 },
       { signal: expect.any(AbortSignal) },
@@ -718,10 +722,24 @@ describe("Palette", () => {
     const titled = (number: number, title: string) =>
       ({ ...mockPullFixture(42), ID: number, Number: number, Title: title }) as unknown as PullRequest;
     const loaded = [titled(1, "Cache warmup"), titled(2, "Login redirect")];
-    const pending = new Map<string, { resolve: (rows: PullRequest[]) => void; reject: (error: Error) => void }>();
+    const pending = new Map<
+      string,
+      Array<{ resolve: (rows: PullRequest[]) => void; reject: (error: Error) => void }>
+    >();
+    const resolveAll = (key: string, rows: PullRequest[]) => {
+      for (const deferred of pending.get(key) ?? []) deferred.resolve(rows);
+    };
+    const rejectAll = (key: string, error: Error) => {
+      for (const deferred of pending.get(key) ?? []) deferred.reject(error);
+    };
     const listPulls = vi.fn(
-      (params?: { q?: string }) =>
-        new Promise<PullRequest[]>((resolve, reject) => pending.set(params?.q ?? "", { resolve, reject })),
+      (params?: { q?: string; title_contains?: string }) =>
+        new Promise<PullRequest[]>((resolve, reject) => {
+          const key = params?.title_contains ?? params?.q ?? "";
+          const list = pending.get(key) ?? [];
+          list.push({ resolve, reject });
+          pending.set(key, list);
+        }),
     );
     const client = makeGeneratedClient({
       PullRequestsService: { listPulls },
@@ -748,26 +766,25 @@ describe("Palette", () => {
       [...(pullGroup()?.querySelectorAll(".palette-row-label") ?? [])].map((row) => row.textContent);
 
     await fireEvent.input(input, { target: { value: "cache" } });
-    await waitFor(() => expect(pending.has("cache")).toBe(true));
+    await waitFor(() => expect(pending.get("cache")?.length).toBe(2));
     expect(pullStatus()).toBe("Searching...");
     expect(pullRows()).toEqual(["Cache warmup"]);
 
-    pending.get("cache")!.resolve([titled(3, "Older cache repair")]);
+    resolveAll("cache", [titled(3, "Older cache repair")]);
     await waitFor(() => expect(pullRows()).toEqual(["Older cache repair"]));
     expect(pullStatus()).toBeNull();
 
     await fireEvent.input(input, { target: { value: "cache w" } });
     expect(pullStatus()).toBe("Searching...");
     expect(pullRows()).toEqual(["Cache warmup"]);
-    await waitFor(() => expect(pending.has("cache w")).toBe(true));
-    pending
-      .get("cache w")!
-      .reject(
-        new GeneratedProblemResponse(
-          { status: 503, code: "serviceUnavailable", title: "Service Unavailable" },
-          new Response(null, { status: 503 }),
-        ),
-      );
+    await waitFor(() => expect(pending.get("cache w")?.length).toBe(2));
+    rejectAll(
+      "cache w",
+      new GeneratedProblemResponse(
+        { status: 503, code: "serviceUnavailable", title: "Service Unavailable" },
+        new Response(null, { status: 503 }),
+      ),
+    );
     await waitFor(() => expect(pullStatus()).toBe("Service Unavailable"));
     expect(pullRows()).toEqual(["Cache warmup"]);
   });
@@ -1246,9 +1263,173 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "@new-name" } });
     expect(screen.getByText("acme/new-name")).toBeTruthy();
     expect(footer.textContent).toContain("↵ filter");
-    expect(footer.textContent).toContain("⌘↵ source");
+    expect(footer.textContent).toMatch(/(?:⌘|Ctrl\+)↵ source/);
 
     await fireEvent.keyDown(input, { key: "Enter" });
     expect(getGlobalRepo()).toBe("github|github.com/acme/new-name");
+  });
+
+  it("requests title_contains alongside q and keeps Unicode-folded local hits when the server omits them", async () => {
+    const unicodePR = {
+      ...mockPullFixture(42),
+      ID: 70,
+      Number: 70,
+      Title: "ÉQUIPE dashboard",
+    } as unknown as PullRequest;
+    const listPulls = vi.fn(async (params?: { title_contains?: string; q?: string }) =>
+      params?.title_contains ? [unicodePR] : [],
+    );
+    const listIssues = vi.fn(async () => []);
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const stores = {
+      pulls: { getPulls: () => [unicodePR], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "équipe" } });
+    await waitFor(() =>
+      expect(listPulls).toHaveBeenCalledWith(
+        { title_contains: "équipe", state: "all", limit: 10 },
+        { signal: expect.any(AbortSignal) },
+      ),
+    );
+    expect(screen.getByText("ÉQUIPE dashboard")).toBeTruthy();
+  });
+
+  it("does not abort workspace fetches per keystroke and retries ws: after a failed background load", async () => {
+    let calls = 0;
+    const listWorkspaces = vi.fn(async () => {
+      calls++;
+      if (calls === 1) throw new Error("temporary failure");
+      return {
+        workspaces: [
+          {
+            id: "ws-retry",
+            repo_owner: "acme",
+            repo_name: "widgets",
+            mr_title: "Recovered workspace",
+            git_head_ref: "feat/retry",
+            status: "ready",
+            repo: { repo_path: "acme/widgets" },
+          },
+        ],
+      } as unknown as Awaited<
+        ReturnType<ReturnType<typeof makeGeneratedClient>["WorkspacesService"]["listWorkspaces"]>
+      >;
+    });
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: vi.fn(async () => []) },
+      IssuesService: { listIssues: vi.fn(async () => []) },
+      WorkspacesService: { listWorkspaces },
+    });
+    const stores = {
+      pulls: { getPulls: () => [], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    // Rapid typing in `all` scope triggers only one background workspace load.
+    await fireEvent.input(input, { target: { value: "re" } });
+    await fireEvent.input(input, { target: { value: "rec" } });
+    await fireEvent.input(input, { target: { value: "reco" } });
+    await waitFor(() => expect(listWorkspaces).toHaveBeenCalledTimes(1));
+
+    // Entering explicit `ws:` retries once and shows the recovered workspace.
+    await fireEvent.input(input, { target: { value: "ws:rec" } });
+    await waitFor(() => expect(screen.getByText("Recovered workspace")).toBeTruthy());
+    expect(listWorkspaces).toHaveBeenCalledTimes(2);
+  });
+
+  it("queries open and active-repo matches before pagination on numeric lookup", async () => {
+    setGlobalRepo("github|github.com/acme/alpha");
+    const activeMatch = {
+      ...mockPullFixture(42),
+      ID: 700,
+      Number: 42,
+      State: "open",
+      Title: "Alpha exact hit",
+      repo_owner: "acme",
+      repo_name: "alpha",
+      repo: { ...mockPullFixture(42).repo, owner: "acme", name: "alpha", repo_path: "acme/alpha" },
+    } as unknown as PullRequest;
+    const listPulls = vi.fn(async (params?: { repo?: string; state?: string }) =>
+      params?.repo === "github|github.com/acme/alpha" ? [activeMatch] : [],
+    );
+    const listIssues = vi.fn(async () => []);
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues },
+    });
+    const { rerender } = render(Palette, { props: { client } });
+    openPalette();
+    await rerender({ client });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.input(input, { target: { value: "#42" } });
+    await waitFor(() => expect(screen.getByText("Alpha exact hit")).toBeTruthy());
+    expect(listPulls).toHaveBeenCalledWith(
+      { numbers: [42], repo: "github|github.com/acme/alpha", state: "all", limit: 50 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(listPulls).toHaveBeenCalledWith(
+      { numbers: [42], state: "open", limit: 50 },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("disambiguates mirrored recent items sharing owner/repo#number across hosts", async () => {
+    localStorage.setItem(
+      RECENTS_KEY,
+      JSON.stringify({
+        version: 1,
+        items: [
+          {
+            kind: "pr",
+            ref: {
+              itemType: "pr",
+              provider: "github",
+              platformHost: "github.com",
+              owner: "acme",
+              name: "widgets",
+              repoPath: "acme/widgets",
+              number: 42,
+            },
+            title: "Shared title",
+            state: "open",
+            lastSelectedAt: new Date().toISOString(),
+          },
+          {
+            kind: "pr",
+            ref: {
+              itemType: "pr",
+              provider: "gitlab",
+              platformHost: "gitlab.example.com",
+              owner: "acme",
+              name: "widgets",
+              repoPath: "acme/widgets",
+              number: 42,
+            },
+            title: "Shared title",
+            state: "open",
+            lastSelectedAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    );
+    const { rerender } = render(Palette, { props: {} });
+    openPalette();
+    await rerender({});
+    expect(screen.getByRole("option", { name: /github · github\.com\/acme\/widgets #42/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /gitlab · gitlab\.example\.com\/acme\/widgets #42/ })).toBeTruthy();
   });
 });

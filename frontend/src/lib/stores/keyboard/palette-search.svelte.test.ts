@@ -543,3 +543,88 @@ describe("collectLocalPaletteItems", () => {
     expect(out.issues[0]!.Title).toBe("Activity-only issue");
   });
 });
+
+describe("command matching safety, exact repo hints, and title-first text ranking", () => {
+  it("disables scattered fuzzy command matching in all scope while keeping it behind >", () => {
+    const mutatingCommands: Action[] = [
+      action("pr.convert_to_draft", "Convert to draft"),
+      action("pr.mark_ready", "Mark ready for review"),
+      action("pr.approve_workflows", "Approve workflows"),
+    ];
+    for (const word of ["over", "dev", "free", "marker", "apps", "reflow"]) {
+      const inAll = groupResults({
+        commands: mutatingCommands,
+        pulls: [pull(1, `Overflow ${word} fix`)],
+        issues: [],
+        parsed: { scope: "all", query: word },
+      });
+      expect(inAll.commands).toEqual([]);
+      expect(inAll.pulls.map((p) => p.Number)).toEqual([1]);
+    }
+
+    const inCommandScope = groupResults({
+      commands: mutatingCommands,
+      pulls: [],
+      issues: [],
+      parsed: { scope: "command", query: "ctd" },
+    });
+    expect(inCommandScope.commands.map((c) => c.id)).toEqual(["pr.convert_to_draft"]);
+  });
+
+  it("ranks exact owner/repo#N and exact repo#N ahead of open substring repo matches", () => {
+    const forgeMerged = pull(12, "Merged forge change", {
+      State: "merged",
+      repo_owner: "acme",
+      repo_name: "forge",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "forge",
+        repo_path: "acme/forge",
+      } as PullRequest["repo"],
+    });
+    const forgeDocsOpen = pull(12, "Open docs change", {
+      State: "open",
+      repo_owner: "acme",
+      repo_name: "forge-docs",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "forge-docs",
+        repo_path: "acme/forge-docs",
+      } as PullRequest["repo"],
+    });
+
+    const exactPath = rankMixedPaletteItems([forgeDocsOpen, forgeMerged], [], "acme/forge#12");
+    expect(exactPath.map((m) => m.item.repo.repo_path)).toEqual(["acme/forge", "acme/forge-docs"]);
+
+    const exactName = rankMixedPaletteItems([forgeDocsOpen, forgeMerged], [], "forge#12");
+    expect(exactName.map((m) => m.item.repo.repo_path)).toEqual(["acme/forge", "acme/forge-docs"]);
+  });
+
+  it("ranks Unicode case-folded title hits ahead of metadata-only matches", () => {
+    const repoOnly = pull(20, "Unrelated bump", {
+      repo_owner: "acme",
+      repo_name: "widgets",
+    });
+    const titleHit = pull(10, "Widgets rewrite", {
+      repo_owner: "acme",
+      repo_name: "other",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "other",
+        repo_path: "acme/other",
+      } as PullRequest["repo"],
+    });
+    const ranked = rankPaletteItems([repoOnly, titleHit], "widgets");
+    expect(ranked.map((p) => p.Number)).toEqual([10, 20]);
+
+    const unicodeHit = pull(30, "ÉQUIPE dashboard");
+    const unicodeRanked = rankPaletteItems([repoOnly, unicodeHit], "équipe");
+    expect(unicodeRanked.map((p) => p.Number)).toEqual([30, 20]);
+  });
+});

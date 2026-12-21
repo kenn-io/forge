@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"go.kenn.io/forge/internal/workspace/agentinventory"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/worklist"
 )
@@ -42,7 +41,7 @@ type LocalBackend interface {
 	GetPullDiff(context.Context, ItemIdentity, bool) (Diff, error)
 	ListLaunchTargets(context.Context) ([]LaunchTarget, error)
 	PreferredWorkspaceAgentTarget(context.Context, time.Time, []string) (string, bool, error)
-	AgentInventory(context.Context) (agentinventory.Snapshot, error)
+	ListAllWorkspaceAgentSessions(context.Context) ([]WorkspaceAgentReports, error)
 	ListWorkspaceAgentSessions(context.Context, string) ([]WorkspaceAgentSession, error)
 	GetWorkspace(context.Context, string) (Workspace, error)
 	CreatePullWorkspace(context.Context, ItemIdentity, bool) (Workspace, error)
@@ -480,6 +479,12 @@ type InitialMessageStatus struct {
 	State        string
 	MessageBytes int
 	DeliveredAt  *time.Time
+}
+
+type WorkspaceAgentReports struct {
+	WorkspaceID string
+	Sessions    []WorkspaceAgentSession
+	Incomplete  bool
 }
 
 type WorkspaceAgentSession struct {

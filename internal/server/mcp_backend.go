@@ -452,6 +452,24 @@ func (b mcpBackend) ListWorkspaceAgentSessions(
 	if err != nil {
 		return nil, mcpapi.McpBackendError(err)
 	}
+	return mcpWorkspaceAgentSessions(sessions), nil
+}
+
+func (b mcpBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]mcpserver.WorkspaceAgentReports, error) {
+	workspaces, err := b.server.workspaceAPI.ListAllWorkspaceAgentSessions(ctx)
+	if err != nil {
+		return nil, mcpapi.McpBackendError(err)
+	}
+	out := make([]mcpserver.WorkspaceAgentReports, 0, len(workspaces))
+	for _, ws := range workspaces {
+		out = append(out, mcpserver.WorkspaceAgentReports{
+			WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete, Sessions: mcpWorkspaceAgentSessions(ws.Sessions),
+		})
+	}
+	return out, nil
+}
+
+func mcpWorkspaceAgentSessions(sessions []workspaceapi.AgentSessionResult) []mcpserver.WorkspaceAgentSession {
 	out := make([]mcpserver.WorkspaceAgentSession, 0, len(sessions))
 	for _, session := range sessions {
 		row := mcpserver.WorkspaceAgentSession{
@@ -464,7 +482,7 @@ func (b mcpBackend) ListWorkspaceAgentSessions(
 		}
 		out = append(out, row)
 	}
-	return out, nil
+	return out
 }
 
 func (b mcpBackend) GetWorkspace(

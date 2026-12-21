@@ -3844,19 +3844,3 @@ func TestManagerTerminalAgentsReceiveMCPToken(t *testing.T) {
 		})
 	}
 }
-
-func TestAgentInventorySessions(t *testing.T) {
-	t.Parallel()
-	m := NewManager(Options{})
-	for _, id := range []string{"first", "second"} {
-		m.sessions[id] = &session{info: SessionInfo{Key: id, WorkspaceID: id, Status: SessionStatusStarting}}
-	}
-	got := m.SnapshotSessions()
-	m.sessions["first"].info.Status = SessionStatusRunning
-	delete(m.sessions, "second")
-	require.Len(t, got, 2)
-	assert.ElementsMatch(t, []string{"first", "second"}, []string{got[0].WorkspaceID, got[1].WorkspaceID})
-	for _, info := range got {
-		assert.Equal(t, SessionStatusStarting, info.Status)
-	}
-}

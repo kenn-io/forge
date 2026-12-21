@@ -704,31 +704,26 @@ func TestSessionStartSourceMarksContinuedConversation(t *testing.T) {
 	}
 }
 
-func TestAgentInventoryReports(t *testing.T) {
+func TestReportsByRuntime(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	dir := t.TempDir()
 	store := NewStore(dir)
-	_, _, err := NewStore(filepath.Join(dir, "missing")).SnapshotReports(t.Context())
-	require.ErrorIs(err, os.ErrNotExist)
+	_, complete := NewStore(filepath.Join(dir, "missing")).ReportsByRuntime()
+	assert.False(complete)
 	worktree := t.TempDir()
 	require.NoError(store.Record("codex", "private", "worker", worktree, StateWaiting))
-	report, err := store.readReport(store.reportPath("codex", "private", "worker"))
-	require.NoError(err)
-	report.UpdatedAt = report.UpdatedAt.Add(time.Hour)
-	report.State = StateApproval
-	data, err := json.Marshal(report)
-	require.NoError(err)
-	require.NoError(os.WriteFile(store.legacyReportPath("codex", "private"), data, 0o600))
+	reports, complete := store.ReportsByRuntime()
+	require.True(complete)
+	require.Len(reports["worker"], 1)
 	for name, body := range map[string]string{"empty.json": "", "bad.json": "bad"} {
 		require.NoError(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
 	}
-	reports, partial, err := store.SnapshotReports(t.Context())
-	require.NoError(err)
-	assert.True(partial)
-	assert.Equal([]Report{report}, reports)
+	partial, complete := store.ReportsByRuntime()
+	assert.False(complete)
+	assert.Equal(reports, partial)
 	entries, err := os.ReadDir(dir)
 	require.NoError(err)
-	assert.Len(entries, 4)
+	assert.Len(entries, 3)
 }

@@ -7,12 +7,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/forge/internal/workspace/agentinventory"
 	"go.kenn.io/forge/platform"
 )
 
 type fakeBackend struct {
-	agentInventoryFn             func(context.Context) (agentinventory.Snapshot, error)
+	allAgentSessionsFn           func(context.Context) ([]WorkspaceAgentReports, error)
 	kataTargetsAvailableFn       func() bool
 	addWorkspaceTargetFn         func(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	listWorkspaceTargetsFn       func(context.Context, string) (WorkspaceTargets, error)
@@ -311,9 +310,9 @@ func (b *fakeBackend) RemoveWorkspaceTarget(ctx context.Context, id, kind string
 	return nil
 }
 
-func (b *fakeBackend) AgentInventory(ctx context.Context) (agentinventory.Snapshot, error) {
-	if b.agentInventoryFn != nil {
-		return b.agentInventoryFn(ctx)
+func (b *fakeBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]WorkspaceAgentReports, error) {
+	if b.allAgentSessionsFn != nil {
+		return b.allAgentSessionsFn(ctx)
 	}
-	return agentinventory.Snapshot{}, nil
+	return nil, nil
 }

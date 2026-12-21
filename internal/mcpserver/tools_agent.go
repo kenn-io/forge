@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -61,9 +62,22 @@ type workspaceAgentSessionRow struct {
 }
 
 type listWorkspaceAgentSessionsOutput struct {
-	Inventory *agentInventoryOutput      `json:"inventory,omitempty"`
-	Runtimes  []workspaceAgentRuntimeRow `json:"runtimes"`
-	Sessions  []workspaceAgentSessionRow `json:"sessions"`
+	ObservedAt string                      `json:"observed_at,omitempty"`
+	Workspaces *[]workspaceAgentReportsRow `json:"workspaces,omitempty"`
+	Runtimes   []workspaceAgentRuntimeRow  `json:"runtimes"`
+	Sessions   []workspaceAgentSessionRow  `json:"sessions"`
+}
+
+type workspaceAgentReportsRow struct {
+	WorkspaceID string           `json:"workspace_id"`
+	Agents      []agentReportRow `json:"agents"`
+	Incomplete  bool             `json:"incomplete,omitempty"`
+}
+
+type agentReportRow struct {
+	RuntimeSessionKey string `json:"runtime_session_key"`
+	State             string `json:"state,omitempty"`
+	UpdatedAt         string `json:"updated_at,omitempty"`
 }
 
 type workspaceAgentRuntimeRow struct {
@@ -84,7 +98,7 @@ func (s *Server) registerAgentTools() {
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_list_workspace_agent_sessions",
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for a passive inventory of this node.",
+		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for local reports. Missing state means no matching report unless incomplete.",
 	}, wrapTool(s.listWorkspaceAgentSessions))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
@@ -167,7 +181,27 @@ func (s *Server) listWorkspaceAgentSessions(
 		if in.WorkspaceID != "" {
 			return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "omit workspace_id when using all_workspaces")
 		}
-		return s.listAgentInventory(ctx)
+		workspaces, err := s.backend.ListAllWorkspaceAgentSessions(ctx)
+		if err != nil {
+			return listWorkspaceAgentSessionsOutput{}, err
+		}
+		rows := make([]workspaceAgentReportsRow, 0, len(workspaces))
+		for _, ws := range workspaces {
+			row := workspaceAgentReportsRow{
+				WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete,
+				Agents: make([]agentReportRow, 0, len(ws.Sessions)),
+			}
+			for _, session := range ws.Sessions {
+				row.Agents = append(row.Agents, agentReportRow{
+					RuntimeSessionKey: session.RuntimeSessionKey, State: session.State, UpdatedAt: formatMCPTime(session.UpdatedAt),
+				})
+			}
+			rows = append(rows, row)
+		}
+		return listWorkspaceAgentSessionsOutput{
+			ObservedAt: formatMCPTime(time.Now()), Workspaces: &rows,
+			Runtimes: []workspaceAgentRuntimeRow{}, Sessions: []workspaceAgentSessionRow{},
+		}, nil
 	}
 	if workspaceID == "" {
 		return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "provide workspace_id or set all_workspaces to true")

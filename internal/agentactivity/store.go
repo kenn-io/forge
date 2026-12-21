@@ -376,13 +376,27 @@ func (s *Store) LiveReportsForWorkspace(cwd string, liveSessionKeys []string) []
 		return nil
 	}
 
-	set := reportSet{reports: make([]Report, 0)}
+	// Reports saved before terminals had their own name can sit beside a newer copy, and an agent started before the upgrade keeps writing the old one.
+	type identity struct{ agent, session, runtime string }
+	newest := make(map[identity]int)
+	reports := make([]Report, 0)
 	for _, report := range s.reports() {
-		if _, ok := live[report.RuntimeSessionKey]; ok && report.CWD == target {
-			set.add(report.Report)
+		if report.CWD != target {
+			continue
 		}
+		if _, ok := live[report.RuntimeSessionKey]; !ok {
+			continue
+		}
+		id := identity{report.Agent, report.SessionID, report.RuntimeSessionKey}
+		if i, ok := newest[id]; ok {
+			if report.UpdatedAt.After(reports[i].UpdatedAt) {
+				reports[i] = report.Report
+			}
+			continue
+		}
+		newest[id] = len(reports)
+		reports = append(reports, report.Report)
 	}
-	reports := set.reports
 	slices.SortFunc(reports, func(a, b Report) int {
 		if order := b.UpdatedAt.Compare(a.UpdatedAt); order != 0 {
 			return order
@@ -396,62 +410,6 @@ func (s *Store) LiveReportsForWorkspace(cwd string, liveSessionKeys []string) []
 		return strings.Compare(a.RuntimeSessionKey, b.RuntimeSessionKey)
 	})
 	return reports
-}
-
-// SnapshotReports scans the local store once without repairing or deleting
-// files. A partial scan keeps readable evidence but cannot prove absence.
-func (s *Store) SnapshotReports(ctx context.Context) ([]Report, bool, error) {
-	if s == nil || strings.TrimSpace(s.root) == "" {
-		return nil, false, os.ErrNotExist
-	}
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
-		return nil, false, err
-	}
-	var set reportSet
-	partial := false
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, false, err
-		}
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		if !entry.Type().IsRegular() {
-			partial = true
-			continue
-		}
-		report, err := s.readReport(entry.Name())
-		if err != nil || report.Agent == "" || strings.TrimSpace(report.SessionID) == "" {
-			partial = true
-			continue
-		}
-		set.add(report)
-	}
-	return set.reports, partial, ctx.Err()
-}
-
-// A legacy file and a per-terminal file can both report the same conversation.
-type reportIdentity struct{ cwd, agent, session, runtime string }
-
-type reportSet struct {
-	newest  map[reportIdentity]int
-	reports []Report
-}
-
-func (s *reportSet) add(report Report) {
-	if s.newest == nil {
-		s.newest = make(map[reportIdentity]int)
-	}
-	id := reportIdentity{report.CWD, report.Agent, report.SessionID, report.RuntimeSessionKey}
-	if i, ok := s.newest[id]; ok {
-		if report.UpdatedAt.After(s.reports[i].UpdatedAt) {
-			s.reports[i] = report
-		}
-		return
-	}
-	s.newest[id] = len(s.reports)
-	s.reports = append(s.reports, report)
 }
 
 // SameWorkspace reports whether two paths name the same workspace directory
@@ -529,51 +487,82 @@ func (s *Store) RetainRuntimeSessions(keep map[string]struct{}) error {
 	return errors.Join(errs...)
 }
 
+// ReportsByRuntime takes one read-only snapshot. An incomplete scan can
+// supply reports, but cannot establish that a runtime has never reported.
+func (s *Store) ReportsByRuntime() (map[string][]Report, bool) {
+	if s == nil || strings.TrimSpace(s.root) == "" {
+		return nil, false
+	}
+	reports, complete := s.scanReports(false)
+	byKey := make(map[string][]Report)
+	for _, r := range reports {
+		if strings.TrimSpace(r.SessionID) == "" {
+			complete = false
+			continue
+		}
+		byKey[r.RuntimeSessionKey] = append(byKey[r.RuntimeSessionKey], r.Report)
+	}
+	return byKey, complete
+}
+
 func (s *Store) reports() []storedReport {
+	reports, _ := s.scanReports(true)
+	return reports
+}
+
+func (s *Store) scanReports(cleanup bool) ([]storedReport, bool) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		s.clearCacheLocked()
-		return nil
+		return nil, false
 	}
 	files := make(map[string]os.FileInfo)
-	emptyFiles := make(map[string]bool)
-	metadataComplete := true
+	complete := true
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			metadataComplete = false
+			complete = false
+			continue
+		}
+		if !cleanup && (!info.Mode().IsRegular() || info.Size() == 0) {
+			complete = false
 			continue
 		}
 		if info.Size() == 0 {
-			emptyFiles[entry.Name()] = true
 			// Empty reports have no activity; retry cleanup before reusing the remaining reports' cache.
 			_ = os.Remove(filepath.Join(s.root, entry.Name()))
 			continue
 		}
 		files[entry.Name()] = info
 	}
-	if metadataComplete && sameReportFiles(files, s.cacheFiles) {
-		return slices.Clone(s.cacheReports)
+	if complete && sameReportFiles(files, s.cacheFiles) {
+		return slices.Clone(s.cacheReports), true
 	}
 
 	reports := make([]storedReport, 0, len(entries))
 	cleanupPending := false
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" || emptyFiles[entry.Name()] {
+		if _, ok := files[entry.Name()]; !ok {
 			continue
 		}
 		path := filepath.Join(s.root, entry.Name())
 		report, err := s.readReport(path)
 		if err != nil {
+			complete = false
 			continue
 		}
+		report.Agent = strings.ToLower(strings.TrimSpace(report.Agent))
 		if report.Agent == "" {
+			if !cleanup {
+				complete = false
+				continue
+			}
 			if removeErr := os.Remove(path); removeErr == nil ||
 				errors.Is(removeErr, os.ErrNotExist) {
 				delete(files, entry.Name())
@@ -585,11 +574,11 @@ func (s *Store) reports() []storedReport {
 		reports = append(reports, storedReport{Report: report, path: path})
 	}
 	s.cacheFiles = files
-	if cleanupPending || !metadataComplete {
+	if cleanupPending || !complete {
 		s.cacheFiles = nil
 	}
 	s.cacheReports = slices.Clone(reports)
-	return reports
+	return reports, complete
 }
 
 func (s *Store) invalidateCache() {
@@ -729,7 +718,6 @@ func (s *Store) readReport(path string) (Report, error) {
 		return Report{}, fmt.Errorf("%w %s workspace: %w", errInvalidReport, path, err)
 	}
 	report.CWD = cwd
-	report.Agent = strings.ToLower(strings.TrimSpace(report.Agent))
 	return report, nil
 }
 

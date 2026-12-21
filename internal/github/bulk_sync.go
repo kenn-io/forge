@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 // bulkPRRefreshTargets keeps unchanged, recently fetched PRs out of bulk detail reads.
@@ -734,5 +735,7 @@ func deriveCIStatusFromChecks(checks []db.CICheck) string {
 // normalizeBulkCI converts GraphQL check runs and statuses to
 // the db.CICheck slice format used by the rest of the codebase.
 func normalizeBulkCI(bulk *BulkPR) []db.CICheck {
-	return normalizeCIChecks(bulk.CheckRuns, bulk.Statuses)
+	return normalizeCIChecks(
+		platformgithub.WithoutReplacedRuns(bulk.CheckRuns, bulk.WorkflowRuns), bulk.Statuses,
+	)
 }

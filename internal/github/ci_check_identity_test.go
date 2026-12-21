@@ -1,0 +1,296 @@
+package github
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	gh "github.com/google/go-github/v93/github"
+	"github.com/shurcooL/githubv4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/db"
+	platformgithub "go.kenn.io/forge/platform/github"
+)
+
+// actionsJob is one GitHub Actions job as both APIs report it: a check run in
+// the check suite of its workflow run.
+type actionsJob struct {
+	id, suite, workflow int64
+	event, name         string
+	conclusion          string
+	// runConclusion is the whole run's conclusion; empty means the job's.
+	runConclusion string
+}
+
+func (j actionsJob) suiteConclusion() string {
+	if j.runConclusion != "" {
+		return j.runConclusion
+	}
+	return j.conclusion
+}
+
+func (j actionsJob) url() string {
+	return fmt.Sprintf("https://github.com/owner/repo/actions/runs/%d/job/%d", j.suite+1, j.id)
+}
+
+func restClientFor(jobs []actionsJob, refuseWorkflowRuns bool) *mockClient {
+	mock := &mockClient{}
+	runs := map[int64]*gh.WorkflowRun{}
+	for _, job := range jobs {
+		mock.checkRuns = append(mock.checkRuns, &gh.CheckRun{
+			ID: new(job.id), Name: new(job.name), Status: new("completed"), Conclusion: new(job.conclusion),
+			HTMLURL: new(job.url()), App: &gh.App{Name: new("GitHub Actions")},
+			CheckSuite: &gh.CheckSuite{ID: new(job.suite)},
+		})
+		runs[job.suite] = &gh.WorkflowRun{
+			ID: new(job.suite + 1), WorkflowID: new(job.workflow), CheckSuiteID: new(job.suite), Event: new(job.event),
+			Status: new("completed"), Conclusion: new(job.suiteConclusion()),
+		}
+	}
+	mock.listAllWorkflowRunsFn = func(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
+		if refuseWorkflowRuns {
+			return nil, &gh.ErrorResponse{
+				Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "Resource not accessible by integration",
+			}
+		}
+		list := make([]*gh.WorkflowRun, 0, len(runs))
+		for _, run := range runs {
+			list = append(list, run)
+		}
+		return list, nil
+	}
+	return mock
+}
+
+// checkContextNodes renders jobs as rollup contexts. GitHub returns only the
+// fields a query selects.
+func checkContextNodes(jobs []actionsJob, query string, workflowRuns bool) string {
+	nodes := make([]string, 0, len(jobs))
+	for _, job := range jobs {
+		suite := fmt.Sprintf(`"databaseId":%d,"createdAt":"2026-04-28T12:00:00Z","app":{"name":"GitHub Actions"}`, job.suite)
+		if workflowRuns && strings.Contains(query, "workflowRun ") {
+			suite += fmt.Sprintf(`,"conclusion":%q,"workflowRun":{"databaseId":%d,"event":%q,"workflow":{"databaseId":%d}}`,
+				strings.ToUpper(job.suiteConclusion()), job.suite+1, job.event, job.workflow)
+		}
+		nodes = append(nodes, fmt.Sprintf(
+			`{"__typename":"CheckRun","databaseId":%d,"name":%q,"status":"COMPLETED","conclusion":%q,"detailsUrl":%q,"checkSuite":{%s}}`,
+			job.id, job.name, strings.ToUpper(job.conclusion), job.url(), suite))
+	}
+	return strings.Join(nodes, ",")
+}
+
+// bulkFetcher serves one open pull request whose rollup holds jobs. A server
+// that refuses workflow runs fails the whole query, as GitHub does for a
+// credential without Actions read access. asked records whether each query
+// asked for workflow runs.
+func bulkFetcher(t *testing.T, jobs []actionsJob, refuseWorkflowRuns bool) (fetcher *GraphQLFetcher, asked *[]bool) {
+	t.Helper()
+	asked = &[]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var request struct {
+			Query     string
+			Variables struct{ WorkflowRuns bool }
+		}
+		if err := json.Unmarshal(body, &request, json.MatchCaseInsensitiveNames(true)); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		*asked = append(*asked, request.Variables.WorkflowRuns)
+		w.Header().Set("Content-Type", "application/json")
+		if refuseWorkflowRuns && request.Variables.WorkflowRuns {
+			_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`))
+			return
+		}
+		node := graphQLPRNode(blockingChecksHead, "MERGEABLE", "", fmt.Sprintf(
+			`{"contexts":{"nodes":[%s],"pageInfo":{"hasNextPage":false}}}`,
+			checkContextNodes(jobs, request.Query, request.Variables.WorkflowRuns)))
+		if strings.Contains(request.Query, "nodes(ids:") {
+			_, _ = fmt.Fprintf(w, `{"data":{"nodes":[%s]}}`, node)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[%s],`+
+			`"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}`, node)
+	}))
+	t.Cleanup(srv.Close)
+	return NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(srv.URL, srv.Client()), nil), asked
+}
+
+type checkRow struct{ Name, Conclusion string }
+
+func storedCheckRows(t *testing.T, d *db.DB, repoID int64) (string, []checkRow) {
+	t.Helper()
+	mr, err := d.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, mr)
+	var checks []db.CICheck
+	require.NoError(t, json.Unmarshal([]byte(mr.CIChecksJSON), &checks))
+	rows := make([]checkRow, 0, len(checks))
+	for _, check := range checks {
+		rows = append(rows, checkRow{check.Name, check.Conclusion})
+	}
+	return mr.CIStatus, rows
+}
+
+// Both CI reads must reach the same answer for the same commit: a later run
+// replaces an earlier one only within a workflow and trigger.
+func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
+	tests := []struct {
+		name       string
+		jobs       []actionsJob
+		refused    bool
+		wantStatus string
+		want       []checkRow
+	}{
+		{
+			name: "two workflows with the same job name both count",
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
+		},
+		{
+			name: "one workflow run for two triggers counts twice",
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 200, workflow: 7, event: "push", name: "test", conclusion: "success"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
+		},
+		{
+			name: "a later run of the same workflow and trigger replaces the failure",
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "push", name: "test", conclusion: "failure"},
+				{id: 2, suite: 200, workflow: 7, event: "push", name: "test", conclusion: "success"},
+			},
+			wantStatus: "success",
+			want:       []checkRow{{"test", "success"}},
+		},
+		{
+			name: "a rerun in the same suite replaces the failure",
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "success",
+			want:       []checkRow{{"test", "success"}},
+		},
+		{
+			name: "a rerun of an earlier run does not replace the newest run",
+			jobs: []actionsJob{
+				{id: 4, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
+				{id: 3, suite: 200, workflow: 7, event: "pull_request", name: "test", conclusion: "cancelled"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"test", "cancelled"}},
+		},
+		{
+			name: "a run cancelled before its matrix expanded is replaced under another job name",
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test (${{ matrix.os }})", conclusion: "cancelled"},
+				{id: 2, suite: 200, workflow: 7, event: "pull_request", name: "test (linux)", conclusion: "success"},
+			},
+			wantStatus: "success",
+			want:       []checkRow{{"test (linux)", "success"}},
+		},
+		{
+			name:    "refused workflow runs keep every run's job, because either may be current",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Run("REST", func(t *testing.T) {
+				syncer, repo, repoID := seedBlockingChecksMR(t, restClientFor(tt.jobs, tt.refused), "")
+
+				warnings, err := syncer.RefreshMRCIStatusOnProvider(t.Context(), repo, repoID, 1, blockingChecksHead)
+
+				require.NoError(t, err)
+				assert.Empty(t, warnings)
+				status, rows := storedCheckRows(t, syncer.db, repoID)
+				assert.Equal(t, tt.wantStatus, status)
+				assert.ElementsMatch(t, tt.want, rows)
+			})
+			t.Run("GraphQL", func(t *testing.T) {
+				syncer, repo, repoID := seedBlockingChecksMR(t, &mockClient{}, "")
+				fetcher, _ := bulkFetcher(t, tt.jobs, tt.refused)
+				result, err := fetcher.FetchRepoPRsByID(t.Context(), "owner", "repo", []string{"PR_1"}, false)
+				require.NoError(t, err)
+				require.Len(t, result.PullRequests, 1)
+
+				err = syncer.syncOpenMRFromBulk(t.Context(), repo, repoID,
+					snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), time.Now(),
+					&result.PullRequests[0], false)
+
+				require.NoError(t, err)
+				status, rows := storedCheckRows(t, syncer.db, repoID)
+				assert.Equal(t, tt.wantStatus, status)
+				assert.ElementsMatch(t, tt.want, rows)
+			})
+		})
+	}
+}
+
+// A credential without Actions read access must keep its bulk reads: one
+// refusal drops workflow runs from the query for good.
+func TestBulkReadStopsAskingForRefusedWorkflowRuns(t *testing.T) {
+	fetcher, asked := bulkFetcher(t, nil, true)
+
+	for range 2 {
+		result, err := fetcher.FetchRepoPRs(t.Context(), "owner", "repo", false)
+		require.NoError(t, err)
+		require.Len(t, result.PullRequests, 1)
+	}
+
+	assert.Equal(t, []bool{true, false, false}, *asked)
+}
+
+// A commit status can carry any name, so one named after a missing required
+// workflow must not count as that workflow's run.
+func TestBulkRollupKeepsAMissingRequiredWorkflowWhenAStatusSharesItsPath(t *testing.T) {
+	assert := assert.New(t)
+	const gate = ".github/workflows/gate.yml"
+	mock := &mockClient{
+		checkRuns: passingBuildRun(),
+		getRequiredChecksFn: func(context.Context, string, string, string) (platformgithub.RequiredChecks, error) {
+			return platformgithub.RequiredChecks{WorkflowPaths: []string{gate}}, nil
+		},
+	}
+	syncer, repo, repoID := seedBlockingChecksMR(t, mock, "")
+	_, err := syncer.RefreshMRCIStatusOnProvider(t.Context(), repo, repoID, 1, blockingChecksHead)
+	require.NoError(t, err)
+	now := time.Date(2026, 4, 28, 13, 0, 0, 0, time.UTC)
+	bulk := bulkRollupPR(now, blockingChecksHead)
+	bulk.Statuses = []*gh.RepoStatus{{Context: new(gate), State: new("success")}}
+
+	err = syncer.syncOpenMRFromBulk(t.Context(), repo, repoID,
+		snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), now, bulk, false)
+
+	require.NoError(t, err)
+	mr, err := syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+	require.NoError(t, err)
+	assert.Equal("pending", mr.CIStatus)
+	var checks []db.CICheck
+	require.NoError(t, json.Unmarshal([]byte(mr.CIChecksJSON), &checks))
+	assert.ElementsMatch([]db.CICheck{
+		{Name: "build", Status: "completed", Conclusion: "success"},
+		{Name: gate, Status: "completed", Conclusion: "success", App: gate},
+		{Name: gate, Status: "expected", App: "GitHub Actions", Required: true, Origin: "required_rule"},
+	}, checks)
+}

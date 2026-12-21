@@ -64,11 +64,18 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   enqueue (`merge_action: merge_queue` with no method/title/message, GitHub.com
   only). Waiting deferred merges never display as provider merge queue entries.
 - **Blocking checks (`required_checks.go`):** read both rulesets and classic
-  branch protection (compare workflow paths by filename only, paginate combined
-  status past 30). Collapse same-named check runs by newest `check_suite_id`
-  then attempt (not check run ID alone). Drop jobs of a cancelled run replaced
-  on the same commit (`WithoutReplacedRuns`), keep failed runs and unresolved
-  required workflows, and preserve them across GraphQL rollups on the same head.
+  branch protection (paginate combined status past 30). A workflow run's path
+  does not name the repository that defines it, so count one distinct workflow
+  ID per repository that requires the path. Workflows share job names: a later
+  run replaces an Actions job, or a whole cancelled run, only within one workflow
+  and trigger, for REST and GraphQL alike (`WithoutReplacedRuns`), and runs of an
+  unknown workflow stay separate. Other apps' same-named check runs collapse by
+  newest `check_suite_id` then attempt. Keep failed runs and unresolved required
+  workflows across GraphQL rollups on the same head; no check or status name
+  clears them.
+- **Bulk reads and Actions access:** GitHub refuses the whole query when a
+  credential without Actions read access selects `checkSuite.workflowRun`, so a
+  refusal drops that field for the fetcher instead of losing bulk reads.
 - **SHA-sensitive rules:**
   - Never carry CI status or head-derived summaries across a head SHA change;
     workflow approvals bind to PR identity, not SHA alone.

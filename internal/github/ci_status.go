@@ -279,9 +279,9 @@ func (s *Syncer) fetchGitHubCIStatus(
 // carryBlockingChecks keeps what only the REST read knows across a GraphQL
 // rollup write for the same head: the rollup has no entry for a check that
 // never reported or a run that created no check, and no required flag. A
-// rollup entry of the same name replaces a never-reported placeholder. A failed
-// run stays until a REST read clears it, because a job's name says nothing
-// about which workflow it belongs to.
+// rollup entry of the same name replaces the placeholder of a required context.
+// A failed run and a required workflow stay until a REST read clears them,
+// because an entry's name says nothing about which workflow it belongs to.
 func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, error) {
 	if storedJSON == "" {
 		return rollup, nil
@@ -292,7 +292,7 @@ func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, 
 	}
 	required := make(map[string]bool, len(stored))
 	for _, check := range stored {
-		if check.Origin != platform.CICheckOriginWorkflowRun {
+		if !awaitsWorkflow(check) {
 			required[check.Name] = check.Required
 		}
 	}
@@ -302,17 +302,21 @@ func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, 
 		rollup[i].Required = required[rollup[i].Name]
 	}
 	for _, check := range stored {
-		switch check.Origin {
-		case platform.CICheckOriginWorkflowRun:
+		if awaitsWorkflow(check) ||
+			(check.Origin == platform.CICheckOriginRequiredRule && !reported[check.Name]) {
 			rollup = append(rollup, check)
-		case platform.CICheckOriginRequiredRule:
-			if !reported[check.Name] {
-				rollup = append(rollup, check)
-			}
 		}
 	}
 	slices.SortStableFunc(rollup, db.CICheck.Compare)
 	return rollup, nil
+}
+
+// awaitsWorkflow reports a stored entry that only a run of its workflow
+// resolves. Forge names the app on a required workflow and leaves it empty on a
+// required context, which any app may report.
+func awaitsWorkflow(check db.CICheck) bool {
+	return check.Origin == platform.CICheckOriginWorkflowRun ||
+		(check.Origin == platform.CICheckOriginRequiredRule && check.App == platformgithub.ActionsAppName)
 }
 
 // ciHasWorkflowRunEntry reports a stored failed run that created no check. A

@@ -246,6 +246,57 @@ func TestWithBlockingChecks(t *testing.T) {
 	}
 }
 
+// Rulesets may require one path from several repositories. A run from another
+// repository carries that repository's workflow ID but a bare path, as observed
+// on github.com, so the runs are told apart by workflow ID.
+func TestRequiredWorkflowsFromTwoRepositoriesEachNeedTheirOwnRun(t *testing.T) {
+	const gate = ".github/workflows/gate.yml"
+	client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/api/v3/repos/acme/widgets/rules/branches/main" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"type":"workflows","ruleset_source":"acme","ruleset_source_type":"Organization","ruleset_id":1,
+			 "parameters":{"workflows":[
+				{"path":".github/workflows/gate.yml","ref":"refs/heads/main","repository_id":7},
+				{"path":".github/workflows/gate.yml","ref":"refs/heads/main","repository_id":8}]}},
+			{"type":"workflows","ruleset_source":"acme/widgets","ruleset_source_type":"Repository","ruleset_id":2,
+			 "parameters":{"workflows":[{"path":".github/workflows/gate.yml","ref":"refs/heads/main","repository_id":7}]}}
+		]`))
+	})
+	required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
+	require.NoError(t, err)
+	passed := func(id, workflowID int64, event string) *gh.WorkflowRun {
+		return &gh.WorkflowRun{
+			ID: &id, WorkflowID: &workflowID, CheckSuiteID: new(id + 100), Event: &event,
+			Path: new(gate), Status: new("completed"), Conclusion: new("success"),
+		}
+	}
+	tests := []struct {
+		name        string
+		runs        []*gh.WorkflowRun
+		wantMissing int
+	}{
+		{"neither ran", nil, 2},
+		{"one ran", []*gh.WorkflowRun{passed(1, 70, "pull_request")}, 1},
+		{"one ran for two triggers", []*gh.WorkflowRun{passed(1, 70, "pull_request"), passed(2, 70, "push")}, 1},
+		{"both ran", []*gh.WorkflowRun{passed(1, 70, "pull_request"), passed(2, 80, "pull_request")}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := WithBlockingChecks(nil, nil, required, tt.runs)
+
+			assert.Len(t, got, tt.wantMissing)
+			for _, check := range got {
+				assert.Equal(t, gate, check.Name)
+				assert.Equal(t, platform.CICheckStatusExpected, check.Status)
+				assert.True(t, check.Required)
+			}
+		})
+	}
+}
+
 // A run's path is GitHub's full workflow path; a rule names the file only.
 func TestWorkflowFilePath(t *testing.T) {
 	for fullPath, want := range map[string]string{

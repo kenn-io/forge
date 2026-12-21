@@ -796,10 +796,10 @@ func deriveCIStatusFromChecks(checks []platform.CICheck) string {
 
 // ciCheckCandidateIsNewer prefers the run from the newer check suite, then the
 // higher provider ID, because GitHub assigns check suite, check run, and commit
-// status IDs in creation order. A rerun of an older workflow run gets a newer
-// check run ID than a newer workflow run's cancelled run, yet GitHub still
-// counts the cancelled run, so the suite decides first. Timestamps order
-// candidates only when an ID is missing, as for GraphQL status contexts.
+// status IDs in creation order. A rerun in an older suite gets a newer check
+// run ID than a cancelled run in a newer suite, yet GitHub still counts the
+// cancelled run, so the suite decides first. Timestamps order candidates only
+// when an ID is missing, as for GraphQL status contexts.
 func ciCheckCandidateIsNewer(existing, candidate ciCheckCandidate) bool {
 	if existing.suite != 0 && candidate.suite != 0 && existing.suite != candidate.suite {
 		return candidate.suite > existing.suite
@@ -842,12 +842,20 @@ func checkRunRecency(r *gh.CheckRun) time.Time {
 	return timestampTime(r.CompletedAt)
 }
 
+// checkRunDedupeKey identifies what a newer check run replaces. Workflows can
+// share a job name, so a GitHub Actions job is only known to be the same within
+// one check suite, which holds every attempt of one workflow run.
+// WithoutReplacedRuns compares jobs across runs, where the workflow is known.
 func checkRunDedupeKey(r *gh.CheckRun) string {
 	name := r.GetName()
 	if name == "" {
 		return ""
 	}
-	return "check-run\x00" + appName(r) + "\x00" + name
+	key := "check-run\x00" + appName(r) + "\x00" + name
+	if appName(r) == ActionsAppName {
+		key += "\x00" + strconv.FormatInt(r.GetCheckSuite().GetID(), 10)
+	}
+	return key
 }
 
 func repoStatusDedupeKey(s *gh.RepoStatus) string {

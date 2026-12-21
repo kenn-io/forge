@@ -17,9 +17,13 @@ import (
 type RequiredChecks struct {
 	// Contexts are check run names or commit status contexts.
 	Contexts []string
-	// WorkflowPaths are workflow files that must run on the pull request.
+	// WorkflowPaths are workflow files that must run on the pull request. A
+	// path repeats once for each repository whose file of that path is required.
 	WorkflowPaths []string
 }
+
+// ActionsAppName is the app GitHub reports for every GitHub Actions check.
+const ActionsAppName = "GitHub Actions"
 
 // GetRequiredChecks reads both places GitHub can require checks: active
 // rulesets at any level, and classic branch protection. A credential that may
@@ -27,6 +31,11 @@ type RequiredChecks struct {
 // state still reports the block.
 func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch string) (RequiredChecks, error) {
 	var required RequiredChecks
+	type workflowFile struct {
+		repositoryID int64
+		path         string
+	}
+	workflows := make(map[workflowFile]bool)
 	pages, err := collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
 		page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
 		if err != nil {
@@ -45,7 +54,11 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		}
 		for _, rule := range page.Workflows {
 			for _, workflow := range rule.Parameters.Workflows {
-				required.WorkflowPaths = append(required.WorkflowPaths, workflow.Path)
+				file := workflowFile{repositoryID: workflow.GetRepositoryID(), path: workflow.Path}
+				if !workflows[file] {
+					workflows[file] = true
+					required.WorkflowPaths = append(required.WorkflowPaths, workflow.Path)
+				}
 			}
 		}
 	}
@@ -68,7 +81,6 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 	slices.Sort(required.Contexts)
 	required.Contexts = slices.Compact(required.Contexts)
 	slices.Sort(required.WorkflowPaths)
-	required.WorkflowPaths = slices.Compact(required.WorkflowPaths)
 	return required, nil
 }
 
@@ -139,10 +151,13 @@ func WithBlockingChecks(
 	for _, run := range checkRuns {
 		suitesWithChecks[run.GetCheckSuite().GetID()] = true
 	}
-	ran := make(map[string]bool, len(workflowRuns))
+	ran := make(map[string]map[int64]bool, len(workflowRuns))
 	for _, run := range latestWorkflowRuns(workflowRuns) {
 		path := requiredWorkflowPath(run.GetPath(), required.WorkflowPaths)
-		ran[path] = true
+		if ran[path] == nil {
+			ran[path] = make(map[int64]bool)
+		}
+		ran[path][run.GetWorkflowID()] = true
 		runRequired := slices.Contains(required.WorkflowPaths, path)
 		blocking := workflowRunFailed(run) || (runRequired && workflowRunUnresolved(run))
 		if run.GetCheckSuiteID() == 0 || suitesWithChecks[run.GetCheckSuiteID()] || !blocking {
@@ -158,16 +173,22 @@ func WithBlockingChecks(
 			Status:     run.GetStatus(),
 			Conclusion: run.GetConclusion(),
 			URL:        run.GetHTMLURL(),
-			App:        "GitHub Actions",
+			App:        ActionsAppName,
 			Required:   runRequired,
 			Origin:     platform.CICheckOriginWorkflowRun,
 		})
 	}
+	// A run's path does not name the repository that defines its workflow, but
+	// workflows of different repositories have different IDs. Each workflow that
+	// ran therefore satisfies one of the repositories that require its path.
+	outstanding := make(map[string]int, len(required.WorkflowPaths))
 	for _, path := range required.WorkflowPaths {
-		if !ran[path] {
+		outstanding[path]++
+		if outstanding[path] > len(ran[path]) {
 			checks = append(checks, platform.CICheck{
 				Name:     path,
 				Status:   platform.CICheckStatusExpected,
+				App:      ActionsAppName,
 				Required: true,
 				Origin:   platform.CICheckOriginRequiredRule,
 			})
@@ -226,17 +247,25 @@ func trimWorkflowRepository(fullPath string) string {
 	return fullPath
 }
 
+// workflowTrigger is what a later run must share with an earlier one to replace
+// it. Runs of one workflow for push and for pull_request test different commits
+// and are both current.
+type workflowTrigger struct {
+	workflowID int64
+	event      string
+}
+
+func triggerOf(run *gh.WorkflowRun) workflowTrigger {
+	return workflowTrigger{workflowID: run.GetWorkflowID(), event: run.GetEvent()}
+}
+
 // latestWorkflowRuns keeps the newest run of each workflow and trigger, so a
 // failure that a later run replaced no longer counts. Run IDs grow over time.
 func latestWorkflowRuns(runs []*gh.WorkflowRun) []*gh.WorkflowRun {
-	type trigger struct {
-		workflowID int64
-		event      string
-	}
-	latest := make(map[trigger]*gh.WorkflowRun, len(runs))
-	order := make([]trigger, 0, len(runs))
+	latest := make(map[workflowTrigger]*gh.WorkflowRun, len(runs))
+	order := make([]workflowTrigger, 0, len(runs))
 	for _, run := range runs {
-		key := trigger{workflowID: run.GetWorkflowID(), event: run.GetEvent()}
+		key := triggerOf(run)
 		current, ok := latest[key]
 		if !ok {
 			order = append(order, key)
@@ -252,28 +281,46 @@ func latestWorkflowRuns(runs []*gh.WorkflowRun) []*gh.WorkflowRun {
 	return out
 }
 
-// WithoutReplacedRuns drops the check runs of a cancelled workflow run that a
-// later run of the same workflow and trigger replaced on the same commit. GitHub
-// still lists them, and a run cancelled before its matrix expanded leaves job
-// names such as "test (${{ matrix.os }})" that the later run never reports, so
-// they would otherwise read as current failures. A failed run stays, because
-// its failure may still apply, and so does every check outside such a run.
+// WithoutReplacedRuns drops the check runs that a later run of the same
+// workflow and trigger replaced on the same commit: a job that the later run
+// also reported, and every job of a cancelled run. GitHub still lists both. A
+// run cancelled before its matrix expanded leaves job names such as
+// "test (${{ matrix.os }})" that the later run never reports, so they would
+// otherwise read as current failures. Any other job of a failed run stays,
+// because its failure may still apply, and so does every check outside
+// workflowRuns.
 func WithoutReplacedRuns(checkRuns []*gh.CheckRun, workflowRuns []*gh.WorkflowRun) []*gh.CheckRun {
+	triggers := make(map[int64]workflowTrigger, len(workflowRuns))
 	latest := make(map[int64]bool, len(workflowRuns))
 	for _, run := range latestWorkflowRuns(workflowRuns) {
 		latest[run.GetID()] = true
 	}
-	replaced := make(map[int64]bool)
+	cancelled := make(map[int64]bool)
 	for _, run := range workflowRuns {
-		if !latest[run.GetID()] && run.GetConclusion() == "cancelled" && run.GetCheckSuiteID() != 0 {
-			replaced[run.GetCheckSuiteID()] = true
+		if run.GetCheckSuiteID() == 0 {
+			continue
+		}
+		triggers[run.GetCheckSuiteID()] = triggerOf(run)
+		if !latest[run.GetID()] && run.GetConclusion() == "cancelled" {
+			cancelled[run.GetCheckSuiteID()] = true
 		}
 	}
-	if len(replaced) == 0 {
-		return checkRuns
+	type job struct {
+		trigger workflowTrigger
+		name    string
+	}
+	newestSuite := make(map[job]int64, len(checkRuns))
+	for _, run := range checkRuns {
+		suite := run.GetCheckSuite().GetID()
+		if trigger, ok := triggers[suite]; ok {
+			key := job{trigger: trigger, name: run.GetName()}
+			newestSuite[key] = max(newestSuite[key], suite)
+		}
 	}
 	return slices.DeleteFunc(slices.Clone(checkRuns), func(run *gh.CheckRun) bool {
-		return replaced[run.GetCheckSuite().GetID()]
+		suite := run.GetCheckSuite().GetID()
+		trigger, ok := triggers[suite]
+		return cancelled[suite] || (ok && suite < newestSuite[job{trigger: trigger, name: run.GetName()}])
 	})
 }
 

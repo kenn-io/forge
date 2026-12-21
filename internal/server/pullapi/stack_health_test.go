@@ -102,13 +102,14 @@ func TestComputeStackHealth(t *testing.T) {
 			member(1, 1, "open", "success", "changes_requested"),
 			member(2, 2, "open", "success", "approved"),
 		}, "blocked"},
+		// Uppercase decisions make these depend on the state check alone.
 		{"closed base is not base_ready", []db.StackMemberWithPR{
-			member(1, 1, "closed", "success", "approved"),
+			member(1, 1, "closed", "success", "APPROVED"),
 			member(2, 2, "open", "pending", ""),
 		}, "in_progress"},
 		{"ready PR above a closed base is not base_ready", []db.StackMemberWithPR{
-			member(1, 1, "closed", "success", "approved"),
-			member(2, 2, "open", "success", "approved"),
+			member(1, 1, "closed", "success", "APPROVED"),
+			member(2, 2, "open", "success", "APPROVED"),
 		}, "in_progress"},
 		{"ready base below a closed PR is base_ready", []db.StackMemberWithPR{
 			member(1, 1, "open", "success", "approved"),

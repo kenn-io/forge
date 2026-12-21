@@ -61,10 +61,8 @@ func computeStackHealth(members []db.StackMemberWithPR) string {
 }
 
 // stackMemberReady reports whether m could merge once the PRs below it have.
-// A PR closed without merging is never ready, whatever its last checks said,
-// and stays in the stack as an unmerged member below the PRs that build on it.
-// Review decisions are stored in lowercase by GitHub sync and in uppercase by
-// Bitbucket sync, so compare them without case.
+// GitHub sync stores review decisions in lowercase and Bitbucket sync in
+// uppercase, so compare them without case.
 func stackMemberReady(m db.StackMemberWithPR) bool {
 	return m.State == "open" &&
 		!m.IsDraft &&

@@ -61,7 +61,8 @@ func (s *Handler) listIssuesRouteCore(
 		}
 	}
 	var overrides []db.ItemActivityOverride
-	if s.ConfigSnapshot().UseWorkspaceActivityForRecency {
+	workspaceRecency := s.ConfigSnapshot().UseWorkspaceActivityForRecency
+	if workspaceRecency {
 		overrides = make([]db.ItemActivityOverride, 0, len(snapshot.Subjects))
 		for key, activity := range snapshot.Subjects {
 			if key.ItemType == db.WorkspaceItemTypeIssue && activity.ActivityAt != nil {
@@ -135,6 +136,9 @@ func (s *Handler) listIssuesRouteCore(
 		}
 		if activity, ok := snapshot.Subjects[key]; ok && activity.ActivityAt != nil {
 			response.LastWorkspaceActivityAt = formatUTCRFC3339(*activity.ActivityAt)
+			if workspaceRecency {
+				response.WorkspaceRecencyAt = *activity.ActivityAt
+			}
 		}
 		if issue.DetailFetchedAt != nil {
 			response.DetailFetchedAt = formatUTCRFC3339(*issue.DetailFetchedAt)

@@ -1,6 +1,8 @@
 package issueapi
 
 import (
+	"time"
+
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
@@ -17,6 +19,9 @@ type IssueResponse struct {
 	DetailLoaded            bool                       `json:"detail_loaded"`
 	DetailFetchedAt         string                     `json:"detail_fetched_at,omitempty"`
 	SearchScore             *float32                   `json:"search_score,omitempty" doc:"Similarity to q when semantic is set; compare only within one response."`
+	// WorkspaceRecencyAt is the workspace activity this server's list ordered
+	// the row by, or zero when it counted none. It never leaves this server.
+	WorkspaceRecencyAt time.Time `json:"-"`
 }
 
 type IssueDetailResponse struct {

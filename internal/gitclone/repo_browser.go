@@ -497,6 +497,8 @@ func (m *Manager) RepoBrowserLastChanged(
 	args := []string{
 		"log",
 		"-z",
+		// A user's log.follow applies when a batch has a single path.
+		"--no-follow",
 		"--max-count=" + strconv.Itoa(RepoBrowserLastChangedLogLimit),
 		"--format=" + repoBrowserLastChangedCommitFormat,
 		// Git omits a merge's paths by default. -c lists the ones that differ
@@ -597,6 +599,7 @@ func (m *Manager) repoBrowserLastChangedForPath(
 ) (RepoBrowserCommit, bool, error) {
 	out, err := m.git(ctx, dir,
 		"log",
+		"--no-follow",
 		"--max-count=1",
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",
@@ -640,6 +643,9 @@ func (m *Manager) RepoBrowserFileHistory(
 	}
 	out, err := m.git(ctx, dir,
 		"log",
+		// log.follow would list commits from before a rename, which do not touch
+		// this path, and leave out merges that edited the file.
+		"--no-follow",
 		"--max-count="+strconv.Itoa(RepoBrowserHistoryLimit),
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",

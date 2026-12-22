@@ -42,9 +42,10 @@ and release notes are published on
   supplies known models' query and document prefixes automatically. See
   [Set up local embeddings](commands.md#set-up-local-embeddings).
 - **Add pull request and issue comments to an open T3 Code chat.** Selecting
-  **Add to chat** on a comment inserts a T3 Code comment chip (up to 16,000
-  characters) into the last focused T3 Code chat draft without sending it
-  (requires T3 Code v0.1.16 or later). See
+  **Add to chat** on a comment targets the last focused open chat (ACP or T3
+  Code); when a T3 Code chat is focused (requires T3 Code v0.1.16 or later), it
+  inserts a T3 Code comment chip (up to 16,000 characters) into the draft
+  without sending it. See
   [Work in local sessions](workflows/workspaces.md#use-the-workspace-view).
 - **Inspect overdue sync items from the status bar.** Click the overdue count
   in the status bar to see which pull requests and issues are overdue for

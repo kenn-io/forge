@@ -118,10 +118,12 @@ The right-hand panel has buttons for:
 
 You can launch another shell, ACP chat, T3 Code thread (when T3 Code is running
 on the same host; see [T3 Code](../configuration.md#t3-code)), or terminal
-agent from the workspace header. With T3 Code v0.1.16 or later, selecting
-**Add to chat** on a pull request or issue comment inserts a comment chip (up
-to 16,000 characters) into the last focused T3 Code chat's draft without
-sending it. Terminal sessions keep running under tmux or
+agent from the workspace header. Selecting **Add to chat** on a pull request or
+issue comment inserts the comment into the last focused open chat (ACP or T3
+Code) without sending it; when the last focused chat is a T3 Code chat (v0.1.16
+or later), it appends a T3 Code comment chip (up to 16,000 characters) to the
+draft, so focus the intended T3 Code chat first when both chat types are open.
+Terminal sessions keep running under tmux or
 [Rex](../configuration.md#rex-workspaces) when you leave the page, reload the
 browser, or attach from another terminal.
 

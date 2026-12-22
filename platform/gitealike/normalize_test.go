@@ -221,12 +221,15 @@ func TestNormalizeMergeRequestIssueEventsAndArtifacts(t *testing.T) {
 		7,
 		[]CommentDTO{{ID: 300, User: UserDTO{UserName: "carol"}, Body: "comment", Created: base}},
 		[]ReviewDTO{{ID: 301, User: UserDTO{UserName: "dave"}, State: "APPROVED", Body: "review", Submitted: base.Add(time.Minute)}},
-		[]CommitDTO{{SHA: "abc123", AuthorName: "eve", Message: "commit", Created: base.Add(2 * time.Minute)}},
+		[]CommitDTO{{SHA: "abc123", AuthorName: "Eve Example", Message: "Repair rendering\n\nKeep the tab width.", Created: base.Add(2 * time.Minute)}},
 	)
 	assert.Len(mrEvents, 3)
 	assert.Equal("issue_comment", mrEvents[0].EventType)
 	assert.Equal("review", mrEvents[1].EventType)
 	assert.Equal("commit", mrEvents[2].EventType)
+	assert.Equal("abc123", mrEvents[2].Summary)
+	assert.Equal("Repair rendering\n\nKeep the tab width.", mrEvents[2].Body)
+	assert.Equal("Eve Example", mrEvents[2].Author)
 	assert.Contains(mrEvents[0].DedupeKey, "gitea/gitea.com/gitea/tea")
 
 	issueEvents := NormalizeIssueComments(

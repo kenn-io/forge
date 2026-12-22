@@ -4455,6 +4455,11 @@ type CommentAutocompleteItem struct {
 	Number int64
 }
 
+// A commit's author can be the free-text name from the Git commit, which nobody
+// can mention. Only a provider account has an account type.
+const mentionableMREventSQL = `(e.event_type <> 'commit' OR CASE WHEN json_valid(e.metadata_json)
+							THEN json_extract(e.metadata_json, '$.actor_account_type') END IS NOT NULL)`
+
 // Candidate lookup cost is proportional to distinct users in the repository,
 // rather than the number of pull requests, issues, or events.
 const commentAutocompleteUsersSQL = `
@@ -4484,6 +4489,7 @@ const commentAutocompleteUsersSQL = `
 			UNION
 			SELECT e.author, e.created_at FROM forge_mr_events e
 			WHERE e.merge_request_id = (SELECT id FROM current_mr)
+			  AND ` + mentionableMREventSQL + `
 			UNION
 			SELECT author AS login, last_activity_at AS last_seen FROM current_issue
 			UNION
@@ -4525,6 +4531,7 @@ const commentAutocompleteUsersSQL = `
 					SELECT (SELECT e.created_at FROM forge_mr_events e CROSS JOIN forge_merge_requests mr ON mr.id = e.merge_request_id
 						WHERE e.repo_id = (SELECT id FROM repo) AND e.author = l.login
 						  AND mr.repo_id = e.repo_id
+						  AND ` + mentionableMREventSQL + `
 						  AND NOT EXISTS (SELECT 1 FROM forge_archive_items a WHERE a.repo_id = mr.repo_id AND a.item_type = 'merge_request' AND a.item_number = mr.number AND a.lifecycle_state = 'removed_upstream')
 						ORDER BY e.created_at DESC LIMIT 1)
 					UNION ALL

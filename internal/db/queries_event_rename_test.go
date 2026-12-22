@@ -85,7 +85,7 @@ func TestMergeRequestSnapshotRefreshesAfterRepositoryRename(t *testing.T) {
 		return []eventIdentity{
 			{"issue_comment", "12", comment},
 			{"review", "13", "looks good"},
-			{"commit", renameTestCommit, ""},
+			{"commit", renameTestCommit, "add widget"},
 			{"closed", "14", ""},
 		}
 	}

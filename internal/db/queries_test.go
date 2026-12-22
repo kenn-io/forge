@@ -4158,6 +4158,30 @@ func TestListCommentAutocompleteUsersScopesByProvider(t *testing.T) {
 	assert.Equal([]string{"alice"}, users)
 }
 
+func TestListCommentAutocompleteUsersOffersOnlyLoginsFromCommits(t *testing.T) {
+	d := openTestDB(t)
+	base := baseTime()
+	repoID := insertTestRepo(t, d, "acme", "widget")
+	mrID := insertTestMRWithOptions(t, d, testMR(repoID, 1, withMRAuthor("alice"), withMRActivity(base)))
+	require.NoError(t, d.UpsertMREvents(t.Context(), []MREvent{
+		{MergeRequestID: mrID, EventType: "issue_comment", Author: "robin-dev", CreatedAt: base.Add(time.Minute), DedupeKey: "comment"},
+		// Without an account type the author is the name from the Git commit.
+		{MergeRequestID: mrID, EventType: "commit", Author: "Robin Gray", CreatedAt: base.Add(3 * time.Minute), DedupeKey: "commit-name"},
+		{MergeRequestID: mrID, EventType: "commit", Author: "Robin Gray", MetadataJSON: `{"commit_author":"Robin Gray","commit_order":1}`, CreatedAt: base.Add(4 * time.Minute), DedupeKey: "commit-name-metadata"},
+		{MergeRequestID: mrID, EventType: "commit", Author: "rory", MetadataJSON: `{"actor_account_type":"user"}`, CreatedAt: base.Add(2 * time.Minute), DedupeKey: "commit-login"},
+		// A name that is also a login stays available through the comment.
+		{MergeRequestID: mrID, EventType: "commit", Author: "robin-dev", CreatedAt: base.Add(5 * time.Minute), DedupeKey: "commit-same-name"},
+	}))
+
+	for _, item := range []*CommentAutocompleteItem{nil, {Kind: "pull", Number: 1}} {
+		users, err := d.ListCommentAutocompleteUsers(
+			t.Context(), "github", "github.com", "acme", "widget", "ro", item, 10,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"rory", "robin-dev"}, users)
+	}
+}
+
 func TestListCommentAutocompleteUsersHidesOnlyRemovedUpstreamItems(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)

@@ -397,27 +397,54 @@ func workspaceDiffTestKey() workspaceDiffLogicalKey {
 	}
 }
 
-func TestWorkspaceDiffCacheExpiredActiveEntryCanBeEvicted(t *testing.T) {
+func TestWorkspaceDiffCacheKeepsOnlyLatestExpiredEntryWhileSelected(t *testing.T) {
 	t.Parallel()
-	assert := assert.New(t)
-	now := time.Now()
-	key := workspaceDiffTestKey()
-	entry := &workspaceDiffCacheEntry{
-		snapshot:   &workspaceDiffSnapshot{SizeBytes: workspaceDiffCacheMaxBytes + 1},
-		lastAccess: now.Add(-workspaceDiffCacheIdleTTL - time.Second),
-		costExempt: true,
-	}
-	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{now: func() time.Time { return now }})
-	cache.mu.Lock()
-	cache.selected[key.WorkspaceID] = 1
-	cache.active[key.WorkspaceID] = map[workspaceDiffLogicalKey]time.Time{key: entry.lastAccess}
-	cache.storeEntryLocked(key, entry, now)
-	cache.mu.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+		root, cancel := context.WithCancel(t.Context())
+		now := time.Unix(100, 0)
+		var fingerprintCalls atomic.Int64
+		cache := newWorkspaceDiffCache(root, workspaceDiffCacheDeps{
+			now: func() time.Time { return now },
+			resolve: func(_ context.Context, spec workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+				resolved := workspaceDiffTestResolved()
+				resolved.DiffSnapshotSpec = spec
+				return resolved, true, nil
+			},
+			fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+				fingerprintCalls.Add(1)
+				return "v1", nil
+			},
+			prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+				return workspaceDiffTestResult("one.txt"), nil
+			},
+		})
+		defer func() {
+			cancel()
+			cache.Wait()
+		}()
+		latest := workspaceDiffTestKey()
+		older := latest
+		older.Spec.Base = workspace.WorktreeDiffBasePushed
+		release := cache.Select(latest.WorkspaceID, nil)
+		_, _, err := cache.Get(root, older)
+		require.NoError(err)
+		now = now.Add(time.Second)
+		_, _, err = cache.Get(root, latest)
+		require.NoError(err)
+		calls := fingerprintCalls.Load()
 
-	cache.maintain(now)
+		now = now.Add(workspaceDiffCacheIdleTTL + time.Second)
+		cache.ValidateSelected()
+		synctest.Wait()
+		assert.Nil(cache.peekEntry(older))
+		assert.NotNil(cache.peekEntry(latest))
+		assert.Greater(fingerprintCalls.Load(), calls)
 
-	assert.Nil(cache.peekEntry(key))
-	assert.NotContains(cache.active, key.WorkspaceID)
+		release()
+		assert.Nil(cache.peekEntry(latest))
+	})
 }
 
 func TestWorkspaceDiffCacheSelectionRetriesFailedPrewarm(t *testing.T) {

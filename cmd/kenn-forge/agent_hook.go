@@ -488,11 +488,11 @@ func (target agentHookTarget) options(agent agenthook.Agent) agenthook.InstallOp
 	profile, _ := agenthook.LookupProfile(agent)
 	hooks := make([]agenthook.Hook, 0, len(profile.SupportedEvents))
 	for _, event := range profile.SupportedEvents {
-		hook := agenthook.Hook{Event: event, Timeout: 2 * time.Second}
-		if agent == agenthook.AgentCodex {
-			hook.StatusMessage = codexHookNames[event]
-		}
-		hooks = append(hooks, hook)
+		hooks = append(hooks, agenthook.Hook{
+			Event:         event,
+			Timeout:       2 * time.Second,
+			StatusMessage: codexHookNames[event],
+		})
 	}
 	return agenthook.InstallOptions{
 		Executable: target.executable,

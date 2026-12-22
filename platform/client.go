@@ -132,11 +132,14 @@ type LabelReader interface {
 	ListLabels(ctx context.Context, ref RepoRef) (LabelCatalog, error)
 }
 
-// ReleaseReader implementations may return a bounded subset; callers must not assume completeness.
+// ReleaseReader returns published releases, newest first. Prereleases count as
+// published; drafts and scheduled releases do not. Implementations may return a
+// bounded subset, but an empty result means there are no published releases.
 type ReleaseReader interface {
 	ListReleases(ctx context.Context, ref RepoRef) ([]Release, error)
 }
 
+// TagReader implementations may return a bounded subset of the newest tags.
 type TagReader interface {
 	ListTags(ctx context.Context, ref RepoRef) ([]Tag, error)
 }

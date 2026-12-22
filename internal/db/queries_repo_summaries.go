@@ -248,6 +248,7 @@ func (d *DB) UpsertRepoOverview(
 		        WHEN excluded.timeline_updated_at IS NOT NULL
 		        THEN excluded.commits_since_release
 		        WHEN forge_repo_overviews.latest_release_tag IS excluded.latest_release_tag
+		             AND forge_repo_overviews.latest_release_target IS excluded.latest_release_target
 		        THEN COALESCE(
 		            excluded.commits_since_release,
 		            forge_repo_overviews.commits_since_release
@@ -257,6 +258,7 @@ func (d *DB) UpsertRepoOverview(
 		    commit_timeline_json = CASE
 		        WHEN excluded.timeline_updated_at IS NULL
 		             AND forge_repo_overviews.latest_release_tag IS excluded.latest_release_tag
+		             AND forge_repo_overviews.latest_release_target IS excluded.latest_release_target
 		        THEN forge_repo_overviews.commit_timeline_json
 		        ELSE excluded.commit_timeline_json
 		    END,
@@ -265,6 +267,7 @@ func (d *DB) UpsertRepoOverview(
 		        WHEN excluded.timeline_updated_at IS NOT NULL
 		        THEN excluded.timeline_updated_at
 		        WHEN forge_repo_overviews.latest_release_tag IS excluded.latest_release_tag
+		             AND forge_repo_overviews.latest_release_target IS excluded.latest_release_target
 		        THEN forge_repo_overviews.timeline_updated_at
 		        ELSE excluded.timeline_updated_at
 		    END,

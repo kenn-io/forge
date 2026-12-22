@@ -939,10 +939,10 @@ func (c *RoutedClient) ListRepositoriesByOwner(ctx context.Context, owner string
 	return c.listRepositoriesByOwnerAcrossRoutes(ctx, owner)
 }
 
-func (c *RoutedClient) ListReleases(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryRelease, error) {
+func (c *RoutedClient) ListReleases(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryRelease, bool, error) {
 	client, err := c.routeForRepoContext(ctx, owner, repo)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	return client.ListReleases(ctx, owner, repo, perPage)
 }

@@ -815,3 +815,17 @@ func TestNormalizeProjectReportsPrivacy(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeReleaseLink(t *testing.T) {
+	t.Parallel()
+	for link, want := range map[string]string{
+		"https://gitlab.example.com/team/widgets/-/releases/v1": "https://gitlab.example.com/team/widgets/-/releases/v1",
+		"http://gitlab.internal.test/team/widgets/-/releases/1": "http://gitlab.internal.test/team/widgets/-/releases/1",
+		"javascript:alert(1)":         "",
+		"/team/widgets/-/releases/v1": "",
+		"":                            "",
+	} {
+		release := NormalizeRelease(platform.RepoRef{}, &gitlab.Release{Links: gitlab.ReleaseLinks{Self: link}})
+		assert.Equal(t, want, release.URL, link)
+	}
+}

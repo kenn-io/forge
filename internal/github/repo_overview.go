@@ -35,7 +35,7 @@ func (s *Syncer) syncRepoOverview(
 	repoID int64,
 	cloneFetchOK bool,
 ) {
-	releases, err := client.ListReleases(ctx, repo.Owner, repo.Name, 10)
+	selectedReleases, err := listDisplayReleases(ctx, client, repo, 3)
 	if err != nil {
 		logSyncFailure(ctx, slog.LevelWarn, "list repo releases failed", err,
 			"repo", repo.Owner+"/"+repo.Name,
@@ -43,7 +43,6 @@ func (s *Syncer) syncRepoOverview(
 		return
 	}
 
-	selectedReleases := displayReleases(releases, 3)
 	overview := db.RepoOverview{}
 	for _, release := range selectedReleases {
 		overview.Releases = append(overview.Releases, repoReleaseFromGitHub(release))
@@ -60,22 +59,22 @@ func (s *Syncer) syncRepoOverview(
 			logSyncFailure(ctx, slog.LevelWarn, "list repo tags failed", err,
 				"repo", repo.Owner+"/"+repo.Name,
 			)
-		} else {
-			selectedTags = displayTags(tags, 3)
-			for _, tag := range selectedTags {
-				overview.Releases = append(overview.Releases, repoReleaseFromTag(
-					repo.PlatformHost,
-					repo.Owner,
-					repo.Name,
-					tag,
-				))
-			}
-			if len(overview.Releases) > 0 {
-				overview.LatestRelease = &overview.Releases[0]
-			}
-			for _, tag := range selectedTags {
-				timelineTags = append(timelineTags, tag.GetName())
-			}
+			return
+		}
+		selectedTags = displayTags(tags, 3)
+		for _, tag := range selectedTags {
+			overview.Releases = append(overview.Releases, repoReleaseFromTag(
+				repo.PlatformHost,
+				repo.Owner,
+				repo.Name,
+				tag,
+			))
+		}
+		if len(overview.Releases) > 0 {
+			overview.LatestRelease = &overview.Releases[0]
+		}
+		for _, tag := range selectedTags {
+			timelineTags = append(timelineTags, tag.GetName())
 		}
 	} else {
 		for _, release := range selectedReleases {
@@ -98,25 +97,26 @@ func (s *Syncer) syncProviderRepoOverview(
 	repoID int64,
 	cloneFetchOK bool,
 ) {
+	var selectedReleases []platform.Release
 	releaseReader, err := s.releaseReaderFor(repo)
-	if err != nil {
-		if !errors.Is(err, platform.ErrUnsupportedCapability) {
-			slog.Warn("resolve repo release reader failed",
-				"repo", repo.Owner+"/"+repo.Name, "err", err,
-			)
-		}
-		return
-	}
-
-	releases, err := releaseReader.ListReleases(ctx, platformRepoRef(repo))
-	if err != nil {
-		logSyncFailure(ctx, slog.LevelWarn, "list repo releases failed", err,
-			"repo", repo.Owner+"/"+repo.Name,
+	releasesSupported := !errors.Is(err, platform.ErrUnsupportedCapability)
+	if err != nil && releasesSupported {
+		slog.Warn("resolve repo release reader failed",
+			"repo", repo.Owner+"/"+repo.Name, "err", err,
 		)
 		return
 	}
+	if releasesSupported {
+		releases, err := releaseReader.ListReleases(ctx, platformRepoRef(repo))
+		if err != nil {
+			logSyncFailure(ctx, slog.LevelWarn, "list repo releases failed", err,
+				"repo", repo.Owner+"/"+repo.Name,
+			)
+			return
+		}
+		selectedReleases = displayPlatformReleases(releases, 3)
+	}
 
-	selectedReleases := displayPlatformReleases(releases, 3)
 	overview := db.RepoOverview{}
 	for _, release := range selectedReleases {
 		overview.Releases = append(overview.Releases, repoReleaseFromPlatform(release))
@@ -127,28 +127,28 @@ func (s *Syncer) syncProviderRepoOverview(
 
 	timelineTags := make([]string, 0, len(selectedReleases))
 	if len(selectedReleases) == 0 {
-		tagReader, tagErr := s.tagReaderFor(repo)
-		if tagErr != nil {
-			if !errors.Is(tagErr, platform.ErrUnsupportedCapability) {
-				slog.Warn("resolve repo tag reader failed",
-					"repo", repo.Owner+"/"+repo.Name, "err", tagErr,
-				)
-			}
-		} else {
-			tags, tagErr := tagReader.ListTags(ctx, platformRepoRef(repo))
-			if tagErr != nil {
-				logSyncFailure(ctx, slog.LevelWarn, "list repo tags failed", tagErr,
+		tagReader, err := s.tagReaderFor(repo)
+		tagsSupported := !errors.Is(err, platform.ErrUnsupportedCapability)
+		if err != nil && tagsSupported {
+			slog.Warn("resolve repo tag reader failed",
+				"repo", repo.Owner+"/"+repo.Name, "err", err,
+			)
+			return
+		}
+		if tagsSupported {
+			tags, err := tagReader.ListTags(ctx, platformRepoRef(repo))
+			if err != nil {
+				logSyncFailure(ctx, slog.LevelWarn, "list repo tags failed", err,
 					"repo", repo.Owner+"/"+repo.Name,
 				)
-			} else {
-				selectedTags := displayPlatformTags(tags, 3)
-				for _, tag := range selectedTags {
-					overview.Releases = append(overview.Releases, repoReleaseFromPlatformTag(tag))
-					timelineTags = append(timelineTags, tag.Name)
-				}
-				if len(overview.Releases) > 0 {
-					overview.LatestRelease = &overview.Releases[0]
-				}
+				return
+			}
+			for _, tag := range displayPlatformTags(tags, 3) {
+				overview.Releases = append(overview.Releases, repoReleaseFromPlatformTag(tag))
+				timelineTags = append(timelineTags, tag.Name)
+			}
+			if len(overview.Releases) > 0 {
+				overview.LatestRelease = &overview.Releases[0]
 			}
 		}
 	} else {
@@ -215,6 +215,30 @@ func (s *Syncer) addRepoOverviewTimeline(
 	}
 	now := time.Now().UTC()
 	overview.TimelineUpdatedAt = &now
+}
+
+// listDisplayReleases returns up to limit of the newest published releases. When
+// drafts leave too few in the first ten entries, it reads the first hundred once
+// and returns what those hold. Finding none there is an error, because the
+// repository can still have published releases further down.
+func listDisplayReleases(
+	ctx context.Context, client Client, repo RepoRef, limit int,
+) ([]*gh.RepositoryRelease, error) {
+	var selected []*gh.RepositoryRelease
+	for _, perPage := range []int{10, 100} {
+		releases, more, err := client.ListReleases(ctx, repo.Owner, repo.Name, perPage)
+		if err != nil {
+			return nil, err
+		}
+		selected = displayReleases(releases, limit)
+		if len(selected) == limit || !more {
+			return selected, nil
+		}
+	}
+	if len(selected) == 0 {
+		return nil, platform.ErrPageLimit
+	}
+	return selected, nil
 }
 
 func displayReleases(

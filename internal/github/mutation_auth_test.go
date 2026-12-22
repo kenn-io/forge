@@ -186,7 +186,7 @@ func TestMutationsUseUserPATWhileReadsUseAppToken(t *testing.T) { //nolint:paral
 	require.NoError(err)
 	_, err = c.ListOrgMembers(t.Context(), "acme")
 	require.NoError(err)
-	_, err = c.ListReleases(t.Context(), "acme", "widgets", 10)
+	_, _, err = c.ListReleases(t.Context(), "acme", "widgets", 10)
 	require.NoError(err)
 	_, err = c.CreateIssueComment(t.Context(), "acme", "widgets", 5, "lgtm")
 	require.NoError(err)

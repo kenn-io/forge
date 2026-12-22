@@ -191,18 +191,19 @@ func (c *FixtureClient) ListRepositoriesByOwner(
 
 func (c *FixtureClient) ListReleases(
 	_ context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	releases := c.Releases[repoKey(owner, repo)]
 	if len(releases) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
-	if perPage > 0 && perPage < len(releases) {
+	more := perPage > 0 && perPage < len(releases)
+	if more {
 		releases = releases[:perPage]
 	}
-	return slices.Clone(releases), nil
+	return slices.Clone(releases), more, nil
 }
 
 func (c *FixtureClient) ListTags(

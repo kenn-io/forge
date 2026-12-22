@@ -218,9 +218,9 @@ func TestRunOnceReportsProviderTimeouts(t *testing.T) { //nolint:paralleltest //
 		database := openTestDB(t)
 		repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
 		client := &mockClient{
-			listReleasesFn: func(ctx context.Context, _, _ string, _ int) ([]*gh.RepositoryRelease, error) {
+			listReleasesFn: func(ctx context.Context, _, _ string, _ int) ([]*gh.RepositoryRelease, bool, error) {
 				recordRepoResponseTimeout(ctx, context.DeadlineExceeded)
-				return nil, context.DeadlineExceeded
+				return nil, false, context.DeadlineExceeded
 			},
 		}
 		syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))

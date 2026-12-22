@@ -329,6 +329,9 @@ func (p *Provider) ListReleases(
 	}
 	out := make([]platform.Release, 0, len(items))
 	for _, item := range items {
+		if item.Draft {
+			continue
+		}
 		out = append(out, NormalizeRelease(ref, item))
 	}
 	return out, nil

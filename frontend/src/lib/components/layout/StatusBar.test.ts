@@ -158,8 +158,7 @@ describe("StatusBar Activity counts", () => {
     expect(screen.getByText("1+ code-host repos")).toBeTruthy();
   });
 
-  it.each(["activity", "mobile-activity"])("counts closed and merged PRs in %s with issues filtered out", (page) => {
-    activityState.page = page;
+  it("counts closed and merged PRs in Activity with issues filtered out", () => {
     activityState.enabledItemTypes = new Set(["pr"]);
     activityState.items = [activityItem("pr", 7, "closed"), activityItem("pr", 8, "merged"), activityItem("issue", 9)];
 

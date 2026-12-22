@@ -220,6 +220,58 @@ describe("docs drafts (browser)", () => {
     expect(await readText(backend, "notes", "README.md")).toBe("Water plants. Notes body.");
   });
 
+  async function newReadme(): Promise<void> {
+    await button("New file").click();
+    await page.getByRole("dialog").getByRole("textbox").fill("README.md");
+    await button("Create").click();
+  }
+
+  it("shows the new file when an untouched edit's deleted file is created again", async () => {
+    const backend = createBackend();
+    await editNotesReadme(backend);
+    await backend.deleteFile("notes", "README.md");
+    await newReadme();
+
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(document.querySelector(".cm-content")).toBeNull();
+    expect(page.getByText("Notes body.").elements()).toHaveLength(0);
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("");
+    await type("Water plants.");
+    await button("Save").click();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await readText(backend, "notes", "README.md")).toBe("Water plants.");
+  });
+
+  it("shows the renamed file that takes the open file's name", async () => {
+    const backend = createBackend();
+    const { openDoc } = await openNotesReadme(backend);
+    // The tree keeps the row selected after Back, so renaming it does not reopen the file.
+    await page.getByRole("treeitem", { name: "inbox.md" }).click();
+    await expect.element(page.getByText("Inbox body.")).toBeVisible();
+    openDoc("notes", "README.md");
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("Notes body.");
+    await backend.deleteFile("notes", "README.md");
+
+    async function renameInTree(from: string, to: string): Promise<void> {
+      await page.getByRole("treeitem", { name: from }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /Rename/ }).click();
+      const treeFocus = () => document.querySelector(".folder-tree")?.shadowRoot?.activeElement;
+      await expect.poll(() => treeFocus()?.tagName).toBe("INPUT");
+      (treeFocus() as HTMLInputElement).select();
+      await userEvent.keyboard(`${to}{Enter}`);
+      await expect.element(page.getByRole("treeitem", { name: to })).toBeVisible();
+    }
+    // The first rename reloads the tree, which frees the deleted file's name.
+    await renameInTree("inbox.md", "guide.md");
+    await renameInTree("guide.md", "README.md");
+
+    await expect.element(button("Edit")).toBeEnabled();
+    await expect.element(page.getByText("Inbox body.")).toBeVisible();
+    expect(document.querySelector(".cm-content")).toBeNull();
+  });
+
   it("ignores Escape while a save is running", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const { api, pending } = holdWrites(createBackend());

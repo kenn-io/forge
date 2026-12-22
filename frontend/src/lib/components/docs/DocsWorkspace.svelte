@@ -1000,6 +1000,21 @@
     return isMarkdownName(trimmed) ? trimmed : `${trimmed}.md`;
   }
 
+  // Creating or renaming put a different file at this path, so nothing may
+  // keep showing the old one. Typed text stays in its editor.
+  function showReplacedFile(folder: string, doc: string): void {
+    if (editTarget?.folder === folder && editTarget.doc === doc) {
+      const typed = editorDirty;
+      docContent = null;
+      if (typed) return;
+      editing = false;
+      saveError = null;
+      editTarget = null;
+    }
+    // The route may not change, so nothing else would load the file.
+    if (route.folder === folder && route.doc === doc && !editing) loadDoc(folder, doc);
+  }
+
   function openNewFileModal() {
     newFileName = "";
     newFileError = null;
@@ -1070,10 +1085,8 @@
         onSuccess: (reconciliation) => {
           if (reconciliation !== null) applyTreeReconciliation(folderID, reconciliation);
           newFileOpen = false;
+          showReplacedFile(folderID, name);
           if (route.folder === folderID) {
-            // Recreating the open doc after it was deleted leaves the route
-            // as it was, so nothing else would load the new file.
-            if (route.doc === name && !editing) loadDoc(folderID, name);
             onRouteChange({ mode: "docs", folder: folderID, doc: name });
           }
         },
@@ -1130,6 +1143,7 @@
         },
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
+          showReplacedFile(folderID, to);
           if (route.folder === folderID && route.doc === from) {
             onRouteChange({ mode: "docs", folder: folderID, doc: to }, { replace: true });
           }
@@ -1198,6 +1212,7 @@
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
           renameTarget = null;
+          showReplacedFile(folderID, newPath);
           if (route.folder === folderID && route.doc === docPath) {
             onRouteChange({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });
           }

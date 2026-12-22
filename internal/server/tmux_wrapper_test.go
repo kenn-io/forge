@@ -32,6 +32,7 @@ import (
 
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/routepolicy"
 	"go.kenn.io/forge/internal/server/spokeapi"
@@ -759,6 +760,10 @@ func TestFederatedActivityIncludesNodeWorkspaceOnlySubject(t *testing.T) {
 		return activity.TmuxActivitySource == "none" && activity.TmuxLastOutputAt == nil
 	})
 
+	// hubAuthor is the author the hub reports for the workspace's pull request.
+	// Empty means a hub that cannot answer the workspace state query.
+	var hubAuthor atomic.Pointer[string]
+	hubAuthor.Store(new(mr.Author))
 	providerClient := providerPlaneClientFunc(func(
 		_ context.Context, scope federationauth.Scope, request *http.Request,
 	) (*http.Response, error) {
@@ -768,7 +773,14 @@ func TestFederatedActivityIncludesNodeWorkspaceOnlySubject(t *testing.T) {
 		case "/api/v1/activity/authors":
 			body = `{"authors":["hub author"],"use_workspace_activity_for_recency":true}`
 		case "/api/v1/federation/provider/workspace-state/query":
-			body = `{"workspaces":[]}`
+			author := *hubAuthor.Load()
+			if author == "" {
+				return nil, providerplane.ErrHubUnavailable
+			}
+			var query generated.FederationWorkspaceProviderStateRequest
+			require.NoError(json.NewDecoder(request.Body).Decode(&query))
+			require.Len(query.Workspaces, 1)
+			body = `{"workspaces":[{"id":"` + query.Workspaces[0].ID + `","item_author":"` + author + `"}]}`
 		default:
 			require.Equal("/api/v1/activity", request.URL.Path)
 		}
@@ -799,12 +811,21 @@ func TestFederatedActivityIncludesNodeWorkspaceOnlySubject(t *testing.T) {
 	require.NotNil(response)
 	require.Len(response.JSON200.WorkspaceActivity, 1)
 	require.Equal(createResp.JSON202.ID, response.JSON200.WorkspaceActivity[0].Workspace.ID)
-	authors, err := client.HTTP.ListActivityAuthorsWithResponse(t.Context(), &generated.ListActivityAuthorsRequestOptions{Query: &generated.ListActivityAuthorsQuery{Since: &since}})
-	require.NoError(err)
-	require.Equal(http.StatusOK, authors.StatusCode)
-	require.NotNil(authors.JSON200)
-	require.NotNil(authors.JSON200.Authors)
-	require.ElementsMatch([]string{"hub author", mr.Author}, authors.JSON200.Authors)
+	for _, test := range []struct {
+		name      string
+		hubAuthor string
+		expected  string
+	}{
+		{"the hub's author replaces an outdated local copy", "lee", "lee"},
+		{"a hub that cannot say keeps the local author", "", mr.Author},
+	} {
+		hubAuthor.Store(&test.hubAuthor)
+		authors, err := client.HTTP.ListActivityAuthorsWithResponse(t.Context(), &generated.ListActivityAuthorsRequestOptions{Query: &generated.ListActivityAuthorsQuery{Since: &since}})
+		require.NoError(err)
+		require.Equal(http.StatusOK, authors.StatusCode, test.name)
+		require.NotNil(authors.JSON200)
+		require.Equal([]string{"hub author", test.expected}, authors.JSON200.Authors, test.name)
+	}
 }
 
 func TestWorkspaceActivityNumberSearchIncludesEventlessSubject(t *testing.T) {

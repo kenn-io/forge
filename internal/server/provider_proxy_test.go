@@ -703,6 +703,127 @@ func TestSpokeUsesHubStateAndAuthorForLocalWorkspaceSubjects(t *testing.T) {
 	assert.Equal(map[int][2]string{9: {"merged", "testuser"}}, listed(&itemapi.ListActivityInput{HideBots: true}))
 }
 
+// The hub decides what a search matches and what an item is called now, so a
+// spoke's workspace rows follow the hub's rows and titles, not its own copies.
+func TestSpokeWorkspaceActivityFollowsHubSearchAndTitles(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	hub, hubDatabase, _ := setupTestServerWithMock(t, &serverfake.MockGH{
+		AuthenticatedViewerLoginFn: func(context.Context) (string, error) { return "viewer", nil },
+	})
+	now := time.Now().UTC().Truncate(time.Second)
+	old := now.AddDate(0, 0, -30)
+	// Pull requests 7 and 8 have a recent matching comment. Pull request 9 and
+	// issue 10 have only recent workspace output, so the hub has no row for them.
+	for _, number := range []int{7, 8, 9} {
+		prID := serverfake.SeedPR(t, hubDatabase, "acme", "widget", number, func(pr *db.MergeRequest) {
+			pr.Title, pr.Author = "Indexing", "lee"
+			pr.CreatedAt, pr.UpdatedAt, pr.LastActivityAt = old, old, old
+		})
+		if number == 9 {
+			continue
+		}
+		require.NoError(t, hubDatabase.UpsertMREvents(t.Context(), []db.MREvent{{
+			MergeRequestID: prID, EventType: "issue_comment", Author: "kim", Body: "fix quartz",
+			CreatedAt: now.Add(-time.Duration(number) * time.Minute), DedupeKey: "comment-" + strconv.Itoa(number),
+		}}))
+	}
+	hubRepo, err := hubDatabase.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	require.NotNil(t, hubRepo)
+	assigned, err := hubDatabase.GetMergeRequestByRepoIDAndNumber(t.Context(), hubRepo.ID, 8)
+	require.NoError(t, err)
+	require.NoError(t, hubDatabase.UpdateMergeRequestAssignees(t.Context(), hubRepo.ID, assigned.ID, []string{"viewer"}))
+	_, err = hubDatabase.UpsertIssue(t.Context(), &db.Issue{
+		RepoID: hubRepo.ID, PlatformID: 10000, Number: 10, URL: "https://github.com/acme/widget/issues/10",
+		Title: "Indexing", Author: "lee", State: "open", CreatedAt: old, UpdatedAt: old, LastActivityAt: old,
+	})
+	require.NoError(t, err)
+
+	spoke, spokeDatabase, _ := setupTestServer(t)
+	spokeRepoID, err := reposeed.Seed(t.Context(), spokeDatabase, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+	spoke.providerSource = &spokeapi.HubProviderSource{Client: providerPlaneClientFunc(func(
+		_ context.Context, _ federationauth.Scope, request *http.Request,
+	) (*http.Response, error) {
+		request.Host = "127.0.0.1"
+		request.RemoteAddr = "127.0.0.1:1234"
+		recorder := httptest.NewRecorder()
+		hub.ServeHTTP(recorder, request)
+		return recorder.Result(), nil
+	})}
+	// Every local copy is outdated. The hub does not know pull request 11.
+	newSnapshot := func() workspaceapi.WorkspaceSubjectSnapshot {
+		snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+			OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
+			Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
+		}
+		for number, itemType := range map[int]string{
+			7: db.WorkspaceItemTypePullRequest, 8: db.WorkspaceItemTypePullRequest, 9: db.WorkspaceItemTypePullRequest,
+			10: db.WorkspaceItemTypeIssue, 11: db.WorkspaceItemTypePullRequest,
+		} {
+			key := db.WorkspaceSubjectKey{RepoID: spokeRepoID, ItemType: itemType, ItemNumber: number}
+			snapshot.Subjects[key] = workspaceapi.SubjectActivity{
+				Subject: db.WorkspaceSubjectMetadata{
+					Key: key, Platform: "github", PlatformHost: "github.com",
+					RepoKey:   platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget")),
+					RepoOwner: "acme", RepoName: "widget", RepoPath: "acme/widget",
+					Title: "Planning", Author: "sam", State: "closed",
+				},
+				Workspace:  workspaceapi.WorkspaceRef{ID: "ws-" + strconv.Itoa(number), Status: "ready"},
+				ActivityAt: &now,
+			}
+		}
+		return snapshot
+	}
+	read := func(t *testing.T, input itemapi.ListActivityInput) (map[int]string, string) {
+		t.Helper()
+		response, err := spoke.providerSource.ListActivity(t.Context(), &input)
+		require.NoError(t, err)
+		response.UseWorkspaceActivityForRecency = true
+		response, err = spoke.activityapi.OverlayLocalActivityWorkspaceSnapshot(t.Context(), &input, response, newSnapshot())
+		require.NoError(t, err)
+		rows := map[int]string{}
+		for _, subject := range response.WorkspaceActivity {
+			rows[subject.ItemNumber] = strings.Join([]string{subject.ItemType, subject.ItemTitle, subject.ItemAuthor, subject.ItemState}, " ")
+		}
+		return rows, response.NextSubjectCursor
+	}
+
+	const pull, issue, unknown = "pr Indexing lee open", "issue Indexing lee open", "pr Planning sam closed"
+	for _, test := range []struct {
+		name     string
+		input    itemapi.ListActivityInput
+		expected map[int]string
+	}{
+		{"no search shows the hub's fields", itemapi.ListActivityInput{}, map[int]string{7: pull, 8: pull, 9: pull, 10: issue, 11: unknown}},
+		{"a comment the hub returned", itemapi.ListActivityInput{Search: "quartz"}, map[int]string{7: pull, 8: pull}},
+		{"the current title", itemapi.ListActivityInput{Search: "indexing"}, map[int]string{7: pull, 8: pull, 9: pull, 10: issue}},
+		{"an outdated title matches only what the hub cannot name", itemapi.ListActivityInput{Search: "planning"}, map[int]string{11: unknown}},
+		{"no match", itemapi.ListActivityInput{Search: "missing"}, map[int]string{}},
+		{"a comment match with an excluded title", itemapi.ListActivityInput{Search: "quartz !indexing"}, map[int]string{}},
+		{"a comment match by the item's author", itemapi.ListActivityInput{Search: "quartz", Author: "lee"}, map[int]string{7: pull, 8: pull}},
+		{"a comment match by the outdated author", itemapi.ListActivityInput{Search: "quartz", Author: "sam"}, map[int]string{}},
+		{"a comment match by the commenter", itemapi.ListActivityInput{Search: "quartz", Author: "kim"}, map[int]string{}},
+		{"a comment match in the wrong state", itemapi.ListActivityInput{Search: "quartz", ClosedMerged: true}, map[int]string{}},
+		{"a comment match without the label", itemapi.ListActivityInput{Search: "quartz", Labels: []string{"bug"}}, map[int]string{}},
+		{"items the hub says do not involve the viewer", itemapi.ListActivityInput{NotInvolvesMe: true}, map[int]string{7: pull}},
+		{"items the hub says involve the viewer", itemapi.ListActivityInput{InvolvesMe: true}, map[int]string{8: pull}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rows, _ := read(t, test.input)
+			assert.Equal(t, test.expected, rows)
+		})
+	}
+
+	t.Run("each page carries the workspaces of its own items", func(t *testing.T) {
+		first, cursor := read(t, itemapi.ListActivityInput{Search: "quartz", Limit: 1})
+		assert.Equal(t, map[int]string{7: pull}, first)
+		require.NotEmpty(t, cursor)
+		second, _ := read(t, itemapi.ListActivityInput{Search: "quartz", Limit: 1, SubjectBefore: cursor})
+		assert.Equal(t, map[int]string{8: pull}, second)
+	})
+}
+
 func TestSpokeFiltersLocalWorkspaceSubjectsByGitHubTeamAndOrg(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

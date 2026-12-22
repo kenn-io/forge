@@ -75,7 +75,7 @@ func issueActivityAtExpr(issue string) string {
 // activityWindowCondition seeks a raise-only superset; callers retain exact recency.
 func activityWindowCondition(alias string, since time.Time, args *[]any) string {
 	*args = append(*args, since.UTC())
-	return alias + ".activity_signal_at >= ?"
+	return alias + ".activity_signal_at >= substr(?, 1, 19)"
 }
 
 func activitySubjectFrom(table, alias, index string, windowed, useSignalIndex bool) string {
@@ -139,6 +139,23 @@ func (d *DB) ListActivity(
 ) ([]ActivityItem, error) {
 	return listActivityWithQueryer(ctx, d.roStmts, opts)
 }
+
+// activityInstantSQL returns a stored UTC timestamp as the driver writes it,
+// "2006-01-02 15:04:05.9 +0000 UTC", which sorts by time as text. A row can
+// also hold RFC 3339 or SQLite's datetime() text (see dbTimeLayouts), which
+// sorts apart from the same instant in the driver's text.
+func activityInstantSQL(column string) string {
+	return fmt.Sprintf("CASE WHEN substr(%[1]s, -1) = 'C' THEN %[1]s ELSE "+
+		"substr(%[1]s, 1, 10) || ' ' || substr(%[1]s, 12, 8) || rtrim(substr(%[1]s, 20), '.0Z') || ' +0000 UTC' END", column)
+}
+
+// These bounds keep a seek on the raw created_at index. They admit every stored
+// form of the instants on their side of the bound, plus some other rows from the
+// same day, so callers also compare activityInstantSQL.
+const (
+	activityFromSQL  = "created_at >= substr(?, 1, 19)"
+	activityUntilSQL = "created_at < substr(?, 1, 10) || 'U'"
+)
 
 // activityEventsFrom builds the filtered event union shared by feed and subject reads.
 func activityEventsFrom(opts ListActivityOpts) (string, []any) {
@@ -288,12 +305,12 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 
 	// Time window filter.
 	if opts.Since != nil {
-		whereClauses = append(whereClauses, "created_at >= ?")
-		args = append(args, opts.Since.UTC())
+		whereClauses = append(whereClauses, activityFromSQL, activityInstantSQL("created_at")+" >= ?")
+		args = append(args, opts.Since.UTC(), opts.Since.UTC())
 	}
 	if opts.createdBefore != nil {
-		whereClauses = append(whereClauses, "created_at < ?")
-		args = append(args, *opts.createdBefore)
+		whereClauses = append(whereClauses, activityUntilSQL, activityInstantSQL("created_at")+" < ?")
+		args = append(args, opts.createdBefore.UTC(), opts.createdBefore.UTC())
 	}
 
 	if opts.BeforeTime != nil {
@@ -726,7 +743,7 @@ func aliasActivitySelect(arm string, includeSearchCommitAuthor bool) string {
 // activityEventOrder is the feed order. Tied branch commits sort by repository
 // and branch, which indexing a branch again does not change, and then by the
 // first-parent order that sync stored. source_order is zero for other sources.
-const activityEventOrder = "created_at DESC, source DESC, " +
+var activityEventOrder = activityInstantSQL("created_at") + " DESC, source DESC, " +
 	"CASE source WHEN 'bc' THEN repo_id END DESC, CASE source WHEN 'bc' THEN branch_name END DESC, " +
 	"source_order DESC, source_id DESC"
 
@@ -737,7 +754,11 @@ const activityEventOrder = "created_at DESC, source DESC, " +
 func activityCursorCondition(
 	op, idOp string, at time.Time, source string, sourceID int64, args *[]any,
 ) string {
-	*args = append(*args, at, at, source, source, sourceID)
+	bound := activityUntilSQL
+	if op == ">" {
+		bound = activityFromSQL
+	}
+	*args = append(*args, at.UTC(), at.UTC(), at.UTC(), source, source, sourceID)
 	tied := "source_id " + idOp + " ?"
 	if source == "bc" {
 		*args = append(*args, sourceID)
@@ -746,7 +767,8 @@ func activityCursorCondition(
 			" OR NOT EXISTS (SELECT 1 FROM forge_branch_commits WHERE id = ?))"
 	}
 	return fmt.Sprintf(
-		"(created_at %[1]s ? OR (created_at = ? AND (source %[1]s ? OR (source = ? AND %[2]s))))", op, tied)
+		"(%[3]s AND (%[4]s %[1]s ? OR (%[4]s = ? AND (source %[1]s ? OR (source = ? AND %[2]s)))))",
+		op, tied, bound, activityInstantSQL("created_at"))
 }
 
 func activityEventsQuery(opts ListActivityOpts) (string, []any) {
@@ -875,10 +897,11 @@ func queryActivityWithQueryer(
 		           ), '')
 		           WHEN page.source = 'bc' AND page.platform = 'github' THEN %[5]s ELSE '' END AS commit_author
 		FROM page
-		ORDER BY `+activityEventOrder,
+		ORDER BY %[6]s`,
 		fromSQL, prActivityAtExpr("p"), issueActivityAtExpr("i"),
 		activityPRCommitIdentitySQL(),
-		activityBranchCommitIdentitySQL("page.repo_id", "page.commit_sha", "CASE WHEN page.author_name != '' THEN NULLIF(ce.author, '') END", "''"))
+		activityBranchCommitIdentitySQL("page.repo_id", "page.commit_sha", "CASE WHEN page.author_name != '' THEN NULLIF(ce.author, '') END", "''"),
+		activityEventOrder)
 
 	rows, err := queryer.QueryContext(ctx, query, queryArgs...)
 	if err != nil {

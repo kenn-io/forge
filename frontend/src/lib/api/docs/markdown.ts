@@ -13,6 +13,7 @@ import { Marked, type MarkedExtension, type Tokens } from "marked";
 // injection; markdown.test.ts pins the quote-bearing attribute cases.
 import { codeFenceLanguage, escapeHtml } from "@kenn-io/kit-ui/utils/markdown";
 import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
+import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
 import { itemReferenceAnchorAttributes, parseProviderItemURL } from "../../utils/item-reference.js";
 import {
@@ -543,7 +544,6 @@ function cleanURIForScheme(href: string): string {
 // accidentally hijack them.
 function isAssetRef(href: string): boolean {
   if (isExternal(href)) return false;
-  if (href.startsWith("#")) return false;
   return /\.(png|jpe?g|gif|webp)$/i.test(href);
 }
 
@@ -552,12 +552,7 @@ function stripLeadingSlash(href: string): string {
 }
 
 function decodePath(path: string): string {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    // A literal percent sign need not start a valid escape.
-    return path;
-  }
+  return path.replace(/(?:%[0-9a-f]{2})+/gi, decodeURIComponentSafe);
 }
 
 function splitAnchor(href: string): [string, string | undefined] {

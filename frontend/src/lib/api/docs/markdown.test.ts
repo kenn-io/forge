@@ -128,10 +128,22 @@ describe("renderDocsMarkdown", () => {
   });
 
   test("keeps encoded hashes, literal escapes, and malformed percentages in filenames", () => {
-    const html = renderDocsMarkdown("[Note](C%23%2520.md) [Draft](50%.md) ![Image](a%20b.png)", baseOptions);
+    const html = renderDocsMarkdown(
+      "[Note](C%23%2520.md) [Draft](Quick%20100%.md) [Bad](%FF.md) [a](My%20a.png) ![Image](a%20b.png)",
+      baseOptions,
+    );
     expect(html).toContain('data-doc-link="Projects/C#%20.md"');
-    expect(html).toContain('data-doc-link="Projects/50%.md"');
+    expect(html).toContain('data-doc-link="Projects/Quick 100%.md"');
+    expect(html).toContain('data-doc-link="Projects/%FF.md"');
+    expect(html).toContain('href="/api/v1/docs/folders/notes/blob?path=Projects%2FMy%20a.png"');
     expect(html).toContain("blob?path=Projects%2Fa%20b.png");
+  });
+
+  test("loads asset links and images whose filenames start with a hash", () => {
+    const html = renderDocsMarkdown("[Plot](%23plot.png) ![Plot](%23plot.png)", baseOptions);
+    const url = "/api/v1/docs/folders/notes/blob?path=Projects%2F%23plot.png";
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`src="${url}"`);
   });
 
   test("preserves anchor fragments on relative markdown links", () => {

@@ -710,7 +710,12 @@ func TestReportsByRuntime(t *testing.T) {
 	assert := assert.New(t)
 	dir := t.TempDir()
 	store := NewStore(dir)
-	_, complete := NewStore(filepath.Join(dir, "missing")).ReportsByRuntime()
+	none, complete := NewStore(filepath.Join(dir, "missing")).ReportsByRuntime()
+	assert.True(complete, "a fresh install has nothing to report yet")
+	assert.Empty(none)
+	notDir := filepath.Join(t.TempDir(), "file")
+	require.NoError(os.WriteFile(notDir, nil, 0o600))
+	_, complete = NewStore(notDir).ReportsByRuntime()
 	assert.False(complete)
 	worktree := t.TempDir()
 	require.NoError(store.Record("codex", "private", "worker", worktree, StateWaiting))
@@ -726,4 +731,27 @@ func TestReportsByRuntime(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(err)
 	assert.Len(entries, 3)
+}
+
+func TestMalformedReportKeepsTheReportCache(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	store := NewStore(t.TempDir())
+	cwd := t.TempDir()
+	require.NoError(store.Record("codex", "live", "runtime", cwd, StateWorking))
+	bad := filepath.Join(store.root, "bad.json")
+	require.NoError(os.WriteFile(bad, []byte("bad"), 0o600))
+	require.Len(store.LiveReportsForWorkspace(cwd, []string{"runtime"}), 1)
+	cached := &store.cacheReports[0]
+	for range 2 {
+		reports, complete := store.ReportsByRuntime()
+		assert.False(complete, "a cached read must still say a report was unreadable")
+		assert.Len(reports["runtime"], 1)
+		require.Len(store.LiveReportsForWorkspace(cwd, []string{"runtime"}), 1)
+		assert.Same(cached, &store.cacheReports[0], "unchanged files must not be read again")
+	}
+	require.NoError(os.Remove(bad))
+	_, complete := store.ReportsByRuntime()
+	assert.True(complete)
 }

@@ -96,6 +96,8 @@ type Store struct {
 	cacheMu      sync.Mutex
 	cacheFiles   map[string]os.FileInfo
 	cacheReports []storedReport
+	// cacheComplete is false when a cached file could not be read as a report.
+	cacheComplete bool
 }
 
 func NewStore(root string) *Store {
@@ -487,8 +489,8 @@ func (s *Store) RetainRuntimeSessions(keep map[string]struct{}) error {
 	return errors.Join(errs...)
 }
 
-// ReportsByRuntime takes one read-only snapshot. An incomplete scan can
-// supply reports, but cannot establish that a runtime has never reported.
+// ReportsByRuntime takes one read-only snapshot and reports whether every
+// report could be read. A store nothing has reported to yet is complete.
 func (s *Store) ReportsByRuntime() (map[string][]Report, bool) {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil, false
@@ -517,36 +519,36 @@ func (s *Store) scanReports(cleanup bool) ([]storedReport, bool) {
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		s.clearCacheLocked()
-		return nil, false
+		return nil, errors.Is(err, os.ErrNotExist)
 	}
 	files := make(map[string]os.FileInfo)
-	complete := true
+	metadataComplete, emptyLeft := true, false
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			complete = false
-			continue
-		}
-		if !cleanup && (!info.Mode().IsRegular() || info.Size() == 0) {
-			complete = false
+			metadataComplete = false
 			continue
 		}
 		if info.Size() == 0 {
+			if !cleanup {
+				emptyLeft = true
+				continue
+			}
 			// Empty reports have no activity; retry cleanup before reusing the remaining reports' cache.
 			_ = os.Remove(filepath.Join(s.root, entry.Name()))
 			continue
 		}
 		files[entry.Name()] = info
 	}
-	if complete && sameReportFiles(files, s.cacheFiles) {
-		return slices.Clone(s.cacheReports), true
+	if metadataComplete && sameReportFiles(files, s.cacheFiles) {
+		return slices.Clone(s.cacheReports), s.cacheComplete && !emptyLeft
 	}
 
 	reports := make([]storedReport, 0, len(entries))
-	cleanupPending := false
+	allRead, cleanupPending := true, false
 	for _, entry := range entries {
 		if _, ok := files[entry.Name()]; !ok {
 			continue
@@ -554,13 +556,13 @@ func (s *Store) scanReports(cleanup bool) ([]storedReport, bool) {
 		path := filepath.Join(s.root, entry.Name())
 		report, err := s.readReport(path)
 		if err != nil {
-			complete = false
+			allRead = false
 			continue
 		}
 		report.Agent = strings.ToLower(strings.TrimSpace(report.Agent))
 		if report.Agent == "" {
 			if !cleanup {
-				complete = false
+				cleanupPending = true
 				continue
 			}
 			if removeErr := os.Remove(path); removeErr == nil ||
@@ -574,11 +576,12 @@ func (s *Store) scanReports(cleanup bool) ([]storedReport, bool) {
 		reports = append(reports, storedReport{Report: report, path: path})
 	}
 	s.cacheFiles = files
-	if cleanupPending || !complete {
+	if cleanupPending || !metadataComplete {
 		s.cacheFiles = nil
 	}
 	s.cacheReports = slices.Clone(reports)
-	return reports, complete
+	s.cacheComplete = allRead
+	return reports, allRead && metadataComplete && !cleanupPending && !emptyLeft
 }
 
 func (s *Store) invalidateCache() {

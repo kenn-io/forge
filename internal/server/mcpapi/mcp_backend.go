@@ -278,14 +278,17 @@ func IssueServiceIdentity(item mcpserver.ItemIdentity) issueapi.ItemIdentity {
 	}
 }
 
-func McpDiffFiles(files []gitclone.DiffFile) []mcpserver.DiffFile {
+func McpDiffFiles(files []gitclone.DiffFile, includePatches bool) []mcpserver.DiffFile {
 	out := make([]mcpserver.DiffFile, 0, len(files))
 	for _, file := range files {
 		out = append(out, mcpserver.DiffFile{
 			Path: file.Path, OldPath: file.OldPath, Status: file.Status,
 			IsBinary: file.IsBinary, IsGenerated: file.IsGenerated,
-			Additions: file.Additions, Deletions: file.Deletions, Patch: file.Patch,
+			Additions: file.Additions, Deletions: file.Deletions,
 		})
+		if includePatches {
+			out[len(out)-1].Patch = gitclone.BuildPatch(file)
+		}
 	}
 	return out
 }

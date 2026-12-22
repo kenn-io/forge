@@ -58,6 +58,10 @@ func ParseRawZ(data []byte) []DiffFile {
 			Path:    path,
 			OldPath: oldPath,
 			Status:  status,
+			Raw: RawEntry{
+				OldMode: strings.TrimPrefix(fields[0], ":"), NewMode: fields[1],
+				OldID: fields[2], NewID: fields[3],
+			},
 		})
 		i++
 	}
@@ -89,7 +93,7 @@ func rawStatusToString(s string) (status string, isRenameOrCopy bool) {
 // ParsePatch parses unified diff patch output and merges it with
 // pre-populated file metadata from ParseRawZ.
 func ParsePatch(patch []byte, rawFiles []DiffFile) []DiffFile {
-	fileDiffs, _ := godiff.ParseMultiFileDiff(patch)
+	fileDiffs, _ := godiff.ParseMultiFileDiffOptions(patch, godiff.ParseOptions{KeepCR: true})
 	if len(fileDiffs) == 0 {
 		return rawFiles
 	}
@@ -187,7 +191,9 @@ func ParsePatch(patch []byte, rawFiles []DiffFile) []DiffFile {
 	}
 
 	for i := range touched {
-		rawFiles[i].Patch = buildPatch(rawFiles[i])
+		if !rawFiles[i].IsBinary && len(rawFiles[i].Hunks) > 0 {
+			rawFiles[i].Patch = buildPatch(rawFiles[i])
+		}
 	}
 
 	return rawFiles

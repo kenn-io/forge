@@ -151,7 +151,10 @@ index 3333333..4444444 100644
 `
 
 	rawFiles := []DiffFile{
-		{Path: "docs/guide.md", OldPath: "docs/guide.md", Status: "modified"},
+		{
+			Path: "docs/guide.md", OldPath: "docs/guide.md", Status: "modified",
+			Raw: RawEntry{OldMode: "120000", NewMode: "100644"},
+		},
 		{Path: "src/report.go", OldPath: "src/report.go", Status: "modified"},
 	}
 
@@ -162,6 +165,7 @@ index 3333333..4444444 100644
 	assert.Equal(2, files[0].Additions)
 	assert.Equal(1, files[0].Deletions)
 	assert.Contains(files[0].Patch, "+# Example Guide\n")
+	assert.Equal(1, strings.Count(files[0].Patch, "diff --git "), "the diff viewer reads one section")
 
 	assert.Equal("src/report.go", files[1].Path)
 	assert.Equal(1, files[1].Additions)
@@ -349,9 +353,9 @@ func TestBuildPatchQuotesUnicodeSeparatorPaths(t *testing.T) {
 		}},
 	})
 
-	assert.Contains(patch, `diff --git "a/src/line\u2028separator\u2029file.go" "b/src/line\u2028separator\u2029file.go"`)
-	assert.Contains(patch, `--- "a/src/line\u2028separator\u2029file.go"`)
-	assert.Contains(patch, `+++ "b/src/line\u2028separator\u2029file.go"`)
+	assert.Contains(patch, `diff --git "a/src/line\342\200\250separator\342\200\251file.go" "b/src/line\342\200\250separator\342\200\251file.go"`)
+	assert.Contains(patch, `--- "a/src/line\342\200\250separator\342\200\251file.go"`)
+	assert.Contains(patch, `+++ "b/src/line\342\200\250separator\342\200\251file.go"`)
 	assert.NotContains(patch, "\u2028")
 	assert.NotContains(patch, "\u2029")
 }

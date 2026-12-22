@@ -16,16 +16,24 @@ type FileContent struct {
 
 // DiffFile represents one file in a diff.
 type DiffFile struct {
-	Path             string `json:"path"`
-	OldPath          string `json:"old_path"`
-	Status           string `json:"status"` // added, modified, deleted, renamed, copied
-	IsBinary         bool   `json:"is_binary"`
-	IsGenerated      bool   `json:"is_generated"`
-	IsWhitespaceOnly bool   `json:"is_whitespace_only"`
-	Additions        int    `json:"additions"`
-	Deletions        int    `json:"deletions"`
-	Patch            string `json:"patch"`
-	Hunks            []Hunk `json:"hunks"`
+	Path             string   `json:"path"`
+	OldPath          string   `json:"old_path"`
+	Status           string   `json:"status"` // added, modified, deleted, renamed, copied
+	IsBinary         bool     `json:"is_binary"`
+	IsGenerated      bool     `json:"is_generated"`
+	IsWhitespaceOnly bool     `json:"is_whitespace_only"`
+	Additions        int      `json:"additions"`
+	Deletions        int      `json:"deletions"`
+	Patch            string   `json:"patch"`
+	Hunks            []Hunk   `json:"hunks"`
+	Raw              RawEntry `json:"-"`
+}
+
+// RawEntry holds the file modes and blob IDs git diff --raw lists for a file,
+// which BuildPatch writes as patch headers. Untracked files have none.
+type RawEntry struct {
+	OldMode, NewMode string
+	OldID, NewID     string
 }
 
 // Hunk represents one contiguous section of changes in a file.

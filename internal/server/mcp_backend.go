@@ -403,13 +403,13 @@ func (b mcpBackend) GetPullDiff(
 		if err != nil {
 			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 		}
-		return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
+		return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files, true)}, nil
 	}
 	result, shas, err := pulls.GetFilesService(ctx, identity)
 	if err != nil {
 		return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 	}
-	return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files)}, nil
+	return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files, false)}, nil
 }
 
 func (b mcpBackend) GetPullStack(

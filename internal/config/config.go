@@ -682,9 +682,19 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 	if refPlatform == string(platformpkg.KindBitbucket) && normalizePublicHost(host) != platformpkg.DefaultBitbucketHost &&
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
 		parts := strings.SplitN(path, "/", 5)
-		if len(parts) >= 4 && parts[2] == "repos" && (parts[0] == "projects" || parts[0] == "users") {
+		if len(parts) >= 3 && parts[2] == "repos" && (parts[0] == "projects" || parts[0] == "users") {
+			if parts[1] == "" {
+				field := "project key"
+				if parts[0] == "users" {
+					field = "username"
+				}
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing %s", raw, field)
+			}
+			if len(parts) < 4 || parts[3] == "" {
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing repository slug", raw)
+			}
 			path = parts[1] + "/" + parts[3]
-			if parts[0] == "users" && parts[1] != "" {
+			if parts[0] == "users" {
 				path = "~" + path
 			}
 		} else {

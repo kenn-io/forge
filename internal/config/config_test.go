@@ -5268,6 +5268,25 @@ outbound_disabled = true
 	assert.True(t, loaded.Fleet.Members[0].OutboundDisabled)
 }
 
+func TestBitbucketIncompleteRepositoryURL(t *testing.T) {
+	for _, tc := range []struct{ path, missing string }{
+		{"/projects/DEMO/repos/", "repository slug"},
+		{"/users/alex/repos/", "repository slug"},
+		{"/projects//repos/widgets", "project key"},
+		{"/users//repos/widgets", "username"},
+		{"/projects/DEMO/repos//browse", "repository slug"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			remote := "https://code.example.com" + tc.path
+			repo := Repo{Platform: "bitbucket", Name: remote}
+			err := repo.normalize("")
+			require.ErrorContains(t, err, "Bitbucket")
+			assert.ErrorContains(t, err, remote)
+			assert.ErrorContains(t, err, tc.missing)
+		})
+	}
+}
+
 func TestBitbucketRepositoryURLConfiguration(t *testing.T) {
 	for _, tc := range []struct{ name, provider, remote, owner, repo string }{
 		{"browse", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets/browse", "DEMO", "widgets"},

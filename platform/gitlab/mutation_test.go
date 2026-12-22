@@ -511,7 +511,7 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 			assert.Equal("reviewed-head", payload.SHA)
 			writeJSON(w, `{"approved": true, "updated_at": "2026-06-01T10:00:00Z"}`)
 		case "/api/v4/user":
-			writeJSON(w, `{"id": 1, "username": "ada"}`)
+			assert.Fail("unexpected user lookup")
 		default:
 			http.NotFound(w, r)
 		}
@@ -524,13 +524,7 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 	require.NoError(err)
 	assert.True(noteSeen)
 	assert.True(approveSeen)
-	assert.Equal("review", event.EventType)
-	assert.Equal("approved", event.Summary)
-	assert.Equal("ada", event.Author)
-	// The body lives on the posted note, which sync imports as its own
-	// comment; keeping it off the approval event avoids duplicate text.
-	assert.Empty(event.Body)
-	assert.Empty(event.DedupeKey)
+	assert.Empty(event)
 }
 
 func TestGitLabApproveMergeRequestReportsNotePostedWhenApprovalFails(t *testing.T) {
@@ -574,9 +568,7 @@ func TestGitLabApproveMergeRequestSkipsNoteForEmptyBody(t *testing.T) {
 		case "/api/v4/projects/42/merge_requests/7/approve":
 			writeJSON(w, `{"approved": true}`)
 		case "/api/v4/user":
-			// Attribution lookup failures must not fail the approval. A 403
-			// keeps the SDK from retrying with backoff the way a 5xx would.
-			http.Error(w, "forbidden", http.StatusForbidden)
+			assert.Fail("unexpected user lookup")
 		default:
 			http.NotFound(w, r)
 		}
@@ -588,8 +580,7 @@ func TestGitLabApproveMergeRequestSkipsNoteForEmptyBody(t *testing.T) {
 	)
 	require.NoError(err)
 	assert.False(noteSeen)
-	assert.Equal("review", event.EventType)
-	assert.Empty(event.Author)
+	assert.Empty(event)
 }
 
 func TestGitLabApproveMergeRequestRejectsStaleHeadBeforePostingNote(t *testing.T) {

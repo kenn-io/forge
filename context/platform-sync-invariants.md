@@ -95,7 +95,8 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   `iid` is repo-scoped (persist provider object IDs separately). Translate only
   repo-scoped markdown upload URLs to the project-upload API. Keep authored
   close/reopen system notes for issue timelines. Only approve, unapprove, and
-  approval-reset system notes become submitted reviews; the review decision comes
+  approval-reset system notes become review events. Exclude automatic resets
+  from archive review counts. The review decision comes
   from the approvals API, never from notes. Historical MR inventory is
   unsupported (offset ties).
 - **Forgejo / Gitea:** self-hosted instances are distinct hosts from Codeberg/

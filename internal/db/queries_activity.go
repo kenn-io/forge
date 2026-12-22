@@ -465,7 +465,6 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       '',
 			       ''`+searchPRColumn+fromClause+`
 			WHERE `+preFilter+`e.event_type IN ('issue_comment', 'review_comment', 'review', 'commit', 'force_push')
-			  AND NOT (r.platform = 'gitlab' AND e.event_type = 'review' AND e.summary = 'DISMISSED')
 			  AND NOT EXISTS (
 			      SELECT 1 FROM forge_archive_items ai
 			      WHERE ai.repo_id = p.repo_id

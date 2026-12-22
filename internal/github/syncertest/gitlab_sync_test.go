@@ -282,6 +282,11 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	require.NoError(err)
 	require.Len(matches, 1)
 	approvalsUnavailable.Store(false)
+	require.NoError(d.UpsertMREvents(ctx, []db.MREvent{{
+		MergeRequestID: mr.ID, EventType: "review", Author: "cat", Summary: "approved",
+		CreatedAt: time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+		DedupeKey: "gitlab:gitlab.example.com:group/project:mr:8:approval:cat",
+	}}))
 	withdrawn.Store(true)
 	require.NoError(refresh())
 	matches, err = d.ListMergeRequests(ctx, approved)
@@ -298,7 +303,7 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	assert.ElementsMatch([]string{"approved", "DISMISSED"}, reviews)
 	reviewRows, err := d.ListActivity(ctx, db.ListActivityOpts{Types: []string{"review"}, Limit: 10})
 	require.NoError(err)
-	require.Len(reviewRows, 1)
+	require.Len(reviewRows, 2)
 	assert.Equal("cat", reviewRows[0].Author)
 
 	threads, err := d.ListMRReviewThreads(ctx, mr.ID)

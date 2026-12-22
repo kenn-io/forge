@@ -61,6 +61,24 @@ func TestArchiveReportActivityUsesHalfOpenAttributionAndProviderIdentity(t *test
 		"equal logins on different providers remain distinct report inputs")
 }
 
+func TestArchiveReportIgnoresGitLabApprovalReset(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	start := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	repoID := insertArchiveReportRepo(t, database, RepoIdentity{Platform: "gitlab", PlatformHost: "gitlab.com", Owner: "group", Name: "widgets"})
+	mrID := insertArchiveReportMR(t, database, repoID, 7, "7", "To main", "sam", start.Add(-time.Hour))
+	require.NoError(t, database.UpsertMREvents(t.Context(), []MREvent{{
+		MergeRequestID: mrID, EventType: "review", Author: "cat", Summary: "DISMISSED", CreatedAt: start,
+		PlatformExternalID: "405:cat", DedupeKey: "gitlab:gitlab.com:group/widgets:mr:7:system_note:405:cat",
+	}}))
+	tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := LoadArchiveReportActivity(t.Context(), tx, []int64{repoID}, start, start.Add(time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, rows)
+}
+
 func TestArchiveReportCountsApprovalOfEachPullRequest(t *testing.T) {
 	t.Parallel()
 

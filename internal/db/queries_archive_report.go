@@ -427,6 +427,7 @@ func archiveReportActivityQuery(
 			JOIN forge_repos r ON r.id = mr.repo_id
 			CROSS JOIN bounds b
 			WHERE e.event_type IN ('issue_comment', 'review', 'review_comment')
+			  AND NOT (r.platform = 'gitlab' AND e.event_type = 'review' AND e.summary = 'DISMISSED' AND instr(e.platform_external_id, ':') > 0)
 			  AND e.created_at >= b.start_at AND e.created_at < b.end_at
 			  AND NOT EXISTS (
 				SELECT 1 FROM forge_archive_items ai
@@ -441,8 +442,7 @@ func archiveReportActivityQuery(
 					-- Bitbucket Data Center approval IDs are unique only within a pull request.
 					PARTITION BY repo_id, kind, provider_external_id,
 						CASE WHEN kind = 'review' THEN item_number END
-					ORDER BY occurred_at, item_number, provider_external_id,
-						source_rank, source_row_id
+					ORDER BY occurred_at, item_number, provider_external_id, source_rank, source_row_id
 				) AS identity_rank
 			FROM activity
 		)`, strings.Join(values, ","))

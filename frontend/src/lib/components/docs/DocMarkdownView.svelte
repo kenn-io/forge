@@ -181,7 +181,10 @@
     if (anchorLink) {
       event.preventDefault();
       const id = (anchor.getAttribute("href") ?? "").slice(1);
-      if (id) scrollHeadingIntoView(decodeURIComponentSafe(id));
+      if (!id) return;
+      const heading = decodeURIComponentSafe(id);
+      if (onSelectDoc) onSelectDoc(options.currentDocPath, heading);
+      else scrollHeadingIntoView(heading);
       return;
     }
   }

@@ -64,10 +64,8 @@ describe("DocMarkdownView", () => {
       } satisfies DocsMarkdownOptions,
       onSelectDoc,
     });
-    const heading = screen.getByRole("heading", { name: "安装" });
-    heading.scrollIntoView = vi.fn();
     await fireEvent.click(screen.getByText("Here"));
-    expect(heading.scrollIntoView).toHaveBeenCalled();
+    expect(onSelectDoc).toHaveBeenCalledWith("README.md", "安装");
     const there = screen.getByText("There");
     expect(there.getAttribute("href")).toBe(`/docs?doc=guide.md${hash}`);
     await fireEvent.click(there);

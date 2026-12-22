@@ -234,8 +234,10 @@
   let currentRouteKey = $derived(docKey(route.folder, route.doc));
   // The route has moved on but the edit still holds the pane.
   let editHeld = $derived(editing && docKey(shown.folder, shown.doc) !== currentRouteKey);
+  // A preview with replacement characters may be lossy, so saving it could
+  // destroy the original bytes even after the file is converted.
   let editReady = $derived(
-    docContent !== null && docContentKey === currentRouteKey && !loadingDoc,
+    docContent !== null && docContentKey === currentRouteKey && !loadingDoc && !docContent.includes("\uFFFD"),
   );
 
   interface TreeReconciliation {

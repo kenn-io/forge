@@ -329,6 +329,20 @@ describe("DocsWorkspace", () => {
     expect(screen.getByRole("heading", { name: /Welcome to Notes/ })).toBeTruthy();
   });
 
+  test("edit is disabled for a lossy preview until a fresh read returns clean text", async () => {
+    const backend = createMockDocsBackend();
+    let content = "# J\uFFFDrg";
+    const api = { ...backend, readFile: vi.fn(async () => content) };
+    const route: DocsRoute = { mode: "docs", folder: "notes", doc: "README.md" };
+    const { rerender } = render(DocsWorkspace, { props: { route, onRouteChange: vi.fn(), api } });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "J\uFFFDrg" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(true);
+    content = "# Jörg";
+    await rerender({ route: { ...route, doc: "projects.md" } });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Jörg" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(false);
+  });
+
   test("finishes saving when the write response is lost but the document read confirms the content", async () => {
     const backend = createMockDocsBackend();
     const writeFile = vi.fn(async (folderID: string, path: string, content: string, signal?: AbortSignal) => {

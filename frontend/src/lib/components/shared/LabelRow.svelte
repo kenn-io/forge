@@ -85,7 +85,8 @@
 
 {#if labels.length > 0}
   <span class={["label-row", compact && "label-row--compact"]} {@attach compact ? fitChips : undefined}>
-    {#each candidates as label, index (label.name)}
+    <!-- Two labels can share a name. -->
+    {#each candidates as label, index}
       {#if compact}
         <ColorLabel size="sm" name={label.name} color={label.color} class={fitted.includes(index) ? "" : "label-row__spare"} />
       {:else}

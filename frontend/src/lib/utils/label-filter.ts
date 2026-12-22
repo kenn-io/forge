@@ -58,8 +58,12 @@ export function labelFilterChoices(
 ): LabelFilterChoice[] {
   const choices = new Map<string, LabelFilterChoice>();
   for (const item of items) {
+    // Two labels on one item can share a name; the item still counts once.
+    const counted = new Set<string>();
     for (const label of item.labels ?? []) {
       const key = labelFilterKey(label.name);
+      if (counted.has(key)) continue;
+      counted.add(key);
       const choice = choices.get(key);
       if (choice) choice.count += 1;
       else choices.set(key, { key, name: label.name, color: label.color, count: 1, mode: filters.get(key)?.mode });

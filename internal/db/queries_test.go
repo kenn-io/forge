@@ -2774,7 +2774,7 @@ func TestUpsertLabels_MergesStaleNameOnlyRowIntoPlatformRow(t *testing.T) {
 	require.Equal("new-name", issue.Labels[0].Name)
 }
 
-func TestUpsertLabels_RejectsAmbiguousNameAndPlatformIDMatch(t *testing.T) {
+func TestUpsertLabels_KeepsLabelsWithOneNameApart(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)
 	ctx := t.Context()
@@ -2796,14 +2796,26 @@ func TestUpsertLabels_RejectsAmbiguousNameAndPlatformIDMatch(t *testing.T) {
 		UpdatedAt:   now,
 	}}))
 
-	err := d.UpsertLabels(ctx, repoID, []Label{{
+	require.NoError(d.UpsertLabels(ctx, repoID, []Label{{
 		PlatformID:  200,
 		Name:        "bug",
-		Description: "ambiguous",
+		Description: "renamed to a used name",
 		Color:       "333333",
 		UpdatedAt:   now.Add(time.Minute),
-	}})
-	require.Error(err)
+	}}))
+
+	rows, err := d.ReadDB().QueryContext(ctx, `SELECT platform_id, name, description FROM forge_labels WHERE repo_id = ?`, repoID)
+	require.NoError(err)
+	defer rows.Close()
+	got := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var name, description string
+		require.NoError(rows.Scan(&id, &name, &description))
+		got[id] = name + ": " + description
+	}
+	require.NoError(rows.Err())
+	require.Equal(map[int64]string{100: "bug: by name", 200: "bug: renamed to a used name"}, got)
 }
 
 func TestPREvents(t *testing.T) {

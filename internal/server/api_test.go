@@ -2289,6 +2289,57 @@ func TestAPIPublishReviewDraftRejectsStoredCommentWithoutDiffHeadSHA(t *testing.
 	require.Equal(http.StatusConflict, rr.Code, rr.Body.String())
 }
 
+func TestAPIPublishReviewDraftKeepsConcurrentChanges(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &platform.Capabilities{
+		ReadRepositories: true, ReadMergeRequests: true, ReviewDraftMutation: true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+	})
+	ctx := t.Context()
+	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com", RepoPath: "group/project",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repo.ID, 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
+	require.NoError(err)
+	input := db.MRReviewDraftCommentInput{
+		Body:  "original",
+		Range: db.ReviewLineRange{Path: "main.go", Side: "right", Line: 42, LineType: "add", DiffHeadSHA: mr.PlatformHeadSHA},
+	}
+	first, err := database.CreateMRReviewDraftComment(ctx, draft.ID, input)
+	require.NoError(err)
+	input.Body = "unchanged"
+	_, err = database.CreateMRReviewDraftComment(ctx, draft.ID, input)
+	require.NoError(err)
+	provider.OnPublishReview = func() {
+		input.Body = "edited"
+		_, err := database.UpdateMRReviewDraftComment(ctx, draft.ID, first.ID, input)
+		require.NoError(err)
+		input.Body = "added"
+		_, err = database.CreateMRReviewDraftComment(ctx, draft.ID, input)
+		require.NoError(err)
+	}
+
+	rr := testutil.DoJSON(t, srv, http.MethodPost,
+		"/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft/publish",
+		map[string]string{"action": "comment"})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	require.Len(provider.PublishedReviews, 1)
+	require.Len(provider.PublishedReviews[0].Comments, 2)
+	require.Equal("original", provider.PublishedReviews[0].Comments[0].Body)
+	remaining, err := database.GetMRReviewDraft(ctx, mr.ID)
+	require.NoError(err)
+	require.NotNil(remaining)
+	require.Len(remaining.Comments, 2)
+	require.Equal("edited", remaining.Comments[0].Body)
+	require.Equal("added", remaining.Comments[1].Body)
+}
+
 func TestAPIPublishReviewDraftUsesPlatformHeadSHAWhenDiffHeadIsUnavailable(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

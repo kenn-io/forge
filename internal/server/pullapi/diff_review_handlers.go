@@ -639,7 +639,10 @@ func (s *Handler) publishDiffReviewDraft(
 		host := repoProviderHost(repo.Repo)
 		if partialErr, ok := errors.AsType[*platform.DiffReviewPublishPartialError](err); ok {
 			if draft != nil && len(partialErr.PublishedCommentIDs) > 0 {
-				if discardErr := s.deletePublishedReviewDraftComments(ctx, draft.ID, mr.ID, partialErr.PublishedCommentIDs); discardErr != nil {
+				published := slices.DeleteFunc(draftComments, func(comment db.MRReviewDraftComment) bool {
+					return !slices.Contains(partialErr.PublishedCommentIDs, comment.ID)
+				})
+				if discardErr := s.db.DeletePublishedMRReviewDraftComments(ctx, draft, published); discardErr != nil {
 					return nil, huma.Error500InternalServerError("discard partially published review draft comments failed")
 				}
 			}
@@ -678,8 +681,10 @@ func (s *Handler) publishDiffReviewDraft(
 			"publish review draft on provider failed",
 		)
 	}
-	if err := s.db.DeleteMRReviewDraft(ctx, mr.ID); err != nil {
-		return nil, huma.Error500InternalServerError("discard published review draft failed")
+	if draft != nil {
+		if err := s.db.DeletePublishedMRReviewDraftComments(ctx, draft, draftComments); err != nil {
+			return nil, huma.Error500InternalServerError("discard published review draft failed")
+		}
 	}
 	if err := s.tryIngestPublishedReviewThreads(ctx, repo.Repo, *mr); err != nil {
 		s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
@@ -754,27 +759,6 @@ func diffReviewPartialPublishProblem(
 		problem.Details["publishedCommentCount"] = len(err.PublishedCommentIDs)
 	}
 	return mapped
-}
-
-func (s *Handler) deletePublishedReviewDraftComments(
-	ctx context.Context,
-	draftID int64,
-	mrID int64,
-	commentIDs []int64,
-) error {
-	for _, commentID := range commentIDs {
-		if err := s.db.DeleteMRReviewDraftComment(ctx, draftID, commentID); err != nil {
-			return err
-		}
-	}
-	remaining, err := s.db.ListMRReviewDraftComments(ctx, draftID)
-	if err != nil {
-		return err
-	}
-	if len(remaining) == 0 {
-		return s.db.DeleteMRReviewDraft(ctx, mrID)
-	}
-	return nil
 }
 
 func (s *Handler) resolveDiffReviewThread(

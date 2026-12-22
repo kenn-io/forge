@@ -661,15 +661,13 @@ func NormalizeRelease(repo platform.RepoRef, release *gitlab.Release) platform.R
 		PlatformExternalID: release.TagName,
 		TagName:            release.TagName,
 		Name:               release.Name,
+		URL:                release.Links.Self,
 		TargetCommitish:    release.Commit.ID,
 		CreatedAt:          timeValue(release.CreatedAt),
 	}
 	if release.ReleasedAt != nil {
 		t := release.ReleasedAt.UTC()
 		out.PublishedAt = &t
-	}
-	if link, err := url.Parse(release.Links.Self); err == nil && (link.Scheme == "http" || link.Scheme == "https") {
-		out.URL = release.Links.Self
 	}
 	return out
 }

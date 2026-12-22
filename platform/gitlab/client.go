@@ -715,27 +715,22 @@ func (c *Client) ListReleases(ctx context.Context, ref platform.RepoRef) ([]plat
 	return out, nil
 }
 
+// ListTags returns the first page of tags, which GitLab lists newest first.
 func (c *Client) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform.Tag, error) {
 	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
 	opt := &gitlab.ListTagsOptions{Page: 1, PerPage: defaultPageSize}
-
-	var out []platform.Tag
-	for {
-		tags, resp, err := c.api.Tags.ListTags(pid, opt, gitlab.WithContext(ctx))
-		if err != nil {
-			return nil, mapGitLabError("list_tags", err)
-		}
-		for _, tag := range tags {
-			out = append(out, NormalizeTag(normalizedRef, tag))
-		}
-		if resp == nil || resp.NextPage == 0 {
-			return out, nil
-		}
-		opt.Page = resp.NextPage
+	tags, _, err := c.api.Tags.ListTags(pid, opt, gitlab.WithContext(ctx))
+	if err != nil {
+		return nil, mapGitLabError("list_tags", err)
 	}
+	out := make([]platform.Tag, 0, len(tags))
+	for _, tag := range tags {
+		out = append(out, NormalizeTag(normalizedRef, tag))
+	}
+	return out, nil
 }
 
 func gitLabMergeRequestURL(ref platform.RepoRef, number int) string {

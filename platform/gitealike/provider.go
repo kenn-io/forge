@@ -337,10 +337,9 @@ func (p *Provider) ListReleases(
 	return out, nil
 }
 
+// ListTags returns the first page of tags, which the server lists newest first.
 func (p *Provider) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform.Tag, error) {
-	items, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]TagDTO, Page, error) {
-		return p.transport.ListTags(ctx, ref, opts)
-	})
+	items, _, err := p.transport.ListTags(ctx, ref, PageOptions{Page: 1, PageSize: defaultPageSize})
 	if err != nil {
 		return nil, p.mapError(err)
 	}

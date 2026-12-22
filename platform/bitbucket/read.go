@@ -322,7 +322,8 @@ func (c *Client) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform
 		Target commit `json:"target"`
 		Links  links  `json:"links"`
 	}
-	// The default order is by name, which puts v10 before v9.
+	// The default order is by name, which puts v10 before v9. target.date is the
+	// date of the tagged commit, not of the tag.
 	tags, err := request[page[tag]](ctx, c, http.MethodGet, target+"/refs/tags?sort=-target.date&pagelen=3", nil)
 	if err != nil {
 		return nil, err

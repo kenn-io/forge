@@ -143,7 +143,8 @@ func (c *Client) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform
 	if err != nil {
 		return nil, err
 	}
-	// MODIFICATION puts the most recently modified tag first.
+	// MODIFICATION sorts by change, newest first. It is not documented as the
+	// time a tag was created, so a new tag on an old commit can sort low.
 	tags, err := request[page[branch]](ctx, c, http.MethodGet, path+"/tags?orderBy=MODIFICATION&limit=3", nil)
 	if err != nil {
 		return nil, err

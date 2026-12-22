@@ -1097,6 +1097,30 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 	assert.Empty(checks[0].Conclusion)
 }
 
+func TestListTagsReadsOnePage(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("X-Next-Page", strconv.Itoa(requests+1))
+		if requests == 3 {
+			w.Header().Del("X-Next-Page")
+		}
+		writeJSON(w, `[{"name": "v`+strconv.Itoa(4-requests)+`"}]`)
+	}))
+	t.Cleanup(server.Close)
+
+	tags, err := newTestClient(t, server.URL).ListTags(t.Context(), platform.RepoRef{
+		Platform: platform.KindGitLab, Host: "gitlab.example.com", RepoPath: "team/widgets", Key: platform.RepositoryIDKey(42),
+	})
+
+	require.NoError(err)
+	require.Len(tags, 1)
+	assert.Equal(t, "v3", tags[0].Name)
+	assert.Equal(t, 1, requests)
+}
+
 func TestListReleasesLooksPastScheduledReleases(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

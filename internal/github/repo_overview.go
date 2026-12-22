@@ -317,7 +317,7 @@ func repoReleaseFromGitHub(release *gh.RepositoryRelease) db.RepoRelease {
 	out := db.RepoRelease{
 		TagName:         release.GetTagName(),
 		Name:            release.GetName(),
-		URL:             release.GetHTMLURL(),
+		URL:             sanitizeURL(release.GetHTMLURL()),
 		TargetCommitish: release.GetTargetCommitish(),
 		Prerelease:      release.GetPrerelease(),
 	}
@@ -333,7 +333,7 @@ func repoReleaseFromPlatform(release platform.Release) db.RepoRelease {
 	out := db.RepoRelease{
 		TagName:         release.TagName,
 		Name:            release.Name,
-		URL:             release.URL,
+		URL:             sanitizeURL(release.URL),
 		TargetCommitish: release.TargetCommitish,
 		Prerelease:      release.Prerelease,
 	}
@@ -362,7 +362,7 @@ func repoReleaseFromPlatformTag(tag platform.Tag) db.RepoRelease {
 	return db.RepoRelease{
 		TagName:         tag.Name,
 		Name:            tag.Name,
-		URL:             tag.URL,
+		URL:             sanitizeURL(tag.URL),
 		TargetCommitish: tag.SHA,
 	}
 }

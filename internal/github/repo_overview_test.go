@@ -104,6 +104,26 @@ func TestSyncRepoOverviewLooksPastGitHubDrafts(t *testing.T) {
 	}
 }
 
+func TestSyncRepoOverviewDropsUnsafeGitHubLink(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	database := openTestDB(t)
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(err)
+	client := &mockClient{listReleases: []*gh.RepositoryRelease{
+		{TagName: "v2", HTMLURL: "javascript:alert(1)"},
+		{TagName: "v1", HTMLURL: "https://github.com/owner/repo/releases/tag/v1"},
+	}}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, nil, time.Minute, nil, nil)
+
+	syncer.syncRepoOverview(t.Context(), client, RepoRef{PlatformHost: "github.com", Owner: "owner", Name: "repo"}, repoID, false)
+
+	overview := storedOverview(t, database)
+	require.Len(overview.Releases, 2)
+	assert.Empty(t, overview.Releases[0].URL)
+	assert.Equal(t, "https://github.com/owner/repo/releases/tag/v1", overview.Releases[1].URL)
+}
+
 func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 	t.Parallel()
 	giteaReleases := map[string]string{"/api/v1/repos/team/widgets/releases": `[
@@ -143,6 +163,21 @@ func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 			responses: map[string]string{"/rest/api/latest/projects/team/repos/widgets/tags": `{
 				"values":[{"id":"refs/tags/v10","displayId":"v10","latestCommit":"bbb"},{"id":"refs/tags/v9","displayId":"v9","latestCommit":"aaa"}],
 				"isLastPage":true}`},
+		},
+		{
+			name: "gitea release with an unsafe link", kind: platform.KindGitea, want: []string{"v1"},
+			responses: map[string]string{"/api/v1/repos/team/widgets/releases": `[{"id":1,"tag_name":"v1","html_url":"javascript:alert(1)"}]`},
+		},
+		{
+			name: "gitlab release with an unsafe link", kind: platform.KindGitLab, want: []string{"v1"},
+			responses: map[string]string{"/api/v4/projects/42/releases": `[{"tag_name":"v1","_links":{"self":"javascript:alert(1)"}}]`},
+		},
+		{
+			name: "gitlab tag with an unsafe link", kind: platform.KindGitLab, want: []string{"v1"},
+			responses: map[string]string{
+				"/api/v4/projects/42/releases":        `[]`,
+				"/api/v4/projects/42/repository/tags": `[{"name":"v1","commit":{"web_url":"javascript:alert(1)"}}]`,
+			},
 		},
 		{name: "bitbucket data center tags fail", kind: platform.KindBitbucket, want: known},
 	} {

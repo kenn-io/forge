@@ -334,6 +334,37 @@ describe("DocsWorkspace", () => {
     }
   });
 
+  test("does not carry the section of a document that failed to load to another folder", async () => {
+    const { scrolled, restore } = captureScrolls((element) => element.id);
+    try {
+      const api = createMockDocsBackend({
+        folders: [
+          { meta: { id: "notes", name: "Notes", path: "/notes" }, files: { "one.md": "# One\n" } },
+          { meta: { id: "other", name: "Other", path: "/other" }, files: { "README.md": "# Other\n\n## Usage\n" } },
+        ],
+      });
+      const onRouteChange = vi.fn();
+      const { rerender } = render(DocsWorkspace, {
+        props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
+      });
+      await screen.findByRole("heading", { name: "One" });
+
+      // Back to a document that has since been deleted.
+      window.history.replaceState(null, "", "/docs?folder=notes&doc=gone.md#usage");
+      const back = rerender({ route: { mode: "docs", folder: "notes", doc: "gone.md" }, onRouteChange, api });
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await back;
+      await screen.findByText("file not found: gone.md");
+
+      await rerender({ route: { mode: "docs", folder: "other", doc: "README.md" }, onRouteChange, api });
+      await screen.findByRole("heading", { name: "Usage" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(scrolled).not.toContain("usage");
+    } finally {
+      restore();
+    }
+  });
+
   test.each([
     {
       name: "same-page link",

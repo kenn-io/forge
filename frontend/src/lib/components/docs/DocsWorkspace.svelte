@@ -714,6 +714,7 @@
               docContent = null;
               docContentKey = null;
               docError = failure.message || "Failed to load document";
+              pendingAnchor = null;
             }),
           onSuccess: (content) =>
             Effect.sync(() => {

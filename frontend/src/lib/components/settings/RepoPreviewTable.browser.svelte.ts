@@ -22,24 +22,34 @@ const rows: RepoImportRow[] = ["api", "web", "worker"].map((name) => ({
 
 const sort: SortState = { field: "name", direction: "asc" };
 
+function tableProps(rows: RepoImportRow[]) {
+  return {
+    rows,
+    selected: new Set<string>(),
+    filterText: "",
+    statusFilter: "all" as const,
+    hideForks: false,
+    hidePrivate: false,
+    sort,
+    onFilterText: () => {},
+    onStatusFilter: () => {},
+    onHideForks: () => {},
+    onHidePrivate: () => {},
+    onSort: () => {},
+    onToggle: () => {},
+    onSelectVisible: () => {},
+    onDeselectVisible: () => {},
+  };
+}
+
 describe("RepoPreviewTable (browser)", () => {
   it("forwards Shift-click so the caller can select the visible range", async () => {
     let selected = new Set<string>();
     let anchorKey: string | null = null;
 
     const props = () => ({
-      rows,
+      ...tableProps(rows),
       selected,
-      filterText: "",
-      statusFilter: "all" as const,
-      hideForks: false,
-      hidePrivate: false,
-      sort,
-      onFilterText: () => {},
-      onStatusFilter: () => {},
-      onHideForks: () => {},
-      onHidePrivate: () => {},
-      onSort: () => {},
       onToggle: (row: RepoImportRow, checked: boolean, shiftKey: boolean) => {
         const clickedKey = rowKey(row);
         if (shiftKey) {
@@ -53,8 +63,6 @@ describe("RepoPreviewTable (browser)", () => {
         else selected.delete(clickedKey);
         anchorKey = clickedKey;
       },
-      onSelectVisible: () => {},
-      onDeselectVisible: () => {},
     });
 
     const { rerender } = await render(RepoPreviewTable, { props: props() });
@@ -74,28 +82,10 @@ describe("RepoPreviewTable (browser)", () => {
   });
 
   it("labels only private repositories", async () => {
-    const noop = () => {};
-    await render(RepoPreviewTable, {
-      props: {
-        rows: rows.map((row) => ({ ...row, private: row.name === "web" })),
-        selected: new Set<string>(),
-        filterText: "",
-        statusFilter: "all",
-        hideForks: false,
-        hidePrivate: false,
-        sort,
-        onFilterText: noop,
-        onStatusFilter: noop,
-        onHideForks: noop,
-        onHidePrivate: noop,
-        onSort: noop,
-        onToggle: noop,
-        onSelectVisible: noop,
-        onDeselectVisible: noop,
-      },
-    });
+    const previewRows = rows.map((row) => ({ ...row, private: row.name === "web" }));
+    await render(RepoPreviewTable, { props: tableProps(previewRows) });
 
     await expect.element(page.getByRole("row", { name: /acme\/web/ }).getByText("Private")).toBeVisible();
-    await expect.element(page.getByRole("row", { name: /acme\/api/ })).not.toHaveTextContent(/Public|Private/);
+    await expect.element(page.getByRole("row", { name: /acme\/api/ }).getByText(/Public|Private/)).not.toBeInTheDocument();
   });
 });

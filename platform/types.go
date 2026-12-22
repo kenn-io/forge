@@ -60,7 +60,9 @@ type Repository struct {
 	Ref         RepoRef
 	Description string
 	// Private is nil when the provider did not report privacy.
-	Private        *bool
+	Private *bool
+	// Both GitHub repository converters leave Fork and Empty unset.
+	// The import list reads these fields directly from the GitHub response.
 	Fork           bool
 	Empty          bool
 	Archived       bool

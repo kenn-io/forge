@@ -48,7 +48,7 @@ function urlOf(input: RequestInfo | URL): URL {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://localhost");
 }
 
-function stubServer(options: { daemonAvailable: boolean; detached?: boolean }): URL[] {
+function stubServer(options: { daemonAvailable: boolean; branch?: string | undefined }): URL[] {
   const calls: URL[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
     const url = urlOf(input);
@@ -80,7 +80,8 @@ function stubServer(options: { daemonAvailable: boolean; detached?: boolean }): 
           id: "ws-1",
           worktree_path: "/work/widgets",
           git_head_ref: "feature/widgets",
-          changes: options.detached ? {} : { branch: "local/widgets" },
+          item_number: 7,
+          changes: { branch: options.branch },
           status: "ready",
         });
       case "/api/roborev/api/repos/resolve":
@@ -134,14 +135,17 @@ describe("PRReviewTimeline", () => {
     await Effect.runPromise(runtime.disposeEffect);
   });
 
-  it("keeps reviews scoped to the PR when HEAD is detached", async () => {
-    const calls = stubServer({ daemonAvailable: true, detached: true });
+  it.each([
+    ["HEAD is detached", undefined, "feature/widgets"],
+    ["another branch is checked out", "main", "feature/widgets"],
+    ["Forge created another PR's branch", "kenn-forge/pr-70", "feature/widgets"],
+    ["Forge created the PR's branch", "kenn-forge/pr-7-2", "kenn-forge/pr-7-2"],
+  ])("keeps reviews scoped to the PR when %s", async (_name, branch, expected) => {
+    const calls = stubServer({ daemonAvailable: true, branch });
     renderTimeline("ws-1");
 
     await waitFor(() =>
-      expect(calls.find((url) => url.pathname === "/api/roborev/api/jobs")?.searchParams.get("branch")).toBe(
-        "feature/widgets",
-      ),
+      expect(calls.find((url) => url.pathname === "/api/roborev/api/jobs")?.searchParams.get("branch")).toBe(expected),
     );
   });
 
@@ -163,7 +167,7 @@ describe("PRReviewTimeline", () => {
     const jobsQuery = calls.find((url) => url.pathname === "/api/roborev/api/jobs")?.searchParams;
     expect(jobsQuery?.get("repo")).toBe("/repos/widgets");
     expect(calls.find((url) => url.pathname === "/api/v1/workspaces/ws-1")?.searchParams.get("changes")).toBe("true");
-    expect(jobsQuery?.get("branch")).toBe("local/widgets");
+    expect(jobsQuery?.get("branch")).toBe("feature/widgets");
     expect(jobsQuery?.get("include_findings")).toBe("true");
     expect(jobsQuery?.get("limit")).toBe("0");
     expect(jobsQuery?.has("closed")).toBe(false);

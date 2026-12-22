@@ -410,6 +410,9 @@ func TestWorkspaceDiffCacheKeepsOnlyLatestExpiredEntryWhileSelected(t *testing.T
 			resolve: func(_ context.Context, spec workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
 				resolved := workspaceDiffTestResolved()
 				resolved.DiffSnapshotSpec = spec
+				if spec.Base == workspace.WorktreeDiffBaseMergeTarget {
+					return resolved, false, errors.New("base unavailable")
+				}
 				return resolved, true, nil
 			},
 			fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
@@ -433,6 +436,11 @@ func TestWorkspaceDiffCacheKeepsOnlyLatestExpiredEntryWhileSelected(t *testing.T
 		now = now.Add(time.Second)
 		_, _, err = cache.Get(root, latest)
 		require.NoError(err)
+		now = now.Add(time.Second)
+		failed := latest
+		failed.Spec.Base = workspace.WorktreeDiffBaseMergeTarget
+		_, _, err = cache.Get(root, failed)
+		require.Error(err)
 		calls := fingerprintCalls.Load()
 
 		now = now.Add(workspaceDiffCacheIdleTTL + time.Second)

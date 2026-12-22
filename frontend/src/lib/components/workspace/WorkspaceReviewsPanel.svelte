@@ -76,7 +76,11 @@
         const selectedID = jobs.getSelectedJobId();
         if (selectedID !== undefined) yield* review.loadReviewEffect(selectedID);
       }).pipe(
-        Effect.catch(() => Effect.sync(() => { resolutionError = "Failed to load local reviews"; })),
+        Effect.catch(() => Effect.sync(() => {
+          // Keep reviews already on screen when a later refresh fails.
+          if (repositorySelected) onError("Failed to load local reviews");
+          else resolutionError = "Failed to load local reviews";
+        })),
         Effect.ensuring(Effect.sync(() => { loading = false; })),
       ),
       { operation: "refresh workspace local reviews", safeContext: { owner }, onFailure: () => {} },

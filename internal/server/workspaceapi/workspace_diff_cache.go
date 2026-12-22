@@ -723,11 +723,12 @@ func (c *workspaceDiffCache) maintain(now time.Time) {
 func (c *workspaceDiffCache) maintainLocked(now time.Time) {
 	for workspaceID, keys := range c.active {
 		// An open workspace keeps its latest snapshot, since validating it is
-		// how viewers that don't read the diff learn of branch switches.
+		// how viewers that don't read the diff learn of branch switches. A key
+		// whose diff never loaded has no snapshot to validate.
 		var latest time.Time
 		if c.selected[workspaceID] > 0 {
-			for _, accessed := range keys {
-				if accessed.After(latest) {
+			for key, accessed := range keys {
+				if accessed.After(latest) && c.peekEntryLocked(key) != nil {
 					latest = accessed
 				}
 			}

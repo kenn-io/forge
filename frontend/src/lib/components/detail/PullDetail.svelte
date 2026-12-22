@@ -949,10 +949,20 @@
     return readPRDraft(key)?.replace(/\n/g, " ");
   }
 
-  // Another tab may have written the shared draft since this one did, so keep its text too.
-  function holdDraft(key: string | undefined, text: string, stored: string | undefined): void {
-    if (stored === text) writePRDraft(key, text);
-    else restorePRDraft(key, text);
+  function saveEdit(key: string | undefined, text: string, stored: string | undefined, save: () => Promise<void>) {
+    const other = stored === text ? undefined : readPRDraft(key);
+    writePRDraft(key, text);
+    return sendPRDraft(key, async () => {
+      // Sending takes this tab's text. Put the other tab's edit back immediately.
+      if (other !== undefined) writePRDraft(key, other);
+      try {
+        await save();
+      } catch (error) {
+        // Keep both versions if the other tab typed again while saving.
+        if (other !== readPRDraft(key)) restorePRDraft(key, other);
+        throw error;
+      }
+    });
   }
 
   function currentPR() {
@@ -994,8 +1004,7 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
-    holdDraft(key, titleDraft, readTitleDraft(key));
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+    void saveEdit(key, titleDraft, readTitleDraft(key), () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
         onSuccess: () => {
           resolve();
@@ -1055,8 +1064,7 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
     savingBody = true;
-    holdDraft(key, bodyDraft, readPRDraft(key));
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+    void saveEdit(key, bodyDraft, readPRDraft(key), () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
         onSuccess: () => {
           resolve();

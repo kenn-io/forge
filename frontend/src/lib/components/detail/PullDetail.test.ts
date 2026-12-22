@@ -6690,7 +6690,7 @@ describe("PullDetail adding an untracked repository", () => {
   );
 });
 
-describe("PullDetail failed saves with a draft from another tab", () => {
+describe("PullDetail saves with a draft from another tab", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
@@ -6729,8 +6729,25 @@ describe("PullDetail failed saves with a draft from another tab", () => {
       callbacks!.onSettled?.();
     };
     const save = () => fireEvent.click(container.querySelector(".title-edit-save")!);
-    return { container, key, editor, sent, save, fail };
+    const succeed = () => {
+      callbacks!.onSuccess?.();
+      callbacks!.onSettled?.();
+    };
+    return { container, key, editor, sent, save, fail, succeed };
   }
+
+  it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save succeeds", async (field) => {
+    const { container, key, editor, sent, save, succeed } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    writePRDraft(key, "Theirs");
+    await save();
+    succeed();
+
+    await waitFor(() => expect(editor()).toBeNull());
+    expect(sent).toEqual([{ [field]: "Mine" }]);
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
 
   it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save fails", async (field) => {
     const { container, key, editor, sent, save, fail } = editPR(field);

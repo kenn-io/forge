@@ -728,9 +728,9 @@ type worklistEventTarget struct {
 	syncParent      func(state string, updatedAt time.Time)
 	addReopened     func(at time.Time)
 	replaceComments func(at ...time.Time)
-	// postComment stores a comment the way posting it through Forge does,
-	// which leaves the item's comment count for the next sync.
-	postComment func(at time.Time)
+	postComment     func(at time.Time)
+	// setCommentCount stores a provider count without fetching the comments.
+	setCommentCount func(count int)
 }
 
 func newWorklistEventTarget(t *testing.T, d *DB, repoID int64, itemType string) worklistEventTarget {
@@ -761,9 +761,13 @@ func newWorklistEventTarget(t *testing.T, d *DB, repoID int64, itemType string) 
 				require.NoError(d.ReplaceMRCommentEvents(ctx, id, events))
 			},
 			postComment: func(at time.Time) {
-				require.NoError(d.UpsertMREvents(ctx, []MREvent{{
+				require.NoError(d.AddPostedMRComment(ctx, MREvent{
 					MergeRequestID: id, EventType: "issue_comment", CreatedAt: at, DedupeKey: commentKey(at),
-				}}))
+				}))
+			},
+			setCommentCount: func(count int) {
+				_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_merge_requests SET comment_count = ? WHERE id = ?`, count, id)
+				require.NoError(err)
 			},
 		}
 	}
@@ -789,9 +793,13 @@ func newWorklistEventTarget(t *testing.T, d *DB, repoID int64, itemType string) 
 			require.NoError(d.ReplaceIssueCommentEvents(ctx, id, events, nil))
 		},
 		postComment: func(at time.Time) {
-			require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{{
+			require.NoError(d.AddPostedIssueComment(ctx, IssueEvent{
 				IssueID: id, EventType: "issue_comment", CreatedAt: at, DedupeKey: commentKey(at),
-			}}))
+			}))
+		},
+		setCommentCount: func(count int) {
+			_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_issues SET comment_count = ? WHERE id = ?`, count, id)
+			require.NoError(err)
 		},
 	}
 }
@@ -904,31 +912,61 @@ func TestWorklistReopenBeforeTheListButSyncedAfterItIsAChange(t *testing.T) {
 
 func TestWorklistCommentPostedBeforeTheListIsNotNew(t *testing.T) {
 	t.Parallel()
-	for _, itemType := range []string{ItemTypePR, ItemTypeIssue} {
-		t.Run(itemType, func(t *testing.T) {
-			t.Parallel()
-			require := require.New(t)
-			d := openTestDB(t)
-			ctx := t.Context()
-			posted := baseTime().Add(time.Hour)
-			repoID := insertTestRepo(t, d, "acme", "widgets")
-			target := newWorklistEventTarget(t, d, repoID, itemType)
-			target.postComment(posted)
-			put, err := d.PutWorklist(ctx, PutWorklistParams{
-				Title: "List", Now: posted.Add(time.Minute),
-				Items: []WorklistItemParams{{RepoID: repoID, ItemType: itemType, ItemNumber: 7}},
+	older, posted := baseTime().Add(-time.Hour), baseTime().Add(time.Hour)
+	reply := posted.Add(time.Hour)
+	tests := []struct {
+		name            string
+		prepare         func(worklistEventTarget)
+		synced          []time.Time
+		wantNewComments int
+	}{
+		{name: "first comment", prepare: func(worklistEventTarget) {}, synced: []time.Time{posted}},
+		{
+			name:    "earlier comments fetched",
+			prepare: func(target worklistEventTarget) { target.replaceComments(older) },
+			synced:  []time.Time{older, posted},
+		},
+		{
+			name:    "earlier comments counted but not fetched",
+			prepare: func(target worklistEventTarget) { target.setCommentCount(1) },
+			synced:  []time.Time{older, posted},
+		},
+		{
+			name:    "sync stored the comment first",
+			prepare: func(target worklistEventTarget) { target.replaceComments(posted) },
+			synced:  []time.Time{posted},
+		},
+		{
+			name:    "reply after the list",
+			prepare: func(target worklistEventTarget) { target.setCommentCount(1) },
+			synced:  []time.Time{older, posted, reply}, wantNewComments: 1,
+		},
+	}
+	for _, tt := range tests {
+		for _, itemType := range []string{ItemTypePR, ItemTypeIssue} {
+			t.Run(tt.name+"/"+itemType, func(t *testing.T) {
+				t.Parallel()
+				require := require.New(t)
+				d := openTestDB(t)
+				ctx := t.Context()
+				repoID := insertTestRepo(t, d, "acme", "widgets")
+				target := newWorklistEventTarget(t, d, repoID, itemType)
+				tt.prepare(target)
+				target.postComment(posted)
+				put, err := d.PutWorklist(ctx, PutWorklistParams{
+					Title: "List", Now: posted.Add(time.Minute),
+					Items: []WorklistItemParams{{RepoID: repoID, ItemType: itemType, ItemNumber: 7}},
+				})
+				require.NoError(err)
+
+				target.replaceComments(tt.synced...)
+
+				detail, err := d.GetWorklist(ctx, put.ID, nil)
+				require.NoError(err)
+				require.Len(detail.Items, 1)
+				assert.Equal(t, WorklistChanges{NewComments: tt.wantNewComments}, detail.Items[0].Changes)
 			})
-			require.NoError(err)
-
-			target.replaceComments(posted)
-
-			detail, err := d.GetWorklist(ctx, put.ID, nil)
-			require.NoError(err)
-			require.Len(detail.Items, 1)
-			assert.Equal(t, 1, detail.Items[0].Live.CommentCount)
-			assert.Equal(t, WorklistFresh, detail.Items[0].Freshness)
-			assert.Equal(t, WorklistChanges{}, detail.Items[0].Changes)
-		})
+		}
 	}
 }
 

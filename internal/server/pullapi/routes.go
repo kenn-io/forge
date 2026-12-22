@@ -1134,7 +1134,7 @@ func (s *Handler) postComment(ctx context.Context, input *postCommentInput) (*po
 	}
 
 	event := platformdb.DBMREvent(mr.ID, platformEvent)
-	if err := s.db.UpsertMREvents(ctx, []db.MREvent{event}); err != nil {
+	if err := s.db.AddPostedMRComment(ctx, event); err != nil {
 		_ = err
 	}
 

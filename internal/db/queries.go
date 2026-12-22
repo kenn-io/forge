@@ -2386,6 +2386,49 @@ func (d *DB) UpsertMREvents(ctx context.Context, events []MREvent) error {
 	})
 }
 
+// AddPostedMRComment stores a comment that Forge just posted and counts it on
+// its merge request, whose comment_count otherwise changes only with a sync.
+func (d *DB) AddPostedMRComment(ctx context.Context, event MREvent) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		return addPostedCommentTx(ctx, tx, "forge_merge_requests", "forge_mr_events", "merge_request_id",
+			event.MergeRequestID, event.DedupeKey,
+			func() error { return upsertMREventsTx(ctx, tx, []MREvent{event}) })
+	})
+}
+
+// AddPostedIssueComment is AddPostedMRComment for an issue.
+func (d *DB) AddPostedIssueComment(ctx context.Context, event IssueEvent) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		return addPostedCommentTx(ctx, tx, "forge_issues", "forge_issue_events", "issue_id",
+			event.IssueID, event.DedupeKey,
+			func() error { return upsertIssueEventsTx(ctx, tx, []IssueEvent{event}) })
+	})
+}
+
+// addPostedCommentTx adds to the stored count instead of recounting the events,
+// because the item's earlier comments may not have been fetched yet. A sync can
+// store and count the comment first, and then it is not counted again.
+func addPostedCommentTx(
+	ctx context.Context, tx *sql.Tx,
+	parentTable, eventTable, parentColumn string, parentID int64, dedupeKey string,
+	store func() error,
+) error {
+	var added int
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`
+		SELECT NOT EXISTS (SELECT 1 FROM %s WHERE %s = ? AND dedupe_key = ?)`, eventTable, parentColumn),
+		parentID, dedupeKey).Scan(&added); err != nil {
+		return fmt.Errorf("find posted comment: %w", err)
+	}
+	if err := store(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		UPDATE %s SET comment_count = comment_count + ? WHERE id = ?`, parentTable), added, parentID); err != nil {
+		return fmt.Errorf("count posted comment: %w", err)
+	}
+	return advanceEventParentRevisionsTx(ctx, tx, parentTable, map[int64]struct{}{parentID: {}})
+}
+
 func advanceEventParentRevisionsTx(ctx context.Context, tx *sql.Tx, table string, parentIDs map[int64]struct{}) error {
 	for id := range parentIDs {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`

@@ -2,7 +2,7 @@
 type: Guide
 title: "Commands"
 description: "Find command help and set up local embeddings, agent integration, and other CLI features."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:24:09Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:51:55Z" }
 ---
 
 # Commands
@@ -248,8 +248,10 @@ Each line lists every current session and replaces the line before it.
 `state` is `idle`, `working`, `waiting`, `input`, `approval`, or `done`, and
 `updated_at` is when the agent reported it. `done` means the agent finished a
 turn. A session that is missing has ended or has not reported yet, which does
-not mean its work is complete. Forge also rechecks every 30 seconds. A state
-that lasts only a moment can be missed.
+not mean its work is complete. Changes that agent hooks report print right away.
+Others, such as an ACP agent's state or a session you stop, can wait for a
+recheck that runs every 30 seconds. A state that lasts only a moment can be
+missed.
 
 Forge must be running when you start the command. After the first line, the
 command keeps reconnecting through restarts and outages until you press Ctrl-C.

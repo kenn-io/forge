@@ -314,7 +314,12 @@ func New(deps Deps) *Handler {
 		lifecycleDone:                  make(chan struct{}),
 	}
 	if deps.AgentActivity != nil {
-		deps.AgentActivity.OnStateChange = func() {
+		deps.AgentActivity.OnStateChange = func(agent string) {
+			// Session lists leave out what T3 Code's thread inventory reports, and
+			// one inventory pass can change enough threads to overrun slow clients.
+			if agent == string(localruntime.LaunchTargetT3Code) {
+				return
+			}
 			h.hub.Broadcast(Event{Type: "agent_activity_changed", Data: struct{}{}})
 		}
 	}

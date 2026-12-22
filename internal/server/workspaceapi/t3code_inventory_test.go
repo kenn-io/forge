@@ -541,6 +541,7 @@ func TestMappedT3CodeThreadAnnouncesNewStates(t *testing.T) {
 	f.setThread(f.worktree, map[string]any{"activityRunStatus": "running"})
 	f.pass(t)
 	require.Len(t, f.sessions(t), 1)
+	require.Zero(t, f.announced.Load(), "session lists leave out the snapshot's own report")
 	for _, step := range []struct {
 		name, event string
 		want        int
@@ -548,7 +549,7 @@ func TestMappedT3CodeThreadAnnouncesNewStates(t *testing.T) {
 		{"first report", "UserPromptSubmit", 1},
 		{"working heartbeat", "PostToolUse", 0},
 		{"approval request", "PermissionRequest", 1},
-		{"finished turn, which also ends the snapshot's working report", "Stop", 2},
+		{"finished turn", "Stop", 1},
 		{"session end", "SessionEnd", 1},
 		{"repeated session end", "SessionEnd", 0},
 	} {

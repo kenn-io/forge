@@ -87,10 +87,10 @@ type HookEvent struct {
 type Store struct {
 	root string
 	now  func() time.Time
-	// OnStateChange, when set before the store is used, runs after a session's
-	// report is added, removed or changes state. A repeated state is silent.
-	// It must not call back into the store's writers.
-	OnStateChange func()
+	// OnStateChange, when set before the store is used, runs with the reporting
+	// agent after a session's report is added, removed or changes state. A
+	// repeated state is silent. It must not call back into the store's writers.
+	OnStateChange func(agent string)
 
 	// reportLock is a one-token lock serializing each report's read, merge
 	// and write, so one event's merge can't overwrite another's concurrent
@@ -324,14 +324,14 @@ func (s *Store) remove(agent, sessionID, runtimeSessionKey string) error {
 	}
 	if removed {
 		s.invalidateCache()
-		s.stateChanged()
+		s.stateChanged(agent)
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Store) stateChanged() {
+func (s *Store) stateChanged(agent string) {
 	if s.OnStateChange != nil {
-		s.OnStateChange()
+		s.OnStateChange(agent)
 	}
 }
 
@@ -668,7 +668,7 @@ func (s *Store) writeReport(report Report, previous State) error {
 	}
 	s.invalidateCache()
 	if report.State != previous {
-		s.stateChanged()
+		s.stateChanged(report.Agent)
 	}
 	return nil
 }

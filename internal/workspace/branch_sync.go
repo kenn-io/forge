@@ -25,6 +25,18 @@ type branchUpstream struct {
 	branch string
 }
 
+// refspec maps the upstream branch to its remote-tracking ref.
+func (u branchUpstream) refspec() string {
+	return "+refs/heads/" + u.branch + ":refs/remotes/" + u.remote + "/" + u.branch
+}
+
+// fetchMapping is a command-scoped `git -c` value that lets one command resolve
+// the remote-tracking ref in clones whose saved fetch configuration omits the
+// branch. Git prefers a saved mapping that already covers the branch.
+func (u branchUpstream) fetchMapping() string {
+	return "remote." + u.remote + ".fetch=" + u.refspec()
+}
+
 // networkedBranchGit runs a branch-sync git command that contacts the remote
 // (fetch, push, or ls-remote) in the worktree dir. Successful stdout is used
 // only for explicit read queries and is never returned through the API.
@@ -200,7 +212,7 @@ func pushWorktreeBranch(
 	if err := refreshBranchUpstream(ctx, run, dir, upstream); err != nil {
 		return err
 	}
-	div, err := branchSyncDivergence(ctx, dir)
+	div, err := branchSyncDivergence(ctx, dir, upstream)
 	if err != nil {
 		return err
 	}
@@ -261,10 +273,9 @@ func pushBranch(ctx context.Context, run networkedBranchGit, dir string, upstrea
 	// User-triggered pushes retain mutation authentication.
 	// This command-scoped mapping lets Git update the tracking ref from the
 	// acknowledged push, even for main-only fetch configurations. No extra fetch.
-	fetchMapping := "remote." + upstream.remote + ".fetch=+refs/heads/" + upstream.branch + ":refs/remotes/" + upstream.remote + "/" + upstream.branch
 	if _, err := run(
 		tokenauth.WithMutationAuth(ctx), dir, upstream.remote,
-		"-c", fetchMapping, "push", upstream.remote, "HEAD:"+upstream.branch,
+		"-c", upstream.fetchMapping(), "push", upstream.remote, "HEAD:"+upstream.branch,
 	); err != nil {
 		return fmt.Errorf("git push: %w", err)
 	}
@@ -282,7 +293,7 @@ func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir string)
 	if err := refreshBranchUpstream(ctx, run, dir, upstream); err != nil {
 		return err
 	}
-	div, err := branchSyncDivergence(ctx, dir)
+	div, err := branchSyncDivergence(ctx, dir, upstream)
 	if err != nil {
 		return err
 	}
@@ -292,7 +303,11 @@ func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir string)
 	if div.Behind == 0 {
 		return ErrWorktreeInSync
 	}
-	if _, err := gitCombinedOutput(ctx, dir, "merge", "--ff-only", "@{upstream}"); err != nil {
+	// @{upstream} follows the checked-out branch, so a branch switched during the
+	// fetch cannot be fast-forwarded to this branch's commit.
+	if _, err := gitCombinedOutput(
+		ctx, dir, "-c", upstream.fetchMapping(), "merge", "--ff-only", "@{upstream}",
+	); err != nil {
 		return fmt.Errorf("git merge --ff-only upstream: %w", err)
 	}
 	return nil
@@ -346,15 +361,14 @@ func currentBranchUpstream(ctx context.Context, dir string) (branchUpstream, err
 func refreshBranchUpstream(
 	ctx context.Context, run networkedBranchGit, dir string, upstream branchUpstream,
 ) error {
-	refspec := "+refs/heads/" + upstream.branch + ":refs/remotes/" + upstream.remote + "/" + upstream.branch
-	if _, err := run(ctx, dir, upstream.remote, "fetch", "--prune", upstream.remote, refspec); err != nil {
+	if _, err := run(ctx, dir, upstream.remote, "fetch", "--prune", upstream.remote, upstream.refspec()); err != nil {
 		return fmt.Errorf("git fetch %s %s: %w", upstream.remote, upstream.branch, err)
 	}
 	return nil
 }
 
-func branchSyncDivergence(ctx context.Context, dir string) (Divergence, error) {
-	div, ok, err := WorktreeDivergence(ctx, dir)
+func branchSyncDivergence(ctx context.Context, dir string, upstream branchUpstream) (Divergence, error) {
+	div, ok, err := worktreeDivergenceFrom(ctx, dir, "@{upstream}", "-c", upstream.fetchMapping())
 	if err != nil {
 		return Divergence{}, err
 	}

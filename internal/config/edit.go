@@ -428,8 +428,40 @@ func editValue(line []byte, b any) ([]byte, error) {
 	return []byte(comments(n.Value(), newline(line)) + string(line[:start]) + val + string(line[end:])), nil
 }
 
-// Edit surviving entries in file order. A nested section may follow an
-// unrelated table, so remove only statements belonging to the deleted row.
+func blockStart(data []byte, start int) int {
+	for start > 0 {
+		prev := bytes.LastIndexByte(data[:start-1], '\n') + 1
+		if !bytes.HasPrefix(bytes.TrimSpace(data[prev:start]), []byte("#")) {
+			break
+		}
+		start = prev
+	}
+	return start
+}
+
+// Nested sections can follow unrelated tables. Keep those and all comments.
+func deletedBlock(data []byte, ss []statement, block statement) []byte {
+	var out bytes.Buffer
+	pos := block.start
+	for _, s := range ss {
+		if s.start >= pos && s.end <= block.end && s.key.hasPrefix(block.key) {
+			out.Write(data[pos:s.start])
+			out.WriteString(s.comments)
+			pos = s.end
+		}
+	}
+	out.Write(data[pos:block.end])
+	return out.Bytes()
+}
+
+func renderBlock(data []byte, blocks []statement, key keyPath, old []table, next table, j int, nl string) ([]byte, error) {
+	if j < 0 {
+		return editTOML([]byte("[["+strings.Join(key, ".")+"]]"+nl), key, nil, next)
+	}
+	block := blocks[j]
+	return editTOML(bytes.Clone(data[block.start:block.end]), block.key, old[j], next)
+}
+
 func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]byte, error) {
 	var blocks []statement
 	for _, s := range ss {
@@ -437,6 +469,7 @@ func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]
 			continue
 		}
 		if len(s.key) == len(key) && s.kind == unstable.ArrayTable {
+			s.start = blockStart(data, s.start)
 			blocks = append(blocks, s)
 			key = s.key
 		}
@@ -450,45 +483,40 @@ func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]
 	}
 	matches := matchRows(key[len(key)-1], old, next)
 	var out bytes.Buffer
-	pos := 0
-	for j, block := range blocks {
-		out.Write(data[pos:block.start])
-		pos = block.start
-		if i := slices.Index(matches, j); i >= 0 {
-			row, err := editTOML(bytes.Clone(data[pos:block.end]), block.key, old[j], next[i])
+	pos, i := 0, 0
+	nl := newline(data)
+	for slot := 0; slot <= len(blocks); slot++ {
+		if slot < len(blocks) {
+			block := blocks[slot]
+			out.Write(data[pos:block.start])
+			pos = block.end
+			if !slices.Contains(matches, slot) {
+				out.Write(deletedBlock(data, ss, block))
+				continue
+			}
+		} else if len(blocks) == 0 {
+			out.Write(data)
+			pos = len(data)
+		}
+		// Fill each surviving slot with any insertions and the next matched row.
+		for i < len(matches) {
+			j := matches[i]
+			row, err := renderBlock(data, blocks, key, old, next[i], j, nl)
 			if err != nil {
 				return nil, err
 			}
-			out.Write(row)
-		} else {
-			for _, s := range ss {
-				if s.start >= pos && s.end <= block.end && s.key.hasPrefix(key) {
-					out.Write(data[pos:s.start])
-					out.WriteString(s.comments)
-					pos = s.end
-				}
+			if out.Len() > 0 && out.Bytes()[out.Len()-1] != '\n' {
+				out.WriteString(nl)
 			}
-			out.Write(data[pos:block.end])
+			out.Write(row)
+			if pos < len(data) && !bytes.HasSuffix(row, []byte("\n")) {
+				out.WriteString(nl)
+			}
+			i++
+			if j >= 0 {
+				break
+			}
 		}
-		pos = block.end
-	}
-	if len(blocks) == 0 {
-		out.Write(data)
-		pos = len(data)
-	}
-	nl := newline(data)
-	for i, j := range matches {
-		if j >= 0 {
-			continue
-		}
-		row, err := editTOML([]byte("[["+strings.Join(key, ".")+"]]"+nl), key, nil, next[i])
-		if err != nil {
-			return nil, err
-		}
-		if out.Len() > 0 && out.Bytes()[out.Len()-1] != '\n' {
-			out.WriteString(nl)
-		}
-		out.Write(row)
 	}
 	out.Write(data[pos:])
 	return out.Bytes(), nil

@@ -148,3 +148,16 @@ query_prefix = "search_query: "
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "# model")
 }
+
+func TestSaveAgentOrder(t *testing.T) {
+	const a = "# A\n[[agents]]\nkey='a'\ncommand=['a']\nextra=1\n"
+	const b = "# B\n[[agents]]\nkey='b'\ncommand=['b']\nextra=2\n"
+	path := writeConfig(t, a+b)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	cfg.Agents = []Agent{cfg.Agents[1], {Key: "c", Command: []string{"c"}}, cfg.Agents[0]}
+	require.NoError(t, cfg.Save(path))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, b+"[[agents]]\ncommand = ['c']\nkey = 'c'\nlabel = 'c'\n"+a, string(data))
+}

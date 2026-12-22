@@ -299,11 +299,6 @@
     font-size: var(--font-size-xs);
     white-space: normal;
   }
-  @media (max-width: 640px) {
-    .budget-popover {
-      right: var(--space-2);
-    }
-  }
   .popover-header {
     font-size: var(--font-size-2xs);
     text-transform: var(--label-transform, uppercase);

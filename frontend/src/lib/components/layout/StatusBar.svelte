@@ -468,20 +468,12 @@
       flex-wrap: wrap;
       height: auto;
       min-height: var(--status-bar-height, 24px);
-      row-gap: var(--space-1);
       padding-block: var(--space-2);
       justify-content: space-between;
     }
-    /* Sections keep their content width, so a section on its own line starts
-       at the same left edge as the one above. */
     :global(.kit-status-bar:not(:has(.status-group--yield)) > .kit-status-bar__section) {
       flex: 0 1 auto;
       flex-wrap: wrap;
-      justify-content: flex-start;
-    }
-    /* Line the meters up with the text above, past the button's own padding. */
-    .budget-wrapper:first-child {
-      margin-left: -4px;
     }
     /* Wrapped meters can sit at the left edge, so the quota panel anchors to
        the bar rather than to them. */

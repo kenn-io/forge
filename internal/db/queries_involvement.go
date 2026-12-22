@@ -96,9 +96,9 @@ func viewersByLogin(viewers []RepoViewerLogin) [][]RepoViewerLogin {
 		}
 		i, ok := indexes[viewer.Login]
 		if !ok {
-			i = len(groups)
-			indexes[viewer.Login] = i
-			groups = append(groups, nil)
+			indexes[viewer.Login] = len(groups)
+			groups = append(groups, []RepoViewerLogin{viewer})
+			continue
 		}
 		groups[i] = append(groups[i], viewer)
 	}

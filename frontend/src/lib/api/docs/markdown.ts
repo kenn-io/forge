@@ -4,6 +4,7 @@
 // kit-ui renderMarkdown's extensions/codeFence/data-* hook surface.
 // kit-ui-check-ignore: element-level sanitize hooks exceed kit markdown hooks
 import DOMPurify, { type UponSanitizeElementHook, type UponSanitizeElementHookEvent } from "dompurify";
+import GithubSlugger from "github-slugger";
 // kit-ui-check-ignore: link/image renderer overrides exceed kit markdown hooks
 import { Marked, type MarkedExtension, type Tokens } from "marked";
 // escapeHtml is attribute-safe: it escapes double quotes (and ampersands/
@@ -405,6 +406,8 @@ function wikilinkAnchor(
 }
 
 function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
+  const headings = new GithubSlugger();
+  const heading = document.createElement("template");
   return {
     code(token: Tokens.Code): string | false {
       return mermaidCodeFence(token.text, codeFenceLanguage(token.lang)) ?? false;
@@ -491,7 +494,8 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
     },
     heading(this: { parser: { parseInline: (tokens: Tokens.Generic[]) => string } }, token: Tokens.Heading) {
       const inner = this.parser.parseInline(token.tokens ?? []);
-      const id = slugify(token.text ?? "");
+      heading.innerHTML = inner;
+      const id = headings.slug(heading.content.textContent ?? "");
       const level = Math.min(Math.max(token.depth, 1), 6);
       return `<h${level} id="${escapeHtml(id)}">${inner}</h${level}>`;
     },
@@ -552,14 +556,4 @@ function splitAnchor(href: string): [string, string | undefined] {
   const idx = href.indexOf("#");
   if (idx === -1) return [href, undefined];
   return [href.slice(0, idx), href.slice(idx + 1)];
-}
-
-// Heading id slug. Lowercases, replaces non-alphanumerics with hyphens,
-// trims leading/trailing hyphens. Stable enough for in-page anchors and
-// scroll-spy without depending on the unicode slugifier.
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 }

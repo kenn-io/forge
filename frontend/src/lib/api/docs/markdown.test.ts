@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { renderDocsMarkdown, slugify, splitFrontmatter } from "./markdown";
+import { renderDocsMarkdown, splitFrontmatter } from "./markdown";
 import { buildFolderIndex } from "./folderLinks";
 import type { TreeNode } from "./types";
 
@@ -51,15 +51,20 @@ describe("splitFrontmatter", () => {
   });
 });
 
-describe("slugify", () => {
-  test("produces stable lowercase hyphenated ids", () => {
-    expect(slugify("Hello, World!")).toBe("hello-world");
-    expect(slugify("  Multiple   Spaces  ")).toBe("multiple-spaces");
-    expect(slugify("Already-Slugged")).toBe("already-slugged");
-  });
-});
-
 describe("renderDocsMarkdown", () => {
+  test("assigns GitHub anchors from visible heading text within each document", () => {
+    const html = renderDocsMarkdown(
+      "# Install\n## *Install*\n# Install-1\n# 安装\n# What's [new](guide.md)?",
+      baseOptions,
+    );
+    expect(html).toContain('<h1 id="install">');
+    expect(html).toContain('<h2 id="install-1">');
+    expect(html).toContain('<h1 id="install-1-1">');
+    expect(html).toContain('<h1 id="安装">');
+    expect(html).toContain('<h1 id="whats-new">');
+    expect(renderDocsMarkdown("# Install", baseOptions)).toContain('<h1 id="install">');
+  });
+
   test("strips frontmatter and renders heading with id anchor", () => {
     const html = renderDocsMarkdown("---\ntitle: x\n---\n# Hello World\n", baseOptions);
     expect(html).toContain('<h1 id="hello-world">Hello World</h1>');

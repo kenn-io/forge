@@ -3,6 +3,7 @@ package docs
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -131,6 +132,35 @@ func TestWriteFileAtomic(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(root, "notes/ideas.md"))
 	require.NoError(err)
 	assert.Equal(t, "new body", string(body))
+}
+
+func TestWriteFileConcurrentSavesFromOneVersion(t *testing.T) {
+	r, root := newTestRegistry(t)
+	base := FileDigest([]byte("# Ideas"))
+
+	// One race can pass by luck when the check and the write are split.
+	for range 25 {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "notes/ideas.md"), []byte("# Ideas"), 0o644))
+		start := make(chan struct{})
+		results := make(chan error, 8)
+		for i := range cap(results) {
+			go func() {
+				<-start
+				results <- r.WriteFile("notes", "notes/ideas.md", fmt.Appendf(nil, "save %d", i), base)
+			}()
+		}
+		close(start)
+
+		saved := 0
+		for range cap(results) {
+			if err := <-results; err == nil {
+				saved++
+			} else {
+				require.ErrorIs(t, err, ErrFileChanged)
+			}
+		}
+		require.Equal(t, 1, saved)
+	}
 }
 
 func TestWriteFilePreservesMode(t *testing.T) {

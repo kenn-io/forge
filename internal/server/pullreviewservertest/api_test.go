@@ -1614,6 +1614,76 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	assert.Equal(providerUpdatedAt, freshMR.LastActivityAt)
 }
 
+func TestAPIReviewDraftKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	caps := platform.Capabilities{
+		ReadRepositories:       true,
+		ReadMergeRequests:      true,
+		ReadIssues:             true,
+		ReviewDraftMutation:    true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+	}
+	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
+	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com", RepoPath: "group/project",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "base", "merge-base"))
+
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	comment := func(path, oldPath string) map[string]any {
+		return map[string]any{
+			"body": "Please fix this line.",
+			"range": map[string]any{
+				"path": path, "old_path": oldPath, "side": "right", "line": 1, "new_line": 1,
+				"line_type": "add", "diff_head_sha": "gitlab-head",
+			},
+		}
+	}
+	type filePaths struct {
+		Path    string `json:"path"`
+		OldPath string `json:"old_path"`
+	}
+	want := []filePaths{{" notes.md", " old.md"}, {"notes.md ", "old.md "}, {" ", "  "}}
+	for _, paths := range want {
+		createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment(paths.Path, paths.OldPath))
+		require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+		var created struct {
+			ID string `json:"id"`
+			filePaths
+		}
+		require.NoError(json.NewDecoder(createRR.Body).Decode(&created))
+		assert.Equal(paths, created.filePaths)
+		editRR := testutil.DoJSON(
+			t, srv, http.MethodPatch, basePath+"/comments/"+created.ID, comment(paths.Path, paths.OldPath),
+		)
+		require.Equal(http.StatusOK, editRR.Code, editRR.Body.String())
+	}
+	emptyRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment("", ""))
+	require.Equal(http.StatusBadRequest, emptyRR.Code, emptyRR.Body.String())
+
+	getRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
+	require.Equal(http.StatusOK, getRR.Code, getRR.Body.String())
+	var draft struct {
+		Comments []filePaths `json:"comments"`
+	}
+	require.NoError(json.NewDecoder(getRR.Body).Decode(&draft))
+	assert.Equal(want, draft.Comments)
+
+	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+	require.Len(provider.PublishedReviews, 1)
+	published := make([]filePaths, 0, len(want))
+	for _, comment := range provider.PublishedReviews[0].Comments {
+		published = append(published, filePaths{comment.Range.Path, comment.Range.OldPath})
+	}
+	assert.Equal(want, published)
+}
+
 func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

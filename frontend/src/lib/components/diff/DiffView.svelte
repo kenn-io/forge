@@ -41,7 +41,8 @@
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
-    platformHeadSHA?: string | undefined;
+    /** Newest known head of an open pull request; unset once it is closed. */
+    currentHeadSHA?: string | undefined;
     reviewDraftMutation?: boolean;
     canReplyToThreads?: boolean;
     /** Why review authoring is unavailable despite the provider
@@ -71,7 +72,7 @@
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
-    platformHeadSHA = undefined,
+    currentHeadSHA = undefined,
     reviewDraftMutation = false,
     canReplyToThreads = false,
     reviewUnavailableReason = undefined,
@@ -134,24 +135,27 @@
   const scopeKind = $derived(
     "getScope" in diffStore ? diffStore.getScope().kind : "head",
   );
-  // The pull request can move on while its diff is on screen.
-  const shownHeadOutdated = $derived(
+  // An open pull request can move on while its diff is on screen. The review
+  // stays bound to the shown head, so that unsent text and the scroll position
+  // survive until the reviewer reloads.
+  const reviewHeadSHA = $derived((currentHeadSHA && diff?.diff_head_sha) || diffHeadSHA);
+  const behindHead = $derived(
     scopeKind === "head" &&
+      !!currentHeadSHA &&
       !!diff?.diff_head_sha &&
-      [diffHeadSHA, platformHeadSHA].some((head) => !!head && head !== diff.diff_head_sha),
+      diff.diff_head_sha !== currentHeadSHA,
   );
-  const diffStale = $derived(!!diff?.stale || shownHeadOutdated);
-  let reloadedForHeads = "";
+  const pendingCommentEdits = $derived(diffReviewDraft?.hasPendingCommentEdits() ?? false);
   const reviewEnabled = $derived(
     reviewMode === "enabled" &&
       reviewDraftMutation &&
       supportedReviewActions.length > 0 &&
       scopeKind === "head" &&
-      !!diffHeadSHA &&
-      !diffStale,
+      !!reviewHeadSHA &&
+      !diff?.stale,
   );
   const diffScrollScopeKey = $derived(
-    `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${diffHeadSHA ?? ""}`,
+    `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${reviewHeadSHA ?? ""}`,
   );
   const nextContextPrefetchIdentity = $derived(
     `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${filePreviewGeneration}`,
@@ -174,21 +178,10 @@
   });
 
   $effect(() => {
-    if (!shownHeadOutdated) return;
-    // Once per head: the server can still have only the older diff.
-    const heads = `${number}:${diffHeadSHA ?? ""}:${platformHeadSHA ?? ""}`;
-    if (reloadedForHeads === heads) return;
-    reloadedForHeads = heads;
-    untrack(() => {
-      diffStore.loadDiff(owner, name, number, { provider, platformHost, owner, name, repoPath });
-    });
-  });
-
-  $effect(() => {
     const nextRef = { provider, platformHost, owner, name, repoPath };
     const nextNumber = number;
     const nextReviewEnabled = reviewEnabled;
-    const nextDiffHeadSHA = diffHeadSHA;
+    const nextDiffHeadSHA = reviewHeadSHA;
     untrack(() => {
       diffReviewDraft?.setContext(
         nextRef,
@@ -660,9 +653,17 @@
 </script>
 
 <div class="diff-view">
-  {#if diffStale}
+  {#if diff?.stale || behindHead}
     <div class="stale-banner" role="status">
       Diff may be outdated -- showing changes as of an earlier version of this PR.
+      {#if behindHead}
+        <Button
+          size="sm"
+          title={pendingCommentEdits ? "Save or cancel draft comment edits before reloading" : undefined}
+          disabled={pendingCommentEdits}
+          onclick={() => diffStore.retryDiff()}
+        >Reload</Button>
+      {/if}
     </div>
   {/if}
 
@@ -709,8 +710,8 @@
                 {richPreviewEnabled}
                 {contextExpansionEnabled}
                 {reviewEnabled}
-                canReplyToThreads={canReplyToThreads && !diffStale}
-                {diffHeadSHA}
+                canReplyToThreads={canReplyToThreads && !diff?.stale}
+                diffHeadSHA={reviewHeadSHA}
                 {nativeMultilineRanges}
                 {reviewThreads}
                 virtualizer={diffVirtualizer}
@@ -720,7 +721,7 @@
               {#if reviewWarning}
                 <div class="review-warning">{reviewWarning}</div>
               {/if}
-              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} onjump={jumpToDraftComment} />
+              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} publishBlocked={behindHead} onjump={jumpToDraftComment} />
             {:else if reviewUnavailableReason}
               <div class="review-warning">{reviewUnavailableReason}</div>
             {/if}
@@ -741,6 +742,9 @@
   }
 
   .stale-banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     flex-shrink: 0;
     padding: 6px 16px;
     background: var(--diff-stale-bg);

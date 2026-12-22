@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
+import { prDraftKey, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import {
   createDiffStore,
   type DiffScrollTarget,
@@ -163,16 +164,18 @@ describe("DiffView", () => {
   });
 
   it.each([
-    ["the shown head is current", "head-a", "head-a", "head-a", 0],
-    ["the pull request has a newer diff head", "head-a", "head-b", "head-b", 1],
-    ["only the provider head is newer", "head-a", "head-a", "head-b", 1],
-    ["the diff names no head", undefined, "head-b", "head-b", 0],
+    ["the shown head is current", "head-a", "head-a", "head-a", "head-a", false],
+    ["only the provider head is newer", "head-a", "head-a", "head-b", "head-a", true],
+    ["both heads are newer", "head-a", "head-b", "head-b", "head-a", true],
+    ["the diff names no head", undefined, "head-b", "head-b", "head-b", false],
+    ["the pull request is closed", "head-a", "head-b", undefined, "head-b", false],
   ] as const)(
-    "allows a review only on the current head when %s",
-    async (_name, shownHead, diffHeadSHA, platformHeadSHA, reloads) => {
+    "keeps the review on the shown head when %s",
+    async (_name, shownHead, diffHeadSHA, currentHeadSHA, reviewHead, behind) => {
+      const retryDiff = vi.fn();
       const loadDiff = vi.fn();
       const setContext = vi.fn();
-      const store = makeDiffStore({ loadDiff });
+      const store = makeDiffStore({ loadDiff, retryDiff });
       const shown = store.getDiff()!;
       if (shownHead !== undefined) shown.diff_head_sha = shownHead;
       runtime ??= makeAppRuntime();
@@ -182,10 +185,25 @@ describe("DiffView", () => {
         getWarning: () => null,
         getError: () => null,
         getComments: () => [],
-        getDraft: () => null,
+        getDraft: () => ({ comments: [], supported_actions: ["comment"], native_multiline_ranges: true }),
         isSubmitting: () => false,
         hasPendingCommentEdits: () => false,
       };
+      const repositoryKey = { kind: "id" as const, id: 1001 };
+      const draftKey = prDraftKey(
+        {
+          provider: "github",
+          platformHost: "github.com",
+          owner: "acme",
+          name: "widgets",
+          repoPath: "acme/widgets",
+          repositoryKey,
+        },
+        1,
+        "summary",
+      );
+      writePRDraft(draftKey, "Unsent summary");
+      onTestFinished(() => void takePRDraft(draftKey));
       render(DiffView, {
         props: {
           runtime,
@@ -194,21 +212,24 @@ describe("DiffView", () => {
           owner: "acme",
           name: "widgets",
           repoPath: "acme/widgets",
+          repositoryKey,
           number: 1,
           loadOnMount: false,
           reviewDraftMutation: true,
           supportedReviewActions: ["comment"],
           diffHeadSHA,
-          platformHeadSHA,
+          currentHeadSHA,
         },
         context: new Map<symbol, unknown>([[STORES_KEY, { diff: store, diffReviewDraft }]]),
       });
 
-      await waitFor(() =>
-        expect(setContext).toHaveBeenLastCalledWith(expect.anything(), 1, reloads === 0, diffHeadSHA),
-      );
-      expect(loadDiff).toHaveBeenCalledTimes(reloads);
-      expect(screen.queryAllByText(/^Diff may be outdated/)).toHaveLength(reloads);
+      await waitFor(() => expect(setContext).toHaveBeenLastCalledWith(expect.anything(), 1, true, reviewHead));
+      expect((screen.getByRole("button", { name: "Publish review" }) as HTMLButtonElement).disabled).toBe(behind);
+      expect(loadDiff).not.toHaveBeenCalled();
+      const reload = screen.queryByRole("button", { name: "Reload" });
+      expect(reload !== null).toBe(behind);
+      if (reload !== null) await fireEvent.click(reload);
+      expect(retryDiff).toHaveBeenCalledTimes(behind ? 1 : 0);
     },
   );
 

@@ -193,7 +193,7 @@
       repoPath={pr.repoPath}
       repositoryKey={repositoryKeyFromWire(detail?.repo)}
       diffHeadSHA={detail?.diff_head_sha}
-      platformHeadSHA={detail?.platform_head_sha}
+      currentHeadSHA={detail?.merge_request.State === "open" ? detail.platform_head_sha : undefined}
       capabilities={detail?.repo?.capabilities ?? defaultProviderCapabilities}
       operations={detail?.repo?.operations}
       reviewThreads={reviewThreadsFromEvents(detail?.events)}

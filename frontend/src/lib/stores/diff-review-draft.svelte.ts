@@ -629,15 +629,14 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to publish review draft");
-        const samePull = ref !== null && mutationKey(ref, number) === mutationKey(publishedRef, publishedNumber);
         if (
           isCurrent() ||
-          (samePull &&
-            (failure._tag === "MutationNeedsReview" ||
-              (enabled && providerMutationProblem(failure)?.code === ProblemCodes.mutationOutcomeUnknown)))
+          (providerMutationProblem(failure)?.code === ProblemCodes.mutationOutcomeUnknown &&
+            enabled &&
+            ref !== null &&
+            mutationKey(ref, number) === mutationKey(publishedRef, publishedNumber))
         ) {
-          // The reloaded diff clears the tray error, so a moved head uses the flash.
-          if (failure._tag === "MutationNeedsReview" && isCurrent()) {
+          if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
           } else if (callbacks.onFailure === undefined) {
             showFlash(message, { tone: "danger" });

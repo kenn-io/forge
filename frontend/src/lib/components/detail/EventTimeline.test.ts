@@ -1518,7 +1518,10 @@ describe("EventTimeline", () => {
     expect(screen.queryByRole("button", { name: "Remove from batch" })).toBeNull();
   });
 
-  it("marks the suggestion preview outdated and reloads when the cached diff predates the current head", async () => {
+  it.each([
+    ["reloads", false],
+    ["leaves the diff of an open review alone", true],
+  ] as const)("marks the suggestion preview outdated and %s when the head moved", async (_name, reviewOpen) => {
     const applySuggestion = suggestionResult(true);
     const loadDiff = vi.fn();
     const diffStore = makeDiffStore({
@@ -1567,6 +1570,7 @@ describe("EventTimeline", () => {
             diffReviewDraft: {
               setRouteContext: vi.fn(),
               isSubmitting: () => false,
+              isEnabled: () => reviewOpen,
             },
           },
         ],
@@ -1584,7 +1588,7 @@ describe("EventTimeline", () => {
     expect(batchButton.disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Commit batch" })).toBeNull();
     await waitFor(() => {
-      expect(loadDiff).toHaveBeenCalledTimes(1);
+      expect(loadDiff).toHaveBeenCalledTimes(reviewOpen ? 0 : 1);
     });
   });
 

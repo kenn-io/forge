@@ -139,6 +139,13 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain("blob?path=Projects%2Fa%20b.png");
   });
 
+  test("loads folder links and images with an encoded extension separator", () => {
+    const html = renderDocsMarkdown("[Plot](My%20Plot%2Epng) ![Plot](My%20Plot%2Epng)", baseOptions);
+    const url = "/api/v1/docs/folders/notes/blob?path=Projects%2FMy%20Plot.png";
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`src="${url}"`);
+  });
+
   test("loads assets whose encoded names resemble URLs", () => {
     const html = renderDocsMarkdown("[x](http%3Anote.png) ![x](http%3Anote.png)", baseOptions);
     const url = "/api/v1/docs/folders/notes/blob?path=Projects%2Fhttp%3Anote.png";

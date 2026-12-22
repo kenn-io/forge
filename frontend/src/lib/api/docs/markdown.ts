@@ -235,7 +235,7 @@ function wikilinkExtension(options: DocsMarkdownOptions, imageToken: string) {
         // Treat ![[image.png]] as an inline image embed against the folder.
         // Match the standard markdown image renderer's perf attributes so
         // long folder notes don't load all images at once.
-        if (!isAssetRef(parsed.target)) {
+        if (isExternal(parsed.target) || !isAssetRef(parsed.target)) {
           return escapeHtml(parsed.alias ?? parsed.target);
         }
         const src = options.buildBlobURL(options.folderID, parsed.target);
@@ -460,7 +460,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       }
       // Asset link or unknown — route through the blob endpoint so users
       // can click through to images/files referenced inline.
-      if (isAssetRef(rawPath)) {
+      if (isAssetRef(bare)) {
         const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
         const url = options.buildBlobURL(options.folderID, path);
         return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
@@ -490,7 +490,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       }
       const [rawPath] = splitAnchor(href);
       const bare = decodePath(rawPath);
-      if (!isAssetRef(rawPath)) {
+      if (!isAssetRef(bare)) {
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(href)}" alt="${alt}" ${imgAttrs}${title}>`;
       }
       const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
@@ -543,11 +543,7 @@ function cleanURIForScheme(href: string): string {
   return href.replace(/[\t\n\r]/g, "").trim();
 }
 
-// Only treat hrefs that clearly point at folder-bundled assets as blobs.
-// Bare external-looking paths are passed through unchanged so we don't
-// accidentally hijack them.
 function isAssetRef(href: string): boolean {
-  if (isExternal(href)) return false;
   return /\.(png|jpe?g|gif|webp)$/i.test(href);
 }
 

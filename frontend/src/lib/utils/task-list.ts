@@ -42,7 +42,7 @@ interface TaskSource {
 
 function holdsHtmlBlock(token: Tokens.Generic): boolean {
   if (token.type === "html" && token["block"] === true) return true;
-  const children: Tokens.Generic[] = token["items"] ?? token.tokens ?? [];
+  const children = (token["items"] ?? token.tokens ?? []) as Tokens.Generic[];
   return children.some(holdsHtmlBlock);
 }
 

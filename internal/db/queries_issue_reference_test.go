@@ -108,6 +108,29 @@ func TestIssueReferenceCitesTheLatestEventInAnyWriteOrder(t *testing.T) {
 	}
 }
 
+func TestIssueReferencesAcrossARenameMakeOneLink(t *testing.T) {
+	t.Parallel()
+
+	database := dbtest.Open(t)
+	repoID := observeRenameTestRepo(t, database, renameTestRef(platform.KindGitHub, "alpha"))
+	mrID, _ := seedRenameTestMR(t, database, repoID, 7)
+	issueID := seedReferenceTestIssue(t, database, repoID)
+	write := func(key string, hour int, name string) {
+		t.Helper()
+		require.NoError(t, database.UpsertIssueEvents(t.Context(), []db.IssueEvent{
+			referenceTestEvent(issueID, key, renameTestTime.Add(time.Duration(hour)*time.Hour), name, 42),
+		}))
+	}
+	write("z-before", 1, "alpha")
+	require.Equal(t, repoID, observeRenameTestRepo(t, database, renameTestRef(platform.KindGitHub, "zulu")))
+	write("a-after", 2, "zulu")
+
+	links := loadReferenceLinks(t, database, []int64{repoID}, mrID)
+	require.Len(t, links, 1)
+	assert.Equal(t, "a-after", links[0].EventKey)
+	assert.Equal(t, renameTestTime.Add(2*time.Hour), links[0].ObservedAt.UTC())
+}
+
 func TestIssueReferenceResolvesItsSourceRepositoryByID(t *testing.T) {
 	t.Parallel()
 

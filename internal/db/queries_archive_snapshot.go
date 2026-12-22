@@ -81,6 +81,8 @@ func LoadArchiveSnapshotRepository(ctx context.Context, tx *sql.Tx, identity Rep
 // A reference records the repository that held its source route when it was
 // observed, and links only to that repository's pull. Routes never decide the
 // link, so renames keep it and a later occupant of the route never gains it.
+// References stored under a former and a current route make one link, which
+// cites the latest event.
 const archiveSnapshotLinks = `link_candidates AS (
  SELECT f.*, p.id AS merge_request_id
  FROM forge_issue_pr_references f
@@ -89,9 +91,11 @@ const archiveSnapshotLinks = `link_candidates AS (
  JOIN pulls p ON p.repo_id = f.source_repo_id AND p.number = f.source_number
 ), links AS (
  SELECT * FROM (
- SELECT *, ROW_NUMBER() OVER (PARTITION BY issue_id,merge_request_id,observed_event_key
- ORDER BY observed_at DESC,source_url) AS reference_rank
- FROM link_candidates
+ SELECT *, ROW_NUMBER() OVER (PARTITION BY issue_id,merge_request_id
+ ORDER BY COALESCE((SELECT e.created_at FROM forge_issue_events e
+  WHERE e.issue_id=c.issue_id AND e.dedupe_key=c.observed_event_key),observed_at) DESC,
+ observed_event_key DESC,source_url) AS reference_rank
+ FROM link_candidates c
  ) WHERE reference_rank=1
 )`
 

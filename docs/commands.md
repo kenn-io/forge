@@ -22,8 +22,12 @@ kenn-forge embeddings local --embedding-server http://127.0.0.1:8000/v1 --embedd
 ```
 
 Setup asks for confirmation before downloading files, before replacing a shared
-embedding server that lists Forge, and before switching to the built-in server.
-After it finishes, restart Forge to apply the new settings.
+embedding server that lists Forge, before switching to a named embedding
+server, and before switching to the built-in server. Pass `--embedding-server`,
+`--embedding-model`, and `--embedding-dimensions` together to point Forge at a
+custom embedding server; the command validates the settings before writing and
+re-enables search by meaning if it was turned off. After setup finishes,
+restart Forge to apply the new settings.
 
 ## Manage the daemon
 
@@ -82,8 +86,14 @@ You can query and sync Forge data from the CLI with `activity`, `issues`,
 kenn-forge pulls --help
 kenn-forge repos
 kenn-forge repos summaries
+kenn-forge workspaces targets ID
+kenn-forge workspaces agent-sessions ID
 kenn-forge sync --help
 ```
+
+`workspaces get ID` reads one workspace, `workspaces targets ID` lists its
+owning item and tracked targets, and `workspaces agent-sessions ID` lists live
+coding sessions that have reported in that workspace.
 
 By default, `pulls` and `issues` print summaries capped at 50 results and write
 a hint to stderr when more items match. To get full API records 50 at a time,
@@ -93,7 +103,9 @@ To return every match, add `--limit 0`.
 Pull summaries include `number`, `repo`, `title`, `author`, `state`,
 `is_draft`, `ci_status`, `review_decision`, `last_activity_at`, and `url`.
 Issue summaries include `number`, `repo`, `title`, `author`, `state`,
-`last_activity_at`, and `url`. In both, the `repo` object includes `provider`,
+`last_activity_at`, and `url`. When an item has a linked workspace, both
+summaries also include `workspace` with its `id`, `status`, and optional
+`agent_state`. In both, the `repo` object includes `provider`,
 `platform_host`, `owner`, and `name`. JSON, YAML, and JSONL output all print
 these summaries. If a script reads bodies or other full-record fields, pass
 `--full`. If it needs every match, pass `--limit 0` as well.

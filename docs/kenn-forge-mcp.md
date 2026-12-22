@@ -244,7 +244,17 @@ activity, use `kenn_forge_search_items`. Candidate output defaults to 25 items
 and never exceeds 100. With `semantic: true`, it ranks items by how closely
 their titles, descriptions, and comments match the query instead of matching
 its text; this requires [semantic search](configuration.md#semantic-search)
-to be configured.
+to be configured. `kenn_forge_search_items`,
+`kenn_forge_find_review_candidates`, `kenn_forge_list_pull_contexts`, and
+`kenn_forge_get_item_context` include each item's linked workspace and its
+reported `agent_state` when a live agent session has reported one.
+
+`kenn_forge_get_item_context` also returns the opaque `platform_external_id`
+when available (scope it to provider, host, repository, and item type). For
+pull requests, pass `include_review_evidence: true` to include cached review
+threads in `review_evidence` (`read_supported`, `incomplete`, and each thread's
+`id`, `diff_head_sha`, `resolved` state, and `revision` relative to the cached
+head: `current`, `stale`, or `unknown`).
 
 `kenn_forge_list_pull_contexts` keeps aggregate CI status and omits completed
 `success`, `neutral`, and `skipped` checks by default. To see every check, pass
@@ -259,8 +269,11 @@ also reports `merge_queue_target` when merging the pull request would add it to
 a queue. These tools return the queue state Forge last synced and never add to
 or remove from a queue.
 
-Diff files produced by `kenn_forge_get_item_diff` are temporary files on the
-daemon host. Forge keeps the most recently requested files within the
+`kenn_forge_get_item_diff` returns `diff_head_sha`, `diff_base_sha`, and
+`merge_base_sha` from the same cached snapshot used for the summary or exported
+patch. Diff files produced when `emit_diff_file: true` is set include a
+`diff_file.sha256` checksum and are stored as temporary files on the daemon
+host. Forge keeps the most recently requested files within the
 `[mcp].diff_cache_mb` limit, which defaults to 128 MiB, and may delete older
 files before daemon shutdown.
 
@@ -314,6 +327,11 @@ predate the read time in `observed_at`. A missing `state` means that no matching
 report remains, not that the agent never reported. If the workspace has
 `incomplete=true`, some reports could not be read or it has no recorded worktree
 path. In either case, do not assume the agent is idle.
+
+Outside Forge ACP sessions, `kenn_forge_list_workspace_targets` also accepts a
+repository-qualified pull request or issue in `item` instead of `workspace_id`
+to find visible local workspaces linked by `owner`, `branch` (associated pull
+request), or `tracked` link.
 
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live

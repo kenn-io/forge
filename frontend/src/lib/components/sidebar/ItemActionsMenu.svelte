@@ -411,11 +411,15 @@
       membership = {
         ...membership,
         loading: refreshing.size > 0,
-        error: refreshFailed ? "Could not load repository labels, so labels can only be removed." : "",
+        error: refreshFailed ? "Could not load some repository labels, so those repositories only get removals." : "",
         options: [...byName.values()]
           .map(labelOption)
           .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" })),
-        catalogs: new Map([...loaded].map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))])),
+        catalogs: new Map(
+          [...loaded]
+            .filter(([repo]) => !refreshing.has(repo))
+            .map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))]),
+        ),
       };
     };
     membershipLoad?.interrupt();
@@ -467,7 +471,7 @@
             membership = {
               ...membership,
               loading: false,
-              error: "Could not load repository labels, so labels can only be removed.",
+              error: "Could not load some repository labels, so those repositories only get removals.",
             };
           }
         },

@@ -222,10 +222,10 @@ func (p keyPath) hasPrefix(q keyPath) bool {
 }
 
 func sameKey(parent keyPath, a, b string) bool {
-	if len(parent) > 0 && (strings.EqualFold(parent[len(parent)-1], "env") || strings.EqualFold(parent[len(parent)-1], "acp_options")) {
-		return a == b
+	if len(parent) > 0 && strings.EqualFold(parent[len(parent)-1], "acp_options") {
+		return strings.TrimSpace(a) == strings.TrimSpace(b)
 	}
-	return strings.EqualFold(a, b)
+	return a == b || (len(parent) == 0 || !strings.EqualFold(parent[len(parent)-1], "env")) && strings.EqualFold(a, b)
 }
 
 func changes(old, next table) []string {

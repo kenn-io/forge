@@ -220,3 +220,21 @@ func TestEditorLocation(t *testing.T) {
 func TestRepositoryPathIdentity(t *testing.T) {
 	assert.False(t, sameRow("repos", table{"name": "x", "repo_path": "one"}, table{"name": "x", "repo_path": "two"}))
 }
+
+func TestSaveNormalizedACPOption(t *testing.T) {
+	for _, model := range []string{"", "fast"} {
+		path := writeConfig(t, "[[quick_actions]]\nlabel='Triage'\nagent='opencode'\nprompt='triage'\n[quick_actions.acp_options]\n' model '='deep'\n")
+		cfg, err := Load(path)
+		require.NoError(t, err)
+		options := cfg.QuickActions[0].ACPOptions
+		if model == "" {
+			delete(options, "model")
+		} else {
+			options["model"] = model
+		}
+		require.NoError(t, cfg.Save(path))
+		saved, err := Load(path)
+		require.NoError(t, err)
+		assert.Equal(t, model, saved.QuickActions[0].ACPOptions["model"])
+	}
+}

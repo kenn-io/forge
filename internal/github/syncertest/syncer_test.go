@@ -77,7 +77,7 @@ func (m *mockClient) GetRepository(
 }
 
 func (m *mockClient) GetRepositoryByID(
-	ctx context.Context, _ string, id int64,
+	ctx context.Context, _, _ string, id int64,
 ) (*gh.Repository, error) {
 	m.reposByIDMu.Lock()
 	route, ok := m.reposByID[id]

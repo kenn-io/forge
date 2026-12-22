@@ -109,6 +109,7 @@ export interface IssuesStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   getPage?: () => string;
   supportsIssuePRReferences?: () => boolean;
   onDetailSynchronized?: () => void;
@@ -304,6 +305,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     return searchQuery;
   }
 
+  const getEffectiveIssueSearchQuery = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
+
   const visibleIssuesByRepo = $derived.by(() => {
     const map = new Map<string, Issue[]>();
     for (const issue of labelFilteredIssues) {
@@ -496,6 +500,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
 
   function listQuery(params?: IssuesParams): IssuesParams {
     const globalRepo = getGlobalRepo();
+    const effectiveSearch = getEffectiveIssueSearchQuery();
     const query: IssuesParams = {
       state: filterState,
       ...(globalRepo !== undefined && { repo: globalRepo }),
@@ -510,7 +515,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       ...(workspace === "require" && { has_workspace: true }),
       ...(workspace === "exclude" && { no_workspace: true }),
       ...labelFilterParams(labelFilters),
-      ...(searchQuery !== undefined && { q: searchQuery }),
+      ...(effectiveSearch !== undefined && { q: effectiveSearch }),
       ...params,
     };
     return paging.withLimit(query);
@@ -2300,6 +2305,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     setWorkspace,
     canFilterReferencedByPR,
     getIssueSearchQuery,
+    getEffectiveIssueSearchQuery,
     setIssueSearchQuery,
     searchTextChanged: emptySearch.textChanged,
     getIssueFilterState,

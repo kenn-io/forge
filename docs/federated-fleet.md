@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Federated Forge"
+description: "With a Kenn Forge fleet, you can manage several development machines from one shared interface while leaving every repository, worktree, and agent session on the machine where it runs."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:36:52Z" }
+---
+
 # Federated Forge
 
 With a Kenn Forge fleet, you can manage several development machines from one
@@ -775,6 +782,33 @@ from the hub, two from a spoke.
 
 If the hub goes down, a spoke still works for its own workspaces, though it
 cannot reach other members' workspaces or show current hub-owned provider data.
+
+### Check workload and host readings
+
+Before you choose a machine, run `kenn-forge fleet capacity`. It shows this
+machine; add `--include-peers` for every machine this Forge can see, and
+`--json` for scripts. The first table lists whether you can write workspaces,
+create worktrees and start sessions, and how many Forge sessions are running
+or starting. A `?` workload (`null` in JSON) means Forge cannot see that
+machine's work: it is offline, or it is one of the hub's devboxes viewed from
+a spoke.
+
+CPU, load and memory readings are off by default. A Linux or macOS hub or
+spoke can share its own with everyone who can see it in the fleet. Add this to
+the `[fleet]` section of its config, where Fleet must already be enabled:
+
+```toml
+report_host_capacity = true
+```
+
+The readings cover the whole host, so container limits can be lower. Forge
+never uses them to pick a machine. A metric the machine cannot measure shows
+as `?`.
+
+`readAt` is when the command read the snapshot, and `sampledAt` is when the
+machine took the sample by its own clock. A sample more than 30 seconds old is
+marked `stale`, and one more than five seconds ahead is marked `future`, which
+usually means the clocks disagree.
 
 ### Choose where new workspaces run
 

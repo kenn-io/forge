@@ -106,6 +106,7 @@ func newFleetCommand(options fleetCLIOptions) *cobra.Command {
 		Args: cobra.NoArgs, SilenceErrors: true, SilenceUsage: true,
 	}
 	cmd.AddCommand(
+		newFleetCapacityCommand(options),
 		newFleetSetupCommand(options),
 		newFleetEnrollmentTokenCommand(options),
 		newFleetJoinCommand(options),

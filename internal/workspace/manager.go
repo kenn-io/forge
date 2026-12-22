@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -3607,7 +3608,10 @@ func validateLocalBranchName(
 // Delete tears down a workspace: kills tmux, removes the git
 // worktree and branch, and deletes the DB record.
 // If force is false and the worktree has uncommitted changes,
-// it returns the dirty file list without deleting.
+// it returns the dirty file list without deleting. It checks
+// before stopping anything and again right before removing the
+// worktree, so files saved or commits made during shutdown are
+// kept too.
 //
 // beforeDestructive is invoked after the dirty preflight passes
 // (or is skipped because force=true) and before any destructive
@@ -3629,9 +3633,15 @@ func (m *Manager) Delete(
 		return nil, ErrWorkspaceNotFound
 	}
 
+	var before map[string]string
 	if !force {
+		var refsErr error
+		before, refsErr = removedRefs(ctx, ws)
 		if files := m.unforcedDeleteBlockers(ctx, ws); len(files) > 0 {
 			return files, nil
+		}
+		if refsErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
+			return nil, refsErr
 		}
 	}
 
@@ -3648,7 +3658,10 @@ func (m *Manager) Delete(
 			return nil, err
 		}
 	}
-	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws); err != nil {
+	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, before); err != nil {
+		if late, ok := errors.AsType[*dirtyWorktreeError](err); ok {
+			return late.files, nil
+		}
 		return nil, err
 	}
 
@@ -3660,6 +3673,35 @@ func (m *Manager) Delete(
 	return nil, nil
 }
 
+// dirtyWorktreeError reports work found right before removal.
+type dirtyWorktreeError struct{ files []string }
+
+func (e *dirtyWorktreeError) Error() string {
+	return "worktree has uncommitted changes: " + strings.Join(e.files, ", ")
+}
+
+// removedRefs returns the commits named by what deleting ws removes: the
+// checkout's HEAD and its branches. A missing ref maps to "". The map is never
+// nil.
+func removedRefs(ctx context.Context, ws *Workspace) (map[string]string, error) {
+	refs := map[string]string{}
+	if ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
+		return refs, nil
+	}
+	names := []string{"HEAD"}
+	for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
+		names = append(names, "refs/heads/"+branch.Name)
+	}
+	for _, name := range names {
+		sha, _, err := gitRefSHA(ctx, ws.WorktreePath, name)
+		if err != nil {
+			return refs, fmt.Errorf("read workspace %s: %w", name, err)
+		}
+		refs[name] = sha
+	}
+	return refs, nil
+}
+
 // unforcedDeleteBlockers lists what makes a delete without force keep the
 // workspace. Empty means the delete goes ahead.
 func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []string {
@@ -3667,7 +3709,7 @@ func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []s
 	if ws.ExternalWorktree {
 		return nil
 	}
-	files, err := dirtyFiles(ctx, ws.WorktreePath)
+	files, err := dirtyFiles(ctx, ws.WorktreePath, true)
 	if err != nil && !m.rexCheckoutRolledBack(ctx, ws) {
 		// Worktree may be missing/corrupt — surface as a
 		// dirty-state response so the UI can offer force-delete.
@@ -3807,8 +3849,10 @@ func (m *Manager) markRetryStarted(
 	)
 }
 
+// cleanupWorkspaceArtifactsForDelete takes the removedRefs read before the
+// delete stopped anything. A nil before forces the removal.
 func (m *Manager) cleanupWorkspaceArtifactsForDelete(
-	ctx context.Context, ws *Workspace,
+	ctx context.Context, ws *Workspace, before map[string]string,
 ) error {
 	if err := m.cleanupTmuxSession(ctx, ws); err != nil {
 		return err
@@ -3841,12 +3885,12 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 	}
 
 	return m.withRepoLockForGitDir(ctx, gitDir, func(scope *worktree.Scope) error {
-		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, ws)
+		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, ws, before)
 	})
 }
 
 func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
-	ctx context.Context, scope *worktree.Scope, ws *Workspace,
+	ctx context.Context, scope *worktree.Scope, ws *Workspace, before map[string]string,
 ) error {
 	state, err := scope.InspectRegistration(ctx, ws.WorktreePath)
 	if err != nil {
@@ -3855,10 +3899,34 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	if state.Symlink {
 		return nil
 	}
+	branches := workspaceRemovalBranches(ws, ws.WorkspaceBranch)
+	for i := range branches {
+		// Removal keeps a branch that moved after the delete started.
+		branches[i].ExpectedOID = before["refs/heads/"+branches[i].Name]
+	}
 	if state.Live {
+		if before != nil {
+			files := m.unforcedDeleteBlockers(ctx, ws)
+			after, err := removedRefs(ctx, ws)
+			if err != nil && len(files) == 0 {
+				return err
+			}
+			for _, ref := range slices.Sorted(maps.Keys(after)) {
+				// A renamed or deleted branch puts nothing at risk by itself.
+				vanished := after[ref] == "" && ref != "HEAD"
+				if after[ref] != before[ref] && !vanished {
+					files = append(files, fmt.Sprintf("(%s moved to %.7s while sessions were stopping; deleting may lose new commits)", ref, after[ref]))
+					break
+				}
+			}
+			if len(files) > 0 {
+				return &dirtyWorktreeError{files: files}
+			}
+		}
+		// An unforced Git removal would refuse clean initialized submodules.
 		result, err := scope.Remove(ctx, worktree.RemovalRequest{
 			Path: ws.WorktreePath, Force: true, Authority: worktree.ExactRegisteredPath,
-			Branches: workspaceRemovalBranches(ws, ws.WorkspaceBranch),
+			Branches: branches,
 		})
 		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok && condition.Reason == worktree.ReasonLocked {
 			unlock := shellquote.Join("git", "worktree", "unlock", ws.WorktreePath)
@@ -3875,7 +3943,7 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	if _, err := scope.PruneRegistration(ctx, ws.WorktreePath); err != nil {
 		return err
 	}
-	for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
+	for _, branch := range branches {
 		if _, err := scope.RemoveBranch(ctx, branch); err != nil {
 			slog.Warn("workspace branch delete failed", "branch", branch.Name, "err", err)
 		}
@@ -5934,12 +6002,20 @@ func runBuiltCmd(ctx context.Context, cmd *exec.Cmd) error {
 }
 
 // dirtyFiles returns the list of uncommitted files in a worktree.
+// showHidden also lists untracked files and submodule changes that the
+// repository's settings keep out of everyday status output.
 func dirtyFiles(
-	ctx context.Context, worktreePath string,
+	ctx context.Context, worktreePath string, showHidden bool,
 ) ([]string, error) {
-	cmd := workspaceGitCommand(
-		ctx, "", "-C", worktreePath, "status", "--porcelain=v1", "-z",
-	)
+	args := []string{"-C", worktreePath, "status", "--porcelain=v1", "-z"}
+	if showHidden {
+		// Git passes -c, but not --untracked-files, on to submodules.
+		args = []string{
+			"-C", worktreePath, "-c", "status.showUntrackedFiles=normal",
+			"status", "--porcelain=v1", "-z", "--ignore-submodules=none",
+		}
+	}
+	cmd := workspaceGitCommand(ctx, "", args...)
 	out, err := procutil.Output(
 		ctx, cmd, "git subprocess capacity",
 	)

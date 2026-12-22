@@ -49,9 +49,7 @@ func (m *Manager) DiffFiles(
 	})
 	wg.Go(func() {
 		numstatOut, numstatErr = m.git(ctx, clonePath,
-			DiffArgs("--numstat", "-z", "-M", "-C",
-				"--end-of-options", mergeBase, headSHA,
-			)...,
+			diffNumstatArgs(mergeBase, headSHA)...,
 		)
 	})
 	wg.Wait()
@@ -71,6 +69,7 @@ func (m *Manager) DiffFiles(
 		if count, ok := counts[files[i].Path]; ok {
 			files[i].Additions = count.additions
 			files[i].Deletions = count.deletions
+			files[i].IsBinary = count.binary
 		}
 		if files[i].Hunks == nil {
 			files[i].Hunks = []Hunk{}
@@ -117,6 +116,7 @@ func compareDiffFilePaths(left string, right string) int {
 type numstatCount struct {
 	additions int
 	deletions int
+	binary    bool
 }
 
 func parseNumstatZ(data []byte) map[string]numstatCount {
@@ -146,6 +146,7 @@ func parseNumstatZ(data []byte) map[string]numstatCount {
 		counts[path] = numstatCount{
 			additions: parseNumstatInt(fields[0]),
 			deletions: parseNumstatInt(fields[1]),
+			binary:    fields[0] == "-",
 		}
 	}
 	return counts
@@ -174,14 +175,14 @@ func (m *Manager) Diff(
 		return nil, err
 	}
 
-	// The whitespace-only set, the --raw file list, and the patch all read
-	// the same fixed trees and never each other's output, so run them
-	// together. Errors are reported in the order the steps are listed.
+	// The whitespace-only set, the --raw file list, the patch, and the
+	// numstat all read the same fixed trees and never each other's output, so
+	// run them together. Errors are reported in the order the steps are listed.
 	var (
-		wsFiles                 map[string]bool
-		rawOut, patchOut        []byte
-		wsErr, rawErr, patchErr error
-		wg                      sync.WaitGroup
+		wsFiles                             map[string]bool
+		rawOut, patchOut, numstatOut        []byte
+		wsErr, rawErr, patchErr, numstatErr error
+		wg                                  sync.WaitGroup
 	)
 	// Step 1: Whitespace-only files (also gives the count).
 	wg.Go(func() {
@@ -201,6 +202,12 @@ func (m *Manager) Diff(
 		patchArgs = append(patchArgs, "--end-of-options", mergeBase, headSHA)
 		patchOut, patchErr = m.git(ctx, clonePath, patchArgs...)
 	})
+	// Step 4: Get the binary flags DiffFiles reports. The patch has no binary
+	// marker for a pure rename or mode change, and go-diff drops the marker
+	// when the mode changes too.
+	wg.Go(func() {
+		numstatOut, numstatErr = m.git(ctx, clonePath, diffNumstatArgs(mergeBase, headSHA)...)
+	})
 	wg.Wait()
 	if wsErr != nil {
 		return nil, fmt.Errorf("whitespace count: %w", wsErr)
@@ -211,14 +218,21 @@ func (m *Manager) Diff(
 	if patchErr != nil {
 		return nil, fmt.Errorf("git diff patch: %w", patchErr)
 	}
+	if numstatErr != nil {
+		return nil, fmt.Errorf("git diff --numstat: %w", numstatErr)
+	}
 	wsCount := len(wsFiles)
 
 	files := ParsePatch(patchOut, ParseRawZ(rawOut))
 	if files == nil {
 		files = []DiffFile{}
 	}
+	counts := parseNumstatZ(numstatOut)
+	for i := range files {
+		files[i].IsBinary = counts[files[i].Path].binary
+	}
 
-	// Step 4: Tag or drop whitespace-only modifications.
+	// Step 5: Tag or drop whitespace-only modifications.
 	// In default mode they stay in the list and get tagged so the UI can
 	// surface them; in hide mode they leave the list entirely. Both modes
 	// need this server-side filter because git before 2.50 doesn't honor
@@ -320,9 +334,13 @@ func (m *Manager) whitespaceOnlyFiles(
 
 func diffRawArgs(mergeBase, headSHA string, hideWhitespace bool) []string {
 	args := AddDiffWhitespaceFlag(DiffArgs(
-		"--raw", "-z", "-M", "-C",
+		"--raw", "--no-abbrev", "-z", "-M", "-C",
 	), hideWhitespace)
 	return append(args, "--end-of-options", mergeBase, headSHA)
+}
+
+func diffNumstatArgs(mergeBase, headSHA string) []string {
+	return DiffArgs("--numstat", "-z", "-M", "-C", "--end-of-options", mergeBase, headSHA)
 }
 
 func diffRawNoRenameArgs(mergeBase, headSHA string, hideWhitespace bool) []string {
@@ -334,11 +352,15 @@ func diffRawNoRenameArgs(mergeBase, headSHA string, hideWhitespace bool) []strin
 
 // DiffArgs builds a git diff argument list with external diff drivers and
 // textconv filters disabled, so repo-local config can never execute commands
-// during diff generation. All diff invocations, including the worktree diffs
-// in internal/workspace, must build their arguments through this helper.
+// during diff generation. It also fixes the color, path prefixes, path quoting
+// and submodule format ParsePatch expects, which Git config can change;
+// --default-prefix needs Git 2.41.
+// All diff invocations, including the worktree diffs in internal/workspace,
+// must build their arguments through this helper.
 func DiffArgs(args ...string) []string {
-	result := make([]string, 0, len(args)+3)
-	result = append(result, "diff", "--no-ext-diff", "--no-textconv")
+	result := make([]string, 0, len(args)+9)
+	result = append(result, "-c", "core.quotePath=true", "diff", "--no-ext-diff", "--no-textconv",
+		"--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short")
 	return append(result, args...)
 }
 

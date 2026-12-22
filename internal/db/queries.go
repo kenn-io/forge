@@ -39,6 +39,20 @@ func (d *DB) activityPageWalks(ctx context.Context, table, activity string, repo
 	return err == nil && matched >= limit+offset
 }
 
+func titleContainsCondition(column, raw string) (string, []any) {
+	terms := strings.Fields(raw)
+	if len(terms) == 0 {
+		return "", []any{}
+	}
+	parts := make([]string, 0, len(terms))
+	args := make([]any, 0, len(terms))
+	for _, term := range terms {
+		parts = append(parts, "instr("+casefoldSQLFunction+"("+column+"), "+casefoldSQLFunction+"(?)) > 0")
+		args = append(args, term)
+	}
+	return "(" + strings.Join(parts, " AND ") + ")", args
+}
+
 // listSearchCondition returns a SQL condition and args for a free-text search.
 // Unquoted whitespace-separated terms are ANDed; negated terms (see
 // ParseSearchQuery) must match none of the searched fields. Within each term,
@@ -1659,7 +1673,14 @@ func upsertMergeRequestSnapshot(
 		                                THEN excluded.deletions
 		                                ELSE forge_merge_requests.deletions END,
 		    files_changed        = COALESCE(excluded.files_changed, forge_merge_requests.files_changed),
-		    merge_commit_sha     = COALESCE(NULLIF(excluded.merge_commit_sha, ''), forge_merge_requests.merge_commit_sha),
+		    -- Before a merge this can hold GitHub's test merge, so only a stored
+		    -- merge keeps its SHA when the response omits it.
+		    merge_commit_sha     = CASE
+		                               WHEN excluded.merge_commit_sha = ''
+		                                    AND (forge_merge_requests.state = 'merged' OR forge_merge_requests.merged_at IS NOT NULL)
+		                               THEN forge_merge_requests.merge_commit_sha
+		                               ELSE excluded.merge_commit_sha
+		                           END,
 		    comment_count        = excluded.comment_count,
 		    review_decision      = excluded.review_decision,
 		    review_decision_observed_at = excluded.review_decision_observed_at,
@@ -2179,9 +2200,9 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		conds = []string{exactItemKeysCondition("forge_merge_requests", "p", conds)}
 	}
 	filterCondStart, filterArgStart := len(conds), len(args)
-	if opts.TitleContains != "" {
-		conds = append(conds, "instr("+casefoldSQLFunction+"(p.title), "+casefoldSQLFunction+"(?)) > 0")
-		args = append(args, opts.TitleContains)
+	if cond, condArgs := titleContainsCondition("p.title", opts.TitleContains); cond != "" {
+		conds = append(conds, cond)
+		args = append(args, condArgs...)
 	}
 	if opts.Label != "" {
 		conds = append(conds, `EXISTS (
@@ -2372,6 +2393,49 @@ func (d *DB) UpsertMREvents(ctx context.Context, events []MREvent) error {
 	})
 }
 
+// AddPostedMRComment stores a comment that Forge just posted and counts it on
+// its merge request, whose comment_count otherwise changes only with a sync.
+func (d *DB) AddPostedMRComment(ctx context.Context, event MREvent) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		return addPostedCommentTx(ctx, tx, "forge_merge_requests", "forge_mr_events", "merge_request_id",
+			event.MergeRequestID, event.DedupeKey,
+			func() error { return upsertMREventsTx(ctx, tx, []MREvent{event}) })
+	})
+}
+
+// AddPostedIssueComment is AddPostedMRComment for an issue.
+func (d *DB) AddPostedIssueComment(ctx context.Context, event IssueEvent) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		return addPostedCommentTx(ctx, tx, "forge_issues", "forge_issue_events", "issue_id",
+			event.IssueID, event.DedupeKey,
+			func() error { return upsertIssueEventsTx(ctx, tx, []IssueEvent{event}) })
+	})
+}
+
+// addPostedCommentTx adds to the stored count instead of recounting the events,
+// because the item's earlier comments may not have been fetched yet. A sync can
+// store and count the comment first, and then it is not counted again.
+func addPostedCommentTx(
+	ctx context.Context, tx *sql.Tx,
+	parentTable, eventTable, parentColumn string, parentID int64, dedupeKey string,
+	store func() error,
+) error {
+	var added int
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`
+		SELECT NOT EXISTS (SELECT 1 FROM %s WHERE %s = ? AND dedupe_key = ?)`, eventTable, parentColumn),
+		parentID, dedupeKey).Scan(&added); err != nil {
+		return fmt.Errorf("find posted comment: %w", err)
+	}
+	if err := store(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		UPDATE %s SET comment_count = comment_count + ? WHERE id = ?`, parentTable), added, parentID); err != nil {
+		return fmt.Errorf("count posted comment: %w", err)
+	}
+	return advanceEventParentRevisionsTx(ctx, tx, parentTable, map[int64]struct{}{parentID: {}})
+}
+
 func advanceEventParentRevisionsTx(ctx context.Context, tx *sql.Tx, table string, parentIDs map[int64]struct{}) error {
 	for id := range parentIDs {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
@@ -2432,7 +2496,11 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 			    (merge_request_id, platform_id, platform_external_id, event_type, author, author_association, summary, body,
 			     metadata_json, created_at, dedupe_key, direct_url, thread_id, position_json, resolvable, resolved, commit_author, repo_id)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, `+mrEventCommitAuthorSQL("?4", "?9")+`, (SELECT repo_id FROM forge_merge_requests WHERE id = ?1))
-			ON CONFLICT(merge_request_id, dedupe_key) DO UPDATE SET
+			-- No conflict target: a stored event matches by its dedupe key or by
+			-- its provider ID. Some keys contain the repository path, so a rename
+			-- changes the key of an event whose provider ID stays the same.
+			ON CONFLICT DO UPDATE SET
+			    dedupe_key    = excluded.dedupe_key,
 			    platform_id   = excluded.platform_id,
 			    platform_external_id = excluded.platform_external_id,
 			    event_type    = excluded.event_type,
@@ -2462,7 +2530,8 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 			    resolved = CASE WHEN excluded.thread_id IS NULL
 			        THEN resolved ELSE excluded.resolved END
 			-- Keep this guard in sync with every effective SET expression above.
-			WHERE platform_id IS NOT excluded.platform_id
+			WHERE dedupe_key IS NOT excluded.dedupe_key
+			OR platform_id IS NOT excluded.platform_id
 			OR platform_external_id IS NOT excluded.platform_external_id
 			OR event_type IS NOT excluded.event_type
 			OR author IS NOT CASE WHEN forge_mr_events.event_type = 'merged' AND excluded.event_type = 'merged' AND TRIM(excluded.author) = '' THEN forge_mr_events.author ELSE excluded.author END
@@ -3080,7 +3149,8 @@ func (d *DB) UpdateIssueActivity(
 	return nil
 }
 
-// UpdateMRCIStatus writes CI status and check runs JSON for a merge request.
+// UpdateMRCIStatus writes CI status and check runs JSON for a merge request,
+// observed now.
 func (d *DB) UpdateMRCIStatus(
 	ctx context.Context,
 	repoID int64,
@@ -3090,7 +3160,7 @@ func (d *DB) UpdateMRCIStatus(
 ) error {
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
-		SET ci_status = ?, ci_checks_json = ?
+		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = datetime('now')
 		WHERE repo_id = ? AND number = ?`,
 		ciStatus, ciChecksJSON,
 		repoID, number,
@@ -3104,7 +3174,9 @@ func (d *DB) UpdateMRCIStatus(
 // UpdateMRCIStatusForHead writes CI status and check runs JSON only when the
 // merge request still points at the head SHA that was refreshed. observedAt
 // is the time Forge captured ciStatus/ciChecksJSON from the provider; it is
-// stored alongside the values, not derived from ci_had_pending.
+// stored alongside the values, not derived from ci_had_pending. When the result
+// depends on the branch rules that applied to readAs, the merge request as the
+// read began, the write also needs its base and whether it is open unchanged.
 func (d *DB) UpdateMRCIStatusForHead(
 	ctx context.Context,
 	repoID int64,
@@ -3114,13 +3186,19 @@ func (d *DB) UpdateMRCIStatusForHead(
 	ciChecksJSON string,
 	ciHadPending bool,
 	observedAt *time.Time,
+	readAs *MergeRequest,
 ) error {
+	anyRules, open, baseBranch := readAs == nil, false, ""
+	if readAs != nil {
+		open, baseBranch = readAs.State == MergeRequestStateOpen, readAs.BaseBranch
+	}
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
 		SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ci_had_pending OR ?, ci_observed_at = ?
-		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?`,
+		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?
+		  AND (? OR ((state = 'open') = ? AND base_branch = ?))`,
 		ciStatus, ciChecksJSON, ciHadPending, canonicalUTCTimePtr(observedAt),
-		repoID, number, headSHA,
+		repoID, number, headSHA, anyRules, open, baseBranch,
 	)
 	if err != nil {
 		return fmt.Errorf("update mr ci status for head: %w", err)
@@ -3612,6 +3690,10 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 		conds = append(conds, cond)
 		conds = []string{exactItemKeysCondition("forge_issues", "i", conds)}
 	}
+	if cond, condArgs := titleContainsCondition("i.title", opts.TitleContains); cond != "" {
+		conds = append(conds, cond)
+		args = append(args, condArgs...)
+	}
 	if opts.Search != "" {
 		cond, condArgs := listSearchCondition("i", opts.Search)
 		if cond != "" {
@@ -3834,20 +3916,22 @@ func (d *DB) ResolveItemNumberOfType(
 	return "", false, nil
 }
 
-// UpdateIssueState sets the state and closed_at for an issue.
+// UpdateIssueState sets the state and closed_at for an issue. updatedAt is the
+// provider's updated time for the change; it never moves the stored times back.
 func (d *DB) UpdateIssueState(
 	ctx context.Context,
 	repoID int64,
 	number int,
 	state string,
+	updatedAt time.Time,
 	closedAt *time.Time,
 ) error {
-	now := time.Now().UTC()
+	updatedAt = canonicalUTCTime(updatedAt)
 	_, err := d.execContext(ctx, `
 		UPDATE forge_issues SET state = ?, closed_at = ?,
-		    updated_at = ?, last_activity_at = ?
+		    updated_at = MAX(updated_at, ?), last_activity_at = MAX(last_activity_at, ?)
 		WHERE repo_id = ? AND number = ?`,
-		state, closedAt, now, now, repoID, number,
+		state, closedAt, updatedAt, updatedAt, repoID, number,
 	)
 	if err != nil {
 		return fmt.Errorf("update issue state: %w", err)
@@ -4184,8 +4268,10 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			    (issue_id, platform_id, platform_external_id, event_type, author, summary, body,
 			     metadata_json, created_at, dedupe_key, direct_url, thread_id, repo_id)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, (SELECT repo_id FROM forge_issues WHERE id = ?1))
-			ON CONFLICT(issue_id, dedupe_key) DO UPDATE SET
+			-- No conflict target, for the same reason as upsertMREventsTx.
+			ON CONFLICT DO UPDATE SET
 			    issue_id       = excluded.issue_id,
+			    dedupe_key     = excluded.dedupe_key,
 			    platform_id    = excluded.platform_id,
 			    platform_external_id = excluded.platform_external_id,
 			    event_type     = excluded.event_type,
@@ -4196,8 +4282,9 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			    created_at     = excluded.created_at,
 			    direct_url     = COALESCE(NULLIF(excluded.direct_url, ''), direct_url),
 			    thread_id  = COALESCE(excluded.thread_id, thread_id)
-			-- Keep this guard in sync with every non-key SET expression above.
-			WHERE platform_id IS NOT excluded.platform_id
+			-- Keep this guard in sync with every SET expression above except issue_id.
+			WHERE dedupe_key IS NOT excluded.dedupe_key
+			OR platform_id IS NOT excluded.platform_id
 			OR platform_external_id IS NOT excluded.platform_external_id
 			OR event_type IS NOT excluded.event_type
 			OR author IS NOT excluded.author
@@ -4240,10 +4327,31 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		return fmt.Errorf("prepare materialize issue PR references: %w", err)
 	}
 	defer refStmt.Close()
+	refKeyStmt, err := tx.PrepareContext(ctx, `
+		UPDATE forge_issue_pr_references SET observed_event_key = ?1, source_url = ?5
+		WHERE issue_id = ?2 AND observed_event_key = (
+			SELECT dedupe_key FROM forge_issue_events
+			WHERE issue_id = ?2 AND event_type = ?3
+			  AND platform_external_id = ?4 AND platform_external_id <> ''
+		) AND (observed_event_key <> ?1 OR source_url <> ?5)`)
+	if err != nil {
+		return fmt.Errorf("prepare rekey issue PR references: %w", err)
+	}
+	defer refKeyStmt.Close()
 
 	for i := range events {
 		e := &events[i]
 		canonicalizeIssueEventTimestamps(e)
+		ref, isRef := issuePRReferenceFromEvent(*e)
+		if isRef {
+			// A reference already stored for this event takes its new key and
+			// URL, so the event stays one current link after a rename.
+			if _, err := refKeyStmt.ExecContext(
+				ctx, e.DedupeKey, e.IssueID, e.EventType, e.PlatformExternalID, ref.SourceURL,
+			); err != nil {
+				return fmt.Errorf("rekey issue PR reference (dedupe_key=%s): %w", e.DedupeKey, err)
+			}
+		}
 		if _, err := stmt.ExecContext(ctx,
 			e.IssueID, e.PlatformID, e.PlatformExternalID, e.EventType, e.Author,
 			e.Summary, e.Body, e.MetadataJSON, e.CreatedAt,
@@ -4251,8 +4359,7 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		); err != nil {
 			return fmt.Errorf("insert issue event (dedupe_key=%s): %w", e.DedupeKey, err)
 		}
-		ref, ok := issuePRReferenceFromEvent(*e)
-		if !ok {
+		if !isRef {
 			continue
 		}
 		if _, err := refStmt.ExecContext(
@@ -4407,6 +4514,11 @@ type CommentAutocompleteItem struct {
 	Number int64
 }
 
+// A commit's author can be the free-text name from the Git commit, which nobody
+// can mention. Only a provider account has an account type.
+const mentionableMREventSQL = `(e.event_type <> 'commit' OR CASE WHEN json_valid(e.metadata_json)
+							THEN json_extract(e.metadata_json, '$.actor_account_type') END IS NOT NULL)`
+
 // Candidate lookup cost is proportional to distinct users in the repository,
 // rather than the number of pull requests, issues, or events.
 const commentAutocompleteUsersSQL = `
@@ -4436,6 +4548,7 @@ const commentAutocompleteUsersSQL = `
 			UNION
 			SELECT e.author, e.created_at FROM forge_mr_events e
 			WHERE e.merge_request_id = (SELECT id FROM current_mr)
+			  AND ` + mentionableMREventSQL + `
 			UNION
 			SELECT author AS login, last_activity_at AS last_seen FROM current_issue
 			UNION
@@ -4477,6 +4590,7 @@ const commentAutocompleteUsersSQL = `
 					SELECT (SELECT e.created_at FROM forge_mr_events e CROSS JOIN forge_merge_requests mr ON mr.id = e.merge_request_id
 						WHERE e.repo_id = (SELECT id FROM repo) AND e.author = l.login
 						  AND mr.repo_id = e.repo_id
+						  AND ` + mentionableMREventSQL + `
 						  AND NOT EXISTS (SELECT 1 FROM forge_archive_items a WHERE a.repo_id = mr.repo_id AND a.item_type = 'merge_request' AND a.item_number = mr.number AND a.lifecycle_state = 'removed_upstream')
 						ORDER BY e.created_at DESC LIMIT 1)
 					UNION ALL

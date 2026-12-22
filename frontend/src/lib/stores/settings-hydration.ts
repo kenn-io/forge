@@ -13,6 +13,7 @@ export interface SettingsHydrationStore {
   setAirplaneMode: (enabled: boolean) => void;
   setConfiguredRepos: (repos: SettingsResponse["repos"]) => void;
   setRepoPresets: (presets: SettingsResponse["repo_presets"]) => void;
+  setPinnedFilters?: (filters: SettingsResponse["pinned_filters"], ready?: boolean) => void;
   setModeVisibility: (modes: SettingsResponse["modes"]) => void;
   setPullRequestSettings: (pullRequests: SettingsResponse["pull_requests"]) => void;
   setDetailSettings: (detail: SettingsResponse["detail"]) => void;
@@ -54,6 +55,7 @@ export function applySettingsHydration(
   stores.settings.setAirplaneMode(payload.airplane_mode);
   stores.settings.setConfiguredRepos(payload.repos);
   stores.settings.setRepoPresets(payload.repo_presets);
+  stores.settings.setPinnedFilters?.(payload.pinned_filters, payload.provider_settings_loaded);
   hydrateTerminalSettings(terminalHydration, payload.terminal);
   stores.settings.setModeVisibility(payload.modes);
   stores.settings.setPullRequestSettings(payload.pull_requests);

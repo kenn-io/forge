@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "GitHub CLI shim"
+description: "Use the GitHub CLI shim to answer supported queries from the Forge cache."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
+---
+
 # GitHub CLI shim
 
 Coding agents often run the same `gh pr list`, `gh pr view`, and `gh issue view`

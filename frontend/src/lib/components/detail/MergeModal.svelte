@@ -32,6 +32,7 @@
     defaultMergeCommit,
     nativeStackBelowCI,
   } from "./merge-policy.js";
+  import { commitsNotInPRNote } from "./workspace-commits.js";
 
   const { detail } = getStores();
 
@@ -442,9 +443,7 @@
         />
         {#if commitsNotInPR}
           <p class="head-pin-note workspace-commits-note" role="status">
-            {commitsNotInPR === 1
-              ? "1 commit in this workspace isn't"
-              : `${commitsNotInPR} commits in this workspace aren't`} in the pull request
+            {commitsNotInPRNote(commitsNotInPR)}
           </p>
         {/if}
       {/if}

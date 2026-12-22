@@ -53,6 +53,7 @@ type owner struct {
 
 	mu                      sync.Mutex
 	outputBuffer            boundedOutputBuffer
+	outputBytes             uint64
 	title                   string
 	titleParser             terminalTitleParser
 	subscribers             map[chan []byte]struct{}
@@ -340,16 +341,19 @@ func (o *owner) handleAttach(
 	if first.Cols > 0 && first.Rows > 0 {
 		_ = resizeOwnerPTY(o.pty, first.geometry())
 	}
-	if err := json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true}); err != nil {
+	output, offset, unsubscribe := o.subscribe()
+	defer unsubscribe()
+	if err := json.MarshalEncode(enc, Response{
+		Type: ResponseOK, OK: true, OutputOffset: &offset,
+	}); err != nil {
 		return
 	}
-	output, unsubscribe := o.subscribe()
-	defer unsubscribe()
 
 	writeDone := make(chan struct{})
 	var writeMu sync.Mutex
 	go func() {
 		defer close(writeDone)
+		defer conn.Close()
 		for chunk := range output {
 			writeMu.Lock()
 			err := json.MarshalEncode(enc, Response{
@@ -360,13 +364,15 @@ func (o *owner) handleAttach(
 				return
 			}
 		}
-		code := o.exitCodeAfterOutputClose()
+		code, exited := o.exitCodeAfterOutputClose()
+		if !exited {
+			return
+		}
 		writeMu.Lock()
 		_ = json.MarshalEncode(enc, Response{
 			Type: ResponseExit, OK: true, ExitCode: &code,
 		})
 		writeMu.Unlock()
-		_ = conn.Close()
 	}()
 
 	for {
@@ -555,6 +561,7 @@ func (o *owner) broadcast(data []byte) {
 		o.title = title
 	}
 	_, _ = o.outputBuffer.Write(chunk)
+	o.outputBytes += uint64(len(chunk))
 	for ch := range o.subscribers {
 		select {
 		case ch <- chunk:
@@ -565,20 +572,22 @@ func (o *owner) broadcast(data []byte) {
 	}
 }
 
-func (o *owner) subscribe() (<-chan []byte, func()) {
+func (o *owner) subscribe() (<-chan []byte, uint64, func()) {
 	ch := make(chan []byte, 64)
 	o.mu.Lock()
-	if replay := o.outputBuffer.Bytes(); len(replay) > 0 {
+	replay := o.outputBuffer.Bytes()
+	offset := o.outputBytes - uint64(len(replay))
+	if len(replay) > 0 {
 		ch <- replay
 	}
 	if o.exited || o.outputClosed {
 		close(ch)
 		o.mu.Unlock()
-		return ch, func() {}
+		return ch, offset, func() {}
 	}
 	o.subscribers[ch] = struct{}{}
 	o.mu.Unlock()
-	return ch, func() {
+	return ch, offset, func() {
 		o.mu.Lock()
 		if _, ok := o.subscribers[ch]; ok {
 			delete(o.subscribers, ch)
@@ -597,18 +606,14 @@ func (o *owner) snapshotStatus() Status {
 	}
 }
 
-func (o *owner) currentExitCode() int {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.exitCode
-}
-
-func (o *owner) exitCodeAfterOutputClose() int {
+func (o *owner) exitCodeAfterOutputClose() (int, bool) {
 	select {
 	case <-o.processExited:
+		return o.exitCode, true
 	case <-time.After(ownerExitCodeGracePeriod):
+		// A full subscriber queue closes the stream while the child runs.
+		return 0, false
 	}
-	return o.currentExitCode()
 }
 
 func resolveExecutable(name string) (string, error) {

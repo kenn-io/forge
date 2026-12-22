@@ -115,12 +115,14 @@ func TestNormalizeMergeRequestIssueEventsAndArtifacts(t *testing.T) {
 		Merged:         true,
 		MergedAt:       &closed,
 		MergedBy:       UserDTO{UserName: "merge-admin"},
+		MergeCommitSHA: "cccccccccccccccccccccccccccccccccccccccc",
 		Closed:         &closed,
 	})
 	assert.Equal("merged", pr.State)
 	assert.Equal(7, pr.Number)
 	assert.Equal("alice", pr.Author)
 	assert.Equal("merge-admin", pr.MergedBy)
+	assert.Equal("cccccccccccccccccccccccccccccccccccccccc", pr.MergeCommitSHA)
 	assert.Equal("Alice", pr.AuthorDisplayName)
 	assert.Equal("clean", pr.MergeableState)
 	assert.True(pr.AdditionsKnown)
@@ -219,12 +221,15 @@ func TestNormalizeMergeRequestIssueEventsAndArtifacts(t *testing.T) {
 		7,
 		[]CommentDTO{{ID: 300, User: UserDTO{UserName: "carol"}, Body: "comment", Created: base}},
 		[]ReviewDTO{{ID: 301, User: UserDTO{UserName: "dave"}, State: "APPROVED", Body: "review", Submitted: base.Add(time.Minute)}},
-		[]CommitDTO{{SHA: "abc123", AuthorName: "eve", Message: "commit", Created: base.Add(2 * time.Minute)}},
+		[]CommitDTO{{SHA: "abc123", AuthorName: "Eve Example", Message: "Repair rendering\n\nKeep the tab width.", Created: base.Add(2 * time.Minute)}},
 	)
 	assert.Len(mrEvents, 3)
 	assert.Equal("issue_comment", mrEvents[0].EventType)
 	assert.Equal("review", mrEvents[1].EventType)
 	assert.Equal("commit", mrEvents[2].EventType)
+	assert.Equal("abc123", mrEvents[2].Summary)
+	assert.Equal("Repair rendering\n\nKeep the tab width.", mrEvents[2].Body)
+	assert.Equal("Eve Example", mrEvents[2].Author)
 	assert.Contains(mrEvents[0].DedupeKey, "gitea/gitea.com/gitea/tea")
 
 	issueEvents := NormalizeIssueComments(
@@ -361,6 +366,40 @@ func TestNormalizeStatusesMapsCommitStatusesAndActionRuns(t *testing.T) {
 	assert.Equal("https://actions/build-rerun", checks[4].URL)
 	assert.Equal(&started, checks[4].StartedAt)
 	assert.Equal(&laterStopped, checks[4].CompletedAt)
+}
+
+func TestNormalizeStatusesReportsDurationOnlyForFinishedChecks(t *testing.T) {
+	created := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	updated := created.Add(90 * time.Second)
+	tests := []struct {
+		state       string
+		status      string
+		conclusion  string
+		completedAt *time.Time
+	}{
+		{state: "pending", status: "pending"},
+		{state: "running", status: "pending"},
+		{state: "success", status: "completed", conclusion: "success", completedAt: &updated},
+		{state: "failure", status: "completed", conclusion: "failure", completedAt: &updated},
+		{state: "error", status: "completed", conclusion: "failure", completedAt: &updated},
+		{state: "warning", status: "completed", conclusion: "failure", completedAt: &updated},
+		{state: "skipped", status: "completed", conclusion: "skipped", completedAt: &updated},
+		{state: "unrecognized", status: "unrecognized"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.state, func(t *testing.T) {
+			assert := assert.New(t)
+			checks := NormalizeStatuses(platform.RepoRef{}, []StatusDTO{{
+				ID: 1, Context: "tests", State: tt.state, Created: created, Updated: updated,
+			}}, nil)
+
+			require.Len(t, checks, 1)
+			assert.Equal(tt.status, checks[0].Status)
+			assert.Equal(tt.conclusion, checks[0].Conclusion)
+			assert.Equal(&created, checks[0].StartedAt)
+			assert.Equal(tt.completedAt, checks[0].CompletedAt)
+		})
+	}
 }
 
 func TestNormalizeStatusesKeepsQueuedActionRerunAsLatest(t *testing.T) {

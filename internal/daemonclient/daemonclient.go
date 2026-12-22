@@ -4,6 +4,7 @@
 package daemonclient
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,6 +14,9 @@ import (
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/tracing"
 )
+
+// ErrNotRunning also covers a daemon that has not published its address yet.
+var ErrNotRunning = errors.New("no kenn-forge daemon is running")
 
 // Client reaches a discovered daemon.
 type Client struct {
@@ -35,7 +39,7 @@ func Discover(configPath string, timeout time.Duration) (Client, error) {
 	}
 	if !status.Running || status.Metadata == nil {
 		return Client{}, fmt.Errorf(
-			"no kenn-forge daemon is running on %s", cfg.DataDir,
+			"%w on %s", ErrNotRunning, cfg.DataDir,
 		)
 	}
 

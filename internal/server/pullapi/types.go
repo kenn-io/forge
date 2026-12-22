@@ -59,6 +59,9 @@ type MergeRequestResponse struct {
 	// approving pending workflow runs.
 	WorkflowApproval workflowApprovalResponse `json:"workflow_approval,omitzero"`
 	SearchScore      *float32                 `json:"search_score,omitempty" doc:"Similarity to q when semantic is set; compare only within one response."`
+	// WorkspaceRecencyAt is the workspace activity this server's list ordered
+	// the row by, or zero when it counted none. It never leaves this server.
+	WorkspaceRecencyAt time.Time `json:"-"`
 }
 
 // MergeQueueRemovalResponse records why the merge queue removed a pull

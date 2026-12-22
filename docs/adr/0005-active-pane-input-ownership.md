@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0005: Active Pane Follows DOM Focus"
+description: "Makes DOM focus determine the active pane for keyboard paging."
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-13T12:59:45Z" }
+---
+
 # ADR 0005: Active Pane Follows DOM Focus
 
 ## Status

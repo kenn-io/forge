@@ -59,5 +59,7 @@ export interface RecentsState {
     kind: "pr" | "issue";
     ref: RoutedItemRef;
     lastSelectedAt: string;
+    title?: string;
+    state?: string;
   }>;
 }

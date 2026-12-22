@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Checkbox, SegmentedControl } from "@kenn-io/kit-ui";
-  import { untrack } from "svelte";
   import type { MergeMethod } from "../../stores/repo-operations.svelte.js";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
 
@@ -17,6 +16,10 @@
     loadFailedRepos: readonly string[];
     /** Offer to delete the selected pull requests' workspaces. */
     hasWorkspaces: boolean;
+    /** At least one workspace is known to hold nothing its pull request lacks. */
+    canDeleteWorkspaces: boolean;
+    /** Which workspaces the merge keeps whatever the choice, and why. */
+    keptWorkspaceNotes: readonly string[];
     confirmLabel: string;
     onCancel: () => void;
     onConfirm: (choice: { method: MergeMethod; deleteWorkspaces: boolean }) => void;
@@ -29,6 +32,8 @@
     methods,
     loadFailedRepos,
     hasWorkspaces,
+    canDeleteWorkspaces,
+    keptWorkspaceNotes,
     confirmLabel,
     onCancel,
     onConfirm,
@@ -43,7 +48,9 @@
   let chosen = $state<MergeMethod | undefined>(undefined);
   // Follow the repositories' methods as they load, keeping a still-valid choice.
   const method = $derived(chosen !== undefined && methods?.includes(chosen) ? chosen : methods?.[0]);
-  let deleteWorkspaces = $state(untrack(() => hasWorkspaces));
+  // An untick outlasts late counts, as in the single merge dialog.
+  let deleteWanted = $state(true);
+  const deleteWorkspaces = $derived(canDeleteWorkspaces && deleteWanted);
 
   const hint = $derived(
     [
@@ -61,7 +68,7 @@
   );
 
   function confirm(): void {
-    if (method) onConfirm({ method, deleteWorkspaces: hasWorkspaces && deleteWorkspaces });
+    if (method) onConfirm({ method, deleteWorkspaces });
   }
 </script>
 
@@ -91,10 +98,23 @@
   {#if hasWorkspaces}
     <Checkbox
       checked={deleteWorkspaces}
+      disabled={!canDeleteWorkspaces}
       label="Delete workspaces after merge"
       onchange={(checked) => {
-        deleteWorkspaces = checked;
+        deleteWanted = checked;
       }}
     />
+    {#each keptWorkspaceNotes as note (note)}
+      <p class="kept-workspaces-note" role="status">{note}</p>
+    {/each}
   {/if}
 </ConfirmDialog>
+
+<style>
+  .kept-workspaces-note {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    text-wrap: balance;
+  }
+</style>

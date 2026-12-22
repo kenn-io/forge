@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,6 +59,9 @@ type t3InventoryFixture struct {
 	shellFails bool
 	snapshots  int
 	stream     http.HandlerFunc
+
+	// announced counts agent_activity_changed broadcasts.
+	announced atomic.Int32
 }
 
 func newT3InventoryFixture(t *testing.T) *t3InventoryFixture {
@@ -127,6 +131,12 @@ func newT3InventoryFixture(t *testing.T) *t3InventoryFixture {
 		T3Code:             client,
 		EnrichmentDisabled: true,
 		Now:                f.now,
+		Broadcast: func(event Event) uint64 {
+			if event.Type == "agent_activity_changed" {
+				f.announced.Add(1)
+			}
+			return 0
+		},
 	})
 	f.handler.ApplyConfig(ConfigSnapshot{
 		KnownPlatformHosts:  []projects.KnownPlatformHost{{Platform: "github", Host: "github.com"}},
@@ -521,6 +531,32 @@ func TestMappedT3CodeThreadReportsActivityFromItsHooks(t *testing.T) {
 	f.hookEvent(t, "SessionEnd", t3CodeHeaders())
 	assert.Empty(t, f.handler.agentActivity.LiveReportsForWorkspace(f.worktree, []string{key}),
 		"the snapshot must not duplicate the hook and keep the ended agent working")
+}
+
+// Watchers hear of a mapped thread's new states without waiting for a recheck,
+// though its hooks name no runtime session.
+func TestMappedT3CodeThreadAnnouncesNewStates(t *testing.T) {
+	f := newT3InventoryFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.setThread(f.worktree, map[string]any{"activityRunStatus": "running"})
+	f.pass(t)
+	require.Len(t, f.sessions(t), 1)
+	require.Zero(t, f.announced.Load(), "session lists leave out the snapshot's own report")
+	for _, step := range []struct {
+		name, event string
+		want        int
+	}{
+		{"first report", "UserPromptSubmit", 1},
+		{"working heartbeat", "PostToolUse", 0},
+		{"approval request", "PermissionRequest", 1},
+		{"finished turn", "Stop", 1},
+		{"session end", "SessionEnd", 1},
+		{"repeated session end", "SessionEnd", 0},
+	} {
+		before := f.announced.Load()
+		f.hookEvent(t, step.event, t3CodeHeaders())
+		assert.Equal(t, int32(step.want), f.announced.Load()-before, step.name)
+	}
 }
 
 func TestMappedT3CodeThreadShowsWorkWithoutHooks(t *testing.T) {

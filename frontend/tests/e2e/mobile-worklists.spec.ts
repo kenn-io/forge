@@ -129,17 +129,45 @@ test("the open worklist filters scroll with the rows on a short phone", async ({
   const row = items.getByRole("button", { name: "Theme toggle does not stick" });
   await expect(clear).not.toBeInViewport();
   for (const target of [lastLabel, clear, row]) {
-    for (let step = 0; step < 20 && !(await target.evaluate(inView)); step++) {
+    for (let step = 0; step < 30; step++) {
+      const dir = await target.evaluate(scrollDirection);
+      if (dir === 0) break;
       await items.hover({ position: { x: 20, y: 20 } });
-      await page.mouse.wheel(0, 300);
+      await page.mouse.wheel(0, dir * 180);
+      await items.evaluate(waitForScrollSettle);
     }
     await expect(target).toBeInViewport();
   }
 });
 
-function inView(element: Element): boolean {
+function scrollDirection(element: Element): -1 | 0 | 1 {
   const box = element.getBoundingClientRect();
-  return box.top >= 0 && box.bottom <= window.innerHeight;
+  const view = element.closest(".kit-scrollbox__viewport")!.getBoundingClientRect();
+  if (box.top < Math.max(0, view.top)) return -1;
+  if (box.bottom > Math.min(window.innerHeight, view.bottom)) return 1;
+  return 0;
+}
+
+function waitForScrollSettle(element: Element): Promise<void> {
+  return new Promise((resolve) => {
+    let prev = element.scrollTop;
+    let stable = 0;
+    const tick = () => {
+      const next = element.scrollTop;
+      if (next === prev) {
+        stable += 1;
+        if (stable >= 3) {
+          resolve();
+          return;
+        }
+      } else {
+        prev = next;
+        stable = 0;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
 }
 
 test("Back from a phone worklist item lands on the same rows", async ({ page }) => {

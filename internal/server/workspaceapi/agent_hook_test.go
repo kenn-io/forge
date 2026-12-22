@@ -134,7 +134,9 @@ func TestReceiveAgentHookRecordsActivityAndGeneratesClaudeContext(t *testing.T) 
 	))
 	root := t.TempDir()
 	activity := agentactivity.NewStore(root)
+	var events []Event
 	handler := New(Deps{
+		Broadcast:     func(event Event) uint64 { events = append(events, event); return uint64(len(events)) },
 		DB:            database,
 		Workspaces:    workspacetest.NewManager(t, database, t.TempDir()),
 		AgentActivity: activity,
@@ -160,6 +162,29 @@ func TestReceiveAgentHookRecordsActivityAndGeneratesClaudeContext(t *testing.T) 
 		return rec
 	}
 
+	send := func(event, notification, agentID string) {
+		t.Helper()
+		rec := post("claude", "runtime-2", map[string]any{"session_id": "agent-2", "cwd": worktree, "hook_event_name": event, "notification_type": notification, "agent_id": agentID})
+		require.Equal(http.StatusOK, rec.Code, rec.Body.String())
+	}
+	send("UserPromptSubmit", "", "")
+	send("PostToolUse", "", "")
+	send("PermissionRequest", "", "")
+	send("Notification", "elicitation_dialog", "")
+	send("Stop", "", "")
+	send("Notification", "idle_prompt", "")
+	send("Notification", "ignored", "")
+	send("UserPromptSubmit", "", "nested")
+	require.Len(events, 4)
+	send("SessionEnd", "", "")
+	send("SessionEnd", "", "")
+	require.Len(events, 5)
+	for _, event := range events {
+		assert.Equal("agent_activity_changed", event.Type)
+		payload, err := json.Marshal(event.Data)
+		require.NoError(err)
+		assert.JSONEq("{}", string(payload))
+	}
 	working := post("gemini", "runtime-1", map[string]any{
 		"session_id":      "agent-1",
 		"cwd":             worktree,
@@ -204,6 +229,7 @@ func TestReceiveAgentHookRecordsActivityAndGeneratesClaudeContext(t *testing.T) 
 		require.NoError(os.Mkdir(path, 0o700))
 		require.NoError(os.WriteFile(filepath.Join(path, "blocked"), nil, 0o600))
 	}
+	events = nil
 	for _, event := range []string{"SessionEnd", "SessionStart"} {
 		rec := post("claude", "runtime-1", map[string]any{"session_id": "agent-1", "cwd": worktree, "hook_event_name": event})
 		if event == "SessionEnd" {
@@ -224,6 +250,7 @@ func TestReceiveAgentHookRecordsActivityAndGeneratesClaudeContext(t *testing.T) 
 			assert.Contains(failureResponse.HookOutput.HookSpecificOutput.AdditionalContext, "Issue: #42")
 		}
 	}
+	assert.Empty(events)
 }
 
 // An agent the terminal's agent runs in the same worktree inherits the

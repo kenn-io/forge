@@ -12,6 +12,7 @@ type repoNumberHostInput struct {
 	Owner        string `path:"owner"`
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
+	CacheControl string `header:"Cache-Control" hidden:"true"`
 }
 
 type postCommentHostInput struct {
@@ -267,6 +268,7 @@ func repoNumberFromHost(input *repoNumberHostInput) repoNumberInput {
 
 func (s *Handler) getPullOnHost(ctx context.Context, input *repoNumberHostInput) (*getPullOutput, error) {
 	next := repoNumberFromHost(input)
+	next.CacheControl = input.CacheControl
 	return s.getPull(ctx, &next)
 }
 
@@ -611,7 +613,7 @@ func (s *Handler) getDiffOnHost(ctx context.Context, input *getDiffHostInput) (*
 }
 
 func (s *Handler) getFilesOnHost(ctx context.Context, input *repoNumberHostInput) (*getFilesOutput, error) {
-	next := getFilesInput(repoNumberFromHost(input))
+	next := repoNumberFromHost(input)
 	return s.getFiles(ctx, &next)
 }
 

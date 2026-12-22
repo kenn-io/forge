@@ -5,6 +5,7 @@
   import { triChoice } from "../shared/list-filter-menus.js";
   import type { TriFilter } from "../../utils/tri-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import {
@@ -190,7 +191,7 @@
   }: Props = $props();
 
   const runtime = getAppRuntime();
-  const { events: eventsStore, detail, settings } = getStores();
+  const { events: eventsStore, detail, settings, pinnedFilters } = getStores();
   const launchTargets = $derived(settings.getLaunchTargets());
   const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions(), launchTargets));
 
@@ -247,6 +248,8 @@
   let selectionAnchorKey = $state<string | null>(null);
   let deleteConfirmWorkspace = $state<Workspace | null>(null);
   let deleteConfirmForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteConfirmDetail = $state<string | null | undefined>(null);
   let bulkDeleteConfirm = $state.raw<Workspace[] | null>(null);
   let stopSessionsConfirm = $state.raw<Workspace[] | null>(null);
   let quickActionConfirm = $state.raw<{ action: QuickAction; targets: Workspace[] } | null>(null);
@@ -290,7 +293,10 @@
   const pinnedReorderGroup = "pinned";
   const workspaceDragType = "application/x-kenn-forge-workspace";
 
-  const parsedSearchQuery = $derived(parseSearchQuery(searchQuery));
+  const effectiveSearchQuery = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
+  );
+  const parsedSearchQuery = $derived(parseSearchQuery(effectiveSearchQuery));
   const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));
   $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: workspaces }));
@@ -369,7 +375,7 @@
   );
 
   const viewBadgeCount = $derived(
-    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(hasSearchQuery) +
+    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(Boolean(searchQuery.trim())) +
     Number(createdFromIssue !== undefined) +
     Number(sortMode !== defaultWorkspaceListSort) +
       Number(
@@ -1523,9 +1529,10 @@
     );
   }
 
-  function openDeleteWorkspaceDialog(ws: Workspace, force = false): void {
+  function openDeleteWorkspaceDialog(ws: Workspace, force = false, detail = ws.error_message): void {
     deleteConfirmWorkspace = ws;
     deleteConfirmForce = force;
+    deleteConfirmDetail = detail;
     closeContextMenu();
   }
 
@@ -1631,7 +1638,7 @@
             stopSessionsConfirm === null &&
             quickActionConfirm === null
           ) {
-            openDeleteWorkspaceDialog(ws, true);
+            openDeleteWorkspaceDialog(ws, true, deleteFailureMessage(failure));
             return;
           }
           showFlash(`${workspaceActionLabel(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
@@ -1863,6 +1870,11 @@
     />
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearchQuery.excludeTeams} />
   </div>
+  <PinnedFilterStrip
+    surface="workspaces"
+    searchText={searchQuery}
+    onclearsearch={() => updateSearch("")}
+  />
   {#if fleetDegraded}
     <section class="fleet-status" aria-label="Fleet hosts">
       <div class="fleet-status-heading">
@@ -2382,7 +2394,7 @@
   open={deleteConfirmWorkspace !== null && hostVisible}
   title={deleteConfirmForce ? "Force delete workspace?" : deleteConfirmWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
   message={deleteConfirmWorkspace
-    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?`
+    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?${deleteConfirmForce && deleteConfirmDetail ? ` ${deleteConfirmDetail}` : ""}`
     : ""}
   hint={deleteConfirmForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."

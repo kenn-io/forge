@@ -72,6 +72,7 @@ func convertPullRequest(pr *giteasdk.PullRequest, mergeable *bool) gitealike.Pul
 		Merged:         pr.HasMerged,
 		MergedAt:       timePtrValue(pr.Merged),
 		MergedBy:       convertUser(pr.MergedBy),
+		MergeCommitSHA: stringValue(pr.MergedCommitID),
 		Closed:         timePtrValue(pr.Closed),
 		// convertUsers never returns nil, so both fields read as
 		// provider-confirmed sets: the Gitea API always serializes
@@ -236,6 +237,9 @@ func convertCommit(commit *giteasdk.Commit) gitealike.CommitDTO {
 	}
 	out := convertCommitMeta(commit.CommitMeta)
 	out.URL = commit.HTMLURL
+	if commit.Author != nil {
+		out.AuthorLogin = commit.Author.UserName
+	}
 	if commit.RepoCommit != nil {
 		out.Message = commit.RepoCommit.Message
 		if commit.RepoCommit.Author != nil {

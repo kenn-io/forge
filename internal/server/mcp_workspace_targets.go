@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.kenn.io/forge/internal/mcpserver"
+	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/mcpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/platform"
@@ -58,4 +59,28 @@ func mcpWorkspaceTarget(target workspaceapi.WorkspaceTarget) mcpserver.Workspace
 		out.Kata = &mcpserver.WorkspaceKataTarget{DaemonID: target.Kata.DaemonID, ProjectUID: target.Kata.ProjectUID, IssueUID: target.Kata.IssueUID, Reference: target.Kata.Reference}
 	}
 	return out
+}
+
+func (b mcpBackend) LookupWorkspaces(ctx context.Context, item mcpserver.ItemIdentity) (mcpserver.WorkspaceLookupResult, error) {
+	var out mcpserver.WorkspaceLookupResult
+	// resolveWorkspaceRepository observes hub descriptors on spokes. Keep
+	// this read local and let the target read verify the hub identity.
+	repo, err := b.resolveRepository(ctx, item.Repository())
+	if err != nil {
+		return out, err
+	}
+	kind := itemapi.WorkspaceItemTypeFromActivity(item.Type)
+	rows, err := b.server.workspaceAPI.WorkspacesForItemService(ctx, *repo, kind, item.Number)
+	if err != nil {
+		return out, mcpapi.McpBackendError(err)
+	}
+	out.Item = mcpapi.ItemAtResolvedRoute(item, repo)
+	out.Matches = make([]mcpserver.WorkspaceMatch, 0, len(rows))
+	for _, row := range rows {
+		out.Matches = append(out.Matches, mcpserver.WorkspaceMatch{
+			WorkspaceID: row.WorkspaceID, Status: row.Status, ExternalWorktree: row.ExternalWorktree,
+			Roles: row.Roles,
+		})
+	}
+	return out, nil
 }

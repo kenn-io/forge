@@ -2175,17 +2175,45 @@ func TestListPullRequestsTitleContainsCasefolds(t *testing.T) { //nolint:tparall
 	t.Parallel()
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "owner", "repo")
-	insertTestMR(t, d, repoID, 1, "Straße repair", baseTime())
+	insertTestMR(t, d, repoID, 1, "Straße parser repair", baseTime())
 	insertTestMR(t, d, repoID, 5, "ΟΔΟΣΑ repair", baseTime())
 	for _, tc := range []struct {
 		query string
 		want  []int
 	}{
 		{"strasse", []int{1}},
+		{"strasse repair", []int{1}},
 		{"ΟΔΟΣ", []int{5}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			rows, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{TitleContains: tc.query})
+			require.NoError(t, err)
+			var numbers []int
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			assert.ElementsMatch(t, tc.want, numbers)
+		})
+	}
+}
+
+func TestListIssuesTitleContainsCasefolds(t *testing.T) { //nolint:tparallel // subtests share the seeded database.
+	t.Parallel()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	insertTestIssue(t, d, repoID, 1, "Straße parser repair", baseTime())
+	insertTestIssue(t, d, repoID, 2, "ÉQUIPE dashboard", baseTime().Add(time.Minute))
+	insertTestIssue(t, d, repoID, 3, "Newer unrelated issue", baseTime().Add(2*time.Minute))
+	for _, tc := range []struct {
+		query string
+		want  []int
+	}{
+		{"strasse", []int{1}},
+		{"strasse repair", []int{1}},
+		{"équipe", []int{2}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rows, err := d.ListIssues(t.Context(), ListIssuesOpts{TitleContains: tc.query, State: "all", Limit: 1})
 			require.NoError(t, err)
 			var numbers []int
 			for _, row := range rows {
@@ -3193,20 +3221,20 @@ func TestUpdateMRCIStatusForHeadSkipsStaleHead(t *testing.T) {
 	})
 	require.NoError(err)
 
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "old-head", "success", `[]`, false, nil))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "old-head", "success", `[]`, false, nil, nil))
 	stale, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(stale)
 	assert.Equal("pending", stale.CIStatus)
 
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", "pending", `[{"name":"build","status":"in_progress"}]`, true, nil))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", "pending", `[{"name":"build","status":"in_progress"}]`, true, nil, nil))
 	fresh, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(fresh)
 	assert.Equal("pending", fresh.CIStatus)
 	assert.True(fresh.CIHadPending)
 
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", "success", `[]`, false, nil))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", "success", `[]`, false, nil, nil))
 	done, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(done)
@@ -4128,6 +4156,30 @@ func TestListCommentAutocompleteUsersScopesByProvider(t *testing.T) {
 	users, err = d.ListCommentAutocompleteUsers(ctx, "github", "github.com", "acme", "widget", "", nil, 10)
 	require.NoError(err)
 	assert.Equal([]string{"alice"}, users)
+}
+
+func TestListCommentAutocompleteUsersOffersOnlyLoginsFromCommits(t *testing.T) {
+	d := openTestDB(t)
+	base := baseTime()
+	repoID := insertTestRepo(t, d, "acme", "widget")
+	mrID := insertTestMRWithOptions(t, d, testMR(repoID, 1, withMRAuthor("alice"), withMRActivity(base)))
+	require.NoError(t, d.UpsertMREvents(t.Context(), []MREvent{
+		{MergeRequestID: mrID, EventType: "issue_comment", Author: "robin-dev", CreatedAt: base.Add(time.Minute), DedupeKey: "comment"},
+		// Without an account type the author is the name from the Git commit.
+		{MergeRequestID: mrID, EventType: "commit", Author: "Robin Gray", CreatedAt: base.Add(3 * time.Minute), DedupeKey: "commit-name"},
+		{MergeRequestID: mrID, EventType: "commit", Author: "Robin Gray", MetadataJSON: `{"commit_author":"Robin Gray","commit_order":1}`, CreatedAt: base.Add(4 * time.Minute), DedupeKey: "commit-name-metadata"},
+		{MergeRequestID: mrID, EventType: "commit", Author: "rory", MetadataJSON: `{"actor_account_type":"user"}`, CreatedAt: base.Add(2 * time.Minute), DedupeKey: "commit-login"},
+		// A name that is also a login stays available through the comment.
+		{MergeRequestID: mrID, EventType: "commit", Author: "robin-dev", CreatedAt: base.Add(5 * time.Minute), DedupeKey: "commit-same-name"},
+	}))
+
+	for _, item := range []*CommentAutocompleteItem{nil, {Kind: "pull", Number: 1}} {
+		users, err := d.ListCommentAutocompleteUsers(
+			t.Context(), "github", "github.com", "acme", "widget", "ro", item, 10,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"rory", "robin-dev"}, users)
+	}
 }
 
 func TestListCommentAutocompleteUsersHidesOnlyRemovedUpstreamItems(t *testing.T) {

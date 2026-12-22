@@ -31,6 +31,7 @@ func TestListPullContextsReadsPagesWithoutPerPullCalls(t *testing.T) {
 					rows := []Pull{
 						{
 							Number: 1, State: "open", Repository: repo, MergeableState: "clean",
+							Workspace:      &WorkspaceRef{ID: "ws-1", Status: "ready", AgentState: new("approval")},
 							ReviewDecision: "APPROVED", CIStatus: "success", HeadSHA: "head-one",
 							Labels: []string{"bug", "priority: high"}, Body: "large description",
 							DetailLoaded: true, DetailFetchedAt: "2026-09-12T12:00:00Z",
@@ -58,6 +59,9 @@ func TestListPullContextsReadsPagesWithoutPerPullCalls(t *testing.T) {
 			require.NoError(err)
 			require.NoError(json.Unmarshal(encoded, &page))
 			require.Len(page.Items, 2)
+			require.NotNil(page.Items[0].Workspace)
+			assert.Equal(new("approval"), page.Items[0].Workspace.AgentState)
+			assert.Nil(page.Items[1].Workspace)
 			assert.Equal([]string{"bug", "priority: high"}, page.Items[0].Labels)
 			assert.Equal("clean", page.Items[0].PullStatus.MergeableState)
 			assert.Equal("APPROVED", page.Items[0].PullStatus.ReviewDecision)
@@ -89,7 +93,7 @@ func TestListPullContextsIncludesRequestedReviewEvidence(t *testing.T) {
 		listPullsFn: func(context.Context, ItemListQuery) ([]Pull, error) { return []Pull{pull}, nil },
 		getPullFn: func(_ context.Context, item ItemIdentity) (PullDetail, error) {
 			assert.Equal(42, item.Number)
-			return PullDetail{Pull: &pull, Stack: &Stack{Health: "blocked"}, Events: []DetailEvent{
+			return PullDetail{Pull: &pull, PlatformExternalID: "item-42", Stack: &Stack{Health: "blocked"}, Events: []DetailEvent{
 				{EventType: "review", Body: "changes requested", CreatedAt: time.Unix(2, 0)},
 				{EventType: "comment", Body: "older comment", CreatedAt: time.Unix(1, 0)},
 			}}, nil
@@ -103,6 +107,7 @@ func TestListPullContextsIncludesRequestedReviewEvidence(t *testing.T) {
 	assert.Equal(1, backend.getPullsCalls)
 	require.Len(out.Items, 1)
 	assert.Equal("description", out.Items[0].Body)
+	assert.Empty(out.Items[0].PlatformExternalID)
 	require.Len(out.Items[0].Events, 1)
 	assert.Equal("changes requested", out.Items[0].Events[0].BodyPreview)
 	assert.Equal("blocked", out.Items[0].Stack.Health)

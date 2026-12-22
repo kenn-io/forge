@@ -26,6 +26,7 @@ export function createDebouncedSearch(
     pending = null;
   };
   return {
+    cancel,
     schedule(value: string, commit = defaultCommit): void {
       cancel();
       const q = value.trim() || undefined;

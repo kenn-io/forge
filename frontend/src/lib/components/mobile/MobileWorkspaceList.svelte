@@ -1,6 +1,7 @@
 <script lang="ts">
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "../terminal/workspace-author-filter.js";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
@@ -76,7 +77,7 @@
 
   let { onOpen, onOpenItem }: Props = $props();
   const appRuntime = getAppRuntime();
-  const { detail } = getStores();
+  const { detail, settings, pinnedFilters } = getStores();
   const refreshOwner = $props.id();
   const loadTimeout = "10 seconds";
 
@@ -93,18 +94,23 @@
   let actionsWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteDetail = $state<string | null | undefined>(null);
   // The action running in each busy row, so one row's work never blocks another's.
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
-  const parsedSearch = $derived(parseSearchQuery(searchQuery));
+  const effectiveSearch = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings?.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
+  );
+  const parsedSearch = $derived(parseSearchQuery(effectiveSearch));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   $effect(() => syncSearchTeamMembers(appRuntime, searchTeams, { refreshTrigger: workspaces }));
   const filtered = $derived(
     workspaces.filter(
       (workspace) =>
         workspaceMatchesAuthor(workspace, author) &&
-        workspaceMatchesMobileSearch(workspace, searchQuery, getCachedGitHubTeamMembers),
+        workspaceMatchesMobileSearch(workspace, effectiveSearch, getCachedGitHubTeamMembers),
     ),
   );
   const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames));
@@ -420,6 +426,7 @@
           if (!force && problem?.code === ProblemCodes.worktreeDirty && deleteWorkspace === null) {
             deleteWorkspace = workspace;
             deleteForce = true;
+            deleteDetail = failureMessage(failure, "Delete failed.");
             return;
           }
           showFlash(
@@ -468,6 +475,7 @@
   function promptSheetDelete(force = false): void {
     deleteWorkspace = actionsWorkspace;
     deleteForce = force;
+    deleteDetail = actionsWorkspace?.error_message;
     actionsWorkspace = null;
   }
 
@@ -560,6 +568,15 @@
   {/if}
 
   <div class="mobile-workspace-list__scroll" {@attach overlayScrollbars({ axis: "y" })}>
+    <PinnedFilterStrip
+      surface="workspaces"
+      searchText={searchQuery}
+      phone
+      onclearsearch={() => {
+        searchQuery = "";
+        writeSearchFilter("workspaces", undefined);
+      }}
+    />
     {#if listStatus !== "loaded" && workspaces.length === 0}
       <div class="mobile-workspace-list__state">
         <Spinner size={18} />
@@ -567,7 +584,7 @@
       </div>
     {:else if filtered.length === 0}
       <div class="mobile-workspace-list__state">
-        <strong>{searchQuery.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
+        <strong>{effectiveSearch.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
       </div>
     {:else if sortMode === "repo"}
       {#each groups as group (group.key)}
@@ -750,7 +767,7 @@
   workspaceIds={deleteWorkspace && !deleteWorkspace.fleet_host_key ? [deleteWorkspace.id] : []}
   open={deleteWorkspace !== null}
   title={deleteForce ? "Force delete workspace?" : deleteWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
-  message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?` : ""}
+  message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}` : ""}
   hint={deleteForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
     : deleteWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions."}

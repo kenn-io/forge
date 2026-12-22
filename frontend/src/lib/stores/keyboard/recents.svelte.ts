@@ -42,7 +42,9 @@ function safeSet(value: RecentsState): void {
   recents.set(value);
 }
 
-function isPersistedItem(value: unknown): value is { kind: unknown; ref: unknown; lastSelectedAt: unknown } {
+function isPersistedItem(
+  value: unknown,
+): value is { kind: unknown; ref: unknown; lastSelectedAt: unknown; title?: unknown; state?: unknown } {
   return typeof value === "object" && value !== null;
 }
 
@@ -79,10 +81,14 @@ function normalizeItems(rawItems: unknown[]): RecentItem[] {
     // hand-edited entry like { kind: "pr", ref: null, ... } would
     // otherwise crash the palette every time it opens.
     if (!isValidRoutedItemRef(raw.kind, raw.ref)) continue;
+    const title = typeof raw.title === "string" && raw.title.trim() !== "" ? raw.title : undefined;
+    const state = typeof raw.state === "string" && raw.state.trim() !== "" ? raw.state : undefined;
     normalized.push({
       kind: raw.kind,
       ref: raw.ref,
       lastSelectedAt: normalizeTimestamp(raw.lastSelectedAt),
+      ...(title !== undefined ? { title } : {}),
+      ...(state !== undefined ? { state } : {}),
     });
   }
   return normalized;
@@ -96,17 +102,27 @@ export function readRecents(): RecentsState {
 }
 
 function dedupeKey(kind: "pr" | "issue", ref: RoutedItemRef): string {
-  return `${kind}|${JSON.stringify(ref)}`;
+  return `${kind}|${ref.provider}|${ref.platformHost ?? ""}|${ref.repoPath}|${ref.number}`;
 }
 
-export function writeRecent(kind: "pr" | "issue", ref: RoutedItemRef): void {
+export interface RecentItemMeta {
+  title?: string | undefined;
+  state?: string | undefined;
+}
+
+export function writeRecent(kind: "pr" | "issue", ref: RoutedItemRef, meta?: RecentItemMeta): void {
   const state = readRecents();
   const key = dedupeKey(kind, ref);
+  const existing = state.items.find((item) => dedupeKey(item.kind, item.ref) === key);
   const filtered = state.items.filter((item) => dedupeKey(item.kind, item.ref) !== key);
+  const title = meta?.title?.trim() || existing?.title || undefined;
+  const itemState = meta?.state?.trim() || existing?.state || undefined;
   filtered.unshift({
     kind,
     ref,
     lastSelectedAt: new Date().toISOString(),
+    ...(title !== undefined ? { title } : {}),
+    ...(itemState !== undefined ? { state: itemState } : {}),
   });
   if (filtered.length > MAX_ITEMS) filtered.length = MAX_ITEMS;
   safeSet({ version: 1, items: filtered });

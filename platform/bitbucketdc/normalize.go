@@ -98,6 +98,7 @@ type pull struct {
 	Draft       bool          `json:"draft"`
 	Created     int64         `json:"createdDate"`
 	Updated     int64         `json:"updatedDate"`
+	Closed      int64         `json:"closedDate"`
 	From        branch        `json:"fromRef"`
 	To          branch        `json:"toRef"`
 	Author      participant   `json:"author"`
@@ -108,6 +109,14 @@ type pull struct {
 			ID string `json:"id"`
 		} `json:"mergeCommit"`
 	} `json:"properties"`
+}
+
+// optionalTime returns nil for a date the server left out.
+func optionalTime(millis int64) *time.Time {
+	if millis == 0 {
+		return nil
+	}
+	return new(time.UnixMilli(millis).UTC())
 }
 
 func (p pull) normalize(ref platform.RepoRef) (platform.MergeRequest, error) {
@@ -122,6 +131,11 @@ func (p pull) normalize(ref platform.RepoRef) (platform.MergeRequest, error) {
 	default:
 		return platform.MergeRequest{}, platform.ProviderContract(ref.Platform, ref.Host, "state", errors.New("unknown pull request state"))
 	}
+	closedAt := optionalTime(p.Closed)
+	var mergedAt *time.Time
+	if state == "merged" {
+		mergedAt = closedAt
+	}
 	reviewers := make([]string, 0, len(p.Reviewers))
 	decision := ""
 	for _, r := range p.Reviewers {
@@ -132,5 +146,5 @@ func (p pull) normalize(ref platform.RepoRef) (platform.MergeRequest, error) {
 			decision = "APPROVED"
 		}
 	}
-	return platform.MergeRequest{Repo: ref, PlatformID: int64(p.ID), PlatformExternalID: strconv.Itoa(p.ID), Number: p.ID, URL: p.Links.webURL(), Title: p.Title, Body: p.Description, State: state, IsDraft: p.Draft, Author: p.Author.User.Name, AuthorDisplayName: p.Author.User.DisplayName, HeadBranch: strings.TrimPrefix(p.From.ID, "refs/heads/"), BaseBranch: strings.TrimPrefix(p.To.ID, "refs/heads/"), HeadSHA: p.From.LatestCommit, BaseSHA: p.To.LatestCommit, HeadRepoCloneURL: p.From.Repository.Links.cloneURL(), HeadRepoCloneURLUnknown: p.From.Repository.Links.cloneURL() == "", CreatedAt: time.UnixMilli(p.Created).UTC(), UpdatedAt: time.UnixMilli(p.Updated).UTC(), LastActivityAt: time.UnixMilli(p.Updated).UTC(), RequestedReviewers: reviewers, ReviewDecision: decision, MergeCommitSHA: p.Properties.MergeCommit.ID}, nil
+	return platform.MergeRequest{Repo: ref, PlatformID: int64(p.ID), PlatformExternalID: strconv.Itoa(p.ID), Number: p.ID, URL: p.Links.webURL(), Title: p.Title, Body: p.Description, State: state, IsDraft: p.Draft, Author: p.Author.User.Name, AuthorDisplayName: p.Author.User.DisplayName, HeadBranch: strings.TrimPrefix(p.From.ID, "refs/heads/"), BaseBranch: strings.TrimPrefix(p.To.ID, "refs/heads/"), HeadSHA: p.From.LatestCommit, BaseSHA: p.To.LatestCommit, HeadRepoCloneURL: p.From.Repository.Links.cloneURL(), HeadRepoCloneURLUnknown: p.From.Repository.Links.cloneURL() == "", CreatedAt: time.UnixMilli(p.Created).UTC(), UpdatedAt: time.UnixMilli(p.Updated).UTC(), LastActivityAt: time.UnixMilli(p.Updated).UTC(), MergedAt: mergedAt, ClosedAt: closedAt, RequestedReviewers: reviewers, ReviewDecision: decision, MergeCommitSHA: p.Properties.MergeCommit.ID}, nil
 }

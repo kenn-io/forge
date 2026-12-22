@@ -17,17 +17,13 @@ require user authorization and are outside this MCP server's capabilities.
 
 Recommended flow:
 
-1. Call `kenn_forge_list_repos` first to discover valid repo filters,
-   repository keys, and sync freshness. The key is `platform_repo_id` (the
-   provider's integer repository ID), or `bitbucket_repository_uuid` for
-   Bitbucket Cloud repositories, which have no integer ID. Copy that key and
-   `platform_host` into later repository and item references. A reference
-   without the key resolves by provider, host, owner, and name to the
-   repository that currently holds that route, and the result carries the
-   key for later calls. `platform_host` defaults to the provider's public
-   host (`github.com`, `gitlab.com`, `codeberg.org`, `gitea.com`,
-   `bitbucket.org`); pass it for self-hosted instances and Bitbucket Data
-   Center.
+1. Use `kenn_forge_list_repos` to check sync freshness. For repository filters
+   and item reads, `owner` and `name` suffice if exactly one visible repository
+   matches. If several match, choose a returned candidate by `provider` and
+   `platform_host`. With an explicit provider, the host defaults to its public
+   host. Supply the host for self-hosted instances and Bitbucket Data Center.
+   Reuse the returned provider, host and `platform_repo_id` (or
+   `bitbucket_repository_uuid` for Bitbucket Cloud) in later calls.
 2. For all open PRs in a repository, use `kenn_forge_list_pull_contexts` with
    the repository filter. Use `kenn_forge_find_review_candidates` for recent PR
    and issue activity instead.
@@ -139,12 +135,17 @@ Handoff flow:
 
 ```text
 1. Call kenn_forge_list_agent_targets and select an available coding agent.
-2. Call kenn_forge_spawn_workspace_with_agent once with the selected source,
-   target, and initial message.
+2. Save a fresh UUID, then call kenn_forge_spawn_workspace_with_agent once with
+   it as dispatch_id and the selected source, target, and initial message. If the
+   response is lost or unclear, repeat the identical call with the same ID on the
+   same node, or pass only dispatch_id to kenn_forge_list_workspace_agent_sessions.
+   Never switch to a new ID, even if no record is found.
 3. Do not retry an ambiguous workspace or runtime mutation. If prompt delivery
    or session observation times out after a runtime identifier is returned, call
    the tool with resume, the returned workspace and runtime identifiers, and
    the same target and initial message. Resume never launches another runtime.
+   After a call with dispatch_id, first read its record and the live sessions, and
+   do not resend a prompt that was or may have been delivered.
 4. Report every returned workspace, runtime, prompt-delivery, and coding-session
    identifier or state.
 5. For later instructions, call `kenn_forge_send_agent_message` with the

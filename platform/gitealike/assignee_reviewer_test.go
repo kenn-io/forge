@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,6 +168,34 @@ func TestProviderReviewerMutationsDeriveFromReviewsWhenFieldUnknown(t *testing.T
 	requested, err := provider.RequestMergeRequestReviewers(t.Context(), ref, 7, []string{"alice"})
 	require.NoError(err)
 	assert.Equal([]string{"alice"}, requested)
+}
+
+func TestProviderMergeRequestEventsIncludeOnlySubmittedReviews(t *testing.T) {
+	ref := platform.RepoRef{Platform: platform.KindForgejo, Host: "codeberg.org", Owner: "acme", Name: "widget"}
+	submitted := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	transport := &reviewRequestFakeTransport{
+		fakeTransport: &fakeTransport{},
+		// Both servers date review requests and unsent drafts like reviews.
+		reviews: [][]ReviewDTO{{
+			{ID: 1, User: UserDTO{UserName: "robin"}, State: "APPROVED", Submitted: submitted},
+			{ID: 2, User: UserDTO{UserName: "jules"}, State: "REQUEST_REVIEW", Submitted: submitted.Add(time.Minute)},
+			{ID: 3, User: UserDTO{UserName: "sam"}, State: "PENDING", Submitted: submitted.Add(time.Minute)},
+			{ID: 4, User: UserDTO{UserName: "alice"}, State: "REQUEST_CHANGES", Submitted: submitted},
+			{ID: 5, User: UserDTO{UserName: "bob"}, State: "COMMENT", Submitted: submitted},
+		}},
+	}
+	provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
+
+	events, err := provider.ListMergeRequestEvents(t.Context(), ref, 7)
+
+	require.NoError(t, err)
+	var got []string
+	for _, event := range events {
+		got = append(got, event.EventType+" "+event.Author+" "+event.Summary)
+	}
+	assert.Equal(t, []string{
+		"review robin APPROVED", "review alice REQUEST_CHANGES", "review bob COMMENT",
+	}, got)
 }
 
 func TestProviderReviewerMutationsWithoutTransportReturnUnsupportedCapability(t *testing.T) {

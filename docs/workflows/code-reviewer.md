@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Review pull requests"
+description: "Use Kenn Forge to review the newest pull request context, decide whether the branch is ready, and open local follow-up work when you need it."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
+---
+
 # Review pull requests
 
 Use Kenn Forge to review the newest pull request context, decide whether the
@@ -24,15 +31,18 @@ neither. You can also filter by **Roborev findings** to isolate pull requests
 with findings or a clean `roborev-ci` head review (see
 [Filter by Roborev findings](../integrations.md#filter-by-roborev-findings)).
 
-Filters for state, **Starred**, labels, and PR condition and CI checks persist
-across page reloads and new tabs in the same browser, while free-text search
-stays session-only. Under **Settings → Appearance**, you can switch the desktop
-PR sidebar to the **Table** layout and choose which columns and status chips to
-show.
+Filters for state, **Starred**, labels, PR condition and CI checks, active
+pinned query chips, and typed search queries persist per view across page
+reloads in the same browser. Under **Settings → Appearance**, you can switch
+the desktop PR sidebar to the **Table** layout and choose which columns and
+status chips to show.
 
 ## Work the review
 
-- Check review state, CI, and the **Roborev** review-history chip beside CI.
+- Check review state, CI, and the **Roborev** review-history chip beside CI. On
+  GitLab, Forge reads the merge request's own head pipeline (falling back to
+  commit pipelines only when GitLab names no head pipeline); merge trains that
+  squash, rebase, or fast-forward show no CI while the train runs.
 - Click a `#N in queue` or `Removed from queue` pill on a queued pull request
   to open the merge queue list below the detail chips without leaving the view;
   selecting another pull request in the list keeps the panel open.

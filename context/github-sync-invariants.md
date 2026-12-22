@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "GitHub Sync Invariants"
+description: "Guidance for internal/github/, GitHub adapter code, sync handlers, and GitHub-derived freshness."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T12:40:27Z" }
+---
+
 # GitHub Sync Invariants
 
 Use this document for `internal/github/`, GitHub adapter code, sync handlers,
@@ -66,9 +73,17 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - **Blocking checks (`required_checks.go`):** read both rulesets and classic
   branch protection (compare workflow paths by filename only, paginate combined
   status past 30). Collapse same-named check runs by newest `check_suite_id`
-  then attempt (not check run ID alone). Drop jobs of a cancelled run replaced
+  then attempt (not check run ID alone), but only within one workflow and
+  trigger, because workflows share job names. A check whose workflow run is
+  unknown collapses by app and name. Drop jobs of a cancelled run replaced
   on the same commit (`WithoutReplacedRuns`), keep failed runs and unresolved
-  required workflows, and preserve them across GraphQL rollups on the same head.
+  required workflows, and preserve them across GraphQL rollups on the same head
+  and base. After a new base or a reopen, CI has no observation time and stays
+  `pending`, or `failure` when a stored check failed, until a direct read applies
+  the rules (`ciRulesUnread`); no rollup replaces it.
+  No check or status name satisfies a required workflow. GitHub fails a whole
+  bulk query that asks for workflow runs without Actions read access, so a
+  refusal drops them for that repository.
 - **SHA-sensitive rules:**
   - Never carry CI status or head-derived summaries across a head SHA change;
     workflow approvals bind to PR identity, not SHA alone.

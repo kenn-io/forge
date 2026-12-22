@@ -3,10 +3,13 @@ package github
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -275,6 +278,139 @@ func TestRefreshPullRequestMergeQueueKeepsRemovalReason(t *testing.T) {
 	assert.True(state.Queued)
 	assert.Empty(state.RemovalReason)
 	assert.Empty(state.RemovalFailedChecks)
+}
+
+// A merge group can have more checks than one response holds. A rerun or a
+// failure on a later page decides which jobs stopped the merge, so nothing is
+// named until every page was read.
+func TestRemovalNamesFailedChecksOnlyAfterReadingEveryPage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		lintFailed = `{"__typename":"CheckRun","databaseId":1,"name":"lint","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-10-14T19:05:20Z","checkSuite":{"databaseId":17}}`
+		lintPassed = `{"__typename":"CheckRun","databaseId":4,"name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-10-14T19:05:40Z","checkSuite":{"databaseId":17}}`
+		unitFailed = `{"__typename":"CheckRun","databaseId":3,"name":"unit","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-10-14T19:05:20Z","checkSuite":{"databaseId":17}}`
+		// Another workflow's lint job, which runs in its own check suite.
+		otherLintPassed = `{"__typename":"CheckRun","databaseId":5,"name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-10-14T19:05:50Z","checkSuite":{"databaseId":19}}`
+	)
+	page := func(checks, next string) string {
+		return fmt.Sprintf(`{"contexts":{"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":%q}}}`, checks, next != "", next)
+	}
+	for _, tc := range []struct {
+		name  string
+		first string
+		// later holds the rollup served for each cursor. A cursor without one
+		// gets a GraphQL error.
+		later       map[string]string
+		wantFailed  []db.MergeQueueFailedCheck
+		wantCursors []string
+	}{
+		{
+			name:       "complete first page needs no other request",
+			first:      page(lintFailed+","+unitFailed+","+lintPassed, ""),
+			wantFailed: []db.MergeQueueFailedCheck{{Name: "unit"}},
+		},
+		{
+			name:        "rerun and failure on the second page",
+			first:       page(lintFailed, "c1"),
+			later:       map[string]string{"c1": page(unitFailed+","+lintPassed, "")},
+			wantFailed:  []db.MergeQueueFailedCheck{{Name: "unit"}},
+			wantCursors: []string{"c1"},
+		},
+		{
+			name:        "rerun on the third page",
+			first:       page(lintFailed, "c1"),
+			later:       map[string]string{"c1": page(unitFailed, "c2"), "c2": page(lintPassed, "")},
+			wantFailed:  []db.MergeQueueFailedCheck{{Name: "unit"}},
+			wantCursors: []string{"c1", "c2"},
+		},
+		{
+			name:       "same job name in another workflow on one page",
+			first:      page(lintFailed+","+otherLintPassed, ""),
+			wantFailed: []db.MergeQueueFailedCheck{{Name: "lint"}},
+		},
+		{
+			name:        "same job name in another workflow on the third page",
+			first:       page(lintFailed, "c1"),
+			later:       map[string]string{"c1": page(unitFailed, "c2"), "c2": page(otherLintPassed, "")},
+			wantFailed:  []db.MergeQueueFailedCheck{{Name: "lint"}, {Name: "unit"}},
+			wantCursors: []string{"c1", "c2"},
+		},
+		{
+			name:        "rerun and another workflow with the same job name",
+			first:       page(lintFailed+","+otherLintPassed, "c1"),
+			later:       map[string]string{"c1": page(lintPassed+","+unitFailed, "")},
+			wantFailed:  []db.MergeQueueFailedCheck{{Name: "unit"}},
+			wantCursors: []string{"c1"},
+		},
+		{
+			name:        "second page refused",
+			first:       page(lintFailed, "c1"),
+			wantCursors: []string{"c1"},
+		},
+		{
+			name:        "third page refused",
+			first:       page(lintFailed, "c1"),
+			later:       map[string]string{"c1": page(unitFailed, "c2")},
+			wantCursors: []string{"c1", "c2"},
+		},
+		{
+			name:        "checks gone before the second page",
+			first:       page(lintFailed, "c1"),
+			later:       map[string]string{"c1": "null"},
+			wantCursors: []string{"c1"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert := assert.New(t)
+			require := require.New(t)
+			removal := newPRQueueGraphQL(`{"data":{"repository":{"pullRequest":{
+				"state":"OPEN","baseRefName":"main","isMergeQueueEnabled":true,"mergeQueueEntry":null,
+				"latestQueueEvent":{"nodes":[{"__typename":"RemovedFromMergeQueueEvent","createdAt":"2026-10-14T19:06:07Z","reason":"branch_protection_failure",
+					"beforeCommit":{"id":"C_group","statusCheckRollup":` + tc.first + `}}]}
+			}}}}`)
+			var mu sync.Mutex
+			var cursors []string
+			gql := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				var request struct {
+					Variables struct{ ID, Cursor string }
+				}
+				_ = json.Unmarshal(body, &request)
+				if request.Variables.ID != "C_group" {
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					removal.ServeHTTP(w, r)
+					return
+				}
+				mu.Lock()
+				cursors = append(cursors, request.Variables.Cursor)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				rollup, ok := tc.later[request.Variables.Cursor]
+				if !ok {
+					_, _ = io.WriteString(w, `{"data":{"node":null},"errors":[{"message":"Something went wrong while executing your query."}]}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"data":{"node":{"statusCheckRollup":`+rollup+`}}}`)
+			})
+			syncer, database, repo, repoID := newMergeQueueTestSyncer(t, gql)
+
+			require.True(syncer.RefreshPullRequestMergeQueue(t.Context(), repo, repoID, 7))
+
+			state, err := database.GetMergeQueueState(t.Context(), repoID, 7)
+			require.NoError(err)
+			require.NotNil(state)
+			assert.False(state.Queued)
+			assert.Equal("branch_protection_failure", state.RemovalReason, "the removal shows even when its checks cannot be read")
+			assert.Equal(tc.wantFailed, state.RemovalFailedChecks)
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(tc.wantCursors, cursors)
+			assert.EqualValues(1, removal.prReads.Load())
+		})
+	}
 }
 
 func TestRefreshPullRequestMergeQueueIgnoresQueueMerge(t *testing.T) {
@@ -581,12 +717,7 @@ func TestRetargetedPullRequestIsReadAgainForNewBaseQueue(t *testing.T) {
 	require.EqualValues(1, gql.prReads.Load())
 
 	// The pull request is retargeted to a branch that has a queue.
-	mr, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
-	require.NoError(err)
-	mr.BaseBranch = "release"
-	mr.UpdatedAt = mr.UpdatedAt.Add(time.Minute)
-	_, err = database.UpsertMergeRequest(t.Context(), mr)
-	require.NoError(err)
+	retargetPR7(t, database, repoID, "release", time.Now().UTC().Add(time.Minute))
 
 	syncer.refreshPullRequestMergeQueueIfDue(t.Context(), repo, repoID, 7)
 	assert.EqualValues(2, gql.prReads.Load(), "a new base branch is not covered by the old branch's cached absence")
@@ -857,16 +988,16 @@ func TestBulkHydrationChecksQueueStateAtMostHourly(t *testing.T) {
 
 	// A pull request bulk hydration marks fresh is checked, so an enqueue
 	// without a relay hint is still noticed.
-	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7)
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
 	assert.EqualValues(1, gql.prReads.Load())
 
 	// Bulk hydration repeats whenever the repository changes; it does not
 	// re-read the queue each time.
-	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7)
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
 	assert.EqualValues(1, gql.prReads.Load())
 
 	now = now.Add(mergeQueueBulkRecheck + time.Minute)
-	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7)
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
 	assert.EqualValues(2, gql.prReads.Load())
 }
 
@@ -880,13 +1011,125 @@ func TestBulkHydrationRetriesFailedQueueReadsAtMostHourly(t *testing.T) {
 	now := time.Now().UTC()
 	syncer.now = func() time.Time { return now }
 
-	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7)
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
 	assert.EqualValues(1, app.reads.Load())
 
-	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7)
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
 	assert.EqualValues(1, app.reads.Load(), "a failed read is not repeated on the next bulk pass")
 
 	now = now.Add(mergeQueueBulkRecheck + time.Minute)
-	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7)
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
 	assert.EqualValues(2, app.reads.Load())
+}
+
+// The hourly limit covers repeated reads for one base branch. A pull request
+// that moves to another base has a queue Forge has not checked yet.
+func TestBulkHydrationChecksQueueOfNewBaseWithoutWaiting(t *testing.T) {
+	t.Parallel()
+
+	onRelease := func(response string) string {
+		return strings.Replace(response, `"baseRefName":"main"`, `"baseRefName":"release"`, 1)
+	}
+	for _, tc := range []struct {
+		name       string
+		main       string
+		release    string
+		wantQueued bool
+	}{
+		{"queued on the old base only", queuedPR7, onRelease(noQueuePR7), false},
+		{"queued on the new base only", noQueuePR7, onRelease(queuedPR7), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert := assert.New(t)
+			require := require.New(t)
+			gql := newPRQueueGraphQL(tc.main)
+			syncer, database, repo, repoID := newMergeQueueTestSyncer(t, gql)
+			now := time.Now().UTC()
+			syncer.now = func() time.Time { return now }
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
+			require.EqualValues(1, gql.prReads.Load())
+
+			now = now.Add(time.Minute)
+			retargetPR7(t, database, repoID, "release", now)
+			gql.set(tc.release)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+			assert.EqualValues(2, gql.prReads.Load())
+			state, err := database.GetMergeQueueState(t.Context(), repoID, 7)
+			require.NoError(err)
+			require.NotNil(state)
+			assert.Equal("release", state.BaseBranch)
+			assert.Equal(tc.wantQueued, state.Queued)
+
+			now = now.Add(time.Minute)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+			assert.EqualValues(2, gql.prReads.Load(), "the new base gets its own hourly limit")
+
+			retargetPR7(t, database, repoID, "main", now)
+			gql.set(tc.main)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
+			assert.EqualValues(3, gql.prReads.Load(), "moving back is a base change too")
+
+			// A detail refresh reads release between two bulk refreshes of main.
+			now = now.Add(time.Minute)
+			retargetPR7(t, database, repoID, "release", now)
+			gql.set(tc.release)
+			syncer.refreshPullRequestMergeQueueIfDue(t.Context(), repo, repoID, 7)
+			require.EqualValues(4, gql.prReads.Load())
+			now = now.Add(time.Minute)
+			retargetPR7(t, database, repoID, "main", now)
+			gql.set(tc.main)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
+			assert.EqualValues(5, gql.prReads.Load(), "the earlier read of main was replaced by the detail refresh")
+			state, err = database.GetMergeQueueState(t.Context(), repoID, 7)
+			require.NoError(err)
+			require.NotNil(state)
+			assert.Equal("main", state.BaseBranch)
+			assert.Equal(!tc.wantQueued, state.Queued)
+
+			// A read that fails after the stored state still waits out the hour.
+			now = now.Add(time.Minute)
+			retargetPR7(t, database, repoID, "release", now)
+			gql.set(refusedResponse)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+			assert.EqualValues(6, gql.prReads.Load())
+			now = now.Add(time.Minute)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+			assert.EqualValues(6, gql.prReads.Load())
+		})
+	}
+}
+
+func TestBulkHydrationLimitsFailedQueueReadsPerBase(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	app := &refusingApp{}
+	syncer, database, repo, repoID := newMergeQueueTestSyncer(t, app)
+	now := time.Now().UTC()
+	syncer.now = func() time.Time { return now }
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
+	assert.EqualValues(1, app.reads.Load())
+
+	now = now.Add(time.Minute)
+	retargetPR7(t, database, repoID, "release", now)
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+	assert.EqualValues(2, app.reads.Load(), "a failed read for the old base does not delay the new one")
+
+	syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+	assert.EqualValues(2, app.reads.Load(), "a failed read for the new base waits out the hour")
+}
+
+// retargetPR7 stores pull request 7 on another base branch, as a sync does
+// after it was retargeted.
+func retargetPR7(t *testing.T, database *db.DB, repoID int64, base string, at time.Time) {
+	t.Helper()
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
+	require.NoError(t, err)
+	require.NotNil(t, mr)
+	mr.BaseBranch = base
+	mr.UpdatedAt = at
+	_, err = database.UpsertMergeRequest(t.Context(), mr)
+	require.NoError(t, err)
 }

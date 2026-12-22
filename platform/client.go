@@ -145,6 +145,14 @@ type CIReader interface {
 	ListCIChecks(ctx context.Context, ref RepoRef, sha string) ([]CICheck, error)
 }
 
+// MergeRequestCIReader reads the CI of one merge request at headSHA, for
+// providers whose commit lookup can return CI that belongs to another ref. It
+// reports no checks when it cannot tie the merge request's CI to headSHA, and
+// uses the commit lookup when the provider names no CI for the merge request.
+type MergeRequestCIReader interface {
+	ListMergeRequestCIChecks(ctx context.Context, ref RepoRef, number int, headSHA string) ([]CICheck, error)
+}
+
 type WorkflowCatalogReader interface {
 	ListManualWorkflows(context.Context, RepoRef) ([]WorkflowDefinition, error)
 	ListWorkflowEnvironments(context.Context, RepoRef) ([]WorkflowEnvironment, error)

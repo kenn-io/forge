@@ -89,6 +89,33 @@ func TestComputeStackHealth(t *testing.T) {
 			draftMember(1, 1, "success", "APPROVED"),
 			member(2, 2, "open", "pending", ""),
 		}, "in_progress"},
+		// GitHub sync stores lowercase decisions; Bitbucket sync stores uppercase.
+		{"GitHub approvals are all green", []db.StackMemberWithPR{
+			member(1, 1, "open", "success", "approved"),
+			member(2, 2, "open", "success", "approved"),
+		}, "all_green"},
+		{"GitHub approved base is ready", []db.StackMemberWithPR{
+			member(1, 1, "open", "success", "approved"),
+			member(2, 2, "open", "success", "review_required"),
+		}, "base_ready"},
+		{"GitHub changes requested with descendant is blocked", []db.StackMemberWithPR{
+			member(1, 1, "open", "success", "changes_requested"),
+			member(2, 2, "open", "success", "approved"),
+		}, "blocked"},
+		// Uppercase decisions make these depend on the state check alone.
+		{"closed base is not base_ready", []db.StackMemberWithPR{
+			member(1, 1, "closed", "success", "APPROVED"),
+			member(2, 2, "open", "pending", ""),
+		}, "in_progress"},
+		{"ready PR above a closed base is not base_ready", []db.StackMemberWithPR{
+			member(1, 1, "closed", "success", "APPROVED"),
+			member(2, 2, "open", "success", "APPROVED"),
+		}, "in_progress"},
+		{"ready base below a closed PR is base_ready", []db.StackMemberWithPR{
+			member(1, 1, "open", "success", "approved"),
+			member(2, 2, "closed", "success", "approved"),
+			member(3, 3, "open", "success", "approved"),
+		}, "base_ready"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -131,6 +158,14 @@ func TestComputeBlockedBy(t *testing.T) {
 	members = []db.StackMemberWithPR{
 		member(1, 1, "open", "success", "CHANGES_REQUESTED"),
 		member(2, 2, "open", "success", "APPROVED"),
+	}
+	blocked = computeBlockedBy(members)
+	assert.Equal(1, blocked[2])
+
+	// GitHub sync stores the same decision in lowercase.
+	members = []db.StackMemberWithPR{
+		member(1, 1, "open", "success", "changes_requested"),
+		member(2, 2, "open", "success", "approved"),
 	}
 	blocked = computeBlockedBy(members)
 	assert.Equal(1, blocked[2])

@@ -22,7 +22,7 @@ func (s *Handler) listIssues(ctx context.Context, input *listIssuesInput) (*list
 		NotInvolvesMe: input.NotInvolvesMe, Assigned: input.Assigned, NotReferencedByPR: input.NotReferencedByPR,
 		Labels: input.Labels, ExcludeLabels: input.ExcludeLabels, HideBots: input.HideBots,
 		HasWorkspace: input.HasWorkspace, NoWorkspace: input.NoWorkspace,
-		Text: input.Q, Semantic: input.Semantic, Assignee: input.Assignee, Limit: input.Limit, Offset: input.Offset,
+		Text: input.Q, TitleContains: input.TitleContains, Semantic: input.Semantic, Assignee: input.Assignee, Limit: input.Limit, Offset: input.Offset,
 	}
 	var rows []IssueResponse
 	var err error
@@ -61,7 +61,8 @@ func (s *Handler) listIssuesRouteCore(
 		}
 	}
 	var overrides []db.ItemActivityOverride
-	if s.ConfigSnapshot().UseWorkspaceActivityForRecency {
+	workspaceRecency := s.ConfigSnapshot().UseWorkspaceActivityForRecency
+	if workspaceRecency {
 		overrides = make([]db.ItemActivityOverride, 0, len(snapshot.Subjects))
 		for key, activity := range snapshot.Subjects {
 			if key.ItemType == db.WorkspaceItemTypeIssue && activity.ActivityAt != nil {
@@ -82,7 +83,7 @@ func (s *Handler) listIssuesRouteCore(
 	opts := db.ListIssuesOpts{
 		Numbers:        input.Numbers,
 		AllowedRepoIDs: allowedRepoIDs,
-		State:          input.State, Search: input.Q, Starred: input.Starred,
+		State:          input.State, Search: input.Q, TitleContains: input.TitleContains, Starred: input.Starred,
 		Unassigned: input.Unassigned && !input.Assigned, Assigned: input.Assigned && !input.Unassigned,
 		Assignee: input.Assignee, Limit: input.Limit, Offset: input.Offset,
 		RepoFilters:       parseRepoFilters(input.Repo),
@@ -135,6 +136,9 @@ func (s *Handler) listIssuesRouteCore(
 		}
 		if activity, ok := snapshot.Subjects[key]; ok && activity.ActivityAt != nil {
 			response.LastWorkspaceActivityAt = formatUTCRFC3339(*activity.ActivityAt)
+			if workspaceRecency {
+				response.WorkspaceRecencyAt = *activity.ActivityAt
+			}
 		}
 		if issue.DetailFetchedAt != nil {
 			response.DetailFetchedAt = formatUTCRFC3339(*issue.DetailFetchedAt)
@@ -314,7 +318,7 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 	} else if input.Body.Body != nil {
 		newBody = *input.Body.Body
 	}
-	updatedAt := s.now().UTC()
+	updatedAt := issue.UpdatedAt
 	if !updated.UpdatedAt.IsZero() {
 		updatedAt = updated.UpdatedAt.UTC()
 	}

@@ -26,6 +26,9 @@ func TestWorktreeDiffCopyDetection(t *testing.T) {
 		files, ok, err := WorktreeDiffFiles(t.Context(), repo.Dir, WorktreeDiffBaseHead, hideWhitespace)
 		require.NoError(t, err)
 		require.True(t, ok)
+		for i := range files {
+			files[i].Raw = gitclone.RawEntry{}
+		}
 		assert.Equal(want, files)
 		result, ok, err := WorktreeDiff(t.Context(), repo.Dir, WorktreeDiffBaseHead, hideWhitespace)
 		require.NoError(t, err)
@@ -35,6 +38,7 @@ func TestWorktreeDiffCopyDetection(t *testing.T) {
 		for i := range result.Files {
 			result.Files[i].Patch = ""
 			result.Files[i].Hunks = []gitclone.Hunk{}
+			result.Files[i].Raw = gitclone.RawEntry{}
 		}
 		assert.Equal(want, result.Files)
 	}

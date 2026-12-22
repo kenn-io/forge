@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Integrations"
+description: "Kenn Forge brings Roborev reviews, Kata tasks, and local Docs folders directly beside your pull requests, issues, and workspaces."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Integrations
 
 Kenn Forge brings Roborev reviews, Kata tasks, and local Docs folders directly

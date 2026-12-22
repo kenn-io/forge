@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Workspace Runtime Lifecycle"
+description: "Guidance for workspace deletion, runtime sessions, ACP chat owners, tmux/ptyowner persistence, idle stop, and terminal transport."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:41:44Z" }
+---
+
 # Workspace Runtime Lifecycle
 
 Use this document for workspace deletion, runtime sessions, ACP chat owners,
@@ -111,9 +118,12 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
 ## Delete Ordering And Shutdown
 
 - Interactive DELETE checks dirtiness before admission; queued cleanup admits
-  first and records dirty refusal as `deletion_failed`. Persist deletion intent
-  before destructive work (`creating` -> `error`, `deleting` -> `deletion_failed`
-  on restart). Use conditional status transitions so pruning never overwrites
+  first and records dirty refusal as `deletion_failed`. An unforced deletion
+  checks again after sessions stop, under the repository lock; files saved or
+  commits made during shutdown are refused the same way and leave
+  `deletion_failed`, and a branch that moved is never deleted. Persist deletion
+  intent before destructive work (`creating` -> `error`, `deleting` ->
+  `deletion_failed` on restart). Use conditional status transitions so pruning never overwrites
   `deleting`.
 - Deletion blocks new launches before preflight, stops runtimes only after
   preflight passes (or force skips it), clears activity reports/stop marks,
@@ -122,9 +132,12 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
 - T3 Code threads run outside the runtime manager but take its launch
   admission (`BeginLaunch`/`EndLaunch`). Deletion waits for admitted launches
   (`WaitLaunches`), then stops every recorded thread (T3 Code's Stop, then
-  force-stop, then a best-effort settle). Stop and delete never delete a T3
-  Code thread, and refuse while T3 Code is down or does not report the thread
-  (a lost launch reply may still start it) unless forced.
+  force-stop, then a best-effort settle). A refused deletion holds the stopped
+  threads in memory; the attempt that removes the worktree moves them if T3 Code
+  is running then and Forge has not restarted.
+  Stop and delete never delete a T3 Code thread, and refuse while T3 Code is
+  down or does not report the thread (a lost launch reply may still start it)
+  unless forced.
 - Queued/auto-merge workspace deletions persist durably and execute on the
   owning daemon when merged (`resolveMergeWorkspaceCleanups`).
 - **Shutdown order (`internal/server/server.go::Server.Shutdown`):** close pull

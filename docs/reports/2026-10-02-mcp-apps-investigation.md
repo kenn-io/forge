@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "Agent-generated components through MCP Apps"
+description: "Investigates agent-generated components through MCP Apps."
+generated: { by: codex/gpt-6-astra, at: "2026-10-03T14:07:10Z" }
+---
+
 # Agent-generated components through MCP Apps
 
 Research date: 2026-10-02. This report distinguishes inspected implementation

@@ -13,7 +13,7 @@ import (
 type itemRefInput struct {
 	Type                    string           `json:"type" jsonschema:"pr or issue"`
 	Provider                string           `json:"provider,omitempty"`
-	PlatformHost            string           `json:"platform_host,omitempty" jsonschema:"required for self-hosted hosts; omit for the public host"`
+	PlatformHost            string           `json:"platform_host,omitempty" jsonschema:"with provider, defaults to public host"`
 	PlatformRepoID          int64            `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID string           `json:"bitbucket_repository_uuid,omitempty"`
 	Owner                   string           `json:"owner,omitempty"`
@@ -29,6 +29,8 @@ type getItemContextInput struct {
 	IncludeChecks    *bool        `json:"include_checks,omitempty"`
 	IncludeWorkspace *bool        `json:"include_workspace,omitempty"`
 	IncludeStack     *bool        `json:"include_stack,omitempty"`
+
+	IncludeReviewEvidence bool `json:"include_review_evidence,omitempty"`
 }
 
 type contextEvent struct {
@@ -48,7 +50,7 @@ type contextCheck struct {
 	DurationSeconds *int64 `json:"duration_seconds,omitempty"`
 }
 
-type getItemContextOutput struct {
+type itemContext struct {
 	Hints          []resultHint       `json:"hints,omitempty"`
 	Labels         []string           `json:"labels,omitempty"`
 	Item           itemRef            `json:"item"`
@@ -61,6 +63,13 @@ type getItemContextOutput struct {
 	Stack          candidateStack     `json:"stack,omitzero"`
 	Cache          candidateCache     `json:"cache"`
 	LastActivityAt string             `json:"last_activity_at,omitempty"`
+
+	PlatformExternalID string `json:"platform_external_id,omitempty"`
+}
+
+type getItemContextOutput struct {
+	itemContext
+	ReviewEvidence *contextReviewEvidence `json:"review_evidence,omitempty"`
 }
 
 type contextPullStatus struct {
@@ -74,7 +83,7 @@ type contextPullStatus struct {
 }
 
 // itemIdentityHint tells agents how single-item tools identify an item.
-const itemIdentityHint = ` Pass item: {"type":"pr","number":7,"provider":"github","platform_host":"github.com","owner":"o","name":"r"}, or a listing's repository object as item.repository; URLs and undeclared fields fail.`
+const itemIdentityHint = ` For a unique path use item={"type":"pr","number":7,"owner":"o","name":"r"}. Reuse a listed repository as item.repository. URLs and extra item fields fail.`
 
 func (s *Server) registerItemTools() {
 	addTool(s.mcp, &mcp.Tool{
@@ -83,7 +92,7 @@ func (s *Server) registerItemTools() {
 	}, wrapTool(s.listPullContexts))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_get_item_context",
-		Description: "Cached status, checks, reviews and comments for one PR or issue; use it instead of gh pr view, gh pr checks or gh issue view. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
+		Description: "Cached PR/issue status, checks, reviews and comments. Use over gh pr view, gh pr checks or gh issue view. Scope opaque platform_external_id to provider, host, repo and type. PR include_review_evidence compares threads to cached head even without events. Thread freshness and completion unknown. Files/lines: kenn_forge_get_item_diff." + itemIdentityHint,
 	}, wrapTool(s.getItemContext))
 }
 
@@ -93,6 +102,9 @@ func (s *Server) getItemContext(ctx context.Context, in getItemContextInput) (ge
 		return getItemContextOutput{}, err
 	}
 	if item.Type == "issue" {
+		if in.IncludeReviewEvidence {
+			return getItemContextOutput{}, FieldError("include_review_evidence", "include_review_evidence requires a PR")
+		}
 		return s.getIssueContext(ctx, item, in)
 	}
 	return s.getPullContext(ctx, item, in)
@@ -108,12 +120,17 @@ func (s *Server) getPullContext(
 	if detail.Pull == nil {
 		return getItemContextOutput{}, errors.New("pull detail missing pull")
 	}
-	return pullContext(detail, in), nil
+	out := getItemContextOutput{itemContext: pullContext(detail, in)}
+	out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
+	if in.IncludeReviewEvidence {
+		out.ReviewEvidence = reviewEvidence(detail)
+	}
+	return out, nil
 }
 
-func pullContext(detail PullDetail, in getItemContextInput) getItemContextOutput {
+func pullContext(detail PullDetail, in getItemContextInput) itemContext {
 	pull := *detail.Pull
-	out := getItemContextOutput{
+	out := itemContext{
 		Item: pull.itemRef(), Body: pull.Body, Labels: pull.Labels,
 		PullStatus: &contextPullStatus{
 			MergeableState: firstNonEmpty(pull.MergeableState, "unknown"),
@@ -158,11 +175,12 @@ func (s *Server) getIssueContext(
 		return getItemContextOutput{}, errors.New("issue detail missing issue")
 	}
 	issue := *detail.Issue
-	out := getItemContextOutput{
-		Item:           issue.itemRef(),
-		Body:           issue.Body,
-		Cache:          candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
-		LastActivityAt: formatMCPTime(issue.LastActivityAt),
+	out := itemContext{
+		Item:               issue.itemRef(),
+		PlatformExternalID: strings.TrimSpace(detail.PlatformExternalID),
+		Body:               issue.Body,
+		Cache:              candidateCache{DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt},
+		LastActivityAt:     formatMCPTime(issue.LastActivityAt),
 	}
 	if boolDefault(in.IncludeEvents, true) {
 		limit, hints := clampLimitHint("event_limit", in.EventLimit, 30, 100)
@@ -173,7 +191,7 @@ func (s *Server) getIssueContext(
 	if boolDefault(in.IncludeWorkspace, true) {
 		out.Workspace = detail.Workspace
 	}
-	return out, nil
+	return getItemContextOutput{itemContext: out}, nil
 }
 
 // repository merges the flat repository fields with the nested repository
@@ -291,7 +309,13 @@ func (s *Server) resolveRepositoryKey(ctx context.Context, repo RepositoryIdenti
 	if !repo.Key.IsZero() {
 		return repo, nil
 	}
-	resolved, err := s.backend.ResolveRepositoryRoute(ctx, repo)
+	var resolved RepositoryIdentity
+	var err error
+	if repo.Provider == "" {
+		resolved, err = s.resolveUnqualifiedRoute(ctx, repo)
+	} else {
+		resolved, err = s.backend.ResolveRepositoryRoute(ctx, repo)
+	}
 	if err != nil {
 		return RepositoryIdentity{}, err
 	}
@@ -299,6 +323,40 @@ func (s *Server) resolveRepositoryKey(ctx context.Context, repo RepositoryIdenti
 		return RepositoryIdentity{}, errors.New("repository route resolved without a provider ID")
 	}
 	return resolved, nil
+}
+
+// Use the same tracked repositories as kenn_forge_list_repos, including
+// when the catalog belongs to a remote hub.
+func (s *Server) resolveUnqualifiedRoute(ctx context.Context, route RepositoryIdentity) (RepositoryIdentity, error) {
+	rows, err := s.backend.ListRepositories(ctx, RepositoryListOptions{})
+	if err != nil {
+		return RepositoryIdentity{}, err
+	}
+	var matches []RepositoryIdentity
+	for _, row := range rows {
+		repo := row.Repository
+		if route.PlatformHost != "" && repo.PlatformHost != route.PlatformHost {
+			continue
+		}
+		if strings.EqualFold(repositoryPath(repo), route.RepoPath) {
+			matches = append(matches, repo)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return RepositoryIdentity{}, &Error{
+			Kind: "not_found", Code: "repoNotFound",
+			Message: "No tracked repository matches " + route.RepoPath + ". Call kenn_forge_list_repos for tracked repositories.",
+		}
+	case 1:
+		return matches[0], nil
+	default:
+		return RepositoryIdentity{}, &Error{
+			Kind: "invalid_request", Code: ErrorCodeValidation,
+			Message: "Multiple tracked repositories match " + route.RepoPath + ". Specify provider and platform_host.",
+			Details: map[string]any{"candidates": matches},
+		}
+	}
 }
 
 func contextEvents(events []DetailEvent, limit int) []contextEvent {

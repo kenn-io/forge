@@ -1,11 +1,11 @@
 package bitbucketdc
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
 	"net/url"
-	"time"
 
 	"go.kenn.io/forge/platform"
 )
@@ -173,7 +173,7 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 	}
 	out := make([]platform.CICheck, 0, len(rows))
 	for _, r := range rows {
-		v := platform.CICheck{Repo: ref, PlatformExternalID: r.Key, Name: r.Name, URL: r.URL, Status: "queued", App: "Bitbucket", StartedAt: new(time.UnixMilli(r.Created).UTC())}
+		v := platform.CICheck{Repo: ref, PlatformExternalID: r.Key, Name: cmp.Or(r.Name, r.Key), URL: r.URL, Status: "queued", App: "Bitbucket", StartedAt: optionalTime(r.Created)}
 		switch r.State {
 		case "INPROGRESS":
 			v.Status = "in_progress"
@@ -188,7 +188,7 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 			v.Conclusion = "cancelled"
 		}
 		if v.Status == "completed" {
-			v.CompletedAt = new(time.UnixMilli(r.Updated).UTC())
+			v.CompletedAt = optionalTime(r.Updated)
 		}
 		out = append(out, v)
 	}

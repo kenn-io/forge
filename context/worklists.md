@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Worklists"
+description: "A worklist is an ordered list of pull requests and issues, possibly across repositories and providers, that an agent builds for a maintainer to work through."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:22:54Z" }
+---
+
 # Worklists
 
 A worklist is an ordered list of pull requests and issues, possibly across
@@ -16,7 +23,9 @@ through.
 - Each worklist carries a recipe: plain-text criteria and the searches the
   agent ran. Forge stores and shows the recipe but never evaluates it.
 - Forge owns facts: it records each item's state when written and derives
-  changes since by comparing with the live synced row, without provider calls.
+  changes since from the live synced row and events newer than the recorded
+  activity, without provider calls. Both times are the provider's, never
+  Forge's clock.
 - Stored items use provider-verified stable repository identity, never
   owner/name alone (`context/platform-sync-invariants.md`); a link naming only
   owner/name is resolved to stable identity before writing.

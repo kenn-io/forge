@@ -1,6 +1,7 @@
 package gitealike
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"net/url"
@@ -102,6 +103,7 @@ func NormalizePullRequest(repo platform.RepoRef, pr PullRequestDTO) platform.Mer
 		LastActivityAt:     pr.Updated.UTC(),
 		MergedAt:           timePtrUTC(pr.MergedAt),
 		MergedBy:           pr.MergedBy.UserName,
+		MergeCommitSHA:     pr.MergeCommitSHA,
 		ClosedAt:           timePtrUTC(pr.Closed),
 		Labels:             NormalizeLabels(repo, pr.Labels),
 		Assignees:          userDTONames(pr.Assignees),
@@ -266,6 +268,10 @@ func NormalizeMergeRequestEvents(
 		})
 	}
 	for _, review := range reviews {
+		// The reviews endpoint also lists review requests and unsent drafts.
+		if review.State == "REQUEST_REVIEW" || review.State == "PENDING" {
+			continue
+		}
 		externalID := strconv.FormatInt(review.ID, 10)
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,
@@ -281,13 +287,20 @@ func NormalizeMergeRequestEvents(
 		})
 	}
 	for _, commit := range commits {
+		metadataJSON := ""
+		if commit.AuthorLogin != "" {
+			// The server does not say whether the account belongs to a bot.
+			metadataJSON = `{"actor_account_type":"unknown"}`
+		}
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,
 			PlatformExternalID: commit.SHA,
 			MergeRequestNumber: number,
 			EventType:          "commit",
-			Author:             commit.AuthorName,
-			Summary:            commit.Message,
+			Author:             cmp.Or(commit.AuthorLogin, commit.AuthorName),
+			Summary:            commit.SHA,
+			Body:               commit.Message,
+			MetadataJSON:       metadataJSON,
 			CreatedAt:          commit.Created.UTC(),
 			DedupeKey:          NoteDedupeKey(kind, repo.Host, repo.RepoPath, "mr", number, "commit", commit.SHA),
 		})
@@ -491,6 +504,10 @@ func NormalizeStatuses(
 	statusURLs := make(map[string]struct{}, len(statuses))
 	for _, status := range statuses {
 		checkStatus, conclusion := NormalizeCommitStatus(status.State)
+		var completedAt *time.Time
+		if checkStatus == "completed" {
+			completedAt = timePtr(status.Updated)
+		}
 		if strings.TrimSpace(status.TargetURL) != "" {
 			statusURLs[casefoldKey(status.TargetURL)] = struct{}{}
 		}
@@ -504,7 +521,7 @@ func NormalizeStatuses(
 			URL:                safeLinkURL(status.TargetURL),
 			App:                "status",
 			StartedAt:          timePtr(status.Created),
-			CompletedAt:        timePtr(status.Updated),
+			CompletedAt:        completedAt,
 		})
 	}
 	for _, run := range latestActionRuns(actionRuns) {
@@ -648,7 +665,7 @@ func NormalizeCommitStatus(state string) (status string, conclusion string) {
 		return "pending", ""
 	case "success", "successful", "passed":
 		return "completed", "success"
-	case "failure", "failed", "error", "cancelled", "canceled":
+	case "failure", "failed", "error", "warning", "cancelled", "canceled":
 		return "completed", "failure"
 	case "skipped":
 		return "completed", "skipped"

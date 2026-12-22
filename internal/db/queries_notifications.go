@@ -209,6 +209,9 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 			repoID = &id
 		}
 
+		// A done row's stored source_updated_at is the version the user dismissed,
+		// or a later one the provider reported as read. done_at is only the time
+		// of the click, so it must not decide whether an update was seen.
 		_, err := tx.ExecContext(ctx, `
 				INSERT INTO forge_notification_items (
 					platform, platform_host, platform_notification_id, repo_id, repo_owner, repo_name,
@@ -254,13 +257,13 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 					done_at = CASE
 						WHEN excluded.unread = 1
 						 AND forge_notification_items.done_at IS NOT NULL
-						 AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.done_at) THEN NULL
+						 AND excluded.source_updated_at > forge_notification_items.source_updated_at THEN NULL
 						ELSE forge_notification_items.done_at
 					END,
 					done_reason = CASE
 						WHEN excluded.unread = 1
 						 AND forge_notification_items.done_at IS NOT NULL
-						 AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.done_at) THEN ''
+						 AND excluded.source_updated_at > forge_notification_items.source_updated_at THEN ''
 						ELSE forge_notification_items.done_reason
 					END,
 					source_ack_queued_at = CASE
@@ -269,7 +272,7 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 						 AND forge_notification_items.source_ack_queued_at IS NOT NULL
 						 AND forge_notification_items.source_ack_synced_at IS NULL
 						 AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.source_ack_queued_at) THEN NULL
-						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.done_at) THEN NULL
+						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > forge_notification_items.source_updated_at THEN NULL
 						ELSE forge_notification_items.source_ack_queued_at
 					END,
 					source_ack_synced_at = CASE
@@ -281,7 +284,7 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 						 AND forge_notification_items.source_ack_queued_at IS NOT NULL
 						 AND forge_notification_items.source_ack_synced_at IS NULL
 						 AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.source_ack_queued_at) THEN NULL
-						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.done_at) THEN NULL
+						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > forge_notification_items.source_updated_at THEN NULL
 						ELSE forge_notification_items.source_ack_synced_at
 					END,
 					source_ack_error = CASE
@@ -293,7 +296,7 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 						 AND forge_notification_items.source_ack_queued_at IS NOT NULL
 						 AND forge_notification_items.source_ack_synced_at IS NULL
 						 AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.source_ack_queued_at) THEN ''
-						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.done_at) THEN ''
+						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > forge_notification_items.source_updated_at THEN ''
 						ELSE forge_notification_items.source_ack_error
 					END,
 					source_ack_attempts = CASE
@@ -305,7 +308,7 @@ func upsertNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []Noti
 						 AND forge_notification_items.source_ack_queued_at IS NOT NULL
 						 AND forge_notification_items.source_ack_synced_at IS NULL
 						 AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.source_ack_queued_at) THEN 0
-						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > COALESCE(forge_notification_items.source_ack_generation_at, forge_notification_items.done_at) THEN 0
+						WHEN excluded.unread = 1 AND forge_notification_items.done_at IS NOT NULL AND excluded.source_updated_at > forge_notification_items.source_updated_at THEN 0
 						ELSE forge_notification_items.source_ack_attempts
 					END,
 					source_ack_last_attempt_at = CASE
@@ -556,8 +559,8 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, string, error
 		}
 	}
 	if search := strings.TrimSpace(opts.Search); search != "" {
-		clauses = append(clauses, `(lower(n.subject_title) LIKE ? OR lower(n.repo_owner || '/' || n.repo_name) LIKE ? OR lower(n.item_author) LIKE ? OR CAST(n.item_number AS TEXT) = ?)`)
-		like := "%" + strings.ToLower(search) + "%"
+		clauses = append(clauses, `(lower(n.subject_title) LIKE ? ESCAPE '\' OR lower(n.repo_owner || '/' || n.repo_name) LIKE ? ESCAPE '\' OR lower(n.item_author) LIKE ? ESCAPE '\' OR CAST(n.item_number AS TEXT) = ?)`)
+		like := lowerLikePattern(likeEscaper.Replace(search))
 		args = append(args, like, like, like, search)
 	}
 	return strings.Join(clauses, " AND "), args, platform, nil

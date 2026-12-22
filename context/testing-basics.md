@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Test Basics"
+description: "Guidance for writing or running Go tests, choosing common test fixtures, or changing shell-script coverage."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-03T21:40:03Z" }
+---
+
 # Test Basics
 
 Use this document when writing or running Go tests, choosing common test

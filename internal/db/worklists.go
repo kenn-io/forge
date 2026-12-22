@@ -72,6 +72,8 @@ type WorklistItemState struct {
 	CommentCount   int
 	CIStatus       string
 	ReviewDecision string
+	// LastActivityAt is provider time. A snapshot also covers the newest
+	// comment or reopen stored by then, which can be ahead of the row.
 	LastActivityAt *time.Time
 	// MergeQueued reports that an open pull request is in its provider merge
 	// queue. Only live state sets it; a queued item counts as merged until
@@ -80,8 +82,9 @@ type WorklistItemState struct {
 }
 
 // WorklistChanges names what changed since the item was written. Paired
-// fields are set only when the values differ. Changes are informational and
-// never certify mergeability.
+// fields are set only when the values differ. An item saved open, then closed
+// and reopened, reads as closed to open. Changes are informational and never
+// certify mergeability.
 type WorklistChanges struct {
 	StateFrom   string
 	StateTo     string
@@ -304,7 +307,11 @@ func insertWorklistItemTx(
 	case ItemTypePR:
 		source = `SELECT ?, ?, p.repo_id, 'pr', p.number, ?, ?, ?, ?, ?, ?,
 		       p.state, p.platform_head_sha, p.comment_count, p.ci_status,
-		       p.review_decision, p.last_activity_at, ?
+		       p.review_decision,
+		       MAX(p.last_activity_at, COALESCE((
+		           SELECT MAX(e.created_at) FROM forge_mr_events e
+		            WHERE e.merge_request_id = p.id AND e.event_type IN ('issue_comment', 'reopened')
+		       ), p.last_activity_at)), ?
 		  FROM forge_merge_requests p
 		 WHERE p.repo_id = ? AND p.number = ?
 		   AND NOT EXISTS (
@@ -313,7 +320,11 @@ func insertWorklistItemTx(
 		          AND ai.item_number = p.number AND ai.lifecycle_state = 'removed_upstream')`
 	default:
 		source = `SELECT ?, ?, i.repo_id, 'issue', i.number, ?, ?, ?, ?, ?, ?,
-		       i.state, '', i.comment_count, '', '', i.last_activity_at, ?
+		       i.state, '', i.comment_count, '', '',
+		       MAX(i.last_activity_at, COALESCE((
+		           SELECT MAX(e.created_at) FROM forge_issue_events e
+		            WHERE e.issue_id = i.id AND e.event_type IN ('issue_comment', 'reopened')
+		       ), i.last_activity_at)), ?
 		  FROM forge_issues i
 		 WHERE i.repo_id = ? AND i.number = ?
 		   AND NOT EXISTS (
@@ -614,7 +625,21 @@ func (d *DB) listWorklistItems(
 		       p.last_activity_at, i.last_activity_at,
 		       (p.state = 'open' AND EXISTS (
 		            SELECT 1 FROM forge_merge_queue_states q
-		             WHERE q.repo_id = p.repo_id AND q.number = p.number AND q.queued)) AS merge_queued
+		             WHERE q.repo_id = p.repo_id AND q.number = p.number AND q.queued)) AS merge_queued,
+		       (EXISTS (
+		            SELECT 1 FROM forge_mr_events e
+		             WHERE e.merge_request_id = p.id AND e.event_type = 'reopened'
+		               AND e.created_at > wi.snap_last_activity_at)
+		        OR EXISTS (
+		            SELECT 1 FROM forge_issue_events e
+		             WHERE e.issue_id = i.id AND e.event_type = 'reopened'
+		               AND e.created_at > wi.snap_last_activity_at)) AS reopened,
+		       (SELECT COUNT(*) FROM forge_mr_events e
+		         WHERE e.merge_request_id = p.id AND e.event_type = 'issue_comment'
+		           AND e.created_at > wi.snap_last_activity_at)
+		       + (SELECT COUNT(*) FROM forge_issue_events e
+		           WHERE e.issue_id = i.id AND e.event_type = 'issue_comment'
+		             AND e.created_at > wi.snap_last_activity_at) AS new_replies
 		  FROM forge_worklist_items wi
 		  JOIN forge_repos r ON r.id = wi.repo_id
 		  LEFT JOIN forge_merge_requests p
@@ -641,6 +666,8 @@ func (d *DB) listWorklistItems(
 			pullActivityAt  *time.Time
 			issueActivityAt *time.Time
 			mergeQueued     sql.NullBool
+			reopened        bool
+			newReplies      int
 		)
 		if err := rows.Scan(
 			&worklistID, &item.Position, &item.RepoID, &item.ItemType, &item.ItemNumber,
@@ -650,6 +677,7 @@ func (d *DB) listWorklistItems(
 			&item.HandledAt, &item.Title, &item.URL, &visible,
 			&live.State, &live.HeadSHA, &live.CommentCount, &live.CIStatus,
 			&live.ReviewDecision, &pullActivityAt, &issueActivityAt, &mergeQueued,
+			&reopened, &newReplies,
 		); err != nil {
 			return nil, fmt.Errorf("scan worklist item: %w", err)
 		}
@@ -664,7 +692,9 @@ func (d *DB) listWorklistItems(
 			live.MergeQueued = mergeQueued.Bool
 			item.Live = &live
 		}
-		item.Freshness, item.Changes = CompareWorklistItem(item.ItemType, item.Snapshot, item.Live)
+		item.Freshness, item.Changes = CompareWorklistItem(
+			item.ItemType, item.Snapshot, item.Live, reopened, newReplies,
+		)
 		out[worklistID] = append(out[worklistID], item)
 	}
 	return out, rows.Err()
@@ -683,12 +713,17 @@ func worklistItemClosed(item WorklistItem) bool {
 
 // CompareWorklistItem derives an item's freshness and changes from its
 // recorded state and its live synced row, or nil when the row is no longer
-// visible. An item is gone once it is no longer visible or an open item was
-// merged, closed, or added to a merge queue; it is changed by new commits,
+// visible. An item is gone once it is no longer visible, was merged or closed
+// since it was written, or is in a merge queue; it is changed by new commits,
 // new comments, a CI or review change, or a reopen. A pull request the queue
 // removes without merging is open again and no longer gone.
+//
+// reopened and newReplies come from synced events newer than the snapshot's
+// LastActivityAt, so provider times are never compared with Forge's clock.
+// They catch a close and reopen that end in the recorded state, and replies
+// that deleted comments hide in the total.
 func CompareWorklistItem(
-	itemType string, snapshot WorklistItemState, live *WorklistItemState,
+	itemType string, snapshot WorklistItemState, live *WorklistItemState, reopened bool, newReplies int,
 ) (WorklistFreshness, WorklistChanges) {
 	if live == nil {
 		return WorklistGone, WorklistChanges{}
@@ -697,10 +732,13 @@ func CompareWorklistItem(
 	stateChanged := snapshot.State != live.State
 	if stateChanged {
 		changes.StateFrom, changes.StateTo = snapshot.State, live.State
+	} else if reopened && !worklistStateTerminal(live.State) {
+		stateChanged = true
+		changes.StateFrom, changes.StateTo = "closed", live.State
 	}
 	changes.NewCommits = itemType == ItemTypePR &&
 		snapshot.HeadSHA != "" && live.HeadSHA != "" && snapshot.HeadSHA != live.HeadSHA
-	changes.NewComments = max(live.CommentCount-snapshot.CommentCount, 0)
+	changes.NewComments = max(live.CommentCount-snapshot.CommentCount, newReplies)
 	ciChanged := snapshot.CIStatus != live.CIStatus
 	if ciChanged {
 		changes.CIFrom, changes.CITo = snapshot.CIStatus, live.CIStatus
@@ -709,7 +747,7 @@ func CompareWorklistItem(
 	if reviewChanged {
 		changes.ReviewFrom, changes.ReviewTo = snapshot.ReviewDecision, live.ReviewDecision
 	}
-	if !worklistStateTerminal(snapshot.State) && (live.MergeQueued || worklistStateTerminal(live.State)) {
+	if live.MergeQueued || stateChanged && worklistStateTerminal(live.State) {
 		return WorklistGone, changes
 	}
 	if stateChanged || changes.NewCommits || changes.NewComments > 0 || ciChanged || reviewChanged {

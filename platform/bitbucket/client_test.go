@@ -149,6 +149,32 @@ func TestCommentsPreserveThreadsAndSkipDeleted(t *testing.T) {
 	assert.Equal("reply", rows[0].Body)
 }
 
+func TestEditedReplyLeavesStoredThreadUnchanged(t *testing.T) {
+	assert := assert.New(t)
+	c := client(t, "secret", func(r *http.Request) (int, string) {
+		assert.Equal("PUT", r.Method)
+		assert.Equal("/2.0/repositories/team/{11111111-1111-4111-8111-111111111111}/pullrequests/7/comments/13", r.URL.Path)
+		return 200, `{"id":13,"content":{"raw":"edited"},"parent":{"id":12}}`
+	})
+	event, err := c.EditMergeRequestComment(t.Context(), ref, 7, 13, "edited")
+	require.NoError(t, err)
+	assert.Equal("edited", event.Body)
+	assert.Empty(event.ThreadID, "the parent of a nested reply is not its thread root")
+}
+
+func TestCommentDeletes(t *testing.T) {
+	assert := assert.New(t)
+	var deleted []string
+	c := client(t, "secret", func(r *http.Request) (int, string) {
+		assert.Equal("DELETE", r.Method)
+		deleted = append(deleted, strings.TrimPrefix(r.URL.Path, "/2.0/repositories/team/{11111111-1111-4111-8111-111111111111}"))
+		return 204, ""
+	})
+	require.NoError(t, c.DeleteMergeRequestComment(t.Context(), ref, 7, 13))
+	require.NoError(t, c.DeleteIssueComment(t.Context(), ref, 4, 20))
+	assert.Equal([]string{"/pullrequests/7/comments/13", "/issues/4/comments/20"}, deleted)
+}
+
 func TestMergeAndStaleHead(t *testing.T) {
 	assert := assert.New(t)
 	for _, head := range []string{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"} {
@@ -350,4 +376,22 @@ func TestRepositoryReportsPrivacy(t *testing.T) {
 			assert.Equal(t, tt.want, repo.Private)
 		})
 	}
+}
+
+func TestCIChecksUseBuildKeyWithoutDisplayName(t *testing.T) {
+	c := client(t, "secret", func(*http.Request) (int, string) {
+		return 200, `{"values":[
+			{"key":"lint","state":"FAILED","url":"https://ci.example/run"},
+			{"key":"unit","name":null,"state":"SUCCESSFUL","url":"https://ci.example/run"},
+			{"key":"e2e","name":"","state":"INPROGRESS","url":"https://ci.example/run"},
+			{"key":"docs","name":"Documentation","state":"SUCCESSFUL","url":"https://ci.example/run"}
+		]}`
+	})
+	checks, err := c.ListCIChecks(t.Context(), ref, "abc123")
+	require.NoError(t, err)
+	got := make([]string, 0, len(checks))
+	for _, check := range checks {
+		got = append(got, check.Name+" "+check.Status+" "+check.Conclusion)
+	}
+	assert.Equal(t, []string{"lint completed failure", "unit completed success", "e2e in_progress ", "Documentation completed success"}, got)
 }

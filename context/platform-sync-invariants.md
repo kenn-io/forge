@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Platform Sync Invariants"
+description: "Guidance for provider-aware repository identity, sync, import, routes, settings, archive, and markdown media."
+generated: { by: human:rodboev, at: "2026-12-04T00:25:11Z" }
+---
+
 # Platform Sync Invariants
 
 Use this document for provider-aware repository identity, sync, import, routes,

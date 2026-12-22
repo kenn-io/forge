@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Product"
+description: "Defines the product audience, positioning, and design principles."
+generated: { by: codex/gpt-5.6-sol, at: "2026-07-30T19:23:49Z" }
+---
+
 # Product
 
 ## Register

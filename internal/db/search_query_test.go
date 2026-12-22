@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseSearchQuery(t *testing.T) {
@@ -71,6 +72,75 @@ func TestParseSearchQuery(t *testing.T) {
 		t.Run(tt.search, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.want, ParseSearchQuery(tt.search))
+		})
+	}
+}
+
+func TestListSearchMatchesPatternCharactersLiterally(t *testing.T) {
+	t.Parallel()
+
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	for number, title := range map[int]string{
+		1: "Repair build_id at 50%",
+		2: "Repair buildXid at 500",
+		3: `Repair build\id`,
+	} {
+		insertTestMRWithOptions(t, d, testMR(repoID, number, withMRTitle(title)))
+		insertTestIssueWithOptions(t, d, testIssue(repoID, number, withIssueTitle(title)))
+	}
+
+	for _, tt := range []struct {
+		search string
+		want   []int
+	}{
+		{search: `"build_id"`, want: []int{1}},
+		{search: `!"build_id"`, want: []int{2, 3}},
+		{search: `"50%"`, want: []int{1}},
+		{search: `!"50%"`, want: []int{2, 3}},
+		{search: `"build\id"`, want: []int{3}},
+		{search: `!"build\id"`, want: []int{1, 2}},
+	} {
+		t.Run(tt.search, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+
+			prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: tt.search})
+			require.NoError(err)
+			var got []int
+			for _, pr := range prs {
+				got = append(got, pr.Number)
+			}
+			assert.ElementsMatch(tt.want, got, "pull requests")
+
+			issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: tt.search})
+			require.NoError(err)
+			got = nil
+			for _, issue := range issues {
+				got = append(got, issue.Number)
+			}
+			assert.ElementsMatch(tt.want, got, "issues")
+
+			activity, err := d.ListActivity(t.Context(), ListActivityOpts{
+				Search: tt.search, ItemTypes: []string{"pr"}, Limit: 50,
+			})
+			require.NoError(err)
+			got = nil
+			for _, item := range activity {
+				got = append(got, item.ItemNumber)
+			}
+			assert.ElementsMatch(tt.want, got, "activity")
+
+			subjects, err := d.ListActivitySubjects(t.Context(), ListActivitySubjectsOpts{
+				Search: tt.search, ItemTypes: []string{"issue"}, Limit: 50,
+			})
+			require.NoError(err)
+			got = nil
+			for _, subject := range subjects {
+				got = append(got, subject.Subject.Key.ItemNumber)
+			}
+			assert.ElementsMatch(tt.want, got, "activity subjects")
 		})
 	}
 }

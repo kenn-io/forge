@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -298,7 +299,8 @@ const (
 	CICheckStatusExpected = "expected"
 	// CICheckOriginRequiredRule marks a requirement with nothing reported for it.
 	CICheckOriginRequiredRule = "required_rule"
-	// CICheckOriginWorkflowRun marks a failed workflow run that created no check.
+	// CICheckOriginWorkflowRun marks a workflow run that failed, or is required
+	// and has not passed, where no reported check shows it.
 	CICheckOriginWorkflowRun = "workflow_run"
 )
 
@@ -357,6 +359,10 @@ type PublishedDiffReview struct {
 	ProviderReviewID string
 	SubmittedAt      time.Time
 }
+
+// ErrDiffReviewNotStarted marks a publish that failed before its first write,
+// so the provider holds no part of the review.
+var ErrDiffReviewNotStarted = errors.New("diff review not started")
 
 type DiffReviewPublishPartialError struct {
 	Err                 error

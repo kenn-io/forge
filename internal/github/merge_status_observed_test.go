@@ -546,10 +546,11 @@ func TestGraphQLBulkSyncStampsMergeStatusAtBulkRequest(t *testing.T) {
 func TestOnDemandGitHubSyncStampsEachFieldAtItsRequest(t *testing.T) {
 	// PR fetch at 10:00, reviews at 10:01, check runs at 10:02.
 	tests := []struct {
-		name      string
-		noReviews bool
-		checksErr error
-		want      mergeStatus
+		name       string
+		noReviews  bool
+		reviewsErr error
+		checksErr  error
+		want       mergeStatus
 	}{
 		{
 			name: "every fetch succeeds",
@@ -566,6 +567,13 @@ func TestOnDemandGitHubSyncStampsEachFieldAtItsRequest(t *testing.T) {
 			},
 		},
 		{
+			name: "failed review fetch keeps stored review", reviewsErr: errors.New("reviews unavailable"),
+			want: mergeStatus{
+				Review: "changes_requested", ReviewAt: seededAt, CI: "success", CIAt: sentAt1002,
+				Mergeable: "clean", MergeableAt: sentAt1000,
+			},
+		},
+		{
 			name: "failed CI fetch keeps stored CI", checksErr: errors.New("check runs unavailable"),
 			want: mergeStatus{
 				Review: "approved", ReviewAt: sentAt1001, CI: "failure", CIAt: seededAt,
@@ -576,13 +584,14 @@ func TestOnDemandGitHubSyncStampsEachFieldAtItsRequest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			syncer, client, d, repoID := newObservedGitHubSyncer(t, observedPR(seededHead, "clean"))
+			client.reviewsErr = tt.reviewsErr
 			client.checkRunsErr = tt.checksErr
 			if tt.noReviews {
 				client.reviews = nil
 			}
 			seedObservedMR(t, d, repoID, "changes_requested")
 
-			require.NoError(t, syncer.SyncMR(t.Context(), "example", "project-a", 1))
+			require.ErrorIs(t, syncer.SyncMR(t.Context(), "example", "project-a", 1), tt.reviewsErr)
 
 			assert.Equal(t, tt.want, readMergeStatus(t, d, repoID))
 		})

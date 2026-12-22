@@ -1720,12 +1720,16 @@ func TestAPIPostPrCommentAllowsMixedCaseTrackedRepo(t *testing.T) {
 	)
 	client := servertest.SetupTestClient(t, srv)
 
-	serverfake.SeedPR(t, database, "acme", "widget", 7)
+	mrID := serverfake.SeedPR(t, database, "acme", "widget", 7)
 
 	resp, err := client.HTTP.PostPrCommentWithResponse(t.Context(), &generated.PostPrCommentRequestOptions{PathParams: &generated.PostPrCommentPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(7)}, Body: &generated.PostPrCommentBody{Body: "looks good"}})
 	require.NoError(err)
 	require.Equal(http.StatusCreated, resp.StatusCode)
 	require.NotNil(resp.JSON201)
+	var commentCount int
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(),
+		`SELECT comment_count FROM forge_merge_requests WHERE id = ?`, mrID).Scan(&commentCount))
+	require.Equal(1, commentCount)
 }
 
 func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {
@@ -2774,12 +2778,13 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/4242/merge_requests/7/versions":
+			writeRawJSON(w, `[{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`)
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			next := createAttempts.Add(1)
 			var body struct {
 				Note     string `json:"note"`
-				CommitID string `json:"commit_id"`
 				Position struct {
 					NewPath string `json:"new_path"`
 					NewLine int64  `json:"new_line"`
@@ -2789,10 +2794,9 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 				http.Error(w, "invalid request body", http.StatusBadRequest)
 				return
 			}
-			assert.Equal("gitlab-head", body.CommitID)
 			assert.Equal("src/main.go", body.Position.NewPath)
 			assert.Equal(int64(40+next), body.Position.NewLine)
-			writeRawJSON(w, fmt.Sprintf(`{"id": %d, "note": %q}`, 54+next, body.Note))
+			writeRawJSON(w, fmt.Sprintf(`{"id": %d, "note": %q, "line_code": "abc_0_%d"}`, 54+next, body.Note, body.Position.NewLine))
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			publishAttempts.Add(1)

@@ -964,7 +964,8 @@ describe("MobileWorkspaceTerminal", () => {
             type: "about:blank",
             title: "Conflict",
             status: 409,
-            detail: "worktree has uncommitted changes; retry with force",
+            detail:
+              "workspace has uncommitted changes: (HEAD moved to 1a2b3c4 while sessions were stopping; deleting may lose new commits)",
             code: "worktreeDirty",
           },
           new Response(null, { status: 409 }),
@@ -984,8 +985,56 @@ describe("MobileWorkspaceTerminal", () => {
 
     const forceConfirmation = await screen.findByRole("dialog", { name: "Force delete workspace?" });
     await waitFor(() => expect(forceConfirmation.textContent).toContain("discards uncommitted changes"));
+    expect(forceConfirmation.textContent).toContain("HEAD moved to 1a2b3c4 while sessions were stopping");
     expect(window.location.pathname).toBe(buildMobileWorkspaceRoute("ws-a"));
     await fireEvent.click(within(forceConfirmation).getByRole("button", { name: "Force delete workspace" }));
+
+    await waitFor(() => expect(window.location.pathname).toBe("/m/workspaces"));
+    expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(
+      2,
+      { id: "ws-a" },
+      { force: true },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  // A refusal after sessions stopped also marks the workspace failed, and that
+  // status can arrive before the user answers the force prompt.
+  it("force deletes after a late refusal marks the workspace deletion failed", async () => {
+    let notify: ((event: WorkspaceEventsNotification) => void) | undefined;
+    events.subscribeWorkspaceEvents.mockImplementation((subscriber: typeof notify) => {
+      notify = subscriber;
+      return () => {};
+    });
+    mocks.runtimeClient.deleteWorkspace
+      .mockRejectedValueOnce(
+        new GeneratedProblemResponse(
+          {
+            type: "about:blank",
+            title: "Conflict",
+            status: 409,
+            detail: "workspace has uncommitted changes: notes.txt",
+            code: "worktreeDirty",
+          },
+          new Response(null, { status: 409 }),
+        ),
+      )
+      .mockResolvedValueOnce(undefined);
+    navigate(buildMobileWorkspaceRoute("ws-a"));
+    render(MobileWorkspaceTerminal, { props });
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+    await fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+        name: "Delete workspace…",
+      }),
+    );
+    await confirmDeleteFromOptions("Delete workspace?", "Delete workspace");
+    await screen.findByRole("dialog", { name: "Force delete workspace?" });
+    mocks.runtimeClient.getWorkspace.mockResolvedValue({ ...workspace, status: "deletion_failed" });
+    notify?.({ type: "workspace_status", payload: { id: "ws-a", status: "deletion_failed" } });
+    await screen.findByText("Workspace deletion failed");
+    await confirmDeleteFromOptions("Force delete workspace?", "Force delete workspace");
 
     await waitFor(() => expect(window.location.pathname).toBe("/m/workspaces"));
     expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(

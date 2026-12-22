@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Semantic Search"
+description: "Guidance for changing the embedding index, its configuration, or semantic ranking of the pull request and issue lists."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:22:21Z" }
+---
+
 # Semantic Search
 
 Use this document when changing the embedding index, its configuration, or
@@ -23,9 +30,6 @@ semantic ranking of the pull request and issue lists.
 
 - PR and issue title plus body, and comment, review, and review-comment bodies
   from active repositories, never code, diffs, or commits
-  (`internal/db/queries_semantic.go`).
-- Comment sources must include the `comment` event type: Bitbucket persists
-  conversation comments under it, not `issue_comment`
   (`internal/db/queries_semantic.go`).
 - A comment embeds its body alone, so renaming an item does not re-embed its
   comments (`internal/semantic/mirror.go::documentContent`).

@@ -27,6 +27,7 @@ type Transport interface {
 	ListIssueComments(ctx context.Context, ref platform.RepoRef, number int, opts PageOptions) ([]CommentDTO, Page, error)
 	ListReleases(ctx context.Context, ref platform.RepoRef, opts PageOptions) ([]ReleaseDTO, Page, error)
 	ListTags(ctx context.Context, ref platform.RepoRef, opts PageOptions) ([]TagDTO, Page, error)
+	// ListStatuses returns only the newest report of each check on the commit.
 	ListStatuses(ctx context.Context, ref platform.RepoRef, sha string, opts PageOptions) ([]StatusDTO, Page, error)
 }
 
@@ -97,6 +98,10 @@ type PageOptions struct {
 type Page struct {
 	Next int
 	Last int
+	// Total is the item count across all pages, or 0 when it is not known.
+	Total int
+	// NewestFirst reports that every item here is older than those on earlier pages.
+	NewestFirst bool
 }
 
 type UserDTO struct {
@@ -170,7 +175,9 @@ type PullRequestDTO struct {
 	Merged       bool
 	MergedAt     *time.Time
 	MergedBy     UserDTO
-	Closed       *time.Time
+	// MergeCommitSHA is empty until the provider reports the merge.
+	MergeCommitSHA string
+	Closed         *time.Time
 	// Assignees and RequestedReviewers are nil when the transport's SDK
 	// does not expose the field (unknown) and an empty non-nil slice
 	// when the provider reported none. The Forgejo SDK has no
@@ -239,11 +246,13 @@ type ReviewDTO struct {
 }
 
 type CommitDTO struct {
-	SHA        string
-	AuthorName string
-	Message    string
-	URL        string
-	Created    time.Time
+	SHA string
+	// AuthorLogin is empty when the server matched no account to the author.
+	AuthorLogin string
+	AuthorName  string
+	Message     string
+	URL         string
+	Created     time.Time
 }
 
 type ReleaseDTO struct {

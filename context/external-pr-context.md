@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "External PR Context"
+description: "Defines the command protocol and ownership boundaries for external pull request context."
+generated: { by: unknown/gpt-6, at: "2026-11-13T14:49:08Z" }
+---
+
 # External PR Context
 
 ## Boundaries

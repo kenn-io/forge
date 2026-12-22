@@ -200,10 +200,10 @@ func (c comment) pullEvent(ref platform.RepoRef, number int) platform.MergeReque
 	if c.Parent != nil {
 		thread = strconv.FormatInt(c.Parent.ID, 10)
 	}
-	return platform.MergeRequestEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, MergeRequestNumber: number, EventType: "comment", Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, ThreadID: thread, DedupeKey: "comment:" + id}
+	return platform.MergeRequestEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, MergeRequestNumber: number, EventType: "issue_comment", Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, ThreadID: thread, DedupeKey: "comment:" + id}
 }
 
 func (c comment) issueEvent(ref platform.RepoRef, number int) platform.IssueEvent {
 	id := strconv.FormatInt(c.ID, 10)
-	return platform.IssueEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, IssueNumber: number, EventType: "comment", Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, DedupeKey: "comment:" + id}
+	return platform.IssueEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, IssueNumber: number, EventType: "issue_comment", Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, DedupeKey: "comment:" + id}
 }

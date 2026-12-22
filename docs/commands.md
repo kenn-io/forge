@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Commands"
+description: "Find command help and set up local embeddings, agent integration, and other CLI features."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:09:51Z" }
+---
+
 # Commands
 
 To see the complete Kenn Forge command tree, run `kenn-forge` or
@@ -15,8 +22,12 @@ kenn-forge embeddings local --embedding-server http://127.0.0.1:8000/v1 --embedd
 ```
 
 Setup asks for confirmation before downloading files, before replacing a shared
-embedding server that lists Forge, and before switching to the built-in server.
-After it finishes, restart Forge to apply the new settings.
+embedding server that lists Forge, before switching to a named embedding
+server, and before switching to the built-in server. Pass `--embedding-server`,
+`--embedding-model`, and `--embedding-dimensions` together to point Forge at a
+custom embedding server; the command validates the settings before writing and
+re-enables search by meaning if it was turned off. After setup finishes,
+restart Forge to apply the new settings.
 
 ## Manage the daemon
 
@@ -75,8 +86,14 @@ You can query and sync Forge data from the CLI with `activity`, `issues`,
 kenn-forge pulls --help
 kenn-forge repos
 kenn-forge repos summaries
+kenn-forge workspaces targets ID
+kenn-forge workspaces agent-sessions ID
 kenn-forge sync --help
 ```
+
+`workspaces get ID` reads one workspace, `workspaces targets ID` lists its
+owning item and tracked targets, and `workspaces agent-sessions ID` lists live
+coding sessions that have reported in that workspace.
 
 By default, `pulls` and `issues` print summaries capped at 50 results and write
 a hint to stderr when more items match. To get full API records 50 at a time,
@@ -86,7 +103,9 @@ To return every match, add `--limit 0`.
 Pull summaries include `number`, `repo`, `title`, `author`, `state`,
 `is_draft`, `ci_status`, `review_decision`, `last_activity_at`, and `url`.
 Issue summaries include `number`, `repo`, `title`, `author`, `state`,
-`last_activity_at`, and `url`. In both, the `repo` object includes `provider`,
+`last_activity_at`, and `url`. When an item has a linked workspace, both
+summaries also include `workspace` with its `id`, `status`, and optional
+`agent_state`. In both, the `repo` object includes `provider`,
 `platform_host`, `owner`, and `name`. JSON, YAML, and JSONL output all print
 these summaries. If a script reads bodies or other full-record fields, pass
 `--full`. If it needs every match, pass `--limit 0` as well.
@@ -98,6 +117,30 @@ stderr.
 
 For API request examples and output formats, run `kenn-forge quickstart`. For
 MCP connectivity and client configuration, run `kenn-forge mcp quickstart`.
+
+## Check for overlapping work
+
+Before assigning a file to a second writer, compare the candidate workspace
+with a peer on the same server. Repeat `--path` for each proposed
+repository-relative file. For a name that starts with a dash, write
+`--path=-draft.go`.
+
+```sh
+kenn-forge workspaces overlap candidate peer --path src/parser.go
+```
+
+The report gives each checkout's repository identity, current branch or
+detached HEAD, commit, and observation time. `observed_overlap` lists paths
+changed in both checkouts. `planned_overlap` lists proposed paths changed in
+the peer, even when the candidate is clean. Both cover uncommitted staged,
+unstaged, and untracked files and both names of a rename. They leave out
+committed changes, ignored files, and submodules.
+
+An empty list means no match. A list is absent when the two checkouts are not
+known to share a repository, or when Forge could not read a checkout it needs:
+either one for `observed_overlap`, the peer for `planned_overlap`. The unread
+side has a `reason`. Matches do not change the exit status. The command
+reserves nothing, so edits can happen after each observation.
 
 ## Relay an API request
 
@@ -147,6 +190,16 @@ For normal configuration changes, use Settings in the app or edit your TOML
 file.
 
 ## Set up and manage a fleet
+
+See what this machine can run and what is already running, or add its peers:
+
+```sh
+kenn-forge fleet capacity
+kenn-forge fleet capacity --include-peers --json
+```
+
+See [Check workload and host readings](federated-fleet.md#check-workload-and-host-readings)
+for what the columns mean and how a machine shares its CPU, load and memory.
 
 Configure a hub or spoke and manage fleet enrollment:
 
@@ -214,6 +267,41 @@ token file on its own, recovers after daemon restarts or token rotation, and
 accepts `--config` and `--timeout` without starting a daemon or opening SQLite.
 For client configuration and HTTP details, see
 [Kenn Forge MCP](kenn-forge-mcp.md).
+
+## Watch workspace agent sessions
+
+```sh
+kenn-forge agent events --workspace w1
+kenn-forge agent events --workspace w1 --once
+```
+
+This follows the agent sessions in one workspace and prints one JSON object per
+line. `--once` prints the current sessions and exits.
+
+```json
+{"version":1,"workspace_id":"w1","reason":"initial","observed_at":"2026-01-01T12:00:00Z","sessions":[{"agent":"codex","session_id":"s1","runtime_session_key":"r1","state":"approval","updated_at":"2026-01-01T11:59:59Z"}]}
+```
+
+Each line lists every current session and replaces the line before it.
+`reason` says why it was printed:
+
+- `initial`: the sessions when the command started.
+- `change`: a session started, ended, or reported a new state.
+- `disconnected`: Forge stopped answering. The line has no `sessions`, because
+  their state is unknown until the next line.
+- `resync`: the sessions after reconnecting, even if nothing changed.
+
+`state` is `idle`, `working`, `waiting`, `input`, `approval`, or `done`, and
+`updated_at` is when the agent reported it. `done` means the agent finished a
+turn. A session that is missing has ended or has not reported yet, which does
+not mean its work is complete. Changes that agent hooks report print right away.
+Others, such as an ACP agent's state or a session you stop, can wait for a
+recheck that runs every 30 seconds. A state that lasts only a moment can be
+missed.
+
+Forge must be running when you start the command. After the first line, the
+command keeps reconnecting through restarts and outages until you press Ctrl-C.
+It exits with an error if Forge denies access or the workspace no longer exists.
 
 ## Install agent activity hooks
 

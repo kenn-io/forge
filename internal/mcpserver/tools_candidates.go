@@ -15,7 +15,7 @@ import (
 
 type findCandidatesInput struct {
 	Since         string          `json:"since,omitempty"`
-	Repo          repoFilterInput `json:"repo,omitzero"`
+	Repo          repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	ItemTypes     []string        `json:"item_types,omitempty"`
 	IncludeDrafts bool            `json:"include_drafts,omitempty"`
 	IncludeClosed bool            `json:"include_closed,omitempty"`
@@ -42,8 +42,9 @@ type candidateActivity struct {
 }
 
 type candidateWorkspace struct {
-	Exists bool   `json:"exists"`
-	ID     string `json:"id,omitempty"`
+	AgentState *string `json:"agent_state,omitempty"`
+	Exists     bool    `json:"exists"`
+	ID         string  `json:"id,omitempty"`
 }
 
 type candidateStack struct {
@@ -445,7 +446,7 @@ func workspaceFromRef(ref *WorkspaceRef) candidateWorkspace {
 	if ref == nil || ref.ID == "" {
 		return candidateWorkspace{}
 	}
-	return candidateWorkspace{Exists: true, ID: ref.ID}
+	return candidateWorkspace{Exists: true, ID: ref.ID, AgentState: ref.AgentState}
 }
 
 func reasonForActivity(activityType, author string) string {

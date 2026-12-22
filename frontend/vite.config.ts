@@ -370,6 +370,11 @@ const config = {
     // optimizer's plain-JS parse.
     exclude: ["@kenn-io/kit-ui", "@kenn-io/kata-ui"],
     include: [
+      "@codemirror/autocomplete",
+      "@codemirror/commands",
+      "@codemirror/lang-markdown",
+      "@codemirror/state",
+      "@codemirror/view",
       "@pierre/diffs",
       "@pierre/diffs/worker",
       "@tiptap/core",

@@ -47,7 +47,7 @@ func (s *Handler) postIssueComment(ctx context.Context, input *postIssueCommentI
 	event := platformdb.DBIssueEvent(issueID, providerEvent)
 	// Preserve the established best-effort local write: provider success is
 	// authoritative and the next detail sync can recover a failed cache write.
-	_ = s.db.UpsertIssueEvents(ctx, []db.IssueEvent{event})
+	_ = s.db.AddPostedIssueComment(ctx, event)
 	return &postIssueCommentOutput{Status: http.StatusCreated, Body: event}, nil
 }
 
@@ -379,7 +379,8 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 	if err != nil {
 		return nil, httpapi.UnsupportedCapability(repo.Repo, capabilityStateMutation)
 	}
-	if _, err := mutator.SetIssueState(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.Body.State); err != nil {
+	updated, err := mutator.SetIssueState(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.Body.State)
+	if err != nil {
 		if githubError, ok := errors.AsType[*gh.ErrorResponse](err); ok && githubError != nil && githubError.Response != nil &&
 			githubError.Response.StatusCode == http.StatusUnprocessableEntity {
 			client, clientErr := s.syncer.ClientForHost(repo.PlatformHost)
@@ -416,7 +417,7 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 		now := s.now().UTC()
 		closedAt = &now
 	}
-	if err := s.db.UpdateIssueState(ctx, repo.ID, issue.Number, input.Body.State, closedAt); err != nil {
+	if err := s.db.UpdateIssueState(ctx, repo.ID, issue.Number, input.Body.State, updated.UpdatedAt, closedAt); err != nil {
 		return nil, httpapi.Internal("update issue state: " + err.Error())
 	}
 	if input.Body.State == "closed" {

@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Workspace APIs"
+description: "Guidance for workspace creation, reuse, identity, routes, hooks, diff snapshots, branch upstreams, and item association."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:22:13Z" }
+---
+
 # Workspace APIs
 
 Use this document for workspace creation, reuse, identity, routes, hooks, diff
@@ -111,7 +118,9 @@ for hub launch specs.
   without foreground Git/tmux probes (no optional repo locks). Divergence
   (30s, stat-only Git-dir fingerprint) and tmux (5s) keep independent cadences
   and errors. Emit `workspace_status` only for durable changes (never tmux-only
-  movement, which causes refetch loops). Keep workspace sidebar sort modes
+  movement, which causes refetch loops). Detail with `changes=true` instead runs
+  one live, names-only `git status` and schedules no enrichment
+  (`changes.go::ObserveChanges`). Keep workspace sidebar sort modes
   (`Activity`, `Item activity`, `Agent status`, `Org / repo`) distinct.
 - **Diff snapshots (`workspaceDiffCache`):**
   - Files and patches project from one immutable snapshot pair, cached

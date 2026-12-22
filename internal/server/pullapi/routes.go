@@ -68,6 +68,7 @@ type repoNumberInput struct {
 	Owner        string `path:"owner"`
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
+	CacheControl string `header:"Cache-Control" hidden:"true"`
 }
 
 type getPullOutput = httpapi.BodyOutput[MergeRequestDetailResponse]
@@ -459,7 +460,8 @@ func (s *Handler) listPullsRouteCore(
 		}
 	}
 	var overrides []db.ItemActivityOverride
-	if s.ConfigSnapshot().UseWorkspaceActivityForRecency {
+	workspaceRecency := s.ConfigSnapshot().UseWorkspaceActivityForRecency
+	if workspaceRecency {
 		overrides = make([]db.ItemActivityOverride, 0, len(snapshot.Subjects))
 		for key, activity := range snapshot.Subjects {
 			if key.ItemType == db.WorkspaceItemTypePullRequest && activity.ActivityAt != nil {
@@ -592,6 +594,9 @@ func (s *Handler) listPullsRouteCore(
 		resp.WorkflowApproval = s.workflowApprovalState(ctx, rp.Owner, rp.Name, &mr)
 		if activity, ok := snapshot.Subjects[key]; ok && activity.ActivityAt != nil {
 			resp.LastWorkspaceActivityAt = formatUTCRFC3339(*activity.ActivityAt)
+			if workspaceRecency {
+				resp.WorkspaceRecencyAt = *activity.ActivityAt
+			}
 		}
 		if mr.DetailFetchedAt != nil {
 			resp.DetailFetchedAt = formatUTCRFC3339(*mr.DetailFetchedAt)
@@ -620,6 +625,7 @@ func (s *Handler) getPull(ctx context.Context, input *repoNumberInput) (*getPull
 	var body MergeRequestDetailResponse
 	var err error
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
+		item.CacheOnly = input.CacheControl == "only-if-cached"
 		body, err = s.GetProviderService(ctx, item)
 	} else {
 		body, err = s.GetService(ctx, item)
@@ -630,7 +636,7 @@ func (s *Handler) getPull(ctx context.Context, input *repoNumberInput) (*getPull
 	return &getPullOutput{Body: body}, nil
 }
 
-func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput) (*getPullOutput, error) {
+func (s *Handler) getPullRouteCore(ctx context.Context, input ItemIdentity) (*getPullOutput, error) {
 	repo, err := s.lookupRepoByProviderRoute(
 		ctx, input.Provider, input.PlatformHost, input.Owner, input.Name,
 	)
@@ -645,11 +651,13 @@ func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput) 
 		return nil, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
 	}
 
-	body, err := s.buildPullDetailResponse(ctx, mr)
+	body, err := s.buildPullDetailResponse(ctx, mr, input.CacheOnly)
 	if err != nil {
 		return nil, err
 	}
-	s.recordHotView(mr.ID, s.now().UTC())
+	if !input.CacheOnly {
+		s.recordHotView(mr.ID, s.now().UTC())
+	}
 
 	return &getPullOutput{Body: body}, nil
 }
@@ -657,6 +665,7 @@ func (s *Handler) getPullRouteCore(ctx context.Context, input *repoNumberInput) 
 func (s *Handler) buildPullDetailResponse(
 	ctx context.Context,
 	mr *db.MergeRequest,
+	cacheOnly bool,
 ) (MergeRequestDetailResponse, error) {
 	events, err := s.db.ListMREvents(ctx, mr.ID)
 	if err != nil {
@@ -682,9 +691,16 @@ func (s *Handler) buildPullDetailResponse(
 	if err != nil || repo == nil {
 		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
 	}
+	// Viewer-specific operations can trigger a provider refresh on a cache miss.
+	var ref httpapi.RepoRefResponse
+	if cacheOnly {
+		ref = s.repoRefFromRepo(*repo)
+	} else {
+		ref = s.repoRefWithMergeRequestOperations(ctx, *repo, *mr)
+	}
 	resp := MergeRequestDetailResponse{
 		Events:               eventResponses,
-		Repo:                 s.repoRefWithMergeRequestOperations(ctx, *repo, *mr),
+		Repo:                 ref,
 		RepoOwner:            repo.Owner,
 		RepoName:             repo.Name,
 		PlatformHost:         repo.PlatformHost,
@@ -786,7 +802,7 @@ func (s *Handler) BuildDetail(
 	ctx context.Context,
 	mr *db.MergeRequest,
 ) (MergeRequestDetailResponse, error) {
-	return s.buildPullDetailResponse(ctx, mr)
+	return s.buildPullDetailResponse(ctx, mr, false)
 }
 
 // overrideMergeableStateForStackConflict reports a PR blocked by a
@@ -1070,7 +1086,7 @@ func (s *Handler) editPRContent(
 		return nil, httpapi.Internal("re-read pull request failed")
 	}
 
-	body, err := s.buildPullDetailResponse(ctx, mr)
+	body, err := s.buildPullDetailResponse(ctx, mr, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1118,7 +1134,7 @@ func (s *Handler) postComment(ctx context.Context, input *postCommentInput) (*po
 	}
 
 	event := platformdb.DBMREvent(mr.ID, platformEvent)
-	if err := s.db.UpsertMREvents(ctx, []db.MREvent{event}); err != nil {
+	if err := s.db.AddPostedMRComment(ctx, event); err != nil {
 		_ = err
 	}
 
@@ -2747,7 +2763,7 @@ func (s *Handler) resolveDiffRange(
 }
 
 func (s *Handler) getDiff(ctx context.Context, input *getDiffInput) (*getDiffOutput, error) {
-	body, err := s.GetDiffService(ctx, ItemIdentity{
+	body, _, err := s.GetDiffService(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	}, DiffQuery{
@@ -2759,10 +2775,10 @@ func (s *Handler) getDiff(ctx context.Context, input *getDiffInput) (*getDiffOut
 	return &getDiffOutput{Body: body}, nil
 }
 
-func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*getDiffOutput, error) {
+func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*getDiffOutput, db.DiffSHAs, error) {
 	resolved, err := s.resolveDiffRange(ctx, input)
 	if err != nil {
-		return nil, err
+		return nil, db.DiffSHAs{}, err
 	}
 	ctx = resolved.ctx
 
@@ -2773,10 +2789,10 @@ func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*g
 	)
 	if err != nil {
 		if errors.Is(err, gitclone.ErrNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, "diff not available: referenced commit not found", nil)
+			return nil, db.DiffSHAs{}, httpapi.NotFound(httpapi.CodeNotFound, "diff not available: referenced commit not found", nil)
 		}
 		slog.Error("failed to compute diff", "owner", input.Owner, "name", input.Name, "number", input.Number, "err", err)
-		return nil, httpapi.Upstream("failed to compute diff", "", "")
+		return nil, db.DiffSHAs{}, httpapi.Upstream("failed to compute diff", "", "")
 	}
 
 	result.Stale = resolved.stale
@@ -2786,7 +2802,7 @@ func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*g
 		WhitespaceOnlyCount: result.WhitespaceOnlyCount,
 		Files:               result.Files,
 		DiffHeadSHA:         resolved.diffSHAs.DiffHeadSHA,
-	}}, nil
+	}}, *resolved.diffSHAs, nil
 }
 
 // --- File preview ---
@@ -2935,18 +2951,12 @@ func previewMediaType(path string, data []byte) string {
 
 // --- Files (lightweight) ---
 
-type getFilesInput struct {
-	Provider     string `path:"provider"`
-	PlatformHost string
-	Owner        string `path:"owner"`
-	Name         string `path:"name"`
-	Number       int    `path:"number"`
-}
+type getFilesInput = repoNumberInput
 
 type getFilesOutput = httpapi.BodyOutput[filesResponse]
 
 func (s *Handler) getFiles(ctx context.Context, input *getFilesInput) (*getFilesOutput, error) {
-	body, err := s.GetFilesService(ctx, ItemIdentity{
+	body, _, err := s.GetFilesService(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	})
@@ -2956,17 +2966,17 @@ func (s *Handler) getFiles(ctx context.Context, input *getFilesInput) (*getFiles
 	return &getFilesOutput{Body: body}, nil
 }
 
-func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (*getFilesOutput, error) {
+func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (*getFilesOutput, db.DiffSHAs, error) {
 	resolved, err := s.resolvePullCloneSnapshot(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
 	})
 	if err != nil {
-		return nil, err
+		return nil, db.DiffSHAs{}, err
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "file list not available for this pull request", nil)
+		return nil, db.DiffSHAs{}, httpapi.NotFound(httpapi.CodeNotFound, "file list not available for this pull request", nil)
 	}
 
 	host := repoProviderHost(*repo)
@@ -2976,16 +2986,16 @@ func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (
 	)
 	if err != nil {
 		if errors.Is(err, gitclone.ErrNotFound) {
-			return nil, httpapi.NotFound(httpapi.CodeNotFound, "file list not available: referenced commit not found", nil)
+			return nil, db.DiffSHAs{}, httpapi.NotFound(httpapi.CodeNotFound, "file list not available: referenced commit not found", nil)
 		}
 		slog.Error("failed to list files", "owner", input.Owner, "name", input.Name, "number", input.Number, "err", err)
-		return nil, httpapi.Upstream("failed to list files", "", "")
+		return nil, db.DiffSHAs{}, httpapi.Upstream("failed to list files", "", "")
 	}
 
 	return &getFilesOutput{Body: filesResponse{
 		Stale: resolved.stale,
 		Files: files,
-	}}, nil
+	}}, *shas, nil
 }
 
 // validateSHAs checks that all provided SHAs are in the PR's first-parent commit list.

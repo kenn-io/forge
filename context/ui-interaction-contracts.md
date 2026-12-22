@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "UI Interaction Contracts"
+description: "Guidance for frontend behavior invariants covering identity, route state, persistence, keyboard/focus ownership, pane hosting, and list/activity semantics."
+generated: { by: human:rodboev, at: "2026-12-15T14:15:14Z" }
+---
+
 # UI Interaction Contracts
 
 Use this document for frontend behavior invariants covering identity, route

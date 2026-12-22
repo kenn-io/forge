@@ -12,6 +12,10 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 )
 
+// errUpstreamNotStored means the branch has an upstream, but the saved fetch
+// configuration does not cover it, so Git cannot name its tracking ref.
+var errUpstreamNotStored = errors.New("upstream is not stored as a remote-tracking branch")
+
 // Divergence reports how the worktree's HEAD has drifted from its
 // upstream tracking branch.
 type Divergence struct {
@@ -29,7 +33,30 @@ type Divergence struct {
 func WorktreeDivergence(
 	ctx context.Context, dir string,
 ) (Divergence, bool, error) {
-	return worktreeDivergenceFrom(ctx, dir, "@{upstream}")
+	_, div, ok, err := worktreeUpstreamDivergence(ctx, dir)
+	return div, ok, err
+}
+
+// worktreeUpstreamDivergence is WorktreeDivergence that also returns the
+// revision it compared with, for callers that go on to diff or list against it.
+func worktreeUpstreamDivergence(
+	ctx context.Context, dir string,
+) (string, Divergence, bool, error) {
+	div, ok, err := worktreeDivergenceFrom(ctx, dir, "@{upstream}")
+	if !errors.Is(err, errUpstreamNotStored) {
+		return "@{upstream}", div, ok, err
+	}
+	// Branch sync keeps the tracking ref even when the saved fetch configuration
+	// does not cover the branch, so read it directly.
+	upstream, err := currentBranchUpstream(ctx, dir)
+	if errors.Is(err, ErrWorktreeNoUpstream) {
+		return "", Divergence{}, false, nil
+	}
+	if err != nil {
+		return "", Divergence{}, false, err
+	}
+	div, ok, err = worktreeDivergenceFrom(ctx, dir, upstream.trackingRef())
+	return upstream.trackingRef(), div, ok, err
 }
 
 // WorktreeDivergenceFromRef computes ahead/behind counts between the worktree
@@ -62,6 +89,7 @@ func worktreeDivergenceFrom(
 		"rev-list", "--left-right", "--count",
 		base+"...HEAD",
 	)
+	cmd.Env = append(cmd.Env, "LC_ALL=C") // The checks below match Git's English messages.
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -89,6 +117,9 @@ func worktreeDivergenceFrom(
 		stderrText := stderr.String()
 		if _, ok := errors.AsType[*exec.ExitError](err); ok && isNoUpstreamMessage(stderrText) {
 			return Divergence{}, false, nil
+		}
+		if strings.Contains(stderrText, "not stored as a remote-tracking branch") {
+			return Divergence{}, false, errUpstreamNotStored
 		}
 		return Divergence{}, false, fmt.Errorf(
 			"git rev-list: %w: %s", err, strings.TrimSpace(stderrText),
@@ -128,43 +159,18 @@ func worktreeDivergenceFrom(
 func WorktreeUnpushedSHAs(
 	ctx context.Context, dir string,
 ) (map[string]struct{}, bool, error) {
-	if dir == "" {
-		return nil, false, errors.New("empty worktree dir")
-	}
-
-	cmd := workspaceGitCommand(
-		ctx, dir, "rev-list", "@{upstream}..HEAD",
-	)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	// Like WorktreeDivergence, the commit picker can fan this probe out per
-	// workspace, so gate it on the shared git subprocess limiter. We keep
-	// stderr separate (rather than using procutil's combined-output helpers)
-	// so the no-upstream branch below can recognize git's "no upstream"
-	// message exactly as the divergence probe does.
-	release, err := procutil.TryAcquire(
-		ctx, "git unpushed subprocess capacity",
-	)
-	if err != nil {
+	base, _, ok, err := worktreeUpstreamDivergence(ctx, dir)
+	if err != nil || !ok {
 		return nil, false, err
 	}
-	defer release()
-
-	if err := cmd.Run(); err != nil {
-		stderrText := stderr.String()
-		if _, ok := errors.AsType[*exec.ExitError](err); ok && isNoUpstreamMessage(stderrText) {
-			return nil, false, nil
-		}
-		return nil, false, fmt.Errorf(
-			"git rev-list: %w: %s", err, strings.TrimSpace(stderrText),
-		)
+	out, err := worktreeGitOutput(ctx, dir, "rev-list", base+"..HEAD")
+	if err != nil {
+		return nil, false, fmt.Errorf("git rev-list: %w", err)
 	}
 
 	// rev-list emits one full SHA per line and never embeds whitespace, so
 	// Fields cleanly tokenizes the output regardless of trailing newlines.
-	shas := strings.Fields(stdout.String())
+	shas := strings.Fields(string(out))
 	unpushed := make(map[string]struct{}, len(shas))
 	for _, sha := range shas {
 		unpushed[sha] = struct{}{}

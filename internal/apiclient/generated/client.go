@@ -16072,6 +16072,7 @@ func (c *Client) GetDevboxWorkspaceWithResponse(ctx context.Context, options *Ge
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
 		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -29995,6 +29996,7 @@ func (c *Client) ListIssuesWithResponse(ctx context.Context, options *ListIssues
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -42923,6 +42925,7 @@ func (c *Client) GetWorkspaceWithResponse(ctx context.Context, options *GetWorks
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
 		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -45647,6 +45650,7 @@ func (c *Client) DeleteDevboxWorkspaceRaw(ctx context.Context, httpClient *http.
 func (c *Client) GetDevboxWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetDevboxWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
 		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -49258,6 +49262,7 @@ func (c *Client) ListIssuesRaw(ctx context.Context, httpClient *http.Client, opt
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -52437,6 +52442,7 @@ func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client
 func (c *Client) GetWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
 		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -53497,6 +53503,7 @@ func NewGetDevboxWorkspaceRequest(ctx context.Context, baseURL string, options *
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
 		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -57328,6 +57335,7 @@ func NewListIssuesRequest(ctx context.Context, baseURL string, options *ListIssu
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -60700,6 +60708,7 @@ func NewGetWorkspaceRequest(ctx context.Context, baseURL string, options *GetWor
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
 		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -64383,6 +64392,7 @@ type FederationUpdateProviderSettingsBody struct {
 	Detail        *Detail                      `json:"detail,omitempty"`
 	Issues        *Issues                      `json:"issues,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters *PinnedFiltersSettingsUpdate `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
 }
@@ -64656,6 +64666,7 @@ type UpdateSettingsBody struct {
 	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
 	Modes         *ModeVisibility              `json:"modes,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters []PinnedFilter               `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
 	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
@@ -64901,6 +64912,9 @@ type DeleteDevboxWorkspaceQuery struct {
 }
 
 type GetDevboxWorkspaceQuery struct {
+	// Changes Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+	Changes *bool `json:"changes,omitempty"`
+
 	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
 	PrHead *string `json:"pr_head,omitempty"`
 }
@@ -65283,6 +65297,9 @@ type ListIssuesQuery struct {
 	ReferencedByPr *bool   `json:"referenced_by_pr,omitempty"`
 	Q              *string `json:"q,omitempty"`
 
+	// TitleContains Only include issues whose titles contain this text, ignoring case.
+	TitleContains *string `json:"title_contains,omitempty"`
+
 	// Semantic Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
 	Semantic *bool   `json:"semantic,omitempty"`
 	Assignee *string `json:"assignee,omitempty"`
@@ -65606,6 +65623,9 @@ type DeleteWorkspaceQuery struct {
 }
 
 type GetWorkspaceQuery struct {
+	// Changes Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+	Changes *bool `json:"changes,omitempty"`
+
 	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
 	PrHead *string `json:"pr_head,omitempty"`
 }
@@ -72150,6 +72170,7 @@ type BulkAddReposResult struct {
 	Mobile        MobileConnectionResponse      `json:"mobile"`
 	Modes         *ModeVisibility               `json:"modes,omitempty"`
 	Notifications NotificationsSettingsResponse `json:"notifications"`
+	PinnedFilters []PinnedFilter                `json:"pinned_filters"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
 	ProviderSettingsLoaded bool                   `json:"provider_settings_loaded"`
@@ -72184,6 +72205,19 @@ type Capabilities struct {
 	Commands     CommandCapabilities    `json:"commands"`
 	Dependencies DependencyCapabilities `json:"dependencies"`
 	Features     FeatureCapabilities    `json:"features"`
+}
+
+type ChangeObservation struct {
+	// Branch Current local branch. Omitted for detached HEAD or unavailable observations.
+	Branch     *string   `json:"branch,omitempty"`
+	Head       *string   `json:"head,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
+
+	// Paths Staged, unstaged and untracked names, excluding ignored files and submodules.
+	Paths []string `json:"paths,omitempty"`
+
+	// Reason Why the checkout could not be observed: not_ready or unavailable.
+	Reason *string `json:"reason,omitempty"`
 }
 
 type CheckDetail struct {
@@ -73435,6 +73469,23 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 	return json.Marshal(object)
 }
 
+type HostCapacity struct {
+	// Load1 One-minute load average.
+	Load1 *float64 `json:"load1,omitempty"`
+
+	// LogicalCPUs Logical processors reported by the host OS.
+	LogicalCPUs *int64 `json:"logicalCPUs,omitempty"`
+
+	// MemoryAvailableBytes Estimated available physical memory in bytes.
+	MemoryAvailableBytes *int64 `json:"memoryAvailableBytes,omitempty"`
+
+	// MemoryTotalBytes Total physical memory in bytes.
+	MemoryTotalBytes *int64 `json:"memoryTotalBytes,omitempty"`
+
+	// SampledAt UTC source time.
+	SampledAt time.Time `json:"sampledAt"`
+}
+
 type HostDiagnostic struct {
 	BlocksOperations   []string `json:"blocksOperations"`
 	Code               string   `json:"code"`
@@ -73464,6 +73515,7 @@ type HostRuntimeSession struct {
 type HostSummary struct {
 	BaseURL               *string                              `json:"baseURL,omitempty"`
 	Capabilities          *Capabilities                        `json:"capabilities,omitempty"`
+	Capacity              *HostCapacity                        `json:"capacity,omitempty"`
 	ConfigKey             string                               `json:"configKey"`
 	ConnectionState       *string                              `json:"connectionState,omitempty"`
 	Diagnostics           []HostDiagnostic                     `json:"diagnostics"`
@@ -74324,6 +74376,7 @@ type MrImportMetadataResponse struct {
 type NeutralHost struct {
 	BaseURL               *string           `json:"baseURL,omitempty"`
 	Capabilities          *Capabilities     `json:"capabilities,omitempty"`
+	Capacity              *HostCapacity     `json:"capacity,omitempty"`
 	ErrorData             *string           `json:"error,omitempty"`
 	FederationRole        string            `json:"federationRole"`
 	Generation            *int64            `json:"generation,omitempty"`
@@ -74473,6 +74526,15 @@ type PRDiffSizePoint struct {
 	Deletions  int64     `json:"deletions"`
 	HeadSha    string    `json:"head_sha"`
 	ObservedAt time.Time `json:"observed_at"`
+}
+
+type PinnedFilter struct {
+	Label *string `json:"label,omitempty"`
+	Query string  `json:"query"`
+}
+
+type PinnedFiltersSettingsUpdate struct {
+	Items []PinnedFilter `json:"items"`
 }
 
 type PlatformIdentityPayload struct {
@@ -74665,6 +74727,7 @@ type ProviderSettingsResponse struct {
 	Detail                 Detail                          `json:"detail"`
 	Issues                 Issues                          `json:"issues"`
 	Notifications          NotificationsSettingsResponse   `json:"notifications"`
+	PinnedFilters          []PinnedFilter                  `json:"pinned_filters"`
 	PullRequests           PullRequests                    `json:"pull_requests"`
 	RepoPresets            []RepoPreset                    `json:"repo_presets"`
 	Repos                  []ConfiguredRepoStatus          `json:"repos"`
@@ -74679,6 +74742,7 @@ type ProviderSettingsUpdate struct {
 	Detail        *Detail                      `json:"detail,omitempty"`
 	Issues        *Issues                      `json:"issues,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters *PinnedFiltersSettingsUpdate `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
 }
@@ -74848,6 +74912,7 @@ type RateLimitsResponse struct {
 }
 
 type RawHost struct {
+	Capacity         *HostCapacity     `json:"capacity,omitempty"`
 	Hostname         string            `json:"hostname"`
 	LastSeenAt       *string           `json:"lastSeenAt,omitempty"`
 	Platform         string            `json:"platform"`
@@ -75802,6 +75867,7 @@ type SettingsResponse struct {
 	Mobile        MobileConnectionResponse      `json:"mobile"`
 	Modes         *ModeVisibility               `json:"modes,omitempty"`
 	Notifications NotificationsSettingsResponse `json:"notifications"`
+	PinnedFilters []PinnedFilter                `json:"pinned_filters"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
 	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
@@ -76348,6 +76414,7 @@ type UpdateSettingsRequest struct {
 	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
 	Modes         *ModeVisibility              `json:"modes,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters []PinnedFilter               `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
 	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
@@ -76976,10 +77043,11 @@ type WorkspaceResponse struct {
 	AssociatedPrNumber  *int64     `json:"associated_pr_number,omitempty"`
 
 	// BranchUpstreamMissing True when the current branch has an origin upstream configured but its local remote-tracking ref is absent; clients may offer Push so branch sync can verify or create the remote branch.
-	BranchUpstreamMissing *bool        `json:"branch_upstream_missing,omitempty"`
-	CommitAttribution     *Attribution `json:"commit_attribution,omitempty"`
-	CommitsAhead          *int64       `json:"commits_ahead,omitempty"`
-	CommitsBehind         *int64       `json:"commits_behind,omitempty"`
+	BranchUpstreamMissing *bool              `json:"branch_upstream_missing,omitempty"`
+	Changes               *ChangeObservation `json:"changes,omitempty"`
+	CommitAttribution     *Attribution       `json:"commit_attribution,omitempty"`
+	CommitsAhead          *int64             `json:"commits_ahead,omitempty"`
+	CommitsBehind         *int64             `json:"commits_behind,omitempty"`
 
 	// CommitsNotInPrHead Commits on the worktree's HEAD or on a branch deleting the workspace removes that the requested pr_head lacks. Omitted unless pr_head was requested and git could count them.
 	CommitsNotInPrHead *int64 `json:"commits_not_in_pr_head,omitempty"`

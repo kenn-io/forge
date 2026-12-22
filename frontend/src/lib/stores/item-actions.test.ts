@@ -170,7 +170,7 @@ describe("merging a selection of pull requests", () => {
     );
   });
 
-  it("counts a PR whose merge is already waiting for CI as queued, not failed", async () => {
+  it("says the earlier choices stand when a merge turns out to be already waiting for CI", async () => {
     const alreadyPending = {
       type: "about:blank",
       title: "Conflict",
@@ -179,20 +179,26 @@ describe("merging a selection of pull requests", () => {
       detail: "a deferred merge is already waiting for this pull request",
       details: { reason: "already_pending" },
     };
-    deferMergePull.mockRejectedValue(
-      new GeneratedProblemResponse(alreadyPending, Response.json(alreadyPending, { status: 409 })),
+    deferMergePull.mockImplementation((params: { number: number }) =>
+      params.number === 21
+        ? Promise.reject(new GeneratedProblemResponse(alreadyPending, Response.json(alreadyPending, { status: 409 })))
+        : Promise.resolve({}),
     );
     const settled = vi.fn();
 
     runListItemAction(
       runtime,
-      [target(21, { CIStatus: "pending" })],
+      [target(21, { CIStatus: "pending" }), target(22, { CIStatus: "pending" })],
       { type: "merge", method: "squash", deleteWorkspaces: false },
       { onSettled: settled },
     );
 
     await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
-    expect(getFlashes().map((flash) => flash.message)).toContain("1 PR will merge once CI passes.");
+    expect(getFlashes().at(-1)).toMatchObject({
+      message:
+        "1 PR will merge once CI passes. acme/widgets#21 was already set to merge after CI, so its earlier merge and workspace choices stand.",
+      tone: "warning",
+    });
   });
 
   it("warns when a merged PR's workspace could not be deleted", async () => {

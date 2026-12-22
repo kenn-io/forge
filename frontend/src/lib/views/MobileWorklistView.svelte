@@ -31,6 +31,7 @@
   import MobileNavMenu from "../components/mobile/MobileNavMenu.svelte";
   import FilterSectionsPanel from "../components/shared/FilterSectionsPanel.svelte";
   import LabelFilterMenu from "../components/shared/LabelFilterMenu.svelte";
+  import PinnedFilterStrip from "../components/shared/PinnedFilterStrip.svelte";
   import QuerySearchInput from "../components/shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "../components/shared/SearchTeamStatus.svelte";
   import GroupedSidebarSection from "../components/shared/GroupedSidebarSection.svelte";
@@ -75,7 +76,7 @@
 
   const runtime = getAppRuntime();
   const navigate = getNavigate();
-  const { worklists, grouping } = getStores();
+  const { worklists, grouping, settings, pinnedFilters } = getStores();
 
   const summaries = $derived(worklists.getSummaries());
   const loadedWorklist = $derived(worklists.getDetail());
@@ -95,14 +96,20 @@
   const order = readWorklistOrder();
   filters.search = readSearchFilter("worklists") ?? "";
 
-  const parsedSearch = $derived(parseSearchQuery(filters.search));
+  const effectiveFilters = $derived({
+    ...filters,
+    search:
+      pinnedFilters?.activeQueryTokens("worklists", settings.getPinnedFilters?.() ?? [], filters.search) ??
+      filters.search,
+  });
+  const parsedSearch = $derived(parseSearchQuery(effectiveFilters.search));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   const searching = $derived(!isEmptySearchQuery(parsedSearch));
   $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: loadedWorklist }));
   let filtersExpanded = $state(false);
   let filterPanel = $state<HTMLElement | null>(null);
   const shownItems = $derived(
-    worklist ? worklistItemsMatching(worklist.items, stateFilter, filters, getCachedGitHubTeamMembers) : [],
+    worklist ? worklistItemsMatching(worklist.items, stateFilter, effectiveFilters, getCachedGitHubTeamMembers) : [],
   );
 
   const filterMenu = $derived(worklistFilterMenu(filters, grouping, labelFilterMenu));
@@ -336,9 +343,17 @@
         </IconButton>
       </div>
     </div>
-
     <ScrollBox label={`${worklist.title} items`} class="mobile-worklist__scroll">
-      <!-- Inside the scroll area, so a long Labels list and Clear filters stay reachable. -->
+      <!-- Inside the scroll area, so wrapped pins, a long Labels list, and Clear filters stay reachable. -->
+      <PinnedFilterStrip
+        surface="worklists"
+        searchText={filters.search}
+        phone
+        onclearsearch={() => {
+          filters.search = "";
+          writeSearchFilter("worklists", undefined);
+        }}
+      />
       <div id="mobile-worklist-filters" class="mobile-worklist__filters"
         bind:this={filterPanel} aria-label="Worklist filters" hidden={!filtersExpanded}>
         {#if filtersExpanded}

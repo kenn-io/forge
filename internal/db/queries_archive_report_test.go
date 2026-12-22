@@ -61,6 +61,44 @@ func TestArchiveReportActivityUsesHalfOpenAttributionAndProviderIdentity(t *test
 		"equal logins on different providers remain distinct report inputs")
 }
 
+func TestArchiveReportCountsApprovalOfEachPullRequest(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	database := openTestDB(t)
+	start := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	repoID := insertArchiveReportRepo(t, database, RepoIdentity{
+		Platform: "bitbucket", PlatformHost: "bitbucket.example", Owner: "PROJECT", Name: "widgets",
+	})
+	// Data Center identifies an approval by reviewer and commit, so two pull
+	// requests with the same head share the ID.
+	const sharedHead = "approval:101:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const otherHead = "approval:101:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	before := start.Add(-time.Hour)
+	main := insertArchiveReportMR(t, database, repoID, 7, "7", "To main", "sam", before)
+	stable := insertArchiveReportMR(t, database, repoID, 8, "8", "To stable", "sam", before)
+	other := insertArchiveReportMR(t, database, repoID, 9, "9", "Other head", "sam", before)
+	insertArchiveReportMREvent(t, database, main, "review", sharedHead, "", "reviewer", start)
+	insertArchiveReportMREvent(t, database, stable, "review", sharedHead, "", "reviewer", start.Add(2*time.Minute))
+	insertArchiveReportMREvent(t, database, other, "review", otherHead, "", "reviewer", start.Add(3*time.Minute))
+
+	tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	require.NoError(err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	rows, err := LoadArchiveReportActivity(t.Context(), tx, []int64{repoID}, start, end)
+	require.NoError(err)
+	numbers := make([]int, 0, len(rows))
+	for _, row := range rows {
+		numbers = append(numbers, row.ItemNumber)
+	}
+	require.Equal([]int{7, 8, 9}, numbers)
+	counts, err := LoadArchiveReportCounts(t.Context(), tx, []int64{repoID}, start, end)
+	require.NoError(err)
+	require.Len(counts, 1)
+	require.Equal(3, counts[0].Count)
+}
+
 func TestArchiveReportActivityHidesRemovedUpstreamParents(t *testing.T) {
 	t.Parallel()
 
@@ -417,4 +455,96 @@ func archiveReportKinds(rows []ArchiveReportActivityRow) []ArchiveReportActivity
 		kinds[i] = rows[i].Kind
 	}
 	return kinds
+}
+
+func TestArchiveReportNamesTheMergeCommitOnlyAfterTheMerge(t *testing.T) {
+	t.Parallel()
+
+	created := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	snapshot := func(state MergeRequestState, minute int, head, mergeSHA string) MergeRequest {
+		at := created.Add(time.Duration(minute) * time.Minute)
+		mr := MergeRequest{
+			PlatformID: 7, Number: 7, Title: "Add widget", Author: "author", State: state,
+			PlatformHeadSHA: head, MergeCommitSHA: mergeSHA,
+			CreatedAt: created, UpdatedAt: at, LastActivityAt: at,
+		}
+		if state != MergeRequestStateOpen {
+			mr.ClosedAt = &at
+		}
+		if state == MergeRequestStateMerged {
+			mr.MergedAt = &at
+		}
+		return mr
+	}
+	for _, tt := range []struct {
+		name      string
+		snapshots []MergeRequest
+		want      []string
+	}{
+		{
+			name:      "open with a test merge",
+			snapshots: []MergeRequest{snapshot(MergeRequestStateOpen, 1, "first", "test-merge")},
+			want:      []string{""},
+		},
+		{
+			name: "closed without merging",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateOpen, 1, "first", "test-merge"),
+				snapshot(MergeRequestStateClosed, 2, "first", "test-merge"),
+			},
+			want: []string{""},
+		},
+		{
+			name: "merged response names the merge commit",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateOpen, 1, "first", "test-merge"),
+				snapshot(MergeRequestStateMerged, 2, "final", "real-merge"),
+			},
+			want: []string{"real-merge", "real-merge"},
+		},
+		{
+			name: "merged response omits the merge commit",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateOpen, 1, "first", "test-merge"),
+				snapshot(MergeRequestStateMerged, 2, "final", ""),
+			},
+			want: []string{"", ""},
+		},
+		{
+			name: "later sparse response keeps the known merge commit",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateMerged, 1, "final", "real-merge"),
+				snapshot(MergeRequestStateMerged, 2, "final", ""),
+			},
+			want: []string{"real-merge", "real-merge"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			database := openTestDB(t)
+			repoID := insertArchiveReportRepo(t, database, RepoIdentity{
+				Platform: "github", PlatformHost: "github.example", Owner: "acme", Name: "widget",
+			})
+			for _, mr := range tt.snapshots {
+				mr.RepoID = repoID
+				_, accepted, err := database.UpsertMergeRequestSnapshot(t.Context(), &mr)
+				require.NoError(err)
+				require.True(accepted)
+			}
+
+			tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+			require.NoError(err)
+			t.Cleanup(func() { _ = tx.Rollback() })
+			rows, err := LoadArchiveReportActivity(
+				t.Context(), tx, []int64{repoID}, created, created.Add(time.Hour),
+			)
+			require.NoError(err)
+			got := make([]string, len(rows))
+			for i, row := range rows {
+				got[i] = row.MergeCommitSHA
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

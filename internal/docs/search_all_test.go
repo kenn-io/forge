@@ -200,3 +200,74 @@ func TestSearchAllSymlinkEscapeIsContained(t *testing.T) {
 		assert.NotEqual(t, "looks-inside.md", h.RelPath, "symlink escape was not contained: %+v", h)
 	}
 }
+
+func TestSearchFindsGreekWordEndingInEitherSigma(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"ΦΩΣ.md":   "unrelated\n",
+		"note.md":  "intro\nτο ΦΩΣ εδώ\n",
+		"other.md": "ΦΩΝ\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0o644))
+	}
+	r := NewRegistry([]config.DocFolder{{ID: "notes", Name: "Notes", Path: root}})
+
+	for _, query := range []string{"ΦΩΣ", "φωσ", "φως"} {
+		t.Run(query, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+
+			names, err := r.Search("notes", query, 0)
+			require.NoError(err)
+			require.Len(names, 1)
+			assert.Equal("ΦΩΣ.md", names[0].Name)
+
+			all, err := r.SearchAll(t.Context(), query, 10)
+			require.NoError(err)
+			require.Len(all.Hits, 2)
+			assert.Equal("ΦΩΣ.md", all.Hits[0].Name)
+			assert.Equal("filename", all.Hits[0].HitType)
+			assert.Equal("note.md", all.Hits[1].Name)
+			assert.Equal(2, all.Hits[1].Line)
+			require.NotNil(all.Hits[1].Snippet)
+			assert.Equal([]SnippetRange{{Start: 3, End: 6}}, all.Hits[1].Snippet.Matches)
+		})
+	}
+}
+
+func TestSearchAllHighlightsCharactersThatFoldToAnotherLength(t *testing.T) {
+	tests := []struct {
+		name  string
+		line  string
+		query string
+		want  []SnippetRange
+	}{
+		{"sharp s spelled out", "die Straße endet", "STRASSE", []SnippetRange{{Start: 4, End: 10}}},
+		{"sharp s before the match", "große Straße heute", "heute", []SnippetRange{{Start: 13, End: 18}}},
+		{"part of a sharp s is marked once", "aß b", "s", []SnippetRange{{Start: 1, End: 2}}},
+		{"dotted capital I found by i", "in İstanbul now", "istanbul", []SnippetRange{{Start: 3, End: 11}}},
+		{"dotted capital I before the match", "İİ budget", "BUDGET", []SnippetRange{{Start: 3, End: 9}}},
+		{"combining accent before the match", "cafe\u0301 budget", "budget", []SnippetRange{{Start: 6, End: 12}}},
+		{"combining accent inside the match", "un CAFE\u0301 noir", "cafe\u0301", []SnippetRange{{Start: 3, End: 8}}},
+		{"overlapping matches in a sharp s join", "sßs", "ss", []SnippetRange{{Start: 0, End: 3}}},
+		{"plain letters find every match", "Budget, BUDGET", "budget", []SnippetRange{{Start: 0, End: 6}, {Start: 8, End: 14}}},
+		{"adjacent matches stay separate", "ΣςσΣ", "σς", []SnippetRange{{Start: 0, End: 2}, {Start: 2, End: 4}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			root := t.TempDir()
+			require.NoError(os.WriteFile(filepath.Join(root, "note.md"), []byte("---\n"+tt.line+"\n"), 0o644))
+			r := NewRegistry([]config.DocFolder{{ID: "notes", Name: "Notes", Path: root}})
+
+			res, err := r.SearchAll(t.Context(), tt.query, 10)
+			require.NoError(err)
+			require.Len(res.Hits, 1)
+			require.NotNil(res.Hits[0].Snippet)
+			assert := assert.New(t)
+			assert.Equal(2, res.Hits[0].Line)
+			assert.Equal(tt.line, res.Hits[0].Snippet.Text)
+			assert.Equal(tt.want, res.Hits[0].Snippet.Matches)
+		})
+	}
+}

@@ -277,9 +277,7 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	}
 
 	syncMRHeadSHA := normalized.PlatformHeadSHA
-	ciApplied, err := s.refreshCIStatusSnapshot(
-		ctx, repo, mrID, revision, number, ciRulesBranch(normalized), syncMRHeadSHA,
-	)
+	ciApplied, err := s.refreshCIStatusSnapshot(ctx, repo, mrID, revision, normalized)
 	if err != nil {
 		return false, errors.Join(timelineErr, err)
 	}
@@ -573,8 +571,13 @@ func (s *Syncer) syncMRForRepoResolved(
 		existing.PlatformHeadSHA != normalized.PlatformHeadSHA
 	if existing != nil {
 		normalized.CommentCount = existing.CommentCount
-		normalized.ReviewDecision = existing.ReviewDecision
-		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+		// GitHub's REST pull request carries no review decision; the detail
+		// refresh below re-observes it. Any other stored decision came from
+		// this same response, so an empty one means the review was withdrawn.
+		if ghPR != nil {
+			normalized.ReviewDecision = existing.ReviewDecision
+			normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+		}
 		preserveMergeableStateIfOmitted(normalized, existing)
 		preserveMergedAtIfOmitted(normalized, existing)
 		// CI is tied to the head SHA. If the head moved we must clear the
@@ -672,8 +675,9 @@ func (s *Syncer) syncMRForRepoResolved(
 	}
 	// UpsertMergeRequest preserves ci_had_pending across upserts. Clear
 	// it here when the head SHA changed so a stale pending flag from
-	// the previous head doesn't survive across the refresh.
-	if headChanged {
+	// the previous head doesn't survive across the refresh. CI that waits
+	// for the base branch's rules stays pending.
+	if headChanged && !ciRulesUnread(normalized) {
 		ciCleared, err := s.db.ClearMRCISnapshot(
 			ctx, mrID, revision, normalized.PlatformHeadSHA,
 		)
@@ -893,7 +897,8 @@ func clearUnknownMergeableStateTime(mr *db.MergeRequest) {
 // CarryMergeRequestDerivedFields copies sync-derived columns a provider
 // snapshot cannot represent — comment count, review decision, and CI state —
 // from the stored row onto normalized, so committing a fetched or
-// mutation-returned snapshot does not erase them. CI status and checks are
+// mutation-returned snapshot does not erase them. Bitbucket snapshots do carry
+// a review decision, and that one is kept. CI status and checks are
 // head-derived and carried only while the head is unchanged (see the
 // SHA-sensitive sync rules). The ci_had_pending flag and the detail-fetched
 // marker are owned by the snapshot upsert itself (the stored flag always
@@ -904,8 +909,10 @@ func CarryMergeRequestDerivedFields(normalized, existing *db.MergeRequest) {
 		return
 	}
 	normalized.CommentCount = existing.CommentCount
-	normalized.ReviewDecision = existing.ReviewDecision
-	normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	if normalized.ReviewDecision == "" {
+		normalized.ReviewDecision = existing.ReviewDecision
+		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	}
 	carryCIStateOnSameHead(normalized, existing)
 }
 

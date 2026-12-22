@@ -370,6 +370,15 @@ func TestWorklistFreshnessComparesRecordedAndLiveState(t *testing.T) {
 			wantFreshness: WorklistChanged, wantChanges: WorklistChanges{StateFrom: "closed", StateTo: "open"}, wantLive: true,
 		},
 		{
+			name: "pull still closed", itemType: ItemTypePR, initialState: MergeRequestStateClosed,
+			wantFreshness: WorklistFresh, wantLive: true,
+		},
+		{
+			name: "closed pull merged", itemType: ItemTypePR, initialState: MergeRequestStateClosed,
+			mutate:        `UPDATE forge_merge_requests SET state = 'merged' WHERE repo_id = ? AND number = 7`,
+			wantFreshness: WorklistGone, wantChanges: WorklistChanges{StateFrom: "closed", StateTo: "merged"}, wantLive: true,
+		},
+		{
 			name: "pull removed upstream", itemType: ItemTypePR,
 			mutate: `INSERT INTO forge_archive_items (
 				repo_id, item_type, item_number, provider_item_id,
@@ -646,47 +655,374 @@ func TestWorklistRemainingCountExcludesHandledAndClosedItems(t *testing.T) {
 
 func TestWorklistMergeQueuedPullCountsAsMergedUntilTheQueueRemovesIt(t *testing.T) {
 	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	d := openTestDB(t)
+	tests := []struct {
+		name          string
+		savedState    MergeRequestState
+		wantFreshness WorklistFreshness
+		wantChanges   WorklistChanges
+	}{
+		{name: "saved open", savedState: MergeRequestStateOpen, wantFreshness: WorklistFresh},
+		{
+			name: "saved closed, then reopened", savedState: MergeRequestStateClosed,
+			wantFreshness: WorklistChanged, wantChanges: WorklistChanges{StateFrom: "closed", StateTo: "open"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			now := baseTime()
+			repoID := insertTestRepo(t, d, "acme", "widgets")
+			insertWorklistTestPull(t, d, repoID, 7, tt.savedState)
+			put, err := d.PutWorklist(ctx, PutWorklistParams{Title: "Ready", Now: now, Items: []WorklistItemParams{
+				{RepoID: repoID, ItemType: ItemTypePR, ItemNumber: 7},
+			}})
+			require.NoError(err)
+			_, err = d.WriteDB().ExecContext(ctx,
+				`UPDATE forge_merge_requests SET state = 'open' WHERE repo_id = ? AND number = 7`, repoID)
+			require.NoError(err)
+			read := func() (WorklistItem, WorklistSummary) {
+				t.Helper()
+				detail, err := d.GetWorklist(ctx, put.ID, nil)
+				require.NoError(err)
+				require.Len(detail.Items, 1)
+				summary, err := d.GetWorklistSummary(ctx, put.ID, nil)
+				require.NoError(err)
+				return detail.Items[0], *summary
+			}
+			setQueue := func(state MergeQueueState) {
+				t.Helper()
+				state.Number, state.BaseBranch, state.Enabled, state.ObservedAt = 7, "main", true, now
+				_, err := d.UpsertMergeQueueState(ctx, repoID, state)
+				require.NoError(err)
+			}
+
+			setQueue(MergeQueueState{Queued: true, Position: 2, State: "QUEUED", EnqueuedAt: new(now)})
+			item, summary := read()
+			require.NotNil(item.Live)
+			assert.True(item.Live.MergeQueued)
+			assert.False(item.Snapshot.MergeQueued)
+			assert.Equal(WorklistGone, item.Freshness, "a queued pull request is gone as if merged")
+			assert.Equal([2]int{1, 0}, [2]int{summary.GoneCount, summary.RemainingCount})
+
+			setQueue(MergeQueueState{
+				State: "UNMERGEABLE", RemovedAt: new(now.Add(time.Minute)), RemovalReason: "failed checks",
+			})
+			item, summary = read()
+			require.NotNil(item.Live)
+			assert.False(item.Live.MergeQueued)
+			assert.Equal(tt.wantFreshness, item.Freshness, "the queue ejecting it brings it back")
+			assert.Equal(tt.wantChanges, item.Changes)
+			assert.Equal([2]int{0, 1}, [2]int{summary.GoneCount, summary.RemainingCount})
+		})
+	}
+}
+
+// worklistEventTarget drives one synced pull request or issue through provider
+// updates, so the same freshness cases run against both event tables. Every
+// time it takes is on the provider's clock.
+type worklistEventTarget struct {
+	syncParent      func(state string, updatedAt time.Time)
+	addReopened     func(at time.Time)
+	replaceComments func(at ...time.Time)
+	postComment     func(at time.Time)
+	// setCommentCount stores a provider count without fetching the comments.
+	setCommentCount func(count int)
+}
+
+func newWorklistEventTarget(t *testing.T, d *DB, repoID int64, itemType string) worklistEventTarget {
+	t.Helper()
 	ctx := t.Context()
-	now := baseTime()
-	repoID := insertTestRepo(t, d, "acme", "widgets")
-	insertWorklistTestPull(t, d, repoID, 7, MergeRequestStateOpen)
-	put, err := d.PutWorklist(ctx, PutWorklistParams{Title: "Ready", Now: now, Items: []WorklistItemParams{
-		{RepoID: repoID, ItemType: ItemTypePR, ItemNumber: 7},
-	}})
-	require.NoError(err)
-	read := func() (WorklistItem, WorklistSummary) {
-		t.Helper()
-		detail, err := d.GetWorklist(ctx, put.ID, nil)
-		require.NoError(err)
-		require.Len(detail.Items, 1)
-		summary, err := d.GetWorklistSummary(ctx, put.ID, nil)
-		require.NoError(err)
-		return detail.Items[0], *summary
+	require := require.New(t)
+	commentKey := func(at time.Time) string { return "comment-" + at.Format(time.RFC3339) }
+	if itemType == ItemTypePR {
+		id := insertTestMR(t, d, repoID, 7, "PR 7", baseTime())
+		return worklistEventTarget{
+			syncParent: func(state string, updatedAt time.Time) {
+				_, err := d.WriteDB().ExecContext(ctx,
+					`UPDATE forge_merge_requests SET state = ?, last_activity_at = ? WHERE id = ?`, state, updatedAt, id)
+				require.NoError(err)
+			},
+			addReopened: func(at time.Time) {
+				require.NoError(d.UpsertMREvents(ctx, []MREvent{{
+					MergeRequestID: id, EventType: "reopened", CreatedAt: at, DedupeKey: "reopened",
+				}}))
+			},
+			replaceComments: func(at ...time.Time) {
+				events := make([]MREvent, 0, len(at))
+				for _, created := range at {
+					events = append(events, MREvent{
+						MergeRequestID: id, EventType: "issue_comment", CreatedAt: created, DedupeKey: commentKey(created),
+					})
+				}
+				require.NoError(d.ReplaceMRCommentEvents(ctx, id, events))
+			},
+			postComment: func(at time.Time) {
+				require.NoError(d.AddPostedMRComment(ctx, MREvent{
+					MergeRequestID: id, EventType: "issue_comment", CreatedAt: at, DedupeKey: commentKey(at),
+				}))
+			},
+			setCommentCount: func(count int) {
+				_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_merge_requests SET comment_count = ? WHERE id = ?`, count, id)
+				require.NoError(err)
+			},
+		}
 	}
-	setQueue := func(state MergeQueueState) {
-		t.Helper()
-		state.Number, state.BaseBranch, state.Enabled, state.ObservedAt = 7, "main", true, now
-		_, err := d.UpsertMergeQueueState(ctx, repoID, state)
-		require.NoError(err)
+	id := insertTestIssue(t, d, repoID, 7, "Issue 7", baseTime())
+	return worklistEventTarget{
+		syncParent: func(state string, updatedAt time.Time) {
+			_, err := d.WriteDB().ExecContext(ctx,
+				`UPDATE forge_issues SET state = ?, last_activity_at = ? WHERE id = ?`, state, updatedAt, id)
+			require.NoError(err)
+		},
+		addReopened: func(at time.Time) {
+			require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{{
+				IssueID: id, EventType: "reopened", CreatedAt: at, DedupeKey: "reopened",
+			}}))
+		},
+		replaceComments: func(at ...time.Time) {
+			events := make([]IssueEvent, 0, len(at))
+			for _, created := range at {
+				events = append(events, IssueEvent{
+					IssueID: id, EventType: "issue_comment", CreatedAt: created, DedupeKey: commentKey(created),
+				})
+			}
+			require.NoError(d.ReplaceIssueCommentEvents(ctx, id, events, nil))
+		},
+		postComment: func(at time.Time) {
+			require.NoError(d.AddPostedIssueComment(ctx, IssueEvent{
+				IssueID: id, EventType: "issue_comment", CreatedAt: at, DedupeKey: commentKey(at),
+			}))
+		},
+		setCommentCount: func(count int) {
+			_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_issues SET comment_count = ? WHERE id = ?`, count, id)
+			require.NoError(err)
+		},
 	}
+}
 
-	setQueue(MergeQueueState{Queued: true, Position: 2, State: "QUEUED", EnqueuedAt: new(now)})
-	item, summary := read()
-	require.NotNil(item.Live)
-	assert.True(item.Live.MergeQueued)
-	assert.False(item.Snapshot.MergeQueued)
-	assert.Equal(WorklistGone, item.Freshness, "a queued pull request is gone as if merged")
-	assert.Equal([2]int{1, 0}, [2]int{summary.GoneCount, summary.RemainingCount})
+type worklistClockCase struct {
+	name        string
+	itemType    string
+	forgeOffset time.Duration
+}
 
-	setQueue(MergeQueueState{
-		State: "UNMERGEABLE", RemovedAt: new(now.Add(time.Minute)), RemovalReason: "failed checks",
-	})
-	item, summary = read()
-	require.NotNil(item.Live)
-	assert.False(item.Live.MergeQueued)
-	assert.Equal(WorklistFresh, item.Freshness, "the queue ejecting it brings it back")
-	assert.Equal([2]int{0, 1}, [2]int{summary.GoneCount, summary.RemainingCount})
+// worklistClockCases covers both item types while the Forge clock that stamps
+// the list agrees with, trails, and leads the provider's clock by more than
+// the gaps between a test's events.
+func worklistClockCases() []worklistClockCase {
+	var cases []worklistClockCase
+	for _, itemType := range []string{ItemTypePR, ItemTypeIssue} {
+		cases = append(cases,
+			worklistClockCase{name: itemType + "/clocks agree", itemType: itemType},
+			worklistClockCase{name: itemType + "/provider clock ahead", itemType: itemType, forgeOffset: -150 * time.Minute},
+			worklistClockCase{name: itemType + "/provider clock behind", itemType: itemType, forgeOffset: 150 * time.Minute},
+		)
+	}
+	return cases
+}
+
+func TestWorklistReopenChangesEveryListWrittenBeforeIt(t *testing.T) {
+	t.Parallel()
+	for _, clock := range worklistClockCases() {
+		t.Run(clock.name, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			now := baseTime()
+			repoID := insertTestRepo(t, d, "acme", "widgets")
+			target := newWorklistEventTarget(t, d, repoID, clock.itemType)
+			write := func(title string, providerNow time.Time) int64 {
+				t.Helper()
+				put, err := d.PutWorklist(ctx, PutWorklistParams{
+					Title: title, Now: providerNow.Add(clock.forgeOffset),
+					Items: []WorklistItemParams{{RepoID: repoID, ItemType: clock.itemType, ItemNumber: 7}},
+				})
+				require.NoError(err)
+				return put.ID
+			}
+			check := func(id int64, freshness WorklistFreshness, changes WorklistChanges) {
+				t.Helper()
+				detail, err := d.GetWorklist(ctx, id, nil)
+				require.NoError(err)
+				require.Len(detail.Items, 1)
+				assert.Equal(freshness, detail.Items[0].Freshness, detail.Title)
+				assert.Equal(changes, detail.Items[0].Changes, detail.Title)
+				summary, err := d.GetWorklistSummary(ctx, id, nil)
+				require.NoError(err)
+				assert.Equal(freshness == WorklistChanged, summary.ChangedCount == 1, detail.Title)
+			}
+			reopened := WorklistChanges{StateFrom: "closed", StateTo: "open"}
+			reopenedAt := now.Add(2 * time.Hour)
+
+			beforeClose := write("before close", now)
+			target.syncParent("closed", now.Add(time.Hour))
+			whileClosed := write("while closed", now.Add(time.Hour))
+			target.syncParent("open", reopenedAt)
+			beforeEventSync := write("after reopen, before its event synced", now.Add(3*time.Hour))
+			target.addReopened(reopenedAt)
+			afterReopen := write("after reopen", now.Add(3*time.Hour))
+
+			check(beforeClose, WorklistChanged, reopened)
+			check(whileClosed, WorklistChanged, reopened)
+			check(beforeEventSync, WorklistFresh, WorklistChanges{})
+			check(afterReopen, WorklistFresh, WorklistChanges{})
+
+			target.syncParent("closed", now.Add(4*time.Hour))
+			check(beforeClose, WorklistGone, WorklistChanges{StateFrom: "open", StateTo: "closed"})
+			check(whileClosed, WorklistFresh, WorklistChanges{})
+		})
+	}
+}
+
+func TestWorklistReopenBeforeTheListButSyncedAfterItIsAChange(t *testing.T) {
+	t.Parallel()
+	for _, clock := range worklistClockCases() {
+		t.Run(clock.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			now := baseTime()
+			repoID := insertTestRepo(t, d, "acme", "widgets")
+			target := newWorklistEventTarget(t, d, repoID, clock.itemType)
+			reopenedAt := now.Add(2 * time.Hour)
+			put, err := d.PutWorklist(ctx, PutWorklistParams{
+				Title: "List", Now: now.Add(3 * time.Hour).Add(clock.forgeOffset),
+				Items: []WorklistItemParams{{RepoID: repoID, ItemType: clock.itemType, ItemNumber: 7}},
+			})
+			require.NoError(err)
+
+			target.syncParent("open", reopenedAt)
+			target.addReopened(reopenedAt)
+
+			detail, err := d.GetWorklist(ctx, put.ID, nil)
+			require.NoError(err)
+			require.Len(detail.Items, 1)
+			assert.Equal(t, WorklistChanged, detail.Items[0].Freshness)
+			assert.Equal(t, WorklistChanges{StateFrom: "closed", StateTo: "open"}, detail.Items[0].Changes)
+		})
+	}
+}
+
+func TestWorklistCommentPostedBeforeTheListIsNotNew(t *testing.T) {
+	t.Parallel()
+	older, posted := baseTime().Add(-time.Hour), baseTime().Add(time.Hour)
+	reply := posted.Add(time.Hour)
+	tests := []struct {
+		name            string
+		prepare         func(worklistEventTarget)
+		synced          []time.Time
+		wantNewComments int
+	}{
+		{name: "first comment", prepare: func(worklistEventTarget) {}, synced: []time.Time{posted}},
+		{
+			name:    "earlier comments fetched",
+			prepare: func(target worklistEventTarget) { target.replaceComments(older) },
+			synced:  []time.Time{older, posted},
+		},
+		{
+			name:    "earlier comments counted but not fetched",
+			prepare: func(target worklistEventTarget) { target.setCommentCount(1) },
+			synced:  []time.Time{older, posted},
+		},
+		{
+			name:    "sync stored the comment first",
+			prepare: func(target worklistEventTarget) { target.replaceComments(posted) },
+			synced:  []time.Time{posted},
+		},
+		{
+			name:    "reply after the list",
+			prepare: func(target worklistEventTarget) { target.setCommentCount(1) },
+			synced:  []time.Time{older, posted, reply}, wantNewComments: 1,
+		},
+	}
+	for _, tt := range tests {
+		for _, itemType := range []string{ItemTypePR, ItemTypeIssue} {
+			t.Run(tt.name+"/"+itemType, func(t *testing.T) {
+				t.Parallel()
+				require := require.New(t)
+				d := openTestDB(t)
+				ctx := t.Context()
+				repoID := insertTestRepo(t, d, "acme", "widgets")
+				target := newWorklistEventTarget(t, d, repoID, itemType)
+				tt.prepare(target)
+				target.postComment(posted)
+				put, err := d.PutWorklist(ctx, PutWorklistParams{
+					Title: "List", Now: posted.Add(time.Minute),
+					Items: []WorklistItemParams{{RepoID: repoID, ItemType: itemType, ItemNumber: 7}},
+				})
+				require.NoError(err)
+
+				target.replaceComments(tt.synced...)
+
+				detail, err := d.GetWorklist(ctx, put.ID, nil)
+				require.NoError(err)
+				require.Len(detail.Items, 1)
+				assert.Equal(t, len(tt.synced)-tt.wantNewComments, detail.Items[0].Snapshot.CommentCount)
+				assert.Equal(t, WorklistChanges{NewComments: tt.wantNewComments}, detail.Items[0].Changes)
+			})
+		}
+	}
+}
+
+func TestWorklistCountsRepliesWrittenSinceTheList(t *testing.T) {
+	t.Parallel()
+	written := baseTime().Add(3 * time.Hour)
+	older, old := written.Add(-2*time.Hour), written.Add(-time.Hour)
+	reply, secondReply := written.Add(time.Hour), written.Add(2*time.Hour)
+	tests := []struct {
+		name            string
+		comments        []time.Time
+		wantFreshness   WorklistFreshness
+		wantNewComments int
+	}{
+		{name: "nothing new", comments: []time.Time{older, old}, wantFreshness: WorklistFresh},
+		{name: "reply replaces an old comment", comments: []time.Time{old, reply}, wantFreshness: WorklistChanged, wantNewComments: 1},
+		{name: "replies outnumber the net increase", comments: []time.Time{old, reply, secondReply}, wantFreshness: WorklistChanged, wantNewComments: 2},
+		{name: "only the reply is left", comments: []time.Time{reply}, wantFreshness: WorklistChanged, wantNewComments: 1},
+		{name: "old comment deleted without a reply", comments: []time.Time{old}, wantFreshness: WorklistFresh},
+		{
+			name:     "older comment synced late",
+			comments: []time.Time{older, old, old.Add(-time.Minute)}, wantFreshness: WorklistChanged, wantNewComments: 1,
+		},
+	}
+	for _, tt := range tests {
+		for _, clock := range worklistClockCases() {
+			t.Run(tt.name+"/"+clock.name, func(t *testing.T) {
+				t.Parallel()
+				assert := assert.New(t)
+				require := require.New(t)
+				d := openTestDB(t)
+				ctx := t.Context()
+				repoID := insertTestRepo(t, d, "acme", "widgets")
+				target := newWorklistEventTarget(t, d, repoID, clock.itemType)
+				// A comment can be stored before its parent row's activity
+				// time catches up with it.
+				target.syncParent("open", older)
+				target.replaceComments(older, old)
+				put, err := d.PutWorklist(ctx, PutWorklistParams{
+					Title: "List", Now: written.Add(clock.forgeOffset),
+					Items: []WorklistItemParams{{RepoID: repoID, ItemType: clock.itemType, ItemNumber: 7}},
+				})
+				require.NoError(err)
+
+				target.replaceComments(tt.comments...)
+
+				detail, err := d.GetWorklist(ctx, put.ID, nil)
+				require.NoError(err)
+				require.Len(detail.Items, 1)
+				assert.Equal(tt.wantFreshness, detail.Items[0].Freshness)
+				assert.Equal(WorklistChanges{NewComments: tt.wantNewComments}, detail.Items[0].Changes)
+				summary, err := d.GetWorklistSummary(ctx, put.ID, nil)
+				require.NoError(err)
+				assert.Equal(tt.wantFreshness == WorklistChanged, summary.ChangedCount == 1)
+			})
+		}
+	}
 }

@@ -377,19 +377,13 @@ func (t *transport) ListStatuses(
 	sha string,
 	opts gitealike.PageOptions,
 ) ([]gitealike.StatusDTO, gitealike.Page, error) {
-	var statuses []*giteasdk.Status
-	var resp *giteasdk.Response
-	err := t.withRequestContext(ctx, func() error {
-		var err error
-		statuses, resp, err = t.api.ListStatuses(ref.Owner, ref.Name, sha, giteasdk.ListStatusesOption{
-			ListOptions: giteaListOptions(opts),
-		})
-		return err
-	})
+	statuses, page, err := gitealike.ReadCurrentStatusPage[*giteasdk.Status](
+		ctx, t.httpClient, t.baseURL, ref, sha, opts,
+	)
 	if err != nil {
-		return nil, gitealike.Page{}, giteaHTTPError(resp, err)
+		return nil, gitealike.Page{}, err
 	}
-	return convertStatuses(statuses), giteaPage(resp), nil
+	return convertStatuses(statuses), page, nil
 }
 
 func (t *transport) ListActionRuns(

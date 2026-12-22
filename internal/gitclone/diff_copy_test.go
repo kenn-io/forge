@@ -1,6 +1,7 @@
 package gitclone
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,6 +38,9 @@ func TestDiffCopyDetection(t *testing.T) {
 	}
 	files, err := mgr.DiffFiles(t.Context(), "github", "example.com", "test", "repo", base, head)
 	require.NoError(t, err)
+	for i := range files {
+		files[i].Raw = RawEntry{}
+	}
 	assert.Equal(want, files)
 	for _, hideWhitespace := range []bool{false, true} {
 		result, err := mgr.Diff(t.Context(), "github", "example.com", "test", "repo", base, head, hideWhitespace)
@@ -51,9 +55,45 @@ func TestDiffCopyDetection(t *testing.T) {
 		for i := range result.Files {
 			result.Files[i].Patch = ""
 			result.Files[i].Hunks = []Hunk{}
+			result.Files[i].Raw = RawEntry{}
 		}
 		assert.Equal(want, result.Files)
 	}
+}
+
+func TestDiffIgnoresDisplayConfig(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	repo := gitfixture.NewRepository(t, false)
+	repo.Write(t, "a/plan.md", "before\n")
+	repo.Stage(t, ".")
+	gitfixture.Run(t, repo.Dir, "commit", "-m", "add plan")
+	base := gitfixture.SHA(t, repo.Dir, "HEAD")
+	repo.Write(t, "a/plan.md", "after\n")
+	repo.Stage(t, ".")
+	gitfixture.Run(t, repo.Dir, "commit", "-m", "change plan")
+	head := gitfixture.SHA(t, repo.Dir, "HEAD")
+	mgr := New(t.TempDir(), nil)
+	t.Cleanup(mgr.Wait)
+	require.NoError(mgr.EnsureClone(t.Context(), "github", "example.com", "test", "repo", repo.Dir))
+	clone, err := mgr.ClonePath("github", "example.com", "test", "repo")
+	require.NoError(err)
+	// A linked worktree shares the clone's config, so a user can set this there.
+	worktree := filepath.Join(gitfixture.ScratchDir(t), "worktree")
+	gitfixture.Run(t, clone, "worktree", "add", "--detach", worktree, head)
+	gitfixture.Run(t, worktree, "config", "--local", "diff.noprefix", "true")
+
+	result, err := mgr.Diff(t.Context(), "github", "example.com", "test", "repo", base, head, false)
+
+	require.NoError(err)
+	require.Len(result.Files, 1)
+	assert.Equal(t, `diff --git a/a/plan.md b/a/plan.md
+--- a/a/plan.md
++++ b/a/plan.md
+@@ -1 +1 @@
+-before
++after
+`, result.Files[0].Patch)
 }
 
 func TestDiffFilesReportsAMissingCloneAsNotFound(t *testing.T) {

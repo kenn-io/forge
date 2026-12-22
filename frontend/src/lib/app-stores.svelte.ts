@@ -27,6 +27,7 @@ import { createGroupingStore } from "./stores/grouping.svelte.js";
 import { createDetailActivityViewStore } from "./stores/detail-activity-view.svelte.js";
 import { createCollapsedReposStore } from "./stores/collapsedRepos.svelte.js";
 import { createSettingsStore } from "./stores/settings.svelte.js";
+import { createPinnedQueryFiltersStore } from "./stores/pinned-query-filters.svelte.js";
 import { SettingsWorkflow } from "./stores/settings-workflow.js";
 import { createWorkflowActionsStore } from "./stores/workflow-actions.svelte.js";
 import { ExternalContextWorkflow } from "./stores/external-context-workflow.svelte.js";
@@ -94,6 +95,9 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
   const detailActivityView = createDetailActivityViewStore();
   const collapsedRepos = createCollapsedReposStore();
   const settingsStore = createSettingsStore();
+  const pinnedFiltersStore = createPinnedQueryFiltersStore();
+  const resolveSearch = (surface: "pulls" | "issues" | "activity") => (typed: string | undefined) =>
+    pinnedFiltersStore.activeQueryTokens(surface, settingsStore.getPinnedFilters(), typed);
   const workflowActions = createWorkflowActionsStore({ runtime: appRuntime });
   const workspaceItemSearch = createWorkspaceItemSearchStore(appRuntime);
   // Startup, the worklists view, and live updates all read worklists; the store
@@ -108,6 +112,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     pullsOpts.getGlobalRepo = hs.getGlobalRepo;
   }
   pullsOpts.getGroupByRepo = hs.getGroupByRepo ?? grouping.getGroupByRepo;
+  pullsOpts.resolveSearchQuery = resolveSearch("pulls");
   pullsOpts.optimisticDetailStarUpdate = (ref, number, starred, envelopeTick) => {
     detailStarProjection.current?.(ref, number, starred, envelopeTick);
   };
@@ -132,6 +137,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     const bp = cfg.basePath;
     activityOpts.getBasePath = () => bp;
   }
+  activityOpts.resolveSearchQuery = resolveSearch("activity");
   const activityStore = createActivityStore(activityOpts);
 
   function reconcileActivityAfterDetailSync(): void {
@@ -176,6 +182,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     return settingsStore.getConfiguredRepos().some((repo) => repo.issue_pr_references);
   };
   issuesOpts.getGroupByRepo = hs.getGroupByRepo ?? grouping.getGroupByRepo;
+  issuesOpts.resolveSearchQuery = resolveSearch("issues");
   const issuesStore = createIssuesStore(issuesOpts);
 
   const diffOpts: DiffStoreOptions = { runtime: appRuntime };
@@ -494,6 +501,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     detailActivityView,
     collapsedRepos,
     settings: settingsStore,
+    pinnedFilters: pinnedFiltersStore,
     events: eventsStore,
     workflowActions,
     worklists: worklistsStore,

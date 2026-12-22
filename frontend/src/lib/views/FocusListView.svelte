@@ -31,6 +31,7 @@
   import RepoTypeahead from "../components/RepoTypeahead.svelte";
   import MobileTriageSearchBar from "../components/mobile/MobileTriageSearchBar.svelte";
   import ListLoadErrorBanner from "../components/shared/ListLoadErrorBanner.svelte";
+  import PinnedFilterStrip from "../components/shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "../components/shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
@@ -228,7 +229,11 @@
     listType === "mrs" ? pulls.getRefreshRevision() : issues.getRefreshRevision(),
   );
   const includedSearchTeams = $derived(
-    parseSearchQuery((listType === "mrs" ? pulls.getSearchQuery() : issues.getIssueSearchQuery()) ?? "").includeTeams,
+    parseSearchQuery(
+      (listType === "mrs"
+        ? (pulls.getEffectiveSearchQuery?.() ?? pulls.getSearchQuery())
+        : (issues.getEffectiveIssueSearchQuery?.() ?? issues.getIssueSearchQuery())) ?? "",
+    ).includeTeams,
   );
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activeRefreshRevision }));
 
@@ -406,10 +411,14 @@
       : issueListFilterMenu({ issues, grouping, labelMenu: labelFilterMenu, reload: resetPageAndLoad }),
   );
   const pullLabelChoices = rememberedLabelChoices(pulls.getPulls, pulls.getLabelFilters, () =>
-    JSON.stringify([pulls.getFilterState(), pulls.getSearchQuery(), selectedRepo]),
+    JSON.stringify([pulls.getFilterState(), pulls.getEffectiveSearchQuery?.() ?? pulls.getSearchQuery(), selectedRepo]),
   );
   const issueLabelChoices = rememberedLabelChoices(issues.getIssues, issues.getLabelFilters, () =>
-    JSON.stringify([issues.getIssueFilterState(), issues.getIssueSearchQuery(), selectedRepo]),
+    JSON.stringify([
+      issues.getIssueFilterState(),
+      issues.getEffectiveIssueSearchQuery?.() ?? issues.getIssueSearchQuery(),
+      selectedRepo,
+    ]),
   );
   const labelChoices = $derived(listType === "mrs" ? pullLabelChoices() : issueLabelChoices());
 
@@ -536,6 +545,18 @@
     oninput={onSearchInput}
     onsubmit={searchDebounce.submit}
     ontoggle={() => filtersExpanded = !filtersExpanded}
+  />
+  <PinnedFilterStrip
+    surface={listType === "mrs" ? "pulls" : "issues"}
+    searchText={searchInput}
+    phone={phonePresentation}
+    onchange={loadList}
+    onclearsearch={() => {
+      searchDebounce.cancel();
+      searchInput = "";
+      if (listType === "mrs") pulls.setSearchQuery(undefined);
+      else issues.setIssueSearchQuery(undefined);
+    }}
   />
 
   {#if (listType === "mrs" ? pulls.getFilterState() : issues.getIssueFilterState()) !== "open"}
@@ -749,9 +770,13 @@
     line-height: 1.25;
   }
 
+  :global(.mobile-main) .focus-list > :global(.pinned-strip) {
+    order: 2;
+  }
+
   .filter-bar {
     display: none;
-    order: 2;
+    order: 3;
     flex-wrap: wrap;
     align-items: stretch;
     gap: var(--focus-mobile-space-sm);
@@ -785,11 +810,11 @@
   :global(.mobile-main) .state-note,
   :global(.mobile-main) .focus-list > :global(.list-load-error-banner),
   :global(.mobile-main) .focus-list > :global(.search-team-status--banner) {
-    order: 3;
+    order: 4;
   }
 
   :global(.mobile-main) .focus-list > :global(.list-body) {
-    order: 4;
+    order: 5;
   }
 
   :global(.mobile-main) .state-note,

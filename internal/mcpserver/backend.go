@@ -4,13 +4,14 @@ import (
 	"context"
 	"time"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/worklist"
 )
 
 // ProviderBackend owns provider data shared by every Forge node.
 type ProviderBackend interface {
-	ListRepositories(context.Context) ([]RepositorySummary, error)
+	ListRepositories(context.Context, RepositoryListOptions) ([]RepositorySummary, error)
 	// ResolveRepositoryRoute returns the active repository that currently
 	// occupies the route a caller named without a provider ID.
 	ResolveRepositoryRoute(context.Context, RepositoryIdentity) (RepositoryIdentity, error)
@@ -34,13 +35,16 @@ type ProviderBackend interface {
 
 // LocalBackend owns data and execution that belong to the connected node.
 type LocalBackend interface {
+	DispatchStore() DispatchStore
 	KataTargetsAvailable() bool
 	AddWorkspaceTarget(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	ListWorkspaceTargets(context.Context, string) (WorkspaceTargets, error)
+	LookupWorkspaces(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
 	RemoveWorkspaceTarget(context.Context, string, string, int64) error
 	GetPullDiff(context.Context, ItemIdentity, bool) (Diff, error)
 	ListLaunchTargets(context.Context) ([]LaunchTarget, error)
 	PreferredWorkspaceAgentTarget(context.Context, time.Time, []string) (string, bool, error)
+	ListAllWorkspaceAgentSessions(context.Context) ([]WorkspaceAgentReports, error)
 	ListWorkspaceAgentSessions(context.Context, string) ([]WorkspaceAgentSession, error)
 	GetWorkspace(context.Context, string) (Workspace, error)
 	CreatePullWorkspace(context.Context, ItemIdentity, bool) (Workspace, error)
@@ -92,6 +96,10 @@ func (r RepositoryIdentity) MarshalJSON() ([]byte, error) {
 func (r *RepositoryIdentity) UnmarshalJSON(data []byte) error {
 	type plain RepositoryIdentity
 	return platform.UnmarshalKeyedJSON(data, (*plain)(r))
+}
+
+type RepositoryListOptions struct {
+	IncludeSummaries bool // Include counts and sync status. Otherwise return identities only.
 }
 
 type RepositorySummary struct {
@@ -166,8 +174,9 @@ type ItemListQuery struct {
 }
 
 type WorkspaceRef struct {
-	ID     string
-	Status string
+	ID         string
+	Status     string
+	AgentState *string `json:"agent_state,omitempty" jsonschema:"Reported state of live agents in this workspace. Absence means no report."`
 }
 
 type Pull struct {
@@ -191,6 +200,9 @@ type Pull struct {
 	DetailLoaded    bool
 	DetailFetchedAt string
 	SearchScore     *float32
+	// WorkspaceRecencyAt is the workspace activity the list ordered this row
+	// by, or zero when it counted none.
+	WorkspaceRecencyAt time.Time
 	// MergeQueue and MergeQueueRemoval are the pull request's place in its
 	// base branch's merge queue, or the queue's latest removal of it, as sync
 	// last read them. At most one is set.
@@ -242,6 +254,9 @@ type Issue struct {
 	DetailLoaded    bool
 	DetailFetchedAt string
 	SearchScore     *float32
+	// WorkspaceRecencyAt is the workspace activity the list ordered this row
+	// by, or zero when it counted none.
+	WorkspaceRecencyAt time.Time
 }
 
 // ItemIdentity names a PR or issue within a keyed repository. JSON encodes
@@ -275,11 +290,12 @@ func (i *ItemIdentity) UnmarshalJSON(data []byte) error {
 }
 
 type DetailEvent struct {
-	EventType string
-	Author    string
-	Summary   string
-	Body      string
-	CreatedAt time.Time
+	ReviewThread *ReviewThread
+	EventType    string
+	Author       string
+	Summary      string
+	Body         string
+	CreatedAt    time.Time
 }
 
 type Check struct {
@@ -292,7 +308,8 @@ type Check struct {
 }
 
 type PullDetail struct {
-	Pull *Pull
+	Pull               *Pull
+	PlatformExternalID string
 	// MergeQueueTarget is set when merging the pull request adds it to its
 	// base branch's merge queue.
 	MergeQueueTarget *MergeQueueTarget
@@ -302,17 +319,21 @@ type PullDetail struct {
 	Workspace        *WorkspaceRef
 	Stack            *Stack
 	Checks           []Check
+
+	ReadReviewThreads bool
 }
 
 type IssueDetail struct {
-	Issue           *Issue
-	Events          []DetailEvent
-	DetailLoaded    bool
-	DetailFetchedAt string
-	Workspace       *WorkspaceRef
+	Issue              *Issue
+	PlatformExternalID string
+	Events             []DetailEvent
+	DetailLoaded       bool
+	DetailFetchedAt    string
+	Workspace          *WorkspaceRef
 }
 
 type Diff struct {
+	SHAs  db.DiffSHAs
 	Stale bool
 	Files []DiffFile
 }
@@ -480,6 +501,19 @@ type InitialMessageStatus struct {
 	DeliveredAt  *time.Time
 }
 
+type WorkspaceAgentReports struct {
+	WorkspaceID string
+	Agents      []AgentReport
+	Incomplete  bool
+}
+
+type AgentReport struct {
+	Runtime   RuntimeSession
+	Agent     string
+	State     string
+	UpdatedAt time.Time
+}
+
 type WorkspaceAgentSession struct {
 	Agent             string
 	SessionID         string
@@ -571,7 +605,21 @@ type WorkspaceTarget struct {
 	Unavailable bool                 `json:"unavailable"`
 	Kata        *WorkspaceKataTarget `json:"kata,omitempty"`
 }
+
+type WorkspaceMatch struct {
+	WorkspaceID      string   `json:"workspace_id"`
+	Status           string   `json:"status"`
+	ExternalWorktree bool     `json:"external_worktree"`
+	Roles            []string `json:"roles"`
+}
+
+type WorkspaceLookupResult struct {
+	Item    ItemIdentity     `json:"item"`
+	Matches []WorkspaceMatch `json:"matches"`
+}
+
 type WorkspaceTargets struct {
-	Targets       []WorkspaceTarget `json:"targets"`
-	KataAvailable bool              `json:"kata_available"`
+	Lookup        *WorkspaceLookupResult `json:"lookup,omitempty"`
+	Targets       []WorkspaceTarget      `json:"targets"`
+	KataAvailable bool                   `json:"kata_available"`
 }

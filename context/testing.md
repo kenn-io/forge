@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Testing"
+description: "Guidance for test lanes, provider/HTTP contract tests, Playwright/Vitest rules, and race-test architecture."
+generated: { by: human:rodboev, at: "2026-12-11T21:56:51Z" }
+---
+
 # Testing
 
 Use this document for test lanes, provider/HTTP contract tests, Playwright/

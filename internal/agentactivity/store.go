@@ -87,6 +87,10 @@ type HookEvent struct {
 type Store struct {
 	root string
 	now  func() time.Time
+	// OnStateChange, when set before the store is used, runs with the reporting
+	// agent after a session's report is added, removed or changes state. A
+	// repeated state is silent. It must not call back into the store's writers.
+	OnStateChange func(agent string)
 
 	// reportLock is a one-token lock serializing each report's read, merge
 	// and write, so one event's merge can't overwrite another's concurrent
@@ -96,6 +100,8 @@ type Store struct {
 	cacheMu      sync.Mutex
 	cacheFiles   map[string]os.FileInfo
 	cacheReports []storedReport
+	// cacheComplete is false when a cached file could not be read as a report.
+	cacheComplete bool
 }
 
 func NewStore(root string) *Store {
@@ -199,7 +205,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 				report.UpdatedAt = previous.UpdatedAt
 			}
 		}
-		return s.writeReport(report)
+		return s.writeReport(report, previous.State)
 	}
 	return nil
 }
@@ -240,15 +246,13 @@ func (s *Store) record(agent, sessionID, runtimeSessionKey, cwd string, state St
 		Agent: agent, SessionID: sessionID, RuntimeSessionKey: runtimeSessionKey,
 		CWD: canonicalCWD, State: state, UpdatedAt: s.now().UTC(),
 	}
+	previous, _ := s.previousReport(agent, sessionID, runtimeSessionKey)
 	if !completedAt.IsZero() {
 		report.UpdatedAt = completedAt.UTC()
-	} else if state == StateDone {
-		previous, ok := s.previousReport(agent, sessionID, runtimeSessionKey)
-		if ok && previous.State == StateDone {
-			report.UpdatedAt = previous.UpdatedAt
-		}
+	} else if state == StateDone && previous.State == StateDone {
+		report.UpdatedAt = previous.UpdatedAt
 	}
-	return s.writeReport(report)
+	return s.writeReport(report, previous.State)
 }
 
 // ClearWorking removes a fallback working report once a hook reports the
@@ -322,8 +326,15 @@ func (s *Store) remove(agent, sessionID, runtimeSessionKey string) error {
 	}
 	if removed {
 		s.invalidateCache()
+		s.stateChanged(agent)
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Store) stateChanged(agent string) {
+	if s.OnStateChange != nil {
+		s.OnStateChange(agent)
+	}
 }
 
 // AwaitsPerson reports whether a hook leaves the agent waiting on a person: an
@@ -487,18 +498,40 @@ func (s *Store) RetainRuntimeSessions(keep map[string]struct{}) error {
 	return errors.Join(errs...)
 }
 
+// ReportsByRuntime takes one read-only snapshot and reports whether every
+// report could be read. A store nothing has reported to yet is complete.
+func (s *Store) ReportsByRuntime() (map[string][]Report, bool) {
+	if s == nil || strings.TrimSpace(s.root) == "" {
+		return nil, false
+	}
+	reports, complete := s.scanReports(false)
+	byKey := make(map[string][]Report)
+	for _, r := range reports {
+		if strings.TrimSpace(r.SessionID) == "" {
+			complete = false
+			continue
+		}
+		byKey[r.RuntimeSessionKey] = append(byKey[r.RuntimeSessionKey], r.Report)
+	}
+	return byKey, complete
+}
+
 func (s *Store) reports() []storedReport {
+	reports, _ := s.scanReports(true)
+	return reports
+}
+
+func (s *Store) scanReports(cleanup bool) ([]storedReport, bool) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		s.clearCacheLocked()
-		return nil
+		return nil, errors.Is(err, os.ErrNotExist)
 	}
 	files := make(map[string]os.FileInfo)
-	emptyFiles := make(map[string]bool)
-	metadataComplete := true
+	metadataComplete, emptyLeft := true, false
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 			continue
@@ -509,7 +542,10 @@ func (s *Store) reports() []storedReport {
 			continue
 		}
 		if info.Size() == 0 {
-			emptyFiles[entry.Name()] = true
+			if !cleanup {
+				emptyLeft = true
+				continue
+			}
 			// Empty reports have no activity; retry cleanup before reusing the remaining reports' cache.
 			_ = os.Remove(filepath.Join(s.root, entry.Name()))
 			continue
@@ -517,22 +553,27 @@ func (s *Store) reports() []storedReport {
 		files[entry.Name()] = info
 	}
 	if metadataComplete && sameReportFiles(files, s.cacheFiles) {
-		return slices.Clone(s.cacheReports)
+		return slices.Clone(s.cacheReports), s.cacheComplete && !emptyLeft
 	}
 
 	reports := make([]storedReport, 0, len(entries))
-	cleanupPending := false
+	allRead, cleanupPending := true, false
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" || emptyFiles[entry.Name()] {
+		if _, ok := files[entry.Name()]; !ok {
 			continue
 		}
 		path := filepath.Join(s.root, entry.Name())
 		report, err := s.readReport(path)
 		if err != nil {
+			allRead = false
 			continue
 		}
 		report.Agent = strings.ToLower(strings.TrimSpace(report.Agent))
 		if report.Agent == "" {
+			if !cleanup {
+				cleanupPending = true
+				continue
+			}
 			if removeErr := os.Remove(path); removeErr == nil ||
 				errors.Is(removeErr, os.ErrNotExist) {
 				delete(files, entry.Name())
@@ -548,7 +589,8 @@ func (s *Store) reports() []storedReport {
 		s.cacheFiles = nil
 	}
 	s.cacheReports = slices.Clone(reports)
-	return reports
+	s.cacheComplete = allRead
+	return reports, allRead && metadataComplete && !cleanupPending && !emptyLeft
 }
 
 func (s *Store) invalidateCache() {
@@ -643,7 +685,7 @@ func statePriority(state State) int {
 	}
 }
 
-func (s *Store) writeReport(report Report) error {
+func (s *Store) writeReport(report Report, previous State) error {
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return err
 	}
@@ -658,6 +700,9 @@ func (s *Store) writeReport(report Report) error {
 		return err
 	}
 	s.invalidateCache()
+	if report.State != previous {
+		s.stateChanged(report.Agent)
+	}
 	return nil
 }
 

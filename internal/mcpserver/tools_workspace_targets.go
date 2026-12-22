@@ -11,7 +11,8 @@ import (
 type (
 	workspaceScopeKey     struct{}
 	workspaceTargetsInput struct {
-		WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"omit in Forge ACP sessions"`
+		WorkspaceID *string       `json:"workspace_id,omitempty" jsonschema:"omit in Forge ACP sessions"`
+		Item        *itemRefInput `json:"item,omitempty"`
 	}
 )
 
@@ -54,7 +55,7 @@ func workspaceScope(ctx context.Context, id string) (string, error) {
 // A successful tracking write must not fail on additional response properties.
 func (s *Server) registerWorkspaceTargetTools() {
 	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_add_workspace_target", OutputSchema: map[string]any{"type": "object"}, Description: "Track a PR or issue right after you create it or start work on it; every PR in a stack. The workspace's own item is already tracked. A successful add needs no confirming list. Tracking never changes the workspace owner or push destination."}, wrapTool(s.addWorkspaceTarget))
-	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_list_workspace_targets", OutputSchema: map[string]any{"type": "object"}, Description: "List this workspace's owning item and tracked PRs, issues and Kata tasks; when you do not know which PR or issue this workspace is for, call it instead of gh pr view."}, wrapTool(s.listWorkspaceTargets))
+	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_list_workspace_targets", OutputSchema: map[string]any{"type": "object"}, Description: "List this workspace's owning item and tracked PRs, issues and Kata tasks; when you do not know which PR or issue this workspace is for, call it instead of gh pr view. Outside ACP, pass a repository-qualified PR or issue as item instead of workspace_id to find local workspaces by owner, branch (associated PR) or tracked link."}, wrapTool(s.listWorkspaceTargets))
 	addTool(s.mcp, &mcp.Tool{Name: "kenn_forge_remove_workspace_target", Description: "Remove an explicit tracking link by type and ID; never closes the item."}, wrapTool(s.removeWorkspaceTarget))
 }
 
@@ -96,7 +97,25 @@ func (s *Server) addWorkspaceKataTarget(ctx context.Context, in addWorkspaceKata
 }
 
 func (s *Server) listWorkspaceTargets(ctx context.Context, in workspaceTargetsInput) (WorkspaceTargets, error) {
-	id, err := workspaceScope(ctx, in.WorkspaceID)
+	if in.Item != nil {
+		if scoped, _ := ctx.Value(workspaceScopeKey{}).(string); scoped != "" || in.WorkspaceID != nil {
+			return WorkspaceTargets{}, FieldError("item", "item cannot be used with workspace_id or in a Forge ACP session")
+		}
+		item, err := s.itemIdentity(ctx, *in.Item, "item.")
+		if err != nil {
+			return WorkspaceTargets{}, err
+		}
+		lookup, err := s.backend.LookupWorkspaces(ctx, item)
+		if err != nil {
+			return WorkspaceTargets{}, err
+		}
+		return WorkspaceTargets{Targets: []WorkspaceTarget{}, KataAvailable: s.backend.KataTargetsAvailable(), Lookup: &lookup}, nil
+	}
+	var workspaceID string
+	if in.WorkspaceID != nil {
+		workspaceID = *in.WorkspaceID
+	}
+	id, err := workspaceScope(ctx, workspaceID)
 	if err != nil {
 		return WorkspaceTargets{}, err
 	}

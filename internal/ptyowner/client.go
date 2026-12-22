@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -88,14 +89,17 @@ var ErrCommandLineTooLong = errors.New("command line exceeds the Windows limit o
 var ErrOwnerGone = errors.New("pty owner is not running")
 
 type Attachment struct {
-	Output <-chan []byte
-	Done   <-chan struct{}
+	// OutputOffset is the byte position of the first output, including replay.
+	// Owners started before offset support leave it nil.
+	OutputOffset *uint64
+	Output       <-chan []byte
+	Done         <-chan struct{}
 
 	conn     net.Conn
 	enc      *jsontext.Encoder
 	writeMu  sync.Mutex
 	token    string
-	exitCode func() int
+	exitCode atomic.Pointer[int]
 	close    func()
 }
 
@@ -458,8 +462,15 @@ func (c *Client) Attach(
 
 	output := make(chan []byte, 64)
 	done := make(chan struct{})
-	var exitMu sync.Mutex
-	exitCode := -1
+	a := &Attachment{
+		OutputOffset: initial.OutputOffset,
+		Output:       output,
+		Done:         done,
+		conn:         conn,
+		enc:          enc,
+		token:        state.Token,
+		close:        func() { _ = conn.Close() },
+	}
 	go func() {
 		defer close(done)
 		defer close(output)
@@ -477,29 +488,13 @@ func (c *Client) Attach(
 					return
 				}
 			case ResponseExit:
-				if resp.ExitCode != nil {
-					exitMu.Lock()
-					exitCode = *resp.ExitCode
-					exitMu.Unlock()
-				}
+				a.exitCode.Store(resp.ExitCode)
 				return
 			}
 		}
 	}()
 
-	return &Attachment{
-		Output: output,
-		Done:   done,
-		conn:   conn,
-		enc:    enc,
-		token:  state.Token,
-		exitCode: func() int {
-			exitMu.Lock()
-			defer exitMu.Unlock()
-			return exitCode
-		},
-		close: func() { _ = conn.Close() },
-	}, nil
+	return a, nil
 }
 
 func (c *Client) Stop(ctx context.Context, session string) error {
@@ -695,10 +690,20 @@ func (a *Attachment) Resize(geometry ptysize.Geometry) error {
 }
 
 func (a *Attachment) ExitCode() int {
-	if a == nil || a.exitCode == nil {
-		return -1
+	code, _ := a.ExitStatus()
+	return code
+}
+
+// ExitStatus distinguishes a reported exit (including -1) from a lost stream.
+func (a *Attachment) ExitStatus() (int, bool) {
+	if a == nil {
+		return -1, false
 	}
-	return a.exitCode()
+	code := a.exitCode.Load()
+	if code == nil {
+		return -1, false
+	}
+	return *code, true
 }
 
 func (a *Attachment) Close() {

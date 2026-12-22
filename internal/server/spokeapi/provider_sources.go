@@ -418,6 +418,25 @@ func (s *HubProviderSource) AutoAssignWorkspaceItem(
 	return s.exchangeMutation(ctx, federationauth.ScopeProviderWrite, httpRequest, &response)
 }
 
+func (s *HubProviderSource) ListVisibleRepos(ctx context.Context) ([]db.Repo, error) {
+	req, err := generated.NewListReposRequest(ctx, "/api/v1")
+	if err != nil {
+		return nil, err
+	}
+	var rows []itemapi.RepoListItemResponse
+	if err := s.exchange(ctx, federationauth.ScopeProviderRead, req, &rows); err != nil {
+		return nil, err
+	}
+	repos := make([]db.Repo, len(rows))
+	for i := range rows {
+		repos[i], err = repoFromCatalog(rows[i].RepoCatalogResponse)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return repos, nil
+}
+
 func (s *HubProviderSource) ListRepositorySummaries(
 	ctx context.Context,
 ) ([]itemapi.RepoSummaryResponse, error) {
@@ -449,11 +468,19 @@ func (s *HubProviderSource) ResolveRepository(
 	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &response); err != nil {
 		return nil, err
 	}
+	repo, err := repoFromCatalog(response.RepoCatalogResponse)
+	if err != nil {
+		return nil, err
+	}
+	return &repo, nil
+}
+
+func repoFromCatalog(response itemapi.RepoCatalogResponse) (db.Repo, error) {
 	key, err := platform.RepositoryKeyFromWire(response.PlatformRepoID, response.BitbucketRepositoryUUID)
 	if err != nil {
-		return nil, InvalidHubDescriptor(err)
+		return db.Repo{}, InvalidHubDescriptor(err)
 	}
-	return &db.Repo{
+	return db.Repo{
 		Platform: response.Platform, PlatformHost: response.PlatformHost,
 		Key:   key,
 		Owner: response.Owner, Name: response.Name,
@@ -578,6 +605,9 @@ func (s *HubProviderSource) GetPull(
 	if err != nil {
 		return pullapi.MergeRequestDetailResponse{}, err
 	}
+	if item.CacheOnly {
+		httpRequest.Header.Set("Cache-Control", "only-if-cached")
+	}
 	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &detail); err != nil {
 		return pullapi.MergeRequestDetailResponse{}, err
 	}
@@ -639,7 +669,7 @@ func (s *HubProviderSource) ListIssues(
 	ctx context.Context, query issueapi.ListQuery,
 ) ([]issueapi.IssueResponse, error) {
 	var rows []issueapi.IssueResponse
-	httpRequest, err := generated.NewListIssuesRequest(ctx, "/api/v1", &generated.ListIssuesRequestOptions{Query: &generated.ListIssuesQuery{Numbers: query.Numbers, Repo: optionalProviderQuery(query.Repo), State: optionalProviderQuery(query.State), Starred: optionalProviderQuery(query.Starred), InvolvesMe: optionalProviderQuery(query.InvolvesMe), Unassigned: optionalProviderQuery(query.Unassigned), ReferencedByPr: optionalProviderQuery(query.ReferencedByPR), NotInvolvesMe: optionalProviderQuery(query.NotInvolvesMe), Assigned: optionalProviderQuery(query.Assigned), NotReferencedByPr: optionalProviderQuery(query.NotReferencedByPR), Q: optionalProviderQuery(query.Text), Semantic: optionalProviderQuery(query.Semantic), Assignee: optionalProviderQuery(query.Assignee), Labels: query.Labels, ExcludeLabels: query.ExcludeLabels, HideBots: optionalProviderQuery(query.HideBots), Limit: optionalProviderQuery(int64(query.Limit)), Offset: optionalProviderQuery(int64(query.Offset))}})
+	httpRequest, err := generated.NewListIssuesRequest(ctx, "/api/v1", &generated.ListIssuesRequestOptions{Query: &generated.ListIssuesQuery{Numbers: query.Numbers, Repo: optionalProviderQuery(query.Repo), State: optionalProviderQuery(query.State), Starred: optionalProviderQuery(query.Starred), InvolvesMe: optionalProviderQuery(query.InvolvesMe), Unassigned: optionalProviderQuery(query.Unassigned), ReferencedByPr: optionalProviderQuery(query.ReferencedByPR), NotInvolvesMe: optionalProviderQuery(query.NotInvolvesMe), Assigned: optionalProviderQuery(query.Assigned), NotReferencedByPr: optionalProviderQuery(query.NotReferencedByPR), Q: optionalProviderQuery(query.Text), TitleContains: optionalProviderQuery(query.TitleContains), Semantic: optionalProviderQuery(query.Semantic), Assignee: optionalProviderQuery(query.Assignee), Labels: query.Labels, ExcludeLabels: query.ExcludeLabels, HideBots: optionalProviderQuery(query.HideBots), Limit: optionalProviderQuery(int64(query.Limit)), Offset: optionalProviderQuery(int64(query.Offset))}})
 	if err != nil {
 		return nil, err
 	}
@@ -955,6 +985,13 @@ func providerLaunchRequestBody(request providerplane.WorkspaceLaunchRequest) *ge
 
 func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.FederationUpdateProviderSettingsBody {
 	body := &generated.FederationUpdateProviderSettingsBody{}
+	if value := update.PinnedFilters; value != nil {
+		items := make([]generated.PinnedFilter, len(*value))
+		for i, filter := range *value {
+			items[i] = generated.PinnedFilter{Query: filter.Query, Label: optionalProviderQuery(filter.Label)}
+		}
+		body.PinnedFilters = &generated.PinnedFiltersSettingsUpdate{Items: items}
+	}
 	if value := update.Activity; value != nil {
 		body.Activity = &generated.Activity{
 			CollapseThreads: value.CollapseThreads, DefaultBranchMaxCommits: int64(value.DefaultBranchMaxCommits),

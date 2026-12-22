@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Read and edit local Docs"
+description: "Kenn Forge's Docs mode turns registered Markdown folders into a local reading and editing workspace."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Read and edit local Docs
 
 Kenn Forge's **Docs** mode turns registered Markdown folders into a local

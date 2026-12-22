@@ -178,6 +178,147 @@ func TestApplyReviewSuggestionEditsDeletesOnlyLineWithoutLeavingNewline(t *testi
 	assert.Empty(t, got)
 }
 
+func TestApplyReviewSuggestionEditsKeepsBytesOutsideRange(t *testing.T) {
+	edit := func(start, end int, replacement string) platform.ReviewSuggestion {
+		return platform.ReviewSuggestion{
+			Range:       platform.DiffReviewLineRange{Path: "notes.txt", Side: "right", StartLine: &start, Line: end},
+			Replacement: replacement,
+		}
+	}
+	tests := []struct {
+		name        string
+		content     string
+		suggestions []platform.ReviewSuggestion
+		want        string
+	}{
+		{
+			name:        "CRLF line in an LF file",
+			content:     "first\nsecond\r\nlast\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "two")},
+			want:        "first\ntwo\r\nlast\n",
+		},
+		{
+			name:        "LF line in a CRLF file",
+			content:     "first\r\nsecond\nlast\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "two\nthree")},
+			want:        "first\r\ntwo\nthree\nlast\r\n",
+		},
+		{
+			name:        "range with mixed endings",
+			content:     "a\nb\r\nc\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 2, "a\nB\nB2")},
+			want:        "a\nB\r\nB2\r\nc\n",
+		},
+		{
+			name:        "added lines in a CRLF file",
+			content:     "a\r\nb\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "x\ny")},
+			want:        "a\r\nx\r\ny\r\n",
+		},
+		{
+			name:        "several suggestions in one mixed file",
+			content:     "a\nb\r\nc\nd\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(4, 4, "D"), edit(1, 1, "A\nA2"), edit(2, 2, "")},
+			want:        "A\nA2\nc\nD\r\n",
+		},
+		{
+			name:        "last line without a newline grows",
+			content:     "a\r\nb",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "x\ny")},
+			want:        "a\r\nx\r\ny",
+		},
+		{
+			name:        "only line without a newline grows",
+			content:     "a",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "x\ny")},
+			want:        "x\ny",
+		},
+		{
+			name:        "range ending without a newline shrinks",
+			content:     "a\nb\nc",
+			suggestions: []platform.ReviewSuggestion{edit(2, 3, "x")},
+			want:        "a\nx",
+		},
+		{
+			name:        "deleting a last line without a newline",
+			content:     "a\nb",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "")},
+			want:        "a\n",
+		},
+		{
+			name:        "missing final newline outside the range",
+			content:     "a\nb\nc",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "x")},
+			want:        "x\nb\nc",
+		},
+		{
+			name:        "file with one blank LF line",
+			content:     "\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "intro")},
+			want:        "intro\n",
+		},
+		{
+			name:        "file with one blank CRLF line",
+			content:     "\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "intro")},
+			want:        "intro\r\n",
+		},
+		{
+			name:        "byte order mark before a replaced line",
+			content:     "\ufefffirst\nsecond\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "one")},
+			want:        "\ufeffone\nsecond\n",
+		},
+		{
+			name:        "file holding only a byte order mark",
+			content:     "\ufeff",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "one")},
+			want:        "\ufeffone",
+		},
+		{
+			name:        "byte order mark as the whole replacement line",
+			content:     "\ufefffirst\nsecond\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "\ufeff")},
+			want:        "\ufeff\nsecond\n",
+		},
+		{
+			name:        "fewer lines than a range with mixed endings",
+			content:     "first\r\nsecond\nlast\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 2, "one")},
+			want:        "one\nlast\n",
+		},
+		{
+			name:        "byte order mark also in the suggestion",
+			content:     "\ufefffirst\nsecond\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "\ufeffone")},
+			want:        "\ufeffone\nsecond\n",
+		},
+		{
+			name:        "trailing whitespace inside and outside the range",
+			content:     "a \t\nb\nc  \n\n\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "\tx  ")},
+			want:        "a \t\n\tx  \nc  \n\n\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := applyReviewSuggestionEdits(tt.content, tt.suggestions)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestApplyReviewSuggestionEditsRejectsLinePastEnd(t *testing.T) {
+	for _, content := range []string{"", "a\n", "a"} {
+		_, err := applyReviewSuggestionEdits(content, []platform.ReviewSuggestion{{
+			Range:       platform.DiffReviewLineRange{Path: "notes.txt", Side: "right", Line: strings.Count(content, "a") + 1},
+			Replacement: "x",
+		}})
+		require.ErrorContains(t, err, "range exceeds file length", "content %q", content)
+	}
+}
+
 func TestApplyReviewSuggestionsRejectsWhitespacePaddedPath(t *testing.T) {
 	content := base64.StdEncoding.EncodeToString([]byte("one\ntwo\n"))
 	mux := http.NewServeMux()

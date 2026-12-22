@@ -100,6 +100,7 @@
   import ReviewDecisionChip from "./ReviewDecisionChip.svelte";
   import MergeQueueChip from "./MergeQueueChip.svelte";
   import { mergeQueueEntryDescription, mergeQueueRemovalReason } from "./merge-queue.js";
+  import { countCommitsNotInPR } from "./workspace-commits.js";
   import {
     runOpenMerge,
     type PRDetailActionInput,
@@ -1385,23 +1386,9 @@
     mergeCommitsNotInPR = undefined;
     const headSha = untrack(() => mergeModalSettings?.countHeadSha);
     if (!id || !headSha) return;
-    const execution = runtime.runCommand(
-      executeGeneratedApiRequest("GET workspace commits not in pull request", (client, signal) =>
-        client.WorkspacesService.getWorkspace({ id }, { pr_head: headSha }, { signal }),
-      ).pipe(
-        retryIdempotentRead,
-        Effect.tap((found) => Effect.sync(() => {
-          mergeCommitsNotInPR = found.commits_not_in_pr_head;
-        })),
-      ),
-      {
-        operation: "count workspace commits before merge",
-        safeContext: { workspaceId: id },
-        // The count stays unknown, which leaves the workspace kept.
-        onFailure: () => {},
-      },
-    );
-    return execution.interrupt;
+    return countCommitsNotInPR(runtime, id, headSha, (count) => {
+      mergeCommitsNotInPR = count;
+    });
   });
 
   const workflowApproval = $derived(
@@ -2499,6 +2486,9 @@
   // the drop target. Drop position relative to the target's vertical
   // midpoint decides before/after placement.
   let dragSourceIndex = $state<number | null>(null);
+  // The body dragSourceIndex counts tasks in. A refresh during the drag can
+  // give that index to another task.
+  let dragSourceBody: string | undefined;
   let dropTargetIndex = $state<number | null>(null);
   let dropTargetSide = $state<"before" | "after">("before");
 
@@ -2525,6 +2515,7 @@
     const idx = parseInt(raw, 10);
     if (Number.isNaN(idx)) return;
     dragSourceIndex = idx;
+    dragSourceBody = currentPR()?.Body;
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = "move";
       // Firefox requires a non-empty payload to start a drag.
@@ -2606,7 +2597,7 @@
     if (to === null || to === from) return;
     if (stalePR || !currentCapabilities().state_mutation || contentGate.unavailable) return;
     const mr = currentPR();
-    if (!mr) return;
+    if (!mr || mr.Body !== dragSourceBody) return;
     // "before X" with from < X means landing one slot earlier than X
     // after the splice; "after X" means landing on X. Adjust target.
     let target = to;

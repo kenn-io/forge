@@ -9,6 +9,7 @@ import { readMobileListOrigin } from "../stores/mobile-list-return.js";
 import { readSearchFilter, writeSearchFilter } from "../stores/search-filter.js";
 import { navigate, replaceUrl } from "../stores/router.svelte.js";
 import { createGroupingStore } from "../stores/grouping.svelte.js";
+import { createPinnedQueryFiltersStore } from "../stores/pinned-query-filters.svelte.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
 import { createWorklistsStore } from "../stores/worklists.svelte.js";
 import type { NavigateCallback } from "../types.js";
@@ -38,15 +39,19 @@ function rowTitles(): string[] {
 function renderView(path: string, server: WorklistServer, overrides: MockRouteOverride[] = []) {
   globalThis.fetch = createMockApiFetch([...overrides, worklistRoutes(server)]).fetch;
   navigate(path);
+  const stores = {
+    worklists: createWorklistsStore(),
+    settings: createSettingsStore(),
+    pinnedFilters: createPinnedQueryFiltersStore(),
+    grouping: createGroupingStore(),
+  };
   render(MobileWorklistView, {
     context: new Map<symbol, unknown>([
-      [
-        STORES_KEY,
-        { worklists: createWorklistsStore(), settings: createSettingsStore(), grouping: createGroupingStore() },
-      ],
+      [STORES_KEY, stores],
       [NAVIGATE_KEY, appNavigate],
     ]),
   });
+  return stores;
 }
 
 describe("MobileWorklistView", () => {
@@ -128,6 +133,37 @@ describe("MobileWorklistView", () => {
     // The search lives for the page; clear it for later tests.
     await fireEvent.input(screen.getByRole("searchbox", { name: "Filter worklist items" }), { target: { value: "" } });
     expect(rowTitles()).toHaveLength(3);
+  });
+
+  it("clears persisted worklist search after pinning the typed query so remount stays empty", async () => {
+    const settingsOverride: MockRouteOverride = ({ method, url, bodyText }) => {
+      if (method !== "PUT" || url.pathname !== "/api/v1/settings") return undefined;
+      const body = JSON.parse(bodyText || "{}") as { pinned_filters?: unknown[] };
+      return jsonResponse({
+        pinned_filters: body.pinned_filters ?? [],
+        provider_settings_loaded: true,
+      });
+    };
+    const stores = renderView("/m/worklists/5", server, [settingsOverride]);
+    stores.settings.setPinnedFilters([], true);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+
+    const input = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
+    await fireEvent.input(input, { target: { value: "theme" } });
+    expect(readSearchFilter("worklists")).toBe("theme");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(readSearchFilter("worklists")).toBeUndefined();
+
+    cleanup();
+    const remounted = renderView("/m/worklists/5", server, [settingsOverride]);
+    remounted.settings.setPinnedFilters([{ query: "theme" }], true);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" }).value).toBe("");
+    expect(readSearchFilter("worklists")).toBeUndefined();
   });
 
   it("filters rows from the Filters panel and keeps the filters after Back remounts the list", async () => {

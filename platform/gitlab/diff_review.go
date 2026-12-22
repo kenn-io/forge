@@ -22,29 +22,22 @@ func (c *Client) PublishDiffReviewDraft(
 	if err != nil {
 		return nil, err
 	}
+	positions, err := c.reviewedPositions(ctx, pid, int64(number), input.Comments)
+	if err != nil {
+		return nil, err
+	}
 	createdDraftIDs := make([]int64, 0, len(input.Comments))
 	publishedCommentIDs := make([]int64, 0, len(input.Comments))
 	submittedAt := time.Now().UTC()
-	for _, comment := range input.Comments {
-		draftNote, _, err := c.api.DraftNotes.CreateDraftNote(
-			pid,
-			int64(number),
-			&gitlab.CreateDraftNoteOptions{
-				Note:     new(comment.Body),
-				CommitID: nonEmptyStringPtr(comment.Range.CommitSHA, comment.Range.DiffHeadSHA),
-				Position: gitlabPositionOptions(comment.Range),
-			},
-			gitlab.WithContext(ctx),
-		)
+	for i, comment := range input.Comments {
+		draftID, err := c.createPlacedDraftNote(ctx, pid, int64(number), comment, positions[i])
 		if err != nil {
 			if cleanupErr := c.deleteDraftNotes(ctx, pid, int64(number), createdDraftIDs); cleanupErr != nil {
-				return nil, fmt.Errorf("%w; cleanup failed: %w", c.mapGitLabError("create_draft_note", err), cleanupErr)
+				return nil, fmt.Errorf("%w; cleanup failed: %w", err, cleanupErr)
 			}
-			return nil, c.mapGitLabError("create_draft_note", err)
+			return nil, err
 		}
-		if draftNote != nil && draftNote.ID > 0 {
-			createdDraftIDs = append(createdDraftIDs, draftNote.ID)
-		}
+		createdDraftIDs = append(createdDraftIDs, draftID)
 	}
 	publishedAnyDraft := false
 	publishOpts := []gitlab.RequestOptionFunc{gitlab.WithContext(ctx)}
@@ -173,23 +166,156 @@ func (c *Client) UnresolveDiffReviewThread(
 	return c.ResolveThread(ctx, ref, number, providerThreadID, false)
 }
 
-func gitlabPositionOptions(lineRange platform.DiffReviewLineRange) *gitlab.PositionOptions {
-	positionType := "text"
+// reviewedPositions returns each comment's position in the diff version GitLab
+// recorded for the reviewed head and base. It writes nothing, so a comment whose
+// target is unknown stops the review before GitLab has any part of it.
+func (c *Client) reviewedPositions(
+	ctx context.Context,
+	pid any,
+	number int64,
+	comments []platform.LocalDiffReviewDraftComment,
+) ([]*gitlab.PositionOptions, error) {
+	positions := make([]*gitlab.PositionOptions, 0, len(comments))
+	if len(comments) == 0 {
+		return positions, nil
+	}
+	versions, err := collectGitLabPages(ctx, func(ctx context.Context, page int64) ([]*gitlab.MergeRequestDiffVersion, int64, error) {
+		versions, resp, err := c.api.MergeRequests.GetMergeRequestDiffVersions(
+			pid, number,
+			&gitlab.GetMergeRequestDiffVersionsOptions{Page: page, PerPage: defaultPageSize},
+			gitlab.WithContext(ctx),
+		)
+		if err != nil {
+			return nil, 0, c.mapGitLabError("list_merge_request_diff_versions", err)
+		}
+		return versions, nextGitLabPage(resp), nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", platform.ErrDiffReviewNotStarted, err)
+	}
+	for _, comment := range comments {
+		version, err := c.reviewedDiffVersion(versions, comment.Range)
+		if err != nil {
+			return nil, err
+		}
+		positions = append(positions, gitlabPositionOptions(comment.Range, version))
+	}
+	return positions, nil
+}
+
+// reviewedDiffVersion picks the newest version with the reviewed head and base.
+// GitLab lists versions newest first.
+func (c *Client) reviewedDiffVersion(
+	versions []*gitlab.MergeRequestDiffVersion,
+	lineRange platform.DiffReviewLineRange,
+) (*gitlab.MergeRequestDiffVersion, error) {
 	headSHA := firstNonEmpty(lineRange.DiffHeadSHA, lineRange.CommitSHA)
-	baseSHA := firstNonEmpty(lineRange.DiffBaseSHA, lineRange.MergeBaseSHA, headSHA)
-	startSHA := firstNonEmpty(lineRange.MergeBaseSHA, lineRange.DiffBaseSHA, baseSHA)
+	var reviewed *gitlab.MergeRequestDiffVersion
+	baseSHAs := map[string]struct{}{}
+	for _, version := range versions {
+		if version.HeadCommitSHA != headSHA {
+			continue
+		}
+		baseSHAs[version.BaseCommitSHA] = struct{}{}
+		if reviewed == nil && (lineRange.DiffBaseSHA == "" || version.BaseCommitSHA == lineRange.DiffBaseSHA) {
+			reviewed = version
+		}
+	}
+	if reviewed == nil {
+		return nil, c.draftPositionError(platform.ErrCodeStaleState, lineRange, "GitLab has no diff version for the reviewed commits")
+	}
+	// Drafts record the head they were written against but not the base, and a
+	// removed line is only identified by its number in the base.
+	if len(baseSHAs) > 1 && lineRange.Side == "left" && lineRange.LineType != "context" {
+		return nil, c.draftPositionError(platform.ErrCodeConflict, lineRange,
+			"the merge base changed without a new push, so the reviewed removed line is unknown")
+	}
+	return reviewed, nil
+}
+
+// createPlacedDraftNote creates a pending draft and checks that GitLab found its
+// line. GitLab accepts a position that matches no line of the diff, and many
+// releases then report publishing it as a success without saving a comment.
+func (c *Client) createPlacedDraftNote(
+	ctx context.Context,
+	pid any,
+	number int64,
+	comment platform.LocalDiffReviewDraftComment,
+	position *gitlab.PositionOptions,
+) (int64, error) {
+	// No commit_id: it makes the draft a comment on that commit's own diff, and
+	// older GitLab releases refuse it unless base and start are both the
+	// commit's parent.
+	draftNote, _, err := c.api.DraftNotes.CreateDraftNote(
+		pid,
+		number,
+		&gitlab.CreateDraftNoteOptions{
+			Note:     new(comment.Body),
+			Position: position,
+		},
+		gitlab.WithContext(ctx),
+	)
+	if err != nil {
+		return 0, c.mapGitLabError("create_draft_note", err)
+	}
+	if draftNote.LineCode != "" {
+		return draftNote.ID, nil
+	}
+	unplaced := c.draftPositionError(platform.ErrCodeConflict, comment.Range, "GitLab cannot find the reviewed line in the diff")
+	if err := c.deleteDraftNotes(ctx, pid, number, []int64{draftNote.ID}); err != nil {
+		return 0, fmt.Errorf("%w; cleanup failed: %w", unplaced, err)
+	}
+	if position.OldLine != nil && position.NewLine != nil {
+		// With whitespace changes hidden, a re-indented line is reviewed as
+		// unchanged, but GitLab has it as an added line. The head commit still
+		// identifies it by its new number.
+		added := *position
+		added.OldLine = nil
+		return c.createPlacedDraftNote(ctx, pid, number, comment, &added)
+	}
+	return 0, unplaced
+}
+
+func (c *Client) draftPositionError(
+	code platform.PlatformErrorCode,
+	lineRange platform.DiffReviewLineRange,
+	reason string,
+) error {
+	return &platform.Error{
+		Code:         code,
+		Provider:     platform.KindGitLab,
+		PlatformHost: c.host,
+		Capability:   "create_draft_note",
+		Err:          fmt.Errorf("%s:%d: %s", lineRange.Path, lineRange.Line, reason),
+	}
+}
+
+func gitlabPositionOptions(
+	lineRange platform.DiffReviewLineRange,
+	version *gitlab.MergeRequestDiffVersion,
+) *gitlab.PositionOptions {
+	positionType := "text"
 	next := &gitlab.PositionOptions{
 		PositionType: &positionType,
-		HeadSHA:      nonEmptyStringPtr(headSHA),
-		BaseSHA:      nonEmptyStringPtr(baseSHA),
-		StartSHA:     nonEmptyStringPtr(startSHA),
+		HeadSHA:      nonEmptyStringPtr(version.HeadCommitSHA),
+		BaseSHA:      nonEmptyStringPtr(version.BaseCommitSHA),
+		StartSHA:     nonEmptyStringPtr(version.StartCommitSHA),
 		NewPath:      new(lineRange.Path),
 		OldPath:      new(firstNonEmpty(lineRange.OldPath, lineRange.Path)),
 	}
+	// GitLab wants one number for an added or removed line and both for an
+	// unchanged line.
+	unchanged := lineRange.LineType == "context"
 	if lineRange.Side == "left" {
 		next.OldLine = new(int64(lineRange.Line))
+		if unchanged && lineRange.NewLine != nil {
+			next.NewLine = new(int64(*lineRange.NewLine))
+		}
 	} else {
 		next.NewLine = new(int64(lineRange.Line))
+		if unchanged && lineRange.OldLine != nil {
+			next.OldLine = new(int64(*lineRange.OldLine))
+		}
 	}
 	if lineRange.StartLine != nil && lineRange.StartSide != "" {
 		next.LineRange = &gitlab.LineRangeOptions{
@@ -213,14 +339,24 @@ func gitlabLinePosition(side string, line int) *gitlab.LinePositionOptions {
 }
 
 func gitlabReviewThreads(parentURL string, discussion *gitlab.Discussion) []platform.MergeRequestReviewThread {
+	root := gitlabReviewThreadRoot(discussion)
+	if root == nil {
+		return nil
+	}
+	return []platform.MergeRequestReviewThread{gitlabReviewThread(parentURL, discussion.ID, root)}
+}
+
+// gitlabReviewThreadRoot returns the note that anchors a discussion in the diff,
+// or nil when there is none. GitLab copies its position onto every reply, so a
+// position alone does not make a note the root.
+func gitlabReviewThreadRoot(discussion *gitlab.Discussion) *gitlab.Note {
 	if discussion == nil {
 		return nil
 	}
 	for _, note := range discussion.Notes {
-		if note == nil || note.System || note.Position == nil {
-			continue
+		if note != nil && !note.System && note.Position != nil {
+			return note
 		}
-		return []platform.MergeRequestReviewThread{gitlabReviewThread(parentURL, discussion.ID, note)}
 	}
 	return nil
 }

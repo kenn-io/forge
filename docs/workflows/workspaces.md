@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Work in local sessions"
+description: "A Kenn Forge workspace ties a tracked or local repository and Git worktree to the shell and coding-agent sessions doing the work."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Work in local sessions
 
 A Kenn Forge workspace ties a tracked or local repository and Git worktree to
@@ -118,7 +125,12 @@ The right-hand panel has buttons for:
 
 You can launch another shell, ACP chat, T3 Code thread (when T3 Code is running
 on the same host; see [T3 Code](../configuration.md#t3-code)), or terminal
-agent from the workspace header. Terminal sessions keep running under tmux or
+agent from the workspace header. Selecting **Add to chat** on a pull request or
+issue comment inserts the comment into the last focused open chat (ACP or T3
+Code) without sending it; when the last focused chat is a T3 Code chat (v0.1.16
+or later), it appends a T3 Code comment chip (up to 16,000 characters) to the
+draft, so focus the intended T3 Code chat first when both chat types are open.
+Terminal sessions keep running under tmux or
 [Rex](../configuration.md#rex-workspaces) when you leave the page, reload the
 browser, or attach from another terminal.
 
@@ -222,7 +234,8 @@ follow an agent keep following it.
   create Forge workspaces.
 - Forge finds `t3` in T3 Code's data folder (`~/.t3`, or `$T3CODE_HOME`), so
   the desktop app's command works without being on the daemon's `PATH`. On
-  Windows, `t3` must be on the daemon's `PATH`.
+  Windows, Forge checks T3 Code's versioned runtime binary (`t3.exe`),
+  `<home>\bin\t3.cmd`, `PATH`, and `%USERPROFILE%\.local\bin\t3.cmd`.
 - In any other terminal, the chat is read-only until the agent exits.
 - Claude and Codex conversations show while the agent runs. Other agents' chats
   stay empty until the agent exits and Forge loads the session.

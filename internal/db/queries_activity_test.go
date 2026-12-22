@@ -1901,6 +1901,90 @@ func TestListActivitySubjectsPagesStoredTimestampEncodings(t *testing.T) {
 	}
 }
 
+func TestListActivityPagesStoredTimestampEncodings(t *testing.T) {
+	t.Parallel()
+	const canonical = "2024-01-15 12:00:00 +0000 UTC"
+	for _, tc := range []struct {
+		name   string
+		stored []string // created_at of pull requests 1, 2, ...
+		want   []int    // pull requests, newest first
+	}{
+		{"driver text", []string{canonical, canonical}, []int{2, 1}},
+		{"RFC 3339", []string{"2024-01-15T12:00:00Z", "2024-01-15T12:00:00Z"}, []int{2, 1}},
+		{"RFC 3339 with nanoseconds", []string{"2024-01-15T12:00:00.123456789Z", "2024-01-15T12:00:00.123456789Z"}, []int{2, 1}},
+		{"one instant in every form", []string{
+			"2024-01-15T12:00:00Z", canonical, "2024-01-15 12:00:00", "2024-01-15T12:00:00.000Z", canonical,
+		}, []int{5, 4, 3, 2, 1}},
+		{"one fraction in every form", []string{
+			"2024-01-15T12:00:00.500Z", "2024-01-15 12:00:00.5 +0000 UTC", "2024-01-15T12:00:00.5Z", "2024-01-15 12:00:00.500",
+		}, []int{4, 3, 2, 1}},
+		{"fractions around a whole second", []string{
+			"2024-01-15T12:00:00.05Z", canonical, "2024-01-15T12:00:00.5Z", "2024-01-15T12:00:00Z",
+			"2024-01-15 12:00:00.123456789 +0000 UTC", "2024-01-15T11:59:59.999Z", "2024-01-15 12:00:01 +0000 UTC",
+		}, []int{7, 3, 5, 1, 4, 2, 6}},
+		// The feed reads the newest day first, so pages also meet at that cut.
+		{"mixed forms a day apart", []string{
+			"2024-01-14T12:00:00Z", "2024-01-14 12:00:00 +0000 UTC", "2024-01-14T00:00:00Z", "2024-01-14 23:00:00 +0000 UTC",
+			"2024-01-15T12:00:00Z", canonical, "2024-01-15T00:00:00Z", "2024-01-15 10:00:00 +0000 UTC", "2024-01-14 12:00:00",
+		}, []int{6, 5, 8, 7, 4, 9, 2, 1, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := openTestDB(t)
+			repo := insertTestRepo(t, d, "alice", "alpha")
+			for i, stored := range tc.stored {
+				insertTestMRWithOptions(t, d, testMR(repo, i+1))
+				_, err := d.WriteDB().ExecContext(t.Context(),
+					`UPDATE forge_merge_requests SET created_at = ? WHERE repo_id = ? AND number = ?`, stored, repo, i+1)
+				require.NoError(t, err)
+			}
+
+			since := time.Date(2024, 1, 14, 0, 0, 0, 0, time.UTC)
+			for name, base := range map[string]ListActivityOpts{
+				"no window":   {},
+				"window":      {Since: &since},
+				"open window": {Since: &since, HideClosedMerged: true},
+			} {
+				for limit := 1; limit <= len(tc.stored); limit++ {
+					var got []int
+					opts := base
+					opts.Limit = limit
+					for range tc.stored {
+						page, err := d.ListActivity(t.Context(), opts)
+						require.NoError(t, err)
+						if len(page) == 0 {
+							break
+						}
+						for _, item := range page {
+							got = append(got, item.ItemNumber)
+						}
+						last := page[len(page)-1]
+						at, source, sourceID, err := DecodeCursor(EncodeCursor(last.CreatedAt, last.Source, last.SourceID))
+						require.NoError(t, err)
+						opts.BeforeTime, opts.BeforeSource, opts.BeforeSourceID = &at, source, sourceID
+					}
+					assert.Equal(t, tc.want, got, "page size %d, %s", limit, name)
+				}
+			}
+
+			all, err := d.ListActivity(t.Context(), ListActivityOpts{})
+			require.NoError(t, err)
+			for i, item := range all {
+				newer, err := d.ListActivity(t.Context(), ListActivityOpts{
+					AfterTime: &item.CreatedAt, AfterSource: item.Source, AfterSourceID: item.SourceID,
+				})
+				require.NoError(t, err)
+				assert.Len(t, newer, i, "events after pull request %d", item.ItemNumber)
+				upTo, err := d.ListActivity(t.Context(), ListActivityOpts{
+					AtOrBeforeTime: &item.CreatedAt, AtOrBeforeSource: item.Source, AtOrBeforeSourceID: item.SourceID,
+				})
+				require.NoError(t, err)
+				assert.Len(t, upTo, len(all)-i, "events up to pull request %d", item.ItemNumber)
+			}
+		})
+	}
+}
+
 func TestActivitySubjectCursorValidation(t *testing.T) {
 	t.Parallel()
 	stamp := time.Date(2024, 1, 2, 3, 4, 5, 123456789, time.UTC)
@@ -3576,6 +3660,15 @@ func TestActivityEventsSeekTheWindow(t *testing.T) {
 	assert.Contains(plan, "idx_issues_repo_created (repo_id=? AND created_at>?)")
 	assert.NotContains(plan, "idx_mr_repo_activity (repo_id=?)")
 
+	page := opts
+	page.BeforeTime, page.BeforeSource, page.BeforeSourceID = new(baseTime().Add(198*time.Hour)), "pre", 1
+	fromSQL, args = activityEventsQuery(page)
+	plan = strings.Join(explainQueryPlan(t, d.ReadDB(), "SELECT created_at, source, source_id "+fromSQL, args...), "\n")
+	for _, index := range []string{"idx_mr_events_repo_created", "idx_issue_events_repo_created"} {
+		assert.Contains(plan, "SEARCH e USING INDEX "+index+" (repo_id=? AND created_at>? AND created_at<?)",
+			"a page cursor must bound the event seek")
+	}
+
 	opts.ParentRepoID, opts.ParentItemType, opts.ParentItemNumber = repoID, "pr", 12
 	fromSQL, args = activityEventsQuery(opts)
 	plan = strings.Join(explainQueryPlan(t, d.ReadDB(), "SELECT created_at, source, source_id "+fromSQL, args...), "\n")
@@ -3979,4 +4072,97 @@ func TestActivityPullFiltersLeaveIssuesAndOnlyDirectionsMirrorHide(t *testing.T)
 		direct = append(direct, fmt.Sprintf("%s:%d:%s", row.ItemType, row.ItemNumber, row.Author))
 	}
 	assert.Equal([]string{"pr:1:dependabot[bot]"}, direct, "a bot event on a hidden human parent stays direct")
+}
+
+func TestActivitySearchQueryPlansAvoidRedundantEventScans(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	d := openTestDB(t)
+	ctx := t.Context()
+
+	repoID := insertTestRepo(t, d, "acme", "widget")
+	now := baseTime()
+	since := now.Add(-24 * time.Hour)
+
+	openPRID := insertTestMRWithOptions(t, d, testMR(repoID, 1234,
+		withMRTitle("fix(sync): restore deleted rows"),
+		withMRAuthor("alice"),
+		withMRState(MergeRequestStateOpen),
+		withMRActivity(now),
+	))
+	closedPRID := insertTestMRWithOptions(t, d, testMR(repoID, 100,
+		withMRTitle("closed PR"),
+		withMRAuthor("bob"),
+		withMRState(MergeRequestStateMerged),
+		withMRActivity(now),
+	))
+	openIssueID := insertTestIssueWithOptions(t, d, testIssue(repoID, 1234,
+		withIssueTitle("parser line breaks"),
+		withIssueAuthor("carol"),
+		withIssueActivity(now),
+	))
+	commentMatchPRID := insertTestMRWithOptions(t, d, testMR(repoID, 300,
+		withMRTitle("unrelated title"),
+		withMRAuthor("dave"),
+		withMRState(MergeRequestStateOpen),
+		withMRActivity(now),
+	))
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: openPRID, EventType: "issue_comment", Author: "alice", Body: "looks good", CreatedAt: now, DedupeKey: "c1"},
+		{MergeRequestID: closedPRID, EventType: "issue_comment", Author: "bob", Body: "mentions 1234", CreatedAt: now, DedupeKey: "c2"},
+		{MergeRequestID: commentMatchPRID, EventType: "issue_comment", Author: "eve", Body: "follow-up to #1234", CreatedAt: now, DedupeKey: "c3"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: openIssueID, EventType: "issue_comment", Author: "carol", Body: "repro steps", CreatedAt: now, DedupeKey: "ic1"},
+	}))
+	require.NoError(d.Optimize(ctx))
+
+	// 1. Open-only subject search must not duplicate a LIST SUBQUERY across
+	// both UNION ALL arms, must keep closed/merged PRs out, and must find
+	// subjects matched by number or by event body.
+	opts := ListActivityOpts{
+		Search:            "1234",
+		Since:             &since,
+		HideClosedMerged:  true,
+		HideDefaultBranch: true,
+		Limit:             50,
+	}
+	rec := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	subjects, err := listActivitySubjectsWithQueryer(ctx, rec, ActivitySubjectsOpts(opts, nil, 50))
+	require.NoError(err)
+	got := make([]string, 0, len(subjects))
+	for _, s := range subjects {
+		got = append(got, fmt.Sprintf("%s:%d", s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
+	}
+	assert.ElementsMatch([]string{"pr:1234", "pr:300", "issue:1234"}, got)
+	require.Len(rec.plans, 1)
+	subjectPlan := strings.Join(rec.plans[0], "\n")
+	assert.NotContains(subjectPlan, "LIST SUBQUERY", "subject search should use per-arm EXISTS instead of a duplicated UNION ALL LIST SUBQUERY")
+	assert.NotContains(subjectPlan, "forge_branch_commits", "subject search must not touch branch commits")
+
+	// 2. Open-only event search with HideDefaultBranch prunes branch commits
+	// and drives MR events from open parents rather than scanning all events.
+	recEvents := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	items, err := listActivityWithQueryer(ctx, recEvents, opts)
+	require.NoError(err)
+	assert.NotEmpty(items)
+	for _, plan := range recEvents.plans {
+		joined := strings.Join(plan, "\n")
+		assert.NotContains(joined, "bc", "HideDefaultBranch should prune forge_branch_commits")
+		assert.NotContains(joined, "bfp", "HideDefaultBranch should prune forge_branch_force_pushes")
+	}
+
+	// 3. Keyed subject search (used for workspace search subjects) must not
+	// force a full signal-index scan across all active repositories.
+	recKeys := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	keyOpts := ActivitySubjectsOpts(opts, nil, 1)
+	keyOpts.Keys = []WorkspaceSubjectKey{{RepoID: repoID, ItemType: "pr", ItemNumber: 300}}
+	keyed, err := listActivitySubjectsWithQueryer(ctx, recKeys, keyOpts)
+	require.NoError(err)
+	require.Len(keyed, 1)
+	assert.Equal(300, keyed[0].Subject.Key.ItemNumber)
+	require.Len(recKeys.plans, 1)
+	keyedPlan := strings.Join(recKeys.plans[0], "\n")
+	assert.NotContains(keyedPlan, "idx_mr_repo_signal", "keyed subject lookup should seek the requested keys directly")
 }

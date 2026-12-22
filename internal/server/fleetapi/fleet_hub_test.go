@@ -39,7 +39,7 @@ func TestBuildFleetSnapshotMergesMemberAndDegrades(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"protocolVersion":` + strconv.Itoa(federation.ProtocolVersion) + `,"nodeID":"` + testMemberNodeID + `","baseURL":"https://untrusted.example","host":{"hostname":"mbp","platform":"macos"},"projects":[{"scopedKey":"repo:/x","name":"x","rootPath":"/x"}]}`))
+		_, _ = w.Write([]byte(`{"protocolVersion":` + strconv.Itoa(federation.ProtocolVersion) + `,"nodeID":"` + testMemberNodeID + `","baseURL":"https://untrusted.example","host":{"hostname":"mbp","platform":"macos","capacity":{"logicalCPUs":4,"sampledAt":"2026-01-01T12:00:00Z"}},"projects":[{"scopedKey":"repo:/x","name":"x","rootPath":"/x"}]}`))
 	}))
 	defer peer.Close()
 
@@ -61,11 +61,14 @@ func TestBuildFleetSnapshotMergesMemberAndDegrades(t *testing.T) {
 		if h.NodeID == testMemberNodeID {
 			assert.Equal(fleet.RoleSpoke, h.FederationRole)
 			assert.Equal(peer.URL, h.BaseURL)
+			require.NotNil(h.Capacity)
+			assert.Equal(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), h.Capacity.SampledAt)
 		}
 		if h.Reachable {
 			reachable++
 		} else {
 			down++
+			assert.Nil(h.Capacity)
 		}
 	}
 	assert.GreaterOrEqual(reachable, 2, "want self+mbp reachable, hosts=%+v", snap.Hosts)
@@ -105,6 +108,7 @@ func TestBuildFleetSnapshotFetchesMembersAndExecutionTargetsTogether(t *testing.
 	require.NoError(err)
 	require.Len(snapshot.Hosts, 3)
 	for _, host := range snapshot.Hosts {
+		assert.Nil(host.Capacity, "older members omit capacity")
 		assert.True(host.Reachable, "host %s must not time out waiting for the other batch to start", host.ConfigKey)
 	}
 }
@@ -229,11 +233,11 @@ func TestSpokeProjectionConsumesHubAggregateAndRefreshesSelf(t *testing.T) {
 			},
 			{
 				NodeID: nodeID, FederationRole: fleet.RoleSpoke,
-				Name: "stale-spoke", BaseURL: "https://spoke.example", Reachable: true,
+				Capacity: &fleet.HostCapacity{LogicalCPUs: new(1)}, Name: "stale-spoke", BaseURL: "https://spoke.example", Reachable: true,
 			},
 			{
 				NodeID: siblingID, FederationRole: fleet.RoleSpoke,
-				Name: "sibling", BaseURL: "https://sibling.example", Reachable: true,
+				Capacity: &fleet.HostCapacity{LogicalCPUs: new(8), SampledAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}, Name: "sibling", BaseURL: "https://sibling.example", Reachable: true,
 			},
 		},
 		Workspaces: []fleet.RawWorkspace{
@@ -291,7 +295,9 @@ func TestSpokeProjectionConsumesHubAggregateAndRefreshesSelf(t *testing.T) {
 	assert.True(workspaceIDs["ws-sibling"])
 	assert.False(workspaceIDs["ws-stale-self"])
 	assert.Len(snapshot.Hosts, 3)
+	byNode := map[string]fleet.HostSummary{}
 	for _, host := range snapshot.Hosts {
+		byNode[host.NodeID] = host
 		assert.Equal(host.ConfigKey, host.NodeID)
 		if host.ConfigKey == testMemberNodeID {
 			assert.Equal(fleet.RoleSpoke, host.FederationRole)
@@ -305,10 +311,13 @@ func TestSpokeProjectionConsumesHubAggregateAndRefreshesSelf(t *testing.T) {
 				assert.NotEqual(fleet.ReasonSummaryOnly, *availability.UnavailableReason,
 					"a spoke routes hub workspace operations through the hub")
 			}
-			return
 		}
 	}
-	require.FailNow("hub host missing from spoke projection")
+	require.Contains(byNode, testHubNodeID)
+	require.Contains(byNode, testMemberNodeID)
+	assert.Nil(byNode[testMemberNodeID].Capacity)
+	require.NotNil(byNode[string(siblingID)].Capacity)
+	assert.Equal(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), byNode[string(siblingID)].Capacity.SampledAt)
 }
 
 // newProviderStateSpoke builds an active spoke whose hub serves hubHandler and

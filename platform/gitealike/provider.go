@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -352,11 +353,18 @@ func (p *Provider) ListCIChecks(
 	ref platform.RepoRef,
 	sha string,
 ) ([]platform.CICheck, error) {
-	statuses, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]StatusDTO, Page, error) {
-		return p.transport.ListStatuses(ctx, ref, sha, opts)
-	})
+	statuses, complete, err := p.readStatuses(ctx, ref, sha)
+	if err == nil && !complete {
+		statuses, complete, err = p.readStatuses(ctx, ref, sha)
+	}
 	if err != nil {
 		return nil, p.mapError(err)
+	}
+	if !complete {
+		return nil, &platform.Error{
+			Code: platform.ErrCodeTransient, Provider: p.kind, PlatformHost: p.host,
+			Err: errors.New("commit statuses changed while they were being read"),
+		}
 	}
 	var actionRuns []ActionRunDTO
 	if p.options.ReadActions {
@@ -370,6 +378,33 @@ func (p *Provider) ListCIChecks(
 		}
 	}
 	return NormalizeStatuses(ref, statuses, actionRuns), nil
+}
+
+// readStatuses reports whether the pages cover every check. IDs grow with each
+// report, and the newest report comes first. A check that reports between two
+// page requests moves to a page already read and pushes a report from that page,
+// or a newer one, onto the next page, which then breaks the order. Order inside a
+// page is not guaranteed. A list that is not newest first cannot show such a move.
+func (p *Provider) readStatuses(
+	ctx context.Context,
+	ref platform.RepoRef,
+	sha string,
+) ([]StatusDTO, bool, error) {
+	total, ordered, oldest := 0, true, int64(math.MaxInt64)
+	statuses, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]StatusDTO, Page, error) {
+		items, page, err := p.transport.ListStatuses(ctx, ref, sha, opts)
+		total = max(total, page.Total)
+		earlier := oldest
+		for _, item := range items {
+			ordered = ordered && (!page.NewestFirst || item.ID < earlier)
+			oldest = min(oldest, item.ID)
+		}
+		return items, page, err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return statuses, ordered && len(statuses) >= total, nil
 }
 
 func (p *Provider) ListLabels(

@@ -1,4 +1,14 @@
+---
+type: Reference
+title: "MCP Companion"
+description: "Defines the MCP companion’s app, media, and resource contracts."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T12:17:32Z" }
+---
+
 # MCP Companion
+
+The embedded `internal/mcpserver/guidance.md` is served verbatim as an MCP
+resource; exclude it from frontmatter checks to preserve the resource text.
 
 ## Apps and media
 
@@ -118,7 +128,9 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
 - Resolve repository references once at tool input: `platform_repo_id` names the repository, a
   route-only reference resolves to the repository now holding that route, and every response
   returns the ID (`internal/mcpserver/tools_items.go::Server.resolveRepositoryKey`).
-- Missing `platform_host` defaults to the provider's public host, except a Bitbucket integer key,
+- Without a provider or key, match owner/name among MCP-visible repositories, narrowed by
+  `platform_host` if given. Return candidates when several match.
+- With a provider, `platform_host` defaults to its public host, except a Bitbucket integer key,
   which names Data Center and requires a host. Incomplete identities fail as `invalid_request`
   naming the field, never `internal_error`.
 - Single-item tools accept a listing's nested `repository` object; reads follow the ID to the
@@ -143,8 +155,9 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   same-name diff or evicts others, and an entry whose eviction failed stays counted (`internal/mcpserver/difftmp.go::diffFileStore.write`).
 - A failed eviction must not stop eviction of newer entries; one undeletable file cannot keep the
   store over budget.
-- Files without text hunks keep minimal Git-style headers, including `/dev/null` and binary
-  markers; one empty patch must not drop the rest of the diff (`internal/mcpserver/tools_diff.go::serializeDiffPatches`).
+- `git apply` must accept the emitted diff, so files without text hunks keep their Git headers. A
+  binary carries its blob IDs, not its content, and applies only where the new blob exists
+  (`internal/gitclone/patch.go::BuildPatch`).
 
 ## Agent handoff
 
@@ -155,6 +168,11 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   (`internal/server/kata/workspace.go::Handler.createKataWorkspace`).
 - Readiness waits and input-not-ready retries use the shared handoff package, the same one the
   workspace agent-handoff endpoint uses (`internal/workspace/agenthandoff/agenthandoff.go::Deliver`).
+- A source call with `dispatch_id` reserves the ID in the execution node's database before creating
+  the workspace, and only the inserting call may launch. One prompt-free receipt is both stored and
+  returned, survives workspace removal, and never proves liveness. A missing one never proves that
+  nothing launched, so advice after a lost reply is always the same call with the same ID
+  (`internal/mcpserver/tools_agent_dispatch.go::agentDispatchReceipt`).
 - A resume names the existing workspace and runtime, repeats the same target and prompt through the
   duplicate guard, and never launches another agent.
 - Ambiguous workspace or runtime mutations are never retried or cleaned up. Only the exact
@@ -177,6 +195,8 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   and handoffs match the live runtime and target key (`internal/mcpserver/tools_agent_spawn.go::Server.waitForCodingSession`).
 - Agent-session inspection returns live runtimes separately from reported sessions;
   `hook_observed=false` marks a launched runtime awaiting its first report (`internal/mcpserver/tools_agent.go::Server.listWorkspaceAgentSessions`).
+- The `all_workspaces` read never attaches chats, so a running chat that nothing has opened reads as
+  `parked` (`internal/server/workspaceapi/agent_inventory.go::Handler.ListAllWorkspaceAgentSessions`).
 - MCP agent tools cover terminal and ACP agents; ACP sessions come only from `agent=acp` owner
   reports on ACP runtimes, never hooks (`internal/server/workspaceapi/agent_sessions.go::reportedAgent`).
 - Follow-up messages address one existing live runtime and return without launching, persisting,

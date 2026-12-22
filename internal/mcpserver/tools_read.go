@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -55,7 +54,7 @@ type listReposOutput struct {
 
 type listActivityInput struct {
 	Since  string          `json:"since,omitempty" jsonschema:"RFC3339 or duration; default 24h"`
-	Repo   repoFilterInput `json:"repo,omitzero"`
+	Repo   repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	Types  []string        `json:"types,omitempty"`
 	Search string          `json:"search,omitempty"`
 	Limit  int             `json:"limit,omitempty"`
@@ -85,18 +84,20 @@ type listActivityOutput struct {
 type searchItemsInput struct {
 	Query     string          `json:"query"`
 	ItemTypes []string        `json:"item_types,omitempty" jsonschema:"pr, issue"`
-	Repo      repoFilterInput `json:"repo,omitzero"`
+	Repo      repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	State     string          `json:"state,omitempty" jsonschema:"open, closed, merged or all; default open"`
 	Semantic  bool            `json:"semantic,omitempty" jsonschema:"rank by meaning across titles, descriptions, and comments instead of matching text; turn on search by meaning in Forge Settings"`
 	Limit     int             `json:"limit,omitempty"`
 }
 
 type searchResult struct {
-	Item           itemRef  `json:"item"`
-	LastActivityAt string   `json:"last_activity_at"`
-	Score          *float32 `json:"score,omitempty" jsonschema:"similarity to the query when semantic is set; compare only within one response"`
-	// key orders results; it is not part of the tool output.
-	key candidateKey
+	Workspace      *WorkspaceRef `json:"workspace,omitempty"`
+	Item           itemRef       `json:"item"`
+	LastActivityAt string        `json:"last_activity_at"`
+	Score          *float32      `json:"score,omitempty" jsonschema:"similarity to the query when semantic is set; compare only within one response"`
+	// recency is the activity the backend ordered text matches by; it is not
+	// part of the tool output.
+	recency time.Time
 }
 
 type searchItemsOutput struct {
@@ -172,7 +173,7 @@ func wrapTool[In, Out any](
 }
 
 func (s *Server) listRepos(ctx context.Context, in listReposInput) (listReposOutput, error) {
-	rows, err := s.backend.ListRepositories(ctx)
+	rows, err := s.backend.ListRepositories(ctx, RepositoryListOptions{IncludeSummaries: true})
 	if err != nil {
 		return listReposOutput{}, err
 	}
@@ -259,26 +260,21 @@ func (s *Server) searchItems(ctx context.Context, in searchItemsInput) (searchIt
 		return searchItemsOutput{}, err
 	}
 
-	results := make([]searchResult, 0, limit)
-	sourceCapped := false
+	var pulls, issues []searchResult
 	if includePR {
-		pulls, capped, err := s.searchPulls(ctx, in.Query, in.Semantic, state, repo, limit)
+		pulls, err = s.searchPulls(ctx, in.Query, in.Semantic, state, repo, limit)
 		if err != nil {
 			return searchItemsOutput{}, err
 		}
-		sourceCapped = sourceCapped || capped
-		results = append(results, pulls...)
 	}
 	if includeIssue && state != "merged" {
-		issues, capped, err := s.searchIssues(ctx, in.Query, in.Semantic, state, repo, limit)
+		issues, err = s.searchIssues(ctx, in.Query, in.Semantic, state, repo, limit)
 		if err != nil {
 			return searchItemsOutput{}, err
 		}
-		sourceCapped = sourceCapped || capped
-		results = append(results, issues...)
 	}
-	sortSearchResults(results, in.Semantic)
-	capped := sourceCapped || len(results) > limit
+	results := mergeSearchResults(pulls, issues, in.Semantic)
+	capped := len(results) > limit
 	results = results[:min(limit, len(results))]
 	out := searchItemsOutput{Results: results, Capped: capped}
 	if len(results) == 0 {
@@ -303,7 +299,8 @@ func (s *Server) searchItems(ctx context.Context, in searchItemsInput) (searchIt
 
 // searchPulls asks the list for the exact state, so the provider owner
 // filters before it ranks or pages. The tool's closed excludes merged pull
-// requests, which the list calls closed_unmerged.
+// requests, which the list calls closed_unmerged. One row past limit shows
+// that there are more.
 func (s *Server) searchPulls(
 	ctx context.Context,
 	text string,
@@ -311,7 +308,7 @@ func (s *Server) searchPulls(
 	state string,
 	repo RepositoryIdentity,
 	limit int,
-) ([]searchResult, bool, error) {
+) ([]searchResult, error) {
 	if state == "closed" {
 		state = "closed_unmerged"
 	}
@@ -319,7 +316,7 @@ func (s *Server) searchPulls(
 		Repository: repo, State: state, Text: text, Semantic: semantic, Limit: limit + 1,
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	out := make([]searchResult, 0, len(rows))
 	for _, row := range rows {
@@ -327,10 +324,11 @@ func (s *Server) searchPulls(
 			Item:           row.itemRef(),
 			LastActivityAt: formatMCPTime(row.LastActivityAt),
 			Score:          row.SearchScore,
-			key:            row.itemKey(),
+			Workspace:      row.Workspace,
+			recency:        listRecency(row.LastActivityAt, row.WorkspaceRecencyAt),
 		})
 	}
-	return out, len(out) > limit, nil
+	return out, nil
 }
 
 func (s *Server) searchIssues(
@@ -340,12 +338,12 @@ func (s *Server) searchIssues(
 	state string,
 	repo RepositoryIdentity,
 	limit int,
-) ([]searchResult, bool, error) {
+) ([]searchResult, error) {
 	rows, err := s.backend.ListIssues(ctx, ItemListQuery{
 		Repository: repo, State: state, Text: text, Semantic: semantic, Limit: limit + 1,
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	out := make([]searchResult, 0, len(rows))
 	for _, row := range rows {
@@ -353,10 +351,11 @@ func (s *Server) searchIssues(
 			Item:           row.itemRef(),
 			LastActivityAt: formatMCPTime(row.LastActivityAt),
 			Score:          row.SearchScore,
-			key:            row.itemKey(),
+			Workspace:      row.Workspace,
+			recency:        listRecency(row.LastActivityAt, row.WorkspaceRecencyAt),
 		})
 	}
-	return out, len(out) > limit, nil
+	return out, nil
 }
 
 func itemTypeSelection(values []string) (bool, bool, error) {
@@ -377,23 +376,32 @@ func itemTypeSelection(values []string) (bool, bool, error) {
 	return includePR, includeIssue, nil
 }
 
-// sortSearchResults orders text matches by recent activity and semantic
-// matches by score, best first.
-func sortSearchResults(results []searchResult, semantic bool) {
-	sort.SliceStable(results, func(i, j int) bool {
+// mergeSearchResults interleaves text matches by recent activity and semantic
+// matches by score. Each list arrives in backend order and keeps it: sorting a
+// limited list again would make the limit decide which item leads.
+func mergeSearchResults(pulls, issues []searchResult, semantic bool) []searchResult {
+	merged := make([]searchResult, 0, len(pulls)+len(issues))
+	for len(pulls) > 0 && len(issues) > 0 {
+		issueLeads := issues[0].recency.After(pulls[0].recency)
 		if semantic {
-			return scoreOf(results[i]) > scoreOf(results[j])
+			issueLeads = scoreOf(issues[0]) > scoreOf(pulls[0])
 		}
-		leftTime, leftErr := time.Parse(time.RFC3339, results[i].LastActivityAt)
-		rightTime, rightErr := time.Parse(time.RFC3339, results[j].LastActivityAt)
-		if leftErr == nil && rightErr == nil && !leftTime.Equal(rightTime) {
-			return leftTime.After(rightTime)
+		if issueLeads {
+			merged, issues = append(merged, issues[0]), issues[1:]
+		} else {
+			merged, pulls = append(merged, pulls[0]), pulls[1:]
 		}
-		if results[i].LastActivityAt != results[j].LastActivityAt {
-			return results[i].LastActivityAt > results[j].LastActivityAt
-		}
-		return results[i].key.sortKey() < results[j].key.sortKey()
-	})
+	}
+	return append(append(merged, pulls...), issues...)
+}
+
+// listRecency is the activity time item lists order by: the later of provider
+// activity and any workspace activity the list counted.
+func listRecency(lastActivityAt, workspaceRecencyAt time.Time) time.Time {
+	if workspaceRecencyAt.After(lastActivityAt) {
+		return workspaceRecencyAt
+	}
+	return lastActivityAt
 }
 
 func scoreOf(result searchResult) float32 {

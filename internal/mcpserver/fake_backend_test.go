@@ -10,12 +10,17 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func (b *fakeBackend) DispatchStore() DispatchStore { return b.dispatchStore }
+
 type fakeBackend struct {
+	lookupWorkspacesFn           func(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
+	allAgentSessionsFn           func(context.Context) ([]WorkspaceAgentReports, error)
+	dispatchStore                DispatchStore
 	kataTargetsAvailableFn       func() bool
 	addWorkspaceTargetFn         func(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	listWorkspaceTargetsFn       func(context.Context, string) (WorkspaceTargets, error)
 	removeWorkspaceTargetFn      func(context.Context, string, string, int64) error
-	listRepositoriesFn           func(context.Context) ([]RepositorySummary, error)
+	listRepositoriesFn           func(context.Context, RepositoryListOptions) ([]RepositorySummary, error)
 	resolveRepositoryRouteFn     func(context.Context, RepositoryIdentity) (RepositoryIdentity, error)
 	listActivityFn               func(context.Context, ActivityQuery) (ActivityPage, error)
 	listPullsFn                  func(context.Context, ItemListQuery) ([]Pull, error)
@@ -97,9 +102,9 @@ func (b *fakeBackend) ImportWorklist(ctx context.Context, fragment string) (Work
 	return WorklistImportResult{}, nil
 }
 
-func (b *fakeBackend) ListRepositories(ctx context.Context) ([]RepositorySummary, error) {
+func (b *fakeBackend) ListRepositories(ctx context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
 	if b.listRepositoriesFn != nil {
-		return b.listRepositoriesFn(ctx)
+		return b.listRepositoriesFn(ctx, opts)
 	}
 	return nil, nil
 }
@@ -307,4 +312,18 @@ func (b *fakeBackend) RemoveWorkspaceTarget(ctx context.Context, id, kind string
 		return b.removeWorkspaceTargetFn(ctx, id, kind, targetID)
 	}
 	return nil
+}
+
+func (b *fakeBackend) LookupWorkspaces(ctx context.Context, item ItemIdentity) (WorkspaceLookupResult, error) {
+	if b.lookupWorkspacesFn != nil {
+		return b.lookupWorkspacesFn(ctx, item)
+	}
+	return WorkspaceLookupResult{Item: item, Matches: []WorkspaceMatch{}}, nil
+}
+
+func (b *fakeBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]WorkspaceAgentReports, error) {
+	if b.allAgentSessionsFn != nil {
+		return b.allAgentSessionsFn(ctx)
+	}
+	return nil, nil
 }

@@ -4,6 +4,96 @@ Notable changes across Kenn Forge releases. Full release archives, checksums,
 and release notes are published on
 [GitHub Releases](https://github.com/kenn-io/forge/releases).
 
+## Unreleased
+
+### New features
+
+- **Pinned query filters across list views.** Save reusable search queries
+  (`[[pinned_filters]]` in `config.toml`, synced from hub to spokes) as
+  clickable chips below the search box in Pulls, Issues, Activity, Workspaces,
+  Worklists, Focus, and phone views; single non-negated tokens cycle off,
+  required, and excluded, while negated or multi-term queries toggle off and
+  required. Active chip states and typed list search queries persist per view
+  in the browser. See
+  [Follow activity](workflows/activity.md#choose-the-right-view) and
+  [Pinned query filters](configuration.md#pinned-query-filters).
+- **Add an untracked repository from its pull request or issue page.** Opening
+  a pull request or issue in an untracked repository offers **Add** in place,
+  and clicking an untracked reference in a comment offers **Add and open**,
+  starting sync and opening the item under its current repository name.
+- **Add per-organization GitHub tokens in Settings.** Under **Settings →
+  Accounts** (or directly from status bar and team picker prompts), save or
+  replace a token for a single `github.com` organization without editing
+  `config.toml` by hand; changes apply after a restart, while GitHub Enterprise
+  still uses `[[github_owner_tokens]]` in TOML. See
+  [GitHub credentials by owner](configuration.md#github-credentials-by-owner).
+- **Systemd credentials for GitHub App keys and fleet enrollment secrets.** Use
+  `private_key_credential` in `[[github_apps]]` and
+  `enrollment_secret_credential` in `[fleet.hub]` and
+  `[[fleet.declared_spokes]]` with systemd `LoadCredential=` in sandboxed user
+  services (mutually exclusive with the corresponding file-path key; replacing
+  a credential requires restarting the systemd service rather than **Restart
+  now** in Settings). See [Credentials](configuration.md#credentials).
+- **Point Forge at a named embedding server from the CLI.** Run
+  `kenn-forge embeddings local --embedding-server URL --embedding-model MODEL --embedding-dimensions N`
+  (all three flags are required together) to switch to a custom embedding
+  server and re-enable search by meaning if it was turned off. When configured
+  through `--embedding-server` or a shared embedding server choice, Forge also
+  supplies known models' query and document prefixes automatically. See
+  [Set up local embeddings](commands.md#set-up-local-embeddings).
+- **Add pull request and issue comments to an open T3 Code chat.** Selecting
+  **Add to chat** on a comment targets the last focused open chat (ACP or T3
+  Code); when a T3 Code chat is focused (requires T3 Code v0.1.16 or later), it
+  inserts a T3 Code comment chip (up to 16,000 characters) into the draft
+  without sending it. See
+  [Work in local sessions](workflows/workspaces.md#use-the-workspace-view).
+- **Inspect overdue sync items from the status bar.** Click the overdue count
+  in the status bar to see which pull requests and issues are overdue for
+  refresh, their last check, and why they are waiting (such as sync budget or
+  rate-limit reset times). See
+  [Repositories do not sync](troubleshooting.md#repositories-do-not-sync).
+- **Richer workspace and triage metadata in the CLI and MCP companion.** Added
+  `kenn-forge workspaces targets ID` and
+  `kenn-forge workspaces agent-sessions ID`, and compact `kenn-forge pulls`
+  and `kenn-forge issues` summaries now include linked workspace ID, status,
+  and reported `agent_state`. Over MCP, triage tools surface linked workspace
+  `agent_state` (including in `kenn_forge_search_items`),
+  `kenn_forge_get_item_context` returns `platform_external_id` and accepts
+  `include_review_evidence` for cached pull request review threads,
+  `kenn_forge_get_item_diff` returns `diff_head_sha`, `diff_base_sha`,
+  `merge_base_sha`, and `diff_file.sha256`, and
+  `kenn_forge_list_workspace_targets` accepts `item` outside ACP sessions to
+  find local workspaces linked to a pull request or issue. See
+  [Commands](commands.md#query-and-sync-data) and
+  [Kenn Forge MCP](kenn-forge-mcp.md#review-workflow).
+
+### Bug fixes
+
+- **GitLab merge request CI status now uses the merge request's own head
+  pipeline.** A passing tag pipeline on the same commit no longer masks a
+  failing merge request pipeline or lets **Merge after CI** merge on a wrong
+  status; `canceling` and `waiting_for_callback` now count as pending instead
+  of passing, and merge trains that squash, rebase, or fast-forward show no CI
+  while running.
+- **Connecting accounts and reading home-directory token files now work in
+  sandboxed systemd user services.** Fixes the account-connection and token
+  read failures introduced by stricter secret-file checks; data directories
+  outside the home directory remain refused. See
+  [Credentials](configuration.md#credentials).
+- **Non-GitHub repository owner and namespace matching is now
+  case-insensitive.** Entering a GitLab group, subgroup, or username, or a
+  Forgejo or Gitea owner, with different letter casing no longer returns zero
+  repositories in previews or `config.toml` wildcards, and GitLab subgroup
+  previews stay scoped to the requested subgroup.
+- **T3 Code on Windows discovers installed launchers without shell `PATH` and
+  connects embedded chats over the desktop WebSocket bridge.** Fixes T3 Code
+  failing to launch or load embedded chats on Windows when Forge starts outside
+  a shell or inside a desktop host. See
+  [Continue an agent you started elsewhere](workflows/workspaces.md#continue-an-agent-you-started-elsewhere).
+- **Managed bare clones compact automatically and close reachability file
+  descriptors.** Prevents long-running daemons from accumulating uncompacted
+  packfiles, multi-gigabyte clone growth, and leaked file descriptors.
+
 ## [v0.12.0](https://github.com/kenn-io/forge/releases/tag/v0.12.0) (2026-12-14)
 
 ### Breaking changes and upgrade notes

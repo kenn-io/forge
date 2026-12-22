@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Agent Bootstrap"
+description: "Guidance for committed repository hooks that bootstrap frontend dependencies at session start."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-29T14:17:55Z" }
+---
+
 # Agent Bootstrap
 
 Use this document only for committed repository hooks that bootstrap frontend

@@ -45,6 +45,10 @@ func (s *Syncer) reconcileMergedActorEvents(
 	repo RepoRef,
 	repoID int64,
 ) {
+	// Bitbucket Data Center never names who merged a pull request.
+	if repoPlatform(repo) == platform.KindBitbucket && repoHost(repo) != platform.DefaultBitbucketHost {
+		return
+	}
 	now := s.nowUTC()
 	since := now.Add(-mergedActorBackfillWindow)
 	cursor, ready := s.mergedActorSweepCursor(repoID, now)

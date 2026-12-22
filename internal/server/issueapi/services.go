@@ -30,6 +30,7 @@ type ListQuery struct {
 	Unassigned     bool
 	ReferencedByPR bool
 	Text           string
+	TitleContains  string
 	Semantic       bool
 	Assignee       string
 	Limit          int
@@ -93,7 +94,7 @@ func (s *Handler) ListProviderService(
 		NotInvolvesMe: req.NotInvolvesMe, Assigned: req.Assigned, NotReferencedByPR: req.NotReferencedByPR,
 		Labels: req.Labels, ExcludeLabels: req.ExcludeLabels, HideBots: req.HideBots,
 		HasWorkspace: req.HasWorkspace, NoWorkspace: req.NoWorkspace,
-		Numbers: req.Numbers, Q: req.Text, Semantic: req.Semantic, Assignee: req.Assignee, Limit: req.Limit, Offset: req.Offset,
+		Numbers: req.Numbers, Q: req.Text, TitleContains: req.TitleContains, Semantic: req.Semantic, Assignee: req.Assignee, Limit: req.Limit, Offset: req.Offset,
 	}, nil)
 	if err != nil {
 		return nil, err

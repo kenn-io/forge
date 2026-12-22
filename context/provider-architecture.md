@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Provider Architecture"
+description: "Guidance for adding a provider or changing provider boundaries, capabilities, head binding, route policy, or landed-work evidence."
+generated: { by: human:rodboev, at: "2026-12-05T22:32:18Z" }
+---
+
 # Provider Architecture
 
 Use this document when adding a provider or changing provider boundaries,

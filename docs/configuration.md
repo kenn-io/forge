@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Configuration"
+description: "Configure repositories, credentials, modes, and advanced Kenn Forge options."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
+---
+
 # Configuration
 
 Kenn Forge reads its configuration from `~/.kenn/forge/config.toml`. To move
@@ -543,6 +550,30 @@ requests of its own; notifications already saved stay in Activity, and marking
 one read or done still reaches the provider. Both keys apply after a restart.
 The older `enabled` key is ignored.
 
+## Pinned query filters
+
+Save reusable search tokens or expressions as clickable filter chips across
+Pulls, Issues, Activity, Workspaces, Worklists, Focus, and phone views:
+
+```toml
+[[pinned_filters]]
+query = "@acme"
+
+[[pinned_filters]]
+query = "!@dependabot[bot]"
+label = "No bots"
+```
+
+Each entry requires a non-empty `query` and accepts an optional display
+`label`. Queries must be unique case-insensitively and cannot contain unclosed
+quotes or trailing `!` or `NOT` operators. Single non-negated tokens cycle
+between off, required, and excluded; negated or multi-term queries toggle
+between off and required.
+
+In a fleet, `[[pinned_filters]]` lives on the hub and syncs to spokes with
+other hub-owned settings, while each view's active chip states stay in browser
+local storage. Changes apply without restarting Forge.
+
 ## App modes
 
 ```toml
@@ -651,7 +682,10 @@ If a new server uses different weights under the same model name and
 dimensions, Forge keeps the existing index; stop Forge, remove `semantic.db`
 from its data directory, and restart Forge to rebuild it.
 
-To configure an endpoint yourself, for example Ollama:
+To configure an endpoint yourself, for example Ollama, edit `config.toml` or
+run `kenn-forge embeddings local` with `--embedding-server`,
+`--embedding-model`, and `--embedding-dimensions` (all three flags are required
+together; this also clears `search_by_meaning_off` if set):
 
 ```toml
 [embeddings]
@@ -662,7 +696,11 @@ document_prefix = "search_document: "
 query_prefix = "search_query: "
 ```
 
-You must set `base_url`, `model`, and `dims` together. For a hosted provider,
+You must set `base_url`, `model`, and `dims` together. When configured through
+a shared embedding server choice or
+`kenn-forge embeddings local --embedding-server ...`, Forge sets `input_type`
+and supplies known models' query and document prefixes automatically (sending
+plain text for unknown models). For a hosted provider,
 set `api_key` to the key itself, `{ env = "NAME" }`, or `{ file = "PATH" }`.
 Forge accepts plaintext HTTP only for loopback unless
 `trust_private_network = true`. Optional `batch_size`, `timeout_seconds`,

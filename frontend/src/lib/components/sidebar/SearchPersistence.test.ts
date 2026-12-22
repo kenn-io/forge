@@ -17,6 +17,7 @@ async function resetRuntime() {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   await resetRuntime();
   localStorage.clear();
   vi.unstubAllGlobals();
@@ -90,5 +91,77 @@ it.each([
     await mountFresh();
     expect(searchbox().value).toBe("");
     await waitFor(() => expect(queries).toEqual([null]));
+  },
+);
+
+it.each([
+  [false, "sidebar"],
+  [true, "sidebar"],
+  [false, "focus"],
+  [true, "focus"],
+] as const)(
+  "cancels pending debounced search and clears persisted query when pinning typed search, issues=%s, presentation=%s",
+  async (issues, presentation) => {
+    const surface = issues ? "issues" : "pulls";
+    const endpoint = issues ? "/api/v1/issues" : "/api/v1/pulls";
+    vi.stubGlobal(
+      "fetch",
+      createMockApiFetch([
+        ({ method, url, bodyText }) => {
+          if (method === "PUT" && url.pathname === "/api/v1/settings") {
+            const body = JSON.parse(bodyText || "{}") as { pinned_filters?: unknown[] };
+            return Response.json({
+              pinned_filters: body.pinned_filters ?? [],
+              provider_settings_loaded: true,
+            });
+          }
+          if (url.pathname === endpoint) return Response.json([]);
+          return undefined;
+        },
+      ]).fetch,
+    );
+    let stores!: ReturnType<typeof createAppStores>["stores"];
+    const mountFresh = async () => {
+      await resetRuntime();
+      runtime = makeAppRuntime();
+      ({ stores } = createAppStores({ runtime }));
+      stores.settings.setPinnedFilters([], true);
+      return render(Harness, {
+        props: { runtime, issues, presentation },
+        context: new Map<symbol, unknown>([
+          [STORES_KEY, stores],
+          [NAVIGATE_KEY, vi.fn()],
+          [SIDEBAR_KEY, { toggleSidebar: vi.fn() }],
+          [HOST_STATE_KEY, {}],
+        ]),
+      });
+    };
+    const searchbox = () =>
+      screen.getByRole<HTMLInputElement>("searchbox", { name: issues ? "Search issues" : "Search PRs" });
+    const storeQuery = () => (issues ? stores.issues.getIssueSearchQuery() : stores.pulls.getSearchQuery());
+
+    await mountFresh();
+    vi.useFakeTimers();
+
+    await fireEvent.input(searchbox(), { target: { value: "@acme" } });
+    expect(readSearchFilter(surface)).toBe("@acme");
+    expect(storeQuery()).toBeUndefined();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(searchbox().value).toBe("");
+    expect(storeQuery()).toBeUndefined();
+    expect(readSearchFilter(surface)).toBeUndefined();
+
+    // Advance past the 300ms debounce so an uncancelled timer would restore "@acme".
+    await vi.advanceTimersByTimeAsync(350);
+    expect(storeQuery()).toBeUndefined();
+    expect(readSearchFilter(surface)).toBeUndefined();
+
+    vi.useRealTimers();
+    await mountFresh();
+    expect(searchbox().value).toBe("");
   },
 );

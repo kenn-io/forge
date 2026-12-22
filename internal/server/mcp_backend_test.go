@@ -23,11 +23,48 @@ import (
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
+
+func TestMCPRepositoryListingOnHubAndSpoke(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	hub, database, _ := setupTestServer(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 7)
+	hidden, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("git.example.test", "acme", "widget"))
+	require.NoError(err)
+	require.NoError(database.SetRepoHiddenFromUI(t.Context(), hidden, true))
+
+	var paths []string
+	spoke := &Server{providerSource: &spokeapi.HubProviderSource{Client: providerPlaneClientFunc(func(
+		_ context.Context, scope federationauth.Scope, req *http.Request,
+	) (*http.Response, error) {
+		require.Equal(federationauth.ScopeProviderRead, scope)
+		paths = append(paths, req.URL.Path)
+		return testutil.DoJSON(t, hub, req.Method, req.URL.RequestURI(), nil).Result(), nil
+	})}}
+	want := mcpserver.RepositoryIdentity{
+		Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget")),
+		Owner: "acme", Name: "widget", RepoPath: "acme/widget",
+	}
+	for _, srv := range []*Server{hub, spoke} {
+		backend := srv.MCPBackend()
+		rows, err := backend.ListRepositories(t.Context(), mcpserver.RepositoryListOptions{})
+		require.NoError(err)
+		assert.Equal([]mcpserver.RepositorySummary{{Repository: want}}, rows)
+		rows, err = backend.ListRepositories(t.Context(), mcpserver.RepositoryListOptions{IncludeSummaries: true})
+		require.NoError(err)
+		require.Len(rows, 1)
+		assert.Equal(want, rows[0].Repository)
+		assert.Equal(1, rows[0].OpenPRCount)
+	}
+	assert.Equal([]string{"/api/v1/repos", "/api/v1/repos/summary"}, paths)
+}
 
 func TestExecutionWorkerMCPOperationsReportUnavailable(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
@@ -51,7 +88,7 @@ func TestExecutionWorkerMCPOperationsReportUnavailable(t *testing.T) {
 	issue.Type = "issue"
 	operations := map[string]func() error{
 		"list repositories": func() error {
-			_, err := backend.ListRepositories(t.Context())
+			_, err := backend.ListRepositories(t.Context(), mcpserver.RepositoryListOptions{})
 			return err
 		},
 		"list pulls": func() error {
@@ -412,4 +449,113 @@ func TestMCPBackendRejectsIDWhoseRouteWasReusedByAnotherRepository(t *testing.T)
 	require.ErrorAs(err, &backendErr)
 	assert.Equal("not_found", backendErr.Kind)
 	assert.Equal(string(httpapi.CodeRepoNotFound), backendErr.Code)
+}
+
+func TestWorkspaceLookupVisibility(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	database := dbtest.Open(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 42)
+	serverfake.SeedIssue(t, database, "acme", "widget", 42, "open")
+	serverfake.SeedWorkspace(t, database, "owner", "acme", "widget", db.WorkspaceItemTypePullRequest, 42)
+	serverfake.SeedWorkspace(t, database, "issue", "acme", "widget", db.WorkspaceItemTypeIssue, 42)
+	repo, err := database.GetRepoByIdentity(ctx, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	require.NotNil(repo)
+	srv := New(database, nil, nil, "/", nil, ServerOptions{DisableWorkspaceBackgroundMonitors: true})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	backend := srv.MCPBackend()
+	item := mcpserver.ItemIdentity{
+		Type: "pr", Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", Number: 42, RepoKey: repo.Key,
+	}
+	renamed := db.GitHubRepoIdentity("github.com", "acme", "gadget")
+	renamed.Key = repo.Key
+	_, err = database.ObserveRepository(ctx, renamed)
+	require.NoError(err)
+	got, err := backend.LookupWorkspaces(ctx, item)
+	require.NoError(err)
+	require.Len(got.Matches, 1)
+	assert.Equal("owner", got.Matches[0].WorkspaceID)
+	assert.Equal("gadget", got.Item.Name)
+
+	item.Type = "issue"
+	got, err = backend.LookupWorkspaces(ctx, item)
+	require.NoError(err)
+	require.Len(got.Matches, 1)
+	assert.Equal("issue", got.Matches[0].WorkspaceID)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = backend.LookupWorkspaces(cancelled, item)
+	require.Error(err)
+
+	now := time.Now().UTC()
+	_, err = database.WriteDB().ExecContext(ctx, `
+		INSERT INTO forge_archive_items (repo_id,item_type,item_number,provider_item_id,
+			provider_created_at,provider_updated_at,lifecycle_state)
+		VALUES (?, 'issue', 42, 'issue-42', ?, ?, 'removed_upstream')`, repo.ID, now, now)
+	require.NoError(err)
+	_, err = backend.LookupWorkspaces(ctx, item)
+	var lookupErr *mcpserver.Error
+	require.ErrorAs(err, &lookupErr)
+	assert.Equal(string(httpapi.CodeNotFound), lookupErr.Code)
+	renamed.Key = platform.RepositoryIDKey(1002)
+	_, err = database.ObserveRepository(ctx, renamed)
+	require.NoError(err)
+	item.Type = "pr"
+	item.Name = "gadget"
+	_, err = backend.LookupWorkspaces(ctx, item)
+	require.ErrorAs(err, &lookupErr)
+	assert.Equal(string(httpapi.CodeRepoNotFound), lookupErr.Code)
+}
+
+func TestWorkspaceLookupRejectsChangedHubIdentity(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	database := dbtest.Open(t)
+	serverfake.SeedWorkspace(t, database, "owner", "acme", "widget", db.WorkspaceItemTypePullRequest, 42)
+	serverfake.SeedWorkspace(t, database, "related", "acme", "widget", db.WorkspaceItemTypeIssue, 7)
+	_, err := database.SetWorkspaceAssociatedPRNumberIfNull(t.Context(), "related", 42)
+	require.NoError(err)
+	item := mcpserver.ItemIdentity{
+		Type: "pr", Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", Number: 42,
+		RepoKey: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget")),
+	}
+	key := platform.RepositoryIDKey(1002)
+	reads := 0
+	source := &spokeapi.HubProviderSource{Db: database, Client: providerPlaneClientFunc(func(
+		_ context.Context, scope federationauth.Scope, request *http.Request,
+	) (*http.Response, error) {
+		reads++
+		require.Equal(federationauth.ScopeProviderRead, scope)
+		require.Equal(http.MethodGet, request.Method)
+		require.Equal("/api/v1/host/github.com/pulls/github/acme/widget/42", request.URL.Path)
+		encoded, err := json.Marshal(map[string]any{
+			"merge_request": map[string]any{"number": 42},
+			"repo":          httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: key, Owner: "acme", Name: "widget"},
+		})
+		require.NoError(err)
+		return &http.Response{
+			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(bytes.NewReader(encoded)), Request: request,
+		}, nil
+	})}
+	handler := workspaceapi.New(workspaceapi.Deps{DB: database, WorkspaceTargetSource: source, EnrichmentDisabled: true})
+	t.Cleanup(func() { require.NoError(handler.Shutdown(context.WithoutCancel(t.Context()))) })
+	srv := &Server{db: database, providerSource: source, workspaceAPI: handler}
+	got, err := srv.MCPBackend().LookupWorkspaces(t.Context(), item)
+	var backendErr *mcpserver.Error
+	require.ErrorAs(err, &backendErr)
+	assert.Equal(string(httpapi.CodeUpstreamError), backendErr.Code)
+	assert.Empty(got.Matches)
+	key = item.RepoKey
+	got, err = srv.MCPBackend().LookupWorkspaces(t.Context(), item)
+	require.NoError(err)
+	assert.Equal([]mcpserver.WorkspaceMatch{
+		{WorkspaceID: "owner", Status: "ready", Roles: []string{"owner"}},
+		{WorkspaceID: "related", Status: "ready", Roles: []string{"branch"}},
+	}, got.Matches)
+	assert.Equal(2, reads)
 }

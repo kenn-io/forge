@@ -2,6 +2,7 @@
   import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "./shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
@@ -242,7 +243,8 @@
   }
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
-  const includedSearchTeams = $derived(parseSearchQuery(activity.getActivitySearch() ?? "").includeTeams);
+  const effectiveSearch = $derived(activity.getEffectiveActivitySearch?.() ?? activity.getActivitySearch() ?? "");
+  const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activity.getActivityItems() }));
 
   const labelIndex = $derived(activityLabelIndex(activity));
@@ -299,7 +301,7 @@
   const activityLabelChoices = rememberedLabelChoices(
     () => labelIndex.subjects,
     activity.getLabelFilters,
-    () => JSON.stringify([activity.getTimeRange(), activity.getActivityState(), activity.getActivitySearch(), getGlobalRepo()]),
+    () => JSON.stringify([activity.getTimeRange(), activity.getActivityState(), effectiveSearch, getGlobalRepo()]),
   );
   const labelChoices = $derived(activityLabelChoices());
 
@@ -512,6 +514,17 @@
       />
     </div>
   </div>
+  <PinnedFilterStrip
+    surface="activity"
+    searchText={searchInput}
+    onchange={() => activity.loadActivity()}
+    onclearsearch={() => {
+      searchDebounce.cancel();
+      searchInput = "";
+      activity.setActivitySearch(undefined);
+      activity.syncToURL();
+    }}
+  />
 
   {#if activity.getActivityError()}
     {#if !failedLoad}

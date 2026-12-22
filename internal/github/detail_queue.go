@@ -403,6 +403,9 @@ func (s *Syncer) buildDetailQueueItems(
 			// Counting it re-read every conflicted pull request on every pass.
 			ciHadPending = ciHasReportedPending(pr.CIChecksJSON)
 		}
+		if repo.Platform == "github" && ciRulesUnread(&pr) {
+			ciHadPending = true
+		}
 		mergeabilityPending := repo.Platform == "github" &&
 			(pr.MergeableState == "" || pr.MergeableState == "unknown")
 		items = append(items, QueueItem{

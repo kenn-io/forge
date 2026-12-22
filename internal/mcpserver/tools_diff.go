@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -35,11 +34,15 @@ type diffFileRow struct {
 }
 
 type diffFileHandle struct {
-	Path  string `json:"path"`
-	Bytes int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+	Path   string `json:"path"`
+	Bytes  int64  `json:"bytes"`
 }
 
 type getItemDiffOutput struct {
+	DiffHeadSHA    string          `json:"diff_head_sha"`
+	DiffBaseSHA    string          `json:"diff_base_sha"`
+	MergeBaseSHA   string          `json:"merge_base_sha"`
 	Stale          bool            `json:"stale"`
 	TotalAdditions int             `json:"total_additions"`
 	TotalDeletions int             `json:"total_deletions"`
@@ -94,14 +97,17 @@ func (s *Server) getItemDiff(ctx context.Context, in getItemDiffInput) (getItemD
 	if err != nil {
 		return getItemDiffOutput{}, &Error{Kind: "internal_error", Message: "write diff file: " + err.Error()}
 	}
-	out.DiffFile = &diffFileHandle{Path: path, Bytes: size}
+	out.DiffFile = &diffFileHandle{Path: path, Bytes: size, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
 	return out, nil
 }
 
 func diffOutputFromFiles(resp Diff) getItemDiffOutput {
 	out := getItemDiffOutput{
-		Stale: resp.Stale,
-		Files: make([]diffFileRow, 0, len(resp.Files)),
+		DiffHeadSHA:  resp.SHAs.DiffHeadSHA,
+		DiffBaseSHA:  resp.SHAs.DiffBaseSHA,
+		MergeBaseSHA: resp.SHAs.MergeBaseSHA,
+		Stale:        resp.Stale,
+		Files:        make([]diffFileRow, 0, len(resp.Files)),
 	}
 	for _, file := range resp.Files {
 		out.TotalAdditions += file.Additions
@@ -136,77 +142,15 @@ func (s *Server) diffStore() (*diffFileStore, error) {
 func serializeDiffPatches(files []DiffFile) ([]byte, error) {
 	var buf bytes.Buffer
 	for _, file := range files {
-		patch := file.Patch
-		if patch == "" {
-			patch = synthesizeDiffEvidence(file)
-		}
-		if buf.Len()+len(patch) > maxMCPDiffFileBytes {
+		if buf.Len()+len(file.Patch) > maxMCPDiffFileBytes {
 			return nil, &Error{
 				Kind:    "diff_too_large",
 				Message: "diff is too large for MCP temp-file handoff; use a local checkout",
 			}
 		}
-		buf.WriteString(patch)
+		buf.WriteString(file.Patch)
 	}
 	return buf.Bytes(), nil
-}
-
-func synthesizeDiffEvidence(file DiffFile) string {
-	oldPath := file.OldPath
-	if oldPath == "" {
-		oldPath = file.Path
-	}
-	var buf strings.Builder
-	fmt.Fprintf(
-		&buf, "diff --git %s %s\n",
-		diffPatchPath("a/"+oldPath), diffPatchPath("b/"+file.Path),
-	)
-	switch file.Status {
-	case "renamed":
-		fmt.Fprintf(
-			&buf, "rename from %s\nrename to %s\n",
-			diffPatchPath(oldPath), diffPatchPath(file.Path),
-		)
-	case "copied":
-		fmt.Fprintf(
-			&buf, "copy from %s\ncopy to %s\n",
-			diffPatchPath(oldPath), diffPatchPath(file.Path),
-		)
-	}
-	if file.IsBinary {
-		binaryOldPath := "a/" + oldPath
-		binaryNewPath := "b/" + file.Path
-		if file.Status == "added" {
-			binaryOldPath = "/dev/null"
-		}
-		if file.Status == "deleted" {
-			binaryNewPath = "/dev/null"
-		}
-		fmt.Fprintf(
-			&buf, "Binary files %s and %s differ\n",
-			diffPatchPath(binaryOldPath), diffPatchPath(binaryNewPath),
-		)
-		return buf.String()
-	}
-	switch file.Status {
-	case "added":
-		fmt.Fprintf(&buf, "--- /dev/null\n+++ %s\n", diffPatchPath("b/"+file.Path))
-	case "deleted":
-		fmt.Fprintf(&buf, "--- %s\n+++ /dev/null\n", diffPatchPath("a/"+oldPath))
-	}
-	return buf.String()
-}
-
-func diffPatchPath(path string) string {
-	if path == "/dev/null" {
-		return path
-	}
-	for _, r := range path {
-		if r == '"' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) {
-			return strconv.Quote(path)
-		}
-	}
-	return path
 }
 
 func diffRouteError(err error) error {

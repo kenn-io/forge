@@ -107,10 +107,12 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 			UserName: "merge-admin",
 			FullName: "Merge Admin",
 		},
+		MergedCommitID: new("cccccccccccccccccccccccccccccccccccccccc"),
 	}, &mergeable)
 	assert.Equal(4, pr.Index)
 	assert.Equal("alice", pr.User.UserName)
 	assert.Equal("merge-admin", pr.MergedBy.UserName)
+	assert.Equal("cccccccccccccccccccccccccccccccccccccccc", pr.MergeCommitSHA)
 	assert.Equal("open", pr.State)
 	assert.True(pr.IsLocked)
 	assert.True(pr.Draft)
@@ -131,6 +133,7 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 		Index: 5,
 	}, nil)
 	assert.Empty(unmergedPR.MergedBy.UserName)
+	assert.Empty(unmergedPR.MergeCommitSHA)
 
 	issue := convertIssue(&giteasdk.Issue{
 		ID:          7,

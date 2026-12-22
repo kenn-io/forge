@@ -101,8 +101,8 @@ test("Closed title search opens an unloaded pull request", async ({ page }) => {
     State: "closed",
   }));
   await routeClosedPaging(page, "/api/v1/pulls", rows, (row, params) => {
-    const title = params.get("title_contains");
-    return title === null || row.Title.includes(title);
+    const query = params.get("title_contains") ?? params.get("q");
+    return query === null || row.Title.includes(query);
   });
   await page.route("**/api/v1/pulls/github/project-a/widgets/201", async (route) => {
     const selected = rows[200]!;

@@ -24,7 +24,7 @@ type GraphQLPR struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	MergedAt          *time.Time
-	MergedBy          *struct{ Login string }
+	MergedBy          *GraphQLActorRef
 	ClosedAt          *time.Time
 	Additions         int
 	Deletions         int
@@ -45,9 +45,7 @@ type GraphQLPR struct {
 	// AutoMergeRequest is set while GitHub auto-merge is enabled.
 	AutoMergeRequest *struct {
 		EnabledAt *time.Time
-		EnabledBy *struct {
-			Login string
-		}
+		EnabledBy *GraphQLActorRef
 	}
 	Labels struct {
 		Nodes []GraphQLLabel
@@ -137,6 +135,7 @@ func (r GraphQLReviewRequest) Login() string {
 }
 
 type GraphQLComment struct {
+	ID                string
 	DatabaseId        int64
 	FullDatabaseId    GraphQLInt64
 	Author            GraphQLActorRef
@@ -192,7 +191,8 @@ type GraphQLReviewThreadComment struct {
 		OID string `graphql:"oid"`
 	}
 	PullRequestReview *struct {
-		DatabaseId int64
+		DatabaseId     int64
+		FullDatabaseId GraphQLInt64
 	}
 	IsMinimized     bool
 	MinimizedReason *githubv4.ReportedContentClassifiers
@@ -202,7 +202,9 @@ type GraphQLReviewThreadComment struct {
 
 type GraphQLReview struct {
 	AuthorAssociation *string
+	ID                string
 	DatabaseId        int64
+	FullDatabaseId    GraphQLInt64
 	Author            GraphQLActorRef
 	Body              string
 	State             string
@@ -350,7 +352,7 @@ type GraphQLAssigneeID struct {
 func (a GraphQLAssignee) Login() string {
 	switch a.Typename {
 	case "Bot":
-		return a.Bot.Login
+		return BotLogin(a.Bot.Login, a.Typename)
 	case "Mannequin":
 		return a.Mannequin.Login
 	case "Organization":
@@ -421,10 +423,21 @@ type GraphQLCheckRunFields struct {
 	CompletedAt *time.Time
 	CheckSuite  struct {
 		DatabaseId int64 `graphql:"databaseId"`
+		Conclusion string
 		CreatedAt  *time.Time
 		App        struct {
 			Name string
 		}
+		// WorkflowRun is nil for a check outside GitHub Actions. GitHub refuses
+		// it, and with it the whole query, to a credential without Actions read
+		// access, so $workflowRuns can leave it out.
+		WorkflowRun *struct {
+			DatabaseId int64 `graphql:"databaseId"`
+			Event      string
+			Workflow   struct {
+				DatabaseId int64 `graphql:"databaseId"`
+			}
+		} `graphql:"workflowRun @include(if: $workflowRuns)"`
 	}
 }
 
@@ -434,7 +447,10 @@ type GraphQLStatusContextFields struct {
 	TargetURL string `graphql:"targetUrl"`
 }
 
-// BotLogin marks GraphQL bot logins for display.
+// BotLogin returns the login Forge stores for a GraphQL actor. GraphQL omits
+// the "[bot]" suffix that REST reports, and both APIs write the same stored
+// rows, so every actor login read from GraphQL goes through here. ActorLogin is
+// the REST counterpart.
 func BotLogin(login, typename string) string {
 	if typename == "Bot" && !strings.HasSuffix(login, "[bot]") {
 		return login + "[bot]"
@@ -456,7 +472,7 @@ func AdaptPR(gql *GraphQLPR) *gh.PullRequest {
 		Additions:         new(gql.Additions),
 		Deletions:         new(gql.Deletions),
 		ChangedFiles:      gql.ChangedFiles,
-		User:              &gh.User{Login: new(gql.Author.Login), Type: new(gql.Author.Typename)},
+		User:              &gh.User{Login: new(BotLogin(gql.Author.Login, gql.Author.Typename)), Type: new(gql.Author.Typename)},
 		AuthorAssociation: gql.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Head: &gh.PullRequestBranch{
 			Ref: new(gql.HeadRefName),
@@ -486,7 +502,7 @@ func AdaptPR(gql *GraphQLPR) *gh.PullRequest {
 		pr.Merged = new(true)
 	}
 	if gql.MergedBy != nil {
-		pr.MergedBy = &gh.User{Login: new(gql.MergedBy.Login)}
+		pr.MergedBy = &gh.User{Login: new(BotLogin(gql.MergedBy.Login, gql.MergedBy.Typename))}
 	}
 	if gql.ClosedAt != nil {
 		t := gh.Timestamp{Time: *gql.ClosedAt}
@@ -494,8 +510,8 @@ func AdaptPR(gql *GraphQLPR) *gh.PullRequest {
 	}
 	if gql.AutoMergeRequest != nil {
 		am := &gh.PullRequestAutoMerge{}
-		if gql.AutoMergeRequest.EnabledBy != nil && strings.TrimSpace(gql.AutoMergeRequest.EnabledBy.Login) != "" {
-			am.EnabledBy = &gh.User{Login: new(strings.TrimSpace(gql.AutoMergeRequest.EnabledBy.Login))}
+		if enabledBy := gql.AutoMergeRequest.EnabledBy; enabledBy != nil && strings.TrimSpace(enabledBy.Login) != "" {
+			am.EnabledBy = &gh.User{Login: new(BotLogin(strings.TrimSpace(enabledBy.Login), enabledBy.Typename))}
 		}
 		pr.AutoMerge = am
 	}

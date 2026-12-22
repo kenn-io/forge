@@ -182,7 +182,7 @@ func McpWorkspaceRef(ref *workspaceapi.WorkspaceRef) *mcpserver.WorkspaceRef {
 	if ref == nil {
 		return nil
 	}
-	return &mcpserver.WorkspaceRef{ID: ref.ID, Status: ref.Status}
+	return &mcpserver.WorkspaceRef{ID: ref.ID, Status: ref.Status, AgentState: ref.AgentState}
 }
 
 func McpPull(row pullapi.MergeRequestResponse) mcpserver.Pull {
@@ -203,7 +203,7 @@ func McpPull(row pullapi.MergeRequestResponse) mcpserver.Pull {
 		Repository:     RepositoryIdentityFromResponse(row.Repo),
 		Workspace:      McpWorkspaceRef(row.Workspace),
 		DetailLoaded:   row.DetailLoaded, DetailFetchedAt: row.DetailFetchedAt,
-		SearchScore: row.SearchScore,
+		SearchScore: row.SearchScore, WorkspaceRecencyAt: row.WorkspaceRecencyAt,
 	}
 	pull.MergeQueue, pull.MergeQueueRemoval = McpMergeQueue(row.MergeQueue, row.MergeQueueRemoval)
 	if row.Stack != nil {
@@ -260,7 +260,7 @@ func McpIssue(row issueapi.IssueResponse) mcpserver.Issue {
 		Repository:     RepositoryIdentityFromResponse(row.Repo),
 		Workspace:      McpWorkspaceRef(row.Workspace),
 		DetailLoaded:   row.DetailLoaded, DetailFetchedAt: row.DetailFetchedAt,
-		SearchScore: row.SearchScore,
+		SearchScore: row.SearchScore, WorkspaceRecencyAt: row.WorkspaceRecencyAt,
 	}
 }
 
@@ -278,14 +278,17 @@ func IssueServiceIdentity(item mcpserver.ItemIdentity) issueapi.ItemIdentity {
 	}
 }
 
-func McpDiffFiles(files []gitclone.DiffFile) []mcpserver.DiffFile {
+func McpDiffFiles(files []gitclone.DiffFile, includePatches bool) []mcpserver.DiffFile {
 	out := make([]mcpserver.DiffFile, 0, len(files))
 	for _, file := range files {
 		out = append(out, mcpserver.DiffFile{
 			Path: file.Path, OldPath: file.OldPath, Status: file.Status,
 			IsBinary: file.IsBinary, IsGenerated: file.IsGenerated,
-			Additions: file.Additions, Deletions: file.Deletions, Patch: file.Patch,
+			Additions: file.Additions, Deletions: file.Deletions,
 		})
+		if includePatches {
+			out[len(out)-1].Patch = gitclone.BuildPatch(file)
+		}
 	}
 	return out
 }

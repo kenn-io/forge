@@ -997,7 +997,7 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 			w.Header().Set("X-Next-Page", "2")
 			writeJSON(w, `[{"id": 1001, "iid": 7, "project_id": 42, "title": "MR one", "state": "opened", "pipeline": {"id": 501, "status": "running"}}]`)
 		case "/api/v4/projects/42/merge_requests/7":
-			writeJSON(w, `{"id": 1001, "iid": 7, "project_id": 42, "title": "MR detail", "state": "opened", "source_branch": "feature", "target_branch": "main", "sha": "abc", "draft": false, "work_in_progress": true, "pipeline": {"id": 501, "status": "success"}}`)
+			writeJSON(w, `{"id": 1001, "iid": 7, "project_id": 42, "title": "MR detail", "state": "opened", "source_branch": "feature", "target_branch": "main", "sha": "abc", "draft": false, "work_in_progress": true, "pipeline": {"id": 501, "sha": "abc", "status": "success"}}`)
 		case "/api/v4/projects/42/merge_requests/7/discussions":
 			writeJSON(w, `[
 				{"id": "disc1", "notes": [
@@ -1185,6 +1185,86 @@ func TestListCIChecksReturnsEmptyWhenNoPipelineExists(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Empty(t, checks)
+}
+
+// Every case also has a newer passing tag pipeline (102) on the merge request's
+// head commit, which a lookup by commit alone would return.
+func TestListMergeRequestCIChecksUsesTheHeadPipeline(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		mrSHA        string
+		headPipeline string
+		// parents are the parents of commit "built"; reading it is an error when nil.
+		parents []string
+		want    []int64
+	}{
+		{
+			name: "pipeline on the head commit", mrSHA: "head",
+			headPipeline: `{"id": 101, "project_id": 42, "sha": "head", "ref": "refs/merge-requests/7/head", "status": "failed"}`,
+			want:         []int64{101},
+		},
+		{
+			name: "pipeline on the head commit in a fork", mrSHA: "head",
+			headPipeline: `{"id": 101, "project_id": 99, "sha": "head", "ref": "feature", "status": "failed"}`,
+			want:         []int64{101},
+		},
+		{
+			name: "merged results pipeline for the head", mrSHA: "head",
+			headPipeline: `{"id": 101, "project_id": 42, "sha": "built", "ref": "refs/merge-requests/7/merge", "status": "failed"}`,
+			parents:      []string{"base", "head"},
+			want:         []int64{101},
+		},
+		{
+			name: "merged results pipeline for an older head", mrSHA: "head",
+			headPipeline: `{"id": 101, "project_id": 42, "sha": "built", "ref": "refs/merge-requests/7/merge", "status": "success"}`,
+			parents:      []string{"base", "old-head"},
+		},
+		{
+			name: "merged results pipeline for an older head on a target that is now the head", mrSHA: "head",
+			headPipeline: `{"id": 101, "project_id": 42, "sha": "built", "ref": "refs/merge-requests/7/merge", "status": "success"}`,
+			parents:      []string{"head", "old-head"},
+		},
+		{
+			name: "branch pipeline for a commit dropped from the head", mrSHA: "head",
+			headPipeline: `{"id": 101, "project_id": 42, "sha": "built", "ref": "feature", "status": "success"}`,
+			parents:      []string{"head"},
+		},
+		{
+			name: "head moved past the requested commit", mrSHA: "new-head",
+			headPipeline: `{"id": 101, "project_id": 42, "sha": "new-head", "ref": "refs/merge-requests/7/head", "status": "success"}`,
+		},
+		{
+			name: "no head pipeline", mrSHA: "head",
+			headPipeline: `null`,
+			want:         []int64{102},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch path := r.URL.EscapedPath(); {
+				case path == "/api/v4/projects/42/merge_requests/7":
+					writeJSON(w, fmt.Sprintf(`{"iid": 7, "sha": %q, "head_pipeline": %s}`, tc.mrSHA, tc.headPipeline))
+				case path == "/api/v4/projects/42/repository/commits/built" && tc.parents != nil:
+					writeJSON(w, fmt.Sprintf(`{"id": "built", "parent_ids": ["%s"]}`, strings.Join(tc.parents, `", "`)))
+				case path == "/api/v4/projects/42/pipelines" && r.URL.Query().Get("sha") == "head":
+					writeJSON(w, `[{"id": 102, "sha": "head", "ref": "v1.0", "status": "success"}]`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			checks, err := newTestClient(t, server.URL).ListMergeRequestCIChecks(t.Context(), platform.RepoRef{
+				Platform: platform.KindGitLab, Host: "gitlab.example.com", Key: platform.RepositoryIDKey(42),
+			}, 7, "head")
+			require.NoError(t, err)
+			var got []int64
+			for _, check := range checks {
+				got = append(got, check.PlatformID)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func newTestClient(t *testing.T, serverURL string, opts ...ClientOption) *Client {

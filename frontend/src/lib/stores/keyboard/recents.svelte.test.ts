@@ -278,4 +278,22 @@ describe("recents", () => {
     localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: "nope" }));
     expect(readRecents()).toEqual({ version: 1, items: [] });
   });
+
+  it("persists optional title and state metadata and preserves it across refreshes", () => {
+    writeRecent("pr", ref(42), { title: "Fix retry loop", state: "open" });
+    expect(readRecents().items[0]).toMatchObject({
+      kind: "pr",
+      title: "Fix retry loop",
+      state: "open",
+    });
+
+    // Re-selecting without fresh metadata keeps the cached title and state.
+    writeRecent("pr", ref(42));
+    expect(readRecents().items).toHaveLength(1);
+    expect(readRecents().items[0]).toMatchObject({
+      kind: "pr",
+      title: "Fix retry loop",
+      state: "open",
+    });
+  });
 });

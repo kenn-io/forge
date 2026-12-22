@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -186,7 +187,7 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 		newIssuesCommand(request, fetch, deps.Stdout),
 		newSyncCommand(request),
 		newSimpleGetCommand("stacks", "List detected pull request stacks", "/stacks", nil, request),
-		newWorkspacesCommand(request),
+		newWorkspacesCommand(request, fetch, deps.Stdout),
 		newSimpleGetCommand("rate-limits", "Show provider rate limit status", "/rate-limits", nil, request),
 		newActivityCommand(request),
 	}
@@ -509,7 +510,8 @@ type listFetcher func(context.Context, string, string, url.Values, []string) (cl
 
 type issueSummary struct {
 	generated.RepoSummaryIssueResponse
-	Repo generated.RepositoryRoute `json:"repo"`
+	Workspace *generated.WorkspaceRef   `json:"workspace,omitempty"`
+	Repo      generated.RepositoryRoute `json:"repo"`
 }
 
 type pullSummary struct {
@@ -521,9 +523,9 @@ type pullSummary struct {
 
 func summarizePulls(row generated.MergeRequestResponse) pullSummary {
 	return pullSummary{
-		Number: row.Number,
-		Repo:   generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
-		Title:  row.Title, Author: row.Author, State: string(row.State),
+		Number: row.Number, Workspace: row.Workspace,
+		Repo:  generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
+		Title: row.Title, Author: row.Author, State: string(row.State),
 		LastActivityAt: row.LastActivityAt.UTC().Format(time.RFC3339), URL: row.URL,
 		IsDraft: row.IsDraft, CIStatus: row.CIStatus, ReviewDecision: row.ReviewDecision,
 	}
@@ -531,9 +533,9 @@ func summarizePulls(row generated.MergeRequestResponse) pullSummary {
 
 func summarizeIssues(row generated.IssueResponse) issueSummary {
 	return issueSummary{
-		Number: row.Number,
-		Repo:   generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
-		Title:  row.Title, Author: row.Author, State: row.State,
+		Number: row.Number, Workspace: row.Workspace,
+		Repo:  generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
+		Title: row.Title, Author: row.Author, State: row.State,
 		LastActivityAt: row.LastActivityAt.UTC().Format(time.RFC3339), URL: row.URL,
 	}
 }
@@ -586,6 +588,8 @@ func listSummaries[T, S any](cmd *cobra.Command, fetch listFetcher, stdout io.Wr
 func newPullsCommand(request func(context.Context, string, string, url.Values, []string) error, fetch listFetcher, stdout io.Writer) *cobra.Command {
 	cmd := newSimpleGetCommand("pulls", "List pull and merge requests", "/pulls", addListFlags, request)
 	cmd.Long = "Print summaries. The limit also applies to --full. For get, use a summary's repo and number; add --host PLATFORM_HOST for self-hosted providers."
+	cmd.Example = `  kenn-forge pulls --repo "github|github.com/acme/widgets"
+  kenn-forge pulls --repo "gitlab|gitlab.example.com:8443/group/subgroup/project"`
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		full, _ := cmd.Flags().GetBool("full")
 		if full {
@@ -610,6 +614,8 @@ func newPullsCommand(request func(context.Context, string, string, url.Values, [
 func newIssuesCommand(request func(context.Context, string, string, url.Values, []string) error, fetch listFetcher, stdout io.Writer) *cobra.Command {
 	cmd := newSimpleGetCommand("issues", "List issues", "/issues", addIssueListFlags, request)
 	cmd.Long = "Print summaries. The limit also applies to --full. For get, use a summary's repo and number; add --host PLATFORM_HOST for self-hosted providers."
+	cmd.Example = `  kenn-forge issues --repo "github|github.com/acme/widgets"
+  kenn-forge issues --repo "gitlab|gitlab.example.com:8443/group/subgroup/project"`
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		full, _ := cmd.Flags().GetBool("full")
 		if full {
@@ -644,17 +650,24 @@ func newSyncCommand(request func(context.Context, string, string, url.Values, []
 	return cmd
 }
 
-func newWorkspacesCommand(request func(context.Context, string, string, url.Values, []string) error) *cobra.Command {
+func newWorkspacesCommand(request func(context.Context, string, string, url.Values, []string) error, fetch listFetcher, stdout io.Writer) *cobra.Command {
 	cmd := newSimpleGetCommand("workspaces", "List kenn-forge workspaces", "/workspaces", nil, request)
-	get := &cobra.Command{
-		Use:   "get ID",
-		Short: "Get one workspace",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return request(cmd.Context(), http.MethodGet, "/workspaces/"+url.PathEscape(args[0]), nil, nil)
-		},
+	read := func(name, short, suffix string) *cobra.Command {
+		return &cobra.Command{
+			Use:   name + " ID",
+			Short: short,
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return request(cmd.Context(), http.MethodGet, "/workspaces/"+url.PathEscape(args[0])+suffix, nil, nil)
+			},
+		}
 	}
-	cmd.AddCommand(get)
+	cmd.AddCommand(
+		read("get", "Get one workspace", ""),
+		read("targets", "List the owning item and tracked targets for a workspace", "/targets"),
+		read("agent-sessions", "List live coding sessions that have reported in a workspace", "/agent-sessions"),
+		newWorkspaceOverlapCommand(fetch, stdout),
+	)
 	return cmd
 }
 
@@ -670,7 +683,7 @@ func addListFlags(cmd *cobra.Command) {
 }
 
 func addIssueListFlags(cmd *cobra.Command) {
-	cmd.Flags().String("repo", "", "filter by owner/name or provider-aware repo key")
+	cmd.Flags().String("repo", "", "filter by provider|host/repo_path; separate multiple repositories with commas")
 	cmd.Flags().String("state", "", "filter by state")
 	cmd.Flags().String("q", "", "search query")
 	cmd.Flags().Bool("starred", false, "only starred items")
@@ -730,7 +743,7 @@ func writeResponse(w io.Writer, format string, body []byte) error {
 	}
 
 	var payload any
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(body, &payload, json.WithUnmarshalers(json.UnmarshalFromFunc(decodeExactInteger))); err != nil {
 		_, writeErr := w.Write(body)
 		return writeErr
 	}
@@ -738,6 +751,24 @@ func writeResponse(w io.Writer, format string, body []byte) error {
 		return encodeJSONLines(w, payload)
 	}
 	return encodeStructured(w, format, payload)
+}
+
+// decodeExactInteger decodes JSON integers into int64. The default for an any
+// target is float64, which rounds integers beyond 2^53.
+func decodeExactInteger(dec *jsontext.Decoder, value *any) error {
+	if dec.PeekKind() != '0' {
+		return errors.ErrUnsupported
+	}
+	number, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if integer, err := number.Int(); err == nil {
+		*value = integer
+		return nil
+	}
+	*value, err = number.Float()
+	return err
 }
 
 func encodeJSONLines(w io.Writer, payload any) error {

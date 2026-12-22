@@ -474,7 +474,7 @@ test.describe("repository source browser", () => {
       const palette = page.getByRole("dialog", { name: "Command palette" });
       await expect(palette).toBeVisible();
       await palette.getByRole("textbox", { name: "Search command palette" }).fill("repo.browser.open");
-      await palette.getByRole("button", { name: /View repository source/ }).click();
+      await palette.getByRole("option", { name: /View repository source/ }).click();
       await readmeLoaded;
 
       const route = new URL(page.url());

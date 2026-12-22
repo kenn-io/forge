@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -131,6 +132,42 @@ func TestOwnerStopWhileRunOwnerReturns(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.Fail("owner did not stop")
 	}
+}
+
+func TestOwnerFullQueueClosesStreamWithoutInventingExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := &owner{
+			processExited: make(chan struct{}),
+			exitCode:      -1,
+			subscribers:   make(map[chan []byte]struct{}),
+		}
+		server, client := net.Pipe()
+		defer client.Close()
+		go o.handleConn(server)
+		require.NoError(t, json.NewEncoder(client).Encode(Request{Type: RequestAttach}))
+		dec := json.NewDecoder(client)
+		var ack Response
+		require.NoError(t, dec.Decode(&ack))
+		require.True(t, ack.OK)
+
+		// The writer can take one chunk before it blocks on the unread pipe.
+		for range 66 {
+			o.broadcast([]byte("output"))
+		}
+		for {
+			var frame Response
+			err := dec.Decode(&frame)
+			if err != nil {
+				require.ErrorIs(t, err, io.EOF)
+				break
+			}
+			require.Equal(t, ResponseOutput, frame.Type)
+		}
+		close(o.processExited)
+		code, exited := o.exitCodeAfterOutputClose()
+		require.True(t, exited)
+		require.Equal(t, -1, code)
+	})
 }
 
 func TestOwnerExitStatusAcrossPTYEOFOrderings(t *testing.T) {

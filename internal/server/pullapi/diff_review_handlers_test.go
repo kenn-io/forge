@@ -169,6 +169,43 @@ func TestMarkdownSuggestionReplacementsSkipsNestedSuggestionFenceInCodeBlock(t *
 	assert.Error(t, err)
 }
 
+func TestMarkdownSuggestionReplacementsMatchesRenderedFence(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "removes the fence indent and keeps nested indentation",
+			body: "  ```suggestion\n  key:\n    child: value\n  ```",
+			want: "key:\n  child: value",
+		},
+		{
+			name: "removes only the spaces a shallower line has",
+			body: "   ```suggestion\n key:\n\nvalue\n   ```",
+			want: "key:\n\nvalue",
+		},
+		{
+			name: "splits a tab that crosses the fence indent",
+			body: "  ```suggestion\n\tone\n \ttwo\n  \tthree\n  ```",
+			want: "  one\n  two\n\tthree",
+		},
+		{
+			name: "keeps indentation under an unindented fence",
+			body: "```suggestion\n  key:\n\tchild  \n```",
+			want: "  key:\n\tchild  ",
+		},
+		{name: "empty fence deletes the lines", body: "```suggestion\n```", want: ""},
+		{name: "one blank line deletes the lines, as on GitHub", body: "```suggestion\r\n\r\n```", want: ""},
+		{name: "two blank lines stay two blank lines", body: "```suggestion\n\n\n```", want: "\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, []string{tt.want}, markdownSuggestionReplacements(tt.body))
+		})
+	}
+}
+
 func TestMarkdownSuggestionReplacementsSkipsNestedSuggestionFenceInIndentedCodeBlock(t *testing.T) {
 	body := strings.Join([]string{
 		"Reviewer explained this with an indented markdown example.",

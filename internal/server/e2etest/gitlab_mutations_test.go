@@ -169,12 +169,21 @@ func setupGitLabMutationServer(
 				"author": {"username": "ada"},
 				"created_at": "2026-06-01T10:00:00Z"
 			}`)
+		case (path == "/api/v4/projects/4242/merge_requests/7/versions" ||
+			path == "/api/v4/projects/acme%2Fwidget/merge_requests/7/versions") &&
+			r.Method == http.MethodGet:
+			writeGitLabJSON(w, `[{
+				"head_commit_sha": "head-sha",
+				"base_commit_sha": "base-sha",
+				"start_commit_sha": "target-sha"
+			}]`)
 		case (path == "/api/v4/projects/4242/merge_requests/7/draft_notes" ||
 			path == "/api/v4/projects/acme%2Fwidget/merge_requests/7/draft_notes") &&
 			r.Method == http.MethodPost:
 			writeGitLabJSON(w, `{
 				"id": 55,
 				"note": "draft note",
+				"line_code": "abc_0_42",
 				"author": {"username": "ada"},
 				"created_at": "2026-06-01T10:00:00Z"
 			}`)

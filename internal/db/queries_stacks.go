@@ -39,6 +39,28 @@ func (d *DB) ListOpenPRsForStackDetection(ctx context.Context, repoID int64) ([]
 	return d.listPRsForStacks(ctx, repoID, stackOpenIndexHint, stackOpenFilter, "")
 }
 
+// ListHeadCloneURLsForStackDetection returns each lowercased head clone URL
+// spelling stored for a repository's open and merged pull requests.
+func (d *DB) ListHeadCloneURLsForStackDetection(ctx context.Context, repoID int64) ([]string, error) {
+	rows, err := d.roQueryContext(ctx, `
+		SELECT DISTINCT lower(head_repo_clone_url)
+		FROM forge_merge_requests `+stackHeadsIndexHint+`
+		WHERE repo_id = ? AND state IN ('open', 'merged')`, repoID)
+	if err != nil {
+		return nil, fmt.Errorf("list head clone urls for stack detection: %w", err)
+	}
+	defer rows.Close()
+	var urls []string
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, fmt.Errorf("scan head clone url for stack detection: %w", err)
+		}
+		urls = append(urls, url)
+	}
+	return urls, rows.Err()
+}
+
 // ListPRsForStackDetectionByHeads returns complete open/merged head groups.
 func (d *DB) ListPRsForStackDetectionByHeads(ctx context.Context, repoID int64, cloneURLs, branches []string) ([]MergeRequest, error) {
 	if len(cloneURLs) == 0 || len(branches) == 0 {

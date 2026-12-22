@@ -681,6 +681,7 @@ func (s *Handlers) ObserveProviderSettingsRepositories(
 func SplitSettingsUpdate(
 	update spokeapi.UpdateSettingsRequest,
 ) (provider spokeapi.UpdateSettingsRequest, local spokeapi.UpdateSettingsRequest) {
+	provider.PinnedFilters = update.PinnedFilters
 	provider.Activity = update.Activity
 	provider.Detail = update.Detail
 	provider.Sync = update.Sync
@@ -701,7 +702,7 @@ func SplitSettingsUpdate(
 }
 
 func HasSettingsUpdate(update spokeapi.UpdateSettingsRequest) bool {
-	return update.AirplaneMode != nil || update.Activity != nil || update.Detail != nil ||
+	return update.AirplaneMode != nil || update.PinnedFilters != nil || update.Activity != nil || update.Detail != nil ||
 		update.Sync != nil || update.Notifications != nil ||
 		update.PullRequests != nil || update.Workspaces != nil ||
 		update.Issues != nil || update.Terminal != nil || update.ACP != nil ||

@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0004: Make Kata the sole owner of Kata UI"
+description: "Assigns Kata task presentation to Kata while Forge retains cross-product links and workspaces."
+generated: { by: human:rodboev, at: "2026-12-13T16:59:09Z" }
+---
+
 # ADR 0004: Make Kata the sole owner of Kata UI
 
 Date: 2026-08-08

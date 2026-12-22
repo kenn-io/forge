@@ -231,10 +231,10 @@ const reviewDecisionRequired = "review_required"
 // Returns "changes_requested" if any user has that state, "approved" if at
 // least one approval exists, or "" if no actionable reviews are present.
 func DeriveReviewDecision(reviews []*gh.PullRequestReview) string {
-	// latest state per reviewer login
+	// latest state per reviewer; GitHub logins ignore case
 	latest := make(map[string]string)
 	for _, r := range reviews {
-		login := loginOrEmpty(r.GetUser())
+		login := strings.ToLower(loginOrEmpty(r.GetUser()))
 		if login == "" {
 			continue
 		}
@@ -296,6 +296,7 @@ func normalizeCIChecks(runs []*gh.CheckRun, statuses []*gh.RepoStatus) []db.CICh
 		platform.RepoRef{},
 		runs,
 		&gh.CombinedStatus{Statuses: statuses},
+		nil,
 	))
 }
 

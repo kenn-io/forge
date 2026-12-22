@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Retries, Backoff, and Single-Flight Dedup"
+description: "Guidance for transient upstream retries, rate-limit gates, scheduling cadence, or single-flight request deduplication."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:39:43Z" }
+---
+
 # Retries, Backoff, and Single-Flight Dedup
 
 Use this document for transient upstream retries, rate-limit gates, scheduling
@@ -147,6 +154,10 @@ GitLab 429 responses pause background requests and repository discovery, never u
 - A stale hub cursor or poison frame updates only the private hub cursor; never copy a
   remote ID into the spoke's browser cursor
   (`internal/providerplane/events.go::EventClient.resynchronize`).
+- `kenn-forge agent events` reuses that wait but sends no cursor: each reconnect rereads
+  the sessions. A new connection that is denied access, or any failure before the
+  first line, ends it; a denial on a healthy one may be a restarted daemon's new token
+  (`internal/agentevents/watch.go::Watch`).
 - The activity relay subscription has no durable cursor: reconnects never replay, and
   missed hints are left to ordinary syncing (`internal/github/relay.go::RunRelay`).
 - Relay backoff resets only after a stream stays open for the full ceiling, so a relay

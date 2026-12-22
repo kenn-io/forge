@@ -3,6 +3,7 @@ package gitclone
 import (
 	"bytes"
 	"strings"
+	"unicode"
 
 	godiff "github.com/sourcegraph/go-diff/diff"
 )
@@ -57,6 +58,10 @@ func ParseRawZ(data []byte) []DiffFile {
 			Path:    path,
 			OldPath: oldPath,
 			Status:  status,
+			Raw: RawEntry{
+				OldMode: strings.TrimPrefix(fields[0], ":"), NewMode: fields[1],
+				OldID: fields[2], NewID: fields[3],
+			},
 		})
 		i++
 	}
@@ -88,7 +93,7 @@ func rawStatusToString(s string) (status string, isRenameOrCopy bool) {
 // ParsePatch parses unified diff patch output and merges it with
 // pre-populated file metadata from ParseRawZ.
 func ParsePatch(patch []byte, rawFiles []DiffFile) []DiffFile {
-	fileDiffs, _ := godiff.ParseMultiFileDiff(patch)
+	fileDiffs, _ := godiff.ParseMultiFileDiffOptions(patch, godiff.ParseOptions{KeepCR: true})
 	if len(fileDiffs) == 0 {
 		return rawFiles
 	}
@@ -186,7 +191,9 @@ func ParsePatch(patch []byte, rawFiles []DiffFile) []DiffFile {
 	}
 
 	for i := range touched {
-		rawFiles[i].Patch = buildPatch(rawFiles[i])
+		if !rawFiles[i].IsBinary && len(rawFiles[i].Hunks) > 0 {
+			rawFiles[i].Patch = buildPatch(rawFiles[i])
+		}
 	}
 
 	return rawFiles
@@ -218,8 +225,7 @@ func matchFileDiff(
 	pathIndex diffFilePathIndex,
 	fd *godiff.FileDiff,
 ) (int, bool) {
-	newPath := normalizeDiffHeaderPath(fd.NewName)
-	oldPath := normalizeDiffHeaderPath(fd.OrigName)
+	oldPath, newPath := diffHeaderPaths(fd)
 
 	if newPath != "" {
 		candidates := pathIndex.paths[newPath]
@@ -290,10 +296,36 @@ func candidatesHaveOldPaths(files []DiffFile, candidates []int) bool {
 	return false
 }
 
-func normalizeDiffHeaderPath(path string) string {
+// diffHeaderPaths returns the exact old and new paths of a patch entry, or ""
+// for a side that does not exist. go-diff trims the whole ---/+++ line to drop
+// the tab Git puts after a path with a space, which also drops whitespace that
+// ends the path. The "diff --git" line still ends with the new path, and a
+// "rename from" or "copy from" line with the old one, so take it from there.
+func diffHeaderPaths(fd *godiff.FileDiff) (oldPath, newPath string) {
+	var oldEnd, newEnd string
+	for _, header := range fd.Extended {
+		if strings.HasPrefix(header, "diff --git ") {
+			oldEnd = trailingSpace(header)
+			newEnd = oldEnd
+		} else if from, ok := strings.CutPrefix(header, "rename from "); ok {
+			oldEnd = trailingSpace(from)
+		} else if from, ok := strings.CutPrefix(header, "copy from "); ok {
+			oldEnd = trailingSpace(from)
+		}
+	}
+	return normalizeDiffHeaderPath(fd.OrigName, oldEnd), normalizeDiffHeaderPath(fd.NewName, newEnd)
+}
+
+func trailingSpace(s string) string {
+	return s[len(strings.TrimRightFunc(s, unicode.IsSpace)):]
+}
+
+func normalizeDiffHeaderPath(path, end string) string {
 	if path == "" || path == "/dev/null" {
 		return ""
 	}
+	// Names go-diff reads from the Git headers still have their ending.
+	path = strings.TrimSuffix(path, end) + end
 	if strings.HasPrefix(path, "a/") || strings.HasPrefix(path, "b/") {
 		return path[2:]
 	}

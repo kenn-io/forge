@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { Card } from "@kenn-io/kit-ui";
   import {
     EditorView,
@@ -23,7 +23,7 @@
     initialValue: string;
     onSave?: (value: string) => void;
     onCancel?: () => void;
-    onChange?: (value: string, dirty: boolean) => void;
+    onChange?: (value: string) => void;
     extraExtensions?: Extension[];
     completionSources?: CompletionSource[];
     placeholder?: string;
@@ -41,11 +41,12 @@
 
   let host: HTMLDivElement | null = $state(null);
   let view: EditorView | null = null;
-  let lastInitial = "";
 
   $effect(() => {
     if (!host) return;
-    lastInitial = initialValue;
+    // Read once: the parent passes its live draft, and following it would
+    // rebuild the editor on every keystroke.
+    const startingValue = untrack(() => initialValue);
     const baseExtensions: Extension[] = [
       lineNumbers(),
       history(),
@@ -83,8 +84,7 @@
       ]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
-        const value = update.state.doc.toString();
-        onChange?.(value, value !== lastInitial);
+        onChange?.(update.state.doc.toString());
       }),
       EditorView.theme(
         {
@@ -135,12 +135,12 @@
     ];
     view = new EditorView({
       state: EditorState.create({
-        doc: initialValue,
+        doc: startingValue,
         extensions: [...baseExtensions, ...extraExtensions],
       }),
       parent: host,
     });
-    if (placeholder && !initialValue) {
+    if (placeholder && !startingValue) {
       // Visual hint via CSS only — no extension needed for v1.
       host.dataset.placeholder = placeholder;
     }
@@ -157,12 +157,7 @@
 
   function triggerSave() {
     if (!view) return;
-    const value = view.state.doc.toString();
-    // Don't optimistically mark the buffer clean here — the save is
-    // loaded separately and may fail. The parent unmounts/re-initializes the
-    // editor on success, which is what flips `lastInitial`; on
-    // failure the dirty indicator must keep showing.
-    onSave?.(value);
+    onSave?.(view.state.doc.toString());
   }
 
   export function focus(): void {

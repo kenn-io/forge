@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/server/mcpapi"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
+	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
 
@@ -27,6 +28,8 @@ func (s *Server) MCPBackend() mcpserver.Backend {
 type mcpBackend struct {
 	server *Server
 }
+
+func (b mcpBackend) DispatchStore() mcpserver.DispatchStore { return b.server.db }
 
 // localPulls returns the hub's pull request handler. Execution workers never
 // have a hub, so they serve MCP without this handler.
@@ -50,7 +53,31 @@ func (b mcpBackend) localIssues() (*issueapi.Handler, error) {
 	return b.server.issueAPI, nil
 }
 
-func (b mcpBackend) ListRepositories(ctx context.Context) ([]mcpserver.RepositorySummary, error) {
+func (b mcpBackend) ListRepositories(
+	ctx context.Context, opts mcpserver.RepositoryListOptions,
+) ([]mcpserver.RepositorySummary, error) {
+	if b.server.providerSource == nil && b.server.syncer == nil {
+		return nil, mcpapi.McpBackendError(httpapi.ServiceUnavailable(
+			"repositories are not available on this server",
+		))
+	}
+	if !opts.IncludeSummaries {
+		var repos []db.Repo
+		var err error
+		if b.server.providerSource != nil {
+			repos, err = b.server.providerSource.ListVisibleRepos(ctx)
+		} else {
+			repos, err = b.server.activityapi.ListVisibleRepos(ctx)
+		}
+		if err != nil {
+			return nil, mcpapi.McpBackendError(err)
+		}
+		out := make([]mcpserver.RepositorySummary, len(repos))
+		for i := range repos {
+			out[i].Repository = mcpapi.RepositoryIdentityFromRepo(repos[i])
+		}
+		return out, nil
+	}
 	var (
 		rows []itemapi.RepoSummaryResponse
 		err  error
@@ -58,11 +85,6 @@ func (b mcpBackend) ListRepositories(ctx context.Context) ([]mcpserver.Repositor
 	if b.server.providerSource != nil {
 		rows, err = b.server.providerSource.ListRepositorySummaries(ctx)
 	} else {
-		if b.server.syncer == nil {
-			return nil, mcpapi.McpBackendError(httpapi.ServiceUnavailable(
-				"repositories are not available on this server",
-			))
-		}
 		rows, err = b.server.activityapi.ListRepoSummariesService(ctx)
 	}
 	if err != nil {
@@ -235,7 +257,7 @@ func (b mcpBackend) GetPull(
 	if err != nil {
 		return mcpserver.PullDetail{}, err
 	}
-	detail, err := pulls.GetService(ctx, mcpapi.PullServiceIdentity(mcpapi.ItemAtResolvedRoute(item, resolved.Repo)))
+	detail, err := pulls.GetCachedService(ctx, mcpapi.PullServiceIdentity(mcpapi.ItemAtResolvedRoute(item, resolved.Repo)))
 	if err != nil {
 		return mcpserver.PullDetail{}, mcpapi.McpBackendError(err)
 	}
@@ -279,12 +301,14 @@ func (b mcpBackend) GetPulls(
 
 func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDetail {
 	out := mcpserver.PullDetail{
-		DetailLoaded: detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt,
+		ReadReviewThreads: detail.Repo.Capabilities.ReadReviewThreads,
+		DetailLoaded:      detail.DetailLoaded, DetailFetchedAt: detail.DetailFetchedAt,
 		Workspace: mcpapi.McpWorkspaceRef(detail.Workspace),
 		Events:    make([]mcpserver.DetailEvent, 0, len(detail.Events)),
 		Checks:    make([]mcpserver.Check, 0, len(detail.Checks)),
 	}
 	if detail.MergeRequest != nil {
+		out.PlatformExternalID = detail.MergeRequest.PlatformExternalID
 		pull := mcpserver.Pull{
 			Labels:         mcpapi.McpLabelNames(detail.MergeRequest.Labels),
 			MergeableState: detail.MergeRequest.MergeableState,
@@ -308,10 +332,16 @@ func mcpPullDetail(detail pullapi.MergeRequestDetailResponse) mcpserver.PullDeta
 		}
 	}
 	for _, event := range detail.Events {
-		out.Events = append(out.Events, mcpserver.DetailEvent{
+		mapped := mcpserver.DetailEvent{
 			EventType: event.EventType, Author: event.Author, Summary: event.Summary,
 			Body: event.Body, CreatedAt: event.CreatedAt,
-		})
+		}
+		if thread := event.DiffThread; thread != nil {
+			mapped.ReviewThread = &mcpserver.ReviewThread{
+				ID: thread.ID, DiffHeadSHA: thread.DiffHeadSHA, Resolved: thread.Resolved,
+			}
+		}
+		out.Events = append(out.Events, mapped)
 	}
 	if detail.Stack != nil {
 		stack := mcpserver.Stack{
@@ -353,6 +383,7 @@ func (b mcpBackend) GetIssue(
 		Events:    make([]mcpserver.DetailEvent, 0, len(detail.Events)),
 	}
 	if detail.Issue != nil {
+		out.PlatformExternalID = detail.Issue.PlatformExternalID
 		issue := mcpserver.Issue{
 			Number: detail.Issue.Number, Title: detail.Issue.Title,
 			State: detail.Issue.State, Author: detail.Issue.Author, URL: detail.Issue.URL,
@@ -386,26 +417,18 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	var (
-		stale bool
-		files []mcpserver.DiffFile
-	)
 	if includePatches {
-		result, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
+		result, shas, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {
 			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
 		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
-	} else {
-		result, err := pulls.GetFilesService(ctx, identity)
-		if err != nil {
-			return mcpserver.Diff{}, mcpapi.McpBackendError(err)
-		}
-		stale = result.Stale
-		files = mcpapi.McpDiffFiles(result.Files)
+		return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files, true)}, nil
 	}
-	return mcpserver.Diff{Stale: stale, Files: files}, nil
+	result, shas, err := pulls.GetFilesService(ctx, identity)
+	if err != nil {
+		return mcpserver.Diff{}, mcpapi.McpBackendError(err)
+	}
+	return mcpserver.Diff{SHAs: shas, Stale: result.Stale, Files: mcpapi.McpDiffFiles(result.Files, false)}, nil
 }
 
 func (b mcpBackend) GetPullStack(
@@ -461,6 +484,25 @@ func (b mcpBackend) ListWorkspaceAgentSessions(
 		}
 		if session.InitialMessage != nil {
 			row.InitialMessage = mcpapi.McpInitialMessage(*session.InitialMessage)
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func (b mcpBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]mcpserver.WorkspaceAgentReports, error) {
+	workspaces, err := b.server.workspaceAPI.ListAllWorkspaceAgentSessions(ctx)
+	if err != nil {
+		return nil, mcpapi.McpBackendError(err)
+	}
+	out := make([]mcpserver.WorkspaceAgentReports, 0, len(workspaces))
+	for _, ws := range workspaces {
+		row := mcpserver.WorkspaceAgentReports{WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete}
+		for _, agent := range ws.Agents {
+			row.Agents = append(row.Agents, mcpserver.AgentReport{
+				Runtime: mcpRuntimeSession(agent.Runtime),
+				Agent:   agent.Agent, State: string(agent.State), UpdatedAt: agent.UpdatedAt,
+			})
 		}
 		out = append(out, row)
 	}
@@ -559,10 +601,14 @@ func (b mcpBackend) LaunchWorkspaceRuntime(
 	if err != nil {
 		return mcpserver.RuntimeSession{}, mcpapi.McpBackendMutationError(err)
 	}
+	return mcpRuntimeSession(session), nil
+}
+
+func mcpRuntimeSession(session localruntime.SessionInfo) mcpserver.RuntimeSession {
 	return mcpserver.RuntimeSession{
 		Key: session.Key, TargetKey: session.TargetKey,
 		Kind: string(session.Kind), Status: string(session.Status), CreatedAt: session.CreatedAt,
-	}, nil
+	}
 }
 
 func (b mcpBackend) PreferredWorkspaceAgentTarget(
@@ -586,10 +632,7 @@ func (b mcpBackend) GetWorkspaceRuntime(
 	}
 	out := mcpserver.WorkspaceRuntime{Sessions: make([]mcpserver.RuntimeSession, 0, len(result.Sessions))}
 	for _, session := range result.Sessions {
-		out.Sessions = append(out.Sessions, mcpserver.RuntimeSession{
-			Key: session.Key, TargetKey: session.TargetKey,
-			Kind: string(session.Kind), Status: string(session.Status), CreatedAt: session.CreatedAt,
-		})
+		out.Sessions = append(out.Sessions, mcpRuntimeSession(session))
 	}
 	return out, nil
 }

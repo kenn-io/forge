@@ -52,7 +52,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
           node {
             id isResolved isOutdated path line originalLine startLine originalStartLine diffSide
             comments(first: 100) {
-              nodes { id databaseId fullDatabaseId pullRequestReview { databaseId } subjectType body author { login __typename } authorAssociation path line originalLine diffHunk url commit { oid } originalCommit { oid } isMinimized minimizedReason createdAt updatedAt }
+              nodes { id databaseId fullDatabaseId pullRequestReview { databaseId fullDatabaseId } subjectType body author { login __typename } authorAssociation path line originalLine diffHunk url commit { oid } originalCommit { oid } isMinimized minimizedReason createdAt updatedAt }
               pageInfo { hasNextPage endCursor }
             }
           }
@@ -92,7 +92,8 @@ type githubArchiveIssueNode struct {
 	UpdatedAt         time.Time  `json:"updatedAt"`
 	ClosedAt          *time.Time `json:"closedAt"`
 	Author            *struct {
-		Login string `json:"login"`
+		TypeName string `json:"__typename"`
+		Login    string `json:"login"`
 	} `json:"author"`
 	Comments struct {
 		TotalCount int `json:"totalCount"`
@@ -192,7 +193,7 @@ func githubArchiveIssueFromGraphQL(node *githubArchiveIssueNode) *gh.Issue {
 		CreatedAt:         &gh.Timestamp{Time: node.CreatedAt}, UpdatedAt: &gh.Timestamp{Time: node.UpdatedAt},
 	}
 	if node.Author != nil {
-		issue.User = &gh.User{Login: new(node.Author.Login)}
+		issue.User = &gh.User{Login: new(BotLogin(node.Author.Login, node.Author.TypeName))}
 	}
 	if node.ClosedAt != nil {
 		issue.ClosedAt = &gh.Timestamp{Time: *node.ClosedAt}

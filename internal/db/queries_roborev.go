@@ -27,10 +27,10 @@ const (
 
 // roborevPublisherSQL matches comments that roborev's CI integration posted, so a
 // commenter who copies its format cannot change a verdict. The integration is the
-// roborev-ci GitHub App. GitHub's REST API reports its login as "roborev-ci[bot]",
-// which no user account can register. The GraphQL API reports the bare
-// "roborev-ci", which a user could own, so that form also needs the Bot account
-// type that sync stored from GitHub.
+// roborev-ci GitHub App. GitHub sync stores its login as "roborev-ci[bot]", which
+// no user account can register. Rows an older version read from the GraphQL API
+// hold the bare "roborev-ci", which a user could own, so that form also needs the
+// Bot account type that sync stored from GitHub.
 const roborevPublisherSQL = `(lower(e.author) = 'roborev-ci[bot]' OR (lower(e.author) = 'roborev-ci'
 	AND CASE WHEN json_valid(e.metadata_json) THEN json_extract(e.metadata_json, '$.actor_account_type') END = 'bot'))`
 

@@ -217,7 +217,7 @@ func githubReviewThreadCommentFromGraphQL(
 		UpdatedAt:         comment.UpdatedAt,
 	}
 	if comment.Author != nil {
-		next.AuthorLogin = comment.Author.Login
+		next.AuthorLogin = BotLogin(comment.Author.Login, comment.Author.TypeName)
 		next.AuthorAccountType = comment.Author.TypeName
 	}
 	if comment.Commit != nil {
@@ -227,7 +227,9 @@ func githubReviewThreadCommentFromGraphQL(
 		next.OriginalCommitID = comment.OriginalCommit.OID
 	}
 	if comment.PullRequestReview != nil {
-		next.ReviewDatabaseID = comment.PullRequestReview.DatabaseID
+		next.ReviewDatabaseID = FirstPositiveInt64(
+			int64(comment.PullRequestReview.FullDatabaseID), int64(comment.PullRequestReview.DatabaseID),
+		)
 	}
 	return next
 }

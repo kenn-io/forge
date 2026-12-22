@@ -148,9 +148,10 @@ func adaptComment(gql *platformgithub.GraphQLComment) *gh.IssueComment {
 	updated := gh.Timestamp{Time: gql.UpdatedAt}
 	return &gh.IssueComment{
 		ID:                new(platformgithub.FirstPositiveInt64(int64(gql.FullDatabaseId), gql.DatabaseId)),
+		NodeID:            new(gql.ID),
 		Body:              new(gql.Body),
 		HTMLURL:           new(gql.URL),
-		User:              &gh.User{Login: new(gql.Author.Login), Type: new(gql.Author.Typename)},
+		User:              &gh.User{Login: new(platformgithub.BotLogin(gql.Author.Login, gql.Author.Typename)), Type: new(gql.Author.Typename)},
 		AuthorAssociation: gql.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from GraphQL.
 		CreatedAt:         &created,
 		UpdatedAt:         &updated,
@@ -160,10 +161,11 @@ func adaptComment(gql *platformgithub.GraphQLComment) *gh.IssueComment {
 func adaptReview(gql *platformgithub.GraphQLReview) *gh.PullRequestReview {
 	submitted := gh.Timestamp{Time: gql.SubmittedAt}
 	return &gh.PullRequestReview{
-		ID:                new(gql.DatabaseId),
+		ID:                new(platformgithub.FirstPositiveInt64(int64(gql.FullDatabaseId), gql.DatabaseId)),
+		NodeID:            new(gql.ID),
 		Body:              new(gql.Body),
 		State:             new(gql.State),
-		User:              &gh.User{Login: new(gql.Author.Login), Type: new(gql.Author.Typename)},
+		User:              &gh.User{Login: new(platformgithub.BotLogin(gql.Author.Login, gql.Author.Typename)), Type: new(gql.Author.Typename)},
 		AuthorAssociation: gql.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		SubmittedAt:       &submitted,
 	}
@@ -357,7 +359,7 @@ func platformReviewThreadsFromGQL(threads []platformgithub.GraphQLReviewThread) 
 				DatabaseID:        platformgithub.FirstPositiveInt64(int64(comment.FullDatabaseId), comment.DatabaseId),
 				SubjectType:       comment.SubjectType,
 				Body:              comment.Body,
-				AuthorLogin:       comment.Author.Login,
+				AuthorLogin:       platformgithub.BotLogin(comment.Author.Login, comment.Author.Typename),
 				AuthorAccountType: comment.Author.Typename,
 				AuthorAssociation: comment.AuthorAssociation, // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 				Path:              comment.Path,
@@ -377,7 +379,9 @@ func platformReviewThreadsFromGQL(threads []platformgithub.GraphQLReviewThread) 
 				normalizedComment.OriginalCommitID = comment.OriginalCommit.OID
 			}
 			if comment.PullRequestReview != nil {
-				normalizedComment.ReviewDatabaseID = comment.PullRequestReview.DatabaseId
+				normalizedComment.ReviewDatabaseID = platformgithub.FirstPositiveInt64(
+					int64(comment.PullRequestReview.FullDatabaseId), comment.PullRequestReview.DatabaseId,
+				)
 			}
 			out = append(out, platformgithub.GithubReviewThreadComment(normalizedThread, normalizedComment))
 		}
@@ -1233,7 +1237,7 @@ func adaptPullRequestTimelineEvent(gql *platformgithub.GraphQLPullRequestTimelin
 		event.EventType = "force_push"
 		event.CreatedAt = src.CreatedAt
 		if src.Actor != nil {
-			event.Actor = src.Actor.Login
+			event.Actor = platformgithub.BotLogin(src.Actor.Login, src.Actor.Typename)
 			event.ActorAccountType = src.Actor.Typename
 		}
 		if src.BeforeCommit != nil {
@@ -1250,11 +1254,11 @@ func adaptPullRequestTimelineEvent(gql *platformgithub.GraphQLPullRequestTimelin
 		event.EventType = "comment_deleted"
 		event.CreatedAt = src.CreatedAt
 		if src.Actor != nil {
-			event.Actor = src.Actor.Login
+			event.Actor = platformgithub.BotLogin(src.Actor.Login, src.Actor.Typename)
 			event.ActorAccountType = src.Actor.Typename
 		}
 		if src.DeletedCommentAuthor != nil {
-			event.DeletedCommentAuthor = src.DeletedCommentAuthor.Login
+			event.DeletedCommentAuthor = platformgithub.BotLogin(src.DeletedCommentAuthor.Login, src.DeletedCommentAuthor.Typename)
 		}
 	case "CrossReferencedEvent":
 		copyCrossReferencedEvent(&event, gql.CrossReferencedEvent)
@@ -1265,7 +1269,7 @@ func adaptPullRequestTimelineEvent(gql *platformgithub.GraphQLPullRequestTimelin
 		event.PreviousTitle = src.PreviousTitle
 		event.CurrentTitle = src.CurrentTitle
 		if src.Actor != nil {
-			event.Actor = src.Actor.Login
+			event.Actor = platformgithub.BotLogin(src.Actor.Login, src.Actor.Typename)
 			event.ActorAccountType = src.Actor.Typename
 		}
 	case "BaseRefChangedEvent":
@@ -1275,7 +1279,7 @@ func adaptPullRequestTimelineEvent(gql *platformgithub.GraphQLPullRequestTimelin
 		event.PreviousRefName = src.PreviousRefName
 		event.CurrentRefName = src.CurrentRefName
 		if src.Actor != nil {
-			event.Actor = src.Actor.Login
+			event.Actor = platformgithub.BotLogin(src.Actor.Login, src.Actor.Typename)
 			event.ActorAccountType = src.Actor.Typename
 		}
 	case "AssignedEvent":
@@ -1301,7 +1305,7 @@ func copyAssignmentEvent(event *platformgithub.PullRequestTimelineEvent, eventTy
 	event.Assignee = src.Assignee.Login()
 	event.CreatedAt = src.CreatedAt
 	if src.Actor != nil {
-		event.Actor = src.Actor.Login
+		event.Actor = platformgithub.BotLogin(src.Actor.Login, src.Actor.Typename)
 		event.ActorAccountType = src.Actor.Typename
 	}
 }
@@ -1310,10 +1314,7 @@ func copyLifecycleEvent(event *platformgithub.PullRequestTimelineEvent, eventTyp
 	event.EventType = eventType
 	event.CreatedAt = src.CreatedAt
 	if src.Actor != nil {
-		event.Actor = src.Actor.Login
-		if eventType == "closed" {
-			event.Actor = platformgithub.BotLogin(event.Actor, src.Actor.Typename)
-		}
+		event.Actor = platformgithub.BotLogin(src.Actor.Login, src.Actor.Typename)
 		event.ActorAccountType = src.Actor.Typename
 	}
 }
@@ -1324,7 +1325,7 @@ func copyCrossReferencedEvent(event *platformgithub.PullRequestTimelineEvent, sr
 	event.IsCrossRepository = src.IsCrossRepository
 	event.WillCloseTarget = src.WillCloseTarget
 	if src.Actor != nil {
-		event.Actor = src.Actor.Login
+		event.Actor = platformgithub.BotLogin(src.Actor.Login, src.Actor.Typename)
 		event.ActorAccountType = src.Actor.Typename
 	}
 	event.SourceType = src.Source.Typename

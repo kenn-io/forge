@@ -291,12 +291,10 @@ func TestAdaptPRCarriesAutoMergeRequest(t *testing.T) {
 		Number: 7, State: "OPEN",
 		AutoMergeRequest: &struct {
 			EnabledAt *time.Time
-			EnabledBy *struct {
-				Login string
-			}
+			EnabledBy *GraphQLActorRef
 		}{
 			EnabledAt: &enabledAt,
-			EnabledBy: &struct{ Login string }{Login: "octocat"},
+			EnabledBy: &GraphQLActorRef{Login: "octocat"},
 		},
 	}))
 	require.NoError(t, err)

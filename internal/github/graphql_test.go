@@ -61,7 +61,7 @@ func TestAdaptPR(t *testing.T) {
 	}
 	gql.Author.Login = "alice"
 	gql.MergedAt = &merged
-	gql.MergedBy = &struct{ Login string }{Login: "merge-admin"}
+	gql.MergedBy = &platformgithub.GraphQLActorRef{Login: "merge-admin"}
 	gql.HeadRepository = &struct{ URL string }{URL: "https://github.com/o/r"}
 	gql.Labels.Nodes = []platformgithub.GraphQLLabel{
 		{ID: "LA_kwDO1", Name: "bug", Color: "d73a4a", Description: "Broken"},
@@ -356,7 +356,7 @@ func TestAdaptComment(t *testing.T) {
 	assert.Equal(int64(3714845345), c.GetID())
 	assert.Equal("LGTM", c.GetBody())
 	assert.Equal("https://github.com/acme/widgets/issues/7#issuecomment-100", c.GetHTMLURL())
-	assert.Equal("bob", c.GetUser().GetLogin())
+	assert.Equal("bob[bot]", c.GetUser().GetLogin())
 	assert.Equal("Bot", c.GetUser().GetType())
 }
 
@@ -1486,12 +1486,6 @@ func TestFetchRepoPRsByIDChunksAndDropsClosedNodes(t *testing.T) {
 		numbers = append(numbers, pr.PR.GetNumber())
 	}
 	assert.Equal([]int{1, 4, 5, 6, 7, 8, 9, 10, 11}, numbers)
-}
-
-func TestClosedTimelineBotLogin(t *testing.T) {
-	event, ok := adaptPullRequestTimelineEvent(&platformgithub.GraphQLPullRequestTimelineItem{Typename: "ClosedEvent", ClosedEvent: platformgithub.GraphQLLifecycleEvent{Actor: &platformgithub.GraphQLActorRef{Login: "automation", Typename: "Bot"}}})
-	require.True(t, ok)
-	assert.Equal(t, "automation[bot]", event.Actor)
 }
 
 func TestGraphQLRetryAfterPausesBackgroundReads(t *testing.T) {

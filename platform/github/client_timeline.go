@@ -42,7 +42,8 @@ func (c *Client) ListPullRequestTimelineEvents(
 								Name string `json:"name"`
 							} `json:"ref"`
 							DeletedCommentAuthor *struct {
-								Login string `json:"login"`
+								TypeName string `json:"__typename"`
+								Login    string `json:"login"`
 							} `json:"deletedCommentAuthor"`
 							PreviousTitle   string `json:"previousTitle"`
 							CurrentTitle    string `json:"currentTitle"`
@@ -193,11 +194,11 @@ func (c *Client) ListPullRequestTimelineEvents(
 				continue
 			}
 			if node.Actor != nil {
-				event.Actor = node.Actor.Login
+				event.Actor = BotLogin(node.Actor.Login, node.Actor.TypeName)
 				event.ActorAccountType = node.Actor.TypeName
 			}
 			if node.Assignee != nil {
-				event.Assignee = node.Assignee.Login
+				event.Assignee = BotLogin(node.Assignee.Login, node.Assignee.TypeName)
 			}
 			if node.BeforeCommit != nil {
 				event.BeforeSHA = node.BeforeCommit.OID
@@ -209,7 +210,7 @@ func (c *Client) ListPullRequestTimelineEvents(
 				event.Ref = node.Ref.Name
 			}
 			if node.DeletedCommentAuthor != nil {
-				event.DeletedCommentAuthor = node.DeletedCommentAuthor.Login
+				event.DeletedCommentAuthor = BotLogin(node.DeletedCommentAuthor.Login, node.DeletedCommentAuthor.TypeName)
 			}
 			if node.Source != nil {
 				event.SourceType = node.Source.TypeName
@@ -250,7 +251,8 @@ func (c *Client) ListIssueTimelineEvents(
 							TypeName string `json:"__typename"`
 							ID       string `json:"id"`
 							Actor    *struct {
-								Login string `json:"login"`
+								TypeName string `json:"__typename"`
+								Login    string `json:"login"`
 							} `json:"actor"`
 							Assignee *struct {
 								TypeName string `json:"__typename"`
@@ -383,10 +385,10 @@ func (c *Client) ListIssueTimelineEvents(
 				continue
 			}
 			if node.Actor != nil {
-				event.Actor = node.Actor.Login
+				event.Actor = BotLogin(node.Actor.Login, node.Actor.TypeName)
 			}
 			if node.Assignee != nil {
-				event.Assignee = node.Assignee.Login
+				event.Assignee = BotLogin(node.Assignee.Login, node.Assignee.TypeName)
 			}
 			if node.Source != nil {
 				event.SourceType = node.Source.TypeName

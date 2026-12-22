@@ -190,7 +190,7 @@ func (s *Syncer) persistMergedTransitionEvent(
 	if mergedBy == nil {
 		return false, nil
 	}
-	return s.persistMergedActorEvent(ctx, mrID, expectedRevision, mergedBy.GetLogin(), mergedAt)
+	return s.persistMergedActorEvent(ctx, mrID, expectedRevision, platformgithub.ActorLogin(mergedBy), mergedAt)
 }
 
 func (s *Syncer) persistMergedActorEvent(

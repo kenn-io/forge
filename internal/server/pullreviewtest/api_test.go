@@ -2774,12 +2774,13 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/4242/merge_requests/7/versions":
+			writeRawJSON(w, `[{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`)
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			next := createAttempts.Add(1)
 			var body struct {
 				Note     string `json:"note"`
-				CommitID string `json:"commit_id"`
 				Position struct {
 					NewPath string `json:"new_path"`
 					NewLine int64  `json:"new_line"`
@@ -2789,10 +2790,9 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 				http.Error(w, "invalid request body", http.StatusBadRequest)
 				return
 			}
-			assert.Equal("gitlab-head", body.CommitID)
 			assert.Equal("src/main.go", body.Position.NewPath)
 			assert.Equal(int64(40+next), body.Position.NewLine)
-			writeRawJSON(w, fmt.Sprintf(`{"id": %d, "note": %q}`, 54+next, body.Note))
+			writeRawJSON(w, fmt.Sprintf(`{"id": %d, "note": %q, "line_code": "abc_0_%d"}`, 54+next, body.Note, body.Position.NewLine))
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			publishAttempts.Add(1)

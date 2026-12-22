@@ -873,7 +873,7 @@
               Effect.tap(() => Effect.sync(() => (docFile = { content: value, valid_utf8: true }))),
             ),
             readDoc(target.folder, target.doc, requestedAPI, docsMutationOwner),
-            (file) => (file.content === value ? Option.some(undefined) : Option.none()),
+            (file) => (file.valid_utf8 && file.content === value ? Option.some(undefined) : Option.none()),
           );
         }),
       ),

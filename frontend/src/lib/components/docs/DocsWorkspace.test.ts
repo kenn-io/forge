@@ -369,6 +369,34 @@ describe("DocsWorkspace", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy());
   });
 
+  test("keeps the draft open when a lost save response is followed by a read that isn't UTF-8", async () => {
+    const backend = createMockDocsBackend();
+    let refused = false;
+    const writeFile = vi.fn(async () => {
+      refused = true;
+      throw new Error("response lost");
+    });
+    const readFile = vi.fn(async (folderID: string, path: string, signal?: AbortSignal) => ({
+      ...(await backend.readFile(folderID, path, signal)),
+      valid_utf8: !refused,
+    }));
+    render(DocsWorkspace, {
+      props: {
+        route: { mode: "docs", folder: "notes", doc: "README.md" },
+        onRouteChange: vi.fn(),
+        api: { ...backend, writeFile, readFile },
+      },
+    });
+    await screen.findByRole("heading", { name: /Welcome to Notes/ });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    // The button reads "Saving…" until the save settles.
+    expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
+    expect(writeFile).toHaveBeenCalled();
+  });
+
   test("says why a save was refused for a file that stopped being UTF-8", async () => {
     const backend = createMockDocsBackend();
     const writeFile = vi.fn(async () => {

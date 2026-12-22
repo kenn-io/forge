@@ -2,6 +2,7 @@ package ptyowner
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -41,6 +42,10 @@ type Options struct {
 	Command      []string
 	StripEnvVars []string
 	ExtraEnv     map[string]string
+	// ExitGrace is how long an owner nobody is attached to stays up after its
+	// process exits, so a late client can read the exit code. Zero means
+	// ownerFirstRequestTimeout.
+	ExitGrace time.Duration
 	// onExit lets tests observe the completed owner exit transition.
 	onExit func()
 }
@@ -53,6 +58,7 @@ type owner struct {
 
 	mu                      sync.Mutex
 	outputBuffer            boundedOutputBuffer
+	exitGrace               time.Duration
 	outputBytes             uint64
 	title                   string
 	titleParser             terminalTitleParser
@@ -140,6 +146,7 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 	}
 	o := &owner{
 		outputBuffer:           newBoundedOutputBuffer(maxOutputReplay),
+		exitGrace:              opts.ExitGrace,
 		paths:                  paths,
 		pty:                    p,
 		cmd:                    cmd,
@@ -238,7 +245,7 @@ func (o *owner) waitAfterNaturalExit(
 	ctx context.Context,
 	acceptErr <-chan error,
 ) error {
-	timer := time.NewTimer(ownerFirstRequestTimeout)
+	timer := time.NewTimer(cmp.Or(o.exitGrace, ownerFirstRequestTimeout))
 	defer timer.Stop()
 	if o.hadActiveAttachmentsAtExit() {
 		select {

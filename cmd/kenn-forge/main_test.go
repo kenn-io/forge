@@ -1719,6 +1719,28 @@ func TestResolveStartupReposDoesNotContactProvider(t *testing.T) {
 	require.Equal(platform.RepositoryIDKey(1001), repos[0].Key)
 }
 
+func TestResolveStartupReposKeepsGitLabSubgroups(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	for id, route := range map[int64][2]string{
+		1: {"demo", "lib-a"}, 2: {"demo/sub", "lib-b"}, 3: {"demo-other", "lib-c"},
+	} {
+		_, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{
+			Platform: "gitlab", PlatformHost: "gitlab.example.com", Key: platform.RepositoryIDKey(id),
+			Owner: route[0], Name: route[1], RepoPath: route[0] + "/" + route[1],
+		})
+		require.NoError(err)
+	}
+	repos := resolveStartupRepos(t.Context(), &config.Config{
+		Repos: []config.Repo{{Platform: "gitlab", PlatformHost: "gitlab.example.com", Owner: "demo", Name: "lib-*"}},
+	}, database, nil)
+	var got []string
+	for _, repo := range repos {
+		got = append(got, repo.RepoPath)
+	}
+	require.ElementsMatch([]string{"demo/lib-a", "demo/sub/lib-b"}, got)
+}
+
 func TestResolveStartupReposPreservesProviderIdentities(t *testing.T) {
 	for _, provider := range []string{"github", "gitlab", "forgejo", "gitea"} {
 		t.Run(provider, func(t *testing.T) {

@@ -151,7 +151,7 @@ func FallbackConfiguredRepoRefs(
 	for _, repo := range previous {
 		if repoPlatform(repo) != kind ||
 			!sameConfiguredRepoHost(repoHost(repo), host) ||
-			!strings.EqualFold(repo.Owner, raw.Owner) {
+			!GlobOwnerMatches(kind, raw.Owner, repo.Owner) {
 			continue
 		}
 		matched, err := path.Match(
@@ -164,6 +164,14 @@ func FallbackConfiguredRepoRefs(
 		fallback = append(fallback, repo)
 	}
 	return fallback
+}
+
+// GlobOwnerMatches reports whether listing the configured owner online would
+// return repositories of owner. GitLab lists a group together with its subgroups.
+func GlobOwnerMatches(kind platform.Kind, configured, owner string) bool {
+	return strings.EqualFold(owner, configured) ||
+		kind == platform.KindGitLab &&
+			strings.HasPrefix(strings.ToLower(owner), strings.ToLower(configured)+"/")
 }
 
 func fallbackRepoRef(raw config.Repo, kind platform.Kind, host string) RepoRef {

@@ -2,7 +2,7 @@
 type: Reference
 title: "Workspace Runtime Lifecycle"
 description: "Guidance for workspace deletion, runtime sessions, ACP chat owners, tmux/ptyowner persistence, idle stop, and terminal transport."
-generated: { by: claude-code/claude-opus-5-5, at: "2026-12-08T02:26:44Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:04:40Z" }
 ---
 
 # Workspace Runtime Lifecycle
@@ -118,9 +118,11 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
 ## Delete Ordering And Shutdown
 
 - Interactive DELETE checks dirtiness before admission; queued cleanup admits
-  first and records dirty refusal as `deletion_failed`. Persist deletion intent
-  before destructive work (`creating` -> `error`, `deleting` -> `deletion_failed`
-  on restart). Use conditional status transitions so pruning never overwrites
+  first and records dirty refusal as `deletion_failed`. An unforced deletion
+  checks again after sessions stop, under the repository lock; work saved during
+  shutdown is refused the same way and leaves `deletion_failed`. Persist deletion
+  intent before destructive work (`creating` -> `error`, `deleting` ->
+  `deletion_failed` on restart). Use conditional status transitions so pruning never overwrites
   `deleting`.
 - Deletion blocks new launches before preflight, stops runtimes only after
   preflight passes (or force skips it), clears activity reports/stop marks,

@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 )
@@ -296,4 +298,117 @@ func TestDeleteLockedWorkspaceExplainsTheLock(t *testing.T) {
 	// The suggested command must work when pasted into a shell.
 	require.ErrorContains(err, "git worktree unlock '"+path+"'")
 	require.DirExists(path)
+}
+
+// An editor or agent can finish saving a file while a delete stops sessions.
+// A normal delete must refuse then too, and must succeed once the edit is gone.
+func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		duringKill    bool
+		force, remove bool
+	}{
+		{name: "while runtimes stop"},
+		{name: "while the terminal is killed", duringKill: true},
+		{name: "forced", force: true, remove: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
+			path := filepath.Join(t.TempDir(), "issue-7")
+			runWorkspaceTestGit(t, root, "worktree", "add", path, "-b", "kenn-forge/issue-7", "HEAD")
+			edited := filepath.Join(path, "base.txt")
+			database := openTestDB(t)
+			ws := &Workspace{
+				ID: "ws-late-edit", Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeIssue,
+				ItemNumber: 7, GitHeadRef: "kenn-forge/issue-7", WorkspaceBranch: "kenn-forge/issue-7",
+				WorktreePath: path, TmuxSession: "forge-late-edit", Status: "ready",
+			}
+			require.NoError(database.InsertWorkspace(t.Context(), ws))
+			manager := newTestManager(t, database, t.TempDir())
+			manager.SetWorktreeBasePathResolver(staticBaseResolver(root))
+			stopRuntimes := func(context.Context) error {
+				return os.WriteFile(edited, []byte("saved late\n"), 0o600)
+			}
+			if tt.duringKill {
+				stopRuntimes = nil
+				script := filepath.Join(t.TempDir(), "fake-tmux")
+				require.NoError(os.WriteFile(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n"), 0o755))
+				manager.SetTmuxCommand([]string{script})
+			}
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, tt.force, stopRuntimes)
+
+			require.NoError(err)
+			stored, err := database.GetWorkspace(t.Context(), ws.ID)
+			require.NoError(err)
+			if tt.remove {
+				require.Empty(dirty)
+				require.Nil(stored)
+				require.NoDirExists(path)
+				return
+			}
+			require.Equal([]string{"base.txt"}, dirty)
+			require.NotNil(stored)
+			content, err := os.ReadFile(edited)
+			require.NoError(err)
+			require.Equal("saved late\n", string(content))
+			require.Equal("kenn-forge/issue-7\n", string(runWorkspaceTestGit(t, path, "branch", "--show-current")))
+
+			manager.SetTmuxCommand([]string{"true"})
+			runWorkspaceTestGit(t, path, "restore", "base.txt")
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(err)
+			require.Empty(dirty)
+			require.NoDirExists(path)
+		})
+	}
+}
+
+// A repository can hide submodule edits from everyday status output. Deleting
+// the workspace would still discard them, so they block a normal delete.
+func TestDeleteRefusesSubmoduleEditsHiddenByIgnoreSetting(t *testing.T) {
+	for _, ignore := range []string{"dirty", "all"} {
+		t.Run(ignore, func(t *testing.T) {
+			require := require.New(t)
+			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
+			lib := gitfixture.ScratchDir(t)
+			initFingerprintRepo(t, lib)
+			runWorkspaceTestGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", lib, "lib")
+			runWorkspaceTestGit(t, root, "config", "-f", ".gitmodules", "submodule.lib.ignore", ignore)
+			runWorkspaceTestGit(t, root, "add", ".gitmodules")
+			runWorkspaceTestGit(t, root, "commit", "-m", "Add lib")
+			path := filepath.Join(t.TempDir(), "issue-7")
+			runWorkspaceTestGit(t, root, "worktree", "add", path, "-b", "kenn-forge/issue-7", "HEAD")
+			runWorkspaceTestGit(t, path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+			edited := filepath.Join(path, "lib", "tracked.txt")
+			require.NoError(os.WriteFile(edited, []byte("edited\n"), 0o600))
+			database := openTestDB(t)
+			ws := &Workspace{
+				ID: "ws-submodule", Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeIssue,
+				ItemNumber: 7, GitHeadRef: "kenn-forge/issue-7", WorkspaceBranch: "kenn-forge/issue-7",
+				WorktreePath: path, Status: "ready",
+			}
+			require.NoError(database.InsertWorkspace(t.Context(), ws))
+			manager := newTestManager(t, database, t.TempDir())
+			manager.SetWorktreeBasePathResolver(staticBaseResolver(root))
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
+
+			require.NoError(err)
+			require.Equal([]string{"lib"}, dirty)
+			require.FileExists(edited)
+			// Branch sync leaves submodule files alone, so it keeps honoring the setting.
+			require.NoError(ensureBranchSyncClean(t.Context(), path))
+
+			// An initialized submodule without edits does not block the delete.
+			runWorkspaceTestGit(t, filepath.Join(path, "lib"), "restore", "tracked.txt")
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(err)
+			require.Empty(dirty)
+			require.NoDirExists(path)
+		})
+	}
 }

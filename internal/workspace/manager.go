@@ -3607,7 +3607,9 @@ func validateLocalBranchName(
 // Delete tears down a workspace: kills tmux, removes the git
 // worktree and branch, and deletes the DB record.
 // If force is false and the worktree has uncommitted changes,
-// it returns the dirty file list without deleting.
+// it returns the dirty file list without deleting. It checks
+// before stopping anything and again right before removing the
+// worktree, so work saved during shutdown is kept too.
 //
 // beforeDestructive is invoked after the dirty preflight passes
 // (or is skipped because force=true) and before any destructive
@@ -3648,7 +3650,10 @@ func (m *Manager) Delete(
 			return nil, err
 		}
 	}
-	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws); err != nil {
+	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, force); err != nil {
+		if late, ok := errors.AsType[*dirtyWorktreeError](err); ok {
+			return late.files, nil
+		}
 		return nil, err
 	}
 
@@ -3660,6 +3665,13 @@ func (m *Manager) Delete(
 	return nil, nil
 }
 
+// dirtyWorktreeError reports uncommitted work found right before removal.
+type dirtyWorktreeError struct{ files []string }
+
+func (e *dirtyWorktreeError) Error() string {
+	return "worktree has uncommitted changes: " + strings.Join(e.files, ", ")
+}
+
 // unforcedDeleteBlockers lists what makes a delete without force keep the
 // workspace. Empty means the delete goes ahead.
 func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []string {
@@ -3667,7 +3679,8 @@ func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []s
 	if ws.ExternalWorktree {
 		return nil
 	}
-	files, err := dirtyFiles(ctx, ws.WorktreePath)
+	// Removal discards submodule edits even when .gitmodules hides them.
+	files, err := dirtyFiles(ctx, ws.WorktreePath, "--ignore-submodules=none")
 	if err != nil && !m.rexCheckoutRolledBack(ctx, ws) {
 		// Worktree may be missing/corrupt — surface as a
 		// dirty-state response so the UI can offer force-delete.
@@ -3808,7 +3821,7 @@ func (m *Manager) markRetryStarted(
 }
 
 func (m *Manager) cleanupWorkspaceArtifactsForDelete(
-	ctx context.Context, ws *Workspace,
+	ctx context.Context, ws *Workspace, force bool,
 ) error {
 	if err := m.cleanupTmuxSession(ctx, ws); err != nil {
 		return err
@@ -3841,12 +3854,12 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 	}
 
 	return m.withRepoLockForGitDir(ctx, gitDir, func(scope *worktree.Scope) error {
-		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, ws)
+		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, ws, force)
 	})
 }
 
 func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
-	ctx context.Context, scope *worktree.Scope, ws *Workspace,
+	ctx context.Context, scope *worktree.Scope, ws *Workspace, force bool,
 ) error {
 	state, err := scope.InspectRegistration(ctx, ws.WorktreePath)
 	if err != nil {
@@ -3856,6 +3869,12 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 		return nil
 	}
 	if state.Live {
+		if !force {
+			if files := m.unforcedDeleteBlockers(ctx, ws); len(files) > 0 {
+				return &dirtyWorktreeError{files: files}
+			}
+		}
+		// An unforced Git removal would refuse clean initialized submodules.
 		result, err := scope.Remove(ctx, worktree.RemovalRequest{
 			Path: ws.WorktreePath, Force: true, Authority: worktree.ExactRegisteredPath,
 			Branches: workspaceRemovalBranches(ws, ws.WorkspaceBranch),
@@ -5934,12 +5953,12 @@ func runBuiltCmd(ctx context.Context, cmd *exec.Cmd) error {
 }
 
 // dirtyFiles returns the list of uncommitted files in a worktree.
+// statusArgs are extra git status options.
 func dirtyFiles(
-	ctx context.Context, worktreePath string,
+	ctx context.Context, worktreePath string, statusArgs ...string,
 ) ([]string, error) {
-	cmd := workspaceGitCommand(
-		ctx, "", "-C", worktreePath, "status", "--porcelain=v1", "-z",
-	)
+	args := append([]string{"-C", worktreePath, "status", "--porcelain=v1", "-z"}, statusArgs...)
+	cmd := workspaceGitCommand(ctx, "", args...)
 	out, err := procutil.Output(
 		ctx, cmd, "git subprocess capacity",
 	)

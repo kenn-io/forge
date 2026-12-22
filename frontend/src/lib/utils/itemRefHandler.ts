@@ -207,14 +207,17 @@ export function resolveItemReference(
 
 // Settles the address of an item whose type is not known yet. It replaces the
 // address, so Back never returns to the lookup.
-export function settleUntypedItemRoute(runtime: AppRuntime, ref: ResolvableItemReference): AppExecution<void, unknown> {
+export function settleUntypedItemRoute(
+  runtime: AppRuntime,
+  ref: ResolvableItemReference,
   // The address stays, so a reload looks the number up again.
-  const showFailure = (message: string) => showFlash(message, { tone: "danger" });
+  onLookupFailed: (message: string) => void,
+): AppExecution<void, unknown> {
   return runtime.runCommand(
     resolveItemReferenceEffect(ref).pipe(
       Effect.map((resolution) => {
         if (resolution.kind === "item") replaceUrl(buildItemRoute(resolution.item));
-        else if (resolution.kind === "unresolved" && resolution.reason === "error") showFailure(resolution.message);
+        else if (resolution.kind === "unresolved" && resolution.reason === "error") onLookupFailed(resolution.message);
         // The issue page says that the item is missing, or offers to add the repository.
         else replaceUrl(buildIssueRoute(ref));
       }),
@@ -222,7 +225,7 @@ export function settleUntypedItemRoute(runtime: AppRuntime, ref: ResolvableItemR
     {
       operation: "settle untyped item route",
       safeContext: { provider: ref.provider, owner: ref.owner, name: ref.name, number: ref.number.toString() },
-      onFailure: () => showFailure(`Could not open ${ref.owner}/${ref.name}#${ref.number}. Try again.`),
+      onFailure: () => onLookupFailed(`Could not open ${ref.owner}/${ref.name}#${ref.number}. Try again.`),
     },
   );
 }

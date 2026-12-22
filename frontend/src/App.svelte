@@ -70,7 +70,7 @@
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
   import { listProjects } from "./lib/api/project-intake.js";
-  import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
+  import { Button, FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
@@ -608,7 +608,7 @@
     if (shouldUseDesktopOnPhone()) return false;
     if (!isCompactViewport() && !shouldForceMobileRoutes()) return false;
     if (route.page === "pulls") return route.view === "list";
-    return route.page === "issues";
+    return route.page === "issues" || route.page === "item-lookup";
   }
 
   function shouldUseFocusPresentation(): boolean {
@@ -970,10 +970,14 @@
     }
   });
 
+  let itemLookupError = $state<string | null>(null);
   $effect(() => {
     const route = getRoute();
-    if (route.page !== "issues" || !route.lookup) return;
-    const execution = settleUntypedItemRoute(appRuntime, route.lookup);
+    if (route.page !== "item-lookup") return;
+    itemLookupError = null;
+    const execution = settleUntypedItemRoute(appRuntime, route, (message) => {
+      itemLookupError = message;
+    });
     return () => execution.interrupt();
   });
 
@@ -1424,6 +1428,17 @@
       onDismiss={dismissOnboarding}
       onComplete={completeOnboarding}
     />
+  {:else if getPage() === "item-lookup"}
+    <main class="app-main">
+      {#if itemLookupError}
+        <div class="loading-state" role="alert">
+          <span>{itemLookupError}</span>
+          <Button size="sm" onclick={() => window.location.reload()}>Reload</Button>
+        </div>
+      {:else}
+        <div class="loading-state"><Spinner label="Loading" /></div>
+      {/if}
+    </main>
   {:else if shouldUseFocusPresentation() && useFocusLayoutClass()}
     {@const detailItem = phoneDetailItem()}
     <section class="mobile-shell" aria-label="Phone view">

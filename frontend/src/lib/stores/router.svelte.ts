@@ -68,9 +68,10 @@ type RoutePage =
       selected?: NumberedItemRef;
       tab?: "files";
     }
-  // lookup is a number that may be a pull request; it becomes a selected item
-  // on its own page once the app has looked it up.
-  | { page: "issues"; selected?: HostedItemRef; lookup?: NumberedItemRef }
+  | { page: "issues"; selected?: HostedItemRef }
+  // A number that may be a pull request or an issue. It is a page of its own so
+  // that no list or shortcut can select something else while the app looks it up.
+  | ({ page: "item-lookup" } & NumberedItemRef)
   | { page: "settings" }
   | ({
       page: "focus";
@@ -187,7 +188,7 @@ function parseHostProviderNumberedPath(
 
 function issueRoute(ref: NumberedItemRef, search: string): RoutePage {
   const typeUnknown = new URLSearchParams(search).get("type") === "unknown";
-  return typeUnknown ? { page: "issues", lookup: ref } : { page: "issues", selected: ref };
+  return typeUnknown ? { page: "item-lookup", ...ref } : { page: "issues", selected: ref };
 }
 
 function splitRepoPath(repoPath: string): { owner: string; name: string } | undefined {

@@ -5,7 +5,7 @@
 // other/repo#77.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { renderMarkdown } from "./lib/utils/markdown.js";
 import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
@@ -188,7 +188,7 @@ describe("item references through the timeline", () => {
     const pull = { number: 7, item_type: "pr", repo_tracked: true };
     const problem = (status: number, code: string) => jsonResponse({ status, code, title: code, detail: code }, status);
 
-    async function open(provider: string, host: string, resolve: () => Response): Promise<string> {
+    async function open(provider: string, host: string, resolve: () => Response | Promise<Response>): Promise<string> {
       const html = await renderMarkdown("Fixed by #7", {
         provider,
         platformHost: host,
@@ -235,6 +235,59 @@ describe("item references through the timeline", () => {
       expect(currentAddress()).toBe("/pulls/github/acme/widgets/7");
     });
 
+    const anyIssueRead = () =>
+      mounted!.api.requests.filter((r) => /\/issues\/github\/acme\/widgets\/\d+$/.test(r.url.pathname));
+
+    it("offers nothing else to select while the lookup runs", async () => {
+      const lookup = Promise.withResolvers<Response>();
+      await open("github", "github.com", () => lookup.promise);
+      await vi.waitFor(
+        () => expect(mounted!.api.requests.some((r) => r.url.pathname === "/api/v1/issues")).toBe(true),
+        WAIT,
+      );
+      await expect.element(page.getByRole("status", { name: "Loading" })).toBeVisible();
+      await userEvent.keyboard("j");
+
+      expect(document.querySelector(".issue-item, .app-top-bar")).toBeNull();
+      expect(anyIssueRead()).toEqual([]);
+      lookup.resolve(jsonResponse(pull));
+      await vi.waitFor(() => expect(currentAddress()).toBe("/pulls/github/acme/widgets/7"), WAIT);
+      expect(anyIssueRead()).toEqual([]);
+    });
+
+    it("keeps an item opened from the command palette when the lookup answers later", async () => {
+      const lookup = Promise.withResolvers<Response>();
+      const resolve = vi.fn(() => lookup.promise);
+      await open("github", "github.com", resolve);
+      await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1), WAIT);
+      await userEvent.keyboard("{Control>}k{/Control}");
+      await userEvent.keyboard("Add browser regression coverage");
+      await page.getByRole("dialog", { name: "Command palette" }).getByText("Add browser regression coverage").click();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(currentAddress()).toBe("/pulls/github/acme/widgets/42"), WAIT);
+
+      lookup.resolve(jsonResponse(pull));
+      await vi.waitFor(() => expect(detailTitle()).toContain("Add browser regression coverage"), WAIT);
+      expect(currentAddress()).toBe("/pulls/github/acme/widgets/42");
+    });
+
+    it("looks the number up once when the layout changes from phone to desktop", async () => {
+      window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
+      await page.viewport(390, 844);
+      const lookup = Promise.withResolvers<Response>();
+      const resolve = vi.fn(() => lookup.promise);
+      await open("github", "github.com", resolve);
+      await expect.element(page.getByRole("status", { name: "Loading" })).toBeVisible();
+      // The menu holds "Open desktop view", which rewrites the address.
+      expect(document.querySelector("button[aria-label='Menu']")).toBeNull();
+
+      window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = false;
+      await page.viewport(1280, 900);
+      lookup.resolve(jsonResponse(pull));
+      await vi.waitFor(() => expect(currentAddress()).toBe("/pulls/github/acme/widgets/7"), WAIT);
+      expect(resolve).toHaveBeenCalledTimes(1);
+    });
+
     it.each([
       ["an issue", () => jsonResponse(issue)],
       ["a number that does not exist", () => problem(404, "notFound")],
@@ -251,7 +304,7 @@ describe("item references through the timeline", () => {
 
       await vi.waitFor(
         () =>
-          expect(document.querySelector(".kit-flash-banner")?.textContent).toContain(
+          expect(document.querySelector("[role='alert']")?.textContent).toContain(
             "Could not open acme/widgets#7. Try again.",
           ),
         WAIT,

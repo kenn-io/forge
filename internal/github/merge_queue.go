@@ -124,6 +124,9 @@ func (g *GraphQLFetcher) FetchPullRequestMergeQueue(
 		"owner":  githubv4.String(owner),
 		"name":   githubv4.String(name),
 		"number": githubv4.Int(number),
+		// The failed checks need no workflow, and a refusal here would send the
+		// whole read to the merge credential.
+		"workflowRuns": githubv4.Boolean(false),
 	}); err != nil {
 		if isMergeQueueSchemaRejection(err) {
 			slog.Warn("GraphQL rejected merge queue fields, disabling merge queue reads for host",

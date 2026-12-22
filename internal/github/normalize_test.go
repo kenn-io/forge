@@ -15,12 +15,12 @@ import (
 )
 
 func overallCIStatus(runs []*gh.CheckRun, combined *gh.CombinedStatus) string {
-	checks := platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined)
+	checks := platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined, nil)
 	return platformgithub.DeriveOverallCIStatus(checks, combined)
 }
 
 func ciChecksJSON(runs []*gh.CheckRun, combined *gh.CombinedStatus) string {
-	encoded, err := json.Marshal(dbCIChecks(platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined)))
+	encoded, err := json.Marshal(dbCIChecks(platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined, nil)))
 	if err != nil {
 		panic(err)
 	}

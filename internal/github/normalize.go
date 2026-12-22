@@ -296,6 +296,7 @@ func normalizeCIChecks(runs []*gh.CheckRun, statuses []*gh.RepoStatus) []db.CICh
 		platform.RepoRef{},
 		runs,
 		&gh.CombinedStatus{Statuses: statuses},
+		nil,
 	))
 }
 

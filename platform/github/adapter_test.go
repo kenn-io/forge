@@ -205,7 +205,7 @@ func TestNormalizeCIChecksMatchesPersistedDBBehavior(t *testing.T) {
 				UpdatedAt: ghTimestamp(newer),
 			},
 		},
-	})
+	}, nil)
 
 	require.Len(t, checks, 3)
 	assert.Equal("build", checks[0].Name)

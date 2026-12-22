@@ -99,14 +99,8 @@ func (s *Syncer) syncProviderRepoOverview(
 ) {
 	var selectedReleases []platform.Release
 	releaseReader, err := s.releaseReaderFor(repo)
-	releasesSupported := !errors.Is(err, platform.ErrUnsupportedCapability)
-	if err != nil && releasesSupported {
-		slog.Warn("resolve repo release reader failed",
-			"repo", repo.Owner+"/"+repo.Name, "err", err,
-		)
-		return
-	}
-	if releasesSupported {
+	switch {
+	case err == nil:
 		releases, err := releaseReader.ListReleases(ctx, platformRepoRef(repo))
 		if err != nil {
 			logSyncFailure(ctx, slog.LevelWarn, "list repo releases failed", err,
@@ -115,6 +109,11 @@ func (s *Syncer) syncProviderRepoOverview(
 			return
 		}
 		selectedReleases = displayPlatformReleases(releases, 3)
+	case !errors.Is(err, platform.ErrUnsupportedCapability):
+		slog.Warn("resolve repo release reader failed",
+			"repo", repo.Owner+"/"+repo.Name, "err", err,
+		)
+		return
 	}
 
 	overview := db.RepoOverview{}
@@ -128,14 +127,8 @@ func (s *Syncer) syncProviderRepoOverview(
 	timelineTags := make([]string, 0, len(selectedReleases))
 	if len(selectedReleases) == 0 {
 		tagReader, err := s.tagReaderFor(repo)
-		tagsSupported := !errors.Is(err, platform.ErrUnsupportedCapability)
-		if err != nil && tagsSupported {
-			slog.Warn("resolve repo tag reader failed",
-				"repo", repo.Owner+"/"+repo.Name, "err", err,
-			)
-			return
-		}
-		if tagsSupported {
+		switch {
+		case err == nil:
 			tags, err := tagReader.ListTags(ctx, platformRepoRef(repo))
 			if err != nil {
 				logSyncFailure(ctx, slog.LevelWarn, "list repo tags failed", err,
@@ -150,6 +143,11 @@ func (s *Syncer) syncProviderRepoOverview(
 			if len(overview.Releases) > 0 {
 				overview.LatestRelease = &overview.Releases[0]
 			}
+		case !errors.Is(err, platform.ErrUnsupportedCapability):
+			slog.Warn("resolve repo tag reader failed",
+				"repo", repo.Owner+"/"+repo.Name, "err", err,
+			)
+			return
 		}
 	} else {
 		for _, release := range selectedReleases {

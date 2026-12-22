@@ -104,7 +104,7 @@ describe("DiffReviewThreadInlineComment", () => {
         expect.objectContaining({ onSettled: expect.any(Function), onSuccess: expect.any(Function) }),
       );
     });
-    expect(screen.getByRole("textbox")).toBeTruthy();
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("    # Enable tracing\n    trace = true");
     expect(screen.queryByText("Could not reply to thread")).toBeNull();
   });
 

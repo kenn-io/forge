@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -35,7 +36,11 @@ func configValues(f configFile) (table, error) {
 }
 
 func editConfig(path string, data []byte, after configFile, overrides Overrides) ([]byte, error) {
-	data, bom := bytes.CutPrefix(data, []byte("\ufeff"))
+	const marker = "\ufeff"
+	bom := bytes.HasPrefix(data, []byte(marker))
+	if bom {
+		data = data[len(marker):]
+	}
 	disk, err := decodeConfig(path, data, overrides)
 	if err != nil {
 		return nil, err
@@ -67,7 +72,7 @@ func editConfig(path string, data []byte, after configFile, overrides Overrides)
 		return nil, err
 	}
 	if bom {
-		data = append([]byte("\ufeff"), data...)
+		data = append([]byte(marker), data...)
 	}
 	_, err = decodeConfig(path, data, overrides)
 	return data, err
@@ -162,9 +167,10 @@ func sameRow(name string, a, b table) bool {
 	if name == "github_apps" && (field(a, "owner") == nil || field(a, "owner") == "") {
 		keys = append(keys, "app_id")
 	}
+	fold := name == "quick_actions" || name == "github_apps"
 	for _, k := range keys {
 		x, y := field(a, k), field(b, k)
-		if x != y && !((name == "quick_actions" || name == "github_apps") && strings.EqualFold(fmt.Sprint(x), fmt.Sprint(y))) {
+		if x != y && (!fold || !strings.EqualFold(fmt.Sprint(x), fmt.Sprint(y))) {
 			return false
 		}
 	}
@@ -319,7 +325,7 @@ func statements(data []byte) ([]statement, error) {
 		s.leading = leadingComments(data, s.start)
 		result = append(result, s)
 	}
-	if err, ok := p.Error().(*unstable.ParserError); ok {
+	if err, ok := errors.AsType[*unstable.ParserError](p.Error()); ok {
 		pos := p.Shape(p.Range(err.Highlight)).Start
 		return nil, fmt.Errorf("line %d, column %d: %w", pos.Line, pos.Column, err)
 	}
@@ -573,7 +579,7 @@ func (b block) row(data []byte, stationary bool) []byte {
 	if stationary {
 		return bytes.Clone(data[b.start:b.end])
 	}
-	var row []byte
+	row := []byte{}
 	for _, part := range b.parts {
 		row = append(row, data[part[0]:part[1]]...)
 	}

@@ -367,7 +367,7 @@ func editSetting(data []byte, key keyPath, a, b any) ([]byte, error) {
 			continue
 		}
 		found = true
-		if b == nil && (!wasTable || strings.EqualFold(key[len(key)-1], "relay")) {
+		if b == nil && !wasTable {
 			data = slices.Replace(data, s.start, s.end, []byte(s.comments)...)
 		} else {
 			line, err := editValue(data[s.start:s.end:s.end], key, a, b)

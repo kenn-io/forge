@@ -61,9 +61,13 @@ func TestACPOwnerParksIdleUnviewedChat(t *testing.T) {
 	manager, info, dir, exits := idleACPChat(t)
 	chat, err := manager.ACP("workspace", info.Key)
 	require.NoError(t, err)
+	// Viewing the chat keeps it from parking until the test has read it.
+	_, unsubscribe := chat.Subscribe()
+	t.Cleanup(unsubscribe)
 	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "remember", ID: "kept"}))
 	require.Eventually(t, func() bool { state := publishedACPState(t, chat); return !state.Busy && len(state.Messages) == 2 }, 5*time.Second, 10*time.Millisecond)
 	pid := agentPID(t, dir)
+	unsubscribe()
 
 	var parked SessionInfo
 	require.Eventually(t, func() bool {

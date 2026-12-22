@@ -183,6 +183,16 @@ describe("docs drafts (browser)", () => {
     await expect.element(page.getByText("First. Notes body.")).toBeVisible();
   });
 
+  it("keeps LF as the separator when a file also contains a Windows line ending", async () => {
+    const backend = createBackend("Notes\r\n body.\n\n");
+    await editNotesReadme(backend);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await backend.readFile("notes", "README.md")).toBe("First. Notes\n body.\n\n");
+  });
+
   it("keeps Windows line endings after edits and recognizes a reverted draft", async () => {
     const backend = createBackend("Notes body.\r\n");
     await editNotesReadme(backend);

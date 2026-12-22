@@ -345,7 +345,7 @@ describe("DocsWorkspace", () => {
 
   test("edit is disabled with a reason until the note reads as UTF-8", async () => {
     const backend = createMockDocsBackend();
-    const reason = "This file isn't UTF-8. Convert it to UTF-8 before editing.";
+    const reason = "This file isn't UTF-8. Convert it to UTF-8, then reload to edit.";
     let file = { content: "# J\uFFFDrg", valid_utf8: false };
     const api = { ...backend, readFile: vi.fn(async () => file) };
     const route: DocsRoute = { mode: "docs", folder: "notes", doc: "README.md" };

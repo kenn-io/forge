@@ -138,7 +138,6 @@
   let docExecution: AppExecution<void, never> | undefined;
   let editorExecution: AppExecution<void, never> | undefined;
 
-  const NOT_UTF8 = "This file isn't UTF-8. Convert it to UTF-8 before editing.";
   let docFile = $state<DocsFile | null>(null);
   let docContent = $derived(docFile?.content ?? null);
   // Identifies which (folder, doc) the current docContent belongs to.
@@ -1246,7 +1245,7 @@
     }
     if (err instanceof DocsRequestError) {
       if (err.code === "already_exists") return "A file with that name already exists.";
-      if (err.code === "invalid_utf8") return NOT_UTF8;
+      if (err.code === "invalid_utf8") return "This file isn't UTF-8. Convert it to UTF-8 before editing.";
       if (err.code === "unsupported_extension") return "Only .md files are supported.";
       if (err.code === "outside_folder") return "That path isn't allowed.";
       return err.message || fallback;
@@ -1646,7 +1645,7 @@
               <span class="save-error" role="status">{saveError}</span>
             {/if}
             {#if !editing && docFile?.valid_utf8 === false && docContentKey === currentRouteKey}
-              <span class="save-error" role="status">{NOT_UTF8}</span>
+              <span class="save-error" role="status">This file isn't UTF-8. Convert it to UTF-8, then reload to edit.</span>
             {/if}
             {#if editing}
               <button

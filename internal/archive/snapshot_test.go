@@ -327,6 +327,11 @@ func TestSnapshotDistinguishesUnknownHeadRepository(t *testing.T) {
 	}{
 		{name: "same", head: "https://github.test/owner/project.git", want: new(true)},
 		{name: "fork", head: "https://github.test/contributor/project.git", want: new(false)},
+		{name: "same without git suffix", head: "https://github.test/owner/project", want: new(true)},
+		{name: "same with other casing", head: "https://GitHub.test/Owner/Project.git", want: new(true)},
+		{name: "another port", head: "https://github.test:8443/owner/project.git", want: new(false)},
+		{name: "malformed", head: "https://github.test/%zz/project.git"},
+		{name: "no repository path", head: "https://github.test/project.git"},
 		{name: "missing"},
 		{name: "stale", head: "https://github.test/owner/project.git", stale: true},
 	} {

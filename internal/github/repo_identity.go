@@ -67,12 +67,12 @@ func (s *Syncer) reconcileArchivedRepos(
 		}
 		if resolved.Archived {
 			// Live sync never refreshes an archived repository's settings,
-			// so record the privacy this snapshot already reported.
-			if snapshot != nil && snapshot.Private != nil {
+			// so record the privacy and clone URL this snapshot already reported.
+			if snapshot != nil {
 				if err := s.db.UpdateRepoProviderObservation(
-					ctx, repoID, db.RepoProviderMetadata{Private: snapshot.Private}, nil, nil,
+					ctx, repoID, db.RepoProviderMetadata{CloneURL: snapshot.CloneURL, Private: snapshot.Private}, nil, nil,
 				); err != nil {
-					slog.Warn("record archived repo privacy",
+					slog.Warn("record archived repo metadata",
 						"repo", repo.Owner+"/"+repo.Name, "err", err,
 					)
 				}

@@ -12071,6 +12071,48 @@ func TestRunOnceRecordsArchivedRepositoryPrivacy(t *testing.T) {
 	assert.Equal(t, new(true), repo.Private, "an archived repository still records its privacy")
 }
 
+func TestRunOnceKeepsSameRepositoryHeadsOfRenamedArchivedRepo(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	ctx := t.Context()
+	id := testRepoID("acme", "before")
+	seeded, err := d.ObserveRepository(ctx, db.RepoIdentity{
+		Platform: "github", PlatformHost: "github.com",
+		Key: platform.RepositoryIDKey(id), Owner: "acme", Name: "before",
+	})
+	require.NoError(err)
+	repoID := seeded.Repository.ID
+	require.NoError(d.UpdateRepoProviderObservation(ctx, repoID,
+		db.RepoProviderMetadata{CloneURL: "https://github.com/acme/before.git"}, nil, nil))
+	now := time.Now().UTC()
+	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, PlatformID: 1, Number: 1, State: db.MergeRequestStateMerged,
+		HeadRepoCloneURL: "https://github.com/acme/before.git",
+		CreatedAt:        now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
+	ghMock := &mockClient{getRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) {
+		return &gh.Repository{
+			ID: &id, Name: new("after"), Owner: &gh.User{Login: new("acme")},
+			CloneURL: new("https://github.com/acme/after.git"), Archived: new(true),
+		}, nil
+	}}
+	syncer := NewSyncer(
+		map[string]Client{"github.com": ghMock}, d, nil,
+		[]RepoRef{{Owner: "acme", Name: "before", PlatformHost: "github.com", Archived: true}},
+		time.Minute, nil, nil,
+	)
+
+	syncer.RunOnce(ctx)
+
+	forks, err := d.ListMergeRequests(ctx, db.ListMergeRequestsOpts{RepoID: repoID, State: "all", Attributes: []string{"fork"}})
+	require.NoError(err)
+	require.Empty(forks)
+	pr, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Equal("https://github.com/acme/after.git", pr.HeadRepoCloneURL)
+}
+
 func TestRunOnceRestoresLiveSyncForUnarchivedRepo(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

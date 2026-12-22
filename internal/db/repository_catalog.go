@@ -456,8 +456,68 @@ func (d *DB) UpdateRepoProviderObservation(
 	}
 	query += ` WHERE id = ?`
 	args = append(args, repoID)
-	if _, err := d.rwExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("update repository provider observation: %w", err)
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		if metadata.CloneURL != "" {
+			if err := moveSameRepositoryHeadsTx(ctx, tx, repoID, metadata.CloneURL); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("update repository provider observation: %w", err)
+		}
+		return nil
+	})
+}
+
+// moveSameRepositoryHeadsTx follows a rename in stored pull requests. A closed
+// pull request may never sync again, so its head would keep the old clone URL
+// and read as a fork of the renamed repository.
+func moveSameRepositoryHeadsTx(ctx context.Context, tx *sql.Tx, repoID int64, cloneURL string) error {
+	var provider, host, previousURL string
+	err := tx.QueryRowContext(ctx,
+		`SELECT platform, platform_host, clone_url FROM forge_repos WHERE id = ?`, repoID,
+	).Scan(&provider, &host, &previousURL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load repository clone url: %w", err)
+	}
+	previous := platform.CloneRepoIdentity(provider, host, previousURL)
+	current := platform.CloneRepoIdentity(provider, host, cloneURL)
+	if previous == "" || current == "" || previous == current {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT DISTINCT head_repo_clone_url FROM forge_merge_requests WHERE repo_id = ?`, repoID)
+	if err != nil {
+		return fmt.Errorf("list head clone urls: %w", err)
+	}
+	defer rows.Close()
+	var moved []string
+	for rows.Next() {
+		var head string
+		if err := rows.Scan(&head); err != nil {
+			return fmt.Errorf("scan head clone url: %w", err)
+		}
+		if platform.CloneRepoIdentity(provider, host, head) == previous {
+			moved = append(moved, head)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate head clone urls: %w", err)
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE forge_merge_requests
+		SET head_repo_clone_url = ?, snapshot_revision = snapshot_revision + 1
+		WHERE repo_id = ? AND NOT head_repo_identity_stale
+		  AND head_repo_clone_url IN (SELECT value FROM json_each(?))`,
+		cloneURL, repoID, jsonStringList(moved),
+	); err != nil {
+		return fmt.Errorf("move same-repository heads: %w", err)
 	}
 	return nil
 }

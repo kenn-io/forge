@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { makeAppRuntime } from "../../app/runtime";
 import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
 import { createMockDocsBackend } from "./docsTestBackend";
-import { defaultDocsRoute, docsHref, type DocsRoute } from "../../api/docs/route";
+import { defaultDocsRoute, docsHref, parseDocsRoute, type DocsRoute } from "../../api/docs/route";
 
 const kataRoster = vi.hoisted(() => ({ fetch: vi.fn() }));
 
@@ -247,7 +247,7 @@ describe("DocsWorkspace", () => {
     }
   });
 
-  test("scrolls to the address's section only, including after going back", async () => {
+  test("does not re-apply a consumed hash anchor to a later document", async () => {
     const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
     const original = proto.scrollIntoView;
     const scrolled: string[] = [];
@@ -275,24 +275,49 @@ describe("DocsWorkspace", () => {
       await waitFor(() => expect(scrolled).toContain("architecture"));
 
       // Navigate to another doc that shares the heading id, the way a
-      // folder switch + landing auto-open does (no hash in the address).
-      // The consumed anchor must not scroll the new document.
-      window.location.hash = "";
+      // folder switch + landing auto-open does (no explicit anchor). The
+      // consumed hash anchor must not scroll the new document.
       scrolled.length = 0;
       await rerender({ route: { mode: "docs", folder: "notes", doc: "two.md" }, onRouteChange, api });
       await waitFor(() => expect(screen.getByRole("heading", { name: "Two", level: 1 })).toBeTruthy());
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(scrolled).not.toContain("architecture");
-
-      // Back restores the earlier address, hash included.
-      window.location.hash = "#architecture";
-      await rerender({ route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api });
-      await waitFor(() => expect(scrolled).toContain("architecture"));
     } finally {
       if (original) proto.scrollIntoView = original;
       else delete proto.scrollIntoView;
     }
   });
+
+  test.each(["?folder=notes", "?doc=README.md", ""])(
+    "scrolls to the section of /docs%s#usage after the view rewrites the address",
+    async (search) => {
+      const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
+      const original = proto.scrollIntoView;
+      const scrolled: string[] = [];
+      proto.scrollIntoView = function (this: HTMLElement) {
+        scrolled.push(this.id);
+      };
+      const originalURL = window.location.href;
+      try {
+        window.history.replaceState(null, "", `/docs${search}#usage`);
+        const api = createMockDocsBackend({
+          folders: [{ meta: { id: "notes", name: "Notes", path: "/notes" }, files: { "README.md": "## Usage\n" } }],
+        });
+        const onRouteChange = (next: DocsRoute): void => {
+          window.history.replaceState(null, "", docsHref(next));
+          queueMicrotask(() => void rerender({ route: next, onRouteChange, api }));
+        };
+        const { rerender } = render(DocsWorkspace, {
+          props: { route: parseDocsRoute(search), onRouteChange, api },
+        });
+        await waitFor(() => expect(scrolled).toContain("usage"));
+      } finally {
+        window.history.replaceState(null, "", originalURL);
+        if (original) proto.scrollIntoView = original;
+        else delete proto.scrollIntoView;
+      }
+    },
+  );
 
   test.each([
     {

@@ -10,6 +10,7 @@ import { lexMarkdown } from "./markdown.js";
 // first group is what precedes the task's own marker.
 const LIST_MARKER = String.raw`(?:[-*+]|\d{1,9}[.)])[\t ]+`;
 const TASK_LINE = new RegExp(String.raw`^(([\t ]*(?:${LIST_MARKER})*)${LIST_MARKER}\[)([ xX])\]`);
+const COMMENT_MARKER = /<!--|-->/;
 const LINE_BREAK = /\r\n|\r|\n/g;
 
 export interface TaskItem {
@@ -32,11 +33,30 @@ function lineBreakCount(raw: string): number {
   return raw.match(LINE_BREAK)?.length ?? 0;
 }
 
+interface TaskSource {
+  tasks: TaskItem[];
+  // First line of every block inside a list item that holds an HTML block or
+  // a comment marker.
+  htmlLines: number[];
+}
+
+function holdsHtmlBlock(token: Tokens.Generic): boolean {
+  if (token.type === "html" && token["block"] === true) return true;
+  const children: Tokens.Generic[] = token["items"] ?? token.tokens ?? [];
+  return children.some(holdsHtmlBlock);
+}
+
 // A token's raw text covers whole source lines, and marked keeps one line of
 // item text per source line, so line numbers survive nesting even though the
 // indentation does not. Blockquotes are not entered: the renderer leaves
 // their checkboxes disabled and gives them no index.
-function collectTasks(tokens: Tokens.Generic[], startLine: number, lines: string[], tasks: TaskItem[]): void {
+function collectTasks(
+  tokens: Tokens.Generic[],
+  startLine: number,
+  lines: string[],
+  { tasks, htmlLines }: TaskSource,
+  inItem = false,
+): void {
   let line = startLine;
   for (const token of tokens) {
     if (token.type === "list") {
@@ -53,18 +73,24 @@ function collectTasks(tokens: Tokens.Generic[], startLine: number, lines: string
             indent: indent!,
           });
         }
-        collectTasks(item.tokens, itemLine, lines, tasks);
+        collectTasks(item.tokens, itemLine, lines, { tasks, htmlLines }, true);
         itemLine += lineBreakCount(item.raw);
       }
+    } else if (inItem && (COMMENT_MARKER.test(token.raw) || holdsHtmlBlock(token))) {
+      htmlLines.push(line);
     }
     line += lineBreakCount(token.raw);
   }
 }
 
+function parseTasks(source: string): TaskSource {
+  const parsed: TaskSource = { tasks: [], htmlLines: [] };
+  collectTasks(lexMarkdown(source), 0, source.split(LINE_BREAK), parsed);
+  return parsed;
+}
+
 export function listTaskItems(source: string): TaskItem[] {
-  const tasks: TaskItem[] = [];
-  collectTasks(lexMarkdown(source), 0, source.split(LINE_BREAK), tasks);
-  return tasks;
+  return parseTasks(source).tasks;
 }
 
 function joinLines(lines: string[], source: string): string {
@@ -83,10 +109,10 @@ function taskLineOwners(tasks: TaskItem[], lineCount: number): (number | undefin
 // the position currently occupied by the Mth task-list item. The
 // moved item carries its continuation lines and nested sub-tasks
 // with it. The source is returned unchanged when either index is out
-// of range, when they're equal, or when the move would change which
-// task some other text belongs to.
+// of range, when they're equal, when an item in the way holds HTML, or
+// when the move would change which task some other text belongs to.
 export function moveTaskListItem(source: string, fromIndex: number, toIndex: number): string {
-  const tasks = listTaskItems(source);
+  const { tasks, htmlLines } = parseTasks(source);
   const from = tasks[fromIndex];
   const to = tasks[toIndex];
   if (!from || !to) return source;
@@ -102,13 +128,22 @@ export function moveTaskListItem(source: string, fromIndex: number, toIndex: num
   // pass through unchanged.
   if (to.line >= from.line && to.line < from.endLine) return source;
 
+  // Marked and the providers disagree about where an item with a comment or
+  // an HTML block ends, so a move past one could land inside the comment or
+  // take text the provider shows outside the item.
+  const firstLine = Math.min(from.line, to.line);
+  const endLine = Math.max(from.endLine, to.endLine);
+  if (htmlLines.some((line) => line >= firstLine && line < endLine)) return source;
+
   const lines = source.split(LINE_BREAK);
-  const order = lines.map((_, i) => i);
-  const moved = order.splice(from.line, from.endLine - from.line);
+  const original = lines.map((_, i) => i);
+  const moved = original.slice(from.line, from.endLine);
+  const rest = [...original.slice(0, from.line), ...original.slice(from.endLine)];
   // Where to insert depends on direction: moving down lands the block
   // where the target block ended (minus the removed block's length);
   // moving up lands it where the target block started.
-  order.splice(from.line < to.line ? to.endLine - moved.length : to.line, 0, ...moved);
+  const insertAt = from.line < to.line ? to.endLine - moved.length : to.line;
+  const order = [...rest.slice(0, insertAt), ...moved, ...rest.slice(insertAt)];
   const result = joinLines(
     order.map((line) => lines[line]!),
     source,

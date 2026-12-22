@@ -385,7 +385,7 @@ const taskListRenderer: RendererObject = {
         stack[stack.length - 1]!.checkboxIndex = index;
       }
       // kit-ui-check-ignore: generated sanitized HTML uses delegated task indices and cannot instantiate a Svelte Checkbox
-      return `<input${checkedAttr} type="checkbox" data-task-index="${index}">`;
+      return `<input${checkedAttr} type="checkbox" data-task-index="${renderState.shikiNonce}:${index}">`;
     }
     // kit-ui-check-ignore: generated sanitized HTML uses delegated task indices and cannot instantiate a Svelte Checkbox
     return `<input${checkedAttr} disabled="" type="checkbox">`;
@@ -403,7 +403,7 @@ const taskListRenderer: RendererObject = {
     const index = frame.checkboxIndex;
     const handle =
       `<span class="task-drag-handle" ` +
-      `data-task-index="${index}" ` +
+      `data-task-index="${renderState.shikiNonce}:${index}" ` +
       `draggable="true" ` +
       `role="button" ` +
       `tabindex="-1" ` +
@@ -412,7 +412,7 @@ const taskListRenderer: RendererObject = {
       `</span>`;
     return (
       `<li class="task-list-item task-list-item--interactive" ` +
-      `data-task-index="${index}">` +
+      `data-task-index="${renderState.shikiNonce}:${index}">` +
       `${handle}${inner}</li>\n`
     );
   },
@@ -664,6 +664,7 @@ function getMarkdownPurifier(): DOMPurifyInstance {
     markdownPurifier.setConfig({ ADD_ATTR: MARKDOWN_ALLOWED_ATTRS, RETURN_DOM: true });
     markdownPurifier.addHook("uponSanitizeAttribute", shikiStyleSanitizer);
     markdownPurifier.addHook("uponSanitizeAttribute", markdownImageSourceSanitizer);
+    markdownPurifier.addHook("uponSanitizeAttribute", taskIndexSanitizer);
   }
   return markdownPurifier;
 }
@@ -675,6 +676,15 @@ function sanitizeMarkdownHtml(html: string): string {
   normalizeMarkdownVideos(body);
   return body.innerHTML.replaceAll(new RegExp(`\\s${SHIKI_GENERATED_ATTR}="[^"]*"`, "g"), "");
 }
+
+// The renderer writes task positions behind this render's nonce. One written
+// in the source text would send a click to another task.
+const taskIndexSanitizer: UponSanitizeAttributeHook = (_node, data) => {
+  if (data.attrName !== "data-task-index") return;
+  const prefix = `${renderState.shikiNonce}:`;
+  if (data.attrValue.startsWith(prefix)) data.attrValue = data.attrValue.slice(prefix.length);
+  else data.keepAttr = false;
+};
 
 const markdownImageSourceSanitizer: UponSanitizeAttributeHook = (node, data) => {
   if (data.attrName !== "src" || node.tagName.toLowerCase() !== "img" || !renderState.repo) return;

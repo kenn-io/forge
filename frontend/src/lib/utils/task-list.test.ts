@@ -56,6 +56,12 @@ describe("rendered checkboxes and their source", () => {
     ],
     ["tab indentation", "- [ ] one\n\t- [ ] two\n-\t[ ] three", ["one", "two", "three"]],
     ["ordered items", "1. [ ] one\n2. [x] two\n10) [ ] three", ["one", "two", "three"]],
+    ["comment that swallows the next item", "- [ ] one\n- [ ] two\nmore\n  <!--\n- [ ] sample\n-->", ["one", "two"]],
+    [
+      "text after an item's comment",
+      "- [ ] one\n- [ ] two\n  <!-- note -->\n**Next**\n- [ ] three",
+      ["one", "two", "three"],
+    ],
     ["blank lines between items", "- [ ] one\n\n  more\n\n\n- [ ] two", ["one", "two"]],
     ["unindented continuation line", "- [ ] one\nmore\n- [ ] two", ["one", "two"]],
     ["heading after an item", "- [ ] one\n## Next\n- [ ] two", ["one", "two"]],
@@ -327,6 +333,20 @@ describe("moveTaskListItem", () => {
       "B",
       "<!--\n- [ ] sample\n-->\n- [ ] B\n- [ ] A",
     ],
+    [
+      "comment between two lists",
+      "- [ ] A\n<!--\n- [ ] sample\n-->\n- [ ] B",
+      "A",
+      "B",
+      "<!--\n- [ ] sample\n-->\n- [ ] B\n- [ ] A",
+    ],
+    [
+      "comment in an item outside the move",
+      "- [ ] A\n  <!-- note -->\n- [ ] B\n- [ ] C",
+      "B",
+      "C",
+      "- [ ] A\n  <!-- note -->\n- [ ] C\n- [ ] B",
+    ],
     ["CRLF without a final newline", "- [ ] A\r\nmore A\r\n- [ ] B", "B", "A", "- [ ] B\r\n- [ ] A\r\nmore A"],
     ["ordered items", "1. [ ] A\nmore A\n2. [ ] B", "A", "B", "2. [ ] B\n1. [ ] A\nmore A"],
   ])("moves whole rendered items: %s", (_name, source, from, to, want) => {
@@ -334,6 +354,14 @@ describe("moveTaskListItem", () => {
   });
 
   it.each([
+    // Only "sample" is inside the comment, but its item ends before the "-->".
+    ["the target opens a comment", "- [ ] A\n- [ ] B\nonly after sign-off\n  <!--\n- [ ] sample\n-->", "A", "B"],
+    // GitHub ends B at the comment, so A would land under "Next".
+    ["the target holds a comment", "- [ ] A\n- [ ] B\n  <!-- note -->\n**Next**\n- [ ] C", "A", "B"],
+    ["the moved item holds a comment", "- [ ] A <!-- note -->\n- [ ] B", "A", "B"],
+    ["a plain item it crosses holds a comment", "- [ ] A\n- plain\n  <!-- note -->\n- [ ] B", "A", "B"],
+    ["the target holds an HTML block", "- [ ] A\n- [ ] B\n  <div>note</div>\n- [ ] C", "A", "B"],
+    ["the target quotes an HTML block", "- [ ] A\n- [ ] B\n  > <div>note</div>\n- [ ] C", "A", "B"],
     // The heading ends B's text, so "note" is its own paragraph. Directly
     // after A it would read as part of A.
     ["a following paragraph would join the moved item", "- [ ] A\n- [ ] B\n  # Done\nnote", "A", "B"],

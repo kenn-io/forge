@@ -522,6 +522,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     }
     const publishedRef = ref;
     const publishedNumber = number;
+    const input = { action, body, ...(diffHeadSHA && { expected_head_sha: diffHeadSHA }) };
     const key = requestKey();
     invalidateDraftLoad();
     const version = draftVersion;
@@ -537,12 +538,12 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         providerUsesHostRoute(publishedRef)
           ? client.PullRequestsService.publishPrReviewDraftOnHost(
               { ...providerHostRouteParams(publishedRef), number: publishedNumber },
-              { action, body },
+              input,
               { signal },
             )
           : client.PullRequestsService.publishPrReviewDraft(
               { ...providerRouteParams(publishedRef), number: publishedNumber },
-              { action, body },
+              input,
               { signal },
             ),
       ).pipe(

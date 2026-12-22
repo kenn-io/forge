@@ -1541,6 +1541,69 @@ func TestAPIGitHubPublishReviewDraftHonorsKnownHead(t *testing.T) {
 	}
 }
 
+func TestAPIGitHubPublishReviewSummaryChecksDisplayedHead(t *testing.T) {
+	displayed := []struct {
+		name       string
+		head       *string
+		wantStatus int
+	}{
+		{"old head", new("displayed-head"), http.StatusConflict},
+		{"current head", new("pushed-head"), http.StatusOK},
+		{"blank head", new(" "), http.StatusOK},
+		{"no head", nil, http.StatusOK},
+	}
+	for _, route := range []string{"/api/v1/pulls/gh", "/api/v1/host/github.com/pulls/gh"} {
+		for _, action := range []string{"comment", "request_changes", "approve"} {
+			for _, tc := range displayed {
+				t.Run(route+" "+action+" "+tc.name, func(t *testing.T) {
+					serverfake.RunParallelServerTest(t)
+					require := require.New(t)
+					assert := assert.New(t)
+					ctx := t.Context()
+					var publishedHeads []string
+					mock := &serverfake.MockGH{
+						CreateReviewWithCommentsFn: func(
+							_ context.Context, _, _ string, _ int, _, _, commitID string, _ []*gh.DraftReviewComment,
+						) (*gh.PullRequestReview, error) {
+							publishedHeads = append(publishedHeads, commitID)
+							return &gh.PullRequestReview{ID: new(int64(1))}, nil
+						},
+					}
+					srv, database, _ := setupTestServerWithMock(t, mock)
+					serverfake.SeedPR(
+						t, database, "acme", "widget", 42,
+						serverfake.WithSeedPRHeadSHA("displayed-head"), serverfake.WithSeedPRBaseSHA("base"),
+					)
+					mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 42)
+					require.NoError(err)
+					require.NotNil(mr)
+					// A sync stores the push completely before the browser refreshes.
+					require.NoError(database.UpdatePlatformSHAs(ctx, mr.RepoID, 42, "pushed-head", "base"))
+					require.NoError(database.UpdateDiffSHAs(ctx, mr.RepoID, 42, "pushed-head", "base", "merge-base"))
+					body := map[string]string{"action": action, "body": "review summary"}
+					if tc.head != nil {
+						body["expected_head_sha"] = *tc.head
+					}
+
+					publishRR := testutil.DoJSON(
+						t, srv, http.MethodPost, route+"/acme/widget/42/review-draft/publish", body,
+					)
+
+					require.Equal(tc.wantStatus, publishRR.Code, publishRR.Body.String())
+					if tc.wantStatus == http.StatusOK {
+						assert.Equal([]string{"pushed-head"}, publishedHeads)
+						return
+					}
+					var problem serverfake.RawProblemDetail
+					require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+					assert.Equal("stale_state", problem.Details["reason"])
+					assert.Empty(publishedHeads)
+				})
+			}
+		}
+	}
+}
+
 func TestAPIGitHubPublishReviewDraftExplainsOldComments(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

@@ -135,10 +135,10 @@
   const scopeKind = $derived(
     "getScope" in diffStore ? diffStore.getScope().kind : "head",
   );
-  // An open pull request can move on while its diff is on screen. The review
-  // stays bound to the shown head, so that unsent text and the scroll position
-  // survive until the reviewer reloads.
-  const reviewHeadSHA = $derived((currentHeadSHA && diff?.diff_head_sha) || diffHeadSHA);
+  // A pull request can move on while its diff is on screen. The review stays
+  // bound to the shown head, so that unsent text and the scroll position
+  // survive, and publishing names the code that the reviewer saw.
+  const reviewHeadSHA = $derived(diff?.diff_head_sha || diffHeadSHA);
   const behindHead = $derived(
     scopeKind === "head" &&
       !!currentHeadSHA &&

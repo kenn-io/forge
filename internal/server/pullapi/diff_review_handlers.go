@@ -607,6 +607,11 @@ func (s *Handler) publishDiffReviewDraft(
 	if reviewHeadSHA == "" {
 		return nil, huma.Error409Conflict("review diff is unavailable")
 	}
+	if err := s.verifyClientReviewedHead(
+		repo.Row(), input.Number, input.Body.ExpectedHeadSHA, reviewHeadSHA,
+	); err != nil {
+		return nil, err
+	}
 	oldComments := 0
 	for _, comment := range draftComments {
 		if comment.Range.DiffHeadSHA == "" || comment.Range.DiffHeadSHA != reviewHeadSHA {

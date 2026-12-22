@@ -1547,7 +1547,9 @@ for (const state of ["closed", "merged"]) {
 test("keeps the refusal of an outdated review visible until the diff is reloaded", async ({ page }) => {
   const { heads, path } = await mockMovingHead(page);
   const refusal = "reviewed diff data is out of date for this pull request; refresh and re-review it";
+  const displayedHeads: unknown[] = [];
   await page.route(`${path}/review-draft/publish`, async (route) => {
+    displayedHeads.push((route.request().postDataJSON() as { expected_head_sha?: string }).expected_head_sha);
     heads.platform = "pushed-head";
     heads.diff = "pushed-head";
     await fulfillJson(route, { code: "conflict", detail: refusal, details: { reason: "stale_state" } }, 409);
@@ -1570,6 +1572,8 @@ test("keeps the refusal of an outdated review visible until the diff is reloaded
   await expect(publish).toBeEnabled();
   await expect(summary).toHaveValue("Unsent review summary");
   await expect(tray).toContainText("Saved comment");
+  await publish.click();
+  await expect.poll(() => displayedHeads).toEqual(["diff-head", "pushed-head"]);
 });
 
 test("keeps remaining GitLab draft state visible after a partial publish", async ({ page }) => {

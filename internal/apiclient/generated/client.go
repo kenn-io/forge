@@ -74814,16 +74814,18 @@ type PublishChange struct {
 
 type PublishDiffReviewDraftHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishDiffReviewDraftInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishResponse struct {

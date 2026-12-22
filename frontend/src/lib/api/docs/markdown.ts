@@ -3,11 +3,7 @@
 // external-image blocking needs an element-level DOMPurify hook — both beyond
 // kit-ui renderMarkdown's extensions/codeFence/data-* hook surface.
 // kit-ui-check-ignore: element-level sanitize hooks exceed kit markdown hooks
-import DOMPurify, {
-  type UponSanitizeAttributeHookEvent,
-  type UponSanitizeElementHook,
-  type UponSanitizeElementHookEvent,
-} from "dompurify";
+import DOMPurify, { type UponSanitizeElementHook, type UponSanitizeElementHookEvent } from "dompurify";
 // kit-ui-check-ignore: link/image renderer overrides exceed kit markdown hooks
 import { Marked, type MarkedExtension, type Tokens } from "marked";
 // escapeHtml is attribute-safe: it escapes double quotes (and ampersands/
@@ -173,7 +169,10 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
   }
 }
 
-function scrubUnsafeURIAttrs(_node: Element, data: UponSanitizeAttributeHookEvent): void {
+function scrubUnsafeURIAttrs(
+  _node: Element,
+  data: { attrName: string; attrValue: string; keepAttr: boolean; forceKeepAttr?: boolean | undefined },
+): void {
   if (data.attrName === "data-doc-link") data.forceKeepAttr = true;
   if ((data.attrName === "src" || data.attrName === "href") && isUnsafeUri(data.attrValue)) data.keepAttr = false;
 }

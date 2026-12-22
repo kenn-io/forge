@@ -81,6 +81,26 @@ function makeJob(id: number, startedAt?: string, finishedAt?: string): ReviewJob
   };
 }
 
+it("keeps rows and selection on a failed branch refresh only for the same branch", async () => {
+  const GET = vi.fn().mockResolvedValue({ data: { jobs: [makeJob(7)], has_more: false } });
+  const store = createJobsStore({ client: { GET } });
+  store.setRepoBranchFilter("repo", "a");
+  await loadJobs(store);
+  store.selectJob(7);
+
+  GET.mockResolvedValue({ error: { message: "unavailable" } });
+  store.setRepoBranchFilter("repo", "a");
+  await loadJobs(store);
+  expect(store.getError()).toBeTruthy();
+  expect(store.getJobs().map((job) => job.id)).toEqual([7]);
+  expect(store.getSelectedJobId()).toBe(7);
+
+  store.setRepoBranchFilter("repo", "b");
+  await loadJobs(store);
+  expect(store.getJobs()).toEqual([]);
+  expect(store.getSelectedJobId()).toBeUndefined();
+});
+
 describe("createJobsStore filter preferences", () => {
   it("restores filter choices in a new store and applies them to the jobs query", async () => {
     const client = {

@@ -292,7 +292,8 @@ func NormalizeMergeRequestEvents(
 			MergeRequestNumber: number,
 			EventType:          "commit",
 			Author:             commit.AuthorName,
-			Summary:            commit.Message,
+			Summary:            commit.SHA,
+			Body:               commit.Message,
 			CreatedAt:          commit.Created.UTC(),
 			DedupeKey:          NoteDedupeKey(kind, repo.Host, repo.RepoPath, "mr", number, "commit", commit.SHA),
 		})

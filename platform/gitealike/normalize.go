@@ -272,6 +272,15 @@ func NormalizeMergeRequestEvents(
 		if review.State == "REQUEST_REVIEW" || review.State == "PENDING" {
 			continue
 		}
+		summary := review.State
+		switch {
+		case review.Dismissed:
+			summary = "DISMISSED"
+		case review.State == "REQUEST_CHANGES":
+			summary = "CHANGES_REQUESTED"
+		case review.State == "COMMENT":
+			summary = "COMMENTED"
+		}
 		externalID := strconv.FormatInt(review.ID, 10)
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,
@@ -280,7 +289,7 @@ func NormalizeMergeRequestEvents(
 			MergeRequestNumber: number,
 			EventType:          "review",
 			Author:             review.User.UserName,
-			Summary:            review.State,
+			Summary:            summary,
 			Body:               review.Body,
 			CreatedAt:          review.Submitted.UTC(),
 			DedupeKey:          NoteDedupeKey(kind, repo.Host, repo.RepoPath, "mr", number, "review", externalID),

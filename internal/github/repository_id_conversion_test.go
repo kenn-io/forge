@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shurcooL/githubv4"
@@ -170,4 +172,47 @@ func TestConvertPendingGitHubRepositoriesUsesOwnerScopedAppToken(t *testing.T) {
 	platformRepoID, nodeID, _ := storedGitHubRepositoryIdentity(t, database, repoID)
 	assert.Equal(int64(1001), platformRepoID)
 	assert.Empty(nodeID)
+}
+
+func TestPendingConversionsSkipSilentHostAfterTimeout(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
+	synctest.Test(t, func(t *testing.T) {
+		database := openTestDB(t)
+		var silentIDs []int64
+		for _, name := range []string{"first", "second"} {
+			id, err := reposeed.Seed(t.Context(), database, db.GitHubRepoIdentity("silent.example.com", "acme", name))
+			require.NoError(t, err)
+			silentIDs = append(silentIDs, id)
+		}
+		for i, id := range silentIDs {
+			markGitHubRepositoryPending(t, database, id, []string{"R_first", "R_second"}[i])
+		}
+		var requests atomic.Int32
+		silent := newMemoryServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			<-r.Context().Done()
+		}))
+		healthyID, err := reposeed.Seed(t.Context(), database, db.GitHubRepoIdentity("healthy.example.com", "acme", "widget"))
+		require.NoError(t, err)
+		markGitHubRepositoryPending(t, database, healthyID, "R_widget")
+		healthy := newMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"node":{"databaseId":1001}}}`))
+		}))
+		fetcher := func(server *memoryServer) *GraphQLFetcher {
+			client := &http.Client{Transport: WrapSyncBudgetTransport(http.DefaultTransport, nil)}
+			return NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, client), nil)
+		}
+		syncer := NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
+		syncer.SetFetchers(map[string]*GraphQLFetcher{
+			"silent.example.com": fetcher(silent), "healthy.example.com": fetcher(healthy),
+		})
+		syncer.convertPendingGitHubRepositories(withBackgroundResponseTimeout(t.Context()))
+		assert.EqualValues(t, 1, requests.Load())
+		id, nodeID, _ := storedGitHubRepositoryIdentity(t, database, healthyID)
+		assert.EqualValues(t, 1001, id)
+		assert.Empty(t, nodeID)
+		pending, err := database.ListPendingGitHubRepositories(t.Context())
+		require.NoError(t, err)
+		assert.Len(t, pending, 2)
+	})
 }

@@ -526,9 +526,15 @@ func (s *Syncer) fetchAndUpdateClosedPlatformIssue(
 	if !accepted {
 		return nil
 	}
+	return s.RecordIssueCloser(ctx, issueID, issue)
+}
+
+// RecordIssueCloser stores who made the issue's current closure. It does
+// nothing when the provider's answer lacks the closer or the close time.
+func (s *Syncer) RecordIssueCloser(ctx context.Context, issueID int64, issue platform.Issue) error {
 	for _, event := range withCurrentIssueCloser(issue, nil) {
 		if err := s.db.UpsertIssueEvents(ctx, []db.IssueEvent{platformdb.DBIssueEvent(issueID, event)}); err != nil {
-			return fmt.Errorf("record who closed issue #%d: %w", number, err)
+			return fmt.Errorf("record who closed issue #%d: %w", issue.Number, err)
 		}
 	}
 	return nil

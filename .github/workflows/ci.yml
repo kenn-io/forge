@@ -12,7 +12,8 @@ env:
   # Module-relative source paths let builds and tests share Go cache entries.
   GOFLAGS: -trimpath
   GOTRACEBACK: all
-  KENN_FORGE_CI_WORKERS: "2"
+  # ubuntu-latest has 4 vCPUs for public repositories.
+  KENN_FORGE_CI_WORKERS: "4"
 
 permissions:
   actions: read
@@ -422,9 +423,55 @@ jobs:
         env:
           MISE_ENV: ci
 
+      # Only main saves these caches, once a day per key. The module cache is the
+      # one the race jobs save.
+      - name: Restore Go module cache
+        if: matrix.lane != 'frontend'
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        if: matrix.lane != 'frontend'
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.lint-start.outputs.date }}
+          restore-keys: |
+            go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Restore custom Go linter
+        id: custom-gcl-cache
+        if: matrix.lane != 'frontend'
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: custom-gcl
+          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'Makefile', 'mise.toml', 'go.mod') }}
+
       - name: Build custom Go linter
         if: matrix.lane != 'frontend'
-        run: make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
+        # Make rebuilds a binary older than .custom-gcl.yml, which checkout just wrote.
+        run: |
+          if [ -x custom-gcl ]; then touch custom-gcl; fi
+          make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
+
+      - name: Save custom Go linter
+        if: github.ref == 'refs/heads/main' && matrix.lane == 'go-linux' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: custom-gcl
+          key: ${{ steps.custom-gcl-cache.outputs.cache-primary-key }}
 
       # golangci-lint caches each package's lint and NilAway results here, so
       # packages that did not change since main's last save are not re-analyzed.
@@ -480,6 +527,15 @@ jobs:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
           key: ${{ steps.golangci-cache.outputs.cache-primary-key }}
 
+      - name: Save Go build cache
+        if: github.ref == 'refs/heads/main' && matrix.lane != 'frontend' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
+
   test_go:
     name: Go tests (${{ matrix.shard }})
     strategy:
@@ -489,7 +545,7 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 29
     env:
-      GOFLAGS: -p=2 -trimpath
+      GOFLAGS: -p=4 -trimpath
     needs: detect_changes
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true') }}
     steps:
@@ -501,6 +557,31 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      # Only main saves these caches, once a day per key. The module cache is the
+      # one the race jobs save.
+      - id: go-cache-date
+        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-test-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.go-cache-date.outputs.date }}
+          restore-keys: |
+            go-build-test-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-test-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Stub frontend embed dir
         run: |
@@ -609,6 +690,15 @@ jobs:
           path: gotestsum/integration.json
           reporter: golang-json
           fail-on-error: false
+
+      - name: Save Go build cache
+        if: github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   test_frontend:
     name: Frontend unit tests
@@ -1224,6 +1314,31 @@ jobs:
           rm -rf internal/web/dist
           cp -r frontend/dist internal/web/dist
 
+      # Only main saves these caches, once a day per key. The module cache is the
+      # one the race jobs save.
+      - id: go-cache-date
+        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.go-cache-date.outputs.date }}
+          restore-keys: |
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build E2E server
         if: github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true'
         env:
@@ -1233,7 +1348,20 @@ jobs:
 
       - name: Build production binary for the merge queue
         if: github.event_name == 'merge_group'
+        env:
+          # Release builds use the same setting, and it shares the packages
+          # compiled for the E2E server.
+          CGO_ENABLED: "0"
         run: go build -o kenn-forge ./cmd/kenn-forge
+
+      - name: Save Go build cache
+        if: github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
       - name: Upload frontend
         uses: actions/upload-artifact@v7.0.2
@@ -1278,7 +1406,32 @@ jobs:
           rm -rf internal/web/dist
           cp -r frontend/dist internal/web/dist
 
+      # build-e2e saves this cache on main.
+      - id: go-cache-date
+        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.go-cache-date.outputs.date }}
+          restore-keys: |
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build binary
+        env:
+          CGO_ENABLED: "0"
         run: go build -o kenn-forge ./cmd/kenn-forge
 
   e2e-mock:

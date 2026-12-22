@@ -246,7 +246,8 @@ function wikilinkExtension(options: DocsMarkdownOptions, imageToken: string) {
       }
       const resolution = resolveWikilink(parsed.target, options.index);
       const display = escapeHtml(parsed.alias ?? parsed.target);
-      return wikilinkAnchor(resolution, parsed.anchor, display, options);
+      const anchor = parsed.anchor && decodeAnchor(parsed.anchor);
+      return wikilinkAnchor(resolution, anchor, display, options);
     },
   };
 }
@@ -488,7 +489,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
         const externalHref = cleanURIForScheme(href);
         if (options.allowExternalImages === false) {
           const label = token.text ? escapeHtml(token.text) : escapeHtml(href);
-          return `<a href="${escapeHtml(externalHref)}" data-blocked-image target="_blank" rel="noreferrer"${title}>${label}</a>`;
+          return `<a href="${escapeHtml(externalHref)}" ${trustedImageAttr(imageToken)} target="_blank" rel="noreferrer"${title}>${label}</a>`;
         }
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(externalHref)}" alt="${alt}" ${imgAttrs}${title}>`;
       }
@@ -502,7 +503,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
     heading(this: { parser: { parseInline: (tokens: Tokens.Generic[]) => string } }, token: Tokens.Heading) {
       const inner = this.parser.parseInline(token.tokens ?? []);
       heading.innerHTML = inner;
-      for (const image of heading.content.querySelectorAll("[data-blocked-image]")) image.remove();
+      for (const image of heading.content.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
       const id = headings.slug(heading.content.textContent ?? "");
       const level = Math.min(Math.max(token.depth, 1), 6);
       return `<h${level} id="${escapeHtml(id)}">${inner}</h${level}>`;

@@ -75,6 +75,11 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('href="https://example.org/b"');
   });
 
+  test("includes author text marked data-blocked-image in heading IDs", () => {
+    const html = renderDocsMarkdown("## Install <span data-blocked-image>Linux</span>", baseOptions);
+    expect(html).toContain('<h2 id="install-linux">');
+  });
+
   test("preserves heading IDs that match document properties", () => {
     const html = renderDocsMarkdown("## Links\n## Title\n## Images\n## Location", baseOptions);
     for (const id of ["links", "title", "images", "location"]) expect(html).toContain(`<h2 id="${id}">`);
@@ -122,6 +127,11 @@ describe("renderDocsMarkdown", () => {
   test("attaches anchor metadata when a heading is referenced", () => {
     const html = renderDocsMarkdown("[[obsidian#architecture]]", baseOptions);
     expect(html).toMatch(/data-anchor="architecture"/);
+  });
+
+  test("decodes wiki link fragments once", () => {
+    const html = renderDocsMarkdown("[[obsidian#%E5%AE%89%E8%A3%85%2520]]", baseOptions);
+    expect(html).toContain('data-anchor="安装%20"');
   });
 
   test("opens external links in a new tab", () => {

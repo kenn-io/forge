@@ -527,7 +527,16 @@ func (s *Syncer) syncProviderMRDetailExtras(
 	livenessHeadSHA string,
 ) (int, bool, error) {
 	calls := 0
-	events, err := reader.ListMergeRequestEvents(ctx, platformRepoRef(repo), number)
+	var events []platform.MergeRequestEvent
+	var requestedReviewers []string
+	var err error
+	if reviewerReader, ok := reader.(platform.MergeRequestReviewerEventReader); ok {
+		events, requestedReviewers, err = reviewerReader.ListMergeRequestEventsWithReviewers(
+			ctx, platformRepoRef(repo), number,
+		)
+	} else {
+		events, err = reader.ListMergeRequestEvents(ctx, platformRepoRef(repo), number)
+	}
 	calls++
 	if err != nil && !errors.Is(err, platform.ErrUnsupportedCapability) {
 		return calls, false, fmt.Errorf("list MR events for #%d: %w", number, err)
@@ -569,6 +578,12 @@ func (s *Syncer) syncProviderMRDetailExtras(
 		)
 		if commitErr != nil {
 			return calls, false, fmt.Errorf("replace provider MR events for #%d: %w", number, commitErr)
+		}
+		if applied && requestedReviewers != nil {
+			applied, err = s.db.UpdateMergeRequestReviewersSnapshot(ctx, mrID, expectedRevision, requestedReviewers)
+			if err != nil {
+				return calls, false, fmt.Errorf("store requested reviewers for MR #%d: %w", number, err)
+			}
 		}
 		if !applied {
 			return calls, false, errParentSnapshotAdvanced

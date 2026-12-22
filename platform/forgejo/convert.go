@@ -79,8 +79,8 @@ func convertPullRequest(
 		MergedBy:       convertUser(pr.MergedBy),
 		Closed:         timePtrValue(pr.Closed),
 		// The Forgejo SDK pull request has no requested-reviewers
-		// field, so RequestedReviewers stays nil (unknown) and
-		// persistence keeps the last value kenn-forge recorded.
+		// field, so RequestedReviewers stays nil (unknown) and persistence
+		// keeps the last value until the detail sync reads the review rows.
 		Assignees: convertUsers(pr.Assignees),
 	}
 }

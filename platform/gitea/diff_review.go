@@ -38,6 +38,10 @@ func (t *transport) listMergeRequestReviewThreads(
 	}
 	threads := make([]platform.MergeRequestReviewThread, 0)
 	for _, review := range reviews {
+		// An unsent draft is visible to its author and to administrators only.
+		if review.State == giteasdk.ReviewStatePending {
+			continue
+		}
 		comments, err := t.listPullReviewComments(ctx, ref, number, review.ID)
 		if err != nil {
 			return nil, err

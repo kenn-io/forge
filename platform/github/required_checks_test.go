@@ -3,6 +3,7 @@ package github
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	gh "github.com/google/go-github/v93/github"
@@ -100,10 +101,15 @@ func TestWithBlockingChecks(t *testing.T) {
 		Required                         bool
 	}
 	tests := []struct {
-		name     string
-		required RequiredChecks
-		runs     []*gh.WorkflowRun
-		want     []row
+		name string
+		// deploy is the conclusion of a second job in the build's suite, if any.
+		deploy string
+		// superseded drops the deploy job from the current checks, as a later
+		// attempt of it would.
+		superseded bool
+		required   RequiredChecks
+		runs       []*gh.WorkflowRun
+		want       []row
 	}{
 		{
 			name:     "required check that never reported",
@@ -136,9 +142,13 @@ func TestWithBlockingChecks(t *testing.T) {
 			},
 		},
 		{
-			name: "failed run whose check runs are already listed adds nothing",
-			runs: []*gh.WorkflowRun{workflowRun(4, 40, 100, "pull_request", "CI", ".github/workflows/ci.yml", "failure")},
-			want: []row{{Name: "build", Status: "completed", Conclusion: "success"}},
+			name:   "failed run whose failed job is already listed adds nothing",
+			deploy: "failure",
+			runs:   []*gh.WorkflowRun{workflowRun(4, 40, 100, "pull_request", "CI", ".github/workflows/ci.yml", "failure")},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "deploy", Status: "completed", Conclusion: "failure"},
+			},
 		},
 		{
 			name: "a later run of the same workflow and trigger replaces the failure",
@@ -265,10 +275,48 @@ func TestWithBlockingChecks(t *testing.T) {
 			},
 		},
 		{
-			name:     "failed required workflow whose jobs are listed adds nothing",
+			name:     "cancelled required workflow whose cancelled job is listed adds nothing",
+			deploy:   "cancelled",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/ci.yml"}},
+			runs:     []*gh.WorkflowRun{workflowRun(19, 10, 100, "pull_request", "CI", ".github/workflows/ci.yml", "cancelled")},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "deploy", Status: "completed", Conclusion: "cancelled"},
+			},
+		},
+		{
+			name:     "failed required workflow with only passing jobs is listed",
 			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/ci.yml"}},
 			runs:     []*gh.WorkflowRun{workflowRun(19, 10, 100, "pull_request", "CI", ".github/workflows/ci.yml", "failure")},
-			want:     []row{{Name: "build", Status: "completed", Conclusion: "success"}},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "CI", Status: "completed", Conclusion: "failure", Origin: "workflow_run", Required: true},
+			},
+		},
+		{
+			name:       "failed required workflow whose failed job is no longer current is listed",
+			deploy:     "failure",
+			superseded: true,
+			required:   RequiredChecks{WorkflowPaths: []string{".github/workflows/ci.yml"}},
+			runs:       []*gh.WorkflowRun{workflowRun(19, 10, 100, "pull_request", "CI", ".github/workflows/ci.yml", "failure")},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "CI", Status: "completed", Conclusion: "failure", Origin: "workflow_run", Required: true},
+			},
+		},
+		{
+			name:     "required workflow still running after one of its jobs failed stays listed",
+			deploy:   "failure",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/ci.yml"}},
+			runs: []*gh.WorkflowRun{{
+				ID: new(int64(19)), WorkflowID: new(int64(10)), CheckSuiteID: new(int64(100)), Event: new("pull_request"),
+				Name: new("CI"), Path: new(".github/workflows/ci.yml"), Status: new("in_progress"),
+			}},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "CI", Status: "in_progress", Origin: "workflow_run", Required: true},
+				{Name: "deploy", Status: "completed", Conclusion: "failure"},
+			},
 		},
 		{
 			name: "queued optional workflow adds nothing",
@@ -309,7 +357,17 @@ func TestWithBlockingChecks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := WithBlockingChecks(passing(), checkRuns, tt.required, tt.runs)
+			checks, runs := passing(), checkRuns
+			if tt.deploy != "" {
+				runs = append(slices.Clone(runs), &gh.CheckRun{
+					ID: new(int64(7)), Name: new("deploy"), Status: new("completed"), Conclusion: &tt.deploy,
+					CheckSuite: &gh.CheckSuite{ID: new(int64(100))},
+				})
+				if !tt.superseded {
+					checks = append(checks, platform.CICheck{PlatformID: 7, Name: "deploy", Status: "completed", Conclusion: tt.deploy})
+				}
+			}
+			got := WithBlockingChecks(checks, runs, tt.required, tt.runs)
 			rows := make([]row, 0, len(got))
 			for _, check := range got {
 				rows = append(rows, row{check.Name, check.Status, check.Conclusion, check.Origin, check.Required})

@@ -466,12 +466,15 @@ func (r *Registry) ReadFile(folderID, relPath string) ([]byte, error) {
 	return os.ReadFile(resolved)
 }
 
-// checkIgnored looks up the folder, compiles its ignore matcher, and
-// returns ErrOutsideFolder if relPath matches. Used by every read /
-// write / rename / delete entry point so a stale URL to an ignored
-// file gets the same 404 as the tree's hidden state - and so a
-// future write can't resurrect content under an ignored path.
+// checkIgnored returns ErrOutsideFolder when the folder hides rel. Used by
+// every read / write / rename / delete entry point so a stale URL to an ignored
+// file gets the same 404 as the tree's hidden state - and so a future write
+// can't resurrect content under an ignored path. Containment comes first:
+// no ignore file is read along a path that leaves the folder.
 func (r *Registry) checkIgnored(folderID, rel string) error {
+	if _, err := r.resolve(folderID, rel); err != nil {
+		return err
+	}
 	v, err := r.Lookup(folderID)
 	if err != nil {
 		return err
@@ -480,8 +483,13 @@ func (r *Registry) checkIgnored(folderID, rel string) error {
 	if err != nil {
 		return err
 	}
-	clean := filepath.ToSlash(filepath.Clean(rel))
-	if ig.Match(clean, false) || ig.Match(clean, true) {
+	clean := filepath.Clean(rel)
+	// The tree lists a link to a directory as a file, so this does not follow it.
+	isDir := false
+	if info, err := os.Lstat(filepath.Join(v.Path, clean)); err == nil {
+		isDir = info.IsDir()
+	}
+	if ig.Match(filepath.ToSlash(clean), isDir) {
 		return ErrOutsideFolder
 	}
 	return nil

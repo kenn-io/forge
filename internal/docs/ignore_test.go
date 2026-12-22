@@ -4,11 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
 
 // seedFolder writes each entry of files to disk under a fresh tempdir
@@ -224,4 +227,239 @@ func TestBaselineSurvivesUserGitignore(t *testing.T) {
 	assert := assert.New(t)
 	assert.Contains(names, "kept.md")
 	assert.NotContains(names, ".git/HEAD", "baseline must apply even with empty .gitignore")
+}
+
+// Real Git decides which notes each rule set shows. Listing, both searches and
+// opening must all give that answer, in a repository and in a plain folder.
+func TestIgnoreRulesAgreeWithGit(t *testing.T) {
+	notes := []string{
+		"a/b/c/plan.md", "a/plan.md", "drafts/plan.md", "guide+.md", "guide.md",
+		"guide/drafts/plan.md", "guide/drafts/x.md", "guide/plan.md", "guidee.md",
+		"manual.md", "note.md", "note1.md", "note12.md", "plan.md",
+	}
+	for _, tc := range []struct {
+		name  string
+		rules map[string]string
+		// hidden pins what Git reports, so a fixture that stops
+		// exercising its rule fails.
+		hidden []string
+	}{
+		{name: "no rules"},
+		{name: "directory rule and a file of that name", rules: map[string]string{".gitignore": "manual.md/\n"}},
+		{name: "file rule", rules: map[string]string{".gitignore": "manual.md\n"}, hidden: []string{"manual.md"}},
+		{name: "inner slash anchors", rules: map[string]string{".gitignore": "drafts/plan.md\n"}, hidden: []string{"drafts/plan.md"}},
+		{name: "leading slash anchors", rules: map[string]string{".gitignore": "/plan.md\n"}, hidden: []string{"plan.md"}},
+		{
+			name: "no slash matches at any depth", rules: map[string]string{".gitignore": "plan.md\n"},
+			hidden: []string{"a/b/c/plan.md", "a/plan.md", "drafts/plan.md", "guide/drafts/plan.md", "guide/plan.md", "plan.md"},
+		},
+		{
+			name: "directory rule at any depth", rules: map[string]string{".gitignore": "drafts/\n"},
+			hidden: []string{"drafts/plan.md", "guide/drafts/plan.md", "guide/drafts/x.md"},
+		},
+		{name: "directory exception", rules: map[string]string{".gitignore": "guide\n!guide/\n"}},
+		{
+			name: "directory exception does not cover its files", rules: map[string]string{".gitignore": "*\n!guide/\n"},
+			hidden: notes,
+		},
+		{
+			name: "directory and file exceptions", rules: map[string]string{".gitignore": "*\n!guide/\n!plan.md\n"},
+			hidden: []string{
+				"a/b/c/plan.md", "a/plan.md", "drafts/plan.md", "guide+.md", "guide.md", "guide/drafts/plan.md",
+				"guide/drafts/x.md", "guidee.md", "manual.md", "note.md", "note1.md", "note12.md",
+			},
+		},
+		{
+			name: "exception inside a hidden directory", rules: map[string]string{".gitignore": "drafts/\n!drafts/plan.md\n"},
+			hidden: []string{"drafts/plan.md", "guide/drafts/plan.md", "guide/drafts/x.md"},
+		},
+		{name: "question mark", rules: map[string]string{".gitignore": "note?.md\n"}, hidden: []string{"note1.md"}},
+		{name: "brackets", rules: map[string]string{".gitignore": "note[12].md\n"}, hidden: []string{"note1.md"}},
+		{name: "literal plus", rules: map[string]string{".gitignore": "guide+.md\n"}, hidden: []string{"guide+.md"}},
+		{
+			name: "leading double star", rules: map[string]string{".gitignore": "**/drafts/plan.md\n"},
+			hidden: []string{"drafts/plan.md", "guide/drafts/plan.md"},
+		},
+		{
+			name: "inner double star", rules: map[string]string{".gitignore": "a/**/plan.md\n"},
+			hidden: []string{"a/b/c/plan.md", "a/plan.md"},
+		},
+		{
+			name: "trailing double star spares the directory", rules: map[string]string{".gitignore": "guide/**\n!guide/plan.md\n"},
+			hidden: []string{"guide/drafts/plan.md", "guide/drafts/x.md"},
+		},
+		{
+			name: "star exception after a rule", rules: map[string]string{".gitignore": "**/plan.md\n!*\n"},
+		},
+		{
+			name: "nested file is anchored to its directory", rules: map[string]string{"guide/.gitignore": "/plan.md\ndrafts/x.md\n"},
+			hidden: []string{"guide/drafts/x.md", "guide/plan.md"},
+		},
+		{
+			name:   "nested file undoes a parent rule",
+			rules:  map[string]string{".gitignore": "plan.md\n", "guide/.gitignore": "!plan.md\n"},
+			hidden: []string{"a/b/c/plan.md", "a/plan.md", "drafts/plan.md", "plan.md"},
+		},
+		{
+			name:   "nested file in a hidden directory undoes nothing",
+			rules:  map[string]string{".gitignore": "guide/\n", "guide/.gitignore": "!plan.md\n"},
+			hidden: []string{"guide/drafts/plan.md", "guide/drafts/x.md", "guide/plan.md"},
+		},
+		{
+			name:   "comments, blanks, trailing spaces and CRLF",
+			rules:  map[string]string{".gitignore": "# note.md\r\n\r\nmanual.md  \r\n/plan.md\r\n"},
+			hidden: []string{"manual.md", "plan.md"},
+		},
+		{name: "unclosed bracket", rules: map[string]string{".gitignore": "note[1.md\nmanual.md\n"}, hidden: []string{"manual.md"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			root := gitfixture.ScratchDir(t)
+			write := func(rel, body string) {
+				full := filepath.Join(root, filepath.FromSlash(rel))
+				require.NoError(os.MkdirAll(filepath.Dir(full), 0o755))
+				require.NoError(os.WriteFile(full, []byte(body), 0o644))
+			}
+			for _, note := range notes {
+				write(note, "roadmap")
+			}
+			for rel, body := range tc.rules {
+				write(rel, body)
+			}
+			registry := NewRegistry([]config.DocFolder{{ID: "notes", Name: "Notes", Path: root}})
+			check := func(want []string) {
+				t.Helper()
+				tree, err := registry.Tree("notes")
+				require.NoError(err)
+				assert.ElementsMatch(t, want, walkNames(tree), "tree")
+
+				byName, err := registry.Search("notes", ".md", 0)
+				require.NoError(err)
+				byBody, err := registry.SearchAll(t.Context(), "roadmap", 100)
+				require.NoError(err)
+				var names, bodies, opened []string
+				for _, hit := range byName {
+					names = append(names, hit.RelPath)
+				}
+				for _, hit := range byBody.Hits {
+					bodies = append(bodies, hit.RelPath)
+				}
+				for _, note := range notes {
+					if _, err := registry.ReadFile("notes", note); err == nil {
+						opened = append(opened, note)
+					} else {
+						require.ErrorIs(err, ErrOutsideFolder, note)
+					}
+				}
+				assert.ElementsMatch(t, want, names, "filename search")
+				assert.ElementsMatch(t, want, bodies, "body search")
+				assert.ElementsMatch(t, want, opened, "open")
+			}
+
+			var visible []string
+			for _, note := range notes {
+				if !slices.Contains(tc.hidden, note) {
+					visible = append(visible, note)
+				}
+			}
+			check(visible)
+
+			gitfixture.Run(t, root, "init")
+			out := string(gitfixture.Run(t, root, "ls-files", "--others", "--exclude-standard", "-z", "--", "*.md"))
+			var listed []string
+			for name := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+				if name != "" {
+					listed = append(listed, name)
+				}
+			}
+			assert.ElementsMatch(t, visible, listed, "git")
+			check(listed)
+		})
+	}
+}
+
+// Forge's own rules hide clutter whatever a .gitignore says.
+func TestGitignoreCannotUndoForgeRules(t *testing.T) {
+	registry, _ := seedFolder(t, map[string]string{
+		".kenn-forgeignore":        "private/\ndraft.md\n!node_modules/\n",
+		".gitignore":               "!private/\n!draft.md\n!node_modules/\n!*.md\n",
+		"guide/.gitignore":         "!private/\n!draft.md\n!node_modules/\n",
+		"kept.md":                  "x",
+		"draft.md":                 "x",
+		"private/diary.md":         "x",
+		"node_modules/readme.md":   "x",
+		"guide/draft.md":           "x",
+		"guide/private/diary.md":   "x",
+		"guide/node_modules/a.md":  "x",
+		"private/.gitignore":       "!diary.md\n",
+		"node_modules/.gitignore":  "!readme.md\n",
+		"guide/private/.gitignore": "!diary.md\n",
+	})
+	tree, err := registry.Tree("notes")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"kept.md"}, walkNames(tree))
+	for _, hidden := range []string{
+		"draft.md", "private/diary.md", "node_modules/readme.md",
+		"guide/draft.md", "guide/private/diary.md", "guide/node_modules/a.md",
+	} {
+		_, err := registry.ReadFile("notes", hidden)
+		require.ErrorIs(t, err, ErrOutsideFolder, hidden)
+	}
+}
+
+// Ignore rules never widen the folder: a path that leaves it is refused even
+// when a rule names it as an exception, and ignore files above it are unused.
+func TestIgnoreExceptionsCannotReachOutsideFolder(t *testing.T) {
+	require := require.New(t)
+	outer := t.TempDir()
+	root := filepath.Join(outer, "notes")
+	other := filepath.Join(outer, "other")
+	for _, dir := range []string{root, other} {
+		require.NoError(os.MkdirAll(dir, 0o755))
+		require.NoError(os.WriteFile(filepath.Join(dir, "plan.md"), []byte("x"), 0o644))
+	}
+	require.NoError(os.WriteFile(filepath.Join(outer, ".gitignore"), []byte("notes/plan.md\nplan.md\n"), 0o644))
+	require.NoError(os.WriteFile(filepath.Join(root, ".gitignore"), []byte("!*\n!link/\n!link/plan.md\n!/link.md\n"), 0o644))
+	require.NoError(os.Symlink(other, filepath.Join(root, "link")))
+	require.NoError(os.Symlink(filepath.Join(other, "plan.md"), filepath.Join(root, "link.md")))
+	registry := NewRegistry([]config.DocFolder{{ID: "notes", Name: "Notes", Path: root}})
+
+	tree, err := registry.Tree("notes")
+	require.NoError(err)
+	require.Equal([]string{"plan.md"}, walkNames(tree))
+	_, err = registry.ReadFile("notes", "plan.md")
+	require.NoError(err)
+	for _, outside := range []string{"../other/plan.md", "link/plan.md", "link.md", filepath.Join(other, "plan.md")} {
+		_, err := registry.ReadFile("notes", outside)
+		require.ErrorIs(err, ErrOutsideFolder, outside)
+	}
+}
+
+// A root ignore file that cannot be read closes the folder. A nested one is
+// skipped, so one bad file does not hide every note. A directory in its place
+// fails to read on every platform and for every user.
+func TestUnreadableIgnoreFiles(t *testing.T) {
+	for _, tc := range []struct {
+		path   string
+		closed bool
+	}{
+		{path: ".gitignore", closed: true},
+		{path: ".kenn-forgeignore", closed: true},
+		{path: "guide/.gitignore"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			registry, root := seedFolder(t, map[string]string{"guide/plan.md": "x"})
+			require.NoError(t, os.Mkdir(filepath.Join(root, filepath.FromSlash(tc.path)), 0o755))
+			tree, treeErr := registry.Tree("notes")
+			_, readErr := registry.ReadFile("notes", "guide/plan.md")
+			if tc.closed {
+				require.Error(t, treeErr)
+				require.Error(t, readErr)
+				return
+			}
+			require.NoError(t, treeErr)
+			assert.Equal(t, []string{"guide/plan.md"}, walkNames(tree))
+			require.NoError(t, readErr)
+		})
+	}
 }

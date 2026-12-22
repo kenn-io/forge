@@ -580,6 +580,40 @@ describe("status bar counts", () => {
     expect(left.at(-1)?.getAttribute("title")).toBe("Code-host repositories with open pull requests or issues");
   });
 
+  it("keeps the counts and sync time readable on a phone", async () => {
+    await page.viewport(320, 700);
+    mounted = await mountBrowserApp("/repos", {
+      overrides: [
+        (req) =>
+          req.method === "GET" && req.url.pathname === "/api/v1/sync/status"
+            ? jsonResponse({ running: false, last_run_at: new Date().toISOString(), last_error: "" })
+            : null,
+        (req) =>
+          req.method === "GET" && req.url.pathname === "/api/v1/version" ? jsonResponse({ version: "v1.2.3" }) : null,
+      ],
+    });
+
+    await vi.waitFor(() => {
+      const bar = document.querySelector(".kit-status-bar")!;
+      expect(bar.textContent).toContain("synced just now");
+      expect(bar.textContent).toContain("v1.2.3");
+      expect(bar.querySelector(".budget-bars")).not.toBeNull();
+      const rects = Array.from(bar.querySelectorAll(".status-item, .budget-bars"))
+        .map((item) => item.getBoundingClientRect())
+        .filter((rect) => rect.width > 0);
+      const barRect = bar.getBoundingClientRect();
+      for (const [index, a] of rects.entries()) {
+        expect(a.left).toBeGreaterThanOrEqual(barRect.left);
+        expect(a.right).toBeLessThanOrEqual(barRect.right);
+        expect(a.top).toBeGreaterThanOrEqual(barRect.top);
+        expect(a.bottom).toBeLessThanOrEqual(barRect.bottom);
+        for (const b of rects.slice(index + 1)) {
+          expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
+        }
+      }
+    }, WAIT);
+  });
+
   it("uses notification subject state for activity-page counts", async () => {
     mounted = await mountBrowserApp("/?view=threaded&range=30d", {
       overrides: [pullsWithExtraOpenRows(), issuesWithExtraOpenRows(), activityWithNotificationOnlyRows()],

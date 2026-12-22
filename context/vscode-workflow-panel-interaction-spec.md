@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "VS Code Workflow Panel Interaction Spec"
+description: "Guidance for changing kenn-forge's workflow groups, workflow tabs, terminal groups, terminal splits, or related panel interaction semantics."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-29T14:17:55Z" }
+---
+
 # VS Code Workflow Panel Interaction Spec
 
 Use this document when changing kenn-forge's workflow groups, workflow tabs,

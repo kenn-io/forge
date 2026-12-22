@@ -52,6 +52,7 @@ type ItemIdentity struct {
 	Owner        string `json:"owner"`
 	Name         string `json:"name"`
 	Number       int    `json:"number" minimum:"1"`
+	CacheOnly    bool   `json:"-"`
 }
 
 type StackContext struct {
@@ -237,6 +238,12 @@ func (s *Handler) RowsForItems(
 	return rows, nil
 }
 
+// GetCachedService skips viewer lookups and hot-view tracking, including on the hub.
+func (s *Handler) GetCachedService(ctx context.Context, item ItemIdentity) (MergeRequestDetailResponse, error) {
+	item.CacheOnly = true
+	return s.GetService(ctx, item)
+}
+
 func (s *Handler) GetService(
 	ctx context.Context, item ItemIdentity,
 ) (MergeRequestDetailResponse, error) {
@@ -297,7 +304,7 @@ func (s *Handler) getProviderPulls(ctx context.Context, items []ItemIdentity) ([
 func (s *Handler) GetProviderService(
 	ctx context.Context, item ItemIdentity,
 ) (MergeRequestDetailResponse, error) {
-	output, err := s.getPullRouteCore(ctx, item.routeInput())
+	output, err := s.getPullRouteCore(ctx, item)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err
 	}

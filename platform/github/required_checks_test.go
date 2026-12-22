@@ -272,15 +272,16 @@ func TestWithoutReplacedRuns(t *testing.T) {
 			Status: new("completed"), Conclusion: &conclusion,
 		}
 	}
-	checkRuns := []*gh.CheckRun{
+	commit := []*gh.CheckRun{
 		checkRun("e2e (${{ matrix.browser }})", 100),
 		checkRun("e2e (chromium)", 200),
 		checkRun("external-ci", 0),
 	}
 	tests := []struct {
-		name string
-		runs []*gh.WorkflowRun
-		want []string
+		name      string
+		checkRuns []*gh.CheckRun // nil means commit
+		runs      []*gh.WorkflowRun
+		want      []string
 	}{
 		{
 			name: "a cancelled run that a later run replaced",
@@ -317,6 +318,16 @@ func TestWithoutReplacedRuns(t *testing.T) {
 			want: []string{"e2e (${{ matrix.browser }})", "e2e (chromium)", "external-ci"},
 		},
 		{
+			name:      "a cancelled run does not take an earlier failure of the same job with it",
+			checkRuns: []*gh.CheckRun{checkRun("test", 100), checkRun("test", 200), checkRun("lint", 300)},
+			runs: []*gh.WorkflowRun{
+				workflowRun(1, 10, 100, "pull_request", "failure"),
+				workflowRun(2, 10, 200, "pull_request", "cancelled"),
+				workflowRun(3, 10, 300, "pull_request", "success"),
+			},
+			want: []string{"test", "lint"},
+		},
+		{
 			name: "a run of another trigger does not replace it",
 			runs: []*gh.WorkflowRun{
 				workflowRun(1, 10, 100, "pull_request", "cancelled"),
@@ -339,6 +350,10 @@ func TestWithoutReplacedRuns(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			checkRuns := tt.checkRuns
+			if checkRuns == nil {
+				checkRuns = commit
+			}
 			got := WithoutReplacedRuns(checkRuns, tt.runs)
 			names := make([]string, 0, len(got))
 			for _, run := range got {

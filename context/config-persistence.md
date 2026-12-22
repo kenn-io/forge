@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Config Persistence Invariants"
+description: "Guidance for adding or changing config fields that kenn-forge saves back to TOML."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-14T14:47:06Z" }
+---
+
 # Config Persistence Invariants
 
 Use this document when adding or changing config fields that kenn-forge saves

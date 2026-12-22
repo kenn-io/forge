@@ -29,6 +29,8 @@ type getItemContextInput struct {
 	IncludeChecks    *bool        `json:"include_checks,omitempty"`
 	IncludeWorkspace *bool        `json:"include_workspace,omitempty"`
 	IncludeStack     *bool        `json:"include_stack,omitempty"`
+
+	IncludeReviewEvidence bool `json:"include_review_evidence,omitempty"`
 }
 
 type contextEvent struct {
@@ -48,7 +50,7 @@ type contextCheck struct {
 	DurationSeconds *int64 `json:"duration_seconds,omitempty"`
 }
 
-type getItemContextOutput struct {
+type itemContext struct {
 	Hints          []resultHint       `json:"hints,omitempty"`
 	Labels         []string           `json:"labels,omitempty"`
 	Item           itemRef            `json:"item"`
@@ -63,6 +65,11 @@ type getItemContextOutput struct {
 	LastActivityAt string             `json:"last_activity_at,omitempty"`
 
 	PlatformExternalID string `json:"platform_external_id,omitempty"`
+}
+
+type getItemContextOutput struct {
+	itemContext
+	ReviewEvidence *contextReviewEvidence `json:"review_evidence,omitempty"`
 }
 
 type contextPullStatus struct {
@@ -85,7 +92,7 @@ func (s *Server) registerItemTools() {
 	}, wrapTool(s.listPullContexts))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_get_item_context",
-		Description: "Cached status, checks, reviews and comments for one PR or issue. Use instead of gh pr view, gh pr checks or gh issue view. When present, match the opaque platform_external_id with the provider, host, repository and item type. Files and line counts: kenn_forge_get_item_diff." + itemIdentityHint,
+		Description: "Cached PR/issue status, checks, reviews and comments. Use over gh pr view, gh pr checks or gh issue view. Scope opaque platform_external_id to provider, host, repo and type. PR include_review_evidence compares threads to cached head even without events. Thread freshness and completion unknown. Files/lines: kenn_forge_get_item_diff." + itemIdentityHint,
 	}, wrapTool(s.getItemContext))
 }
 
@@ -95,6 +102,9 @@ func (s *Server) getItemContext(ctx context.Context, in getItemContextInput) (ge
 		return getItemContextOutput{}, err
 	}
 	if item.Type == "issue" {
+		if in.IncludeReviewEvidence {
+			return getItemContextOutput{}, FieldError("include_review_evidence", "include_review_evidence requires a PR")
+		}
 		return s.getIssueContext(ctx, item, in)
 	}
 	return s.getPullContext(ctx, item, in)
@@ -110,14 +120,17 @@ func (s *Server) getPullContext(
 	if detail.Pull == nil {
 		return getItemContextOutput{}, errors.New("pull detail missing pull")
 	}
-	out := pullContext(detail, in)
+	out := getItemContextOutput{itemContext: pullContext(detail, in)}
 	out.PlatformExternalID = strings.TrimSpace(detail.PlatformExternalID)
+	if in.IncludeReviewEvidence {
+		out.ReviewEvidence = reviewEvidence(detail)
+	}
 	return out, nil
 }
 
-func pullContext(detail PullDetail, in getItemContextInput) getItemContextOutput {
+func pullContext(detail PullDetail, in getItemContextInput) itemContext {
 	pull := *detail.Pull
-	out := getItemContextOutput{
+	out := itemContext{
 		Item: pull.itemRef(), Body: pull.Body, Labels: pull.Labels,
 		PullStatus: &contextPullStatus{
 			MergeableState: firstNonEmpty(pull.MergeableState, "unknown"),
@@ -162,7 +175,7 @@ func (s *Server) getIssueContext(
 		return getItemContextOutput{}, errors.New("issue detail missing issue")
 	}
 	issue := *detail.Issue
-	out := getItemContextOutput{
+	out := itemContext{
 		Item:               issue.itemRef(),
 		PlatformExternalID: strings.TrimSpace(detail.PlatformExternalID),
 		Body:               issue.Body,
@@ -178,7 +191,7 @@ func (s *Server) getIssueContext(
 	if boolDefault(in.IncludeWorkspace, true) {
 		out.Workspace = detail.Workspace
 	}
-	return out, nil
+	return getItemContextOutput{itemContext: out}, nil
 }
 
 // repository merges the flat repository fields with the nested repository

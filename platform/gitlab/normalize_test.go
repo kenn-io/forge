@@ -238,6 +238,27 @@ func TestNormalizeDetailedMergeRequestPreservesResultCommitSHA(t *testing.T) {
 	}
 }
 
+// GitLab leaves pipeline on the last pipeline that started or passed, so it can
+// still name an older passing one after the head pipeline failed.
+func TestNormalizeDetailedMergeRequestPrefersHeadPipelineStatus(t *testing.T) {
+	mr := NormalizeDetailedMergeRequest(testGitLabRepoRef(), &gitlab.MergeRequest{
+		IID: 7, State: "opened",
+		Pipeline:     &gitlab.PipelineInfo{ID: 100, Status: "success"},
+		HeadPipeline: &gitlab.Pipeline{ID: 101, Status: "failed"},
+	})
+
+	assert.Equal(t, "failure", mr.CIStatus)
+}
+
+func TestNormalizeDetailedMergeRequestLeavesOutStatusOfAnotherCommit(t *testing.T) {
+	mr := NormalizeDetailedMergeRequest(testGitLabRepoRef(), &gitlab.MergeRequest{
+		IID: 7, State: "opened", SHA: "head",
+		HeadPipeline: &gitlab.Pipeline{ID: 101, SHA: "built", Status: "success"},
+	})
+
+	assert.Empty(t, mr.CIStatus)
+}
+
 func TestNormalizeMergeRequestLeavesMergedByEmptyWhenGitLabOmitsMergeUser(t *testing.T) {
 	mr := NormalizeMergeRequest(testGitLabRepoRef(), &gitlab.BasicMergeRequest{
 		ID:       1001,
@@ -551,6 +572,8 @@ func TestGitLabCIStatusMappingTable(t *testing.T) {
 	}{
 		{name: "created", gitlab: "created", status: "in_progress", overall: "pending"},
 		{name: "waiting for resource", gitlab: "waiting_for_resource", status: "in_progress", overall: "pending"},
+		{name: "waiting for callback", gitlab: "waiting_for_callback", status: "in_progress", overall: "pending"},
+		{name: "canceling", gitlab: "canceling", status: "in_progress", overall: "pending"},
 		{name: "preparing", gitlab: "preparing", status: "in_progress", overall: "pending"},
 		{name: "pending", gitlab: "pending", status: "in_progress", overall: "pending"},
 		{name: "running", gitlab: "running", status: "in_progress", overall: "pending"},
@@ -646,7 +669,7 @@ func TestNormalizeMergeRequestDiscussions(t *testing.T) {
 
 	events := NormalizeMergeRequestDiscussions(repo, 7, "", discussions)
 
-	// Positioned diff notes are synced through review-thread reads, not timeline comments.
+	// The root of a diff discussion is synced through review-thread reads, not timeline comments.
 	assert.Len(events, 3)
 
 	// Reply from first discussion

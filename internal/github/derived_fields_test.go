@@ -20,20 +20,30 @@ func TestCarryMergeRequestDerivedFieldsPersistence(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name           string
-		closedHeadSHA  string
-		wantCIStatus   string
-		wantChecksJSON string
+		name               string
+		closedHeadSHA      string
+		closedReview       string
+		wantReviewDecision string
+		wantCIStatus       string
+		wantChecksJSON     string
 	}{
 		{
-			name:           "same head keeps CI state",
-			closedHeadSHA:  "HEAD-SHA",
-			wantCIStatus:   "success",
-			wantChecksJSON: `[{"name":"build"}]`,
+			name:               "same head keeps CI state",
+			closedHeadSHA:      "HEAD-SHA",
+			wantReviewDecision: "approved",
+			wantCIStatus:       "success",
+			wantChecksJSON:     `[{"name":"build"}]`,
 		},
 		{
-			name:          "changed head drops head-derived CI state",
-			closedHeadSHA: "other-sha",
+			name:               "changed head drops head-derived CI state",
+			closedHeadSHA:      "other-sha",
+			wantReviewDecision: "approved",
+		},
+		{
+			name:               "decision in the snapshot wins",
+			closedHeadSHA:      "other-sha",
+			closedReview:       "CHANGES_REQUESTED",
+			wantReviewDecision: "CHANGES_REQUESTED",
 		},
 	}
 	for _, tt := range tests {
@@ -64,7 +74,8 @@ func TestCarryMergeRequestDerivedFieldsPersistence(t *testing.T) {
 			closed := &db.MergeRequest{
 				RepoID: repoID, PlatformID: 1, Number: 1, Title: "Synthetic merge request",
 				State: db.MergeRequestStateClosed, PlatformHeadSHA: tt.closedHeadSHA,
-				CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(time.Minute),
+				ReviewDecision: tt.closedReview,
+				CreatedAt:      now.Add(-time.Hour), UpdatedAt: now.Add(time.Minute),
 				LastActivityAt: now.Add(time.Minute),
 			}
 			CarryMergeRequestDerivedFields(closed, seeded)
@@ -77,7 +88,7 @@ func TestCarryMergeRequestDerivedFieldsPersistence(t *testing.T) {
 			require.NotNil(stored)
 			assert.Equal(db.MergeRequestStateClosed, stored.State)
 			assert.Equal(7, stored.CommentCount)
-			assert.Equal("approved", stored.ReviewDecision)
+			assert.Equal(tt.wantReviewDecision, stored.ReviewDecision)
 			assert.Equal(tt.wantCIStatus, stored.CIStatus)
 			assert.Equal(tt.wantChecksJSON, stored.CIChecksJSON)
 			// Owned by the upsert, not the carry: the stored pending flag

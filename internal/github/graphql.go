@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -226,6 +227,26 @@ func adaptCheckRun(gql *platformgithub.GraphQLCheckRunFields) *gh.CheckRun {
 	}
 }
 
+// checkContextWorkflowRuns returns the workflow run behind each GitHub Actions
+// check. A suite takes its run's conclusion.
+func checkContextWorkflowRuns(contexts []platformgithub.GraphQLCheckContext) []*gh.WorkflowRun {
+	var runs []*gh.WorkflowRun
+	for i := range contexts {
+		suite := &contexts[i].CheckRun.CheckSuite
+		if suite.WorkflowRun == nil {
+			continue
+		}
+		runs = append(runs, &gh.WorkflowRun{
+			ID:           new(suite.WorkflowRun.DatabaseId),
+			WorkflowID:   new(suite.WorkflowRun.Workflow.DatabaseId),
+			CheckSuiteID: new(suite.DatabaseId),
+			Event:        new(suite.WorkflowRun.Event),
+			Conclusion:   new(toLower(suite.Conclusion)),
+		})
+	}
+	return runs
+}
+
 func adaptStatusContext(gql *platformgithub.GraphQLStatusContextFields) *gh.RepoStatus {
 	return &gh.RepoStatus{
 		Context:   new(gql.Context),
@@ -300,6 +321,7 @@ type BulkPR struct {
 	Commits               []*gh.RepositoryCommit
 	TimelineEvents        []platformgithub.PullRequestTimelineEvent
 	CheckRuns             []*gh.CheckRun
+	WorkflowRuns          []*gh.WorkflowRun // the runs behind CheckRuns, unless GitHub refused them
 	Statuses              []*gh.RepoStatus
 	CommentsComplete      bool
 	ReviewsComplete       bool
@@ -464,6 +486,10 @@ type GraphQLFetcher struct {
 	// mergeBypassRejected latches when this host's schema has no
 	// viewerCanMergeAsAdmin field.
 	mergeBypassRejected atomic.Bool
+	// workflowRunsRefused holds the repositories whose workflow runs this
+	// credential may not read, by repoRouteMapKey. Later bulk reads of them
+	// leave the runs out instead of failing every cycle.
+	workflowRunsRefused sync.Map
 }
 
 type GraphQLFetcherOption func(*graphQLFetcherOptions)
@@ -647,8 +673,10 @@ func (g *GraphQLFetcher) FetchRepoPRsByID(ctx context.Context, owner, name strin
 
 func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, nodeIDs []string, includeNativeStacks, full bool) (*RepoBulkResult, error) {
 	includeNativeStacks = includeNativeStacks && !g.nativeStacksRejected.Load()
+	_, workflowRunsRefused := g.workflowRunsRefused.Load(repoRouteMapKey(owner, name))
+	includeWorkflowRuns := !workflowRunsRefused
 	result, err := g.fetchRepoPRsWithPageSize(
-		ctx, owner, name, topLevelPageSize, includeNativeStacks, nodeIDs, full,
+		ctx, owner, name, topLevelPageSize, includeNativeStacks, includeWorkflowRuns, nodeIDs, full,
 	)
 	if err != nil && includeNativeStacks && isNativeStackSchemaRejection(err) {
 		// Retrying the same shape cannot help: the host's schema has no
@@ -661,7 +689,7 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 		g.nativeStacksRejected.Store(true)
 		includeNativeStacks = false
 		result, err = g.fetchRepoPRsWithPageSize(
-			ctx, owner, name, topLevelPageSize, false, nodeIDs, full,
+			ctx, owner, name, topLevelPageSize, false, includeWorkflowRuns, nodeIDs, full,
 		)
 	}
 	if errors.Is(err, platform.ErrSyncBudgetExhausted) || errors.Is(err, platform.ErrRateLimited) {
@@ -672,11 +700,23 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 			"owner", owner, "name", name,
 			"err", err, "retryPageSize", retryPageSize,
 		)
+		refused := includeWorkflowRuns && isReadRefused(err)
 		result, err = g.fetchRepoPRsWithPageSize(
-			ctx, owner, name, retryPageSize, includeNativeStacks, nodeIDs, full,
+			ctx, owner, name, retryPageSize, includeNativeStacks,
+			includeWorkflowRuns && !refused, nodeIDs, full,
 		)
+		if err == nil && refused {
+			g.workflowRunsRefused.Store(repoRouteMapKey(owner, name), true)
+		}
 	}
 	return result, err
+}
+
+// isReadRefused reports whether GitHub refused a field to this credential:
+// "Resource not accessible by integration" for an App, "by personal access
+// token" for a fine-grained token.
+func isReadRefused(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "resource not accessible by") // githubv4 exposes GraphQL errors only as text
 }
 
 // isNativeStackSchemaRejection reports whether err is GraphQL schema validation
@@ -704,7 +744,7 @@ func isNativeStackSchemaRejection(err error) bool {
 }
 
 func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
-	ctx context.Context, owner, name string, pageSize int, includeNativeStacks bool, nodeIDs []string, full bool,
+	ctx context.Context, owner, name string, pageSize int, includeNativeStacks, includeWorkflowRuns bool, nodeIDs []string, full bool,
 ) (*RepoBulkResult, error) {
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
 	progress := newMergeRequestListFetchProgressLogger(RepoRef{
@@ -713,9 +753,10 @@ func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
 		PlatformHost: g.host,
 	}, "graphql")
 	result := &RepoBulkResult{NativeStacksQueried: includeNativeStacks}
+	shapeVars := map[string]any{"workflowRuns": githubv4.Boolean(includeWorkflowRuns)}
 	if includeNativeStacks {
 		gqlPRs, err := fetchGraphQLPullRequestPages[platformgithub.GraphQLPRWithNativeStacks](
-			ctx, g.client, owner, name, pageSize, progress, nodeIDs, full,
+			ctx, g.client, owner, name, pageSize, progress, shapeVars, nodeIDs, full,
 		)
 		if err != nil {
 			return nil, err
@@ -730,7 +771,7 @@ func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
 		}
 	} else {
 		gqlPRs, err := fetchGraphQLPullRequestPages[platformgithub.GraphQLPR](
-			ctx, g.client, owner, name, pageSize, progress, nodeIDs, full,
+			ctx, g.client, owner, name, pageSize, progress, shapeVars, nodeIDs, full,
 		)
 		if err != nil {
 			return nil, err
@@ -748,11 +789,15 @@ func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
 	return result, nil
 }
 
-func fetchGraphQLNodes[T any](ctx context.Context, client *githubv4.Client, nodeIDs []string, pageSize int) ([]T, error) {
+// fetchGraphQLNodes reads nodes by ID. shapeVars holds the variables that T's
+// own fields use.
+func fetchGraphQLNodes[T any](ctx context.Context, client *githubv4.Client, nodeIDs []string, pageSize int, shapeVars map[string]any) ([]T, error) {
 	var nodes []T
 	for ids := range slices.Chunk(nodeIDs, pageSize) {
 		var q gqlNodesQuery[T]
-		if err := client.Query(ctx, &q, map[string]any{"ids": ids}); err != nil {
+		vars := map[string]any{"ids": ids}
+		maps.Copy(vars, shapeVars)
+		if err := client.Query(ctx, &q, vars); err != nil {
 			return nil, err
 		}
 		for _, node := range q.Nodes {
@@ -776,16 +821,20 @@ func fetchGraphQLNodes[T any](ctx context.Context, client *githubv4.Client, node
 	return nodes, nil
 }
 
+// fetchGraphQLPullRequestPages reads open pull requests, or only selectedIDs
+// unless full. shapeVars holds the variables that T's own fields use: GitHub
+// rejects a query that declares a variable and never uses it.
 func fetchGraphQLPullRequestPages[T any](
 	ctx context.Context,
 	client *githubv4.Client,
 	owner, name string,
 	pageSize int,
 	progress *listFetchProgressLogger,
+	shapeVars map[string]any,
 	selectedIDs []string, full bool,
 ) ([]T, error) {
 	if !full {
-		nodes, err := fetchGraphQLNodes[gqlPRNode[T]](ctx, client, selectedIDs, pageSize)
+		nodes, err := fetchGraphQLNodes[gqlPRNode[T]](ctx, client, selectedIDs, pageSize, shapeVars)
 		if err != nil {
 			return nil, err
 		}
@@ -805,6 +854,7 @@ func fetchGraphQLPullRequestPages[T any](
 			"pageSize": githubv4.Int(pageSize),
 			"cursor":   cursorVar(cursor),
 		}
+		maps.Copy(vars, shapeVars)
 		if err := client.Query(ctx, &q, vars); err != nil {
 			return nil, platformgithub.GraphQLPageInfo{}, err
 		}
@@ -855,7 +905,7 @@ func (g *GraphQLFetcher) fetchRepoIssuesWithPageSize(
 	var gqlIssues []platformgithub.GraphQLIssue
 	var err error
 	if !full {
-		nodes, fetchErr := fetchGraphQLNodes[gqlIssueNode](ctx, g.client, nodeIDs, pageSize)
+		nodes, fetchErr := fetchGraphQLNodes[gqlIssueNode](ctx, g.client, nodeIDs, pageSize, nil)
 		err = fetchErr
 		for _, node := range nodes {
 			if platform.RepositoryIDKey(node.Issue.Repository.DatabaseID) != repoKey {
@@ -1132,6 +1182,7 @@ func convertGQLPR(gql *platformgithub.GraphQLPR) BulkPR {
 			bulk.CheckRuns, bulk.Statuses = splitCheckContexts(
 				rollup.Contexts.Nodes,
 			)
+			bulk.WorkflowRuns = checkContextWorkflowRuns(rollup.Contexts.Nodes)
 		}
 	}
 

@@ -739,6 +739,34 @@ func TestWriteResponseFormatsJSONLines(t *testing.T) {
 	assert.NotContains(objectOut.String(), "\n\n")
 }
 
+func TestWriteResponsePreservesIntegers(t *testing.T) {
+	body := []byte(`[{"id":9007199254740992},{"id":9007199254740993},{"id":-9007199254740993},{"repo":{"id":9223372036854775807}},{"height":1.5}]`)
+	for _, tc := range []struct {
+		format string
+		want   string
+	}{
+		{format: "jsonl", want: `{"id":9007199254740992}
+{"id":9007199254740993}
+{"id":-9007199254740993}
+{"repo":{"id":9223372036854775807}}
+{"height":1.5}
+`},
+		{format: "yaml", want: `- id: 9007199254740992
+- id: 9007199254740993
+- id: -9007199254740993
+- repo:
+    id: 9223372036854775807
+- height: 1.5
+`},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			var out bytes.Buffer
+			require.NoError(t, writeResponse(&out, tc.format, body))
+			assert.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
 func TestPullsAndIssuesPrintSummariesWithLimitHint(t *testing.T) {
 	for _, resource := range []string{"pulls", "issues"} {
 		t.Run(resource, func(t *testing.T) {

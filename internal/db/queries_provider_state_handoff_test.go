@@ -118,3 +118,15 @@ func TestProviderStateHandoffAcceptsReviewCommentWithoutCommitSHA(t *testing.T) 
 	_, err := payload.Record()
 	require.NoError(t, err)
 }
+
+func TestProviderStateHandoffRequiresAReviewCommentPath(t *testing.T) {
+	t.Parallel()
+
+	// A Git path can be a single space, and a stored draft can point at it.
+	payload := providerReviewDraftForTest("portable draft")
+	payload.Comments[0].Path = " "
+	require.NoError(t, payload.Validate())
+
+	payload.Comments[0].Path = ""
+	require.Error(t, payload.Validate())
+}

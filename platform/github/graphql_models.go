@@ -421,10 +421,21 @@ type GraphQLCheckRunFields struct {
 	CompletedAt *time.Time
 	CheckSuite  struct {
 		DatabaseId int64 `graphql:"databaseId"`
+		Conclusion string
 		CreatedAt  *time.Time
 		App        struct {
 			Name string
 		}
+		// WorkflowRun is nil for a check outside GitHub Actions. GitHub refuses
+		// it, and with it the whole query, to a credential without Actions read
+		// access, so $workflowRuns can leave it out.
+		WorkflowRun *struct {
+			DatabaseId int64 `graphql:"databaseId"`
+			Event      string
+			Workflow   struct {
+				DatabaseId int64 `graphql:"databaseId"`
+			}
+		} `graphql:"workflowRun @include(if: $workflowRuns)"`
 	}
 }
 

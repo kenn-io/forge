@@ -578,6 +578,9 @@ func (s *HubProviderSource) GetPull(
 	if err != nil {
 		return pullapi.MergeRequestDetailResponse{}, err
 	}
+	if item.CacheOnly {
+		httpRequest.Header.Set("Cache-Control", "only-if-cached")
+	}
 	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &detail); err != nil {
 		return pullapi.MergeRequestDetailResponse{}, err
 	}
@@ -639,7 +642,7 @@ func (s *HubProviderSource) ListIssues(
 	ctx context.Context, query issueapi.ListQuery,
 ) ([]issueapi.IssueResponse, error) {
 	var rows []issueapi.IssueResponse
-	httpRequest, err := generated.NewListIssuesRequest(ctx, "/api/v1", &generated.ListIssuesRequestOptions{Query: &generated.ListIssuesQuery{Numbers: query.Numbers, Repo: optionalProviderQuery(query.Repo), State: optionalProviderQuery(query.State), Starred: optionalProviderQuery(query.Starred), InvolvesMe: optionalProviderQuery(query.InvolvesMe), Unassigned: optionalProviderQuery(query.Unassigned), ReferencedByPr: optionalProviderQuery(query.ReferencedByPR), NotInvolvesMe: optionalProviderQuery(query.NotInvolvesMe), Assigned: optionalProviderQuery(query.Assigned), NotReferencedByPr: optionalProviderQuery(query.NotReferencedByPR), Q: optionalProviderQuery(query.Text), Semantic: optionalProviderQuery(query.Semantic), Assignee: optionalProviderQuery(query.Assignee), Labels: query.Labels, ExcludeLabels: query.ExcludeLabels, HideBots: optionalProviderQuery(query.HideBots), Limit: optionalProviderQuery(int64(query.Limit)), Offset: optionalProviderQuery(int64(query.Offset))}})
+	httpRequest, err := generated.NewListIssuesRequest(ctx, "/api/v1", &generated.ListIssuesRequestOptions{Query: &generated.ListIssuesQuery{Numbers: query.Numbers, Repo: optionalProviderQuery(query.Repo), State: optionalProviderQuery(query.State), Starred: optionalProviderQuery(query.Starred), InvolvesMe: optionalProviderQuery(query.InvolvesMe), Unassigned: optionalProviderQuery(query.Unassigned), ReferencedByPr: optionalProviderQuery(query.ReferencedByPR), NotInvolvesMe: optionalProviderQuery(query.NotInvolvesMe), Assigned: optionalProviderQuery(query.Assigned), NotReferencedByPr: optionalProviderQuery(query.NotReferencedByPR), Q: optionalProviderQuery(query.Text), TitleContains: optionalProviderQuery(query.TitleContains), Semantic: optionalProviderQuery(query.Semantic), Assignee: optionalProviderQuery(query.Assignee), Labels: query.Labels, ExcludeLabels: query.ExcludeLabels, HideBots: optionalProviderQuery(query.HideBots), Limit: optionalProviderQuery(int64(query.Limit)), Offset: optionalProviderQuery(int64(query.Offset))}})
 	if err != nil {
 		return nil, err
 	}

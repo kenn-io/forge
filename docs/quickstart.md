@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Quick start"
+description: "Install Kenn Forge, connect a code forge, and open your first workspace."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
+---
+
 # Quick start
 
 Install Kenn Forge, connect a code forge, and open your first workspace.

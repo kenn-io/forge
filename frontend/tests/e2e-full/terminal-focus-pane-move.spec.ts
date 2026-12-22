@@ -221,7 +221,7 @@ test("terminal keeps keyboard focus across a pane move without a click", async (
     const promotionPalette = page.getByRole("dialog", { name: "Command palette" });
     await expect(promotionPalette).toBeVisible();
     await page.getByRole("textbox", { name: "Search command palette" }).fill("Move terminal session to a pane");
-    await expect(promotionPalette.getByRole("button", { name: /Move terminal session to a pane/ })).toBeVisible();
+    await expect(promotionPalette.getByRole("option", { name: /Move terminal session to a pane/ })).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(promotionPalette).not.toBeVisible();
 
@@ -291,7 +291,7 @@ test("terminal keeps keyboard focus across a pane move without a click", async (
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await expect(palette).toBeVisible();
     await page.getByRole("textbox", { name: "Search command palette" }).fill("Split pane right");
-    await expect(palette.getByRole("button", { name: /Split pane right/ })).toBeVisible();
+    await expect(palette.getByRole("option", { name: /Split pane right/ })).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(palette).not.toBeVisible();
     await expect(page.locator('[data-focus-source-slot="true"]')).toHaveCount(0);

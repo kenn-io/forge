@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Frontend Effect"
+description: "Guidance for frontend async ownership, Effect workflows, services, layers, schemas, typed errors, resource lifetimes, and Effect-specific tooling."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-02T02:10:25Z" }
+---
+
 # Frontend Effect
 
 Use this document for frontend async ownership, Effect workflows, services,

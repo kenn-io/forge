@@ -43,7 +43,11 @@ func (c *Client) CreateMergeRequestComment(ctx context.Context, ref platform.Rep
 }
 
 func (c *Client) EditMergeRequestComment(ctx context.Context, ref platform.RepoRef, number int, id int64, body string) (platform.MergeRequestEvent, error) {
-	return c.writePullComment(ctx, ref, number, id, body, http.MethodPut, nil)
+	event, err := c.writePullComment(ctx, ref, number, id, body, http.MethodPut, nil)
+	// The response names only the immediate parent. Leave the thread unset so a
+	// nested reply keeps the root that sync stored.
+	event.ThreadID = ""
+	return event, err
 }
 
 func (c *Client) DeleteMergeRequestComment(ctx context.Context, ref platform.RepoRef, number int, id int64) error {

@@ -1,0 +1,162 @@
+package db_test
+
+import (
+	"database/sql"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/platform"
+)
+
+// loadReferenceLinks reads the links an archive snapshot exports for the pull request.
+func loadReferenceLinks(t *testing.T, database *db.DB, repoIDs []int64, mrID int64) []db.ArchiveSnapshotReference {
+	t.Helper()
+	tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	defer tx.Rollback()
+	links, err := db.LoadArchiveSnapshotReferences(t.Context(), tx, repoIDs, []int64{mrID})
+	require.NoError(t, err)
+	return links
+}
+
+func seedReferenceTestIssue(t *testing.T, database *db.DB, repoID int64) int64 {
+	t.Helper()
+	issueID, err := database.UpsertIssue(t.Context(), &db.Issue{
+		RepoID: repoID, PlatformID: 9, Number: 9, Title: "Synthetic issue", State: "open",
+		CreatedAt: renameTestTime, UpdatedAt: renameTestTime, LastActivityAt: renameTestTime,
+	})
+	require.NoError(t, err)
+	return issueID
+}
+
+// referenceTestEvent is a GitHub cross-reference from pull request 7 of the
+// repository with provider ID sourceRepoID, which had the path demo/name.
+func referenceTestEvent(issueID int64, key string, at time.Time, name string, sourceRepoID int64) db.IssueEvent {
+	return db.IssueEvent{
+		IssueID: issueID, EventType: "cross_referenced", DedupeKey: key, CreatedAt: at,
+		MetadataJSON: fmt.Sprintf(
+			`{"source_type":"PullRequest","source_owner":"demo","source_repo":%q,"source_repo_id":%d,"source_number":7,"source_url":"https://%s/demo/%s/pull/7#%s"}`,
+			name, sourceRepoID, renameTestHost, name, key,
+		),
+	}
+}
+
+func TestIssueReferenceCitesTheLatestEventInAnyWriteOrder(t *testing.T) {
+	t.Parallel()
+
+	first := renameTestTime.Add(time.Hour)
+	second := first.Add(time.Hour)
+	// Keys sort against the event times, so key order cannot pick the winner.
+	times := map[string]time.Time{"z-first": first, "a-second": second, "b-tied": second}
+	for _, tt := range []struct {
+		name string
+		// staleKey, when set, first stores the mismatched pair older versions
+		// left behind: this event's key with the second event's time.
+		staleKey string
+		writes   []string
+		wantKey  string
+	}{
+		{"oldest first", "", []string{"z-first", "a-second"}, "a-second"},
+		{"newest first", "", []string{"a-second", "z-first"}, "a-second"},
+		{"oldest replayed", "", []string{"z-first", "a-second", "z-first"}, "a-second"},
+		{"equal times", "", []string{"a-second", "b-tied"}, "b-tied"},
+		{"equal times, other order", "", []string{"b-tied", "a-second"}, "b-tied"},
+		{"stored mismatch, no replay", "z-first", nil, "z-first"},
+		{"stored mismatch, newest replayed", "z-first", []string{"a-second"}, "a-second"},
+		{"stored mismatch, newest replayed first", "z-first", []string{"a-second", "z-first"}, "a-second"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			database := dbtest.Open(t)
+			repoID := observeRenameTestRepo(t, database, renameTestRef(platform.KindGitHub, "alpha"))
+			mrID, _ := seedRenameTestMR(t, database, repoID, 7)
+			issueID := seedReferenceTestIssue(t, database, repoID)
+			write := func(key string) {
+				t.Helper()
+				require.NoError(database.UpsertIssueEvents(t.Context(), []db.IssueEvent{
+					referenceTestEvent(issueID, key, times[key], "alpha", 42),
+				}))
+			}
+			if tt.staleKey != "" {
+				write("z-first")
+				write("a-second")
+				_, err := database.WriteDB().ExecContext(t.Context(), `
+					UPDATE forge_issue_pr_references SET observed_event_key = ?, observed_at = ?
+					WHERE issue_id = ?`, tt.staleKey, second, issueID)
+				require.NoError(err)
+			}
+			for _, key := range tt.writes {
+				write(key)
+			}
+
+			links := loadReferenceLinks(t, database, []int64{repoID}, mrID)
+			require.Len(links, 1)
+			assert.Equal(tt.wantKey, links[0].EventKey)
+			assert.Equal(times[tt.wantKey], links[0].ObservedAt.UTC())
+			if tt.staleKey == "" {
+				assert.Equal("https://"+renameTestHost+"/demo/alpha/pull/7#"+tt.wantKey, links[0].URL)
+			}
+		})
+	}
+}
+
+func TestIssueReferenceResolvesItsSourceRepositoryByID(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name         string
+		formerInUse  bool
+		sourceRepoID int64
+		wantLinked   bool
+	}{
+		{"renamed repository", false, 42, true},
+		{"another repository took the former path", true, 42, true},
+		{"unknown repository at a tracked path", true, 77, false},
+		{"no recorded ID falls back to the path", true, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.Open(t)
+			repoID := observeRenameTestRepo(t, database, renameTestRef(platform.KindGitHub, "alpha"))
+			require.Equal(t, repoID, observeRenameTestRepo(t, database, renameTestRef(platform.KindGitHub, "zulu")))
+			mrID, _ := seedRenameTestMR(t, database, repoID, 7)
+			issueID := seedReferenceTestIssue(t, database, repoID)
+			repoIDs := []int64{repoID}
+			var occupantMR int64
+			if tt.formerInUse {
+				occupant := renameTestRef(platform.KindGitHub, "alpha")
+				occupant.Key = platform.RepositoryIDKey(43)
+				occupantID := observeRenameTestRepo(t, database, occupant)
+				repoIDs = append(repoIDs, occupantID)
+				occupantMR, _ = seedRenameTestMR(t, database, occupantID, 7)
+			}
+
+			require.NoError(t, database.UpsertIssueEvents(t.Context(), []db.IssueEvent{
+				referenceTestEvent(issueID, "event", renameTestTime, "alpha", tt.sourceRepoID),
+			}))
+
+			links := loadReferenceLinks(t, database, repoIDs, mrID)
+			if tt.wantLinked {
+				assert.Len(t, links, 1)
+			} else {
+				assert.Empty(t, links)
+			}
+			if tt.formerInUse {
+				occupantLinks := loadReferenceLinks(t, database, repoIDs, occupantMR)
+				if tt.sourceRepoID == 0 {
+					assert.Len(t, occupantLinks, 1)
+				} else {
+					assert.Empty(t, occupantLinks)
+				}
+			}
+		})
+	}
+}

@@ -110,7 +110,7 @@
       <Button size="sm" onclick={refresh} disabled={disabled || loading} ariaLabel="Refresh local reviews">Refresh</Button>
       <DaemonStatus onRetry={refresh} />
       {#if daemon.isAvailable()}
-        <FilterBar disabled={disabled || loading} onRepositoryChange={() => { manualFilter = true; repositorySelected = true; resolutionError = null; }} />
+        <FilterBar disabled={disabled || (loading && !repositorySelected)} onRepositoryChange={() => { manualFilter = true; repositorySelected = true; resolutionError = null; }} />
       {/if}
     </div>
     {#if loading && !repositorySelected}

@@ -34,6 +34,29 @@ func TestResolveDiffSnapshotSpec(t *testing.T) {
 	assert.Equal(filepath.Clean(work), resolved.WorktreePath)
 }
 
+func TestFingerprintDiffSnapshotDetectsSameCommitCheckout(t *testing.T) {
+	t.Parallel()
+	work := gitfixture.DivergenceWorktree(t)
+	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+		WorktreePath: work,
+		Base:         WorktreeDiffBaseHead,
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(t, err)
+
+	runWorkspaceTestGit(t, work, "checkout", "-b", "other")
+	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
+
+	runWorkspaceTestGit(t, work, "checkout", "--detach")
+	detached, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(t, err)
+	assert.NotEqual(t, second, detached)
+}
+
 func TestFingerprintDiffSnapshotDetectsDirtyContentWithoutSizeChange(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

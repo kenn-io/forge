@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { LaunchTarget, ProblemError } from "../../src/lib/api/generated/models/index.js";
 import type { ResolveRepoOutputBody } from "../../src/lib/api/roborev/generated/models/index.js";
@@ -7572,6 +7572,14 @@ test.describe("sidebar Reviews tab", () => {
     await expect(page.locator(".right-sidebar .job-row")).toBeVisible();
   });
 
+  async function switchWhileSearching(page: Page, picker: Locator, branch: string) {
+    const search = page.locator(".right-sidebar").getByPlaceholder("Search by ref...");
+    await search.focus();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "switch" })));
+    await expect(picker).toContainText(branch);
+    await expect(search).toBeFocused();
+  }
+
   test("branch picker follows checkout changes and allows clearing the filter", async ({ page }) => {
     await setupTerminalMocks(page);
     await page.addInitScript(() => {
@@ -7608,8 +7616,7 @@ test.describe("sidebar Reviews tab", () => {
     const picker = page.locator('.right-sidebar .picker-button[title="Filter by repository"]');
     await expect(picker).toContainText(branch);
     branch = "local/next";
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "switch" })));
-    await expect(picker).toContainText(branch);
+    await switchWhileSearching(page, picker, branch);
     branch = undefined;
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "detach" })));
     await expect(picker).toContainText("feature/auth");

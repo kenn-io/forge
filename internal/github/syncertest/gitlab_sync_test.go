@@ -262,6 +262,10 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 		MergeRequestID: mr.ID, EventType: "review", Author: "cat", Summary: "approved",
 		CreatedAt: time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
 		DedupeKey: "gitlab:gitlab.example.com:group/project:mr:8:approval:cat",
+	}, {
+		MergeRequestID: mr.ID, EventType: "review", Summary: "approved",
+		CreatedAt: time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+		DedupeKey: "gitlab:gitlab.example.com:group/project:mr:8:approval:",
 	}}))
 	showApproval.Store(true)
 	require.NoError(refresh())

@@ -550,8 +550,10 @@ func normalizeMergeRequestSystemNote(
 		event.Summary = "DISMISSED"
 	case strings.HasPrefix(body, "reset approvals from "):
 		// One note dismisses several reviews. Only the per-reviewer key is unique.
+		// Nobody submits a reset, so it isn't a review in activity or reports.
 		event.PlatformID = 0
-		event.Summary = "DISMISSED"
+		event.EventType = "approval_reset"
+		event.Summary = ""
 		var events []platform.MergeRequestEvent
 		for _, field := range strings.FieldsFunc(note.Body, func(r rune) bool { return r == ',' || r == ' ' }) {
 			if author, ok := strings.CutPrefix(field, "@"); ok && author != "" {

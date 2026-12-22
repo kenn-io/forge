@@ -94,9 +94,9 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
 - **GitLab:** note IDs identify comments, discussion IDs identify threads;
   `iid` is repo-scoped (persist provider object IDs separately). Translate only
   repo-scoped markdown upload URLs to the project-upload API. Keep authored
-  close/reopen system notes for issue timelines. Only approve, unapprove, and
-  approval-reset system notes become review events. Exclude automatic resets
-  from archive review counts. The review decision comes
+  close/reopen system notes for issue timelines. Only approve and unapprove
+  system notes become review events. Automatic resets become `approval_reset`
+  events, which activity and reports leave out. The review decision comes
   from the approvals API, never from notes. Historical MR inventory is
   unsupported (offset ties).
 - **Forgejo / Gitea:** self-hosted instances are distinct hosts from Codeberg/

@@ -893,6 +893,7 @@
       eventType === "base_ref_changed" ||
       eventType === "assigned" ||
       eventType === "unassigned" ||
+      eventType === "approval_reset" ||
       eventType === "added_to_merge_queue" ||
       eventType === "merged" ||
       eventType === "closed" ||
@@ -935,6 +936,8 @@
         return "Assigned";
       case "unassigned":
         return "Unassigned";
+      case "approval_reset":
+        return "Approval reset";
       case "added_to_merge_queue":
         return "Added to merge queue";
       case "merged":

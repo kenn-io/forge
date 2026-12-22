@@ -257,7 +257,7 @@ func (s *Syncer) fetchAndUpdateClosedMergeRequest(
 		return fmt.Errorf("get stored closed MR #%d: %w", number, err)
 	}
 	CarryMergeRequestDerivedFields(normalized, existing)
-	if kind := repoPlatform(repo); kind == platform.KindGitLab || kind == platform.KindBitbucket {
+	if repoPlatform(repo) == platform.KindGitLab {
 		normalized.ReviewDecision = mr.ReviewDecision
 		normalized.ReviewDecisionObservedAt = &requestedAt
 	}

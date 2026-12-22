@@ -830,11 +830,13 @@ func TestNormalizeMergeRequestApprovalNotes(t *testing.T) {
 	assert.Equal(t, noteDedupeKey(repo, "mr", 7, "system_note", "1"), events[0].DedupeKey)
 	for i, name := range []string{"cat", "alice", "bob", "dana"} {
 		event := events[i+1]
-		assert.Equal(t, "review", event.EventType)
 		assert.Equal(t, name, event.Author)
-		assert.Equal(t, "DISMISSED", event.Summary)
 		assert.NotEqual(t, events[i].DedupeKey, event.DedupeKey)
-		if i > 0 {
+		if i == 0 {
+			assert.Equal(t, "review", event.EventType)
+			assert.Equal(t, "DISMISSED", event.Summary)
+		} else {
+			assert.Equal(t, "approval_reset", event.EventType)
 			assert.Equal(t, "3:"+name, event.PlatformExternalID)
 			assert.Zero(t, event.PlatformID)
 		}

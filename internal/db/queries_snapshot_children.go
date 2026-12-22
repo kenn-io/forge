@@ -418,8 +418,8 @@ func (d *DB) MarkExistingIssueDetailFetchedSnapshot(ctx context.Context, issueID
 		WHERE id = ? AND snapshot_revision = ? AND detail_fetched_at IS NOT NULL`, issueID, expectedRevision)
 }
 
-// Older GitLab approvals used one key per reviewer. Replace only that
-// placeholder when GitLab supplies the actual approval notes.
+// Older GitLab approvals used one key per reviewer, with no name when the
+// lookup failed. Replace only those placeholders when GitLab supplies the actual approval notes.
 func upsertMRReviewsTx(ctx context.Context, tx *sql.Tx, reviews []MREvent) error {
 	for _, review := range reviews {
 		if review.Summary != "approved" || !strings.HasPrefix(review.DedupeKey, "gitlab:") {
@@ -430,7 +430,7 @@ func upsertMRReviewsTx(ctx context.Context, tx *sql.Tx, reviews []MREvent) error
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM forge_mr_events
-            WHERE merge_request_id = ? AND dedupe_key = ?`, review.MergeRequestID, prefix+":approval:"+review.Author); err != nil {
+            WHERE merge_request_id = ? AND dedupe_key IN (?, ?)`, review.MergeRequestID, prefix+":approval:"+review.Author, prefix+":approval:"); err != nil {
 			return fmt.Errorf("remove legacy GitLab approval: %w", err)
 		}
 	}

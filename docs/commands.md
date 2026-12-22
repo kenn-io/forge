@@ -325,6 +325,15 @@ commands. On Windows, Claude hooks need Claude Code 2.1.139 or later. After
 upgrading Forge, rerun `kenn-forge agent-hook install` so it rewrites existing
 Claude hooks.
 
+Codex hooks installed before Forge named them stay unnamed when you rerun
+`install`. To name them, run `kenn-forge agent-hook uninstall --agent codex`,
+then `kenn-forge agent-hook install --agent codex`, and review them in `/hooks`
+again.
+
+If `status` reports that Pi, omp, or OpenCode needs install after you upgrade
+Forge, rerun `kenn-forge agent-hook install`. Pi then also runs Forge's hooks
+before and after each tool use.
+
 `--dry-run` reports the files `install` or `uninstall` would change without
 writing them.
 

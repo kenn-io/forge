@@ -349,7 +349,9 @@ describe("ItemActionsMenu with a mixed selection", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit assignees..." }));
     const dialog = await screen.findByRole("dialog", { name: "Assignees for 2 PRs" });
     await waitFor(() =>
-      expect(within(dialog).getByRole("alert").textContent).toContain("Could not search for people in acme/gadgets."),
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "Could not search for people in acme/gadgets, so some may be missing from this list.",
+      ),
     );
     expect(within(dialog).getByRole("checkbox", { name: "alex" })).toBeTruthy();
 

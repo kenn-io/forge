@@ -533,7 +533,10 @@
             membership = {
               ...membership,
               options: assigneeOptions(membership.targets, results.flatMap(({ users }) => users)),
-              error: failed.length > 0 ? `Could not search for people in ${failed.join(", ")}.` : "",
+              error:
+                failed.length > 0
+                  ? `Could not search for people in ${failed.join(", ")}, so some may be missing from this list.`
+                  : "",
             };
           }),
         ),

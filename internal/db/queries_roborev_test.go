@@ -55,7 +55,6 @@ func TestRoborevHeadVerdictFiltersAndRows(t *testing.T) {
 		}},
 		{name: "quoted roborev comment", comments: []comment{{eventType: "issue_comment", body: "> " + onHead(roborevFindingsBody)}}},
 		{name: "no comments"},
-		{name: "provider comment event", comments: []comment{{eventType: "comment", body: onHead(roborevFindingsBody)}}, want: "findings"},
 		{name: "newer genuine review on the same head", comments: []comment{
 			{eventType: "issue_comment", body: onHead(roborevFindingsBody)},
 			{eventType: "issue_comment", body: onHead(roborevCleanBody)},

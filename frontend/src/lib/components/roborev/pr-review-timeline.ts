@@ -83,11 +83,8 @@ function providerVerdict(
   return { verdict: "unknown", findings: null, verdictStated: false };
 }
 
-// Bitbucket names its pull request comments "comment"; every other provider uses "issue_comment".
-const COMMENT_EVENT_TYPES: ReadonlySet<string> = new Set(["issue_comment", "comment"]);
-
 function isRoborevComment(event: PREvent): boolean {
-  return COMMENT_EVENT_TYPES.has(event.EventType) && event.Body.includes(ROBOREV_PR_COMMENT_MARKER);
+  return event.EventType === "issue_comment" && event.Body.includes(ROBOREV_PR_COMMENT_MARKER);
 }
 
 function providerKey(event: PREvent): string {

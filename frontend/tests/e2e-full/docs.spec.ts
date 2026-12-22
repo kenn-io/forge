@@ -184,6 +184,30 @@ test.describe("docs workspace", () => {
     }
   });
 
+  test("jumping to a section on a phone leaves the layout in place", async ({ page }) => {
+    const root = await createTallAnchorDocsFixture("Alpha Home");
+    const server = await startIsolatedE2EServer();
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "alpha", name: "Alpha", path: root },
+      });
+      expect(res.status()).toBe(201);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${server.info.base_url}/docs?folder=alpha&doc=README.md#architecture`);
+      await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
+      await expect(page.getByRole("heading", { name: "Architecture" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Remove Alpha" })).toBeInViewport({ ratio: 1 });
+      await new DocsPane(page).fileActionsTrigger().focus();
+      await expect(new DocsPane(page).fileActionsTrigger()).toBeInViewport({ ratio: 1 });
+      expect(await page.locator(".docs-workspace").evaluate((el) => el.scrollLeft)).toBe(0);
+      await page.setViewportSize({ width: 641, height: 844 });
+      await expect(page.getByRole("button", { name: "Remove Alpha" })).toBeInViewport({ ratio: 1 });
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("creates, rejects duplicate, renames, and deletes markdown files", async ({ page }) => {
     const server = await startDocsServer(page);
     try {

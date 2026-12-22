@@ -119,6 +119,10 @@
         [data-truncate-marker-cell] {
           display: none;
         }
+        /* Lets the search box keep its right gutter in a phone-width sidebar. */
+        [data-file-tree-search-input] {
+          min-width: 0;
+        }
       `,
       onSelectionChange: (paths) => {
         const candidate = paths[0];

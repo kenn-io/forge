@@ -188,6 +188,7 @@ describe("DiffView", () => {
         getDraft: () => ({ comments: [], supported_actions: ["comment"], native_multiline_ranges: true }),
         isSubmitting: () => false,
         hasPendingCommentEdits: () => false,
+        hasUnsentText: () => false,
       };
       const repositoryKey = { kind: "id" as const, id: 1001 };
       const draftKey = prDraftKey(

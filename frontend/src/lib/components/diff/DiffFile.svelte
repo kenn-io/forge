@@ -578,6 +578,11 @@
     selectedRange = null;
   }
 
+  // Tracked here and not in the composer, which unmounts while its text is kept,
+  // for example when the file is collapsed or scrolled away.
+  const hasUnsentComment = $derived(composerRange !== null && composerBody.trim() !== "");
+  $effect(() => (hasUnsentComment ? diffReviewDraft.holdUnsentText() : undefined));
+
   let reviewContextKey = "";
   $effect(() => {
     const nextKey = reviewEnabled && diffHeadSHA

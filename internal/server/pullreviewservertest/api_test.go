@@ -1541,6 +1541,62 @@ func TestAPIGitHubPublishReviewDraftHonorsKnownHead(t *testing.T) {
 	}
 }
 
+func TestAPIGitHubPublishReviewDraftExplainsOldComments(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		heads      []string
+		wantDetail string
+	}{
+		{"one", []string{"old-head", "current-head"}, "1 draft comment was written on an older commit. Delete it or add it again."},
+		{"two", []string{"old-head", "current-head", "older-head"}, "2 draft comments were written on an older commit. Delete them or add them again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+			published := false
+			mock := &serverfake.MockGH{
+				CreateReviewWithCommentsFn: func(
+					context.Context, string, string, int, string, string, string, []*gh.DraftReviewComment,
+				) (*gh.PullRequestReview, error) {
+					published = true
+					return &gh.PullRequestReview{ID: new(int64(1))}, nil
+				},
+			}
+			srv, database, _ := setupTestServerWithMock(t, mock)
+			serverfake.SeedPR(t, database, "acme", "widget", 42, serverfake.WithSeedPRHeadSHA("current-head"))
+			mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 42)
+			require.NoError(err)
+			require.NotNil(mr)
+			basePath := "/api/v1/pulls/gh/acme/widget/42/review-draft"
+			for _, head := range tc.heads {
+				createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+					"body": "Please tighten this line.",
+					"range": map[string]any{
+						"path": "src/main.go", "side": "right", "line": 42, "new_line": 42,
+						"line_type": "add", "diff_head_sha": head,
+					},
+				})
+				require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+			}
+
+			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+
+			require.Equal(http.StatusConflict, publishRR.Code, publishRR.Body.String())
+			var problem serverfake.RawProblemDetail
+			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+			assert.Equal("conflict", problem.Code)
+			assert.Equal(tc.wantDetail, problem.Detail)
+			assert.False(published)
+			draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			require.NotNil(draft)
+			assert.Len(draft.Comments, len(tc.heads))
+		})
+	}
+}
+
 func TestAPIGitHubApprovePullRejectsSelfApprovalBeforeProvider(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

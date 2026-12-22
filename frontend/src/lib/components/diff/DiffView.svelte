@@ -145,7 +145,11 @@
       !!diff?.diff_head_sha &&
       diff.diff_head_sha !== currentHeadSHA,
   );
-  const pendingCommentEdits = $derived(diffReviewDraft?.hasPendingCommentEdits() ?? false);
+  const reloadBlockedReason = $derived.by(() => {
+    if (diffReviewDraft?.hasPendingCommentEdits()) return "Save or cancel draft comment edits before reloading";
+    if (diffReviewDraft?.hasUnsentText()) return "Submit or cancel unsent comments before reloading";
+    return undefined;
+  });
   const reviewEnabled = $derived(
     reviewMode === "enabled" &&
       reviewDraftMutation &&
@@ -659,8 +663,8 @@
       {#if behindHead}
         <Button
           size="sm"
-          title={pendingCommentEdits ? "Save or cancel draft comment edits before reloading" : undefined}
-          disabled={pendingCommentEdits}
+          title={reloadBlockedReason}
+          disabled={reloadBlockedReason !== undefined}
           onclick={() => diffStore.retryDiff()}
         >Reload</Button>
       {/if}

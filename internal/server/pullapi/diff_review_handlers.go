@@ -607,10 +607,19 @@ func (s *Handler) publishDiffReviewDraft(
 	if reviewHeadSHA == "" {
 		return nil, huma.Error409Conflict("review diff is unavailable")
 	}
+	oldComments := 0
 	for _, comment := range draftComments {
 		if comment.Range.DiffHeadSHA == "" || comment.Range.DiffHeadSHA != reviewHeadSHA {
-			return nil, huma.Error409Conflict("review draft is stale")
+			oldComments++
 		}
+	}
+	switch {
+	case oldComments == 1:
+		return nil, huma.Error409Conflict("1 draft comment was written on an older commit. Delete it or add it again.")
+	case oldComments > 1:
+		return nil, huma.Error409Conflict(fmt.Sprintf("%d draft comments were written on an older commit. Delete them or add them again.", oldComments))
+	}
+	for _, comment := range draftComments {
 		if !caps.NativeMultilineRanges && (comment.Range.StartLine != nil || comment.Range.StartSide != "") {
 			return nil, huma.Error400BadRequest("multiline review ranges are unsupported")
 		}

@@ -1371,7 +1371,7 @@ async function mockMovingHead(page: Page, state = "open") {
     return {
       ...current,
       merge_request: { ...current.merge_request, State: state },
-      repo: { ...current.repo, platform_repo_id: 1001 },
+      repo: { ...current.repo, platform_repo_id: 1001, capabilities: { ...baseCapabilities, thread_reply: true } },
       platform_head_sha: heads.platform,
       reviewed_head_sha: heads.diff,
       diff_head_sha: heads.diff,
@@ -1426,6 +1426,8 @@ for (const moved of ["the provider head", "both heads"]) {
     await expect(reload).toBeDisabled();
 
     await tray.getByRole("button", { name: "Cancel editing draft comment" }).click();
+    await expect(reload).toHaveAttribute("title", "Submit or cancel unsent comments before reloading");
+    await page.locator(".inline-composer").getByRole("button", { name: "Cancel" }).click();
     await expect(reload).toBeEnabled();
     await expect(publish).toBeDisabled();
     if (moved === "both heads") {
@@ -1437,6 +1439,87 @@ for (const moved of ["the provider head", "both heads"]) {
     }
   });
 }
+
+test("holds the reload while a new comment has text", async ({ page }) => {
+  const { heads } = await mockMovingHead(page);
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  await openReviewComposer(page, 8);
+  heads.platform = "pushed-head";
+  await emitDetailRefresh(page);
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  const composer = page.getByPlaceholder("Leave a comment");
+  await expect(reload).toBeEnabled();
+
+  await fillReviewComposer(page, "Unsent comment");
+  await expect(reload).toBeDisabled();
+  await expect(reload).toHaveAttribute("title", "Submit or cancel unsent comments before reloading");
+  await composer.fill("  ");
+  await expect(reload).toBeEnabled();
+
+  await composer.fill("Unsent comment");
+  await expect(reload).toBeDisabled();
+  await page.locator(".inline-composer").getByRole("button", { name: "Cancel" }).click();
+  await expect(reload).toBeEnabled();
+
+  await openReviewComposer(page, 8);
+  await fillReviewComposer(page, "Added comment");
+  await expect(reload).toBeDisabled();
+  await page.getByRole("button", { name: "Add comment", exact: true }).click();
+  await expect(composer).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+
+  // A collapsed file keeps the text, so the reload stays off until the file is gone.
+  await openReviewComposer(page, 10);
+  await fillReviewComposer(page, "Kept comment");
+  await page.getByRole("button", { name: "Collapse file", exact: true }).click();
+  await expect(composer).toHaveCount(0);
+  await expect(reload).toBeDisabled();
+  await page.getByRole("button", { name: "Expand file", exact: true }).click();
+  await expect(composer).toHaveValue("Kept comment");
+  await page.getByRole("button", { name: /^Plans\/docs/ }).click();
+  await expect(composer).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+});
+
+test("holds the reload while a thread reply has text", async ({ page }) => {
+  const { heads, path } = await mockMovingHead(page);
+  await page.route(`${path}/discussions/1/reply`, (route) => fulfillJson(route, {}, 201));
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  const thread = page.locator('.diff-area [data-review-thread-id="1"]');
+  const open = thread.getByRole("button", { name: "Reply" });
+  const reply = thread.getByPlaceholder("Reply to thread");
+  await expect(open).toBeVisible();
+  heads.platform = "pushed-head";
+  await emitDetailRefresh(page);
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  await expect(reload).toBeEnabled();
+
+  await open.click();
+  await reply.fill("Unsent reply");
+  await expect(reload).toBeDisabled();
+  await expect(reload).toHaveAttribute("title", "Submit or cancel unsent comments before reloading");
+  await reply.fill("  ");
+  await expect(reload).toBeEnabled();
+
+  await reply.fill("Unsent reply");
+  await expect(reload).toBeDisabled();
+  await thread.getByRole("button", { name: "Cancel" }).click();
+  await expect(reload).toBeEnabled();
+
+  await open.click();
+  await reply.fill("Sent reply");
+  await expect(reload).toBeDisabled();
+  await thread.getByRole("button", { name: "Reply" }).click();
+  await expect(reply).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+
+  await open.click();
+  await reply.fill("Unsent reply");
+  await expect(reload).toBeDisabled();
+  await page.getByRole("button", { name: "Collapse file", exact: true }).click();
+  await expect(reply).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+});
 
 for (const state of ["closed", "merged"]) {
   test(`keeps the review draft of a ${state} pull request when its head moves`, async ({ page }) => {

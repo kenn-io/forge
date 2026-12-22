@@ -73469,6 +73469,23 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 	return json.Marshal(object)
 }
 
+type HostCapacity struct {
+	// Load1 One-minute load average.
+	Load1 *float64 `json:"load1,omitempty"`
+
+	// LogicalCPUs Logical processors reported by the host OS.
+	LogicalCPUs *int64 `json:"logicalCPUs,omitempty"`
+
+	// MemoryAvailableBytes Estimated available physical memory in bytes.
+	MemoryAvailableBytes *int64 `json:"memoryAvailableBytes,omitempty"`
+
+	// MemoryTotalBytes Total physical memory in bytes.
+	MemoryTotalBytes *int64 `json:"memoryTotalBytes,omitempty"`
+
+	// SampledAt UTC source time.
+	SampledAt time.Time `json:"sampledAt"`
+}
+
 type HostDiagnostic struct {
 	BlocksOperations   []string `json:"blocksOperations"`
 	Code               string   `json:"code"`
@@ -73498,6 +73515,7 @@ type HostRuntimeSession struct {
 type HostSummary struct {
 	BaseURL               *string                              `json:"baseURL,omitempty"`
 	Capabilities          *Capabilities                        `json:"capabilities,omitempty"`
+	Capacity              *HostCapacity                        `json:"capacity,omitempty"`
 	ConfigKey             string                               `json:"configKey"`
 	ConnectionState       *string                              `json:"connectionState,omitempty"`
 	Diagnostics           []HostDiagnostic                     `json:"diagnostics"`
@@ -74358,6 +74376,7 @@ type MrImportMetadataResponse struct {
 type NeutralHost struct {
 	BaseURL               *string           `json:"baseURL,omitempty"`
 	Capabilities          *Capabilities     `json:"capabilities,omitempty"`
+	Capacity              *HostCapacity     `json:"capacity,omitempty"`
 	ErrorData             *string           `json:"error,omitempty"`
 	FederationRole        string            `json:"federationRole"`
 	Generation            *int64            `json:"generation,omitempty"`
@@ -74893,6 +74912,7 @@ type RateLimitsResponse struct {
 }
 
 type RawHost struct {
+	Capacity         *HostCapacity     `json:"capacity,omitempty"`
 	Hostname         string            `json:"hostname"`
 	LastSeenAt       *string           `json:"lastSeenAt,omitempty"`
 	Platform         string            `json:"platform"`

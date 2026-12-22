@@ -2793,6 +2793,14 @@ func (s *Handler) workspaceRuntimeSessions(
 	if err != nil {
 		return nil, err
 	}
+	return s.withStoredRuntimeSessions(ctx, sessions, stored), nil
+}
+
+// withStoredRuntimeSessions adds the stored runtimes to the live ones and tells
+// a parked runtime from an unavailable one, without attaching to either.
+func (s *Handler) withStoredRuntimeSessions(
+	ctx context.Context, live []localruntime.SessionInfo, stored []db.WorkspaceRuntimeSession,
+) []localruntime.SessionInfo {
 	// A session that exited is gone even before its record is forgotten,
 	// unless it was kept for recovery: it then shows as unavailable, and Stop
 	// forgets it.
@@ -2801,7 +2809,7 @@ func (s *Handler) workspaceRuntimeSessions(
 		return s.runtime.Exited(session.SessionKey) && !s.runtimeRecoveryPending[session.SessionKey]
 	})
 	s.runtimeRecoveryMu.Unlock()
-	merged := mergeStoredRuntimeSessions(sessions, stored)
+	merged := mergeStoredRuntimeSessions(live, stored)
 	idle := s.idle.Load()
 	for i := range merged {
 		if merged[i].Status != localruntime.SessionStatusError {
@@ -2817,7 +2825,7 @@ func (s *Handler) workspaceRuntimeSessions(
 			merged[i].Status = localruntime.SessionStatusParked
 		}
 	}
-	return merged, nil
+	return merged
 }
 
 func mergeStoredRuntimeSessions(

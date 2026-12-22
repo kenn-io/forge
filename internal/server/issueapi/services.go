@@ -264,7 +264,7 @@ func issueWorkspaceOverlays(
 		if key.ItemType != db.WorkspaceItemTypeIssue {
 			continue
 		}
-		repository, ok := snapshot.OwnRepositories[key.RepoID]
+		repository, ok := snapshot.Repositories[key.RepoID]
 		if !ok {
 			continue
 		}

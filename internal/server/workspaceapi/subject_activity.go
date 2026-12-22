@@ -19,9 +19,9 @@ type SubjectActivity struct {
 }
 
 type WorkspaceSubjectSnapshot struct {
-	OwnRepositories map[int64]platform.RepositoryIdentity
-	OwnReferences   map[db.WorkspaceSubjectKey]WorkspaceRef
-	Subjects        map[db.WorkspaceSubjectKey]SubjectActivity
+	Repositories  map[int64]platform.RepositoryIdentity
+	OwnReferences map[db.WorkspaceSubjectKey]WorkspaceRef
+	Subjects      map[db.WorkspaceSubjectKey]SubjectActivity
 }
 
 type workspaceSubjectCandidate struct {
@@ -94,18 +94,14 @@ func (s *Handler) WorkspaceSubjectSnapshot(
 	if err != nil {
 		return WorkspaceSubjectSnapshot{}, err
 	}
-	for key, summary := range own {
-		subject, ok := metadata[key]
-		if !ok {
-			continue
-		}
-		snapshot.OwnRepositories[key.RepoID] = platform.RepositoryIdentity{
+	for key, subject := range metadata {
+		snapshot.Repositories[key.RepoID] = platform.RepositoryIdentity{
 			Provider: subject.Platform, PlatformHost: subject.PlatformHost, Key: subject.RepoKey,
+		}.Canonical()
+		if summary, ok := own[key]; ok {
+			snapshot.OwnReferences[key] = s.workspaceReference(ctx, &summary)
 		}
-		snapshot.OwnReferences[key] = s.workspaceReference(ctx, &summary)
-	}
-	for key, candidate := range resolved {
-		subject, ok := metadata[key]
+		candidate, ok := resolved[key]
 		if !ok {
 			continue
 		}
@@ -121,9 +117,9 @@ func (s *Handler) WorkspaceSubjectSnapshot(
 
 func emptyWorkspaceSubjectSnapshot() WorkspaceSubjectSnapshot {
 	return WorkspaceSubjectSnapshot{
-		OwnRepositories: make(map[int64]platform.RepositoryIdentity),
-		OwnReferences:   make(map[db.WorkspaceSubjectKey]WorkspaceRef),
-		Subjects:        make(map[db.WorkspaceSubjectKey]SubjectActivity),
+		Repositories:  make(map[int64]platform.RepositoryIdentity),
+		OwnReferences: make(map[db.WorkspaceSubjectKey]WorkspaceRef),
+		Subjects:      make(map[db.WorkspaceSubjectKey]SubjectActivity),
 	}
 }
 

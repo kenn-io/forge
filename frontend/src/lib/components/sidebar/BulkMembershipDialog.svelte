@@ -70,7 +70,7 @@
     const needle = query.trim().toLowerCase();
     return needle === "" ? options : options.filter((option) => option.label.toLowerCase().includes(needle));
   });
-  const add = $derived([...chosen].flatMap(([key, state]) => (state === "all" ? [key] : [])));
+  const add = $derived(allowAdd ? [...chosen].flatMap(([key, state]) => (state === "all" ? [key] : [])) : []);
   const remove = $derived([...chosen].flatMap(([key, state]) => (state === "none" ? [key] : [])));
 
   function currentState(key: string): "all" | "some" | "none" {
@@ -139,7 +139,7 @@
             class={["membership__row", { "membership__row--changed": chosen.has(option.key) }]}
             role="checkbox"
             aria-checked={state === "all" ? "true" : state === "some" ? "mixed" : "false"}
-            disabled={busy || (!allowAdd && currentState(option.key) === "none")}
+            disabled={busy || (!allowAdd && state === "none" && currentState(option.key) === "none")}
             onclick={() => cycle(option.key)}
           >
             <span class="membership__box" aria-hidden="true">

@@ -79,6 +79,7 @@ async function mockQuickActions(
     failingHandoffs?: { workspaceIds: string[]; release: Promise<void> };
     /** Status of #22's existing workspace. */
     pinWorkspaceStatus?: string;
+    secondRepo?: typeof repo;
   } = {},
 ): Promise<Recorded> {
   const recorded: Recorded = { creates: [], handoffs: [], mutations: [], retries: [] };
@@ -158,6 +159,7 @@ async function mockQuickActions(
         [
           pull(21, "Retry flaky upload", "2026-03-30T16:00:00Z", { labels: [bug], assignees: ["octo"] }),
           pull(22, "Pin parser version", "2026-03-30T15:00:00Z", {
+            ...(options.secondRepo && { repo: options.secondRepo, repo_name: options.secondRepo.name, RepoID: 2 }),
             IsDraft: true,
             workspace: { id: "ws-22", status: options.pinWorkspaceStatus ?? "ready" },
           }),
@@ -447,6 +449,58 @@ test("closes a selection of pull requests after one confirmation", async ({ page
     ]);
   }
   expect(mutation(recorded, "POST /api/v1/pulls/github/acme/widgets/24/github-state")).toEqual([]);
+});
+
+async function openCrossRepoLabels(page: Page) {
+  const rows = page.locator(".pr-list-row");
+  await page.goto("/pulls");
+  await rows.filter({ hasText: "Retry flaky upload" }).click({ modifiers: ["Shift"] });
+  await rows.filter({ hasText: "Pin parser version" }).click({ modifiers: ["Control"] });
+  await rows.filter({ hasText: "Retry flaky upload" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit labels..." }).click();
+  const dialog = page.getByRole("dialog", { name: "Labels for 2 PRs" });
+  await dialog.getByRole("checkbox", { name: /docs/ }).click();
+  return dialog;
+}
+
+const secondRepo = { ...repo, name: "gadgets", repo_path: "acme/gadgets", platform_repo_id: 1002 };
+
+for (const failed of [false, true]) {
+  test(`counts skipped label edits when the write ${failed ? "fails" : "succeeds"}`, async ({ page }) => {
+    await mockQuickActions(page, { secondRepo });
+    await page.route("**/repo/github/acme/gadgets/labels", (route) => route.fulfill({ json: { labels: [] } }));
+    if (failed) {
+      await page.route("**/pulls/github/acme/widgets/21/labels", (route) =>
+        route.fulfill({ status: 403, json: { detail: "Access denied" } }),
+      );
+    }
+    const dialog = await openCrossRepoLabels(page);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    const flash = page.locator(".kit-flash-stack");
+    await expect(flash).toContainText(failed ? "Could not update labels" : "Updated labels");
+    await expect(flash).toContainText("Skipped 1 PR.");
+    if (failed) await expect(flash).not.toContainText("Updated labels");
+    else await expect(flash).toContainText("Updated labels on 1 PR.");
+  });
+}
+
+test("lets users clear a checked label after another repository fails to load", async ({ page }) => {
+  await mockQuickActions(page, { secondRepo });
+  const release = Promise.withResolvers<void>();
+  await page.route("**/repo/github/acme/gadgets/labels", async (route) => {
+    await release.promise;
+    await route.fulfill({ status: 500, json: { detail: "Unavailable" } });
+  });
+  const dialog = await openCrossRepoLabels(page);
+  release.resolve();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  const docsRow = dialog.getByRole("checkbox", { name: /docs/ });
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await expect(docsRow).toBeEnabled();
+  await docsRow.click();
+  await expect(docsRow).toHaveAttribute("aria-checked", "false");
+  await expect(docsRow).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
 });
 
 test("sends only the label changes for a selection", async ({ page }) => {

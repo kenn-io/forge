@@ -508,15 +508,20 @@ test("lets users clear a checked label after another repository fails to load", 
   await bugRow.click();
   release.resolve();
   await expect(dialog.getByRole("alert")).toBeVisible();
-  const docsRow = dialog.getByRole("checkbox", { name: /docs/ });
   await bugRow.click();
+  await expect(bugRow).toHaveAttribute("aria-checked", "false");
+  await bugRow.click();
+  const docsRow = dialog.getByRole("checkbox", { name: /docs/ });
   await expect(bugRow).toHaveAttribute("aria-checked", "mixed");
   await expect(dialog.getByRole("button", { name: "Apply" })).toBeEnabled();
   await expect(docsRow).toBeEnabled();
   await docsRow.click();
   await expect(docsRow).toHaveAttribute("aria-checked", "false");
-  await expect(docsRow).toBeDisabled();
+  await expect(docsRow).toBeEnabled();
   await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await docsRow.click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator(".kit-flash-stack")).toContainText("Updated labels on 1 PR. Skipped 1 PR.");
 });
 
 test("sends only the label changes for a selection", async ({ page }) => {
@@ -615,6 +620,28 @@ test("only removes labels when the label list refresh failed", async ({ page }) 
   expect(mutation(recorded, "PATCH /api/v1/pulls/github/acme/widgets/21/labels")).toEqual([
     { add: [], remove: ["bug"] },
   ]);
+});
+
+test("keeps a checked label clearable when its refresh reports a sync error", async ({ page }) => {
+  await mockQuickActions(page);
+  const release = Promise.withResolvers<void>();
+  await page.route("**/repo/github/acme/widgets/labels", async (route) => {
+    await release.promise;
+    await route.fulfill({ json: { labels: [], sync_error: "rate limited" } });
+  });
+  await page.route(
+    "**/repo/github/acme/widgets/labels",
+    (route) => route.fulfill({ json: { labels: [docs], stale: true } }),
+    { times: 1 },
+  );
+  const dialog = await openCrossRepoLabels(page);
+  release.resolve();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  const row = dialog.getByRole("checkbox", { name: /docs/ });
+  await expect(row).toHaveAttribute("aria-checked", "true");
+  await row.click();
+  await expect(row).toHaveAttribute("aria-checked", "false");
+  await expect(row).toBeDisabled();
 });
 
 test("does not add labels from a stale list after its refresh request fails", async ({ page }) => {

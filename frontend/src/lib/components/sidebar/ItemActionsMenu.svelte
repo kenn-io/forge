@@ -452,6 +452,7 @@
                 // A failed refresh still reports the list as current, with
                 // the error set; its labels are not trusted for additions.
                 if (settled && catalog.syncError) {
+                  for (const label of loaded.get(repo) ?? []) current.set(label.name, label);
                   loaded.delete(repo);
                   refreshFailed = true;
                 } else {
@@ -734,7 +735,7 @@
     error={membership.error}
     emptyText={membership.field === "labels" ? "No labels found" : "No people found"}
     busy={running}
-    allowAdd={membership.field === "assignees" || membership.error === ""}
+    allowAdd={membership.field === "assignees" || membership.error === "" || membership.catalogs.size > 0}
     frameId="item-membership-edit"
     onfilter={membership.field === "assignees" ? searchUsers : undefined}
     onretry={membership.field === "labels" ? () => openLabels(membership!.targets) : undefined}

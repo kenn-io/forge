@@ -1,7 +1,6 @@
 package github
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
@@ -180,7 +179,7 @@ func TestGitLabIssueCloserSurvivesTheDetailRefreshAfterAPeriodicSync(t *testing.
 // archiveReportIssueCloser returns the contributor credited for the repository's one closure.
 func archiveReportIssueCloser(t *testing.T, database *db.DB, repoID int64, closedAt time.Time) string {
 	t.Helper()
-	tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	tx, err := database.ReadDB().BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
 	rows, err := db.LoadArchiveReportActivity(t.Context(), tx, []int64{repoID}, closedAt, closedAt.Add(time.Minute))

@@ -47,7 +47,7 @@ func TestMCPListActivitySinceOffsetPreservesCommitAuthorAndActor(t *testing.T) {
 	assert.Equal(t, "original-login", output.Items[0].CommitAuthor)
 }
 
-func TestMCPListActivityNotificationKeepsLinkedItemState(t *testing.T) {
+func TestMCPListActivityReportsItemStateBesideNotificationStatus(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, database := setupNotificationsEnabledTestServer(t)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -73,11 +73,10 @@ func TestMCPListActivityNotificationKeepsLinkedItemState(t *testing.T) {
 	}
 
 	client := connectForgeMCP(t, srv)
-	// An item that Forge has not synced has no known state.
-	want := map[int]string{1: "merged", 2: "open", 3: "closed", 4: ""}
-	states := func() map[int]string {
+	type rowState struct{ activity, item, notification string }
+	states := func() map[int][]rowState {
 		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
-			Name: "kenn_forge_list_activity", Arguments: map[string]any{"types": []string{"notification"}},
+			Name: "kenn_forge_list_activity", Arguments: map[string]any{"types": []string{"new_pr", "new_issue", "notification"}},
 		})
 		require.NoError(t, err)
 		require.False(t, result.IsError)
@@ -85,20 +84,39 @@ func TestMCPListActivityNotificationKeepsLinkedItemState(t *testing.T) {
 		require.NoError(t, err)
 		var output struct {
 			Items []struct {
-				Item struct {
+				ActivityType string `json:"activity_type"`
+				Item         struct {
 					Number int    `json:"number"`
 					State  string `json:"state"`
 				} `json:"item"`
+				NotificationStatus *string `json:"notification_status"`
 			} `json:"items"`
 		}
 		require.NoError(t, json.Unmarshal(payload, &output))
-		got := map[int]string{}
+		got := map[int][]rowState{}
 		for _, row := range output.Items {
-			got[row.Item.Number] = row.Item.State
+			status := "absent"
+			if row.NotificationStatus != nil {
+				status = *row.NotificationStatus
+			}
+			got[row.Item.Number] = append(got[row.Item.Number], rowState{row.ActivityType, row.Item.State, status})
 		}
 		return got
 	}
-	assert.Equal(t, want, states(), "unread notifications")
+	want := func(status string) map[int][]rowState {
+		return map[int][]rowState{
+			1: {{"new_pr", "merged", "absent"}, {"notification", "merged", status}},
+			2: {{"new_pr", "open", "absent"}, {"notification", "open", status}},
+			3: {{"new_issue", "closed", "absent"}, {"notification", "closed", status}},
+			// An item that Forge has not synced has no known state.
+			4: {{"notification", "", status}},
+		}
+	}
+	unread := states()
+	require.Len(t, unread, 4)
+	for number, rows := range want("unread") {
+		assert.ElementsMatch(t, rows, unread[number], "unread, item %d", number)
+	}
 
 	notifications, err := database.ListNotifications(t.Context(), db.ListNotificationsOpts{State: "unread"})
 	require.NoError(t, err)
@@ -109,5 +127,9 @@ func TestMCPListActivityNotificationKeepsLinkedItemState(t *testing.T) {
 	read, err := database.QueueNotificationIDsRead(t.Context(), ids, now)
 	require.NoError(t, err)
 	require.Len(t, read, 4)
-	assert.Equal(t, want, states(), "read notifications")
+	afterRead := states()
+	require.Len(t, afterRead, 4)
+	for number, rows := range want("read") {
+		assert.ElementsMatch(t, rows, afterRead[number], "read, item %d", number)
+	}
 }

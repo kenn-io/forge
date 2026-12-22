@@ -73,6 +73,9 @@ type activityRow struct {
 	CreatedAt    string        `json:"created_at"`
 	BodyPreview  string        `json:"body_preview,omitempty"`
 	ActivityURL  string        `json:"activity_url,omitempty"`
+	// NotificationStatus is the notification's own status; Item.State is the
+	// linked item's.
+	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"unread or read"`
 }
 
 type listActivityOutput struct {
@@ -222,7 +225,7 @@ func (s *Server) listActivity(ctx context.Context, in listActivityInput) (listAc
 	}
 	out := listActivityOutput{Items: make([]activityRow, 0, len(resp.Items)), Capped: capped, Hints: hints}
 	for _, item := range resp.Items {
-		out.Items = append(out.Items, activityRow{
+		row := activityRow{
 			ID:           item.ID,
 			Cursor:       item.Cursor,
 			ActivityType: item.ActivityType,
@@ -234,7 +237,11 @@ func (s *Server) listActivity(ctx context.Context, in listActivityInput) (listAc
 			CreatedAt:    item.CreatedAt,
 			BodyPreview:  item.BodyPreview,
 			ActivityURL:  item.ActivityURL,
-		})
+		}
+		if item.ActivityType == "notification" {
+			row.NotificationStatus = item.ItemState
+		}
+		out.Items = append(out.Items, row)
 	}
 	return out, nil
 }

@@ -463,13 +463,13 @@ type reviewSuggestionEdit struct {
 
 // applyReviewSuggestionEdits replaces the suggested lines and keeps every other
 // byte of content. Each replacement line takes the ending of the line it
-// replaces, and added lines take the ending of the last replaced line.
+// replaces. Added lines and the last replacement line take the ending of the
+// last replaced line.
 func applyReviewSuggestionEdits(
 	content string,
 	suggestions []platform.ReviewSuggestion,
 ) (string, error) {
-	text, hasBOM := strings.CutPrefix(content, utf8BOM)
-	lines := slices.Collect(strings.Lines(text))
+	lines := slices.Collect(strings.Lines(content))
 	edits := make([]reviewSuggestionEdit, 0, len(suggestions))
 	for _, suggestion := range suggestions {
 		if strings.ToLower(strings.TrimSpace(suggestion.Range.Side)) != "right" {
@@ -486,14 +486,10 @@ func applyReviewSuggestionEdits(
 		if end > len(lines) {
 			return "", fmt.Errorf("suggestion %q range exceeds file length", suggestion.Range.Path)
 		}
-		replacement := suggestion.Replacement
-		if hasBOM && start == 1 {
-			replacement = strings.TrimPrefix(replacement, utf8BOM)
-		}
 		edits = append(edits, reviewSuggestionEdit{
 			start:       start,
 			end:         end,
-			replacement: githubSuggestionReplacementLines(replacement),
+			replacement: githubSuggestionReplacementLines(suggestion.Replacement),
 		})
 	}
 	sort.Slice(edits, func(i, j int) bool {
@@ -523,7 +519,7 @@ func applyReviewSuggestionEdits(
 		lines = slices.Replace(lines, edit.start-1, edit.end, edit.replacement...)
 	}
 	next := strings.Join(lines, "")
-	if hasBOM {
+	if strings.HasPrefix(content, utf8BOM) && !strings.HasPrefix(next, utf8BOM) {
 		next = utf8BOM + next
 	}
 	return next, nil

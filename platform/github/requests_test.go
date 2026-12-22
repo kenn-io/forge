@@ -270,6 +270,24 @@ func TestApplyReviewSuggestionEditsKeepsBytesOutsideRange(t *testing.T) {
 			want:        "\ufeffone\nsecond\n",
 		},
 		{
+			name:        "file holding only a byte order mark",
+			content:     "\ufeff",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "one")},
+			want:        "\ufeffone",
+		},
+		{
+			name:        "byte order mark as the whole replacement line",
+			content:     "\ufefffirst\nsecond\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "\ufeff")},
+			want:        "\ufeff\nsecond\n",
+		},
+		{
+			name:        "fewer lines than a range with mixed endings",
+			content:     "first\r\nsecond\nlast\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 2, "one")},
+			want:        "one\nlast\n",
+		},
+		{
 			name:        "byte order mark also in the suggestion",
 			content:     "\ufefffirst\nsecond\n",
 			suggestions: []platform.ReviewSuggestion{edit(1, 1, "\ufeffone")},

@@ -956,7 +956,8 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 		}
 		if listWorkspaceActivity {
 			// The hub owns provider data: it classifies forks and matches pull request
-			// and issue filters, so its rows for the same items supply both. An item the
+			// and issue filters, so its rows for the same items supply both. They also show
+			// which items match the search, such as by a comment only the hub has. An item the
 			// hub's filtered response leaves out cannot be shown to match them. A pull
 			// request with only recent workspace output has no hub row, so its own
 			// workspace's head repository classification decides From fork.
@@ -973,11 +974,17 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 			issuesFiltered := parentFiltered || items.HideBotAuthoredIssues || items.ReferencedByPR != items.NotReferencedByPR
 			listed := snapshot
 			headRepoKinds := make(map[db.WorkspaceSubjectKey]pullapi.HeadRepoKind)
+			var hubSubjects []db.ActivitySubject
 			if pullsFiltered || issuesFiltered {
 				listed.Subjects = make(map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity, len(snapshot.Subjects))
 			}
 			for key, activity := range snapshot.Subjects {
 				kind, onHub := hubItems[identitiesByKey[key]]
+				if onHub {
+					hubKey := key
+					hubKey.ItemType = itemapi.ActivityItemTypeFromWorkspace(key.ItemType)
+					hubSubjects = append(hubSubjects, db.ActivitySubject{Subject: db.WorkspaceSubjectMetadata{Key: hubKey}})
+				}
 				isPull := key.ItemType == db.WorkspaceItemTypePullRequest
 				if isPull {
 					if onHub && kind != "" {
@@ -993,7 +1000,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 			// No labels: this server's label rows can be left over from before it
 			// joined. The browser takes each subject's labels from the hub's rows.
 			response.WorkspaceActivity = s.WorkspaceActivityResponse(
-				input, opts, listed, nil, nil, headRepoKinds, response.UseWorkspaceActivityForRecency, nil,
+				input, opts, listed, nil, nil, headRepoKinds, response.UseWorkspaceActivityForRecency, hubSubjects,
 			)
 		}
 		return response
@@ -1737,6 +1744,18 @@ func (s *Handlers) ListActivityAuthors(
 		if snapshotErr != nil {
 			slog.Error("list workspace activity authors failed", "err", snapshotErr)
 			return nil, httpapi.Internal("list activity authors failed")
+		}
+		if response.UseWorkspaceActivityForRecency {
+			repositories, err := s.WorkspaceActivityRepositoryIdentities(ctx, workspaceSnapshot)
+			if err != nil {
+				slog.Error("list workspace activity authors failed", "err", err)
+				return nil, httpapi.Internal("list activity authors failed")
+			}
+			identitiesByKey, _ := spokeapi.WorkspaceActivitySubjectIdentities(workspaceSnapshot, repositories)
+			if err := (*s.ProviderSource).ApplyHubActivitySubjectState(ctx, &workspaceSnapshot, identitiesByKey); err != nil {
+				// The hub's own authors are still good, so keep the picker and offer the local copies' authors.
+				slog.Warn("apply hub state to workspace authors failed", "err", err)
+			}
 		}
 		response.Authors = s.ActivityAuthorsWithWorkspace(
 			response.Authors, workspaceSnapshot, opts,

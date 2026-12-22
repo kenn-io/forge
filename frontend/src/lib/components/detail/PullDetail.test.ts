@@ -6782,21 +6782,24 @@ describe("PullDetail saves with a draft from another tab", () => {
     expect(readPRDraft(key)?.replace("\n", " ")).toBe(joined.replace("\n", " "));
   });
 
-  it.each(["title", "body"] as const)("waits for a pending %s save before reopening both edits on failure", async (field) => {
-    const first = editPR(field);
-    await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
-    await fireEvent.input(first.editor(), { target: { value: "Mine" } });
-    writePRDraft(first.key, "Theirs");
-    await first.save();
-    first.unmount();
+  it.each(["title", "body"] as const)(
+    "waits for a pending %s save before reopening both edits on failure",
+    async (field) => {
+      const first = editPR(field);
+      await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(first.editor(), { target: { value: "Mine" } });
+      writePRDraft(first.key, "Theirs");
+      await first.save();
+      first.unmount();
 
-    const next = editPR(field);
-    const pendingEditor = next.editor();
-    first.fail();
-    expect(pendingEditor).toBeNull();
-    const expected = field === "title" ? "Mine Theirs" : "Mine\nTheirs";
-    await waitFor(() => expect(next.editor().value).toBe(expected));
-  });
+      const next = editPR(field);
+      const pendingEditor = next.editor();
+      first.fail();
+      expect(pendingEditor).toBeNull();
+      const expected = field === "title" ? "Mine Theirs" : "Mine\nTheirs";
+      await waitFor(() => expect(next.editor().value).toBe(expected));
+    },
+  );
 
   it.each(["title", "body"] as const)("shows both %s edits in the open editor", async (field) => {
     const { container, key, editor, save, fail } = editPR(field);

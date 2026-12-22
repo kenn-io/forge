@@ -38,6 +38,9 @@ name = "c"
 	const b = "# B\n[[agents]]\nkey='b'\ncommand=['b']\nextra=2\n"
 	const middle = "[terminal]\nfont_size=12\n"
 	const env = "[agents.env]\nMODE='old'\n"
+	const second = "[[quick_actions]]\nlabel='Review'\nagent='opencode'\nprompt='review'\n"
+	const deep = "[quick_actions.acp_options]\nmodel='deep'\n"
+	const otherEnv = "# B environment\n[agents.env]\nMODE='other'\n"
 	add := func(c *Config) { c.Repos = append(c.Repos, Repo{Owner: "acme", Name: "d"}) }
 	font := func(c *Config) { c.Terminal.FontSize = 14 }
 	for _, tc := range []struct {
@@ -62,6 +65,9 @@ name = "c"
 		}, "[[repos]]\nname = 'two'\nowner = 'acme'\nplatform_repo_id = 0\nrepo_path = 'acme/two'\n"},
 		{"remove ACP option", model, func(c *Config) { delete(c.QuickActions[0].ACPOptions, "model") }, action},
 		{"edit ACP option", model, func(c *Config) { c.QuickActions[0].ACPOptions["model"] = "fast" }, options + "' model '='fast'\n"},
+		{"reorder interleaved", action + a + deep + env + b + second + otherEnv, func(c *Config) {
+			c.Agents[0], c.Agents[1] = c.Agents[1], c.Agents[0]
+		}, action + b + otherEnv + deep + a + env + second},
 		{"edit separated", a + middle + env + b, func(c *Config) { c.Agents[0].Env["MODE"] = "new" }, a + middle + "[agents.env]\nMODE='new'\n" + b},
 		{"remove separated", a + middle + env + b, func(c *Config) { c.Agents = c.Agents[1:] }, middle + b},
 		{"header", "# config\n[terminal]\nfont_size=12\n", func(c *Config) { c.AirplaneMode = true }, "# config\nairplane_mode = true\n[terminal]\nfont_size=12\n"},

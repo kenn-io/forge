@@ -439,59 +439,96 @@ func blockStart(data []byte, start int) int {
 	return start
 }
 
-// Nested sections can follow unrelated tables. Keep those and all comments.
-func deletedBlock(data []byte, ss []statement, block statement) []byte {
-	var out bytes.Buffer
-	pos := block.start
+type rowBlock struct {
+	statement
+	row, rest []byte
+}
+
+// Keep unrelated sections in their slot. On deletion, keep the row's comments too.
+func (b *rowBlock) split(data []byte, ss []statement, emit func([]byte, int, statement)) {
+	pos := b.start
 	for _, s := range ss {
-		if s.start >= pos && s.end <= block.end && s.key.hasPrefix(block.key) {
-			out.Write(data[pos:s.start])
-			out.WriteString(s.comments)
+		if s.start >= pos && s.end <= b.end && s.key.hasPrefix(b.key) {
+			emit(data, pos, s)
 			pos = s.end
 		}
 	}
-	out.Write(data[pos:block.end])
-	return out.Bytes()
 }
 
-func renderBlock(data []byte, blocks []statement, key keyPath, old []table, next table, j int, nl string) ([]byte, error) {
+func (b *rowBlock) deleteStatement(data []byte, pos int, s statement) {
+	b.rest = append(b.rest, data[pos:s.start]...)
+	b.rest = append(b.rest, s.comments...)
+}
+
+func (b *rowBlock) moveStatement(data []byte, pos int, s statement) {
+	start := max(pos, blockStart(data, s.start))
+	b.rest = append(b.rest, data[pos:start]...)
+	b.row = append(b.row, data[start:s.end]...)
+}
+
+func renderBlock(blocks []rowBlock, key keyPath, old []table, next table, j int, nl string) ([]byte, error) {
 	if j < 0 {
 		return editTOML([]byte("[["+strings.Join(key, ".")+"]]"+nl), key, nil, next)
 	}
 	block := blocks[j]
-	return editTOML(bytes.Clone(data[block.start:block.end]), block.key, old[j], next)
+	return editTOML(block.row, block.key, old[j], next)
 }
 
-func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]byte, error) {
-	var blocks []statement
+func rowBlocks(data []byte, ss []statement, key keyPath, matches []int) []rowBlock {
+	var blocks []rowBlock
 	for _, s := range ss {
 		if !s.key.hasPrefix(key) {
 			continue
 		}
 		if len(s.key) == len(key) && s.kind == unstable.ArrayTable {
 			s.start = blockStart(data, s.start)
-			blocks = append(blocks, s)
-			key = s.key
+			blocks = append(blocks, rowBlock{statement: s})
 		}
 		if len(blocks) > 0 {
 			blocks[len(blocks)-1].end = s.end
 		}
 	}
+	order := matches
+	for i := range blocks {
+		b := &blocks[i]
+		if !slices.Contains(matches, i) {
+			b.split(data, ss, b.deleteStatement)
+			continue
+		}
+		for order[0] < 0 {
+			order = order[1:]
+		}
+		if order[0] == i {
+			b.row = bytes.Clone(data[b.start:b.end])
+		} else {
+			b.split(data, ss, b.moveStatement)
+		}
+		order = order[1:]
+	}
+	return blocks
+}
+
+func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]byte, error) {
 	// Replace preset membership as a whole, including duplicate entries.
 	if key.hasPrefix(keyPath{"repo_presets", "repos"}) {
 		old = nil
 	}
 	matches := matchRows(key[len(key)-1], old, next)
+	blocks := rowBlocks(data, ss, key, matches)
+	if len(blocks) > 0 {
+		key = blocks[len(blocks)-1].key
+	}
 	var out bytes.Buffer
 	pos, i := 0, 0
 	nl := newline(data)
 	for slot := 0; slot <= len(blocks); slot++ {
+		var rest []byte
 		if slot < len(blocks) {
 			block := blocks[slot]
 			out.Write(data[pos:block.start])
-			pos = block.end
-			if !slices.Contains(matches, slot) {
-				out.Write(deletedBlock(data, ss, block))
+			pos, rest = block.end, block.rest
+			if block.row == nil {
+				out.Write(rest)
 				continue
 			}
 		} else if len(blocks) == 0 {
@@ -501,7 +538,7 @@ func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]
 		// Fill each surviving slot with any insertions and the next matched row.
 		for i < len(matches) {
 			j := matches[i]
-			row, err := renderBlock(data, blocks, key, old, next[i], j, nl)
+			row, err := renderBlock(blocks, key, old, next[i], j, nl)
 			if err != nil {
 				return nil, err
 			}
@@ -509,11 +546,12 @@ func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]
 				out.WriteString(nl)
 			}
 			out.Write(row)
-			if pos < len(data) && !bytes.HasSuffix(row, []byte("\n")) {
+			if (pos < len(data) || len(rest) > 0) && !bytes.HasSuffix(row, []byte("\n")) {
 				out.WriteString(nl)
 			}
 			i++
 			if j >= 0 {
+				out.Write(rest)
 				break
 			}
 		}

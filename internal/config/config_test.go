@@ -2326,6 +2326,56 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 	assert.Equal("project", cfg.Repos[0].Name)
 }
 
+func TestLoadGitLabOwnerConfiguredPort(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+platform_host = "gitlab.example.com:8443"
+owner = "gitlab.example.com/group/widget"
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "gitlab.example.com:8443", cfg.Repos[0].PlatformHost)
+	assert.Equal(t, "group", cfg.Repos[0].Owner)
+	assert.Equal(t, "widget", cfg.Repos[0].Name)
+}
+
+func TestLoadGitLabOwnerInvalidPort(t *testing.T) {
+	_, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "gitlab.example.com:99999/group/project"
+name = "widget"
+`))
+	require.ErrorContains(t, err, "99999")
+}
+
+func TestLoadGitLabDottedGroupRoundTrip(t *testing.T) {
+	const hosted = `platform_host = "gitlab.example.com"
+`
+	for _, tc := range []struct{ fields, owner string }{
+		{hosted + `repo_path = "demo.v2/sub/team/widget"`, "demo.v2/sub/team"},
+		{hosted + `repo_path = "demo.v2/sub/widget"`, "demo.v2/sub"},
+		{hosted + `owner = "demo.v2/sub/team"
+name = "widget"`, "demo.v2/sub/team"},
+		{`owner = "demo.v2/sub"
+name = "widget"`, "demo.v2/sub"},
+		{`owner = "demo.v2/sub/team"
+name = "widget"`, "demo.v2/sub/team"},
+		{hosted + `owner = "gitlab.example.com:443/group/widget"`, "group"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			cfg, saved := roundTripConfigString(t, `
+[[repos]]
+platform = "gitlab"
+`+tc.fields)
+			for _, c := range []*Config{cfg, saved} {
+				assert.Equal(t, tc.owner, c.Repos[0].Owner)
+				assert.Equal(t, "widget", c.Repos[0].Name)
+			}
+		})
+	}
+}
+
 func TestLoadPreservesExplicitGitLabOwnerNameCase(t *testing.T) {
 	assert := assert.New(t)
 	path := writeConfig(t, `

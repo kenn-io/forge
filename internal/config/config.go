@@ -536,11 +536,13 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 		return err
 	}
 	r.Platform = platform
-
-	// Check if either field contains a full GitHub URL or SSH
-	// address. If so, extract owner/name from it.
-	for _, raw := range []string{r.Owner, r.Name} {
-		ref, err := parseRepoRef(raw, r.Platform)
+	// Extract owner and name from URLs or SSH addresses pasted into either field.
+	for i, raw := range []string{r.Owner, r.Name} {
+		var ownerHost *string
+		if i == 0 && r.Platform == string(platformpkg.KindGitLab) && (hadPlatformHost || strings.TrimSpace(r.Name) != "") {
+			ownerHost = &r.PlatformHost
+		}
+		ref, err := parseRepoRef(raw, r.Platform, ownerHost)
 		if err != nil {
 			return err
 		}
@@ -630,7 +632,7 @@ type parsedRepoRef struct {
 	name     string
 }
 
-func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
+func parseRepoRef(raw, configuredPlatform string, ownerHost *string) (parsedRepoRef, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return parsedRepoRef{}, nil
@@ -663,6 +665,16 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else if m := bareHostRepoRe.FindStringSubmatch(raw); m != nil {
+			// A dotted GitLab group can look like a host in a pasted path.
+			if ownerHost != nil && !strings.Contains(m[1], ":") {
+				expected, err := normalizePlatformHost(platform, *ownerHost)
+				if err != nil {
+					return parsedRepoRef{}, err
+				}
+				if !strings.EqualFold(hostNameForMatch(m[1]), hostNameForMatch(expected)) {
+					return parsedRepoRef{}, nil
+				}
+			}
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else {

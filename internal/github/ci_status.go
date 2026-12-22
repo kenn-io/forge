@@ -347,28 +347,37 @@ func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, 
 
 // storeFailuresWhileRulesUnread adds the failed checks of a rollup to the stored
 // checks of mr, whose rules could not be read. A failure holds under any rules, so
-// it must show at once. The rules stay unread, and nothing else in the rollup counts.
+// it must show at once. The rules stay unread. A read that has applied them in the
+// meantime wins.
 func (s *Syncer) storeFailuresWhileRulesUnread(
 	ctx context.Context, mrID, revision int64, mr *db.MergeRequest, rollup []db.CICheck,
 ) error {
-	failed := slices.DeleteFunc(rollup, func(check db.CICheck) bool {
-		return deriveCIStatusFromChecks([]db.CICheck{check}) != "failure"
-	})
-	if len(failed) == 0 {
+	// failed reports a check whose name failed in the rollup. Jobs of several
+	// workflows can share a name, so they are replaced together.
+	failed := func(check db.CICheck) bool {
+		return slices.ContainsFunc(rollup, func(other db.CICheck) bool {
+			return other.Name == check.Name &&
+				(other.App == check.App || check.Origin == platform.CICheckOriginRequiredRule) &&
+				deriveCIStatusFromChecks([]db.CICheck{other}) == "failure"
+		})
+	}
+	if !slices.ContainsFunc(rollup, failed) {
 		return nil
 	}
-	var stored []db.CICheck
+	var checks []db.CICheck
 	if mr.CIChecksJSON != "" {
-		if err := json.Unmarshal([]byte(mr.CIChecksJSON), &stored); err != nil {
+		if err := json.Unmarshal([]byte(mr.CIChecksJSON), &checks); err != nil {
 			return fmt.Errorf("decode stored CI checks for MR #%d: %w", mr.Number, err)
 		}
 	}
-	checks := slices.DeleteFunc(stored, func(check db.CICheck) bool {
-		return check.Origin == "" && slices.ContainsFunc(failed, func(other db.CICheck) bool {
-			return other.App == check.App && other.Name == check.Name
-		})
+	checks = slices.DeleteFunc(checks, func(check db.CICheck) bool {
+		return !awaitsWorkflow(check) && failed(check)
 	})
-	checks = append(checks, failed...)
+	for _, check := range rollup {
+		if failed(check) {
+			checks = append(checks, check)
+		}
+	}
 	slices.SortStableFunc(checks, db.CICheck.Compare)
 	encoded, err := json.Marshal(checks)
 	if err != nil {

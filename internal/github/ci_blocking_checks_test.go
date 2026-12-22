@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
@@ -807,6 +808,54 @@ func TestARetargetShowsANewFailureWhileTheRulesCannotBeRead(t *testing.T) {
 	assert.Equal("pending", mr.CIStatus)
 	assert.Contains(checks, "gate")
 	assert.NotContains(checks, "lint")
+}
+
+func TestNewFailureReplacesEntriesOfTheSameName(t *testing.T) {
+	f := newRetarget(t, map[string]bool{"release/1.x": true})
+	_, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+	require.Equal(t, platform.CICheckOriginRequiredRule, checks["gate"].Origin)
+
+	// Two workflows each have a job named gate, and one of them fails.
+	f.ruleErr = errors.New("connection reset")
+	for hour := 14; hour < 16; hour++ {
+		f.bulkSync(t, "main", hour, func(bulk *BulkPR) {
+			for i, conclusion := range []string{"success", "failure"} {
+				bulk.CheckRuns = append(bulk.CheckRuns, &gh.CheckRun{
+					ID: new(int64(10 + i)), Name: new("gate"), Status: new("completed"), Conclusion: &conclusion,
+					CheckSuite: &gh.CheckSuite{ID: new(int64(100 + i))},
+				})
+				bulk.WorkflowRuns = append(bulk.WorkflowRuns, &gh.WorkflowRun{
+					ID: new(int64(200 + i)), WorkflowID: new(int64(300 + i)), CheckSuiteID: new(int64(100 + i)),
+				})
+			}
+		})
+	}
+
+	var stored []db.CICheck
+	require.NoError(t, json.Unmarshal([]byte(f.row(t).CIChecksJSON), &stored))
+	var got []string
+	for _, check := range stored {
+		got = append(got, check.Name+" "+check.Conclusion)
+	}
+	assert.ElementsMatch(t, []string{"build success", "gate success", "gate failure"}, got)
+}
+
+func TestALateFailureDoesNotReplaceAReadThatAppliedTheRules(t *testing.T) {
+	f := newRetarget(t, nil)
+	f.onRules = func() {
+		// The rules answer another refresh first, and then this one fails.
+		f.onRules = nil
+		_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+		require.NoError(t, err)
+		require.Equal(t, "success", f.row(t).CIStatus)
+		f.ruleErr = errors.New("connection reset")
+	}
+	f.bulkSync(t, "main", 14, func(bulk *BulkPR) { bulk.CheckRuns[0].Conclusion = new("failure") })
+
+	mr := f.row(t)
+	require.Error(t, f.ruleErr)
+	assert.Equal(t, "success", mr.CIStatus)
+	assert.NotNil(t, mr.CIObservedAt)
 }
 
 func TestACIReadStartedWhileClosedIsDiscardedAfterAReopen(t *testing.T) {

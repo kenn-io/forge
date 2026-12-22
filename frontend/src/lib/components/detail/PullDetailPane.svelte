@@ -193,6 +193,7 @@
       repoPath={pr.repoPath}
       repositoryKey={repositoryKeyFromWire(detail?.repo)}
       diffHeadSHA={detail?.diff_head_sha}
+      platformHeadSHA={detail?.platform_head_sha}
       capabilities={detail?.repo?.capabilities ?? defaultProviderCapabilities}
       operations={detail?.repo?.operations}
       reviewThreads={reviewThreadsFromEvents(detail?.events)}

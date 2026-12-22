@@ -41,6 +41,7 @@
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
+    platformHeadSHA?: string | undefined;
     reviewDraftMutation?: boolean;
     canReplyToThreads?: boolean;
     /** Why review authoring is unavailable despite the provider
@@ -70,6 +71,7 @@
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
+    platformHeadSHA = undefined,
     reviewDraftMutation = false,
     canReplyToThreads = false,
     reviewUnavailableReason = undefined,
@@ -132,13 +134,21 @@
   const scopeKind = $derived(
     "getScope" in diffStore ? diffStore.getScope().kind : "head",
   );
+  // The pull request can move on while its diff is on screen.
+  const shownHeadOutdated = $derived(
+    scopeKind === "head" &&
+      !!diff?.diff_head_sha &&
+      [diffHeadSHA, platformHeadSHA].some((head) => !!head && head !== diff.diff_head_sha),
+  );
+  const diffStale = $derived(!!diff?.stale || shownHeadOutdated);
+  let reloadedForHeads = "";
   const reviewEnabled = $derived(
     reviewMode === "enabled" &&
       reviewDraftMutation &&
       supportedReviewActions.length > 0 &&
       scopeKind === "head" &&
       !!diffHeadSHA &&
-      !diff?.stale,
+      !diffStale,
   );
   const diffScrollScopeKey = $derived(
     `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${diffHeadSHA ?? ""}`,
@@ -161,6 +171,17 @@
         onFailure: () => {},
       },
     );
+  });
+
+  $effect(() => {
+    if (!shownHeadOutdated) return;
+    // Once per head: the server can still have only the older diff.
+    const heads = `${number}:${diffHeadSHA ?? ""}:${platformHeadSHA ?? ""}`;
+    if (reloadedForHeads === heads) return;
+    reloadedForHeads = heads;
+    untrack(() => {
+      diffStore.loadDiff(owner, name, number, { provider, platformHost, owner, name, repoPath });
+    });
   });
 
   $effect(() => {
@@ -639,7 +660,7 @@
 </script>
 
 <div class="diff-view">
-  {#if diff?.stale}
+  {#if diffStale}
     <div class="stale-banner" role="status">
       Diff may be outdated -- showing changes as of an earlier version of this PR.
     </div>
@@ -688,7 +709,7 @@
                 {richPreviewEnabled}
                 {contextExpansionEnabled}
                 {reviewEnabled}
-                canReplyToThreads={canReplyToThreads && !diff?.stale}
+                canReplyToThreads={canReplyToThreads && !diffStale}
                 {diffHeadSHA}
                 {nativeMultilineRanges}
                 {reviewThreads}

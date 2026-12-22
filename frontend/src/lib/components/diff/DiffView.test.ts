@@ -162,6 +162,56 @@ describe("DiffView", () => {
     expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the shown head is current", "head-a", "head-a", "head-a", 0],
+    ["the pull request has a newer diff head", "head-a", "head-b", "head-b", 1],
+    ["only the provider head is newer", "head-a", "head-a", "head-b", 1],
+    ["the diff names no head", undefined, "head-b", "head-b", 0],
+  ] as const)(
+    "allows a review only on the current head when %s",
+    async (_name, shownHead, diffHeadSHA, platformHeadSHA, reloads) => {
+      const loadDiff = vi.fn();
+      const setContext = vi.fn();
+      const store = makeDiffStore({ loadDiff });
+      const shown = store.getDiff()!;
+      if (shownHead !== undefined) shown.diff_head_sha = shownHead;
+      runtime ??= makeAppRuntime();
+      const diffReviewDraft = {
+        setContext,
+        clear: vi.fn(),
+        getWarning: () => null,
+        getError: () => null,
+        getComments: () => [],
+        getDraft: () => null,
+        isSubmitting: () => false,
+        hasPendingCommentEdits: () => false,
+      };
+      render(DiffView, {
+        props: {
+          runtime,
+          provider: "github",
+          platformHost: "github.com",
+          owner: "acme",
+          name: "widgets",
+          repoPath: "acme/widgets",
+          number: 1,
+          loadOnMount: false,
+          reviewDraftMutation: true,
+          supportedReviewActions: ["comment"],
+          diffHeadSHA,
+          platformHeadSHA,
+        },
+        context: new Map<symbol, unknown>([[STORES_KEY, { diff: store, diffReviewDraft }]]),
+      });
+
+      await waitFor(() =>
+        expect(setContext).toHaveBeenLastCalledWith(expect.anything(), 1, reloads === 0, diffHeadSHA),
+      );
+      expect(loadDiff).toHaveBeenCalledTimes(reloads);
+      expect(screen.queryAllByText(/^Diff may be outdated/)).toHaveLength(reloads);
+    },
+  );
+
   it("uses the workspace file list for keyboard navigation", async () => {
     const requestScrollToFile = vi.fn();
     const diff = makeDiffStore({ requestScrollToFile });

@@ -2803,6 +2803,7 @@
           {number}
           repositoryKey={detailRepositoryKey}
           diffHeadSHA={detail.diff_head_sha}
+          platformHeadSHA={detail.platform_head_sha}
           {capabilities}
           operations={repoOperations}
           reviewThreads={reviewThreadsFromEvents(detail.events)}

@@ -1258,6 +1258,76 @@ test("restores an unsent review summary after reload", async ({ page }) => {
   await expect(summary).toHaveValue("Unsent review summary");
 });
 
+test("reloads the shown diff before a refused review can be published again", async ({ page }) => {
+  await mockInlineReviewAPI(page, baseCapabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
+    initialDraftComments: [
+      {
+        id: "1",
+        body: "Draft comment",
+        path: "src/main.ts",
+        side: "right",
+        line: 2,
+        new_line: 2,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  });
+  let head = "diff-head";
+  const newDiffRequested = Promise.withResolvers<void>();
+  const newDiffAllowed = Promise.withResolvers<void>();
+  const path = "**/api/v1/pulls/gitlab/acme/widgets/42";
+  const detail = () => {
+    const current = pullDetail(false, baseCapabilities, "gitlab", "gitlab.com");
+    return {
+      ...current,
+      platform_head_sha: head,
+      reviewed_head_sha: head,
+      diff_head_sha: head,
+      repo: { ...current.repo, platform_repo_id: 1001 },
+    };
+  };
+  await page.route(path, (route) => fulfillJson(route, detail()));
+  await page.route(`${path}/sync`, (route) => fulfillJson(route, detail()));
+  await page.route(`${path}/diff`, async (route) => {
+    if (head === "diff-head") return fulfillJson(route, { ...diffResponse, diff_head_sha: head });
+    newDiffRequested.resolve();
+    await newDiffAllowed.promise;
+    const [file] = diffResponse.files;
+    await fulfillJson(route, { ...diffResponse, diff_head_sha: head, files: [{ ...file, path: "src/pushed.ts" }] });
+  });
+  await page.route(`${path}/review-draft/publish`, async (route) => {
+    head = "pushed-head";
+    await fulfillJson(
+      route,
+      {
+        code: "conflict",
+        detail: "reviewed diff data is out of date for this pull request; refresh and re-review it",
+        details: { reason: "stale_state" },
+      },
+      409,
+    );
+  });
+
+  await page.goto("/pulls/gitlab/acme/widgets/42/files");
+  const summary = page.getByPlaceholder("Review summary");
+  const publish = page.getByRole("button", { name: "Publish review" });
+  await summary.fill("Unsent review summary");
+  await publish.click();
+
+  await newDiffRequested.promise;
+  await expect(page.getByText(/reviewed diff data is out of date for this pull request/)).toBeVisible();
+  await expect(publish).toHaveCount(0);
+
+  newDiffAllowed.resolve();
+  await expect(page.locator('[data-file-path="src/pushed.ts"]').first()).toBeVisible();
+  await expect(publish).toBeEnabled();
+  await expect(summary).toHaveValue("Unsent review summary");
+  await expect(page.locator(".draft-tray").getByText("Draft comment", { exact: true })).toBeVisible();
+});
+
 test("keeps remaining GitLab draft state visible after a partial publish", async ({ page }) => {
   await mockInlineReviewAPI(page, baseCapabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
     publishStatus: "partially_published",

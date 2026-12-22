@@ -593,8 +593,10 @@ func (s *Handler) publishDiffReviewDraft(
 	// an approval land on an out-of-date diff.
 	// The other actions use the same gate once the provider reported a
 	// newer head than the reviewed diff. They stay allowed when only the
-	// base moved, because their comments are bound to the unchanged head.
-	headMoved := mr.PlatformHeadSHA != "" && mr.PlatformHeadSHA != reviewHeadSHA
+	// base moved, because their comments are bound to the unchanged head,
+	// and on a closed pull request, whose diff may never be synced again.
+	headMoved := mr.State == db.MergeRequestStateOpen &&
+		mr.PlatformHeadSHA != "" && mr.PlatformHeadSHA != reviewHeadSHA
 	if headMoved || (action == platform.ReviewActionApprove && caps.MutationHeadBinding) {
 		gatedHead, gateErr := s.reviewedHeadSHA(repo.Row(), mr)
 		if gateErr != nil {

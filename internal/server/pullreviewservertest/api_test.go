@@ -1465,15 +1465,19 @@ func TestAPIGitHubPublishReviewDraftHonorsKnownHead(t *testing.T) {
 		action       string
 		platformHead string
 		platformBase string
+		state        string
 		inline       bool
 		wantStatus   int
 	}{
-		{"comment on a newer head", "comment", "newer-head", reviewedBase, true, http.StatusConflict},
-		{"change request on a newer head", "request_changes", "newer-head", reviewedBase, true, http.StatusConflict},
-		{"approval on a newer head", "approve", "newer-head", reviewedBase, true, http.StatusConflict},
-		{"summary only on a newer head", "request_changes", "newer-head", reviewedBase, false, http.StatusConflict},
-		{"comment on the current head", "comment", reviewedHead, reviewedBase, true, http.StatusOK},
-		{"change request after only the base moved", "request_changes", reviewedHead, "newer-base", true, http.StatusOK},
+		{"comment on a newer head", "comment", "newer-head", reviewedBase, "open", true, http.StatusConflict},
+		{"change request on a newer head", "request_changes", "newer-head", reviewedBase, "open", true, http.StatusConflict},
+		{"approval on a newer head", "approve", "newer-head", reviewedBase, "open", true, http.StatusConflict},
+		{"summary only on a newer head", "request_changes", "newer-head", reviewedBase, "open", false, http.StatusConflict},
+		{"comment on the current head", "comment", reviewedHead, reviewedBase, "open", true, http.StatusOK},
+		{"change request after only the base moved", "request_changes", reviewedHead, "newer-base", "open", true, http.StatusOK},
+		{"comment on a merged pull request", "comment", "newer-head", reviewedBase, "merged", true, http.StatusOK},
+		{"change request on a closed pull request", "request_changes", "newer-head", reviewedBase, "closed", true, http.StatusOK},
+		{"approval on a closed pull request", "approve", "newer-head", reviewedBase, "closed", true, http.StatusConflict},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1508,7 +1512,9 @@ func TestAPIGitHubPublishReviewDraftHonorsKnownHead(t *testing.T) {
 				})
 				require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
 			}
-			require.NoError(database.UpdatePlatformSHAs(ctx, mr.RepoID, 42, tc.platformHead, tc.platformBase))
+			require.NoError(database.UpdateClosedMRState(
+				ctx, mr.RepoID, 42, tc.state, mr.UpdatedAt, nil, nil, tc.platformHead, tc.platformBase,
+			))
 
 			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
 				"action": tc.action, "body": "review summary",

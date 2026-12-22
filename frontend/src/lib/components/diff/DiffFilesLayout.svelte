@@ -26,6 +26,7 @@
     repoPath: string;
     number: number;
     diffHeadSHA?: string | undefined;
+    platformHeadSHA?: string | undefined;
     capabilities?: ProviderCapabilities | undefined;
     /** Per-operation mutation availability from the detail payload;
      * gates review publishing and thread replies alongside the
@@ -51,6 +52,7 @@
     repoPath,
     number,
     diffHeadSHA = undefined,
+    platformHeadSHA = undefined,
     capabilities = undefined,
     operations = undefined,
     reviewThreads = [],
@@ -221,6 +223,7 @@
         {repoPath}
         {number}
         {diffHeadSHA}
+        {platformHeadSHA}
         {reviewThreads}
         reviewDraftMutation={(capabilities?.review_draft_mutation ?? false)
           && !reviewDraftGate.unavailable}

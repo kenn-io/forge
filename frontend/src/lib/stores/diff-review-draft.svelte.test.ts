@@ -386,6 +386,33 @@ describe("createDiffReviewDraftStore", () => {
     expect(store.getError()).toBe("review draft head is stale");
   });
 
+  it("reports a stale publish when the refresh moves the diff head", async () => {
+    const detail = "reviewed diff data is out of date for this pull request; refresh and re-review it";
+    const ref = providerRef();
+    const store = createStore({
+      client: mockClient({
+        GET: mockGet(draftLoad({ comments: [{ id: "kept", body: "kept" }] })),
+        POST: mockPost(
+          mutation({
+            error: { code: "conflict", detail, details: { reason: "stale_state" } },
+            response: { status: 409, ok: false },
+          }),
+        ),
+      }),
+      onStalePublish: () => Effect.sync(() => store.setContext(ref, 42, true, "new-head")),
+    });
+    store.setContext(ref, 42, true, "old-head");
+    await vi.waitFor(() => expect(store.getComments()).toHaveLength(1));
+
+    store.publish("comment", "summary");
+
+    await vi.waitFor(() =>
+      expect(getFlash()).toMatchObject({ message: expect.stringContaining(detail), tone: "danger" }),
+    );
+    expect(store.getComments()).toEqual([{ id: "kept", body: "kept" }]);
+    expect(store.isSubmitting()).toBe(false);
+  });
+
   it("ignores draft loads from an older diff head", async () => {
     const oldLoad = deferred<MockDraftLoad>();
     const newLoad = deferred<MockDraftLoad>();

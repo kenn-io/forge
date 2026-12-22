@@ -48,7 +48,7 @@
   }: Props = $props();
 
   function formatPushedAt(row: RepoImportRow): string {
-    if (!row.pushed_at) return row.never_pushed ? "Never pushed" : "";
+    if (!row.pushed_at) return row.never_pushed ? "Never\u00a0pushed" : "";
     return new Date(row.pushed_at).toLocaleString();
   }
 

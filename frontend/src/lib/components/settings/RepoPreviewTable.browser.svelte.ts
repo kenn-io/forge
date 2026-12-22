@@ -72,4 +72,30 @@ describe("RepoPreviewTable (browser)", () => {
       await expect.element(page.getByRole("checkbox", { name: `Select ${row.repo_path}` })).toBeChecked();
     }
   });
+
+  it("labels only private repositories", async () => {
+    const noop = () => {};
+    await render(RepoPreviewTable, {
+      props: {
+        rows: rows.map((row) => ({ ...row, private: row.name === "web" })),
+        selected: new Set<string>(),
+        filterText: "",
+        statusFilter: "all",
+        hideForks: false,
+        hidePrivate: false,
+        sort,
+        onFilterText: noop,
+        onStatusFilter: noop,
+        onHideForks: noop,
+        onHidePrivate: noop,
+        onSort: noop,
+        onToggle: noop,
+        onSelectVisible: noop,
+        onDeselectVisible: noop,
+      },
+    });
+
+    await expect.element(page.getByRole("row", { name: /acme\/web/ }).getByText("Private")).toBeVisible();
+    await expect.element(page.getByRole("row", { name: /acme\/api/ })).not.toHaveTextContent(/Public|Private/);
+  });
 });

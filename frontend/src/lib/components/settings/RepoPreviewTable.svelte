@@ -131,7 +131,7 @@
         <td class="description">{row.description ?? ""}</td>
         <td>{formatPushedAt(row)}</td>
         <td>
-          <Chip size="xs" tone="muted">{row.private ? "Private" : "Public"}</Chip>
+          {#if row.private}<Chip size="xs" tone="muted">Private</Chip>{/if}
           {#if row.fork}<Chip size="xs" tone="muted">Fork</Chip>{/if}
         </td>
         <td>{#if row.already_configured}<Chip size="xs" tone="warning">Already added</Chip>{/if}</td>

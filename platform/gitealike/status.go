@@ -23,7 +23,8 @@ func ReadCurrentStatusPage[T any](
 	opts PageOptions,
 ) ([]T, Page, error) {
 	var combined struct {
-		Statuses []T `json:"statuses"`
+		TotalCount int `json:"total_count"`
+		Statuses   []T `json:"statuses"`
 	}
 	header, err := readRepositoryPage(
 		ctx, client, baseURL, ref, opts, "commit status", &combined,
@@ -35,7 +36,9 @@ func ReadCurrentStatusPage[T any](
 	// The server may return fewer items than requested on every page, so a
 	// short page is not the last one. Without a total, read until a page is empty.
 	total, totalErr := strconv.Atoi(header.Get("X-Total-Count"))
-	page := Page{Total: total}
+	// Forgejo 18 pages a list it does not sort. Its body counts the whole list,
+	// while servers that page newest first count only the page.
+	page := Page{Total: total, NewestFirst: combined.TotalCount <= len(combined.Statuses)}
 	if count := len(combined.Statuses); count > 0 && (totalErr != nil || opts.Page*count < total) {
 		page.Next = opts.Page + 1
 	}

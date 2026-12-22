@@ -1,6 +1,7 @@
 package github
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -16,7 +17,7 @@ import (
 	platformforgejo "go.kenn.io/forge/platform/forgejo"
 )
 
-// The server lists the newest report first, so a check that reports again
+// Most servers list the newest report first, so a check that reports again
 // between two page requests moves to a page that was already read. The CI
 // refresh is the read a deferred merge acts on.
 func TestCIRefreshRejectsStatusPagesThatMissACheck(t *testing.T) {
@@ -28,14 +29,35 @@ func TestCIRefreshRejectsStatusPagesThatMissACheck(t *testing.T) {
 	cases := []struct {
 		name string
 		// reads are the pages served to each successive read of the endpoint.
-		reads  [][]string
-		status string
-		warns  bool
+		reads [][]string
+		// listCount is the count in the body. Most servers count the page.
+		listCount int
+		status    string
+		warns     bool
 	}{
 		{
 			name:   "second read is complete",
 			reads:  [][]string{{tests + "," + lint, lint}, {failed + "," + tests, lint}},
 			status: "failure",
+		},
+		{
+			// Every report has a new ID, so nothing repeats and the total matches.
+			name: "every check reports between pages",
+			reads: [][]string{
+				{tests + "," + lint, `{"id":5,"context":"tests","status":"success"}`},
+				{
+					`{"id":7,"context":"lint","status":"success"},{"id":6,"context":"build","status":"failure"}`,
+					`{"id":5,"context":"tests","status":"success"}`,
+				},
+			},
+			status: "failure",
+		},
+		{
+			// Forgejo 18 lists the oldest report first and counts the whole list.
+			name:      "oldest report first",
+			reads:     [][]string{{lint + "," + tests, failed}},
+			listCount: 3,
+			status:    "failure",
 		},
 		{
 			name:   "check moves during both reads",
@@ -73,7 +95,7 @@ func TestCIRefreshRejectsStatusPagesThatMissACheck(t *testing.T) {
 						statuses = pages[page-1]
 					}
 					w.Header().Set("X-Total-Count", "3")
-					_, _ = w.Write([]byte(`{"statuses":[` + statuses + `]}`))
+					_, _ = fmt.Fprintf(w, `{"total_count":%d,"statuses":[%s]}`, tt.listCount, statuses)
 				case "/api/v1/repos/acme/widget/actions/runs":
 					_, _ = w.Write([]byte(`{"total_count":0,"workflow_runs":[]}`))
 				default:

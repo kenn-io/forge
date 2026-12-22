@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -379,28 +380,31 @@ func (p *Provider) ListCIChecks(
 	return NormalizeStatuses(ref, statuses, actionRuns), nil
 }
 
-// readStatuses reports whether the pages cover every check. The newest report
-// comes first, so a check that reports between two page requests moves to a page
-// already read, and the next page repeats a report.
+// readStatuses reports whether the pages cover every check. IDs grow with each
+// report, and the newest report comes first. A check that reports between two
+// page requests moves to a page already read and pushes a report from that page,
+// or a newer one, onto the next page, which then breaks the order. Order inside a
+// page is not guaranteed. A list that is not newest first cannot show such a move.
 func (p *Provider) readStatuses(
 	ctx context.Context,
 	ref platform.RepoRef,
 	sha string,
 ) ([]StatusDTO, bool, error) {
-	total := 0
+	total, ordered, oldest := 0, true, int64(math.MaxInt64)
 	statuses, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]StatusDTO, Page, error) {
 		items, page, err := p.transport.ListStatuses(ctx, ref, sha, opts)
 		total = max(total, page.Total)
+		earlier := oldest
+		for _, item := range items {
+			ordered = ordered && (!page.NewestFirst || item.ID < earlier)
+			oldest = min(oldest, item.ID)
+		}
 		return items, page, err
 	})
 	if err != nil {
 		return nil, false, err
 	}
-	ids := make(map[int64]struct{}, len(statuses))
-	for _, status := range statuses {
-		ids[status.ID] = struct{}{}
-	}
-	return statuses, len(ids) == len(statuses) && len(ids) >= total, nil
+	return statuses, ordered && len(statuses) >= total, nil
 }
 
 func (p *Provider) ListLabels(

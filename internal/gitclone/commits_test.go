@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 )
 
@@ -173,6 +175,44 @@ func TestCommitTimelineSinceTag(t *testing.T) {
 	assert.Len(points[0].SHA, 40)
 	assert.Equal("main 3", points[0].Message)
 	assert.False(points[0].CommittedAt.IsZero())
+}
+
+func TestCommitTimelineSinceTagUsesCommitDate(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	repo := gitfixture.NewRepository(t, true)
+	gitfixture.Run(t, repo.Dir, "tag", "v1.0.0")
+	committed := func(at string, args ...string) {
+		runner := gitsafe.Runner()
+		_, stderr, err := runner.
+			WithEnv(append(runner.Env, "GIT_COMMITTER_DATE="+at)).
+			Run(t.Context(), repo.Dir, nil, args...)
+		require.NoError(err, string(stderr))
+	}
+	gitfixture.Run(t, repo.Dir, "checkout", "-b", "topic")
+	repo.Write(t, "fix.txt", "fix\n")
+	repo.Stage(t, ".")
+	committed("2026-04-04T10:00:00Z", "commit", "--date=2026-04-04T10:00:00Z", "-m", "fix")
+	gitfixture.Run(t, repo.Dir, "checkout", "main")
+	repo.Write(t, "next.txt", "next\n")
+	repo.Stage(t, ".")
+	committed("2026-05-01T09:00:00Z", "commit", "--date=2026-05-01T09:00:00Z", "-m", "next")
+	committed("2026-05-02T08:30:00-02:00", "cherry-pick", "topic")
+	gitfixture.Run(t, repo.Dir, "push", "--tags", "origin", "main")
+
+	mgr := New(filepath.Join(t.TempDir(), "clones"), nil)
+	require.NoError(mgr.EnsureClone(t.Context(), "github", "github.com", "acme", "widgets", repo.Remote))
+	_, points, err := mgr.CommitTimelineSinceTag(
+		t.Context(), "github", "github.com", "acme", "widgets", "v1.0.0", 5,
+	)
+
+	require.NoError(err)
+	require.Len(points, 2)
+	assert.Equal("fix", points[0].Message)
+	assert.Equal(time.Date(2026, 5, 2, 10, 30, 0, 0, time.UTC), points[0].CommittedAt.UTC())
+	assert.Equal("next", points[1].Message)
+	assert.Equal(time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC), points[1].CommittedAt.UTC())
 }
 
 func TestCommitTimelineSinceTagFetchesMovedTag(t *testing.T) {

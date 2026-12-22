@@ -340,14 +340,12 @@ func parseRepoBrowserTreeRecord(record []byte) (RepoBrowserTreeEntry, bool) {
 	}
 	if !utf8.Valid(pathBytes) {
 		entry.Path = unavailableRepoBrowserPath(pathBytes)
-		if entry.Type == "blob" {
-			entry.Type = repoBrowserUnavailableEntry
-		}
+		entry.Type = repoBrowserUnavailableEntry
 	}
 	return entry, true
 }
 
-// repoBrowserUnavailableEntry is the type of a file whose name JSON cannot carry.
+// repoBrowserUnavailableEntry is the type of any entry whose name JSON cannot carry.
 const repoBrowserUnavailableEntry = "unavailable"
 
 // unavailableRepoBrowserPath spells each byte that is not UTF-8 as NUL and \xNN.

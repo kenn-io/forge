@@ -463,7 +463,9 @@ func TestRepoBrowserTreeKeepsNamesThatAreNotUTF8(t *testing.T) {
 		"M 100644 inline \"caf\\350.md\"\ndata 4\nraw\n" +
 		"M 100644 inline \"d\\351/guide.md\"\ndata 4\nraw\n" +
 		"M 100644 inline \"caf\\303\\251.md\"\ndata 4\nraw\n" +
-		"M 100644 inline guide.md\ndata 6\nguide\n" + decoys
+		"M 100644 inline guide.md\ndata 6\nguide\n" +
+		"M 160000 " + strings.Repeat("1", 40) + " vendor\n" +
+		"M 160000 " + strings.Repeat("1", 40) + " \"mod\\351\"\n" + decoys
 	_, stderr, err := gitsafe.Runner().Run(t.Context(), remote, strings.NewReader(stream), "fast-import", "--quiet")
 	require.NoError(err, string(stderr))
 
@@ -484,19 +486,22 @@ func TestRepoBrowserTreeKeepsNamesThatAreNotUTF8(t *testing.T) {
 		"d\x00\\xE9/guide.md": "unavailable",
 		"café.md":             "blob",
 		"guide.md":            "blob",
+		"vendor":              "commit",
+		"mod\x00\\xE9":        "unavailable",
 		"caf\uFFFD.md":        "blob",
 		"caf/xE9.md":          "blob",
 		"cafxE9.md":           "blob",
 	}, types)
-	assert.Len(tree.Entries, 8)
+	assert.Len(tree.Entries, 10)
 
 	for _, entry := range tree.Entries {
 		for _, read := range []string{"blob", "history"} {
 			rr := repoBrowserRequest(t, srv, http.MethodGet,
 				"/api/v1/repo/github/acme/widgets/browser/"+read+"?ref_type=branch&ref_name=names&path="+url.QueryEscape(entry.Path),
 			)
-			if entry.Type == "blob" {
-				assert.Equal(http.StatusOK, rr.Code, "%s %q", read, entry.Path)
+			if entry.Type != "unavailable" {
+				want := map[string]int{"blob": http.StatusOK, "commit": http.StatusNotFound}[entry.Type]
+				assert.Equal(want, rr.Code, "%s %q", read, entry.Path)
 				continue
 			}
 			assert.Equal(http.StatusBadRequest, rr.Code, "%s %q: %s", read, entry.Path, rr.Body.String())

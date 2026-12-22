@@ -22,7 +22,7 @@ func (s *Handler) listIssues(ctx context.Context, input *listIssuesInput) (*list
 		NotInvolvesMe: input.NotInvolvesMe, Assigned: input.Assigned, NotReferencedByPR: input.NotReferencedByPR,
 		Labels: input.Labels, ExcludeLabels: input.ExcludeLabels, HideBots: input.HideBots,
 		HasWorkspace: input.HasWorkspace, NoWorkspace: input.NoWorkspace,
-		Text: input.Q, Semantic: input.Semantic, Assignee: input.Assignee, Limit: input.Limit, Offset: input.Offset,
+		Text: input.Q, TitleContains: input.TitleContains, Semantic: input.Semantic, Assignee: input.Assignee, Limit: input.Limit, Offset: input.Offset,
 	}
 	var rows []IssueResponse
 	var err error
@@ -83,7 +83,7 @@ func (s *Handler) listIssuesRouteCore(
 	opts := db.ListIssuesOpts{
 		Numbers:        input.Numbers,
 		AllowedRepoIDs: allowedRepoIDs,
-		State:          input.State, Search: input.Q, Starred: input.Starred,
+		State:          input.State, Search: input.Q, TitleContains: input.TitleContains, Starred: input.Starred,
 		Unassigned: input.Unassigned && !input.Assigned, Assigned: input.Assigned && !input.Unassigned,
 		Assignee: input.Assignee, Limit: input.Limit, Offset: input.Offset,
 		RepoFilters:       parseRepoFilters(input.Repo),

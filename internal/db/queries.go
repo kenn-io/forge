@@ -39,6 +39,20 @@ func (d *DB) activityPageWalks(ctx context.Context, table, activity string, repo
 	return err == nil && matched >= limit+offset
 }
 
+func titleContainsCondition(column, raw string) (string, []any) {
+	terms := strings.Fields(raw)
+	if len(terms) == 0 {
+		return "", []any{}
+	}
+	parts := make([]string, 0, len(terms))
+	args := make([]any, 0, len(terms))
+	for _, term := range terms {
+		parts = append(parts, "instr("+casefoldSQLFunction+"("+column+"), "+casefoldSQLFunction+"(?)) > 0")
+		args = append(args, term)
+	}
+	return "(" + strings.Join(parts, " AND ") + ")", args
+}
+
 // listSearchCondition returns a SQL condition and args for a free-text search.
 // Unquoted whitespace-separated terms are ANDed; negated terms (see
 // ParseSearchQuery) must match none of the searched fields. Within each term,
@@ -2179,9 +2193,9 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		conds = []string{exactItemKeysCondition("forge_merge_requests", "p", conds)}
 	}
 	filterCondStart, filterArgStart := len(conds), len(args)
-	if opts.TitleContains != "" {
-		conds = append(conds, "instr("+casefoldSQLFunction+"(p.title), "+casefoldSQLFunction+"(?)) > 0")
-		args = append(args, opts.TitleContains)
+	if cond, condArgs := titleContainsCondition("p.title", opts.TitleContains); cond != "" {
+		conds = append(conds, cond)
+		args = append(args, condArgs...)
 	}
 	if opts.Label != "" {
 		conds = append(conds, `EXISTS (
@@ -3611,6 +3625,10 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 	if cond := repoIDCondition("i.number", opts.Numbers, &args); cond != "" {
 		conds = append(conds, cond)
 		conds = []string{exactItemKeysCondition("forge_issues", "i", conds)}
+	}
+	if cond, condArgs := titleContainsCondition("i.title", opts.TitleContains); cond != "" {
+		conds = append(conds, cond)
+		args = append(args, condArgs...)
 	}
 	if opts.Search != "" {
 		cond, condArgs := listSearchCondition("i", opts.Search)

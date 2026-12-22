@@ -45,6 +45,19 @@ describe("CommitListItem", () => {
     expect(document.querySelector(".kit-diff-stats")).toBeNull();
   });
 
+  it("names the author and committer without their email addresses", () => {
+    renderItem(
+      makeCommit({
+        author_email: "alice@example.com",
+        committer_name: "Integrator",
+        committer_email: "integrator@example.com",
+      }),
+    );
+    expect(screen.getByRole("button").title).toBe(
+      "Document analyze precedence\nAuthor: Alice\nCommitter: Integrator",
+    );
+  });
+
   it("flags commits that have not been pushed", () => {
     renderItem(makeCommit({ pushed: false }));
     expect(screen.getByLabelText("Not pushed to remote").classList.contains("kit-status-dot--stale")).toBe(true);

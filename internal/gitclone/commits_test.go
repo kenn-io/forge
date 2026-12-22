@@ -99,7 +99,7 @@ func TestParseCommitLogCapsMetadata(t *testing.T) {
 		strings.Repeat("s", commitMessageMaxBytes+20),
 	}, "\x00")
 
-	commits, err := parseCommitLog([]byte(line + "\n"))
+	commits, err := ParseCommitLog([]byte(line + "\n"))
 	require.NoError(err)
 	require.Len(commits, 1)
 	commit := commits[0]

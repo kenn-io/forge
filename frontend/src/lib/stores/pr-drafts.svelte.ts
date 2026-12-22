@@ -2,7 +2,26 @@ import { Drafts, draftKey } from "@kenn-io/kit-ui";
 import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "../api/provider-routes.js";
 import { repositoryKeyString } from "../api/repository-key.js";
 
-const drafts = new Drafts("forge-pull-request");
+const drafts = new Drafts<string>("forge-pull-request", {
+  codec: {
+    parse(value) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        return typeof parsed === "string" ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    format: JSON.stringify,
+    // Clearing the description is an unsent edit too.
+    isEmpty: () => false,
+    merge: mergePRDraft,
+  },
+});
+
+function mergePRDraft(failed: string, newer: string): string {
+  return newer ? `${failed}\n${newer}` : failed;
+}
 
 export function prDraftKey(ref: ProviderRouteRef, number: number, field: string): string | undefined {
   if (!ref.repositoryKey) return undefined;
@@ -16,19 +35,11 @@ export function prDraftKey(ref: ProviderRouteRef, number: number, field: string)
 }
 
 export function readPRDraft(key: string | undefined): string | undefined {
-  if (!key) return undefined;
-  const value = drafts.get(key);
-  if (value === undefined) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return typeof parsed === "string" ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
+  return key ? drafts.get(key) : undefined;
 }
 
 export function writePRDraft(key: string | undefined, value: string): void {
-  if (key) drafts.set(key, JSON.stringify(value));
+  if (key) drafts.set(key, value);
 }
 
 export function takePRDraft(key: string | undefined): string | undefined {
@@ -40,7 +51,7 @@ export function takePRDraft(key: string | undefined): string | undefined {
 export function restorePRDraft(key: string | undefined, text: string | undefined): void {
   if (!key || text === undefined) return;
   const typed = readPRDraft(key);
-  writePRDraft(key, typed ? `${text}\n${typed}` : text);
+  writePRDraft(key, mergePRDraft(text, typed ?? ""));
 }
 
 export function isSendingPRDraft(key: string | undefined): boolean {

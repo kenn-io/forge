@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -30,7 +29,20 @@ type Divergence struct {
 func WorktreeDivergence(
 	ctx context.Context, dir string,
 ) (Divergence, bool, error) {
-	return worktreeDivergenceFrom(ctx, dir, "@{upstream}")
+	div, ok, err := worktreeDivergenceFrom(ctx, dir, "@{upstream}")
+	if err == nil || !strings.Contains(err.Error(), "not stored as a remote-tracking branch") {
+		return div, ok, err
+	}
+	// The saved fetch configuration does not cover the branch, so Git cannot name
+	// its tracking ref. Branch sync still keeps that ref; read it directly.
+	upstream, err := currentBranchUpstream(ctx, dir)
+	if errors.Is(err, ErrWorktreeNoUpstream) {
+		return Divergence{}, false, nil
+	}
+	if err != nil {
+		return Divergence{}, false, err
+	}
+	return WorktreeDivergenceFromRef(ctx, dir, upstream.trackingRef())
 }
 
 // WorktreeDivergenceFromRef computes ahead/behind counts between the worktree
@@ -52,17 +64,17 @@ func WorktreeDivergenceFromRef(
 }
 
 func worktreeDivergenceFrom(
-	ctx context.Context, dir, base string, gitOptions ...string,
+	ctx context.Context, dir, base string,
 ) (Divergence, bool, error) {
 	if dir == "" {
 		return Divergence{}, false, errors.New("empty worktree dir")
 	}
 
-	args := append(slices.Clone(gitOptions),
+	cmd := workspaceGitCommand(
+		ctx, dir,
 		"rev-list", "--left-right", "--count",
 		base+"...HEAD",
 	)
-	cmd := workspaceGitCommand(ctx, dir, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

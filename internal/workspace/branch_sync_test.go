@@ -325,19 +325,83 @@ func TestWorktreeBranchSyncWithMainOnlyFetchMapping(t *testing.T) {
 		require.Equal(t, gitfixture.SHA(t, work, "main"), gitfixture.SHA(t, work, "HEAD"))
 	})
 
-	t.Run("pull follows the branch checked out during the fetch", func(t *testing.T) {
-		require := require.New(t)
-		work, _, _ := setup(t, "origin", "feature")
-		run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
+	// `git branch -c` copies the upstream settings, so both branches track the
+	// same remote branch while holding different commits.
+	switchTo := func(t *testing.T, work, command string) networkedBranchGit {
+		t.Helper()
+		return func(ctx context.Context, dir, _ string, args ...string) (string, error) {
 			out, err := gitCombinedOutput(ctx, dir, args...)
-			runWorkspaceTestGit(t, work, "checkout", "main")
+			if args[0] == command {
+				runWorkspaceTestGit(t, work, "checkout", "backup")
+			}
 			return out, err
 		}
-		mainHead := gitfixture.SHA(t, work, "main")
+	}
 
-		require.ErrorIs(pullWorktreeBranch(t.Context(), run, work), ErrWorktreeInSync)
+	t.Run("pull refuses a copied branch checked out during the fetch", func(t *testing.T) {
+		require := require.New(t)
+		work, _, _ := setup(t, "origin", "feature")
+		runWorkspaceTestGit(t, work, "branch", "-c", "backup")
+		runWorkspaceTestGit(t, work, "update-ref", "refs/heads/backup", "main")
+		feature := gitfixture.SHA(t, work, "feature")
 
-		require.Equal(mainHead, gitfixture.SHA(t, work, "main"))
+		require.ErrorIs(pullWorktreeBranch(t.Context(), switchTo(t, work, "fetch"), work), ErrWorktreeMoved)
+
+		require.Equal(gitfixture.SHA(t, work, "main"), gitfixture.SHA(t, work, "backup"))
+		require.Equal(feature, gitfixture.SHA(t, work, "feature"))
+	})
+
+	for _, tt := range []struct {
+		name, command string
+		remoteExists  bool
+	}{
+		{"during the fetch", "fetch", true},
+		{"before the remote branch exists", "ls-remote", false},
+	} {
+		t.Run("push refuses a copied branch checked out "+tt.name, func(t *testing.T) {
+			require := require.New(t)
+			work, remoteDir, remoteHead := setup(t, "origin", "feature")
+			runWorkspaceTestGit(t, work, "fetch", "origin", "feature")
+			runWorkspaceTestGit(t, work, "reset", "--hard", remoteHead)
+			runWorkspaceTestGit(t, work, "branch", "-c", "backup")
+			commit(t, work, "feature change")
+			runWorkspaceTestGit(t, work, "checkout", "backup")
+			commit(t, work, "backup change")
+			runWorkspaceTestGit(t, work, "checkout", "feature")
+			if !tt.remoteExists {
+				runWorkspaceTestGit(t, remoteDir, "update-ref", "-d", "refs/heads/feature")
+			}
+			before := string(runWorkspaceTestGit(t, remoteDir, "for-each-ref"))
+
+			require.ErrorIs(pushWorktreeBranch(t.Context(), switchTo(t, work, tt.command), work), ErrWorktreeMoved)
+
+			require.Equal(before, string(runWorkspaceTestGit(t, remoteDir, "for-each-ref")))
+		})
+	}
+
+	t.Run("sync works when a negative refspec excludes the branch", func(t *testing.T) {
+		require := require.New(t)
+		work, remoteDir, remoteHead := setup(t, "origin", "feature")
+		runWorkspaceTestGit(t, work, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+		runWorkspaceTestGit(t, work, "config", "--add", "remote.origin.fetch", "^refs/heads/feature")
+
+		require.NoError(pull(t, work))
+		require.Equal(remoteHead, gitfixture.SHA(t, work, "HEAD"))
+
+		local := commit(t, work, "local change")
+		require.NoError(push(t, work))
+		require.Equal(local, gitfixture.SHA(t, remoteDir, "refs/heads/feature"))
+	})
+
+	t.Run("push refuses a pull request ref as upstream", func(t *testing.T) {
+		require := require.New(t)
+		work, remoteDir, _ := setup(t, "origin", "feature")
+		runWorkspaceTestGit(t, work, "config", "branch.feature.merge", "refs/pull/7/head")
+		before := string(runWorkspaceTestGit(t, remoteDir, "for-each-ref"))
+
+		require.ErrorIs(push(t, work), ErrWorktreeNoUpstream)
+
+		require.Equal(before, string(runWorkspaceTestGit(t, remoteDir, "for-each-ref")))
 	})
 
 	t.Run("pull accepts a newer commit from an overlapping pull", func(t *testing.T) {

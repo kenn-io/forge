@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Semantic Search"
+description: "Guidance for changing the embedding index, its configuration, or semantic ranking of the pull request and issue lists."
+generated: { by: human:rodboev, at: "2026-12-13T16:50:55Z" }
+---
+
 # Semantic Search
 
 Use this document when changing the embedding index, its configuration, or

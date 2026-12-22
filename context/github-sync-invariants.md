@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "GitHub Sync Invariants"
+description: "Guidance for internal/github/, GitHub adapter code, sync handlers, and GitHub-derived freshness."
+generated: { by: unknown/claude-opus-5-5, at: "2026-12-05T23:38:36Z" }
+---
+
 # GitHub Sync Invariants
 
 Use this document for `internal/github/`, GitHub adapter code, sync handlers,

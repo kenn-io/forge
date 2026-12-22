@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Mobile UX Principles"
+description: "Guidance for phone routes (/m), narrow viewports, touch layouts, and the native mobile app shell."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-11-29T23:39:42Z" }
+---
+
 # Mobile UX Principles
 
 Use this document for phone routes (`/m`), narrow viewports, touch layouts, and

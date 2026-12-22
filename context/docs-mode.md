@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Docs Mode"
+description: "Guidance for changes to configured markdown folders, Docs HTTP access, filesystem operations, search, and git pull/publish behavior."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-10-29T14:17:55Z" }
+---
+
 # Docs Mode
 
 Use this document for changes to configured markdown folders, Docs HTTP access,

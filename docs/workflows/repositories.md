@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Browse repository source"
+description: "Open Repos to inspect the repositories Kenn Forge tracks."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-08T11:43:48Z" }
+---
+
 # Browse repository source
 
 Open **Repos** to inspect the repositories Kenn Forge tracks. Each card

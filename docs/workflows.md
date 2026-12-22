@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Workflows"
+description: "Navigate Forge workflows for activity, reviews, repositories, and workspaces."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Workflows
 
 ## Scan recent activity

@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "UI Design System"
+description: "Guidance for visual design intent, tokens, and shared component conventions in kenn-forge."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-09T05:19:34Z" }
+---
+
 # UI Design System
 
 Use this document for visual design intent, tokens, and shared component

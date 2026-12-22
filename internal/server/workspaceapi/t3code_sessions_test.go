@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
@@ -675,6 +676,48 @@ func TestDeletingWorkspaceMovesT3CodeThreadsOffTheRemovedWorktree(t *testing.T) 
 		assert.Equal(t, "feat/demo", move["branch"])
 		assert.Equal(t, f.worktree, move["expectedWorktreePath"])
 		assert.Equal(t, "feat/demo", move["expectedBranch"])
+	}
+}
+
+// A deletion refused after it stopped a thread keeps the worktree, so the
+// thread moves when a later attempt removes it.
+func TestRefusedDeletionStillMovesItsT3CodeThreadLater(t *testing.T) {
+	t.Parallel()
+	for name, query := range map[string]string{"retried": "", "forced": "?force=true"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			f := newT3Fixture(t)
+			repo := gitfixture.NewRepository(t, false)
+			gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+			gitfixture.Run(t, repo.Dir, "worktree", "add", f.worktree, "-b", "feat/demo", "HEAD")
+			f.handler.workspaces.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+				return repo.Dir, true, nil
+			})
+			f.reportThreadWorktree(t)
+			session := f.launch(t)
+			f.moveProject(t)
+			f.ownWorktree(t)
+			notes := filepath.Join(f.worktree, "notes.txt")
+			f.onSettle = func() { _ = os.WriteFile(notes, []byte("saved late\n"), 0o600) }
+
+			rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+			require.Equal(http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(rec.Body.String(), "worktreeDirty")
+			require.FileExists(notes)
+			require.Empty(f.worktreeMoves(), "the thread keeps its folder while the worktree stays")
+			if query == "" {
+				require.NoError(os.Remove(notes))
+			}
+
+			rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+query, nil, nil)
+			require.Equal(http.StatusNoContent, rec.Code, rec.Body.String())
+			require.NoDirExists(f.worktree)
+			moves := f.worktreeMoves()
+			require.Len(moves, 1)
+			require.Equal(session.T3CodeThreadID, moves[0]["threadId"])
+			require.Equal(f.worktree, moves[0]["expectedWorktreePath"])
+		})
 	}
 }
 

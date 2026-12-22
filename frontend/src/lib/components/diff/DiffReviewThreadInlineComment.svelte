@@ -152,15 +152,14 @@
   }
 
   function submitReply(): void {
-    const body = replyBody.trim();
-    if (!body) {
+    if (replyBody.trim() === "") {
       error = "Reply body must not be empty";
       return;
     }
     if (!onreply) return;
     submitting = true;
     error = null;
-    onreply(thread, body, {
+    onreply(thread, replyBody, {
       onSuccess: cancelReply,
       onSettled: () => {
         submitting = false;

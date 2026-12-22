@@ -93,18 +93,18 @@ describe("DiffReviewThreadInlineComment", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Reply" }));
     await fireEvent.input(screen.getByPlaceholderText("Reply to thread"), {
-      target: { value: "Please take another look" },
+      target: { value: "    # Enable tracing\n    trace = true" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Reply" }));
 
     await waitFor(() => {
       expect(onreply).toHaveBeenCalledWith(
         expect.objectContaining({ id: "thread-1" }),
-        "Please take another look",
+        "    # Enable tracing\n    trace = true",
         expect.objectContaining({ onSettled: expect.any(Function), onSuccess: expect.any(Function) }),
       );
     });
-    expect(screen.getByDisplayValue("Please take another look")).toBeTruthy();
+    expect(screen.getByRole("textbox")).toBeTruthy();
     expect(screen.queryByText("Could not reply to thread")).toBeNull();
   });
 

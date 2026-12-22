@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { Effect } from "effect";
 import { compile } from "svelte/compiler";
 import type { ComponentProps } from "svelte";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import componentSource from "./EventTimeline.svelte?raw";
 import EventTimeline from "./EventTimeline.svelte";
@@ -3435,6 +3435,66 @@ describe("EventTimeline", () => {
     expect(screen.getByRole("button", { name: /save/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /cancel/i })).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.classList.contains("comment-editor-input")).toBe(true));
+  });
+
+  it.each(["Edit comment", "Reply"] as const)("sends indented code from %s as written", async (action) => {
+    // jsdom has no layout API for ProseMirror's selection scrolling.
+    for (const [name, value] of Object.entries({
+      getClientRects: () => [],
+      getBoundingClientRect: () => new DOMRect(),
+    })) {
+      const descriptor = Object.getOwnPropertyDescriptor(Range.prototype, name);
+      Object.defineProperty(Range.prototype, name, { configurable: true, value });
+      onTestFinished(() => {
+        if (descriptor) Object.defineProperty(Range.prototype, name, descriptor);
+        else Reflect.deleteProperty(Range.prototype, name);
+      });
+    }
+    const onEditComment = vi.fn();
+    const replyToDiscussion = vi.fn();
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({ ID: 1, Body: "Root comment" }),
+          makeEvent({ ID: 2, Body: "Old text", EventType: "issue_comment", PlatformID: 44 }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        canReplyToThreads: true,
+        onEditComment,
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            detail: { replyToDiscussion, getDetailError: vi.fn() },
+            diff: makeDiffStore(),
+            diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+          },
+        ],
+      ]),
+    });
+
+    const open =
+      action === "Reply"
+        ? container.querySelector<HTMLButtonElement>(".thread-reply-action--inline")!
+        : screen.getByRole("button", { name: action });
+    await fireEvent.click(open);
+    const editor = container.querySelector<HTMLElement>(".comment-editor-input")!;
+    editor.focus();
+    editor.innerHTML = "<p>    trace = true</p>";
+    await fireEvent.input(editor);
+    // Let ProseMirror's DOM observer publish the edited content before sending.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true, metaKey: true });
+
+    const send = action === "Reply" ? replyToDiscussion : onEditComment;
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]).toContain("    trace = true");
   });
 
   it.each([

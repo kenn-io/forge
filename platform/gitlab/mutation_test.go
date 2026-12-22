@@ -499,8 +499,8 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 				Body string `json:"body"`
 			}
 			decodeBody(t, r, &payload)
-			assert.Equal("ship it", payload.Body)
-			writeJSON(w, `{"id": 9002, "body": "ship it", "author": {"username": "ada"}}`)
+			assert.Equal("    make ship", payload.Body)
+			writeJSON(w, `{"id": 9002, "body": "    make ship", "author": {"username": "ada"}}`)
 		case "/api/v4/projects/42/merge_requests/7/approve":
 			approveSeen = true
 			assert.Equal(http.MethodPost, r.Method)
@@ -519,7 +519,7 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 	defer server.Close()
 
 	event, err := newTestClient(t, server.URL).ApproveMergeRequest(
-		t.Context(), projectRef(), 7, " ship it ", "reviewed-head",
+		t.Context(), projectRef(), 7, "    make ship", "reviewed-head",
 	)
 	require.NoError(err)
 	assert.True(noteSeen)

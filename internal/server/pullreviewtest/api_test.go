@@ -2631,7 +2631,7 @@ func TestAPIGitHubPublishReviewDraftSendsCommentsThroughServer(t *testing.T) {
 
 	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
 		"action": "request_changes",
-		"body":   " Needs changes. ",
+		"body":   "    # Enable tracing\n    trace = true\n",
 	})
 
 	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
@@ -2643,7 +2643,7 @@ func TestAPIGitHubPublishReviewDraftSendsCommentsThroughServer(t *testing.T) {
 	assert.Equal("widget", captured.repo)
 	assert.Equal(42, captured.number)
 	assert.Equal("REQUEST_CHANGES", captured.event)
-	assert.Equal("Needs changes.", captured.body)
+	assert.Equal("    # Enable tracing\n    trace = true\n", captured.body)
 	assert.Equal("github-head", captured.commitID)
 	require.Len(captured.comments, 1)
 	comment := captured.comments[0]
@@ -2709,12 +2709,12 @@ func TestAPIGitHubRequestChangesDoesNotPublishSavedDraftComments(t *testing.T) {
 	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
 
 	requestRR := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/gh/acme/widget/42/request-changes", map[string]string{
-		"body":              " Please cover the empty state. ",
+		"body":              "    # Enable tracing\n    trace = true",
 		"expected_head_sha": "provider-head",
 	})
 
 	require.Equal(http.StatusOK, requestRR.Code, requestRR.Body.String())
-	assert.Equal("Please cover the empty state.", captured.Body)
+	assert.Equal("    # Enable tracing\n    trace = true", captured.Body)
 	assert.Equal(platform.ReviewActionRequestChanges, captured.Action)
 	assert.Equal("provider-head", captured.HeadSHA)
 

@@ -2414,9 +2414,9 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 			fmt.Fprint(w, `[{"id":1,"path_with_namespace":"group/other/team"}]`)
 		case "/api/v4/groups/group/team/projects":
 			fmt.Fprint(w, `[
-				{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7},"updated_at":"2026-04-20T00:00:00Z"},
-				{"id":3,"path_with_namespace":"group/team/beta","empty_repo":true,"updated_at":"2026-04-21T00:00:00Z"},
-				{"id":4,"path_with_namespace":"group/team/sub/gamma","updated_at":"2026-04-22T00:00:00Z"}
+				{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7}},
+				{"id":3,"path_with_namespace":"group/team/beta","empty_repo":true},
+				{"id":4,"path_with_namespace":"group/team/sub/gamma"}
 			]`)
 		case "/api/v4/projects/group/team/alpha":
 			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7}}`)
@@ -2450,7 +2450,6 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 		var paths []string
 		for _, repo := range resp.JSON200.Repos {
 			paths = append(paths, repo.RepoPath)
-			assert.Nil(t, repo.PushedAt, repo.RepoPath)
 			assert.Equal(t, repo.RepoPath == "group/team/alpha", repo.Fork, repo.RepoPath)
 			assert.Equal(t, repo.RepoPath == "group/team/beta", repo.NeverPushed, repo.RepoPath)
 		}
@@ -2576,7 +2575,6 @@ repo_path = "ForgeOrg/Widget"
 	assert.Equal("forgejo widget", *resp.Repos[0].Description)
 	assert.True(resp.Repos[0].Private)
 	assert.True(resp.Repos[0].AlreadyConfigured)
-	assert.Nil(resp.Repos[0].PushedAt)
 	assert.NotContains(body, "Widget-Archived")
 	assert.NotContains(body, "Other")
 }

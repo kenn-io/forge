@@ -82,10 +82,19 @@ describe("RepoPreviewTable (browser)", () => {
   });
 
   it("labels only private repositories", async () => {
-    const previewRows = rows.map((row) => ({ ...row, private: row.name === "web" }));
+    const previewRows: RepoImportRow[] = rows.slice(0, 2).map((row) => ({
+      ...row,
+      provider: "gitlab",
+      platform_host: "gitlab.com",
+      private: row.name === "web",
+      pushed_at: null,
+      never_pushed: row.name === "api",
+    }));
     await render(RepoPreviewTable, { props: tableProps(previewRows) });
 
     await expect.element(page.getByRole("row", { name: /acme\/web/ }).getByText("Private")).toBeVisible();
     await expect.element(page.getByRole("row", { name: /acme\/api/ }).getByText(/Public|Private/)).not.toBeInTheDocument();
+    await expect.element(page.getByRole("row", { name: /acme\/api/ }).getByText("Never pushed")).toBeVisible();
+    await expect.element(page.getByRole("row", { name: /acme\/web/ }).getByText("Never pushed")).not.toBeInTheDocument();
   });
 });

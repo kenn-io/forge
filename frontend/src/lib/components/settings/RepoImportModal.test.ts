@@ -197,18 +197,7 @@ describe("RepoImportModal", () => {
       platform_host: "github.com",
       owner: "acme",
       pattern: "*",
-      repos: [
-        ...rows,
-        {
-          ...rows[2]!,
-          provider: "gitlab",
-          platform_host: "gitlab.com",
-          name: "lib",
-          repo_path: "acme/lib",
-          pushed_at: null,
-          never_pushed: false,
-        },
-      ],
+      repos: rows,
     });
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
 
@@ -226,7 +215,7 @@ describe("RepoImportModal", () => {
         }) as HTMLInputElement
       ).disabled,
     ).toBe(true);
-    expect(screen.getAllByText("Never pushed")).toHaveLength(1);
+    expect(screen.getByText("Never pushed")).toBeTruthy();
   });
 
   it("filters, deselects visible rows, and submits remaining selected rows", async () => {

@@ -345,6 +345,41 @@ func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, 
 	return rollup, nil
 }
 
+// storeFailuresWhileRulesUnread adds the failed checks of a rollup to the stored
+// checks of mr, whose rules could not be read. A failure holds under any rules, so
+// it must show at once. The rules stay unread, and nothing else in the rollup counts.
+func (s *Syncer) storeFailuresWhileRulesUnread(
+	ctx context.Context, mrID, revision int64, mr *db.MergeRequest, rollup []db.CICheck,
+) error {
+	failed := slices.DeleteFunc(rollup, func(check db.CICheck) bool {
+		return deriveCIStatusFromChecks([]db.CICheck{check}) != "failure"
+	})
+	if len(failed) == 0 {
+		return nil
+	}
+	var stored []db.CICheck
+	if mr.CIChecksJSON != "" {
+		if err := json.Unmarshal([]byte(mr.CIChecksJSON), &stored); err != nil {
+			return fmt.Errorf("decode stored CI checks for MR #%d: %w", mr.Number, err)
+		}
+	}
+	checks := slices.DeleteFunc(stored, func(check db.CICheck) bool {
+		return check.Origin == "" && slices.ContainsFunc(failed, func(other db.CICheck) bool {
+			return other.App == check.App && other.Name == check.Name
+		})
+	})
+	checks = append(checks, failed...)
+	slices.SortStableFunc(checks, db.CICheck.Compare)
+	encoded, err := json.Marshal(checks)
+	if err != nil {
+		return fmt.Errorf("encode CI checks for MR #%d: %w", mr.Number, err)
+	}
+	if _, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, revision, "failure", string(encoded), nil); err != nil {
+		return fmt.Errorf("store failed CI checks for MR #%d: %w", mr.Number, err)
+	}
+	return nil
+}
+
 // awaitsWorkflow reports a stored entry that only a run of its workflow
 // resolves. A required workflow's entry names GitHub Actions as its app; a
 // required context's entry has none, because any app may report it.

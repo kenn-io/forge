@@ -436,6 +436,7 @@ type retarget struct {
 	repoID  int64
 	reads   int   // direct CI reads
 	readErr error // fails the check-run request
+	ruleErr error // fails the rules request
 	// extraRuns are check runs beside the passing build.
 	extraRuns []*gh.CheckRun
 	onRead    func() // runs during the check-run request
@@ -458,6 +459,9 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 		getRequiredChecksFn: func(_ context.Context, _, _, branch string) (platformgithub.RequiredChecks, error) {
 			if f.onRules != nil {
 				f.onRules()
+			}
+			if f.ruleErr != nil {
+				return platformgithub.RequiredChecks{}, f.ruleErr
 			}
 			if gated[branch] {
 				return platformgithub.RequiredChecks{Contexts: []string{"build", "gate"}}, nil
@@ -765,6 +769,44 @@ func TestARetargetKeepsAKnownFailureUntilTheRulesAreRead(t *testing.T) {
 	assert.NotNil(mr.CIObservedAt)
 	assert.Contains(checks, "gate")
 	assert.Equal(1, f.reads)
+}
+
+// While the rules cannot be read, the rollup must still show a job that failed
+// after the retarget. A check it reports as passing proves nothing yet.
+func TestARetargetShowsANewFailureWhileTheRulesCannotBeRead(t *testing.T) {
+	assert := assert.New(t)
+	f := newRetarget(t, map[string]bool{"main": true})
+	conclusion := "failure"
+	lint := func(bulk *BulkPR) {
+		bulk.CheckRuns = append(bulk.CheckRuns, &gh.CheckRun{
+			ID: new(int64(2)), Name: new("lint"), Status: new("completed"), Conclusion: &conclusion,
+		})
+	}
+
+	f.ruleErr = errors.New("connection reset")
+	f.bulkSync(t, "main", 14, nil)
+	require.Equal(t, "pending", f.row(t).CIStatus)
+	f.bulkSync(t, "main", 15, lint)
+	f.bulkSync(t, "main", 16, lint)
+
+	mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+	assert.Equal("failure", mr.CIStatus)
+	assert.Nil(mr.CIObservedAt)
+	assert.Len(checks, 2)
+	assert.Equal("failure", checks["lint"].Conclusion)
+	assert.True(f.detailDue(t))
+
+	// Only a read with the rules clears it.
+	conclusion = "success"
+	f.bulkSync(t, "main", 17, lint)
+	assert.Equal("failure", f.row(t).CIStatus)
+	f.ruleErr = nil
+	f.bulkSync(t, "main", 18, lint)
+
+	mr, checks = storedCIChecks(t, f.syncer.db, f.repoID)
+	assert.Equal("pending", mr.CIStatus)
+	assert.Contains(checks, "gate")
+	assert.NotContains(checks, "lint")
 }
 
 func TestACIReadStartedWhileClosedIsDiscardedAfterAReopen(t *testing.T) {

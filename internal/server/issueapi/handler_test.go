@@ -148,10 +148,26 @@ func TestProviderFetchOverlaysLocalIssueWorkspaceWithoutReordering(t *testing.T)
 	require := require.New(t)
 	t.Parallel()
 
-	key := db.WorkspaceSubjectKey{
-		RepoID: 7, ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 1,
-	}
-	ref := workspaceapi.WorkspaceRef{ID: "ws-local", Status: "ready"}
+	database := dbtest.Open(t)
+	identity := db.GitHubRepoIdentity("github.com", "acme", "widget")
+	identity.Key = platform.RepositoryIDKey(1001)
+	repoID, err := reposeed.Seed(t.Context(), database, identity)
+	require.NoError(err)
+	now := time.Now()
+	_, err = database.UpsertIssue(t.Context(), &db.Issue{
+		RepoID: repoID, PlatformID: 1, Number: 1, Title: "Work",
+		Author: "alice", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
+	// The linked pull request hasn't reached the spoke's cache yet.
+	pull := 42
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "ws-local", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeIssue,
+		ItemNumber: 1, AssociatedPRNumber: &pull, GitHeadRef: "issue-1",
+		WorktreePath: t.TempDir(), Status: "ready",
+	}))
+	workspaces := workspaceapi.New(workspaceapi.Deps{DB: database, EnrichmentDisabled: true})
 	handler := New(Deps{
 		ProviderSource: stubIssueProviderSource{rows: []IssueResponse{
 			{RepoID: 91, Number: 2, Repo: httpapi.RepoRefResponse{
@@ -161,20 +177,7 @@ func TestProviderFetchOverlaysLocalIssueWorkspaceWithoutReordering(t *testing.T)
 				Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001),
 			}},
 		}},
-		WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
-			return workspaceapi.WorkspaceSubjectSnapshot{
-				OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{key: ref},
-				Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
-					key: {
-						Subject: db.WorkspaceSubjectMetadata{
-							Key: key, Platform: "github", PlatformHost: "github.com",
-							RepoKey: platform.RepositoryIDKey(1001),
-						},
-						Workspace: ref,
-					},
-				},
-			}, nil
-		},
+		WorkspaceSubjects: workspaces.WorkspaceSubjectSnapshot,
 	})
 
 	rows, err := handler.ListService(t.Context(), ListQuery{})
@@ -204,14 +207,8 @@ func TestProviderFetchReplacesHubIssueDetailWorkspaceWithLocalWorkspace(t *testi
 		WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
 			return workspaceapi.WorkspaceSubjectSnapshot{
 				OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{key: local},
-				Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
-					key: {
-						Subject: db.WorkspaceSubjectMetadata{
-							Key: key, Platform: "github", PlatformHost: "github.com",
-							RepoKey: platform.RepositoryIDKey(1001),
-						},
-						Workspace: local,
-					},
+				OwnRepositories: map[int64]platform.RepositoryIdentity{
+					key.RepoID: {Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)},
 				},
 			}, nil
 		},
@@ -250,7 +247,8 @@ func TestListIssuesWorkspaceActivityRecencyIsOptIn(t *testing.T) {
 		DB: database, Resolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{DB: database}),
 		WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
 			return workspaceapi.WorkspaceSubjectSnapshot{
-				OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{key: ref},
+				OwnReferences:   map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{key: ref},
+				OwnRepositories: map[int64]platform.RepositoryIdentity{repoID: identity.ProviderIdentity()},
 				Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
 					key: {
 						Subject: db.WorkspaceSubjectMetadata{

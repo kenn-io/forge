@@ -447,18 +447,15 @@ type GraphQLStatusContextFields struct {
 	TargetURL string `graphql:"targetUrl"`
 }
 
-// BotLogin returns the login GitHub's REST API reports for a GraphQL actor.
-// GraphQL omits the "[bot]" suffix, and both APIs write the same stored rows,
-// so every actor login read from GraphQL goes through here. The Copilot coding agent
-// is the exception: REST reports it as "Copilot", without a suffix.
+// BotLogin returns the login Forge stores for a GraphQL actor. GraphQL omits
+// the "[bot]" suffix that REST reports, and both APIs write the same stored
+// rows, so every actor login read from GraphQL goes through here. ActorLogin is
+// the REST counterpart.
 func BotLogin(login, typename string) string {
-	if typename != "Bot" || strings.HasSuffix(login, "[bot]") {
-		return login
+	if typename == "Bot" && !strings.HasSuffix(login, "[bot]") {
+		return login + "[bot]"
 	}
-	if login == "copilot-swe-agent" {
-		return "Copilot"
-	}
-	return login + "[bot]"
+	return login
 }
 
 func AdaptPR(gql *GraphQLPR) *gh.PullRequest {

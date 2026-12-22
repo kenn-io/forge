@@ -10,16 +10,17 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBotLoginMatchesREST(t *testing.T) {
+func TestBotLogin(t *testing.T) {
 	for _, tt := range []struct{ login, typename, want string }{
 		{"dependabot", "Bot", "dependabot[bot]"},
 		{"dependabot[bot]", "Bot", "dependabot[bot]"},
 		{"copilot-pull-request-reviewer", "Bot", "copilot-pull-request-reviewer[bot]"},
-		{"copilot-swe-agent", "Bot", "Copilot"},
+		{"copilot-swe-agent", "Bot", "copilot-swe-agent[bot]"},
 		{"copilot-swe-agent", "User", "copilot-swe-agent"},
 		{"octocat", "User", "octocat"},
 		{"acme", "Organization", "acme"},
@@ -27,6 +28,39 @@ func TestBotLoginMatchesREST(t *testing.T) {
 	} {
 		assert.Equal(t, tt.want, BotLogin(tt.login, tt.typename), "%s %s", tt.typename, tt.login)
 	}
+}
+
+func TestActorLogin(t *testing.T) {
+	for _, tt := range []struct {
+		login, accountType string
+		id                 int64
+		want               string
+	}{
+		{"Copilot", "Bot", 198982749, "copilot-swe-agent[bot]"},
+		{"Copilot", "Bot", 175728472, "copilot-pull-request-reviewer[bot]"},
+		{"Copilot", "Bot", 7, "Copilot"},
+		{"Copilot", "User", 198982749, "Copilot"},
+		{"copilot-swe-agent[bot]", "Bot", 198982749, "copilot-swe-agent[bot]"},
+		{"dependabot[bot]", "Bot", 49699333, "dependabot[bot]"},
+		{"octocat", "User", 583231, "octocat"},
+	} {
+		user := &gh.User{Login: &tt.login, Type: &tt.accountType, ID: &tt.id}
+		assert.Equal(t, tt.want, ActorLogin(user), "%s %s %d", tt.accountType, tt.login, tt.id)
+	}
+	assert.Empty(t, ActorLogin(nil))
+}
+
+// GitHub gets assignee and reviewer logins back in later requests, so they
+// stay as GitHub wrote them.
+func TestCopilotAssigneesAndReviewersKeepProviderLogin(t *testing.T) {
+	copilot := &gh.User{Login: new("Copilot"), Type: new("Bot"), ID: new(int64(198982749))}
+	pr, err := NormalizePullRequest(testRepoRef(), &gh.PullRequest{
+		User: copilot, Assignees: []*gh.User{copilot}, RequestedReviewers: []*gh.User{copilot},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "copilot-swe-agent[bot]", pr.Author)
+	assert.Equal(t, []string{"Copilot"}, pr.Assignees)
+	assert.Equal(t, []string{"Copilot"}, pr.RequestedReviewers)
 }
 
 // loginWithoutType finds an actor selection whose bot logins cannot be told

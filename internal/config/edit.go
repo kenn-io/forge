@@ -224,6 +224,7 @@ type statement struct {
 	kind       unstable.Kind
 	start, end int // whole lines, including the final newline
 	lead       int // start of the comment lines directly above
+	tail       int // end of the last comment line before the next lead
 	section    int // number of key components supplied by the header
 	comments   string
 }
@@ -280,6 +281,13 @@ func statements(data []byte) ([]statement, error) {
 		}
 		s.lead = leadStart(data, floor, s.start)
 		result = append(result, s)
+	}
+	for i := range result {
+		limit := len(data)
+		if i+1 < len(result) {
+			limit = result[i+1].lead
+		}
+		result[i].tail = tailEnd(data, result[i].end, limit)
 	}
 	if err, ok := errors.AsType[*unstable.ParserError](p.Error()); ok {
 		pos := p.Shape(p.Range(err.Highlight)).Start
@@ -447,13 +455,27 @@ func leadStart(data []byte, floor, start int) int {
 	return start
 }
 
+// tailEnd skips blank lines before limit, so commented-out entries and
+// settings stay with the statement they follow.
+func tailEnd(data []byte, start, limit int) int {
+	last := bytes.LastIndexByte(data[start:limit], '#')
+	if last < 0 {
+		return start
+	}
+	if i := bytes.IndexByte(data[start+last:limit], '\n'); i >= 0 {
+		return start + last + i + 1
+	}
+	return limit
+}
+
 type rowBlock struct {
 	statement
 	row, rest []byte
 }
 
 // Keep unrelated sections in their slot. On deletion, keep the row's comments too.
-func (b *rowBlock) split(data []byte, ss []statement, emit func([]byte, int, statement)) {
+// Returns the comments after the last statement.
+func (b *rowBlock) split(data []byte, ss []statement, emit func([]byte, int, statement)) []byte {
 	pos := b.start
 	for _, s := range ss {
 		if s.start >= pos && s.end <= b.end && s.key.hasPrefix(b.key) {
@@ -461,6 +483,7 @@ func (b *rowBlock) split(data []byte, ss []statement, emit func([]byte, int, sta
 			pos = s.end
 		}
 	}
+	return data[pos:b.end]
 }
 
 func (b *rowBlock) deleteStatement(data []byte, pos int, s statement) {
@@ -493,14 +516,14 @@ func rowBlocks(data []byte, ss []statement, key keyPath, matches []int) []rowBlo
 			blocks = append(blocks, rowBlock{statement: s})
 		}
 		if len(blocks) > 0 {
-			blocks[len(blocks)-1].end = s.end
+			blocks[len(blocks)-1].end = s.tail
 		}
 	}
 	order := matches
 	for i := range blocks {
 		b := &blocks[i]
 		if !slices.Contains(matches, i) {
-			b.split(data, ss, b.deleteStatement)
+			b.rest = append(b.rest, b.split(data, ss, b.deleteStatement)...)
 			continue
 		}
 		for order[0] < 0 {
@@ -509,7 +532,7 @@ func rowBlocks(data []byte, ss []statement, key keyPath, matches []int) []rowBlo
 		if order[0] == i {
 			b.row = bytes.Clone(data[b.start:b.end])
 		} else {
-			b.split(data, ss, b.moveStatement)
+			b.row = append(b.row, b.split(data, ss, b.moveStatement)...)
 		}
 		order = order[1:]
 	}

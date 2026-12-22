@@ -100,6 +100,10 @@ name = 'd'
 owner = 'acme'
 platform_repo_id = 0
 `},
+		{"append after disabled setting", first + "# token_env='WORK'\n\n# [[repos]]\n# name='z'\n\n" + middle, add, first + "# token_env='WORK'\n\n# [[repos]]\n# name='z'\n[[repos]]\nname = 'd'\nowner = 'acme'\nplatform_repo_id = 0\n\n" + middle},
+		{"add env after disabled setting", a + "# label='A'\n\n" + b, func(c *Config) { c.Agents[0].Env = map[string]string{"MODE": "new"} }, a + "# label='A'\n[agents.env]\nMODE = 'new'\n\n" + b},
+		{"remove before disabled setting", b + a + "# label='A'\n", func(c *Config) { c.Agents = c.Agents[:1] }, b + "# label='A'\n"},
+		{"reorder with disabled setting", b + a + "# label='A'\n", func(c *Config) { c.Agents[0], c.Agents[1] = c.Agents[1], c.Agents[0] }, a + "# label='A'\n" + b},
 		{"preset members", work + "[[repo_presets.repos]] # old route\nprovider='github'\nplatform_host='github.com'\nplatform_repo_id=42\nrepo_path='acme/old'\n", func(c *Config) { c.RepoPresets[0].Repos[0].RepoPath = "acme/new" }, work + "# old route\n[[repo_presets.repos]]\nplatform_host = 'github.com'\nplatform_repo_id = 42\nprovider = 'github'\nrepo_path = 'acme/new'\n"},
 		{"dotted", "terminal.future=1\n", font, "terminal.future=1\nterminal.font_size = 14\n"},
 		{"reset", "airplane_mode = true # travel\n", func(c *Config) { c.AirplaneMode = false }, "# travel\n"},

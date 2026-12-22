@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/rpc"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -987,6 +989,21 @@ func startPtyOwnerProcess(t *testing.T, manager *Manager, info SessionInfo, dir 
 // chat dials once right away, so this delay puts the owner's first answer in
 // the chat's wait for a starting owner.
 const lateACPOwnerDelay = 300 * time.Millisecond
+
+// An owner that accepts the connection but never answers must not hold the
+// workspace's runtime lock for good.
+func TestACPAttachmentGivesUpOnASilentOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, silent := net.Pipe()
+		defer silent.Close()
+		go func() { _, _ = io.Copy(io.Discard, silent) }()
+		start := time.Now()
+		_, err := NewManager(Options{}).boundedACPAttachment(t.Context(), SessionInfo{WorkspaceID: "workspace", Key: "chat"}, conn)
+		require.ErrorIs(t, err, ErrACPOwnerUnresponsive)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, acpAttachTimeout, time.Since(start))
+	})
+}
 
 // An owner process that writes more output than its attachment buffers and
 // then exits is gone, so the chat starts a replacement that loads the saved

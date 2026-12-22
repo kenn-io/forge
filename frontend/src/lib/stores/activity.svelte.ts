@@ -41,6 +41,18 @@ import {
   type LabelFilters,
 } from "../utils/label-filter.js";
 
+// Activity's store keeps Draft and Merge queued in their own saved fields; every
+// other PR attribute lives in one list. These names map between the two.
+export const DRAFT = { require: "draft", exclude: "not_draft" } as const;
+export const MERGE_QUEUED = { require: "merge_queued", exclude: "not_merge_queued" } as const;
+export const ACTIVITY_OWN_FIELD_ATTRIBUTES: readonly PullAttributeFilter[] = [
+  DRAFT.require,
+  DRAFT.exclude,
+  "ready",
+  MERGE_QUEUED.require,
+  MERGE_QUEUED.exclude,
+];
+
 export type TimeRange = "24h" | "7d" | "30d" | "90d";
 export type ViewMode = "flat" | "threaded";
 export type ActivityItemType = "pr" | "issue";
@@ -319,25 +331,29 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let activityLifecycleTick = 0;
   const notificationStateOwnership = new Map<string, { readonly tick: number; readonly state: string }>();
 
-  let filterDefaults: ActivitySettings | undefined;
   let hideClosedMerged = $state(false);
   let hideClosedMergedOverride: boolean | undefined;
   let hideBots = $state(false);
   let hideBotsOverride: boolean | undefined;
+  // Label filters are shared in links but aren't saved as defaults.
   let labelFilters = $state.raw<LabelFilters>(new Map());
   let hideDrafts = $state(false);
   let hideDraftsOverride: boolean | undefined;
   let hideMergeQueued = $state(false);
   let hideMergeQueuedOverride: boolean | undefined;
+  // Keeping only queued merges is a passing view, so unlike hiding them it is not saved.
   let onlyMergeQueuedChoice = $state(false);
   // A restored URL or saved default can turn hiding on after the choice; hiding then wins.
   const onlyMergeQueued = $derived(onlyMergeQueuedChoice && !hideMergeQueued);
+  // Keeping only closed items, bot activity, or drafts are passing views too; their hide choices are saved.
   let onlyClosedMergedChoice = $state(false);
   const onlyClosedMerged = $derived(onlyClosedMergedChoice && !hideClosedMerged);
   let onlyBotsChoice = $state(false);
   const onlyBots = $derived(onlyBotsChoice && !hideBots);
   let onlyDraftsChoice = $state(false);
   const onlyDrafts = $derived(onlyDraftsChoice && !hideDrafts);
+  // The pull request list's other conditions, not saved. They apply only to pull request activity,
+  // except Has workspace, which applies to issue activity too.
   let pullAttributeFilters = $state<PullAttributeFilter[]>([]);
   const serverPullAttributes = $derived([...(onlyDrafts ? ["draft"] : []), ...pullAttributeFilters]);
   // A thread's parent already passed the feed's workspace check. A spoke forwards thread requests
@@ -640,7 +656,6 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   function setHideBots(v: boolean): void {
     hideBots = v;
     hideBotsOverride = v;
-    syncToURL();
     invalidatePagedActivityRequests();
   }
   function setHideMergeQueued(v: boolean): void {
@@ -686,7 +701,6 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   function setHideDrafts(v: boolean): void {
     hideDrafts = v;
     hideDraftsOverride = v;
-    syncToURL();
     invalidatePagedActivityRequests();
   }
   function setHideDefaultBranchActivity(v: boolean): void {
@@ -749,8 +763,10 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     defaultsHydrated = true;
     viewMode = activity.view_mode;
     timeRange = activity.time_range;
-    filterDefaults = activity;
-    applyVisibilityDefaults();
+    hideClosedMerged = activity.hide_closed;
+    hideBots = hideBotsOverride ?? activity.hide_bots;
+    hideDrafts = hideDraftsOverride ?? activity.hide_drafts;
+    hideMergeQueued = hideMergeQueuedOverride ?? activity.hide_merge_queued;
     useWorkspaceActivityForRecency = activity.use_workspace_activity_for_recency;
     collapseThreadsDefault = activity.collapse_threads;
     collapseThreads = activity.collapse_threads;
@@ -2004,13 +2020,6 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     replaceHistoryParams(sp);
   }
 
-  function applyVisibilityDefaults(): void {
-    hideClosedMerged = hideClosedMergedOverride ?? filterDefaults?.hide_closed ?? false;
-    hideBots = hideBotsOverride ?? filterDefaults?.hide_bots ?? false;
-    hideDrafts = hideDraftsOverride ?? filterDefaults?.hide_drafts ?? false;
-    hideMergeQueued = hideMergeQueuedOverride ?? filterDefaults?.hide_merge_queued ?? false;
-  }
-
   function syncFromURL(): void {
     const sp = new URLSearchParams(window.location.search);
     const legacySelections = sp.has("types") ? readLegacyFilterSelections(sp.get("types") ?? "") : undefined;
@@ -2039,44 +2048,58 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     rollUpCommits = sp.has("rollup_commits") ? sp.get("rollup_commits") === "1" : rollUpCommitsDefault;
     hideDefaultBranchActivity = sp.has("hide_branch") ? sp.get("hide_branch") === "1" : hideDefaultBranchDefault;
     showNotifications = sp.has("notif") ? sp.get("notif") !== "0" : showNotificationsDefault;
-    const override = (name: string) => {
-      const value = sp.get(name);
-      return value === "1" ? true : value === "0" || value === "only" ? false : undefined;
-    };
-    hideClosedMergedOverride = override("hide_closed");
-    hideMergeQueuedOverride = override("hide_merge_queued");
-    hideBotsOverride = override("hide_bots");
-    hideDraftsOverride = override("hide_drafts");
-    applyVisibilityDefaults();
-    onlyClosedMergedChoice = sp.get("hide_closed") === "only";
-    onlyMergeQueuedChoice = sp.get("hide_merge_queued") === "only";
-    onlyBotsChoice = sp.get("hide_bots") === "only";
-    onlyDraftsChoice = sp.get("hide_drafts") === "only";
-    starred = sp.get("starred") === "1";
-    hideBotAuthoredIssues = sp.get("hide_bot_authored_issues") === "1";
+    if (sp.has("hide_closed")) {
+      const value = sp.get("hide_closed");
+      hideClosedMergedOverride = value === "1";
+      hideClosedMerged = hideClosedMergedOverride;
+      onlyClosedMergedChoice = value === "only";
+    }
+    if (sp.has("hide_merge_queued")) {
+      const value = sp.get("hide_merge_queued");
+      hideMergeQueuedOverride = value === "1";
+      hideMergeQueued = hideMergeQueuedOverride;
+      onlyMergeQueuedChoice = value === "only";
+    }
+    if (sp.has("hide_bots")) {
+      const value = sp.get("hide_bots");
+      hideBotsOverride = value === "1";
+      hideBots = hideBotsOverride;
+      onlyBotsChoice = value === "only";
+    }
+    if (sp.has("hide_drafts")) {
+      const value = sp.get("hide_drafts");
+      hideDraftsOverride = value === "1";
+      hideDrafts = hideDraftsOverride;
+      onlyDraftsChoice = value === "only";
+    }
+    if (sp.has("starred")) starred = sp.get("starred") === "1";
+    if (sp.has("hide_bot_authored_issues")) hideBotAuthoredIssues = sp.get("hide_bot_authored_issues") === "1";
     const tri = (name: string): TriFilter => {
       const value = sp.get(name);
       return value === "require" || value === "exclude" ? value : undefined;
     };
-    referencedByPR = tri("referenced_by_pr");
-    involvesMe = sp.has("involves_me") ? tri("involves_me") : readInvolvesMeFilter("activity");
-    unassigned = sp.has("unassigned") ? tri("unassigned") : readUnassignedFilter("activity");
-    const labels = new Map<string, LabelFilterEntry>();
-    for (const [name, mode] of [
-      ["labels", "require"],
-      ["exclude_labels", "exclude"],
-    ] as const) {
-      for (const label of sp.getAll(name)) {
-        if (label) labels.set(labelFilterKey(label), { name: label, mode });
+    if (sp.has("referenced_by_pr")) referencedByPR = tri("referenced_by_pr");
+    if (sp.has("involves_me")) involvesMe = tri("involves_me");
+    if (sp.has("unassigned")) unassigned = tri("unassigned");
+    if (sp.has("labels") || sp.has("exclude_labels")) {
+      const labels = new Map<string, LabelFilterEntry>();
+      for (const [name, mode] of [
+        ["labels", "require"],
+        ["exclude_labels", "exclude"],
+      ] as const) {
+        for (const label of sp.getAll(name)) {
+          if (label) labels.set(labelFilterKey(label), { name: label, mode });
+        }
       }
+      labelFilters = labels;
     }
-    labelFilters = labels;
-    const attributes = sp.get("attributes")?.split(",") ?? [];
-    pullAttributeFilters = PULL_ATTRIBUTE_SECTIONS.flatMap((section) => {
-      if (section.includes("draft") || section.includes("merge_queued")) return [];
-      const match = section.find((attribute) => attributes.includes(attribute));
-      return match ? [match] : [];
-    });
+    if (sp.has("attributes")) {
+      const attributes = sp.get("attributes")?.split(",") ?? [];
+      pullAttributeFilters = PULL_ATTRIBUTE_SECTIONS.flatMap((section) => {
+        const match = section.find((attribute) => attributes.includes(attribute));
+        return match && !ACTIVITY_OWN_FIELD_ATTRIBUTES.includes(match) ? [match] : [];
+      });
+    }
     applyCollapsedFromURL();
     rebuildFilterTypes();
   }
@@ -2122,8 +2145,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       ["starred", starred && "1"],
       ["hide_bot_authored_issues", hideBotAuthoredIssues && "1"],
       ["referenced_by_pr", referencedByPR],
-      ["involves_me", involvesMe],
-      ["unassigned", unassigned],
+      ["involves_me", involvesMe ?? "off"],
+      ["unassigned", unassigned ?? "off"],
       ["attributes", pullAttributeFilters.join(",")],
     ] as const) {
       if (value) sp.set(name, value);

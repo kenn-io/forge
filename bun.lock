@@ -99,6 +99,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@effect/language-service@0.87.5": "patches/@effect%2Flanguage-service@0.87.5.patch",
+  },
   "overrides": {
     "dompurify": "3.5.0",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",

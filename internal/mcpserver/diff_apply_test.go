@@ -110,6 +110,7 @@ func TestEmittedDiffAppliesLikeGit(t *testing.T) {
 			[]treeFile{{"100644", "a\u2028b", "y\n"}, {"100644", "a\x7fb", "y\n"}, {"100644", "a\tb\"c\\d", "y\n"}, {"100644", "é\a", "y\n"}, {"100644", "é ", "y\n"}, {"100644", "sp ace", "y\n"}, {"100644", "\u0085 ", "y\n"}},
 			false,
 		},
+		{"non-UTF-8 name with a quote", nil, []treeFile{{"100644", "part-\xff\".txt", "x\n"}}, false},
 		{"trailing space mode", []treeFile{{"100644", "a b ", "x\n"}}, []treeFile{{"100755", "a b ", "x\n"}}, false},
 		{"trailing space binary", []treeFile{{"100644", "a b ", "\x00\n"}}, []treeFile{{"100755", "a b ", "\x00x\n"}}, true},
 	}
@@ -140,6 +141,10 @@ func TestEmittedDiffAppliesLikeGit(t *testing.T) {
 			clones := gitclone.New(t.TempDir(), nil)
 			t.Cleanup(clones.Wait)
 			require.NoError(clones.EnsureClone(t.Context(), "github", "github.com", "acme", "widget", remote))
+			clone, err := clones.ClonePath("github", "github.com", "acme", "widget")
+			require.NoError(err)
+			// The user's quoting config must not change what the parser reads.
+			gitfixture.Run(t, clone, "config", "core.quotePath", "false")
 			companion, err := mcpserver.New(mcpserver.Options{
 				Backend: cloneDiffBackend{clones: clones, base: base, head: head}, Version: "test",
 			})

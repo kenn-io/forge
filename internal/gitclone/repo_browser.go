@@ -499,6 +499,10 @@ func (m *Manager) RepoBrowserLastChanged(
 		"-z",
 		"--max-count=" + strconv.Itoa(RepoBrowserLastChangedLogLimit),
 		"--format=" + repoBrowserLastChangedCommitFormat,
+		// Git omits a merge's paths by default. -c lists the ones that differ
+		// from every parent, which are the paths the merge itself changed.
+		"-c",
+		"--no-renames",
 		"--name-only",
 		"--end-of-options",
 		sha,
@@ -554,25 +558,17 @@ const repoBrowserLastChangedFallbackConcurrency = 8
 func parseRepoBrowserLastChanged(out []byte, wanted map[string]bool) (map[string]RepoBrowserCommit, error) {
 	changed := make(map[string]RepoBrowserCommit, len(wanted))
 	var current RepoBrowserCommit
-	var haveCurrent bool
-	var nextTokenIsCommit bool
 	for part := range bytes.SplitSeq(out, []byte{0}) {
 		token := strings.TrimPrefix(string(part), "\n")
-		if token == "" {
-			nextTokenIsCommit = true
-			continue
-		}
-		if nextTokenIsCommit {
-			commit, err := parseRepoBrowserCommitLine(token)
+		if line, ok := strings.CutPrefix(token, repoBrowserLastChangedCommitMark); ok {
+			commit, err := parseRepoBrowserCommitLine(line)
 			if err != nil {
 				return nil, err
 			}
 			current = commit
-			haveCurrent = true
-			nextTokenIsCommit = false
 			continue
 		}
-		if wanted[token] && haveCurrent {
+		if wanted[token] {
 			if _, exists := changed[token]; !exists {
 				changed[token] = current
 			}
@@ -748,9 +744,12 @@ func (m *Manager) ResolveRepoBrowserRef(
 }
 
 const (
-	repoBrowserCommitFormat            = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s"
-	repoBrowserCommitDetailFormat      = "%H%x00%an%x00%ae%x00%aI%x00%s%x00%b"
-	repoBrowserLastChangedCommitFormat = "%x00" + repoBrowserCommitFormat
+	repoBrowserCommitFormat       = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s"
+	repoBrowserCommitDetailFormat = "%H%x00%an%x00%ae%x00%aI%x00%s%x00%b"
+	// The mark tells a commit from a path in NUL-separated output, where Git
+	// separates the two differently for merges. No Git path starts with a slash.
+	repoBrowserLastChangedCommitMark   = "/"
+	repoBrowserLastChangedCommitFormat = "%x00" + repoBrowserLastChangedCommitMark + repoBrowserCommitFormat
 )
 
 func parseRepoBrowserCommitLines(out []byte) ([]RepoBrowserCommit, error) {

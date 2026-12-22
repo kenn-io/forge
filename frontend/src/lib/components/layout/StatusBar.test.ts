@@ -183,17 +183,13 @@ describe("StatusBar Activity counts", () => {
 
   it.each(["parents", "events"])("marks activity totals as incomplete when %s are capped", (kind) => {
     activityState.viewMode = kind === "parents" ? "threaded" : "flat";
-    activityState.items = Array.from({ length: 200 }, (_, index) =>
-      activityItem(index < 100 ? "pr" : "issue", index + 1),
-    );
-    activityState.itemActivity = Array.from({ length: 200 }, (_, index) =>
-      parentSubject(index < 100 ? "pr" : "issue", index + 1),
-    );
+    activityState.items = [activityItem("pr", 1), activityItem("issue", 2)];
+    activityState.itemActivity = [parentSubject("pr", 1), parentSubject("issue", 2)];
     activityState.itemActivityCapped = kind === "parents";
     activityState.activityCapped = kind === "events";
     render(StatusBar);
-    expect(screen.getByText("100+ PRs")).toBeTruthy();
-    expect(screen.getByText("100+ issues")).toBeTruthy();
+    expect(screen.getByText("1+ PRs")).toBeTruthy();
+    expect(screen.getByText("1+ issues")).toBeTruthy();
     expect(screen.getByText("1+ code-host repos")).toBeTruthy();
   });
 

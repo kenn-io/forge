@@ -492,8 +492,9 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// UpsertMergeRequest preserves ci_had_pending across upserts, so
 	// the head-changed reset above doesn't actually persist that field
 	// without an explicit clear. Drop the stale CI state here so it
-	// doesn't outlive the old commit.
-	if headChanged {
+	// doesn't outlive the old commit. CI that waits for the base branch's
+	// rules stays pending.
+	if headChanged && !ciRulesUnread(normalized) {
 		ciCleared, err := s.db.ClearMRCISnapshot(
 			ctx, mrID, revision, normalized.PlatformHeadSHA,
 		)
@@ -614,25 +615,43 @@ func (s *Syncer) syncOpenMRFromBulk(
 
 	// CI status — only write if complete (don't write
 	// truncated CI data that could hide failures).
-	var ciChecks []db.CICheck
 	var ciJSON []byte
 	if bulk.CIComplete {
-		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
-		ciChecks = normalizeBulkCI(bulk)
-		if existing != nil && !headChanged {
-			ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
+		// The rollup does not say what the base branch requires, so only a direct
+		// read settles outstanding rules.
+		var direct ciStatusFetchResult
+		if ciRulesUnread(normalized) {
+			direct, err = s.fetchGitHubCIStatus(
+				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
+			)
 			if err != nil {
-				return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
+				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
+			}
+			if !direct.Updated && !direct.Refused {
+				return nil
 			}
 		}
-		if ciChecks == nil {
-			ciChecks = []db.CICheck{}
+		ciStatus, ciObservedAt := direct.Status, direct.RequestedAt
+		if direct.Updated {
+			ciJSON = []byte(direct.ChecksJSON)
+		} else {
+			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
+			ciChecks := normalizeBulkCI(bulk)
+			if existing != nil && !headChanged {
+				ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
+				if err != nil {
+					return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
+				}
+			}
+			if ciChecks == nil {
+				ciChecks = []db.CICheck{}
+			}
+			ciJSON, _ = json.Marshal(ciChecks)
+			ciStatus, ciObservedAt = deriveCIStatusFromChecks(ciChecks), requestedAt
 		}
-		ciJSON, _ = json.Marshal(ciChecks)
-		ciStatus := deriveCIStatusFromChecks(ciChecks)
 		ciApplied, err := s.db.UpdateMergeRequestCISnapshot(
 			ctx, mrID, revision, ciStatus, string(ciJSON),
-			&requestedAt,
+			&ciObservedAt,
 		)
 		if err != nil {
 			slog.Warn("update CI status failed",

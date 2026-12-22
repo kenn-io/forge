@@ -3149,7 +3149,8 @@ func (d *DB) UpdateIssueActivity(
 	return nil
 }
 
-// UpdateMRCIStatus writes CI status and check runs JSON for a merge request.
+// UpdateMRCIStatus writes CI status and check runs JSON for a merge request,
+// observed now.
 func (d *DB) UpdateMRCIStatus(
 	ctx context.Context,
 	repoID int64,
@@ -3159,7 +3160,7 @@ func (d *DB) UpdateMRCIStatus(
 ) error {
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
-		SET ci_status = ?, ci_checks_json = ?
+		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = datetime('now')
 		WHERE repo_id = ? AND number = ?`,
 		ciStatus, ciChecksJSON,
 		repoID, number,
@@ -3173,7 +3174,9 @@ func (d *DB) UpdateMRCIStatus(
 // UpdateMRCIStatusForHead writes CI status and check runs JSON only when the
 // merge request still points at the head SHA that was refreshed. observedAt
 // is the time Forge captured ciStatus/ciChecksJSON from the provider; it is
-// stored alongside the values, not derived from ci_had_pending.
+// stored alongside the values, not derived from ci_had_pending. When the result
+// depends on the branch rules that applied to readAs, the merge request as the
+// read began, the write also needs its base and whether it is open unchanged.
 func (d *DB) UpdateMRCIStatusForHead(
 	ctx context.Context,
 	repoID int64,
@@ -3183,13 +3186,19 @@ func (d *DB) UpdateMRCIStatusForHead(
 	ciChecksJSON string,
 	ciHadPending bool,
 	observedAt *time.Time,
+	readAs *MergeRequest,
 ) error {
+	anyRules, open, baseBranch := readAs == nil, false, ""
+	if readAs != nil {
+		open, baseBranch = readAs.State == MergeRequestStateOpen, readAs.BaseBranch
+	}
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
 		SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ci_had_pending OR ?, ci_observed_at = ?
-		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?`,
+		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?
+		  AND (? OR ((state = 'open') = ? AND base_branch = ?))`,
 		ciStatus, ciChecksJSON, ciHadPending, canonicalUTCTimePtr(observedAt),
-		repoID, number, headSHA,
+		repoID, number, headSHA, anyRules, open, baseBranch,
 	)
 	if err != nil {
 		return fmt.Errorf("update mr ci status for head: %w", err)

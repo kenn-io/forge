@@ -635,7 +635,7 @@ func normalizeCIChecks(
 				Repo:       repo,
 				PlatformID: r.GetID(),
 				Name:       r.GetName(),
-				Status:     r.GetStatus(),
+				Status:     statusWithVerdict(r.GetStatus(), r.GetConclusion()),
 				Conclusion: r.GetConclusion(),
 				URL:        r.GetHTMLURL(),
 				App:        appName(r),
@@ -895,6 +895,15 @@ func timePtr(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+// statusWithVerdict reports a completed check or run that has no conclusion as
+// still running, because nothing says yet whether it passed.
+func statusWithVerdict(status, conclusion string) string {
+	if status == "completed" && conclusion == "" {
+		return "in_progress"
+	}
+	return status
 }
 
 func repoStatusCheckState(s *gh.RepoStatus) string {

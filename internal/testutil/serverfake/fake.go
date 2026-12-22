@@ -2066,6 +2066,7 @@ func SeedStackedPRState(
 		BaseBranch:       base,
 		HeadRepoCloneURL: cloneURL,
 		CIStatus:         ci,
+		CIObservedAt:     &now,
 		ReviewDecision:   review,
 		MergeableState:   mergeableState,
 		CreatedAt:        now,
@@ -2193,6 +2194,7 @@ func WithSeedPRCI(status, checksJSON string) SeedPROpt {
 	return func(pr *db.MergeRequest) {
 		pr.CIStatus = status
 		pr.CIChecksJSON = checksJSON
+		pr.CIObservedAt = &pr.UpdatedAt
 	}
 }
 

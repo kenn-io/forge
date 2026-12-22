@@ -4192,6 +4192,7 @@ func TestActivitySearchFullComment(t *testing.T) {
 		{"checklist NOT rollback", 0},
 	} {
 		t.Run(tc.search, func(t *testing.T) {
+			t.Parallel()
 			opts := ListActivityOpts{Search: tc.search, Limit: 50}
 			items, err := d.ListActivity(ctx, opts)
 			require.NoError(t, err)

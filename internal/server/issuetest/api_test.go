@@ -840,7 +840,13 @@ func TestAPIGiteaDisabledIssueCooldownPersistsThroughHTTPAndSQLite(t *testing.T)
 func TestAPIReopenIssue(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
-	srv, database := servertest.SetupTestServer(t)
+	// Far enough from the server's clock that only the provider's time matches.
+	providerUpdatedAt := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	srv, database := servertest.SetupTestServerWithMock(t, &serverfake.MockGH{
+		EditIssueFn: func(_ context.Context, _, _ string, _ int, state string) (*gh.Issue, error) {
+			return &gh.Issue{State: &state, UpdatedAt: &gh.Timestamp{Time: providerUpdatedAt}}, nil
+		},
+	})
 	serverfake.SeedIssue(t, database, "acme", "widget", 5, "closed")
 	client := servertest.SetupTestClient(t, srv)
 
@@ -852,6 +858,8 @@ func TestAPIReopenIssue(t *testing.T) {
 	require.NoError(err)
 	require.Equal("open", issue.State)
 	require.Nil(issue.ClosedAt, "closed_at should be cleared on reopen")
+	require.Equal(providerUpdatedAt, issue.UpdatedAt)
+	require.Equal(providerUpdatedAt, issue.LastActivityAt)
 }
 
 func TestAPISyncIssueIfChanged(t *testing.T) {

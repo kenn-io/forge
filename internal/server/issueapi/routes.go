@@ -318,7 +318,7 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 	} else if input.Body.Body != nil {
 		newBody = *input.Body.Body
 	}
-	updatedAt := s.now().UTC()
+	updatedAt := issue.UpdatedAt
 	if !updated.UpdatedAt.IsZero() {
 		updatedAt = updated.UpdatedAt.UTC()
 	}

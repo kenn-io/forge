@@ -43,6 +43,26 @@ function holdWrites(backend: DocsAPI) {
   return { api, pending };
 }
 
+// Held writes whose response, and the read that confirms it, can fail.
+function failableSaves(backend: DocsAPI) {
+  const { api: held, pending } = holdWrites(backend);
+  const network = { responsesLost: false, readsFail: false };
+  const api: DocsAPI = {
+    ...held,
+    async writeFile(...args) {
+      await held.writeFile(...args);
+      if (network.responsesLost) throw new Error("response lost after commit");
+    },
+    async readFile(folderID, path, signal) {
+      if (network.readsFail && path === "README.md") {
+        throw Object.assign(new Error("read failed"), { status: 500, code: "read_failed" });
+      }
+      return backend.readFile(folderID, path, signal);
+    },
+  };
+  return { api, pending, network };
+}
+
 async function openNotesReadme(api: DocsAPI) {
   // The workspace also navigates from inside effects, where a re-render cannot start.
   const onRouteChange = (route: DocsRoute): void => queueMicrotask(() => void screen.rerender({ route }));
@@ -246,40 +266,59 @@ describe("docs drafts (browser)", () => {
     expect(page.getByText(unsavedNotice).elements()).toHaveLength(0);
   });
 
-  it("keeps text typed during a save when the write lands but reading it back fails", async () => {
-    const backend = createBackend();
-    const { api, pending } = holdWrites(backend);
-    let readsFail = false;
-    const { openDoc } = await editNotesReadme({
-      ...api,
-      async readFile(folderID, path, signal) {
-        if (readsFail && path === "README.md") {
-          throw Object.assign(new Error("read failed"), { status: 500, code: "read_failed" });
-        }
-        return backend.readFile(folderID, path, signal);
-      },
-    });
+  it.each([
+    { response: "arrives", responseLost: false },
+    { response: "is lost", responseLost: true },
+  ])(
+    "keeps text typed during a save when the response $response and reading the file back fails",
+    async ({ responseLost }) => {
+      const backend = createBackend();
+      const { api, pending, network } = failableSaves(backend);
+      const { openDoc } = await editNotesReadme(api);
 
-    // The text typed during the save returns to what was there before it, which
-    // still differs from the file once the write lands.
+      // The text typed during the save returns to what was there before it, which
+      // still differs from the file once the write lands.
+      await type("First. ");
+      await button("Save").click();
+      await expect.poll(() => pending.length).toBe(1);
+      await type("{Backspace}".repeat("First. ".length));
+      openDoc("notes", "inbox.md");
+      network.responsesLost = responseLost;
+      network.readsFail = true;
+      pending[0]!.resolve();
+
+      await expect.element(button("Save")).toBeEnabled();
+      await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+      expect(editorText()).toBe("Notes body.");
+      expect(await backend.readFile("notes", "README.md")).toBe("First. Notes body.");
+
+      network.responsesLost = false;
+      network.readsFail = false;
+      await button("Save").click();
+      await expect.poll(() => pending.length).toBe(2);
+      pending[1]!.resolve();
+      await expect.element(page.getByText("Inbox body.")).toBeVisible();
+      expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
+    },
+  );
+
+  it("shows the file's real text when an edit with an unknown save outcome is cancelled", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { api, pending, network } = failableSaves(createBackend());
+    await editNotesReadme(api);
+
     await type("First. ");
     await button("Save").click();
     await expect.poll(() => pending.length).toBe(1);
-    await type("{Backspace}".repeat("First. ".length));
-    openDoc("notes", "inbox.md");
-    readsFail = true;
+    network.responsesLost = true;
+    network.readsFail = true;
     pending[0]!.resolve();
+    await expect.element(button("Cancel")).toBeEnabled();
+    network.readsFail = false;
+    await button("Cancel").click();
 
-    await expect.element(button("Save")).toBeEnabled();
-    expect(editorText()).toBe("Notes body.");
-    expect(await backend.readFile("notes", "README.md")).toBe("First. Notes body.");
-
-    readsFail = false;
-    await button("Save").click();
-    await expect.poll(() => pending.length).toBe(2);
-    pending[1]!.resolve();
-    await expect.element(page.getByText("Inbox body.")).toBeVisible();
-    expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
+    await expect.element(page.getByText("First. Notes body.")).toBeVisible();
+    await expect.element(button("Edit")).toBeEnabled();
   });
 
   it("shows the unsaved notice exactly while a navigation is held", async () => {
@@ -332,6 +371,23 @@ describe("docs drafts (browser)", () => {
     expect(await markdownFiles(backend, "notes")).toEqual(testCase.files);
     expect(await markdownFiles(backend, "engineering")).toEqual({ "README.md": "Engineering body." });
     if (testCase.action === "Delete") expect(dialogText).toContain("Delete Notes / README.md?");
+  });
+
+  it("closes the file menu when a held navigation changes the file beside it", async () => {
+    const { api, pending } = holdWrites(createBackend());
+    await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    await switchToEngineering();
+    await expect.poll(shownPath).toBe("Notes / README.md *");
+    await button("File actions").click();
+    await expect.element(page.getByRole("menu", { name: "File actions" })).toBeVisible();
+    pending[0]!.resolve();
+
+    await expect.element(page.getByText("Engineering body.")).toBeVisible();
+    expect(page.getByRole("menu", { name: "File actions" }).elements()).toHaveLength(0);
   });
 
   it("refuses an inline rename of the draft's file after going back to another document", async () => {

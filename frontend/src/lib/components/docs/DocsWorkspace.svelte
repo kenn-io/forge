@@ -200,7 +200,8 @@
   // Structured rather than a delimited string so folder ids or paths
   // containing "::" can't corrupt the round-trip.
   let editTarget: { folder: string; doc: string } | null = $state(null);
-  // docContent stays on editTarget's saved text for the whole edit. A buffer
+  // docContent stays on editTarget's saved text for the whole edit, or null
+  // when a write's outcome is unknown, which no draft matches. A buffer
   // whose save is still running counts as unsaved.
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
   // An open edit stays on screen under its own file wherever the route goes.
@@ -831,6 +832,7 @@
       const ok = confirm("Discard unsaved changes?");
       if (!ok) return;
     }
+    if (docContent === null && editTarget && !editHeld) loadDoc(editTarget.folder, editTarget.doc);
     editing = false;
     saveError = null;
     editTarget = null;
@@ -877,6 +879,11 @@
         safeContext: { folderID: target.folder, docPath: target.doc },
         onFailure: (failure) => {
           if (editTarget?.folder !== target.folder || editTarget.doc !== target.doc) return;
+          // Neither the write's response nor the confirming read arrived, so
+          // the file may hold either text.
+          if (failure instanceof DocsMutationStateUncertainError && failure.requestFailure !== null) {
+            docContent = null;
+          }
           const message = describeFileError(failure, "Failed to save");
           if (isFileInputError(failure)) saveError = message;
           else showFlash(message, { tone: "danger" });
@@ -1255,6 +1262,13 @@
     fileMenuOpen = !fileMenuOpen;
   }
 
+  // The menu acts on the file named beside it, so it closes when that changes.
+  $effect(() => {
+    void shown.folder;
+    void shown.doc;
+    fileMenuOpen = false;
+  });
+
   $effect(() => {
     if (!fileMenuOpen) return;
     function onPointerDown(event: PointerEvent) {
@@ -1613,7 +1627,7 @@
       <div class="empty">
         <p class="muted">Loading…</p>
       </div>
-    {:else if docContent !== null}
+    {:else if editing || docContent !== null}
       <article class="doc-pane" class:doc-pane--outline-collapsed={outlineCollapsed}>
         <header class="doc-toolbar">
           <div class="doc-path" title={fileLabel(shown)}>
@@ -1720,7 +1734,7 @@
               </div>
             {/if}
           </div>
-        {:else}
+        {:else if docContent !== null}
           <div class="doc-scroll" {@attach overlayScrollbars({ axis: "both" })}>
             <DocMarkdownView
               source={docContent}

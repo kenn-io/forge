@@ -4456,15 +4456,6 @@ type CommentAutocompleteItem struct {
 	Number int64
 }
 
-// loginKeySQL returns the text that identifies loginExpr's account. GitHub, GitLab, Forgejo, and
-// Gitea never give two accounts names that differ only in case. Bitbucket Cloud logins are UUIDs,
-// and Data Center can combine user directories, so those compare exactly. Only ASCII is lowered:
-// logins are ASCII there, while commit events can store a git author name in any script.
-// loginExpr appears twice in the result.
-func loginKeySQL(loginExpr, platformExpr string) string {
-	return "CASE WHEN " + platformExpr + " IN ('github', 'gitlab', 'forgejo', 'gitea') THEN LOWER(" + loginExpr + ") ELSE " + loginExpr + " END"
-}
-
 // Candidate lookup cost is proportional to distinct users in the repository,
 // rather than the number of pull requests, issues, or events.
 var commentAutocompleteUsersSQL = `
@@ -4518,7 +4509,7 @@ var commentAutocompleteUsersSQL = `
 				UNION ALL SELECT MIN(author) FROM forge_issue_events WHERE repo_id = (SELECT id FROM repo) AND author > l.login
 			)) FROM logins l WHERE l.login IS NOT NULL
 		), matched AS (
-			SELECT login FROM logins WHERE login IS NOT NULL AND instr(` + casefoldSQLFunction + `(login), ` + casefoldSQLFunction + `(?9)) > 0
+			SELECT login FROM logins WHERE login IS NOT NULL AND instr(` + searchFoldSQLFunction + `(login), ` + searchFoldSQLFunction + `(?9)) > 0
 		), seen AS (
 			SELECT l.login, (
 				SELECT MAX(v) FROM (
@@ -4553,7 +4544,7 @@ var commentAutocompleteUsersSQL = `
 			SELECT login, last_seen, participant, ` + loginKeySQL("login", "?1") + ` AS login_key
 			FROM candidates
 			WHERE login <> ''
-			  AND instr(` + casefoldSQLFunction + `(login), ` + casefoldSQLFunction + `(?9)) > 0
+			  AND instr(` + searchFoldSQLFunction + `(login), ` + searchFoldSQLFunction + `(?9)) > 0
 		), ranked AS (
 			SELECT login, last_seen,
 			  MAX(participant) OVER (PARTITION BY login_key) AS participant,
@@ -4565,7 +4556,7 @@ var commentAutocompleteUsersSQL = `
 		WHERE spelling_rank = 1
 		ORDER BY
 			participant DESC,
-			CASE WHEN instr(` + casefoldSQLFunction + `(login), ` + casefoldSQLFunction + `(?9)) = 1 THEN 0 ELSE 1 END,
+			CASE WHEN instr(` + searchFoldSQLFunction + `(login), ` + searchFoldSQLFunction + `(?9)) = 1 THEN 0 ELSE 1 END,
 			last_seen DESC,
 			login ASC
 		LIMIT ?10`
@@ -4683,7 +4674,8 @@ func (d *DB) listCommentAutocompleteReferences(
 	}
 	query = strings.TrimSpace(query)
 	itemKind = strings.TrimSpace(itemKind)
-	const titleMatches = "instr(" + casefoldSQLFunction + "(title), " + casefoldSQLFunction + "(?)) > 0"
+	contains, titleTerm := searchTermSQL(query)
+	titleMatches := contains("title")
 
 	// A row whose number does not match is here for its title, so ranking checks only the others.
 	querySQL := commentAutocompleteReferenceCandidatesSQL + `
@@ -4700,9 +4692,9 @@ func (d *DB) listCommentAutocompleteReferences(
 	args := []any{
 		platform, platformHost, owner, name,
 		itemKind, itemKind,
+		query, titleTerm,
 		query, query,
-		query, query,
-		query, query,
+		query, titleTerm,
 		limit,
 	}
 	if query == "" {

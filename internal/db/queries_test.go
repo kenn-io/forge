@@ -4087,6 +4087,7 @@ func TestListCommentAutocompleteUsersCountsOneAccountOnce(t *testing.T) {
 			authors: []string{"dev_ops", "dev1ops", "dev2ops", "dev3ops", "dev4ops", "dev5ops", "dev6ops", "dev7ops", "dev8ops"},
 			query:   "dev_ops", want: []string{"dev_ops"},
 		},
+		{name: "a dotted capital I finds a plain one", platform: "gitlab", authors: []string{"irem"}, query: "İrem", want: []string{"irem"}},
 		{name: "a percent sign matches only itself", platform: "github", authors: []string{"lee"}, query: "%", want: []string{}},
 		{name: "a backslash matches only itself", platform: "github", authors: []string{"lee"}, query: `\`, want: []string{}},
 	}
@@ -4359,6 +4360,11 @@ func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *test
 		{
 			name:  "a backslash matches only itself",
 			items: []item{{"pull", 1, `Fix C:\tmp`}, {"pull", 2, "Fix tmp"}}, query: `\`,
+			want: []string{"pull 1"},
+		},
+		{
+			name:  "a dotted capital I finds a plain one",
+			items: []item{{"pull", 1, "Port the Istanbul parser"}}, query: "İstanbul",
 			want: []string{"pull 1"},
 		},
 		{

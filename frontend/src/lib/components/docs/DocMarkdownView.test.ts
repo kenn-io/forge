@@ -58,14 +58,19 @@ describe("DocMarkdownView", () => {
     const hash = "#%E5%AE%89%E8%A3%85";
     renderMarkdownView({
       source: `## 安装\n[Here](${hash}) [There](guide.md${hash}) [Raw](guide.md#bad%2)`,
-      options: options(),
+      options: {
+        ...options(),
+        buildDocURL: (_, path, anchor) => `/docs?doc=${path}#${encodeURIComponent(anchor ?? "")}`,
+      },
       onSelectDoc,
     });
     const heading = screen.getByRole("heading", { name: "安装" });
     heading.scrollIntoView = vi.fn();
     await fireEvent.click(screen.getByText("Here"));
     expect(heading.scrollIntoView).toHaveBeenCalled();
-    await fireEvent.click(screen.getByText("There"));
+    const there = screen.getByText("There");
+    expect(there.getAttribute("href")).toBe(`/docs?doc=guide.md${hash}`);
+    await fireEvent.click(there);
     expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "安装");
     await fireEvent.click(screen.getByText("Raw"));
     expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "bad%2");

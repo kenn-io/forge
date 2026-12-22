@@ -449,7 +449,8 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       // Split off an optional fragment before checking for a .md target.
       // Without this, `other.md#heading` fails the `.md` suffix check in
       // resolveRelativeDocPath and falls through to the generic anchor.
-      const [bare, anchor] = splitAnchor(href);
+      const [bare, rawAnchor] = splitAnchor(href);
+      const anchor = rawAnchor && decodeAnchor(rawAnchor);
       const finalPath = resolveRelativeDocPath(options.currentDocPath, bare);
       if (finalPath) {
         const url = options.buildDocURL(options.folderID, finalPath, anchor);
@@ -557,6 +558,14 @@ function isAssetRef(href: string): boolean {
 
 function stripLeadingSlash(href: string): string {
   return href.startsWith("/") ? href.slice(1) : href;
+}
+
+export function decodeAnchor(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 function splitAnchor(href: string): [string, string | undefined] {

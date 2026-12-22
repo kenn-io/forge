@@ -30,6 +30,7 @@
   } from "../../api/docs/types";
   import PublishDocsDialog from "./PublishDocsDialog.svelte";
   import { buildFolderIndex, type FolderIndex } from "../../api/docs/folderLinks";
+  import { decodeAnchor } from "../../api/docs/markdown";
   import { docsHref } from "../../api/docs/route.js";
   import { withBasePath } from "../../stores/router.svelte.js";
   import { onDestroy, untrack } from "svelte";
@@ -158,12 +159,7 @@
     if (typeof window === "undefined") return null;
     const hash = window.location.hash;
     if (!hash || hash === "#") return null;
-    const raw = hash.slice(1);
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
+    return decodeAnchor(hash.slice(1));
   }
   let headings: HeadingEntry[] = $state([]);
   let activeHeadingID: string | null = $state(null);

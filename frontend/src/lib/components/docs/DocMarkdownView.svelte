@@ -2,7 +2,7 @@
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
-  import { renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
+  import { decodeAnchor, renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeIntersections } from "../../browser/observers.js";
 
@@ -137,14 +137,6 @@
     return value.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
   }
 
-  function decodeAnchor(raw: string): string {
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
-  }
-
   function handleClick(event: MouseEvent) {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -153,8 +145,7 @@
 
     const wikilinkKind = anchor.getAttribute("data-wikilink");
     const docLink = anchor.getAttribute("data-doc-link");
-    const rawAnchor = anchor.getAttribute("data-anchor");
-    const linkAnchor = rawAnchor === null ? undefined : decodeAnchor(rawAnchor);
+    const linkAnchor = anchor.getAttribute("data-anchor") ?? undefined;
     const kataLink = anchor.getAttribute("data-kata-link");
     const anchorLink = anchor.getAttribute("data-anchor-link");
     const kataShortId = anchor.getAttribute("data-kata-short-id");

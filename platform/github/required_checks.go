@@ -107,8 +107,9 @@ func IsAccessRefusal(err error) bool {
 }
 
 // WithBlockingChecks adds the entries a commit's check runs and statuses
-// cannot show: required checks that never reported, and failed workflow runs
-// that created no check run. It also marks reported checks that are required.
+// cannot show: required checks that never reported, required workflow runs that
+// have not passed, and failed workflow runs that created no check run. It also
+// marks reported checks that are required.
 //
 // checkRuns are the raw runs behind checks, which link a workflow run to its
 // check suite. Matching a required context by name alone is enough here: Forge
@@ -144,10 +145,14 @@ func WithBlockingChecks(
 		path := requiredWorkflowPath(run.GetPath(), required.WorkflowPaths)
 		ran[path] = true
 		runRequired := slices.Contains(required.WorkflowPaths, path)
-		blocking := workflowRunFailed(run) || (runRequired && workflowRunUnresolved(run))
-		// Without a suite ID nothing shows that the run has checks, so it is listed.
-		hasChecks := run.GetCheckSuiteID() != 0 && suitesWithChecks[run.GetCheckSuiteID()]
-		if hasChecks || !blocking {
+		// The checks of a failed run show its failure. Without a suite ID nothing
+		// links them to the run.
+		failed := workflowRunFailed(run)
+		showsFailure := run.GetCheckSuiteID() != 0 && suitesWithChecks[run.GetCheckSuiteID()]
+		// A required run without a verdict is listed whatever its jobs report,
+		// because later jobs create their checks only when they start.
+		unresolved := runRequired && !failed && workflowRunUnresolved(run)
+		if !unresolved && (!failed || showsFailure) {
 			continue
 		}
 		name := run.GetName()

@@ -91,7 +91,7 @@ describe("CIStatus", () => {
 
     const row = document.querySelector<HTMLAnchorElement>("[data-testid='ci-section-failed'] a.ci-row");
     expect(row?.textContent).toContain("Gate");
-    expect(row?.textContent).toContain("No jobs ran");
+    expect(row?.textContent).toContain("Workflow run");
     expect(row?.href).toBe("https://example.com/runs/1");
     expect(screen.getByTestId("ci-chip").getAttribute("aria-label")).toBe("CI: 1 failed check, 1 passed check");
   });

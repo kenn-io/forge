@@ -244,6 +244,33 @@ func TestWithBlockingChecks(t *testing.T) {
 			},
 		},
 		{
+			name:     "required workflow still running after one of its jobs passed is pending",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/ci.yml"}},
+			runs: []*gh.WorkflowRun{{
+				ID: new(int64(19)), WorkflowID: new(int64(10)), CheckSuiteID: new(int64(100)), Event: new("pull_request"),
+				Name: new("CI"), Path: new(".github/workflows/ci.yml"), Status: new("in_progress"),
+			}},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "CI", Status: "in_progress", Origin: "workflow_run", Required: true},
+			},
+		},
+		{
+			name:     "required workflow cancelled after one of its jobs passed is listed",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/ci.yml"}},
+			runs:     []*gh.WorkflowRun{workflowRun(19, 10, 100, "pull_request", "CI", ".github/workflows/ci.yml", "cancelled")},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "CI", Status: "completed", Conclusion: "cancelled", Origin: "workflow_run", Required: true},
+			},
+		},
+		{
+			name:     "failed required workflow whose jobs are listed adds nothing",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/ci.yml"}},
+			runs:     []*gh.WorkflowRun{workflowRun(19, 10, 100, "pull_request", "CI", ".github/workflows/ci.yml", "failure")},
+			want:     []row{{Name: "build", Status: "completed", Conclusion: "success"}},
+		},
+		{
 			name: "queued optional workflow adds nothing",
 			runs: []*gh.WorkflowRun{{
 				ID: new(int64(14)), WorkflowID: new(int64(20)), CheckSuiteID: new(int64(1400)), Event: new("pull_request"),

@@ -298,7 +298,8 @@ const (
 	CICheckStatusExpected = "expected"
 	// CICheckOriginRequiredRule marks a requirement with nothing reported for it.
 	CICheckOriginRequiredRule = "required_rule"
-	// CICheckOriginWorkflowRun marks a failed workflow run that created no check.
+	// CICheckOriginWorkflowRun marks a workflow run that failed without creating
+	// a check, or that is required and has not passed.
 	CICheckOriginWorkflowRun = "workflow_run"
 )
 

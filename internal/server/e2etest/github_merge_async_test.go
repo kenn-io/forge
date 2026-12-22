@@ -52,8 +52,6 @@ type githubAsyncMergeUpstream struct {
 	mergeStateStatus string
 	// baseBranch is pull request 7's base branch; empty means main.
 	baseBranch string
-	// headSHA is pull request 7's head; empty means reviewed-sha.
-	headSHA string
 	// stacked refuses auto-merge the way GitHub does for a pull request in
 	// a stack.
 	stacked bool
@@ -68,7 +66,6 @@ type recordedGitHubAsyncMergeRequest struct {
 
 func (u *githubAsyncMergeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	headSHA := cmp.Or(u.headSHA, "reviewed-sha")
 	switch {
 	case r.URL.Path == "/api/v3/repos/acme/widget/pulls/7/merge-async" && r.Method == http.MethodPut:
 		u.writeMergeResult(w, r)
@@ -83,7 +80,7 @@ func (u *githubAsyncMergeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		u.merged = true
 		u.mu.Unlock()
 		_, _ = io.WriteString(w, `{"sha":"sync-merge-sha","merged":true,"message":"Pull Request successfully merged"}`)
-	case r.URL.Path == "/api/v3/repos/acme/widget/commits/"+headSHA+"/check-runs" && r.Method == http.MethodGet:
+	case r.URL.Path == "/api/v3/repos/acme/widget/commits/reviewed-sha/check-runs" && r.Method == http.MethodGet:
 		u.mu.Lock()
 		u.checkRunReads++
 		u.mu.Unlock()
@@ -95,7 +92,7 @@ func (u *githubAsyncMergeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Requ
 				"app":{"name":"GitHub Actions"}
 			}]
 		}`)
-	case r.URL.Path == "/api/v3/repos/acme/widget/commits/"+headSHA+"/status" && r.Method == http.MethodGet:
+	case r.URL.Path == "/api/v3/repos/acme/widget/commits/reviewed-sha/status" && r.Method == http.MethodGet:
 		u.mu.Lock()
 		u.statusReads++
 		u.mu.Unlock()
@@ -130,7 +127,7 @@ func (u *githubAsyncMergeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Requ
 			"user":{"login":"author"},
 			"created_at":"2026-08-01T10:00:00Z",
 			"updated_at":"`+time.Now().UTC().Format(time.RFC3339)+`",
-			"head":{"ref":"feature","sha":"`+headSHA+`","repo":{"id":1,"full_name":"acme/widget"}},
+			"head":{"ref":"feature","sha":"reviewed-sha","repo":{"id":1,"full_name":"acme/widget"}},
 			"base":{"ref":"`+baseBranch+`","sha":"base-sha","repo":{"id":1,"full_name":"acme/widget"}}
 		}`)
 	default:

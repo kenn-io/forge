@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
@@ -115,7 +116,10 @@ func (s *Handler) finishQueuedWorkspaceDeletion(
 ) {
 	deleted := false
 	defer func() { s.finishWorkspaceDeleting(ws.ID, deleted) }()
-	err := s.runWorkspaceDeletion(ctx, ws.ID, setupDone, force, nil)
+	// A queued deletion has no confirmation that showed the workspace's
+	// commits, as the interactive one does.
+	opts := workspace.DeleteOptions{Force: force, KeepCommits: !force}
+	err := s.runWorkspaceDeletion(ctx, ws.ID, setupDone, opts, nil)
 	if err != nil {
 		s.persistWorkspaceDeletionFailure(ctx, ws.ID, err.Error())
 		slog.Warn("delete queued workspace", "workspace_id", ws.ID, "err", err)
@@ -126,7 +130,7 @@ func (s *Handler) finishQueuedWorkspaceDeletion(
 }
 
 func (s *Handler) runWorkspaceDeletion(
-	ctx context.Context, id string, setupDone <-chan struct{}, force bool,
+	ctx context.Context, id string, setupDone <-chan struct{}, opts workspace.DeleteOptions,
 	admit func(context.Context) error,
 ) error {
 	if s.runtime != nil {
@@ -136,11 +140,11 @@ func (s *Handler) runWorkspaceDeletion(
 	if err := waitForWorkspaceSetup(ctx, setupDone); err != nil {
 		return fmt.Errorf("wait for workspace setup: %w", err)
 	}
-	dirty, err := s.workspaces.Delete(
-		ctx, id, force,
+	dirty, err := s.workspaces.DeleteWithOptions(
+		ctx, id, opts,
 		func(stopCtx context.Context) error {
 			// Refuse before anything is stopped or marked as deleting.
-			if !force {
+			if !opts.Force {
 				if err := s.requireT3CodeToStopThreads(stopCtx, id); err != nil {
 					return err
 				}
@@ -160,7 +164,7 @@ func (s *Handler) runWorkspaceDeletion(
 			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
 				return err
 			}
-			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, force); err != nil {
+			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, opts.Force); err != nil {
 				return err
 			}
 			stored, err := s.workspaces.RuntimeSessionsForWorkspace(stopCtx, id)

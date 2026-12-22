@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"go.kenn.io/forge/internal/db"
 	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
@@ -40,7 +41,7 @@ func (m *Manager) LocalOnlyCommits(
 
 	commits := map[string]struct{}{}
 	for repository, workspaces := range repositories {
-		shas, err := localOnlyRepositoryCommits(ctx, repository, workspaces)
+		shas, err := localOnlyRepositoryCommits(ctx, repository, workspaces, "")
 		if err != nil {
 			return 0, err
 		}
@@ -71,8 +72,54 @@ func (m *Manager) workspaceRemovalRepository(
 	return commonDir, err == nil, err
 }
 
+// commitsAtRisk reports what a delete of ws must keep so that no commit becomes
+// unreachable: the branch it would remove, or, as blockers, the whole workspace
+// when its detached HEAD holds the commits. A check that fails keeps them.
+func (m *Manager) commitsAtRisk(
+	ctx context.Context, repository string, ws *Workspace,
+) (keepBranch bool, blockers []string) {
+	// A squash or rebase merge leaves the branch's own commits out of the base,
+	// but the provider keeps the pull request head.
+	head := m.storedPullHead(ctx, repository, ws)
+	lost, err := localOnlyRepositoryCommits(ctx, repository, []*Workspace{ws}, head)
+	if err == nil && len(lost) == 0 {
+		return false, nil
+	}
+	branchKept := *ws
+	branchKept.WorkspaceBranch = ""
+	lost, err = localOnlyRepositoryCommits(ctx, repository, []*Workspace{&branchKept}, head)
+	if err != nil {
+		return true, []string{fmt.Sprintf("(commit check failed: %v)", err)}
+	}
+	if len(lost) > 0 {
+		return true, []string{fmt.Sprintf("(no branch holds the commits on its detached HEAD: %d)", len(lost))}
+	}
+	return true, nil
+}
+
+// storedPullHead returns the head Forge last stored for the workspace's pull
+// request, or "" when it is unknown or repository lacks that commit.
+func (m *Manager) storedPullHead(ctx context.Context, repository string, ws *Workspace) string {
+	number := ws.AssociatedPRNumber
+	if ws.ItemType == db.WorkspaceItemTypePullRequest {
+		number = &ws.ItemNumber
+	}
+	if number == nil {
+		return ""
+	}
+	mr, err := m.db.GetMergeRequestByRepoIDAndNumber(ctx, ws.RepoID, *number)
+	if err != nil || mr == nil || mr.PlatformHeadSHA == "" {
+		return ""
+	}
+	sha, _, _ := gitRefSHA(ctx, repository, mr.PlatformHeadSHA)
+	return sha
+}
+
+// localOnlyRepositoryCommits lists the commits that only the workspaces'
+// checkouts and removable branches hold. Commits reachable from pullHead, if
+// set, count as held elsewhere.
 func localOnlyRepositoryCommits(
-	ctx context.Context, repository string, workspaces []*Workspace,
+	ctx context.Context, repository string, workspaces []*Workspace, pullHead string,
 ) ([]string, error) {
 	checkouts := map[string]bool{}
 	branches := map[string]bool{}
@@ -93,6 +140,9 @@ func localOnlyRepositoryCommits(
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
 	var tips, held []string
+	if pullHead != "" {
+		held = append(held, pullHead)
+	}
 	for _, entry := range gitworktree.ParsePorcelain(string(list)) {
 		// An unborn HEAD is all zeros and names no commit.
 		if entry.Bare || strings.Trim(entry.Head, "0") == "" {

@@ -1,16 +1,22 @@
 package gitstatustest
 
 import (
+	"cmp"
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/platform"
 )
 
 // localCommitsFixture is a repository with a remote, whose workspaces are
@@ -214,4 +220,130 @@ func TestLocalOnlyCommitsReportsGitFailure(t *testing.T) {
 	_, err := f.manager.LocalOnlyCommits(t.Context(), []string{ws.ID}, false)
 
 	require.Error(t, err)
+}
+
+// Nobody confirms a deletion that follows a merge against the workspace's
+// commits, so it must leave each of them on a ref or in the pull request head.
+func TestDeleteKeepingCommits(t *testing.T) {
+	branchAhead := func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
+		t.Helper()
+		commitFiles(t, ws.WorktreePath, "one")
+	}
+	pullHead := func(sha string) func(*testing.T, localCommitsFixture, *workspace.Workspace) {
+		return func(t *testing.T, f localCommitsFixture, ws *workspace.Workspace) {
+			t.Helper()
+			commitFiles(t, ws.WorktreePath, "one")
+			f.storePullHead(t, ws, cmp.Or(sha, gitfixture.SHA(t, ws.WorktreePath, "HEAD")))
+		}
+	}
+	keep := workspace.DeleteOptions{KeepCommits: true}
+	for _, tt := range []struct {
+		name       string
+		arrange    func(*testing.T, localCommitsFixture, *workspace.Workspace)
+		opts       workspace.DeleteOptions
+		branchKept bool
+		blocker    string
+	}{
+		{name: "no commits of its own", arrange: func(*testing.T, localCommitsFixture, *workspace.Workspace) {}, opts: keep},
+		{name: "unpushed commit", arrange: branchAhead, opts: keep, branchKept: true},
+		{name: "confirmed delete", arrange: branchAhead},
+		{name: "forced delete", arrange: branchAhead, opts: workspace.DeleteOptions{Force: true}},
+		{
+			name: "pushed commit", opts: keep,
+			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				commitFiles(t, ws.WorktreePath, "one")
+				gitfixture.Run(t, ws.WorktreePath, "update-ref", "refs/remotes/origin/agent", "HEAD")
+			},
+		},
+		{name: "squash-merged head whose remote branch is gone", arrange: pullHead(""), opts: keep},
+		{
+			name: "commit on top of the merged head", opts: keep, branchKept: true,
+			arrange: func(t *testing.T, f localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				pullHead("")(t, f, ws)
+				commitFiles(t, ws.WorktreePath, "two")
+			},
+		},
+		{
+			name: "pull request head missing locally", opts: keep, branchKept: true,
+			arrange: pullHead("1111111111111111111111111111111111111111"),
+		},
+		{
+			name: "history git cannot read", opts: keep, branchKept: true,
+			arrange: func(t *testing.T, f localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				commitFiles(t, ws.WorktreePath, "one", "two")
+				parent := gitfixture.SHA(t, ws.WorktreePath, "HEAD~1")
+				require.NoError(t, os.Remove(filepath.Join(f.repo, ".git", "objects", parent[:2], parent[2:])))
+			},
+		},
+		{
+			name: "commit on a detached HEAD", opts: keep, branchKept: true, blocker: "no branch holds the commits on its detached HEAD: 1",
+			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")
+				commitFiles(t, ws.WorktreePath, "one")
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			f := newLocalCommitsFixture(t)
+			ws := f.workspace(t, "agent")
+			tt.arrange(t, f, ws)
+			tip := gitfixture.SHA(t, f.repo, "refs/heads/agent")
+			stopped := false
+
+			blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, tt.opts, func(context.Context) error {
+				stopped = true
+				return nil
+			})
+
+			require.NoError(err)
+			refs := string(gitfixture.Run(t, f.repo, "for-each-ref", "--format=%(objectname)", "refs/heads/agent"))
+			if tt.branchKept {
+				require.Equal(tip, strings.TrimSpace(refs))
+			} else {
+				require.Empty(refs)
+			}
+			stored, err := f.manager.Get(t.Context(), ws.ID)
+			require.NoError(err)
+			if tt.blocker == "" {
+				require.Empty(blockers)
+				require.Nil(stored)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+			require.Len(blockers, 1)
+			require.Contains(blockers[0], tt.blocker)
+			require.False(stopped, "a refused delete stops no session")
+			require.NotNil(stored)
+			require.DirExists(ws.WorktreePath)
+		})
+	}
+}
+
+// storePullHead links ws to a merged pull request with the given head.
+func (f localCommitsFixture) storePullHead(t *testing.T, ws *workspace.Workspace, sha string) {
+	t.Helper()
+	repoID, err := reposeed.Seed(t.Context(), f.database, db.RepoIdentity{
+		Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1),
+		Owner: "acme", Name: "widget", RepoPath: "acme/widget",
+	})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	_, err = f.database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: repoID, PlatformID: 7001, Number: 7, State: "merged", HeadBranch: "agent", BaseBranch: "main",
+		PlatformHeadSHA: sha, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
+	require.NoError(t, f.database.DeleteWorkspace(t.Context(), ws.ID))
+	// The marker proves Forge owns this checkout without a project.
+	marker := strings.TrimSpace(string(gitfixture.Run(t, ws.WorktreePath, "rev-parse", "--git-path", "kenn-forge-workspace-id")))
+	require.NoError(t, os.WriteFile(marker, []byte(ws.ID+"\n"), 0o600))
+	ws.ProjectID = ""
+	ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName, ws.RepoID = "github", "github.com", "acme", "widget", repoID
+	ws.AssociatedPRNumber = new(7)
+	require.NoError(t, f.database.InsertWorkspace(t.Context(), ws))
 }

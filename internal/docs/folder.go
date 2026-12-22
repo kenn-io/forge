@@ -762,7 +762,8 @@ func cleanRelativePath(relPath string) (string, error) {
 	if clean == "." || clean == "" {
 		return "", errors.New("empty path")
 	}
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	// IsLocal, unlike IsAbs, also refuses a rooted path without a drive on Windows.
+	if !filepath.IsLocal(clean) {
 		return "", ErrOutsideFolder
 	}
 	return clean, nil

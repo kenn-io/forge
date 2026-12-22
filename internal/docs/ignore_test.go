@@ -2,6 +2,7 @@ package docs
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -460,6 +461,113 @@ func TestUnreadableIgnoreFiles(t *testing.T) {
 			require.NoError(t, treeErr)
 			assert.Equal(t, []string{"guide/plan.md"}, walkNames(tree))
 			require.NoError(t, readErr)
+		})
+	}
+}
+
+// A wiki image can send a rooted path such as /logo.png, which Windows does not
+// call absolute. It is refused, and the matcher must not climb from it forever,
+// whoever calls it.
+func TestRootedPathsAreOutsideTheFolder(t *testing.T) {
+	registry, root := seedFolder(t, map[string]string{"plan.md": "x", "logo.png": "x"})
+	for _, rooted := range []string{"/logo.png", "/", "//plan.md", "/guide/../plan.md"} {
+		_, err := registry.ReadFile("notes", rooted)
+		require.ErrorIs(t, err, ErrOutsideFolder, rooted)
+		_, err = registry.ReadBlob("notes", rooted)
+		require.ErrorIs(t, err, ErrOutsideFolder, rooted)
+
+		rules, err := loadFolderIgnore(root)
+		require.NoError(t, err)
+		assert.True(t, rules.Match(rooted, false), rooted)
+	}
+}
+
+// linkedFolder returns a folder whose "out" link leaves it. In the outside
+// directory, "back" links to the folder's own "real" directory, so the notes
+// under out/back are inside the folder but the path to them is not.
+func linkedFolder(t *testing.T, outsideRules string) (*Registry, string) {
+	t.Helper()
+	require := require.New(t)
+	base := t.TempDir()
+	root, outside := filepath.Join(base, "notes"), filepath.Join(base, "outside")
+	inside := filepath.Join(root, "real")
+	require.NoError(os.MkdirAll(inside, 0o755))
+	require.NoError(os.MkdirAll(outside, 0o755))
+	require.NoError(os.WriteFile(filepath.Join(outside, ".gitignore"), []byte(outsideRules), 0o644))
+	require.NoError(os.WriteFile(filepath.Join(inside, "plan.md"), []byte("plan"), 0o644))
+	require.NoError(os.WriteFile(filepath.Join(inside, "logo.png"), []byte("logo"), 0o644))
+	require.NoError(os.Symlink(outside, filepath.Join(root, "out")))
+	require.NoError(os.Symlink(inside, filepath.Join(outside, "back")))
+	return NewRegistry([]config.DocFolder{{ID: "notes", Name: "Notes", Path: root}}), root
+}
+
+// The outside rules would hide everything, so each success shows that they were
+// not read.
+func TestIgnoreFilesOutsideTheFolderAreNotRead(t *testing.T) {
+	require := require.New(t)
+	registry, root := linkedFolder(t, "*\n")
+
+	body, err := registry.ReadFile("notes", "out/back/plan.md")
+	require.NoError(err)
+	require.Equal("plan", string(body))
+	blob, err := registry.ReadBlob("notes", "out/back/logo.png")
+	require.NoError(err)
+	require.Equal("logo", string(blob.Body))
+
+	require.NoError(registry.WriteFile("notes", "out/back/plan.md", []byte("saved")))
+	require.NoError(registry.CreateFile("notes", "out/back/new.md", []byte("new")))
+	require.NoError(registry.RenameFile("notes", "out/back/plan.md", "out/back/moved.md"))
+	body, err = os.ReadFile(filepath.Join(root, "real", "moved.md"))
+	require.NoError(err)
+	require.Equal("saved", string(body))
+	require.NoError(registry.DeleteFile("notes", "out/back/moved.md"))
+	require.NoFileExists(filepath.Join(root, "real", "moved.md"))
+
+	// With a directory missing, containment is checked by name only.
+	err = registry.CreateFile("notes", "out/missing/new.md", []byte("new"))
+	require.ErrorIs(err, fs.ErrNotExist)
+	require.NotErrorIs(err, ErrOutsideFolder)
+}
+
+func TestIgnoreFileLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name, link, target string
+		absolute           bool // target is joined to the folder root
+		wantTree           []string
+		wantErr            bool
+	}{
+		{name: "nested link inside the folder", link: "real/.gitignore", target: "../rules", wantTree: []string{"kept.md"}},
+		{name: "nested link outside the folder", link: "real/.gitignore", target: "../../outside/.gitignore", wantTree: []string{"kept.md", "real/plan.md"}},
+		{name: "root link inside the folder", link: ".gitignore", target: "rules", wantTree: []string{"kept.md"}},
+		{name: "absolute root link inside the folder", link: ".gitignore", target: "rules", absolute: true, wantTree: []string{"kept.md"}},
+		{name: "root link outside the folder", link: ".gitignore", target: "../outside/.gitignore", wantErr: true},
+		{name: "root forge link outside the folder", link: ".kenn-forgeignore", target: "../outside/.gitignore", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			registry, root := linkedFolder(t, "plan.md\n")
+			require.NoError(os.WriteFile(filepath.Join(root, "kept.md"), []byte("x"), 0o644))
+			require.NoError(os.WriteFile(filepath.Join(root, "rules"), []byte("plan.md\n"), 0o644))
+			target := filepath.FromSlash(tc.target)
+			if tc.absolute {
+				target = filepath.Join(root, target)
+			}
+			require.NoError(os.Symlink(target, filepath.Join(root, filepath.FromSlash(tc.link))))
+
+			tree, treeErr := registry.Tree("notes")
+			_, openErr := registry.ReadFile("notes", "real/plan.md")
+			if tc.wantErr {
+				require.Error(treeErr)
+				require.Error(openErr)
+				return
+			}
+			require.NoError(treeErr)
+			require.ElementsMatch(tc.wantTree, walkNames(tree))
+			if slices.Contains(tc.wantTree, "real/plan.md") {
+				require.NoError(openErr)
+			} else {
+				require.ErrorIs(openErr, ErrOutsideFolder)
+			}
 		})
 	}
 }

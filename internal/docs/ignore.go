@@ -2,6 +2,7 @@ package docs
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -58,11 +59,11 @@ func (s ignoreScopes) hide(entry []string, isDir bool) bool {
 // are read when Match first needs their directory. A root file that exists but
 // cannot be read is an error, so the folder stays closed.
 func loadFolderIgnore(root string) (*folderIgnore, error) {
-	forgeRules, err := readIgnoreFile(filepath.Join(root, forgeIgnoreFilename), 0)
+	forgeRules, err := readIgnoreFile(root, ".", forgeIgnoreFilename)
 	if err != nil {
 		return nil, err
 	}
-	gitRules, err := readIgnoreFile(filepath.Join(root, gitIgnoreFilename), 0)
+	gitRules, err := readIgnoreFile(root, ".", gitIgnoreFilename)
 	if err != nil {
 		return nil, err
 	}
@@ -83,18 +84,23 @@ func (fi *folderIgnore) Match(relPath string, isDir bool) bool {
 	return fi.inside(path.Dir(relPath)).hide(strings.Split(relPath, "/"), isDir)
 }
 
-// inside returns the rules for the entries of the directory dir.
+// inside returns the rules for the entries of the directory dir. A rooted dir is
+// not in the folder, so it is hidden.
 func (fi *folderIgnore) inside(dir string) ignoreScopes {
 	if scopes, ok := fi.dirs[dir]; ok {
 		return scopes
 	}
-	scopes := fi.inside(path.Dir(dir))
+	parent := path.Dir(dir)
+	if parent == dir {
+		return nil
+	}
+	scopes := fi.inside(parent)
 	parts := strings.Split(dir, "/")
 	if scopes.hide(parts, true) {
 		scopes = nil
 	} else {
 		// One unreadable nested file must not hide every note, so skip it.
-		own, _ := readIgnoreFile(filepath.Join(fi.root, filepath.FromSlash(dir), gitIgnoreFilename), len(parts))
+		own, _ := readIgnoreFile(fi.root, dir, gitIgnoreFilename)
 		if len(own) > 0 {
 			last := len(scopes) - 1
 			scopes = slices.Clone(scopes)
@@ -105,17 +111,27 @@ func (fi *folderIgnore) inside(dir string) ignoreScopes {
 	return scopes
 }
 
-// readIgnoreFile parses an ignore file that lies depth directories below the
-// folder root. A missing file has no rules.
-func readIgnoreFile(name string, depth int) ([]gitignore.Pattern, error) {
-	body, err := os.ReadFile(name)
+// readIgnoreFile parses the ignore file name in the directory dir of the folder.
+// A missing file has no rules. Like a note, it must resolve to a place inside the
+// folder, so a link in dir or in place of the file never gets an outside file
+// read. os.Root would also refuse cloud placeholders on Windows.
+func readIgnoreFile(root, dir, name string) ([]gitignore.Pattern, error) {
+	rel := path.Join(dir, name)
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return parseIgnoreLines(strings.Split(string(body), "\n"), depth), nil
+	if !pathWithin(root, resolved) {
+		return nil, fmt.Errorf("ignore file %s links outside the folder", rel)
+	}
+	body, err := os.ReadFile(resolved)
+	if err != nil {
+		return nil, err
+	}
+	return parseIgnoreLines(strings.Split(string(body), "\n"), strings.Count(rel, "/")), nil
 }
 
 func parseIgnoreLines(lines []string, depth int) []gitignore.Pattern {

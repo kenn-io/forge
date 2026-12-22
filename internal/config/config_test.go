@@ -5268,8 +5268,12 @@ outbound_disabled = true
 	assert.True(t, loaded.Fleet.Members[0].OutboundDisabled)
 }
 
-func TestBitbucketCloneURLConfiguration(t *testing.T) {
+func TestBitbucketRepositoryURLConfiguration(t *testing.T) {
 	for _, tc := range []struct{ name, provider, remote, owner, repo string }{
+		{"browse", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets/browse", "DEMO", "widgets"},
+		{"file", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets/browse/src/main.go?at=main", "DEMO", "widgets"},
+		{"repository", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets", "DEMO", "widgets"},
+		{"cloud workspace named projects", "bitbucket", "https://bitbucket.org/projects/demo/repos/widgets", "projects", "demo"},
 		{"data center", "bitbucket", "https://code.example.test:8443/scm/PROJECT/widgets.git", "PROJECT", "widgets"},
 		{"cloud workspace named scm", "bitbucket", "https://bitbucket.org/scm/widgets.git", "scm", "widgets"},
 		{"gitlab group named scm", "gitlab", "https://code.example.test/scm/PROJECT/widgets.git", "scm/PROJECT", "widgets"},

@@ -681,7 +681,12 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 	path = cleanPath(path)
 	if refPlatform == string(platformpkg.KindBitbucket) && host != platformpkg.DefaultBitbucketHost &&
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
-		path = strings.TrimPrefix(path, "scm/")
+		parts := strings.SplitN(path, "/", 5)
+		if len(parts) >= 4 && parts[0] == "projects" && parts[2] == "repos" {
+			path = parts[1] + "/" + parts[3]
+		} else {
+			path = strings.TrimPrefix(path, "scm/")
+		}
 	}
 	if platformpkg.AllowsNestedOwner(platformpkg.Kind(refPlatform)) {
 		owner, name, err := splitGitLabPath(raw, path)

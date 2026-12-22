@@ -178,3 +178,73 @@ func TestGitHubMergeQueueMergeRecordedWhileStoppedDeletesWorkspaceAtStartup(t *t
 	fixture.startServer(t, fixture.options)
 	fixture.requireWorkspaceDeleted(t)
 }
+
+// An agent can commit after the merge dialog counted the workspace's commits.
+// A merge that waits deletes the workspace much later.
+func TestGitHubWaitingMergeKeepsWorkspaceWithCommitMadeAfterDialogCount(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, tc := range []struct {
+		name, path  string
+		status      int
+		mergeResult string
+		queue       bool
+		autoMerge   bool
+	}{
+		{"merge queue", "/merge", http.StatusOK, githubMergeQueueEnqueued, true, false},
+		{"provider auto-merge", "/merge/deferred", http.StatusAccepted, "", false, true},
+		{
+			"merge after CI", "/merge/deferred", http.StatusAccepted,
+			`{"status":"merged","details":{"message":"Pull request merged.","sha":"merge-sha"}}`, false, false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			fixture := setupMergeQueueWorkspaceE2E(t)
+			fixture.upstream.mergeResults = []string{tc.mergeResult}
+			fixture.upstream.autoMergeAllowed = tc.autoMerge
+			seedMergeQueue(t, fixture.database, fixture.repoID, tc.queue)
+			ws, err := fixture.database.GetWorkspace(t.Context(), fixture.workspaceID)
+			require.NoError(err)
+			head := gitfixture.SHA(t, ws.WorktreePath, "HEAD")
+			fixture.upstream.headSHA = head
+			require.NoError(fixture.database.UpdatePlatformSHAs(t.Context(), fixture.repoID, 7, head, "base-sha"))
+			require.NoError(fixture.database.UpdateDiffSHAs(t.Context(), fixture.repoID, 7, head, "base-sha", "merge-base"))
+			srv, syncer := fixture.startServer(t, fixture.options)
+
+			counted := doJSONRequest(t, srv, http.MethodGet, "/api/v1/workspaces/"+fixture.workspaceID+"?pr_head="+head, nil)
+			require.Equal(http.StatusOK, counted.Code, counted.Body.String())
+			var dialog struct {
+				CommitsNotInPRHead *int `json:"commits_not_in_pr_head"`
+			}
+			require.NoError(json.NewDecoder(counted.Body).Decode(&dialog))
+			require.NotNil(dialog.CommitsNotInPRHead)
+			require.Zero(*dialog.CommitsNotInPRHead)
+
+			gitfixture.Run(t, ws.WorktreePath, "-c", "user.name=Agent", "-c", "user.email=agent@example.com",
+				"commit", "--allow-empty", "-m", "follow-up")
+			rr := doJSONRequest(t, srv, http.MethodPost, "/api/v1/pulls/github/acme/widget/7"+tc.path, json.RawMessage(
+				`{"method":"squash","commit_title":"Merge title","commit_message":"Merge body","expected_head_sha":"`+
+					head+`","delete_workspace_id":"`+fixture.workspaceID+`"}`,
+			))
+			require.Equal(tc.status, rr.Code, rr.Body.String())
+			if tc.queue || tc.autoMerge {
+				fixture.requireWorkspaceKept(t)
+				fixture.queueMerges()
+				fixture.syncPullRequest(t, syncer)
+			}
+
+			// Deletion ends in a deleted workspace or a recorded failure.
+			var stored *db.Workspace
+			require.Eventually(func() bool {
+				stored, err = fixture.database.GetWorkspace(t.Context(), fixture.workspaceID)
+				return err == nil && (stored == nil || stored.Status == "deletion_failed")
+			}, 10*time.Second, 10*time.Millisecond)
+			mr, err := fixture.database.GetMergeRequestByRepoIDAndNumber(t.Context(), fixture.repoID, 7)
+			require.NoError(err)
+			assert.Equal(t, db.MergeRequestStateMerged, mr.State)
+			require.NotNil(stored, "the workspace is kept")
+			require.NotNil(stored.ErrorMessage)
+			assert.Contains(t, *stored.ErrorMessage, "commit")
+		})
+	}
+}

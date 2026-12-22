@@ -546,18 +546,18 @@ func normalizeMergeRequestSystemNote(
 	switch body := strings.ToLower(event.Summary); {
 	case body == "approved this merge request":
 		event.Summary = "approved"
-		event.DedupeKey = noteDedupeKey(repo, "mr", mrNumber, "approval", event.Author)
 	case body == "unapproved this merge request":
 		event.Summary = "DISMISSED"
 	case strings.HasPrefix(body, "reset approvals from "):
 		// One note dismisses several reviews. Only the per-reviewer key is unique.
-		event.PlatformID, event.PlatformExternalID = 0, ""
+		event.PlatformID = 0
 		event.Summary = "DISMISSED"
 		var events []platform.MergeRequestEvent
 		for _, field := range strings.FieldsFunc(note.Body, func(r rune) bool { return r == ',' || r == ' ' }) {
 			if author, ok := strings.CutPrefix(field, "@"); ok && author != "" {
 				event.Author = author
-				event.DedupeKey = noteDedupeKey(repo, "mr", mrNumber, "system_note", externalID+":"+author)
+				event.PlatformExternalID = externalID + ":" + author
+				event.DedupeKey = noteDedupeKey(repo, "mr", mrNumber, "system_note", event.PlatformExternalID)
 				events = append(events, event)
 			}
 		}

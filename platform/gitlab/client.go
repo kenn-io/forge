@@ -532,12 +532,12 @@ func (c *Client) GetMergeRequest(
 		)
 	}
 	approvals, _, err := c.api.MergeRequestApprovals.GetConfiguration(pid, int64(number), gitlab.WithContext(ctx))
-	if err != nil {
+	if err != nil && !isGitLabNotFound(err) {
 		return platform.MergeRequest{}, c.mapGitLabError("get_merge_request_approvals", err)
 	}
 	normalized := NormalizeDetailedMergeRequest(normalizedRef, mr)
 	// With no required approvals, GitLab can report approved before anyone votes.
-	if approvals.Approved && len(approvals.ApprovedBy) > 0 {
+	if approvals != nil && approvals.Approved && len(approvals.ApprovedBy) > 0 {
 		normalized.ReviewDecision = "approved"
 	}
 	normalized.HeadRepoCloneURL, normalized.HeadRepoCloneURLUnknown, err = c.optionalHeadRepoCloneURL(ctx, normalizedRef, mr.ProjectID, mr.SourceProjectID)

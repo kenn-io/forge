@@ -362,6 +362,22 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 	assert.Empty(mr.HeadRepoCloneURL)
 }
 
+func TestClientGetMergeRequestWithoutApprovalsEndpoint(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v4/projects/42/merge_requests/7" {
+			writeJSON(w, `{"id":1001,"iid":7,"project_id":42,"source_project_id":42}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	mr, err := newTestClient(t, server.URL).GetMergeRequest(t.Context(), projectRef(), 7)
+	require.NoError(t, err)
+	assert.Equal(t, 7, mr.Number)
+	assert.Empty(t, mr.ReviewDecision)
+}
+
 func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

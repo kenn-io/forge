@@ -514,7 +514,6 @@ func (c *Client) ApproveMergeRequest(
 		Author:             author,
 		Summary:            "approved",
 		CreatedAt:          createdAt,
-		DedupeKey:          noteDedupeKey(normalizedRef, "mr", number, "approval", author),
 	}, nil
 }
 

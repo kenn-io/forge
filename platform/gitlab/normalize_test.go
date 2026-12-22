@@ -824,10 +824,13 @@ func TestNormalizeMergeRequestApprovalNotes(t *testing.T) {
 		{ID: 1, System: true, Author: author, Body: "approved this merge request"},
 		{ID: 2, System: true, Author: author, Body: "unapproved this merge request"},
 		{ID: 3, System: true, Author: author, Body: "reset approvals from @alice, @bob, and @dana by pushing to the branch"},
+		{ID: 4, System: true, Author: author, Body: "approved this merge request"},
 	}}})
-	require.Len(t, events, 5)
+	require.Len(t, events, 6)
+	assert.Equal(t, "approved", events[5].Summary)
+	assert.NotEqual(t, events[0].DedupeKey, events[5].DedupeKey)
 	assert.Equal(t, "approved", events[0].Summary)
-	assert.Equal(t, noteDedupeKey(repo, "mr", 7, "approval", "cat"), events[0].DedupeKey)
+	assert.Equal(t, noteDedupeKey(repo, "mr", 7, "system_note", "1"), events[0].DedupeKey)
 	for i, name := range []string{"cat", "alice", "bob", "dana"} {
 		event := events[i+1]
 		assert.Equal(t, "review", event.EventType)
@@ -835,7 +838,7 @@ func TestNormalizeMergeRequestApprovalNotes(t *testing.T) {
 		assert.Equal(t, "DISMISSED", event.Summary)
 		assert.NotEqual(t, events[i].DedupeKey, event.DedupeKey)
 		if i > 0 {
-			assert.Empty(t, event.PlatformExternalID)
+			assert.Equal(t, "3:"+name, event.PlatformExternalID)
 			assert.Zero(t, event.PlatformID)
 		}
 	}

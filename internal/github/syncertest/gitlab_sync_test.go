@@ -296,6 +296,10 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch([]string{"approved", "DISMISSED"}, reviews)
+	reviewRows, err := d.ListActivity(ctx, db.ListActivityOpts{Types: []string{"review"}, Limit: 10})
+	require.NoError(err)
+	require.Len(reviewRows, 1)
+	assert.Equal("cat", reviewRows[0].Author)
 
 	threads, err := d.ListMRReviewThreads(ctx, mr.ID)
 	require.NoError(err)

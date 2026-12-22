@@ -713,19 +713,7 @@ func TestGitLabMutationApprove(t *testing.T) {
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(mr)
-	events, err := database.ListMREvents(ctx, mr.ID)
-	require.NoError(err)
-	reviewSeen := false
-	for _, event := range events {
-		if event.EventType == "review" {
-			reviewSeen = true
-			assert.Equal("ada", event.Author)
-			assert.Equal("approved", event.Summary)
-		}
-	}
-	assert.True(reviewSeen, "approval event was not persisted before the response")
-	// The approval body lives in an upstream note; the background sync after
-	// approve brings it into local events.
+	// Sync imports both the approval system note and the comment.
 	assert.Eventually(func() bool {
 		events, err := database.ListMREvents(ctx, mr.ID)
 		if err != nil {
@@ -735,6 +723,9 @@ func TestGitLabMutationApprove(t *testing.T) {
 		var commentSeen bool
 		for _, event := range events {
 			if event.EventType == "review" {
+				if event.Author != "ada" || event.Summary != "approved" || event.PlatformExternalID != "9101" {
+					return false
+				}
 				reviews++
 			}
 			if event.EventType == "issue_comment" && event.Body == "ship it" {

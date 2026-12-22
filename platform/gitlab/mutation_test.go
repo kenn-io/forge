@@ -530,10 +530,7 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 	// The body lives on the posted note, which sync imports as its own
 	// comment; keeping it off the approval event avoids duplicate text.
 	assert.Empty(event.Body)
-	assert.Equal(
-		"gitlab:gitlab.example.com:group/project:mr:7:approval:ada",
-		event.DedupeKey,
-	)
+	assert.Empty(event.DedupeKey)
 }
 
 func TestGitLabApproveMergeRequestReportsNotePostedWhenApprovalFails(t *testing.T) {

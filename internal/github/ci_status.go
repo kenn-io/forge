@@ -32,11 +32,11 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		return nil, nil
 	}
 	if repoPlatform(repo) == platform.KindGitHub {
-		baseBranch, err := s.storedCIRulesBranch(ctx, repoID, number)
+		stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("get MR #%d: %w", number, err)
 		}
-		result, err := s.fetchGitHubCIStatus(ctx, repo, number, baseBranch, headSHA)
+		result, err := s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(stored), headSHA)
 		if err != nil {
 			return nil, err
 		}
@@ -49,7 +49,7 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		return nil, s.db.UpdateMRCIStatusForHead(
 			ctx, repoID, number, headSHA,
 			result.Status, result.ChecksJSON, ciHasPending(result.ChecksJSON),
-			&result.RequestedAt, baseBranch,
+			&result.RequestedAt, stored,
 		)
 	}
 
@@ -81,7 +81,7 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 	if err := s.db.UpdateMRCIStatusForHead(
 		ctx, repoID, number, headSHA,
 		ciStatus, string(ciJSON), ciHasPending(string(ciJSON)),
-		&requestedAt, "",
+		&requestedAt, nil,
 	); err != nil {
 		return nil, fmt.Errorf("update CI status for MR #%d: %w", number, err)
 	}
@@ -124,11 +124,11 @@ func (s *Syncer) refreshCIStatus(
 	number int,
 	headSHA string,
 ) error {
-	baseBranch, err := s.storedCIRulesBranch(ctx, repoID, number)
+	stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 	if err != nil {
-		return err
+		return fmt.Errorf("get MR #%d: %w", number, err)
 	}
-	result, err := s.fetchGitHubCIStatus(ctx, repo, number, baseBranch, headSHA)
+	result, err := s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(stored), headSHA)
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (s *Syncer) refreshCIStatus(
 	return s.db.UpdateMRCIStatusForHead(
 		ctx, repoID, number, headSHA,
 		result.Status, result.ChecksJSON, ciHasPending(result.ChecksJSON),
-		&result.RequestedAt, baseBranch,
+		&result.RequestedAt, stored,
 	)
 }
 
@@ -208,11 +208,11 @@ func ciRulesBranch(mr *db.MergeRequest) string {
 }
 
 // ciRulesUnread reports a GitHub pull request that changed base or reopened and
-// whose CI no read has observed since. Its pending status says that the base
-// branch's rules are outstanding, whatever its stored checks show, so only a CI
-// read may replace it.
+// whose CI no read has observed since. Its status is pending, or failure when a
+// stored check failed, because the base branch's rules are outstanding, so only a
+// CI read may replace it.
 func ciRulesUnread(mr *db.MergeRequest) bool {
-	return mr.State == db.MergeRequestStateOpen && mr.CIStatus == "pending" && mr.CIObservedAt == nil
+	return mr.State == db.MergeRequestStateOpen && mr.CIStatus != "" && mr.CIObservedAt == nil
 }
 
 // ciStatusOfStoredChecks is the CI status the stored checks give on their own.
@@ -222,14 +222,6 @@ func ciStatusOfStoredChecks(checksJSON string) string {
 		return ""
 	}
 	return deriveCIStatusFromChecks(checks)
-}
-
-func (s *Syncer) storedCIRulesBranch(ctx context.Context, repoID int64, number int) (string, error) {
-	mr, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
-	if err != nil {
-		return "", fmt.Errorf("get MR #%d: %w", number, err)
-	}
-	return ciRulesBranch(mr), nil
 }
 
 func (s *Syncer) fetchGitHubCIStatus(

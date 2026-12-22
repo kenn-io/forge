@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/apiclient"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/db"
+	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/platform"
 )
 
@@ -97,6 +98,7 @@ type autoMergeFixture struct {
 }
 
 type autoMergeFixtureOptions struct {
+	kind         platform.Kind // GitLab when empty
 	allowed      bool
 	mergeableNow bool
 	stateErr     error
@@ -114,6 +116,9 @@ func newAutoMergeFixture(t *testing.T, opts autoMergeFixtureOptions) *autoMergeF
 		RepoPath:      "group/project",
 		Key:           platform.RepositoryIDKey(4242),
 		DefaultBranch: "main",
+	}
+	if opts.kind != "" {
+		ref.Platform = opts.kind
 	}
 	provider := &autoMergeTestProvider{
 		deferredMergeTestProvider: &deferredMergeTestProvider{
@@ -152,7 +157,7 @@ func (f *autoMergeFixture) deferMerge(t *testing.T, body generated.MergePRInputB
 	t.Helper()
 	resp, _ := f.client.HTTP.DeferMergePullOnHostWithResponse(t.Context(), &generated.DeferMergePullOnHostRequestOptions{
 		PathParams: &generated.DeferMergePullOnHostPath{
-			PlatformHost: f.ref.Host, Provider: "gitlab", Owner: f.ref.Owner, Name: f.ref.Name, Number: 7,
+			PlatformHost: f.ref.Host, Provider: string(f.ref.Platform), Owner: f.ref.Owner, Name: f.ref.Name, Number: 7,
 		},
 		Body: &body,
 	})
@@ -234,6 +239,37 @@ func TestDeferMergeHandsOffToProviderAutoMerge(t *testing.T) {
 	assert.False(detail.DeferredMergePending)
 	assert.False(detail.AutoMergeEnabled != nil && *detail.AutoMergeEnabled)
 	assert.Nil(detail.AutoMergeEnabledBy)
+}
+
+// A failed job on the head stays a failure while a GitHub pull request waits for
+// its new base's rules, so nothing hands it to auto-merge in the meantime.
+func TestDeferMergeRefusesAKnownFailureAfterARetarget(t *testing.T) {
+	require := require.New(t)
+	f := newAutoMergeFixture(t, autoMergeFixtureOptions{kind: platform.KindGitHub, allowed: true})
+	mr, err := f.database.GetMergeRequestByRepoIDAndNumber(t.Context(), f.repoID, 7)
+	require.NoError(err)
+	observedAt := mr.UpdatedAt
+	mr.CIStatus, mr.CIObservedAt = "failure", &observedAt
+	mr.CIChecksJSON = mustDeferredMergeChecksJSON(t, []db.CICheck{
+		{App: "GitHub Actions", Name: "build", Status: "completed", Conclusion: "success"},
+		{App: "GitHub Actions", Name: "lint", Status: "completed", Conclusion: "failure"},
+	})
+	_, err = f.database.UpsertMergeRequest(t.Context(), mr)
+	require.NoError(err)
+	mr.BaseBranch = "release/1.x"
+	_, _, accepted, err := f.srv.handler.syncer.CommitMergeRequestParentSnapshot(t.Context(), ghclient.RepoRef{
+		Platform: f.ref.Platform, PlatformHost: f.ref.Host, Owner: f.ref.Owner, Name: f.ref.Name, Key: f.ref.Key,
+	}, mr)
+	require.NoError(err)
+	require.True(accepted)
+
+	head := "head-sha"
+	resp := f.deferMerge(t, generated.MergePRInputBody{Method: "squash", ExpectedHeadSha: &head})
+
+	require.Equal(409, resp.StatusCode, string(resp.Body))
+	assert.Contains(t, string(resp.Body), `"ci_failed"`)
+	assert.Empty(t, f.provider.enableCh)
+	assert.False(t, f.workerQueued(t))
 }
 
 func TestDeferMergeRetryFindsAutoMergeOnAndKeepsWorkspaceDeletion(t *testing.T) {

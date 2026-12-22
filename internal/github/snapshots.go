@@ -58,11 +58,11 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 	return mrID, revision, accepted, err
 }
 
-// holdCIForUnreadRules makes the CI of an open GitHub pull request pending when
-// its base changes or it reopens, and keeps it so until a CI read applies the
-// base's rules (see ciRulesUnread). The checks stay: they ran on the same head. A
-// pull request that closes first settles from them, because rules bind only an
-// open one. Other providers' CI does not depend on the base.
+// holdCIForUnreadRules keeps an open GitHub pull request that changed base or
+// reopened from passing CI until a CI read applies the base's rules (see
+// ciRulesUnread). The checks stay: they ran on the same head. A pull request that
+// closes first settles from them, because rules bind only an open one. Other
+// providers' CI does not depend on the base.
 func (s *Syncer) holdCIForUnreadRules(ctx context.Context, repo RepoRef, mr *db.MergeRequest) error {
 	if repoPlatform(repo) != platform.KindGitHub {
 		return nil
@@ -82,7 +82,11 @@ func (s *Syncer) holdCIForUnreadRules(ctx context.Context, repo RepoRef, mr *db.
 	}
 	reopened := stored.State != db.MergeRequestStateOpen
 	if reopened || stored.BaseBranch != mr.BaseBranch || ciRulesUnread(stored) {
-		mr.CIStatus, mr.CIObservedAt = "pending", nil
+		// A check that failed on this head stays failed under any rules.
+		if mr.CIStatus = ciStatusOfStoredChecks(mr.CIChecksJSON); mr.CIStatus != "failure" {
+			mr.CIStatus = "pending"
+		}
+		mr.CIObservedAt = nil
 	}
 	return nil
 }

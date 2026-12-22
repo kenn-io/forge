@@ -33,7 +33,7 @@ func seedBlockingChecksMR(t *testing.T, mock *mockClient, checksJSON string) (*S
 		RepoID: repoID, PlatformID: 1000, Number: 1,
 		URL: "https://github.com/owner/repo/pull/1", Title: "test PR", Author: "alice",
 		State: "open", HeadBranch: "feature", BaseBranch: "release/1.x",
-		PlatformHeadSHA: blockingChecksHead, CIStatus: "success", CIChecksJSON: checksJSON, MergeableState: "clean",
+		PlatformHeadSHA: blockingChecksHead, CIStatus: "success", CIChecksJSON: checksJSON, CIObservedAt: &now, MergeableState: "clean",
 		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 	})
 	require.NoError(t, err)
@@ -436,7 +436,10 @@ type retarget struct {
 	repoID  int64
 	reads   int   // direct CI reads
 	readErr error // fails the check-run request
-	onRules func()
+	// extraRuns are check runs beside the passing build.
+	extraRuns []*gh.CheckRun
+	onRead    func() // runs during the check-run request
+	onRules   func() // runs during the rules request
 }
 
 var retargetDetailFetchedAt = time.Date(2026, 4, 28, 12, 30, 0, 0, time.UTC)
@@ -447,7 +450,10 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 	mock := &mockClient{
 		listCheckRunsForRefFn: func(context.Context, string, string, string) ([]*gh.CheckRun, error) {
 			f.reads++
-			return passingBuildRun(), f.readErr
+			if f.onRead != nil {
+				f.onRead()
+			}
+			return append(passingBuildRun(), f.extraRuns...), f.readErr
 		},
 		getRequiredChecksFn: func(_ context.Context, _, _, branch string) (platformgithub.RequiredChecks, error) {
 			if f.onRules != nil {
@@ -726,4 +732,90 @@ func TestACIReadInFlightDuringARetargetIsDiscarded(t *testing.T) {
 	assert.Equal("main", mr.BaseBranch)
 	assert.Equal("pending", mr.CIStatus, "the old base's rules do not answer for the new one")
 	assert.Nil(mr.CIObservedAt)
+}
+
+// A failure on the head holds whatever the new base requires, so it stays
+// visible, and the marker still waits for the direct read.
+func TestARetargetKeepsAKnownFailureUntilTheRulesAreRead(t *testing.T) {
+	assert := assert.New(t)
+	lint := &gh.CheckRun{
+		ID: new(int64(2)), Name: new("lint"), Status: new("completed"), Conclusion: new("failure"),
+		CheckSuite: &gh.CheckSuite{ID: new(int64(200))},
+	}
+	f := newRetarget(t, map[string]bool{"main": true})
+	f.extraRuns = []*gh.CheckRun{lint}
+	_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+	require.NoError(t, err)
+	require.Equal(t, "failure", f.row(t).CIStatus)
+
+	f.readErr = errors.New("connection reset")
+	f.bulkSync(t, "main", 14, nil)
+
+	mr := f.row(t)
+	assert.Equal("failure", mr.CIStatus)
+	assert.Nil(mr.CIObservedAt)
+	assert.True(f.detailDue(t))
+
+	// The job passes on a rerun, and only then are the rules read.
+	f.readErr, f.reads, lint.Conclusion = nil, 0, new("success")
+	f.bulkSync(t, "main", 15, nil)
+
+	mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+	assert.Equal("pending", mr.CIStatus)
+	assert.NotNil(mr.CIObservedAt)
+	assert.Contains(checks, "gate")
+	assert.Equal(1, f.reads)
+}
+
+func TestACIReadStartedWhileClosedIsDiscardedAfterAReopen(t *testing.T) {
+	assert := assert.New(t)
+	f := newRetarget(t, map[string]bool{"release/1.x": true})
+	closed := f.row(t)
+	closed.State = db.MergeRequestStateClosed
+	_, _, _, err := f.syncer.CommitMergeRequestParentSnapshot(t.Context(), f.repo, closed)
+	require.NoError(t, err)
+	f.onRead = func() {
+		f.onRead = nil
+		reopened := f.row(t)
+		reopened.State = db.MergeRequestStateOpen
+		_, _, _, err := f.syncer.CommitMergeRequestParentSnapshot(t.Context(), f.repo, reopened)
+		assert.NoError(err)
+	}
+
+	_, err = f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+
+	require.NoError(t, err)
+	mr := f.row(t)
+	assert.Equal(db.MergeRequestStateOpen, mr.State)
+	assert.Equal("pending", mr.CIStatus, "a read of a closed pull request applied no rules")
+	assert.Nil(mr.CIObservedAt)
+}
+
+// The cancelled job already shows why the workflow did not pass, so nothing is
+// left for another read to clear.
+func TestACancelledRequiredWorkflowWithACancelledJobIsNotReread(t *testing.T) {
+	const path = ".github/workflows/gate.yml"
+	mock := &mockClient{
+		checkRuns: []*gh.CheckRun{{
+			ID: new(int64(3)), Name: new("gate"), Status: new("completed"), Conclusion: new("cancelled"),
+			CheckSuite: &gh.CheckSuite{ID: new(int64(300))},
+		}},
+		listAllWorkflowRunsFn: func(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
+			return []*gh.WorkflowRun{{
+				ID: new(int64(30)), WorkflowID: new(int64(4)), CheckSuiteID: new(int64(300)), Event: new("pull_request"),
+				Name: new("Gate"), Path: new(path), Status: new("completed"), Conclusion: new("cancelled"),
+			}}, nil
+		},
+		getRequiredChecksFn: func(context.Context, string, string, string) (platformgithub.RequiredChecks, error) {
+			return platformgithub.RequiredChecks{WorkflowPaths: []string{path}}, nil
+		},
+	}
+	f := &retarget{}
+	f.syncer, f.repo, f.repoID = seedBlockingChecksMR(t, mock, "")
+
+	_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+
+	require.NoError(t, err)
+	assert.Equal(t, "failure", f.row(t).CIStatus)
+	assert.False(t, f.detailDue(t))
 }

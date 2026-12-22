@@ -8,7 +8,6 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/forge/platform"
 )
 
 type repoNumberPathRef struct {
@@ -108,8 +107,8 @@ func (s *Handler) lookupMRID(ctx context.Context, ref repoNumberPathRef) (int64,
 func parseRepoFilter(repo string) (provider, platformHost, owner, name, repoPath string) {
 	repo = strings.Trim(repo, "/ ")
 	if providerPart, hostedPath, ok := strings.Cut(repo, "|"); ok {
-		provider := strings.ToLower(strings.TrimSpace(providerPart))
-		if _, ok := platform.MetadataFor(platform.Kind(provider)); !ok {
+		provider, ok := httpapi.RepoFilterProvider(providerPart)
+		if !ok {
 			return "", "", "", "", ""
 		}
 		parts := strings.Split(strings.Trim(hostedPath, "/ "), "/")

@@ -360,3 +360,15 @@ func ProviderCapabilitiesFromPlatform(caps platform.Capabilities) ProviderCapabi
 		SupportedReviewActions:      reviewActions,
 	}
 }
+
+// RepoFilterProvider returns the stored name of the provider in a repository
+// filter, which can be a short form such as "gl". An empty provider stays empty
+// and matches every provider.
+func RepoFilterProvider(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", true
+	}
+	meta, ok := platform.MetadataFor(platform.Kind(raw))
+	return string(meta.Kind), ok
+}

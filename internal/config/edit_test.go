@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -166,4 +167,24 @@ func TestSaveAgentOrder(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, b+"[[agents]]\ncommand = ['c']\nkey = 'c'\nlabel = 'c'\n"+a, string(data))
+}
+
+func TestSaveQuickActionsAfterMultilinePrompt(t *testing.T) {
+	const a = "[[quick_actions]]\nlabel='A'\nagent='opencode'\nprompt='''\n# Steps\n# done'''\n"
+	const b = "# B\n[[quick_actions]]\nlabel='B'\nagent='opencode'\nprompt='b'\n"
+	path := writeConfig(t, a+b)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.Len(t, cfg.QuickActions, 2)
+	cfg.QuickActions[1].Prompt = "new"
+	require.NoError(t, cfg.Save(path))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, a+strings.Replace(b, "'b'", "'new'", 1), string(data))
+
+	cfg.QuickActions[0], cfg.QuickActions[1] = cfg.QuickActions[1], cfg.QuickActions[0]
+	require.NoError(t, cfg.Save(path))
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, strings.Replace(b, "'b'", "'new'", 1)+a, string(data))
 }

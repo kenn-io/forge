@@ -223,6 +223,7 @@ type statement struct {
 	key        keyPath
 	kind       unstable.Kind
 	start, end int // whole lines, including the final newline
+	lead       int // start of the comment lines directly above
 	section    int // number of key components supplied by the header
 	comments   string
 }
@@ -273,6 +274,11 @@ func statements(data []byte) ([]statement, error) {
 		if i := bytes.IndexByte(data[pos:], '\n'); i >= 0 {
 			s.end = pos + i + 1
 		}
+		floor := 0
+		if len(result) > 0 {
+			floor = result[len(result)-1].end
+		}
+		s.lead = leadStart(data, floor, s.start)
 		result = append(result, s)
 	}
 	if err, ok := errors.AsType[*unstable.ParserError](p.Error()); ok {
@@ -428,8 +434,10 @@ func editValue(line []byte, b any) ([]byte, error) {
 	return []byte(comments(n.Value(), newline(line)) + string(line[:start]) + val + string(line[end:])), nil
 }
 
-func blockStart(data []byte, start int) int {
-	for start > 0 {
+// leadStart stops at floor, the end of the previous statement, because a
+// multiline string there can end with a line that looks like a comment.
+func leadStart(data []byte, floor, start int) int {
+	for start > floor {
 		prev := bytes.LastIndexByte(data[:start-1], '\n') + 1
 		if !bytes.HasPrefix(bytes.TrimSpace(data[prev:start]), []byte("#")) {
 			break
@@ -461,7 +469,7 @@ func (b *rowBlock) deleteStatement(data []byte, pos int, s statement) {
 }
 
 func (b *rowBlock) moveStatement(data []byte, pos int, s statement) {
-	start := max(pos, blockStart(data, s.start))
+	start := max(pos, s.lead)
 	b.rest = append(b.rest, data[pos:start]...)
 	b.row = append(b.row, data[start:s.end]...)
 }
@@ -481,7 +489,7 @@ func rowBlocks(data []byte, ss []statement, key keyPath, matches []int) []rowBlo
 			continue
 		}
 		if len(s.key) == len(key) && s.kind == unstable.ArrayTable {
-			s.start = blockStart(data, s.start)
+			s.start = s.lead
 			blocks = append(blocks, rowBlock{statement: s})
 		}
 		if len(blocks) > 0 {

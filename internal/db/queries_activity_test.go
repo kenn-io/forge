@@ -878,6 +878,67 @@ func TestListActivityOrdersTiedBranchCommitsByRecency(t *testing.T) {
 	}
 }
 
+func TestListActivityKeepsTiedBranchesWhenAnotherIsIndexedAgain(t *testing.T) {
+	t.Parallel()
+	base := baseTime()
+
+	for _, tc := range []struct {
+		name                    string
+		otherRepo               bool
+		firstBranch, lastBranch string
+	}{
+		{name: "two repositories", otherRepo: true, firstBranch: "main", lastBranch: "main"},
+		{name: "two branches of one repository", firstBranch: "main", lastBranch: "develop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			lastRepo := insertTestRepo(t, d, "alice", "alpha")
+			firstRepo := lastRepo
+			if tc.otherRepo {
+				firstRepo = insertTestRepo(t, d, "alice", "beta")
+			}
+			// Each call stores a branch as a later sync does, above every earlier order.
+			var order int64
+			index := func(repoID int64, branch string, shas ...string) {
+				order += 1000
+				var commits []BranchCommit
+				for i, sha := range shas {
+					commit := testBranchCommit(repoID, branch, sha, sha, base)
+					commit.ObservedOrder = order - int64(i)
+					commits = append(commits, commit)
+				}
+				require.NoError(d.UpsertBranchCommits(ctx, commits))
+			}
+			index(lastRepo, tc.lastBranch, "a2", "a1", "a0")
+			index(firstRepo, tc.firstBranch, "b1", "b0")
+
+			var visited []string
+			page := ListActivityOpts{Limit: 1}
+			for {
+				items, err := d.ListActivity(ctx, page)
+				require.NoError(err)
+				if len(items) == 0 {
+					break
+				}
+				last := items[0]
+				visited = append(visited, last.CommitSHA)
+				require.LessOrEqual(len(visited), 5, "%v", visited)
+				page.BeforeTime, page.BeforeSource, page.BeforeSourceID = &last.CreatedAt, last.Source, last.SourceID
+				// Index the branch that this page did not come from.
+				if strings.HasPrefix(last.CommitSHA, "b") {
+					index(lastRepo, tc.lastBranch, "a2", "a1", "a0")
+				} else {
+					index(firstRepo, tc.firstBranch, "b1", "b0")
+				}
+			}
+			assert.Equal(t, []string{"b1", "b0", "a2", "a1", "a0"}, visited)
+		})
+	}
+}
+
 func TestActivityCursorsBoundTiedBranchCommits(t *testing.T) {
 	t.Parallel()
 	base := baseTime()
@@ -902,8 +963,11 @@ func TestActivityCursorsBoundTiedBranchCommits(t *testing.T) {
 			ctx := t.Context()
 			repoID := insertTestRepo(t, d, "alice", "alpha")
 			var commits []BranchCommit
-			for _, sha := range []string{"v3", "v2", "v1", "v0"} {
-				commits = append(commits, testBranchCommit(repoID, "main", sha, sha, base))
+			for i, sha := range []string{"v3", "v2", "v1", "v0"} {
+				commit := testBranchCommit(repoID, "main", sha, sha, base)
+				// Orders come from the local clock, so they are negative when it is before 1970.
+				commit.ObservedOrder = -int64(i + 1)
+				commits = append(commits, commit)
 			}
 			require.NoError(d.UpsertBranchCommits(ctx, commits))
 			var cursorID int64

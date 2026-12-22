@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -724,35 +723,35 @@ func aliasActivitySelect(arm string, includeSearchCommitAuthor bool) string {
 	return arm[:exprStart] + strings.Join(aliased, ", ") + arm[fromIdx:]
 }
 
-// activityCursorCondition bounds rows by a cursor in the order activityEventsQuery
-// sorts them. idOp compares the row the cursor names. A branch commit's order is
-// read from its row because indexing the branch again rewrites it. When retention
-// has deleted that row, every tied branch commit matches, so none is lost.
+// activityEventOrder is the feed order. Tied branch commits sort by repository
+// and branch, which indexing a branch again does not change, and then by the
+// first-parent order that sync stored. source_order is zero for other sources.
+const activityEventOrder = "created_at DESC, source DESC, " +
+	"CASE source WHEN 'bc' THEN repo_id END DESC, CASE source WHEN 'bc' THEN branch_name END DESC, " +
+	"source_order DESC, source_id DESC"
+
+// activityCursorCondition bounds rows by a cursor in activityEventOrder. idOp
+// compares the row the cursor names. A branch commit's place is read from its row
+// because indexing the branch again rewrites its order. When retention has deleted
+// that row, every tied branch commit matches, so none is lost.
 func activityCursorCondition(
 	op, idOp string, at time.Time, source string, sourceID int64, args *[]any,
 ) string {
-	*args = append(*args, at, at, source, source)
-	order := "0"
+	*args = append(*args, at, at, source, source, sourceID)
+	tied := "source_id " + idOp + " ?"
 	if source == "bc" {
-		deleted := "0"
-		if op == "<" {
-			deleted = strconv.FormatInt(math.MaxInt64, 10)
-		}
-		order = "COALESCE((SELECT observed_order FROM forge_branch_commits WHERE id = ?), " + deleted + ")"
 		*args = append(*args, sourceID)
+		tied = "((repo_id, branch_name, source_order, source_id) " + idOp +
+			" (SELECT repo_id, branch_name, observed_order, id FROM forge_branch_commits WHERE id = ?)" +
+			" OR NOT EXISTS (SELECT 1 FROM forge_branch_commits WHERE id = ?))"
 	}
-	*args = append(*args, sourceID)
 	return fmt.Sprintf(
-		"(created_at %[1]s ? OR (created_at = ? AND "+
-			"(source %[1]s ? OR (source = ? AND (source_order, source_id) %[2]s (%[3]s, ?)))))",
-		op, idOp, order)
+		"(created_at %[1]s ? OR (created_at = ? AND (source %[1]s ? OR (source = ? AND %[2]s))))", op, tied)
 }
 
-// activityEventsQuery sorts tied branch commits by the first-parent order that
-// sync stored. source_order is zero for every other source.
 func activityEventsQuery(opts ListActivityOpts) (string, []any) {
 	from, args := activityEventsFrom(opts)
-	return from + " ORDER BY created_at DESC, source DESC, source_order DESC, source_id DESC LIMIT ?", append(args, activityLimit(opts.Limit))
+	return from + " ORDER BY " + activityEventOrder + " LIMIT ?", append(args, activityLimit(opts.Limit))
 }
 
 // activityEventCursorWithQueryer returns the cursor of the newest event the
@@ -876,7 +875,7 @@ func queryActivityWithQueryer(
 		           ), '')
 		           WHEN page.source = 'bc' AND page.platform = 'github' THEN %[5]s ELSE '' END AS commit_author
 		FROM page
-		ORDER BY created_at DESC, source DESC, source_order DESC, source_id DESC`,
+		ORDER BY `+activityEventOrder,
 		fromSQL, prActivityAtExpr("p"), issueActivityAtExpr("i"),
 		activityPRCommitIdentitySQL(),
 		activityBranchCommitIdentitySQL("page.repo_id", "page.commit_sha", "CASE WHEN page.author_name != '' THEN NULLIF(ce.author, '') END", "''"))

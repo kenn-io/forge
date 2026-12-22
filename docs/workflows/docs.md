@@ -59,8 +59,9 @@ disk.
 
 Docs never overwrites an existing destination during create or rename. If a
 file changed or disappeared on disk after you opened it, **Save** writes nothing
-and keeps your text in the editor. Copy your text, select **Cancel** to load the
-current file, then select **Edit** and combine the two.
+and keeps your text in the editor. Copy your text, then select **Cancel**. If
+the current file loads, select **Edit** and combine the two. If the file is
+gone, create a new file and paste your text into it.
 
 A change that another program or a Git pull makes in the instant between
 **Save**'s check and its write can still be lost.

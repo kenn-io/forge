@@ -10,7 +10,7 @@ import { createMockDocsBackend } from "./docsTestBackend";
 import { flattenTreePaths } from "./folderTreePaths";
 
 const unsavedNotice = "Unsaved changes — Save or Cancel before navigating.";
-const changedOnDisk = "Not saved: file changed on disk. Copy your text, then Cancel to reload.";
+const refusedSave = "Not saved: file on disk differs or is gone. Copy your text, then Cancel.";
 
 // Both folders hold a README.md, so a draft shown under or saved to the wrong
 // folder cannot be told apart by file name alone.
@@ -185,16 +185,39 @@ describe("docs drafts (browser)", () => {
     await type("Water plants. ");
     await button("Save").click();
 
-    await expect.element(page.getByText(changedOnDisk)).toBeVisible();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
     expect(editorText()).toBe("Water plants. Notes body.");
     await expect.element(button("Save")).toBeEnabled();
     await button("Save").click();
-    await expect.element(page.getByText(changedOnDisk)).toBeVisible();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
     expect(await readText(backend, "notes", "README.md")).toBe("Notes body. Call the bank.");
 
     await button("Cancel").click();
     await expect.element(page.getByText("Notes body. Call the bank.")).toBeVisible();
     await expect.element(button("Edit")).toBeEnabled();
+  });
+
+  it("lets a refused draft be put back in a new file after its file was deleted", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const backend = createBackend();
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    await backend.deleteFile("notes", "README.md");
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    expect(editorText()).toBe("Water plants. Notes body.");
+
+    await button("Cancel").click();
+    await expect.poll(() => document.querySelector(".cm-content")).toBeNull();
+    await button("New file").click();
+    await page.getByRole("dialog").getByRole("textbox").fill("README.md");
+    await button("Create").click();
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("");
+    await type("Water plants. Notes body.");
+    await button("Save").click();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await readText(backend, "notes", "README.md")).toBe("Water plants. Notes body.");
   });
 
   it("ignores Escape while a save is running", async () => {
@@ -328,7 +351,7 @@ describe("docs drafts (browser)", () => {
       await expect.poll(() => pending.length).toBe(2);
       pending[1]!.resolve();
       if (responseLost) {
-        await expect.element(page.getByText(changedOnDisk)).toBeVisible();
+        await expect.element(page.getByText(refusedSave)).toBeVisible();
         expect(editorText()).toBe("Notes body.");
         expect(await readText(backend, "notes", "README.md")).toBe("First. Notes body.");
         return;

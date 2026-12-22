@@ -896,10 +896,12 @@
           if (failure instanceof DocsMutationStateUncertainError && failure.requestFailure !== null) {
             docContent = null;
           }
-          // Refused: the draft stays, and Cancel loads the file as it is now.
+          // Refused: the draft stays, and Cancel loads the file if it still
+          // exists. The difference may be this editor's own earlier save
+          // whose response was lost, so the message names no cause.
           if (failure instanceof DocsRequestError && failure.code === "conflict") {
             docContent = null;
-            saveError = "Not saved: file changed on disk. Copy your text, then Cancel to reload.";
+            saveError = "Not saved: file on disk differs or is gone. Copy your text, then Cancel.";
             return;
           }
           const message = describeFileError(failure, "Failed to save");
@@ -1069,6 +1071,9 @@
           if (reconciliation !== null) applyTreeReconciliation(folderID, reconciliation);
           newFileOpen = false;
           if (route.folder === folderID) {
+            // Recreating the open doc after it was deleted leaves the route
+            // as it was, so nothing else would load the new file.
+            if (route.doc === name && !editing) loadDoc(folderID, name);
             onRouteChange({ mode: "docs", folder: folderID, doc: name });
           }
         },

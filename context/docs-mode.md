@@ -47,7 +47,7 @@ filesystem operations, search, and git pull/publish behavior.
   (`internal/docs/folder.go::Registry.WriteFile`). The check and write exclude
   other Forge file writes, not other programs or a git pull.
 - A refused save keeps the draft and its original digest, so another save is
-  refused too; Cancel loads the current file.
+  refused too; Cancel loads the current file, if it still exists.
 - Docs mutations keep origin/CSRF checks, and file writes stay JSON-wrapped,
   not raw markdown.
 - Blob responses stay binary rather than being modeled as JSON.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,17 +52,17 @@ func WorktreeDivergenceFromRef(
 }
 
 func worktreeDivergenceFrom(
-	ctx context.Context, dir, base string,
+	ctx context.Context, dir, base string, gitOptions ...string,
 ) (Divergence, bool, error) {
 	if dir == "" {
 		return Divergence{}, false, errors.New("empty worktree dir")
 	}
 
-	cmd := workspaceGitCommand(
-		ctx, dir,
+	args := append(slices.Clone(gitOptions),
 		"rev-list", "--left-right", "--count",
 		base+"...HEAD",
 	)
+	cmd := workspaceGitCommand(ctx, dir, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

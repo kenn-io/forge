@@ -118,7 +118,10 @@ The right-hand panel has buttons for:
 
 You can launch another shell, ACP chat, T3 Code thread (when T3 Code is running
 on the same host; see [T3 Code](../configuration.md#t3-code)), or terminal
-agent from the workspace header. Terminal sessions keep running under tmux or
+agent from the workspace header. With T3 Code v0.1.16 or later, selecting
+**Add to chat** on a pull request or issue comment inserts a comment chip (up
+to 16,000 characters) into the last focused T3 Code chat's draft without
+sending it. Terminal sessions keep running under tmux or
 [Rex](../configuration.md#rex-workspaces) when you leave the page, reload the
 browser, or attach from another terminal.
 
@@ -222,7 +225,8 @@ follow an agent keep following it.
   create Forge workspaces.
 - Forge finds `t3` in T3 Code's data folder (`~/.t3`, or `$T3CODE_HOME`), so
   the desktop app's command works without being on the daemon's `PATH`. On
-  Windows, `t3` must be on the daemon's `PATH`.
+  Windows, Forge checks T3 Code's versioned runtime binary (`t3.exe`),
+  `<home>\bin\t3.cmd`, `PATH`, and `%USERPROFILE%\.local\bin\t3.cmd`.
 - In any other terminal, the chat is read-only until the agent exits.
 - Claude and Codex conversations show while the agent runs. Other agents' chats
   stay empty until the agent exits and Forge loads the session.

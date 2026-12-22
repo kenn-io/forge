@@ -349,11 +349,15 @@ func verifyReviewSuggestionReplacement(body, replacement string) (string, error)
 }
 
 type markdownFence struct {
+	indent int
 	marker byte
 	length int
 	info   string
 }
 
+// markdownSuggestionReplacements returns the lines of each suggestion fence as
+// GitHub reads them. A fence holding one blank line gives the same empty
+// replacement as an empty fence, because GitHub deletes the lines for both.
 func markdownSuggestionReplacements(body string) []string {
 	if body == "" {
 		return nil
@@ -374,10 +378,29 @@ func markdownSuggestionReplacements(body string) []string {
 			lineIndex = closeIndex + 1
 			continue
 		}
-		replacements = append(replacements, strings.Join(lines[lineIndex+1:closeIndex], "\n"))
+		content := lines[lineIndex+1 : closeIndex]
+		for i, line := range content {
+			content[i] = trimMarkdownFenceIndent(line, fence.indent)
+		}
+		replacements = append(replacements, strings.Join(content, "\n"))
 		lineIndex = closeIndex + 1
 	}
 	return replacements
+}
+
+// trimMarkdownFenceIndent removes up to indent columns, the indentation of the
+// opening fence, from a content line. A tab reaches column 4, so a tab that
+// crosses the indent leaves its remaining columns as spaces.
+func trimMarkdownFenceIndent(line string, indent int) string {
+	for i := range indent {
+		if strings.HasPrefix(line[i:], "\t") {
+			return strings.Repeat(" ", 4-indent) + line[i+1:]
+		}
+		if !strings.HasPrefix(line[i:], " ") {
+			return line[i:]
+		}
+	}
+	return line[indent:]
 }
 
 func closingMarkdownFenceIndex(lines []string, openIndex int, fence markdownFence) int {
@@ -402,6 +425,7 @@ func markdownFenceContent(line string) (string, bool) {
 }
 
 func openingMarkdownFence(line string) (markdownFence, bool) {
+	indent := len(line) - len(strings.TrimLeft(line, " "))
 	line, ok := markdownFenceContent(line)
 	if !ok {
 		return markdownFence{}, false
@@ -421,6 +445,7 @@ func openingMarkdownFence(line string) (markdownFence, bool) {
 		return markdownFence{}, false
 	}
 	return markdownFence{
+		indent: indent,
 		marker: marker,
 		length: length,
 		info:   strings.TrimSpace(line[length:]),

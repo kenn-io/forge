@@ -100,6 +100,10 @@ func configureGitForTests(root string) error {
 	if err := setEnv(map[string]string{
 		"HOME":            root,
 		"XDG_CONFIG_HOME": xdgConfigHome,
+		// A mise shim looks for its tools under HOME. Without these it installs
+		// them again into the empty one and runs the developer's install hooks.
+		"MISE_AUTO_INSTALL": "false",
+		"MISE_NO_HOOKS":     "1",
 	}); err != nil {
 		return err
 	}

@@ -162,6 +162,23 @@ describe("RepoBrowserFeature", () => {
     await screen.findByRole("button", { name: "src/app.py" });
   });
 
+  it("keeps the file filter when a link jumps to a heading in the shown file", async () => {
+    const onRouteChange = vi.fn();
+    render(RepoBrowserFeature, {
+      props: { client: testClient({ readme: "[jump](#install)\n\n## Install\n" }), route, onRouteChange },
+    });
+    const link = await screen.findByRole("link", { name: "jump" });
+    const filter = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter files" });
+    await fireEvent.input(filter, { target: { value: "readme" } });
+
+    await fireEvent.click(link);
+
+    await waitFor(() =>
+      expect(onRouteChange).toHaveBeenLastCalledWith(expect.objectContaining({ anchor: "install" }), undefined),
+    );
+    expect(filter.value).toBe("readme");
+  });
+
   it("does not ask the file tree to reveal a path picked in the tree", async () => {
     const onRouteChange = vi.fn();
     render(RepoBrowserFeature, { props: { client: testClient(), route, onRouteChange } });

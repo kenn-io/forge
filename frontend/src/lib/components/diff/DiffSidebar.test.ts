@@ -139,7 +139,7 @@ describe("DiffSidebar", () => {
     expect(treeRoot()?.querySelector('[data-item-path="docs/guide.md"]')).toBeNull();
   });
 
-  it("expands a collapsed folder when it is revealed", async () => {
+  it.each(["src", "src/app.ts"])("opens the collapsed folder when %s is revealed", async (selectedPath) => {
     const entries = [{ path: "docs/guide.md" }, { path: "src/app.ts" }];
     const { rerender } = render(PierreFileTree, {
       props: { files: null, entries, selectedPath: "docs/guide.md", selectedPathRevealKey: 0 },
@@ -149,7 +149,7 @@ describe("DiffSidebar", () => {
     await fireEvent.click(treeRoot()!.querySelector<HTMLElement>("[data-item-type='folder'][data-item-path^='src']")!);
     await waitFor(() => expect(treeRoot()?.querySelector('[data-item-path="src/app.ts"]')).toBeNull());
 
-    await rerender({ files: null, entries, selectedPath: "src", selectedPathRevealKey: 1 });
+    await rerender({ files: null, entries, selectedPath, selectedPathRevealKey: 1 });
 
     await findTreeItem("src/app.ts");
   });

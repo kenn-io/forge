@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
@@ -242,7 +243,7 @@ func TestDeleteKeepingCommits(t *testing.T) {
 		arrange    func(*testing.T, localCommitsFixture, *workspace.Workspace)
 		opts       workspace.DeleteOptions
 		branchKept bool
-		blocker    string
+		refusal    string
 	}{
 		{name: "no commits of its own", arrange: func(*testing.T, localCommitsFixture, *workspace.Workspace) {}, opts: keep},
 		{name: "unpushed commit", arrange: branchAhead, opts: keep, branchKept: true},
@@ -279,11 +280,55 @@ func TestDeleteKeepingCommits(t *testing.T) {
 			},
 		},
 		{
-			name: "commit on a detached HEAD", opts: keep, branchKept: true, blocker: "no branch holds the commits on its detached HEAD: 1",
+			name: "commit on a detached HEAD", opts: keep, branchKept: true,
+			refusal: "this workspace's detached HEAD has commits that no branch holds",
 			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
 				t.Helper()
 				gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")
 				commitFiles(t, ws.WorktreePath, "one")
+			},
+		},
+		{
+			// Popping the stash later would drop the last ref to the commit.
+			name: "commit under a stash", opts: keep, branchKept: true,
+			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				commitFiles(t, ws.WorktreePath, "one")
+				stashEdit(t, ws.WorktreePath)
+			},
+		},
+		{
+			name: "confirmed delete with a stash",
+			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				stashEdit(t, ws.WorktreePath)
+			},
+		},
+		{
+			// The checkout looks clean while Git keeps the edit in its own files.
+			name: "paused rebase holding an autostash", opts: keep, branchKept: true,
+			refusal: "a rebase is in progress in this workspace",
+			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				commitFiles(t, ws.WorktreePath, "one")
+				require.NoError(t, os.WriteFile(filepath.Join(ws.WorktreePath, trackedFile(t, ws.WorktreePath)), []byte("edit\n"), 0o644))
+				_, _, err := gitsafe.Runner().Run(t.Context(), ws.WorktreePath, nil,
+					"rebase", "--autostash", "--exec", "false", "HEAD~1")
+				require.Error(t, err)
+				require.Empty(t, gitfixture.Run(t, ws.WorktreePath, "status", "--porcelain"))
+			},
+		},
+		{
+			name: "merge not committed yet", opts: keep, branchKept: true,
+			refusal: "a merge is in progress in this workspace",
+			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
+				t.Helper()
+				gitfixture.Run(t, ws.WorktreePath, "branch", "side", "HEAD")
+				gitfixture.Run(t, ws.WorktreePath, "checkout", "side")
+				gitfixture.Run(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "side")
+				gitfixture.Run(t, ws.WorktreePath, "checkout", "agent")
+				gitfixture.Run(t, ws.WorktreePath, "merge", "--no-ff", "--no-commit", "side")
+				require.Empty(t, gitfixture.Run(t, ws.WorktreePath, "status", "--porcelain"))
 			},
 		},
 	} {
@@ -300,7 +345,12 @@ func TestDeleteKeepingCommits(t *testing.T) {
 				return nil
 			})
 
-			require.NoError(err)
+			if tt.refusal == "" {
+				require.NoError(err)
+			} else {
+				require.ErrorContains(err, tt.refusal)
+			}
+			require.Empty(blockers, "nothing is reported as an uncommitted change")
 			refs := string(gitfixture.Run(t, f.repo, "for-each-ref", "--format=%(objectname)", "refs/heads/agent"))
 			if tt.branchKept {
 				require.Equal(tip, strings.TrimSpace(refs))
@@ -309,19 +359,29 @@ func TestDeleteKeepingCommits(t *testing.T) {
 			}
 			stored, err := f.manager.Get(t.Context(), ws.ID)
 			require.NoError(err)
-			if tt.blocker == "" {
-				require.Empty(blockers)
+			if tt.refusal == "" {
 				require.Nil(stored)
 				require.NoDirExists(ws.WorktreePath)
 				return
 			}
-			require.Len(blockers, 1)
-			require.Contains(blockers[0], tt.blocker)
 			require.False(stopped, "a refused delete stops no session")
 			require.NotNil(stored)
 			require.DirExists(ws.WorktreePath)
 		})
 	}
+}
+
+func trackedFile(t *testing.T, dir string) string {
+	t.Helper()
+	files := strings.Fields(string(gitfixture.Run(t, dir, "ls-files")))
+	require.NotEmpty(t, files)
+	return files[0]
+}
+
+func stashEdit(t *testing.T, dir string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, trackedFile(t, dir)), []byte("edit\n"), 0o644))
+	gitfixture.Run(t, dir, "stash")
 }
 
 // storePullHead links ws to a merged pull request with the given head.

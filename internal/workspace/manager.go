@@ -3443,6 +3443,9 @@ func (m *Manager) addIssueWorktree(
 		}
 		return workspaceBranch, nil
 	}
+	if exists && ws.WorkspaceBranch == workspaceBranchUnknown {
+		return "", fmt.Errorf("branch %q already exists and may hold commits from an earlier workspace; rename or delete that branch, then retry setup", workspaceBranch)
+	}
 	startRef := workspaceStartRef(ws, gitDir.remote)
 	if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, BaseRef: startRef, Mode: managed.CheckoutNewBranch}, nil); err != nil {
 		return "", err
@@ -3633,8 +3636,8 @@ type DeleteOptions struct {
 	Force bool
 	// KeepCommits is for deletions nobody confirmed against the workspace's
 	// commits. The delete keeps a branch it would otherwise remove when that
-	// would leave commits unreachable, and keeps the whole workspace when a
-	// detached HEAD holds them.
+	// would leave commits unreachable. It fails, keeping the workspace, when a
+	// detached HEAD holds them or a rebase or merge is in progress.
 	KeepCommits bool
 }
 
@@ -3669,8 +3672,8 @@ func (m *Manager) DeleteWithOptions(
 			return nil, fmt.Errorf("find workspace repository: %w", err)
 		}
 		if ok {
-			if _, blockers := m.commitsAtRisk(ctx, repository, ws); len(blockers) > 0 {
-				return blockers, nil
+			if _, err := m.keepBranchOnDelete(ctx, repository, ws); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -3917,9 +3920,9 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 	return m.withRepoLockForGitDir(ctx, gitDir, func(scope *worktree.Scope) error {
 		branches := workspaceRemovalBranches(ws, ws.WorkspaceBranch)
 		if keepCommits {
-			keepBranch, blockers := m.commitsAtRisk(ctx, gitDir, ws)
-			if len(blockers) > 0 {
-				return &dirtyWorktreeError{files: blockers}
+			keepBranch, err := m.keepBranchOnDelete(ctx, gitDir, ws)
+			if err != nil {
+				return err
 			}
 			if keepBranch && len(branches) > 0 {
 				slog.Info("keeping the branch of a deleted workspace: nothing else is known to hold its commits",

@@ -92,7 +92,8 @@ func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
 	before, _, err := gitRefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)
 	require.NoError(err)
 	_, _, err = mgr.addWorktree(t.Context(), workspaceGitDir{path: clone, remote: originRemoteName}, ws, workspaceGitFetchOptions{})
-	require.Error(err, "initial setup must not adopt a colliding user branch")
+	require.ErrorContains(err, "rename or delete that branch, then retry setup",
+		"initial setup must not adopt a colliding user branch")
 	_, err = mgr.Delete(t.Context(), ws.ID, true, nil)
 	require.NoError(err)
 	after, _, err := gitRefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)

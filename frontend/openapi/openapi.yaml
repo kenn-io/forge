@@ -11819,6 +11819,8 @@ components:
           type: array
         name:
           type: string
+        repo:
+          $ref: "#/components/schemas/RepoRefResponse"
         repo_name:
           type: string
         repo_owner:
@@ -11826,6 +11828,7 @@ components:
       required:
         - id
         - name
+        - repo
         - repo_owner
         - repo_name
         - health
@@ -31411,10 +31414,12 @@ paths:
     get:
       operationId: list-stacks
       parameters:
-        - explode: false
+        - description: Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host.
+          explode: false
           in: query
           name: repo
           schema:
+            description: Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host.
             type: string
       responses:
         "200":

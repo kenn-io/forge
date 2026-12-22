@@ -381,7 +381,7 @@ type githubStateInput struct {
 type githubStateOutput = httpapi.BodyOutput[httpapi.GithubStateOutputBody]
 
 type listStacksInput struct {
-	Repo string `query:"repo"`
+	Repo string `query:"repo" doc:"Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host."`
 }
 
 type listStacksOutput = httpapi.BodyOutput[[]stackResponse]
@@ -3075,8 +3075,9 @@ func (s *Handler) listStacks(ctx context.Context, input *listStacksInput) (*list
 		out = append(out, stackResponse{
 			ID:        st.ID,
 			Name:      st.Name,
-			RepoOwner: st.RepoOwner,
-			RepoName:  st.RepoName,
+			Repo:      s.repoRefFromRepo(st.Repo),
+			RepoOwner: st.Repo.Owner,
+			RepoName:  st.Repo.Name,
 			Health:    computeStackHealth(members),
 			Members:   toStackMemberResponses(members),
 		})

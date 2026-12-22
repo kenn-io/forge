@@ -999,6 +999,49 @@ func TestAPIListStacksFiltersRepository(t *testing.T) {
 	}
 }
 
+func TestAPIListStacksIdentifiesRepository(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database := setupTestServer(t)
+	client := setupTestClient(t, srv)
+	want := map[string]int64{}
+	for filter, identity := range map[string]db.RepoIdentity{
+		"gitlab|one.example.test/demo/widget":       {Platform: "gitlab", PlatformHost: "one.example.test", Owner: "demo", Name: "widget"},
+		"gitlab|two.example.test:8443/demo/widget":  {Platform: "gitlab", PlatformHost: "two.example.test:8443", Owner: "demo", Name: "widget"},
+		"gitlab|one.example.test/Demo/Tools/Widget": {Platform: "gitlab", PlatformHost: "one.example.test", Owner: "Demo/Tools", Name: "Widget", RepoPath: "Demo/Tools/Widget"},
+	} {
+		repoID, err := reposeed.Seed(t.Context(), database, identity)
+		require.NoError(t, err)
+		require.NoError(t, database.UpdateRepoProviderObservation(t.Context(), repoID,
+			db.RepoProviderMetadata{DefaultBranch: "trunk", Private: new(true)}, nil, nil))
+		prID := serverfake.SeedPRForRepo(t, database, repoID, identity.PlatformHost, identity.Owner, identity.Name, 7)
+		stackID, err := database.UpsertStack(t.Context(), repoID, 7, "topic", false)
+		require.NoError(t, err)
+		require.NoError(t, database.ReplaceStackMembers(t.Context(), stackID, []db.StackMember{{MergeRequestID: prID, Position: 1}}))
+		want[filter] = stackID
+	}
+
+	list := func(filter *string) []generated.StackResponse {
+		resp, err := client.HTTP.ListStacksWithResponse(t.Context(), &generated.ListStacksRequestOptions{Query: &generated.ListStacksQuery{Repo: filter}})
+		require.NoError(t, err)
+		require.NotNil(t, resp.JSON200)
+		return *resp.JSON200
+	}
+	got := map[string]int64{}
+	for _, stack := range list(nil) {
+		filter := stack.Repo.Provider + "|" + stack.Repo.PlatformHost + "/" + stack.Repo.RepoPath
+		got[filter] = stack.ID
+		assert.Equal(t, stack.RepoOwner, stack.Repo.Owner)
+		assert.Equal(t, stack.RepoName, stack.Repo.Name)
+		assert.Equal(t, new("trunk"), stack.Repo.DefaultBranch)
+		assert.Equal(t, new(true), stack.Repo.Private)
+
+		found := list(&filter)
+		require.Len(t, found, 1, filter)
+		assert.Equal(t, stack, found[0])
+	}
+	assert.Equal(t, want, got)
+}
+
 func TestAPIListStacks_Empty(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

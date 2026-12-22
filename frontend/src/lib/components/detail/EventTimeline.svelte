@@ -72,6 +72,7 @@
     reviewThreadLineLabel,
     type ReviewThread,
   } from "../diff/review-thread-context.js";
+  import { canonicalProvider } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
   interface Props {
@@ -1091,7 +1092,8 @@
     const owner = metadataString(metadata, "source_owner");
     const name = metadataString(metadata, "source_repo");
     const number = metadataNumber(metadata, "source_number");
-    const reference = owner && name && number !== null ? `${owner}/${name}#${number}` : null;
+    const prefix = canonicalProvider(provider ?? "") === "gitlab" && metadataString(metadata, "source_type") === "PullRequest" ? "!" : "#";
+    const reference = owner && name && number !== null ? `${owner}/${name}${prefix}${number}` : null;
 
     if (title && reference) return `${title} ${reference}`;
     return title ?? fallback;

@@ -3172,6 +3172,34 @@ describe("EventTimeline", () => {
     assert(screen.getByText("2h ago")).toBeTruthy();
   });
 
+  it.each([
+    ["gitlab", "compact"],
+    ["gitlab", "normal"],
+    ["gl", "normal"],
+  ] as const)("labels GitLab merge requests with ! for %s in %s mode", (provider, activityViewMode) => {
+    renderTimeline({
+      props: {
+        provider,
+        activityViewMode,
+        events: [
+          makeEvent({
+            EventType: "cross_referenced",
+            Summary: "Referenced from team/dev/tools#42",
+            MetadataJSON: JSON.stringify({
+              source_type: "PullRequest",
+              source_owner: "team/dev",
+              source_repo: "tools",
+              source_number: 42,
+              source_title: "Fix build",
+            }),
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("link", { name: "Fix build team/dev/tools!42" })).toBeTruthy();
+  });
+
   it("keeps compact cross-reference summaries navigable", () => {
     renderTimeline({
       props: {

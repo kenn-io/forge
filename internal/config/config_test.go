@@ -2327,27 +2327,28 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 }
 
 func TestLoadGitLabDottedGroupRoundTrip(t *testing.T) {
+	const hosted = `platform_host = "gitlab.example.com"
+`
 	for _, tc := range []struct{ fields, owner string }{
-		{`repo_path = "demo.v2/sub/team/widget"`, "demo.v2/sub/team"},
-		{`repo_path = "demo.v2/sub/widget"`, "demo.v2/sub"},
+		{hosted + `repo_path = "demo.v2/sub/team/widget"`, "demo.v2/sub/team"},
+		{hosted + `repo_path = "demo.v2/sub/widget"`, "demo.v2/sub"},
+		{hosted + `owner = "demo.v2/sub/team"
+name = "widget"`, "demo.v2/sub/team"},
+		{`owner = "demo.v2/sub"
+name = "widget"`, "demo.v2/sub"},
 		{`owner = "demo.v2/sub/team"
 name = "widget"`, "demo.v2/sub/team"},
+		{hosted + `owner = "gitlab.example.com:443/group/widget"`, "group"},
 	} {
 		t.Run(tc.fields, func(t *testing.T) {
-			path := writeConfig(t, `
+			cfg, saved := roundTripConfigString(t, `
 [[repos]]
 platform = "gitlab"
-platform_host = "gitlab.example.com"
 `+tc.fields)
-			cfg, err := Load(path)
-			require.NoError(t, err)
-			assert.Equal(t, tc.owner, cfg.Repos[0].Owner)
-			assert.Equal(t, "widget", cfg.Repos[0].Name)
-			require.NoError(t, cfg.Save(path))
-			cfg, err = Load(path)
-			require.NoError(t, err)
-			assert.Equal(t, tc.owner, cfg.Repos[0].Owner)
-			assert.Equal(t, "widget", cfg.Repos[0].Name)
+			for _, c := range []*Config{cfg, saved} {
+				assert.Equal(t, tc.owner, c.Repos[0].Owner)
+				assert.Equal(t, "widget", c.Repos[0].Name)
+			}
 		})
 	}
 }

@@ -537,21 +537,12 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 	}
 	r.Platform = platform
 
-	// A dotted GitLab group can look like a host in a pasted repository path.
-	fields := []string{r.Owner, r.Name}
-	if hadPlatformHost && r.Platform == string(platformpkg.KindGitLab) {
-		if m := bareHostRepoRe.FindStringSubmatch(strings.TrimSpace(r.Owner)); m != nil {
-			host, err := normalizePlatformHost(r.Platform, r.PlatformHost)
-			if err != nil {
-				return err
-			}
-			if !strings.EqualFold(m[1], host) {
-				fields = fields[1:]
-			}
+	for i, raw := range []string{r.Owner, r.Name} {
+		var ownerHost *string
+		if i == 0 && r.Platform == string(platformpkg.KindGitLab) && (hadPlatformHost || strings.TrimSpace(r.Name) != "") {
+			ownerHost = &r.PlatformHost
 		}
-	}
-	for _, raw := range fields {
-		ref, err := parseRepoRef(raw, r.Platform)
+		ref, err := parseRepoRef(raw, r.Platform, ownerHost)
 		if err != nil {
 			return err
 		}
@@ -641,7 +632,7 @@ type parsedRepoRef struct {
 	name     string
 }
 
-func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
+func parseRepoRef(raw, configuredPlatform string, ownerHost *string) (parsedRepoRef, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return parsedRepoRef{}, nil
@@ -674,6 +665,16 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else if m := bareHostRepoRe.FindStringSubmatch(raw); m != nil {
+			// A dotted GitLab group can look like a host in a pasted path.
+			if ownerHost != nil {
+				expected, err := normalizePlatformHost(platform, *ownerHost)
+				if err != nil {
+					return parsedRepoRef{}, err
+				}
+				if normalizePublicHost(m[1]) != expected {
+					return parsedRepoRef{}, nil
+				}
+			}
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else {

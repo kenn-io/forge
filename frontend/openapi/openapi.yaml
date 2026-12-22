@@ -9649,6 +9649,7 @@ components:
         - private
         - fork
         - pushed_at
+        - never_pushed
         - already_configured
       type: object
     RepoRefResponse:

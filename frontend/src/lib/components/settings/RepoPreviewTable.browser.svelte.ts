@@ -16,6 +16,7 @@ const rows: RepoImportRow[] = ["api", "web", "worker"].map((name) => ({
   private: false,
   fork: false,
   pushed_at: "2026-07-15T12:00:00Z",
+  never_pushed: false,
   already_configured: false,
 }));
 

@@ -51,7 +51,7 @@ type repoPreviewRow struct {
 	Private           bool    `json:"private"`
 	Fork              bool    `json:"fork"`
 	PushedAt          *string `json:"pushed_at"`
-	NeverPushed       bool    `json:"never_pushed,omitempty"`
+	NeverPushed       bool    `json:"never_pushed"`
 	AlreadyConfigured bool    `json:"already_configured"`
 }
 

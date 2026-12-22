@@ -2405,43 +2405,6 @@ name = "Project"
 	assert.NotContains(rr.Body.String(), "Other")
 }
 
-func TestHandlePreviewReposGitLabRepositoryFacts(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v4/groups/group/projects" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[
- {"id":1,"path_with_namespace":"group/fork","forked_from_project":{"id":4},"updated_at":"2026-04-20T00:00:00Z"},
- {"id":2,"path_with_namespace":"group/empty","empty_repo":true,"updated_at":"2026-04-21T00:00:00Z"},
- {"id":3,"path_with_namespace":"group/api","updated_at":"2026-04-22T00:00:00Z"}
- ]`)
-	}))
-	t.Cleanup(upstream.Close)
-	provider, err := gitlab.NewClient("gitlab.example.com", serverfake.TestTokenSource("token"),
-		gitlab.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlab.WithTransport(http.DefaultTransport))
-	require.NoError(t, err)
-	srv, _, _, _ := setupTestServerWithConfigProviders(t, "", &serverfake.MockGH{}, provider)
-	client := servertest.SetupTestClientWithBaseURL(t, srv, "http://127.0.0.1:8091")
-	resp, err := client.HTTP.PreviewReposWithResponse(t.Context(), &generated.PreviewReposRequestOptions{
-		Body: &generated.PreviewReposBody{
-			Provider: "gitlab", Host: new(provider.Host()), Owner: "group", Pattern: "*",
-		},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, resp.JSON200, "%s", resp.Body)
-	var paths []string
-	for _, repo := range resp.JSON200.Repos {
-		paths = append(paths, repo.RepoPath)
-		assert.Nil(t, repo.PushedAt, repo.RepoPath)
-		assert.Equal(t, repo.RepoPath == "group/fork", repo.Fork, repo.RepoPath)
-		assert.Equal(t, repo.RepoPath == "group/empty", repo.NeverPushed != nil && *repo.NeverPushed, repo.RepoPath)
-	}
-	assert.ElementsMatch(t, []string{"group/fork", "group/empty", "group/api"}, paths)
-}
-
 func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2451,12 +2414,12 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 			fmt.Fprint(w, `[{"id":1,"path_with_namespace":"group/other/team"}]`)
 		case "/api/v4/groups/group/team/projects":
 			fmt.Fprint(w, `[
-				{"id":2,"path_with_namespace":"group/team/alpha"},
-				{"id":3,"path_with_namespace":"group/team/beta"},
-				{"id":4,"path_with_namespace":"group/team/sub/gamma"}
+				{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7},"updated_at":"2026-04-20T00:00:00Z"},
+				{"id":3,"path_with_namespace":"group/team/beta","empty_repo":true,"updated_at":"2026-04-21T00:00:00Z"},
+				{"id":4,"path_with_namespace":"group/team/sub/gamma","updated_at":"2026-04-22T00:00:00Z"}
 			]`)
 		case "/api/v4/projects/group/team/alpha":
-			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha"}`)
+			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -2487,6 +2450,9 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 		var paths []string
 		for _, repo := range resp.JSON200.Repos {
 			paths = append(paths, repo.RepoPath)
+			assert.Nil(t, repo.PushedAt, repo.RepoPath)
+			assert.Equal(t, repo.RepoPath == "group/team/alpha", repo.Fork, repo.RepoPath)
+			assert.Equal(t, repo.RepoPath == "group/team/beta", repo.NeverPushed, repo.RepoPath)
 		}
 		assert.ElementsMatch(t, tc.want, paths, "%s/%s", tc.owner, tc.pattern)
 	}

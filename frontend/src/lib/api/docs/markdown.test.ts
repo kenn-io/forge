@@ -65,6 +65,21 @@ describe("renderDocsMarkdown", () => {
     expect(renderDocsMarkdown("# Install", baseOptions)).toContain('<h1 id="install">');
   });
 
+  test.each([
+    "![badge](https://example.org/b)",
+    "[![badge](https://example.org/b)](guide.md)",
+    "![](https://example.org/b)",
+  ])("keeps blocked image links out of heading IDs: %s", (image) => {
+    const html = renderDocsMarkdown(`## Build ${image}`, { ...baseOptions, allowExternalImages: false });
+    expect(html).toContain('<h2 id="build-">');
+    expect(html).toContain('href="https://example.org/b"');
+  });
+
+  test("preserves heading IDs that match document properties", () => {
+    const html = renderDocsMarkdown("## Links\n## Title\n## Images\n## Location", baseOptions);
+    for (const id of ["links", "title", "images", "location"]) expect(html).toContain(`<h2 id="${id}">`);
+  });
+
   test("strips frontmatter and renders heading with id anchor", () => {
     const html = renderDocsMarkdown("---\ntitle: x\n---\n# Hello World\n", baseOptions);
     expect(html).toContain('<h1 id="hello-world">Hello World</h1>');

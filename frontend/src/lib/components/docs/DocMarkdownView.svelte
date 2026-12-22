@@ -137,6 +137,14 @@
     return value.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
   }
 
+  function decodeAnchor(raw: string): string {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
   function handleClick(event: MouseEvent) {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -145,7 +153,8 @@
 
     const wikilinkKind = anchor.getAttribute("data-wikilink");
     const docLink = anchor.getAttribute("data-doc-link");
-    const linkAnchor = anchor.getAttribute("data-anchor") ?? undefined;
+    const rawAnchor = anchor.getAttribute("data-anchor");
+    const linkAnchor = rawAnchor === null ? undefined : decodeAnchor(rawAnchor);
     const kataLink = anchor.getAttribute("data-kata-link");
     const anchorLink = anchor.getAttribute("data-anchor-link");
     const kataShortId = anchor.getAttribute("data-kata-short-id");
@@ -180,7 +189,7 @@
     if (anchorLink) {
       event.preventDefault();
       const id = (anchor.getAttribute("href") ?? "").slice(1);
-      if (id) scrollHeadingIntoView(id);
+      if (id) scrollHeadingIntoView(decodeAnchor(id));
       return;
     }
   }

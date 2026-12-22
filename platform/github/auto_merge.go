@@ -22,6 +22,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
         enabledAt
         enabledBy {
           login
+          __typename
         }
       }
     }
@@ -36,6 +37,7 @@ mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod, $commitHeadl
         enabledAt
         enabledBy {
           login
+          __typename
         }
       }
     }
@@ -50,6 +52,7 @@ mutation($pullRequestId: ID!) {
         enabledAt
         enabledBy {
           login
+          __typename
         }
       }
     }
@@ -69,7 +72,8 @@ type AutoMergeAPI interface {
 type graphQLAutoMergeRequest struct {
 	EnabledAt string `json:"enabledAt"`
 	EnabledBy *struct {
-		Login string `json:"login"`
+		TypeName string `json:"__typename"`
+		Login    string `json:"login"`
 	} `json:"enabledBy"`
 }
 
@@ -77,7 +81,7 @@ func (r *graphQLAutoMergeRequest) enabledByLogin() string {
 	if r == nil || r.EnabledBy == nil {
 		return ""
 	}
-	return strings.TrimSpace(r.EnabledBy.Login)
+	return BotLogin(strings.TrimSpace(r.EnabledBy.Login), r.EnabledBy.TypeName)
 }
 
 type pullRequestAutoMergeStateResponse struct {

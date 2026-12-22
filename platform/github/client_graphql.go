@@ -28,7 +28,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
           ... on CommentDeletedEvent {
             actor { login __typename }
             createdAt
-            deletedCommentAuthor { login }
+            deletedCommentAuthor { login __typename }
           }
           ... on CrossReferencedEvent {
             actor { login __typename }
@@ -130,7 +130,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             id
           }
           ... on CrossReferencedEvent {
-            actor { login }
+            actor { login __typename }
             createdAt
             isCrossRepository
             willCloseTarget
@@ -159,7 +159,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             }
           }
           ... on AssignedEvent {
-            actor { login }
+            actor { login __typename }
             assignee {
               __typename
               ... on Bot { login }
@@ -170,7 +170,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             createdAt
           }
           ... on UnassignedEvent {
-            actor { login }
+            actor { login __typename }
             assignee {
               __typename
               ... on Bot { login }
@@ -181,11 +181,11 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             createdAt
           }
           ... on ClosedEvent {
-            actor { login }
+            actor { login __typename }
             createdAt
           }
           ... on ReopenedEvent {
-            actor { login }
+            actor { login __typename }
             createdAt
           }
         }
@@ -222,6 +222,7 @@ mutation($pullRequestId: ID!) {
       authorAssociation
       author {
         login
+        __typename
       }
       createdAt
       updatedAt
@@ -281,7 +282,7 @@ query($threadID: ID!, $cursor: String) {
           authorAssociation
           commit { oid }
           originalCommit { oid }
-          pullRequestReview { databaseId }
+          pullRequestReview { databaseId fullDatabaseId }
           isMinimized
           minimizedReason
           createdAt
@@ -329,7 +330,8 @@ type graphQLReviewThreadComment struct {
 		OID string `json:"oid"`
 	} `json:"originalCommit"`
 	PullRequestReview *struct {
-		DatabaseID int64 `json:"databaseId"`
+		DatabaseID     GraphQLInt64 `json:"databaseId"`
+		FullDatabaseID GraphQLInt64 `json:"fullDatabaseId"`
 	} `json:"pullRequestReview"`
 	IsMinimized     bool      `json:"isMinimized"`
 	MinimizedReason string    `json:"minimizedReason"`

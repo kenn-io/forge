@@ -167,13 +167,19 @@ func NormalizeReviewEvent(
 	mrNumber int,
 	r *gh.PullRequestReview,
 ) platform.MergeRequestEvent {
+	// GraphQL can report a review without its numeric ID. The node ID keeps
+	// such reviews apart until a read that has the number renames the key.
+	dedupeKey := fmt.Sprintf("review-%d", r.GetID())
+	if r.GetID() == 0 && r.GetNodeID() != "" {
+		dedupeKey = "review-" + r.GetNodeID()
+	}
 	event := platform.MergeRequestEvent{
 		Repo:               repo,
 		PlatformID:         r.GetID(),
 		PlatformExternalID: r.GetNodeID(),
 		MergeRequestNumber: mrNumber,
 		EventType:          "review",
-		DedupeKey:          fmt.Sprintf("review-%d", r.GetID()),
+		DedupeKey:          dedupeKey,
 		Author:             loginOrEmpty(r.GetUser()),
 		AuthorAssociation:  r.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Body:               r.GetBody(),

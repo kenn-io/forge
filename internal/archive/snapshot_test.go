@@ -902,12 +902,9 @@ func TestSnapshotCachedActorTypes(t *testing.T) {
 	}
 }
 
-func TestSnapshotGraphQLBotAuthorDefault(t *testing.T) {
+func TestSnapshotStoredBareBotAuthor(t *testing.T) {
 	database, service, repoID, now := newPullScopeSnapshotFixture(t)
-	gql := &platformgithub.GraphQLPR{DatabaseId: 1, Number: 1, State: "OPEN", Author: platformgithub.GraphQLIssueAuthor{Login: "automation", Typename: "Bot"}, CreatedAt: now, UpdatedAt: now}
-	pr, err := platformgithub.NormalizePullRequest(platform.RepoRef{}, platformgithub.AdaptPR(gql))
-	require.NoError(t, err)
-	_, err = database.UpsertMergeRequest(t.Context(), platformdb.DBMergeRequest(repoID, pr))
+	_, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: 1, Number: 1, Author: "automation", AuthorAccountType: new("bot"), State: db.MergeRequestStateOpen, CreatedAt: now, UpdatedAt: now})
 	require.NoError(t, err)
 	result, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
 	require.NoError(t, err)

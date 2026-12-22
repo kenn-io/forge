@@ -887,7 +887,7 @@
   $effect(() => {
     const titleKey = prDraftKey(mutationRef, number, "title");
     const bodyKey = prDraftKey(mutationRef, number, "body");
-    const storedTitle = readPRDraft(titleKey);
+    const storedTitle = readTitleDraft(titleKey);
     const storedBody = readPRDraft(bodyKey);
     untrack(() => {
       if (!editingTitle && storedTitle !== undefined) {
@@ -944,6 +944,11 @@
   const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
   const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
 
+  // Joined title drafts hold a line break, which the one-line title box would drop.
+  function readTitleDraft(key: string | undefined): string | undefined {
+    return readPRDraft(key)?.replace(/\n/g, " ");
+  }
+
   function currentPR() {
     return detailStore.getDetail()?.merge_request;
   }
@@ -953,7 +958,7 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    titleDraft = readPRDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
+    titleDraft = readTitleDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
     editingTitle = true;
   }
 
@@ -983,6 +988,8 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
+    // Another tab may have written the shared draft since this one did.
+    writePRDraft(key, titleDraft);
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
         onSuccess: () => {
@@ -997,7 +1004,10 @@
           savingTitle = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "title") === key) titleDraft = readTitleDraft(key) ?? titleDraft;
+    });
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
@@ -1040,6 +1050,8 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
     savingBody = true;
+    // Another tab may have written the shared draft since this one did.
+    writePRDraft(key, bodyDraft);
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
         onSuccess: () => {
@@ -1054,7 +1066,10 @@
           savingBody = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "body") === key) bodyDraft = readPRDraft(key) ?? bodyDraft;
+    });
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {

@@ -109,6 +109,7 @@ vi.mock("../../utils/markdown.js", async (importOriginal) => {
 import PullDetailComponent from "./PullDetail.svelte";
 import PullDetailTestHarness from "./PullDetailTestHarness.svelte";
 import { getCommentDraftKey, setCommentDraft } from "./comment-drafts.svelte.js";
+import { prDraftKey, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import { prEvent, providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 import type { RouteMethod, RouteMockClient } from "../../testing/test/route-mock-client.js";
@@ -6687,4 +6688,51 @@ describe("PullDetail adding an untracked repository", () => {
       await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
     },
   );
+});
+
+describe("PullDetail failed saves with a draft from another tab", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it.each(["title", "body"] as const)("shows both %s edits in the open editor", async (field) => {
+    type UpdatePRContent = ReturnType<typeof createDetailStore>["updatePRContent"];
+    let callbacks: Parameters<UpdatePRContent>[3];
+    const key = prDraftKey(
+      {
+        provider: "github",
+        platformHost: "github.com",
+        owner: "acme",
+        name: "widget",
+        repoPath: "acme/widget",
+        repositoryKey: { kind: "id", id: 1001 },
+      },
+      1,
+      field,
+    );
+    const { container } = renderPullDetail(pullDetail(), undefined, undefined, {
+      detailProps: { repositoryKey: { kind: "id", id: 1001 } },
+      storeOverrides: {
+        updatePRContent: vi.fn<UpdatePRContent>((_ref, _number, _content, next) => {
+          callbacks = next;
+        }),
+      },
+    });
+    const editor = () =>
+      container.querySelector<HTMLInputElement>(field === "title" ? ".title-edit-input" : ".body-edit-textarea")!;
+
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    // The other tab typed last, so the shared draft holds its text when this tab saves.
+    writePRDraft(key, "Theirs");
+    await fireEvent.click(container.querySelector(".title-edit-save")!);
+    writePRDraft(key, "Theirs, extended");
+    callbacks!.onFailure?.("provider unavailable");
+    callbacks!.onSettled?.();
+
+    // The one-line title box joins the two edits with a space.
+    const expected = field === "title" ? "Mine Theirs, extended" : "Mine\nTheirs, extended";
+    await waitFor(() => expect(editor().value).toBe(expected));
+  });
 });

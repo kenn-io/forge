@@ -1,18 +1,10 @@
-import { Drafts, draftKey } from "@kenn-io/kit-ui";
+import { Drafts, draftKey, jsonCodec } from "@kenn-io/kit-ui";
 import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "../api/provider-routes.js";
 import { repositoryKeyString } from "../api/repository-key.js";
 
 const drafts = new Drafts<string>("forge-pull-request", {
   codec: {
-    parse(value) {
-      try {
-        const parsed: unknown = JSON.parse(value);
-        return typeof parsed === "string" ? parsed : undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    format: JSON.stringify,
+    ...jsonCodec((value): value is string => typeof value === "string"),
     // Clearing the description is an unsent edit too.
     isEmpty: () => false,
     merge: mergePRDraft,

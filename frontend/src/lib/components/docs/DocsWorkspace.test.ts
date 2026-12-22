@@ -228,7 +228,12 @@ describe("DocsWorkspace", () => {
     expect(within(outline).getByRole("button", { name: "Architecture" })).toBeTruthy();
   });
 
-  test("scrolls to the heading named in the URL hash on direct navigation", async () => {
+  test.each([
+    { hash: "#architecture", source: "## Architecture\n", id: "architecture" },
+    { hash: "#Usage", source: "## Usage\n", id: "usage" },
+    { hash: "#Getting%20Started", source: "## Getting Started\n", id: "getting-started" },
+    { hash: "#FAQ", source: '## FAQ\n\n<h2 id="FAQ">Questions</h2>\n', id: "FAQ" },
+  ])("scrolls to the heading named in the URL hash $hash", async ({ hash, source, id }) => {
     // jsdom has no scrollIntoView; capture the element it would target.
     const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
     const original = proto.scrollIntoView;
@@ -237,10 +242,14 @@ describe("DocsWorkspace", () => {
       scrolled.push(this.id);
     };
     try {
-      window.location.hash = "#architecture";
-      renderWorkspace({ folder: "notes", doc: "Projects/reader.md" });
-      await waitFor(() => expect(screen.getByRole("heading", { name: "Architecture" })).toBeTruthy());
-      await waitFor(() => expect(scrolled).toContain("architecture"));
+      window.location.hash = hash;
+      const api = createMockDocsBackend({
+        folders: [{ meta: { id: "notes", name: "Notes", path: "/notes" }, files: { "one.md": source } }],
+      });
+      render(DocsWorkspace, {
+        props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange: vi.fn(), api },
+      });
+      await waitFor(() => expect(scrolled).toContain(id));
     } finally {
       if (original) proto.scrollIntoView = original;
       else delete proto.scrollIntoView;

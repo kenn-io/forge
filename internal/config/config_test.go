@@ -2326,6 +2326,32 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 	assert.Equal("project", cfg.Repos[0].Name)
 }
 
+func TestLoadGitLabDottedGroupRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ fields, owner string }{
+		{`repo_path = "demo.v2/sub/team/widget"`, "demo.v2/sub/team"},
+		{`repo_path = "demo.v2/sub/widget"`, "demo.v2/sub"},
+		{`owner = "demo.v2/sub/team"
+name = "widget"`, "demo.v2/sub/team"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			path := writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+platform_host = "gitlab.example.com"
+`+tc.fields)
+			cfg, err := Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.owner, cfg.Repos[0].Owner)
+			assert.Equal(t, "widget", cfg.Repos[0].Name)
+			require.NoError(t, cfg.Save(path))
+			cfg, err = Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.owner, cfg.Repos[0].Owner)
+			assert.Equal(t, "widget", cfg.Repos[0].Name)
+		})
+	}
+}
+
 func TestLoadPreservesExplicitGitLabOwnerNameCase(t *testing.T) {
 	assert := assert.New(t)
 	path := writeConfig(t, `

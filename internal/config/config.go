@@ -537,9 +537,20 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 	}
 	r.Platform = platform
 
-	// Check if either field contains a full GitHub URL or SSH
-	// address. If so, extract owner/name from it.
-	for _, raw := range []string{r.Owner, r.Name} {
+	// A dotted GitLab group can look like a host in a pasted repository path.
+	fields := []string{r.Owner, r.Name}
+	if hadPlatformHost && r.Platform == string(platformpkg.KindGitLab) {
+		if m := bareHostRepoRe.FindStringSubmatch(strings.TrimSpace(r.Owner)); m != nil {
+			host, err := normalizePlatformHost(r.Platform, r.PlatformHost)
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(m[1], host) {
+				fields = fields[1:]
+			}
+		}
+	}
+	for _, raw := range fields {
 		ref, err := parseRepoRef(raw, r.Platform)
 		if err != nil {
 			return err

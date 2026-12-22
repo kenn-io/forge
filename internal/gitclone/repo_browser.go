@@ -640,6 +640,7 @@ func (m *Manager) RepoBrowserFileHistory(
 	}
 	out, err := m.git(ctx, dir,
 		"log",
+		"--no-follow",
 		"--max-count="+strconv.Itoa(RepoBrowserHistoryLimit),
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",

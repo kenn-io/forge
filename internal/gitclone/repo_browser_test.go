@@ -1414,6 +1414,27 @@ func TestRepoBrowserLastChangedTreatsCommitFormatShapedPathAsPath(t *testing.T) 
 	assert.Equal("commit-shaped path", changed[secondPath].Subject)
 }
 
+func TestRepoBrowserFileHistoryIgnoresLogFollow(t *testing.T) {
+	require := require.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	commitTestRun(t, work, "git", "mv", "README.md", "manual.md")
+	commitTestRun(t, work, "git", "commit", "-m", "rename readme")
+	renameSHA := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	ref := repoBrowserMainRef(t, mgr, repo)
+	dir, _, _, err := mgr.resolveRepoBrowserRef(t.Context(), repo, ref)
+	require.NoError(err)
+	gitfixture.Run(t, dir, "config", "log.follow", "true")
+
+	history, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "manual.md")
+	require.NoError(err)
+	require.Len(history, 1)
+	require.Equal(renameSHA, history[0].SHA)
+	_, err = mgr.RepoBrowserCommitDetail(t.Context(), repo, ref, "manual.md", history[0].SHA)
+	require.NoError(err)
+}
+
 func TestRepoBrowserFileHistoryIsBoundedAtSelectedSHA(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

@@ -193,6 +193,19 @@ func run(ctx context.Context, args []string) error {
 		printStatus(existingStatus, existingStatusPath)
 		return nil
 	}
+	// Another stack on a chosen port would answer readiness checks for this one.
+	for _, port := range []int{*backendPort, *frontendPort} {
+		if port == 0 {
+			continue
+		}
+		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			return fmt.Errorf("port %d is not available: %w", port, err)
+		}
+		if err := listener.Close(); err != nil {
+			return fmt.Errorf("release port %d: %w", port, err)
+		}
+	}
 
 	prepared, err := prepareEphemeralConfig(ephemeralOptions{
 		sourceConfigPath: *sourceConfigPath,

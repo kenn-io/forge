@@ -1107,6 +1107,24 @@ func TestRunWritesStatusAndReusesLiveDefaultStack(t *testing.T) {
 	}
 }
 
+func TestRunRefusesOccupiedChosenPort(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, listener.Close()) })
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	for _, name := range []string{"-backend-port", "-frontend-port"} {
+		t.Run(name, func(t *testing.T) {
+			workDir := t.TempDir()
+			err := run(t.Context(), []string{
+				"-config", filepath.Join(workDir, "source.toml"), "-work-dir", workDir, name, port,
+			})
+			require.ErrorContains(t, err, "port "+port+" is not available")
+			assert.NoFileExists(t, filepath.Join(workDir, "dev-ephemeral.json"))
+		})
+	}
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd()

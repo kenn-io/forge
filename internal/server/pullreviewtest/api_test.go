@@ -1720,12 +1720,16 @@ func TestAPIPostPrCommentAllowsMixedCaseTrackedRepo(t *testing.T) {
 	)
 	client := servertest.SetupTestClient(t, srv)
 
-	serverfake.SeedPR(t, database, "acme", "widget", 7)
+	mrID := serverfake.SeedPR(t, database, "acme", "widget", 7)
 
 	resp, err := client.HTTP.PostPrCommentWithResponse(t.Context(), &generated.PostPrCommentRequestOptions{PathParams: &generated.PostPrCommentPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(7)}, Body: &generated.PostPrCommentBody{Body: "looks good"}})
 	require.NoError(err)
 	require.Equal(http.StatusCreated, resp.StatusCode)
 	require.NotNil(resp.JSON201)
+	var commentCount int
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(),
+		`SELECT comment_count FROM forge_merge_requests WHERE id = ?`, mrID).Scan(&commentCount))
+	require.Equal(1, commentCount)
 }
 
 func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {

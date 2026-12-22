@@ -5281,8 +5281,8 @@ func TestBitbucketIncompleteRepositoryURL(t *testing.T) {
 			repo := Repo{Platform: "bitbucket", Name: remote}
 			err := repo.normalize("")
 			require.ErrorContains(t, err, "Bitbucket")
-			assert.ErrorContains(t, err, remote)
-			assert.ErrorContains(t, err, tc.missing)
+			require.ErrorContains(t, err, remote)
+			require.ErrorContains(t, err, tc.missing)
 		})
 	}
 }

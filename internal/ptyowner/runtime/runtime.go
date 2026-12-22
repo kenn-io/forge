@@ -119,6 +119,7 @@ func (o owner) Start(
 		ExeArgs:     append([]string(nil), o.client.ExeArgs...),
 		ManagerPath: o.client.ManagerPath,
 		InProcess:   o.client.InProcess,
+		ExitGrace:   o.client.ExitGrace,
 		Command:     resolvedCommand,
 		ExtraEnv:    env,
 		StripEnvVars: append(

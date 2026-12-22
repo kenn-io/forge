@@ -355,7 +355,7 @@ func TestACPReloadOfSessionTheAgentNeverStored(t *testing.T) {
 			t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 			executable, err := os.Executable()
 			require.NoError(t, err)
-			owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
+			owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true, ExitGrace: testOwnerExitGrace}
 			options := Options{ACPSessionsDir: filepath.Join(dir, "acp"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)}
 			first := newACPTestManager(t, options)
 			info, err := first.Launch(t.Context(), "workspace", dir, "chat")
@@ -430,7 +430,7 @@ func testACPReloadsSavedSession(t *testing.T, sessions, noticeText string, park 
 	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
+	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true, ExitGrace: testOwnerExitGrace}
 	options := Options{ACPSessionsDir: filepath.Join(dir, "acp"), ParkedDir: filepath.Join(dir, "parked"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)}
 	first := newACPTestManager(t, options)
 	info, err := first.Launch(t.Context(), "workspace", dir, "chat")
@@ -617,7 +617,7 @@ func TestACPDoesNotRestoreAnAgentThatExited(t *testing.T) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	exits := make(chan SessionInfo, 1)
-	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
+	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true, ExitGrace: testOwnerExitGrace}
 	options := Options{
 		ACPSessionsDir:  filepath.Join(dir, "acp"),
 		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
@@ -663,7 +663,7 @@ func exitedACPChat(t *testing.T, supervised bool) (*Manager, SessionInfo, ACPSta
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	exits := make(chan SessionInfo, 1)
-	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
+	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true, ExitGrace: testOwnerExitGrace}
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir:  filepath.Join(dir, "acp"),
 		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
@@ -876,7 +876,7 @@ func parkedACPChat(t *testing.T, useTmux bool) (*Manager, SessionInfo, string, [
 		require.NoError(t, err)
 		tmuxCommand = privateTmuxOwner.Command(t, tmux)
 	}
-	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
+	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true, ExitGrace: testOwnerExitGrace}
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir:  filepath.Join(dir, "acp"),
 		ParkedDir:       filepath.Join(dir, "parked"),
@@ -1002,9 +1002,6 @@ const lateACPOwnerDelay = 300 * time.Millisecond
 // timeout, since a real start has no caller deadline, and no second agent
 // starts beside the owner.
 func TestACPRestoreReportsAnOwnerThatListensButNeverAnswers(t *testing.T) {
-	attach := acpAttachTimeout
-	t.Cleanup(func() { acpAttachTimeout = attach })
-	acpAttachTimeout /= acpStartTimeoutDivisor
 	manager, late, dir, _ := parkedACPChat(t, false)
 	listening, err := manager.Launch(t.Context(), "workspace", dir, "chat")
 	require.NoError(t, err)
@@ -1034,6 +1031,11 @@ func TestACPRestoreReportsAnOwnerThatListensButNeverAnswers(t *testing.T) {
 		startPtyOwnerProcess(t, manager, info, dir, "sh", "-c", `while [ ! -e "$0" ]; do sleep 0.05; done`, gate)
 	}
 	serve(listening)
+	// Only the restores below run on the short timeout. Neither owner ever
+	// answers, so a slow machine cannot turn it into a different outcome.
+	attach := acpAttachTimeout
+	t.Cleanup(func() { acpAttachTimeout = attach })
+	acpAttachTimeout = 5 * time.Second
 	restoredListening := restore(listening)
 	restoredLate := restore(late)
 	time.Sleep(lateACPOwnerDelay) //nolint:kennlint // sleeptest: the late owner must start listening after the chat's first dial

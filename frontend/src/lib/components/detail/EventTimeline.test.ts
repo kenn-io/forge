@@ -1770,8 +1770,22 @@ describe("EventTimeline", () => {
     renderTimeline({
       props: {
         events: [
-          makeEvent({ ID: 2, EventType: "review", Author: "cat", Body: "", Summary: "DISMISSED", CreatedAt: "2024-06-01T12:01:00Z" }),
-          makeEvent({ ID: 1, EventType: "review", Author: "cat", Body: "", Summary: "approved", CreatedAt: "2024-06-01T12:00:00Z" }),
+          makeEvent({
+            ID: 2,
+            EventType: "review",
+            Author: "cat",
+            Body: "",
+            Summary: "DISMISSED",
+            CreatedAt: "2024-06-01T12:01:00Z",
+          }),
+          makeEvent({
+            ID: 1,
+            EventType: "review",
+            Author: "cat",
+            Body: "",
+            Summary: "approved",
+            CreatedAt: "2024-06-01T12:00:00Z",
+          }),
         ],
       },
     });

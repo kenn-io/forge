@@ -6736,6 +6736,17 @@ describe("PullDetail saves with a draft from another tab", () => {
     return { container, unmount, key, editor, sent, save, fail, succeed };
   }
 
+  it.each(["title", "body"] as const)("keeps the other tab's unsent %s when saving without changes", async (field) => {
+    const { container, key, editor, sent, save } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    writePRDraft(key, "Theirs");
+    await save();
+
+    expect(editor()).toBeNull();
+    expect(sent).toEqual([]);
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
+
   it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save succeeds", async (field) => {
     const { container, key, editor, sent, save, succeed } = editPR(field);
     await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);

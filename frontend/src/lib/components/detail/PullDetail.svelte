@@ -991,12 +991,14 @@
     const mr = currentPR();
     const trimmed = titleDraft.trim();
     if (!trimmed) return;
+    const key = prDraftKey(mutationRef, number, "title");
     if (trimmed === mr?.Title) {
-      cancelEditTitle();
+      if (readTitleDraft(key) === titleDraft) takePRDraft(key);
+      editingTitle = false;
+      titleDraft = "";
       return;
     }
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
     void saveEdit(key, titleDraft, readTitleDraft(key), () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
@@ -1051,12 +1053,14 @@
     if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
+    const key = prDraftKey(mutationRef, number, "body");
     if (bodyDraft === mr?.Body) {
-      cancelEditBody();
+      if (readPRDraft(key) === bodyDraft) takePRDraft(key);
+      editingBody = false;
+      bodyDraft = "";
       return;
     }
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "body");
     savingBody = true;
     void saveEdit(key, bodyDraft, readPRDraft(key), () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {

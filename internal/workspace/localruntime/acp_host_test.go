@@ -723,16 +723,36 @@ func TestACPAgentEnvReachesTheAgentAndKeepsHostsApart(t *testing.T) {
 }
 
 // A shared agent that stops answering must not hold a new chat's start. The
-// timeout error is what makes the chat start alone and retires the host.
+// timeout error is what makes the chat start alone and retires the host. The
+// host answers initialize from its cache, so a stuck agent first shows when it
+// never creates the session.
 func TestACPHostSessionGivesUpOnASilentAgent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		conn, silent := net.Pipe()
-		defer silent.Close()
-		go func() { _, _ = io.Copy(io.Discard, silent) }()
+		conn, host := net.Pipe()
+		defer host.Close()
+		methods := make(chan string, 8)
+		go func() {
+			lines := bufio.NewScanner(host)
+			for lines.Scan() {
+				var message struct {
+					ID     jsontext.Value `json:"id"`
+					Method string         `json:"method"`
+				}
+				if json.Unmarshal(lines.Bytes(), &message) != nil {
+					return
+				}
+				methods <- message.Method
+				if message.Method == "initialize" {
+					_, _ = fmt.Fprintf(host, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"stuck","version":"1"},"agentCapabilities":{"loadSession":true}}}`+"\n", message.ID)
+				}
+			}
+		}()
 		ctx, cancel := context.WithTimeout(t.Context(), acpHandshakeTimeout)
 		defer cancel()
 		_, err := startACPHostSession(ctx, conn, t.TempDir(), nil, nil, nil)
 		require.ErrorIs(t, err, ErrACPAgentStartTimeout)
+		require.Equal(t, "initialize", <-methods)
+		require.Equal(t, "session/new", <-methods)
 	})
 }
 

@@ -72,8 +72,8 @@ type WorklistItemState struct {
 	CommentCount   int
 	CIStatus       string
 	ReviewDecision string
-	// LastActivityAt is provider time. A snapshot also covers the newest
-	// comment or reopen stored by then, which can be ahead of the row.
+	// LastActivityAt is provider time. A snapshot's time and comment count also
+	// cover the comments and reopens stored by then, which can be ahead of the row.
 	LastActivityAt *time.Time
 	// MergeQueued reports that an open pull request is in its provider merge
 	// queue. Only live state sets it; a queued item counts as merged until
@@ -306,8 +306,10 @@ func insertWorklistItemTx(
 	switch item.ItemType {
 	case ItemTypePR:
 		source = `SELECT ?, ?, p.repo_id, 'pr', p.number, ?, ?, ?, ?, ?, ?,
-		       p.state, p.platform_head_sha, p.comment_count, p.ci_status,
-		       p.review_decision,
+		       p.state, p.platform_head_sha,
+		       MAX(p.comment_count, (SELECT COUNT(*) FROM forge_mr_events e
+		            WHERE e.merge_request_id = p.id AND e.event_type = 'issue_comment')),
+		       p.ci_status, p.review_decision,
 		       MAX(p.last_activity_at, COALESCE((
 		           SELECT MAX(e.created_at) FROM forge_mr_events e
 		            WHERE e.merge_request_id = p.id AND e.event_type IN ('issue_comment', 'reopened')
@@ -320,7 +322,9 @@ func insertWorklistItemTx(
 		          AND ai.item_number = p.number AND ai.lifecycle_state = 'removed_upstream')`
 	default:
 		source = `SELECT ?, ?, i.repo_id, 'issue', i.number, ?, ?, ?, ?, ?, ?,
-		       i.state, '', i.comment_count, '', '',
+		       i.state, '',
+		       MAX(i.comment_count, (SELECT COUNT(*) FROM forge_issue_events e
+		            WHERE e.issue_id = i.id AND e.event_type = 'issue_comment')), '', '',
 		       MAX(i.last_activity_at, COALESCE((
 		           SELECT MAX(e.created_at) FROM forge_issue_events e
 		            WHERE e.issue_id = i.id AND e.event_type IN ('issue_comment', 'reopened')

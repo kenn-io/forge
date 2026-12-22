@@ -728,6 +728,9 @@ type worklistEventTarget struct {
 	syncParent      func(state string, updatedAt time.Time)
 	addReopened     func(at time.Time)
 	replaceComments func(at ...time.Time)
+	// postComment stores a comment the way posting it through Forge does,
+	// which leaves the item's comment count for the next sync.
+	postComment func(at time.Time)
 }
 
 func newWorklistEventTarget(t *testing.T, d *DB, repoID int64, itemType string) worklistEventTarget {
@@ -757,6 +760,11 @@ func newWorklistEventTarget(t *testing.T, d *DB, repoID int64, itemType string) 
 				}
 				require.NoError(d.ReplaceMRCommentEvents(ctx, id, events))
 			},
+			postComment: func(at time.Time) {
+				require.NoError(d.UpsertMREvents(ctx, []MREvent{{
+					MergeRequestID: id, EventType: "issue_comment", CreatedAt: at, DedupeKey: commentKey(at),
+				}}))
+			},
 		}
 	}
 	id := insertTestIssue(t, d, repoID, 7, "Issue 7", baseTime())
@@ -779,6 +787,11 @@ func newWorklistEventTarget(t *testing.T, d *DB, repoID int64, itemType string) 
 				})
 			}
 			require.NoError(d.ReplaceIssueCommentEvents(ctx, id, events, nil))
+		},
+		postComment: func(at time.Time) {
+			require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{{
+				IssueID: id, EventType: "issue_comment", CreatedAt: at, DedupeKey: commentKey(at),
+			}}))
 		},
 	}
 }
@@ -885,6 +898,36 @@ func TestWorklistReopenBeforeTheListButSyncedAfterItIsAChange(t *testing.T) {
 			require.Len(detail.Items, 1)
 			assert.Equal(t, WorklistChanged, detail.Items[0].Freshness)
 			assert.Equal(t, WorklistChanges{StateFrom: "closed", StateTo: "open"}, detail.Items[0].Changes)
+		})
+	}
+}
+
+func TestWorklistCommentPostedBeforeTheListIsNotNew(t *testing.T) {
+	t.Parallel()
+	for _, itemType := range []string{ItemTypePR, ItemTypeIssue} {
+		t.Run(itemType, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			posted := baseTime().Add(time.Hour)
+			repoID := insertTestRepo(t, d, "acme", "widgets")
+			target := newWorklistEventTarget(t, d, repoID, itemType)
+			target.postComment(posted)
+			put, err := d.PutWorklist(ctx, PutWorklistParams{
+				Title: "List", Now: posted.Add(time.Minute),
+				Items: []WorklistItemParams{{RepoID: repoID, ItemType: itemType, ItemNumber: 7}},
+			})
+			require.NoError(err)
+
+			target.replaceComments(posted)
+
+			detail, err := d.GetWorklist(ctx, put.ID, nil)
+			require.NoError(err)
+			require.Len(detail.Items, 1)
+			assert.Equal(t, 1, detail.Items[0].Live.CommentCount)
+			assert.Equal(t, WorklistFresh, detail.Items[0].Freshness)
+			assert.Equal(t, WorklistChanges{}, detail.Items[0].Changes)
 		})
 	}
 }

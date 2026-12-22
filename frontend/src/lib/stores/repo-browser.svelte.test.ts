@@ -1126,6 +1126,50 @@ describe("createRepoBrowserStore", () => {
     expect(store.getError()).toBe("Path not found: missing.md");
   });
 
+  it("explains a file whose name is not UTF-8 and leaves it out of requests", async () => {
+    const unavailable = "caf\u0000\\xE9.md";
+    const base = testClient();
+    const client = {
+      GET: vi.fn<RouteMethod>((path, options) => {
+        if (path.endsWith("/browser/tree")) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              entries: [
+                { path: "README.md", type: "blob", size: 12 },
+                { path: unavailable, type: "unavailable", size: 4 },
+                { path: "src/app.ts", type: "blob", size: 30 },
+              ],
+              truncated: false,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        return base.GET(path, options);
+      }),
+    };
+    const store = createTestRepoBrowserStore(client);
+
+    await runStoreEffect(store.loadRepo(repo, { path: unavailable }));
+
+    expect(store.getSelectedPath()).toBe(unavailable);
+    expect(store.getError()).toBe("File name is not valid UTF-8, so this file cannot be opened");
+    expect(store.isBlobLoading()).toBe(false);
+    expect(store.getBlob()).toBeNull();
+
+    await runStoreEffect(store.loadLastChanged(["README.md", unavailable, "src/app.ts"]));
+    await vi.waitFor(() => {
+      expect(store.getLastChanged()["README.md"]?.subject).toBe("readme changed");
+      expect(store.getLastChanged()["src/app.ts"]?.subject).toBe("app changed");
+    });
+    expect(requestedURLs(client).filter((url) => url.includes("caf"))).toEqual([]);
+
+    await runStoreEffect(store.selectPath("README.md"));
+    expect(store.getError()).toBeNull();
+    expect(store.getBlob()?.path).toBe("README.md");
+  });
+
   it("retains an explicit directory path without loading it as a blob", async () => {
     const client = testClient();
     const store = createTestRepoBrowserStore(client);

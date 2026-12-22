@@ -100,6 +100,15 @@ func TestObserveChangesUnusualNames(t *testing.T) {
 	assert.Equal(t, new([]string{`\start`, "line\nbreak"}), obs.Paths)
 }
 
+func TestObserveChangesBranchWithoutCommits(t *testing.T) {
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "checkout", "--orphan", "fresh")
+	obs := new(Manager).ObserveChanges(t.Context(), &Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true})
+	assert.Equal(t, "fresh", obs.Branch)
+	assert.Empty(t, obs.Head)
+	assert.Equal(t, new([]string{"seed.md"}), obs.Paths)
+}
+
 func TestObserveChangesReplacementCheckout(t *testing.T) {
 	repo := gitfixture.NewRepository(t, false)
 	ws := Workspace{ID: "managed", Status: "ready", WorktreePath: filepath.Join(t.TempDir(), "checkout")}

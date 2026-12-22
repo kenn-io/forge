@@ -81,7 +81,9 @@ func parseChangeStatus(out string) (head, branch string, _ *[]string) {
 		switch kind {
 		case "#":
 			if oid, ok := strings.CutPrefix(rest, "branch.oid "); ok {
-				head = oid
+				if oid != "(initial)" { // A branch without commits has no HEAD.
+					head = oid
+				}
 			} else if name, ok := strings.CutPrefix(rest, "branch.head "); ok && name != "(detached)" {
 				branch = name
 			}

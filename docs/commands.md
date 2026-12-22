@@ -2,7 +2,7 @@
 type: Guide
 title: "Commands"
 description: "Find command help and set up local embeddings, agent integration, and other CLI features."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:22:13Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:41:14Z" }
 ---
 
 # Commands
@@ -125,8 +125,9 @@ unstaged, and untracked files and both names of a rename. They leave out
 committed changes, ignored files, and submodules.
 
 An empty list means no match. A list is absent when the two checkouts are not
-known to share a repository, or when Forge could not read a checkout. The
-unread side has a `reason`. Matches do not change the exit status. The command
+known to share a repository, or when Forge could not read a checkout it needs:
+either one for `observed_overlap`, the peer for `planned_overlap`. The unread
+side has a `reason`. Matches do not change the exit status. The command
 reserves nothing, so edits can happen after each observation.
 
 ## Relay an API request

@@ -369,6 +369,7 @@ func TestClientGetMergeRequestWithoutApproval(t *testing.T) {
 		"endpoint unavailable": "",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v4/projects/42/merge_requests/7" {
 					writeJSON(w, `{"id":1001,"iid":7,"project_id":42,"source_project_id":42}`)

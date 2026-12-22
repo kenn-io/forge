@@ -53,9 +53,7 @@ describe("CommitListItem", () => {
         committer_email: "integrator@example.com",
       }),
     );
-    expect(screen.getByRole("button").title).toBe(
-      "Document analyze precedence\nAuthor: Alice\nCommitter: Integrator",
-    );
+    expect(screen.getByRole("button").title).toBe("Document analyze precedence\nAuthor: Alice\nCommitter: Integrator");
   });
 
   it("flags commits that have not been pushed", () => {

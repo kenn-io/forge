@@ -69,8 +69,10 @@ func TestWorktreeCommitsReadAttributionAndSubjects(t *testing.T) {
 			require.True(ok)
 			require.Len(commits, 2)
 			assert.Equal(tc.wantSubject, commits[0].Message)
-			assert.Equal(tc.author, identity{commits[0].AuthorName, commits[0].AuthorEmail})
-			assert.Equal(tc.committer, identity{commits[0].CommitterName, commits[0].CommitterEmail})
+			assert.Equal(tc.author.name, commits[0].AuthorName)
+			assert.Equal(tc.author.email, commits[0].AuthorEmail)
+			assert.Equal(tc.committer.name, commits[0].CommitterName)
+			assert.Equal(tc.committer.email, commits[0].CommitterEmail)
 			assert.Equal("feature commit", commits[1].Message)
 		})
 	}

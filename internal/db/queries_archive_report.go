@@ -347,7 +347,9 @@ func archiveReportActivityQuery(
 				'merge_request', mr.number,
 				COALESCE(NULLIF(mr.platform_external_id, ''), 'merge_request:number:' || mr.number),
 				mr.title, mr.author, '', mr.created_at, mr.body, mr.url,
-				mr.comment_count, mr.additions, mr.deletions, mr.files_changed, mr.merge_commit_sha,
+				mr.comment_count, mr.additions, mr.deletions, mr.files_changed,
+				-- GitHub stores a test merge here until the pull request merges.
+				CASE WHEN mr.state = 'merged' OR mr.merged_at IS NOT NULL THEN mr.merge_commit_sha ELSE '' END,
 				3, mr.id
 			FROM forge_merge_requests mr
 			JOIN scope s ON s.repo_id = mr.repo_id

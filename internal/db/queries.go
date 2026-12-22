@@ -1673,7 +1673,14 @@ func upsertMergeRequestSnapshot(
 		                                THEN excluded.deletions
 		                                ELSE forge_merge_requests.deletions END,
 		    files_changed        = COALESCE(excluded.files_changed, forge_merge_requests.files_changed),
-		    merge_commit_sha     = COALESCE(NULLIF(excluded.merge_commit_sha, ''), forge_merge_requests.merge_commit_sha),
+		    -- Before a merge this can hold GitHub's test merge, so only a stored
+		    -- merge keeps its SHA when the response omits it.
+		    merge_commit_sha     = CASE
+		                               WHEN excluded.merge_commit_sha = ''
+		                                    AND (forge_merge_requests.state = 'merged' OR forge_merge_requests.merged_at IS NOT NULL)
+		                               THEN forge_merge_requests.merge_commit_sha
+		                               ELSE excluded.merge_commit_sha
+		                           END,
 		    comment_count        = excluded.comment_count,
 		    review_decision      = excluded.review_decision,
 		    review_decision_observed_at = excluded.review_decision_observed_at,

@@ -1,6 +1,31 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { buildCanonicalProviderItemURL, buildProviderIssueListURL, parseProviderItemURL } from "./item-reference.js";
 
+describe("HTTP provider item links", () => {
+  const repo = { provider: "gitea", platformHost: "gitea.example.test:3000" };
+
+  it.each([
+    ["http://gitea.example.test:3000/team/widgets/pulls/42", "pr"],
+    ["http://gitea.example.test:3000/team/widgets/issues/42", "issue"],
+  ])("recognizes %s", (url, itemType) => {
+    expect(parseProviderItemURL(url, repo)).toMatchObject({
+      ...repo,
+      repoPath: "team/widgets",
+      number: 42,
+      itemType,
+      externalUrl: url,
+    });
+  });
+
+  it.each([
+    "http://gitea.example.test:3001/team/widgets/pulls/42",
+    "http://other.example.test:3000/team/widgets/pulls/42",
+    "ftp://gitea.example.test:3000/team/widgets/pulls/42",
+  ])("ignores %s", (url) => {
+    expect(parseProviderItemURL(url, repo)).toBeNull();
+  });
+});
+
 describe("provider issue lists", () => {
   it.each([
     ["github", undefined, "team/widgets", undefined, "https://github.com/team/widgets/issues"],

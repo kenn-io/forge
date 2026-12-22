@@ -67,6 +67,7 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 	synctest.Test(t, func(t *testing.T) {
 		var silentCalls [6]atomic.Int32
 		var silentDone atomic.Int32
+		var sameHostCalls atomic.Int32
 		doneAtHealthy := int32(-1)
 		var once sync.Once
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +83,9 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 			case strings.HasSuffix(r.URL.Path, "/repos/acme/healthy"), strings.HasSuffix(r.URL.Path, "/repositories/2"):
 				once.Do(func() { doneAtHealthy = silentDone.Load() })
 				_, _ = w.Write([]byte(`{"id":2,"name":"healthy","owner":{"login":"acme"}}`))
+			case strings.HasSuffix(r.URL.Path, "/repos/acme/answers"), strings.HasSuffix(r.URL.Path, "/repositories/3"):
+				sameHostCalls.Add(1)
+				_, _ = w.Write([]byte(`{"id":3,"name":"answers","owner":{"login":"acme"}}`))
 			default:
 				_, _ = w.Write([]byte(`[]`))
 			}
@@ -106,7 +110,9 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 		for i := range silentCalls {
 			repos = append(repos, RepoRef{Owner: "acme", Name: fmt.Sprintf("silent%d", i), PlatformHost: "github.com"})
 		}
-		repos = append(repos, RepoRef{Owner: "acme", Name: "healthy", PlatformHost: "other.example.com"})
+		repos = append(repos,
+			RepoRef{Owner: "acme", Name: "healthy", PlatformHost: "other.example.com"},
+			RepoRef{Owner: "acme", Name: "answers", PlatformHost: "github.com"})
 		syncer := NewSyncer(map[string]Client{"github.com": silent, "other.example.com": healthy}, openTestDB(t), nil, repos, time.Minute, nil, testBudget(1000))
 		syncer.SetParallelism(2)
 		var results []RepoSyncResult
@@ -115,6 +121,7 @@ func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //no
 		syncer.RunOnce(t.Context())
 		require.GreaterOrEqual(t, doneAtHealthy, int32(0), "the healthy host was never reached")
 		require.LessOrEqual(t, doneAtHealthy, int32(2), "the healthy host waited for more than one round of silent requests")
+		require.Positive(t, sameHostCalls.Load(), "a repository that answers still syncs on the silent host")
 		require.Empty(t, results[len(results)-1].Error)
 		require.Len(t, syncer.Status().RepoErrors, len(silentCalls))
 		for i := range silentCalls {

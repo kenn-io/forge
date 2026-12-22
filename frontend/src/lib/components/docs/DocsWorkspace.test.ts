@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { makeAppRuntime } from "../../app/runtime";
 import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
 import { createMockDocsBackend } from "./docsTestBackend";
-import { defaultDocsRoute, docsHref, parseDocsRoute, type DocsRoute } from "../../api/docs/route";
+import { defaultDocsRoute, docsHref, type DocsRoute } from "../../api/docs/route";
 
 const kataRoster = vi.hoisted(() => ({ fetch: vi.fn() }));
 
@@ -22,9 +22,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  // The anchor-from-hash test mutates the location hash; clear it so it
-  // can't leak into tests that assume a bare URL.
-  if (typeof window !== "undefined") window.location.hash = "";
+  // The anchor-from-hash tests set a hash; clear it so it can't leak into
+  // tests that assume a bare URL. Assigning location.hash would queue a
+  // popstate that lands in the next test.
+  if (typeof window !== "undefined") window.history.replaceState(null, "", window.location.pathname);
 });
 
 function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
@@ -237,7 +238,7 @@ describe("DocsWorkspace", () => {
       scrolled.push(this.id);
     };
     try {
-      window.location.hash = "#architecture";
+      window.history.replaceState(null, "", "#architecture");
       renderWorkspace({ folder: "notes", doc: "Projects/reader.md" });
       await waitFor(() => expect(screen.getByRole("heading", { name: "Architecture" })).toBeTruthy());
       await waitFor(() => expect(scrolled).toContain("architecture"));
@@ -266,7 +267,7 @@ describe("DocsWorkspace", () => {
           },
         ],
       });
-      window.location.hash = "#architecture";
+      window.history.replaceState(null, "", "#architecture");
       const onRouteChange = vi.fn();
       const { rerender } = render(DocsWorkspace, {
         props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
@@ -288,36 +289,42 @@ describe("DocsWorkspace", () => {
     }
   });
 
-  test.each(["?folder=notes", "?doc=README.md", ""])(
-    "scrolls to the section of /docs%s#usage after the view rewrites the address",
-    async (search) => {
-      const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
-      const original = proto.scrollIntoView;
-      const scrolled: string[] = [];
-      proto.scrollIntoView = function (this: HTMLElement) {
-        scrolled.push(this.id);
-      };
-      const originalURL = window.location.href;
-      try {
-        window.history.replaceState(null, "", `/docs${search}#usage`);
-        const api = createMockDocsBackend({
-          folders: [{ meta: { id: "notes", name: "Notes", path: "/notes" }, files: { "README.md": "## Usage\n" } }],
-        });
-        const onRouteChange = (next: DocsRoute): void => {
-          window.history.replaceState(null, "", docsHref(next));
-          queueMicrotask(() => void rerender({ route: next, onRouteChange, api }));
-        };
-        const { rerender } = render(DocsWorkspace, {
-          props: { route: parseDocsRoute(search), onRouteChange, api },
-        });
-        await waitFor(() => expect(scrolled).toContain("usage"));
-      } finally {
-        window.history.replaceState(null, "", originalURL);
-        if (original) proto.scrollIntoView = original;
-        else delete proto.scrollIntoView;
-      }
-    },
-  );
+  test("scrolls to the section again after going Back to its document", async () => {
+    const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
+    const original = proto.scrollIntoView;
+    const scrolled: (string | null | undefined)[] = [];
+    proto.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.closest(".doc-markdown")?.querySelector("h1")?.textContent);
+    };
+    const originalURL = window.location.href;
+    try {
+      const api = createMockDocsBackend({
+        folders: [
+          {
+            meta: { id: "notes", name: "Notes", path: "/notes" },
+            files: { "one.md": "# One\n\n## Usage\n", "two.md": "# Two\n\n## Usage\n" },
+          },
+        ],
+      });
+      const onRouteChange = vi.fn();
+      const { rerender } = render(DocsWorkspace, {
+        props: { route: { mode: "docs", folder: "notes", doc: "two.md" }, onRouteChange, api },
+      });
+      await screen.findByRole("heading", { name: "Two" });
+
+      // The router's popstate listener updates the route before the view's runs.
+      window.history.replaceState(null, "", "/docs?folder=notes&doc=one.md#usage");
+      const back = rerender({ route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api });
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await back;
+
+      await waitFor(() => expect(scrolled).toEqual(["One"]));
+    } finally {
+      window.history.replaceState(null, "", originalURL);
+      if (original) proto.scrollIntoView = original;
+      else delete proto.scrollIntoView;
+    }
+  });
 
   test.each([
     {

@@ -148,8 +148,8 @@
   let loadingDoc = $state(false);
   // On direct navigation, refresh, or open-in-new-tab the target heading
   // arrives only in window.location.hash — in-app clicks route it through
-  // selectDoc instead, so this seed only fires for the initial load. The
-  // anchor is one-shot:
+  // selectDoc instead, so the hash is only read on the initial load and on
+  // Back/Forward. The anchor is one-shot:
   // DocMarkdownView fires onAnchorConsumed once it scrolls, clearing this
   // so a later folder switch / landing auto-open can't reuse the stale
   // anchor on an unrelated doc with a matching heading id.
@@ -766,7 +766,8 @@
   }
 
   function buildDocURL(folderID: string, docPath: string, anchor?: string): string {
-    return withBasePath(docsHref({ mode: "docs", folder: folderID, doc: docPath, anchor }));
+    const url = withBasePath(docsHref({ mode: "docs", folder: folderID, doc: docPath }));
+    return anchor ? `${url}#${encodeURIComponent(anchor)}` : url;
   }
 
   function buildBlobURL(folderID: string, relPath: string): string {
@@ -1477,6 +1478,8 @@
     );
   }
 </script>
+
+<svelte:window onpopstate={() => (pendingAnchor = readInitialAnchor())} />
 
 <div class="docs-workspace" bind:this={workspaceRoot}>
   <div class="docs-list">

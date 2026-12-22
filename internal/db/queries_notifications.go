@@ -559,8 +559,8 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, string, error
 		}
 	}
 	if search := strings.TrimSpace(opts.Search); search != "" {
-		clauses = append(clauses, `(lower(n.subject_title) LIKE ? OR lower(n.repo_owner || '/' || n.repo_name) LIKE ? OR lower(n.item_author) LIKE ? OR CAST(n.item_number AS TEXT) = ?)`)
-		like := "%" + strings.ToLower(search) + "%"
+		clauses = append(clauses, `(lower(n.subject_title) LIKE ? ESCAPE '\' OR lower(n.repo_owner || '/' || n.repo_name) LIKE ? ESCAPE '\' OR lower(n.item_author) LIKE ? ESCAPE '\' OR CAST(n.item_number AS TEXT) = ?)`)
+		like := lowerLikePattern(likeEscaper.Replace(search))
 		args = append(args, like, like, like, search)
 	}
 	return strings.Join(clauses, " AND "), args, platform, nil

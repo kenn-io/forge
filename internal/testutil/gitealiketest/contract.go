@@ -34,6 +34,7 @@ type Client interface {
 	platform.MergeRequestContentMutator
 	platform.LabelReader
 	platform.LabelMutator
+	platform.CIReader
 }
 
 type TestClient struct {
@@ -401,6 +402,83 @@ func Run(t *testing.T, adapter Adapter) {
 		require.Len(t, mergeRequests, 1)
 		assert.Equal(t, "dirty", mergeRequests[0].MergeableState)
 		assert.Len(t, issues, 1)
+	})
+
+	t.Run("current commit statuses", func(t *testing.T) {
+		tests := []struct {
+			name string
+			// history is every report on the commit; latest is the newest report
+			// of each check, split at the server's own page limit.
+			history string
+			latest  []string
+			total   string
+			want    []string
+		}{
+			{
+				name: "later success replaces failure",
+				history: `[{"id":3,"context":"tests","status":"success"},
+					{"id":2,"context":"lint","status":"success"},
+					{"id":1,"context":"tests","status":"failure"}]`,
+				latest: []string{`[{"id":3,"context":"tests","status":"success"}]`, `[{"id":2,"context":"lint","status":"success"}]`},
+				total:  "2",
+				want:   []string{"tests: completed success", "lint: completed success"},
+			},
+			{
+				name: "failure on a later page without a total",
+				history: `[{"id":2,"context":"tests","status":"success"},
+					{"id":1,"context":"build","status":"failure"}]`,
+				latest: []string{`[{"id":2,"context":"tests","status":"success"}]`, `[{"id":1,"context":"build","status":"failure"}]`},
+				want:   []string{"tests: completed success", "build: completed failure"},
+			},
+			{
+				// Gitea 1.26.3 and later keep workflows that share a name apart.
+				name: "separate checks with one name",
+				history: `[{"id":2,"context":"CI / test (push)","status":"success"},
+					{"id":1,"context":"CI / test (push)","status":"failure"}]`,
+				latest: []string{`[{"id":2,"context":"CI / test (push)","status":"success"},
+					{"id":1,"context":"CI / test (push)","status":"failure"}]`},
+				total: "2",
+				want:  []string{"CI / test (push): completed success", "CI / test (push): completed failure"},
+			},
+			{name: "no reports", history: `[]`, total: "0"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/api/v1/repos/owner/repo/commits/abc/statuses":
+						_, _ = w.Write([]byte(tt.history))
+					case "/api/v1/repos/owner/repo/commits/abc/status":
+						if tt.total != "" {
+							w.Header().Set("X-Total-Count", tt.total)
+						}
+						statuses := "null"
+						page, err := strconv.Atoi(r.URL.Query().Get("page"))
+						assert.NoError(t, err)
+						if page <= len(tt.latest) {
+							statuses = tt.latest[page-1]
+						}
+						_, _ = w.Write([]byte(`{"state":"success","statuses":` + statuses + `}`))
+					case "/api/v1/repos/owner/repo/actions/runs":
+						_, _ = w.Write([]byte(`{"total_count":0,"workflow_runs":[]}`))
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				defer server.Close()
+				client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{})
+
+				checks, err := client.ListCIChecks(t.Context(), repoRef(adapter, "owner", "repo"), "abc")
+
+				require.NoError(t, err)
+				var got []string
+				for _, check := range checks {
+					got = append(got, check.Name+": "+check.Status+" "+check.Conclusion)
+				}
+				assert.Equal(t, tt.want, got)
+			})
+		}
 	})
 
 	t.Run("mutations", func(t *testing.T) {

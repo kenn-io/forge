@@ -152,8 +152,8 @@ func TestForgejoSyncRouteStampsObsoleteCommitEventsAcrossForcePushes(t *testing.
 				})
 			}
 			assert.NoError(json.NewEncoder(w).Encode(commits))
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/repos/owner/repo/commits/") && strings.HasSuffix(r.URL.Path, "/statuses"):
-			assert.NoError(json.NewEncoder(w).Encode([]any{}))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/repos/owner/repo/commits/") && strings.HasSuffix(r.URL.Path, "/status"):
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"statuses": []any{}}))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/owner/repo/actions/runs":
 			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 				"total_count": 0, "workflow_runs": []any{},

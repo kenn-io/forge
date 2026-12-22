@@ -363,6 +363,40 @@ func TestNormalizeStatusesMapsCommitStatusesAndActionRuns(t *testing.T) {
 	assert.Equal(&laterStopped, checks[4].CompletedAt)
 }
 
+func TestNormalizeStatusesReportsDurationOnlyForFinishedChecks(t *testing.T) {
+	created := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	updated := created.Add(90 * time.Second)
+	tests := []struct {
+		state       string
+		status      string
+		conclusion  string
+		completedAt *time.Time
+	}{
+		{state: "pending", status: "pending"},
+		{state: "running", status: "pending"},
+		{state: "success", status: "completed", conclusion: "success", completedAt: &updated},
+		{state: "failure", status: "completed", conclusion: "failure", completedAt: &updated},
+		{state: "error", status: "completed", conclusion: "failure", completedAt: &updated},
+		{state: "warning", status: "completed", conclusion: "failure", completedAt: &updated},
+		{state: "skipped", status: "completed", conclusion: "skipped", completedAt: &updated},
+		{state: "unrecognized", status: "unrecognized"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.state, func(t *testing.T) {
+			assert := assert.New(t)
+			checks := NormalizeStatuses(platform.RepoRef{}, []StatusDTO{{
+				ID: 1, Context: "tests", State: tt.state, Created: created, Updated: updated,
+			}}, nil)
+
+			require.Len(t, checks, 1)
+			assert.Equal(tt.status, checks[0].Status)
+			assert.Equal(tt.conclusion, checks[0].Conclusion)
+			assert.Equal(&created, checks[0].StartedAt)
+			assert.Equal(tt.completedAt, checks[0].CompletedAt)
+		})
+	}
+}
+
 func TestNormalizeStatusesKeepsQueuedActionRerunAsLatest(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

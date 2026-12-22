@@ -149,11 +149,12 @@ func TestClientReadsForgejoActionsChecks(t *testing.T) {
 		assert.Equal("token forgejo-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/v1/repos/owner/repo/commits/abc/statuses":
+		case "/api/v1/repos/owner/repo/commits/abc/status":
+			w.Header().Set("X-Total-Count", "1")
 			sawStatuses = true
-			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
-				"id": 31, "context": "build", "state": "success", "target_url": "https://ci.test/build",
-			}}))
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"statuses": []map[string]any{{
+				"id": 31, "context": "build", "status": "success", "target_url": "https://ci.test/build",
+			}}}))
 		case "/api/v1/repos/owner/repo/actions/runs":
 			sawActions = true
 			assert.Equal("abc", r.URL.Query().Get("head_sha"))
@@ -199,10 +200,11 @@ func TestClientReadsCommitStatusesWhenActionsEndpointUnavailable(t *testing.T) {
 				assert.Equal("token forgejo-token", r.Header.Get("Authorization"))
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
-				case "/api/v1/repos/owner/repo/commits/abc/statuses":
-					assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+				case "/api/v1/repos/owner/repo/commits/abc/status":
+					w.Header().Set("X-Total-Count", "1")
+					assert.NoError(json.NewEncoder(w).Encode(map[string]any{"statuses": []map[string]any{{
 						"id": 31, "context": "build", "status": "success", "target_url": "https://ci.test/build",
-					}}))
+					}}}))
 				case "/api/v1/repos/owner/repo/actions/runs":
 					assert.Equal("abc", r.URL.Query().Get("head_sha"))
 					w.WriteHeader(testCase.statusCode)

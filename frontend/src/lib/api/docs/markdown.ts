@@ -3,7 +3,11 @@
 // external-image blocking needs an element-level DOMPurify hook — both beyond
 // kit-ui renderMarkdown's extensions/codeFence/data-* hook surface.
 // kit-ui-check-ignore: element-level sanitize hooks exceed kit markdown hooks
-import DOMPurify, { type UponSanitizeElementHook, type UponSanitizeElementHookEvent } from "dompurify";
+import DOMPurify, {
+  type UponSanitizeAttributeHookEvent,
+  type UponSanitizeElementHook,
+  type UponSanitizeElementHookEvent,
+} from "dompurify";
 // kit-ui-check-ignore: link/image renderer overrides exceed kit markdown hooks
 import { Marked, type MarkedExtension, type Tokens } from "marked";
 // escapeHtml is attribute-safe: it escapes double quotes (and ampersands/
@@ -169,9 +173,9 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
   }
 }
 
-function scrubUnsafeURIAttrs(_node: Element, data: { attrName: string; attrValue: string; keepAttr: boolean }): void {
-  if (data.attrName !== "src" && data.attrName !== "href") return;
-  if (isUnsafeUri(data.attrValue)) data.keepAttr = false;
+function scrubUnsafeURIAttrs(_node: Element, data: UponSanitizeAttributeHookEvent): void {
+  if (data.attrName === "data-doc-link") data.forceKeepAttr = true;
+  if ((data.attrName === "src" || data.attrName === "href") && isUnsafeUri(data.attrValue)) data.keepAttr = false;
 }
 
 function dropUntrustedImages(imageToken: string): UponSanitizeElementHook {
@@ -456,7 +460,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       }
       // Asset link or unknown — route through the blob endpoint so users
       // can click through to images/files referenced inline.
-      if (isAssetRef(bare)) {
+      if (isAssetRef(rawPath)) {
         const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
         const url = options.buildBlobURL(options.folderID, path);
         return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
@@ -486,7 +490,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       }
       const [rawPath] = splitAnchor(href);
       const bare = decodePath(rawPath);
-      if (!isAssetRef(bare)) {
+      if (!isAssetRef(rawPath)) {
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(href)}" alt="${alt}" ${imgAttrs}${title}>`;
       }
       const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
@@ -551,8 +555,12 @@ function stripLeadingSlash(href: string): string {
   return href.startsWith("/") ? href.slice(1) : href;
 }
 
+// Match one UTF-8 character at a time so malformed bytes don't mask adjacent escapes.
+const encodedCharacter =
+  /%[0-7][\da-f]|%[cd][\da-f]%[89ab][\da-f]|%e[\da-f](?:%[89ab][\da-f]){2}|%f[0-4](?:%[89ab][\da-f]){3}/gi;
+
 function decodePath(path: string): string {
-  return path.replace(/(?:%[0-9a-f]{2})+/gi, decodeURIComponentSafe);
+  return path.replace(encodedCharacter, decodeURIComponentSafe);
 }
 
 function splitAnchor(href: string): [string, string | undefined] {

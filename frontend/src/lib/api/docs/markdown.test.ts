@@ -139,6 +139,23 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain("blob?path=Projects%2Fa%20b.png");
   });
 
+  test("loads assets whose encoded names resemble URLs", () => {
+    const html = renderDocsMarkdown("[x](http%3Anote.png) ![x](http%3Anote.png)", baseOptions);
+    const url = "/api/v1/docs/folders/notes/blob?path=Projects%2Fhttp%3Anote.png";
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`src="${url}"`);
+  });
+
+  test("decodes valid escapes beside incomplete UTF-8", () => {
+    const html = renderDocsMarkdown("[x](%E9%20a.md)", baseOptions);
+    expect(html).toContain('data-doc-link="Projects/%E9 a.md"');
+  });
+
+  test("preserves a leading space in a root document name", () => {
+    const html = renderDocsMarkdown("[x](%20Note.md)", { ...baseOptions, currentDocPath: "README.md" });
+    expect(html).toContain('data-doc-link=" Note.md"');
+  });
+
   test("loads asset links and images whose filenames start with a hash", () => {
     const html = renderDocsMarkdown("[Plot](%23plot.png) ![Plot](%23plot.png)", baseOptions);
     const url = "/api/v1/docs/folders/notes/blob?path=Projects%2F%23plot.png";

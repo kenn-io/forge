@@ -29,6 +29,8 @@ type mcpBackend struct {
 	server *Server
 }
 
+func (b mcpBackend) DispatchStore() mcpserver.DispatchStore { return b.server.db }
+
 // localPulls returns the hub's pull request handler. Execution workers never
 // have a hub, so they serve MCP without this handler.
 func (b mcpBackend) localPulls() (*pullapi.Handler, error) {

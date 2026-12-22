@@ -2,7 +2,7 @@
 type: Reference
 title: "MCP Companion"
 description: "Defines the MCP companion’s app, media, and resource contracts."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:20:11Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T10:20:14Z" }
 ---
 
 # MCP Companion
@@ -165,6 +165,11 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   (`internal/server/kata/workspace.go::Handler.createKataWorkspace`).
 - Readiness waits and input-not-ready retries use the shared handoff package, the same one the
   workspace agent-handoff endpoint uses (`internal/workspace/agenthandoff/agenthandoff.go::Deliver`).
+- A source call with `dispatch_id` reserves the ID in the execution node's database before creating
+  the workspace, and only the inserting call may launch. One prompt-free receipt is both stored and
+  returned, survives workspace removal, and never proves liveness. A missing one never proves that
+  nothing launched, so advice after a lost reply is always the same call with the same ID
+  (`internal/mcpserver/tools_agent_dispatch.go::agentDispatchReceipt`).
 - A resume names the existing workspace and runtime, repeats the same target and prompt through the
   duplicate guard, and never launches another agent.
 - Ambiguous workspace or runtime mutations are never retried or cleaned up. Only the exact

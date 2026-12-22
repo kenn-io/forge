@@ -35,6 +35,7 @@ type ProviderBackend interface {
 
 // LocalBackend owns data and execution that belong to the connected node.
 type LocalBackend interface {
+	DispatchStore() DispatchStore
 	KataTargetsAvailable() bool
 	AddWorkspaceTarget(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	ListWorkspaceTargets(context.Context, string) (WorkspaceTargets, error)

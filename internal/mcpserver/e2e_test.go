@@ -241,11 +241,13 @@ esac
 		result *mcp.CallToolResult
 		err    error
 	}
+	const dispatchID = "e1685351-ee01-4c45-b377-77afd3c772b4"
 	spawnDone := make(chan toolCall, 1)
 	go func() {
 		result, callErr := session.CallTool(ctx, &mcp.CallToolParams{
 			Name: "kenn_forge_spawn_workspace_with_agent",
 			Arguments: map[string]any{
+				"dispatch_id":  dispatchID,
 				"source":       map[string]any{"type": "item", "item": item},
 				"agent_target": "codex", "initial_message": "review cache change", "timeout": "5s",
 			},
@@ -318,6 +320,26 @@ esac
 	require.NotNil(spawn.Initial)
 	assert.Equal("delivered", spawn.Initial.State)
 	assert.Nil(spawn.LegacyClaim)
+
+	recovery := connectHTTPMCP(t, mcpHTTP.URL+"/mcp", token)
+	t.Cleanup(func() {
+		if err := recovery.Close(); err != nil && !strings.Contains(err.Error(), "EOF") {
+			require.NoError(err)
+		}
+	})
+	receipt := callTool[struct {
+		Dispatch struct {
+			Outcome string `json:"outcome"`
+			Runtime struct {
+				SessionKey string `json:"session_key"`
+			} `json:"runtime"`
+		} `json:"dispatch"`
+	}](t, recovery, "kenn_forge_list_workspace_agent_sessions", map[string]any{"dispatch_id": dispatchID})
+	assert.Equal("complete", receipt.Dispatch.Outcome)
+	assert.Equal(runtimeSession.SessionKey, receipt.Dispatch.Runtime.SessionKey)
+	live, err := database.ListWorkspaceRuntimeSessions(ctx, workspace.ID)
+	require.NoError(err)
+	assert.Len(live, 1)
 
 	followUp := callTool[struct {
 		WorkspaceID       string `json:"workspace_id"`

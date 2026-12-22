@@ -10,9 +10,12 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func (b *fakeBackend) DispatchStore() DispatchStore { return b.dispatchStore }
+
 type fakeBackend struct {
 	lookupWorkspacesFn           func(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
 	allAgentSessionsFn           func(context.Context) ([]WorkspaceAgentReports, error)
+	dispatchStore                DispatchStore
 	kataTargetsAvailableFn       func() bool
 	addWorkspaceTargetFn         func(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
 	listWorkspaceTargetsFn       func(context.Context, string) (WorkspaceTargets, error)

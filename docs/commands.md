@@ -326,9 +326,10 @@ upgrading Forge, rerun `kenn-forge agent-hook install` so it rewrites existing
 Claude hooks.
 
 Codex hooks installed before Forge named them stay unnamed when you rerun
-`install`. To name them, run `kenn-forge agent-hook uninstall --agent codex`,
-then `kenn-forge agent-hook install --agent codex`, and review them in `/hooks`
-again.
+`install`, unless their command changes, such as with a different `--config`. To
+name them all, run `kenn-forge agent-hook uninstall --agent codex`, then
+`kenn-forge agent-hook install --agent codex`, and review them in `/hooks`
+again. Uninstalling also resets any names you gave Forge's Codex hooks.
 
 If `status` reports that Pi, omp, or OpenCode needs install after you upgrade
 Forge, rerun `kenn-forge agent-hook install`. Pi then also runs Forge's hooks

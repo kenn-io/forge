@@ -491,6 +491,10 @@ func NormalizeStatuses(
 	statusURLs := make(map[string]struct{}, len(statuses))
 	for _, status := range statuses {
 		checkStatus, conclusion := NormalizeCommitStatus(status.State)
+		var completedAt *time.Time
+		if checkStatus == "completed" {
+			completedAt = timePtr(status.Updated)
+		}
 		if strings.TrimSpace(status.TargetURL) != "" {
 			statusURLs[casefoldKey(status.TargetURL)] = struct{}{}
 		}
@@ -504,7 +508,7 @@ func NormalizeStatuses(
 			URL:                safeLinkURL(status.TargetURL),
 			App:                "status",
 			StartedAt:          timePtr(status.Created),
-			CompletedAt:        timePtr(status.Updated),
+			CompletedAt:        completedAt,
 		})
 	}
 	for _, run := range latestActionRuns(actionRuns) {
@@ -648,7 +652,7 @@ func NormalizeCommitStatus(state string) (status string, conclusion string) {
 		return "pending", ""
 	case "success", "successful", "passed":
 		return "completed", "success"
-	case "failure", "failed", "error", "cancelled", "canceled":
+	case "failure", "failed", "error", "warning", "cancelled", "canceled":
 		return "completed", "failure"
 	case "skipped":
 		return "completed", "skipped"

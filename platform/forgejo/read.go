@@ -401,19 +401,13 @@ func (t *transport) ListStatuses(
 	sha string,
 	opts gitealike.PageOptions,
 ) ([]gitealike.StatusDTO, gitealike.Page, error) {
-	var statuses []*forgejosdk.Status
-	var resp *forgejosdk.Response
-	err := t.withRequestContext(ctx, func() error {
-		var err error
-		statuses, resp, err = t.api.ListStatuses(ref.Owner, ref.Name, sha, forgejosdk.ListStatusesOption{
-			ListOptions: forgejoListOptions(opts),
-		})
-		return err
-	})
+	statuses, page, err := gitealike.ReadCurrentStatusPage[*forgejosdk.Status](
+		ctx, t.httpClient, t.baseURL, ref, sha, opts,
+	)
 	if err != nil {
-		return nil, gitealike.Page{}, forgejoHTTPError(resp, err)
+		return nil, gitealike.Page{}, err
 	}
-	return convertStatuses(statuses), forgejoPage(resp), nil
+	return convertStatuses(statuses), page, nil
 }
 
 func (t *transport) ListActionRuns(

@@ -899,7 +899,7 @@
           // Refused: the draft stays, and Cancel loads the file as it is now.
           if (failure instanceof DocsRequestError && failure.code === "conflict") {
             docContent = null;
-            saveError = "This file changed on disk, so it wasn't saved. Copy your text, then Cancel to see the current file.";
+            saveError = "Not saved: file changed on disk. Copy your text, then Cancel to reload.";
             return;
           }
           const message = describeFileError(failure, "Failed to save");

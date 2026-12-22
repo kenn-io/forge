@@ -10,8 +10,7 @@ import { createMockDocsBackend } from "./docsTestBackend";
 import { flattenTreePaths } from "./folderTreePaths";
 
 const unsavedNotice = "Unsaved changes — Save or Cancel before navigating.";
-const changedOnDisk =
-  "This file changed on disk, so it wasn't saved. Copy your text, then Cancel to see the current file.";
+const changedOnDisk = "Not saved: file changed on disk. Copy your text, then Cancel to reload.";
 
 // Both folders hold a README.md, so a draft shown under or saved to the wrong
 // folder cannot be told apart by file name alone.

@@ -130,7 +130,7 @@ describe("configured Activity filters", () => {
     expect(store.getRollUpCommits()).toBe(true);
     expect(store.getHideDrafts()).toBe(true);
     store.syncToURL();
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?involves_me=off&unassigned=off");
   });
 
   it.each([false, true])("keeps explicit all/on/off URL overrides (late settings: %s)", (late) => {
@@ -1700,6 +1700,23 @@ describe("activity store workspace activity", () => {
     },
   );
 
+  it("keeps saved defaults for invalid Activity link filters", () => {
+    window.history.replaceState(null, "", "/?hide_closed=typo&hide_merge_queued=2&hide_bots=&hide_drafts=true");
+    const store = makeStore();
+    store.initializeFromMount();
+    store.hydrateDefaults({
+      ...settings(false),
+      hide_closed: true,
+      hide_merge_queued: true,
+      hide_bots: true,
+      hide_drafts: true,
+    });
+    expect(store.getHideClosedMerged()).toBe(true);
+    expect(store.getHideMergeQueued()).toBe(true);
+    expect(store.getHideBots()).toBe(true);
+    expect(store.getHideDrafts()).toBe(true);
+  });
+
   it("leaves saved Draft and Merge queued defaults alone when another PR condition changes", () => {
     const defaults = { ...settings(false), hide_drafts: true, hide_merge_queued: true };
     const store = makeStore();
@@ -1871,6 +1888,111 @@ describe("activity store workspace activity", () => {
     ]) {
       expect(lastQuery(), key).not.toHaveProperty(key);
     }
+  });
+
+  it("keeps filters omitted from a partial Activity link", () => {
+    const store = makeStore();
+    window.history.replaceState(
+      null,
+      "",
+      "/?hide_bots=only&labels=docs&attributes=approved,draft,merge_queued&starred=1",
+    );
+    store.syncFromURL();
+    window.history.replaceState(null, "", "/?hide_drafts=1");
+    store.syncFromURL();
+    expect(store.getDraft()).toBe("exclude");
+    expect(store.getBots()).toBe("require");
+    expect(store.getStarred()).toBe(true);
+    expect(store.getLabelFilters().get("docs")?.mode).toBe("require");
+    expect(store.getPullAttributeFilters()).toEqual(["approved"]);
+  });
+
+  it("shares disabled assignment filters even when the reader has saved choices", async () => {
+    makeStore().syncToURL();
+    const link = window.location.href;
+    await Effect.runPromise(runtime!.disposeEffect);
+    const reader = makeStore();
+    reader.setInvolvesMe("require");
+    reader.setUnassigned("exclude");
+    window.history.replaceState(null, "", link);
+    reader.syncFromURL();
+    expect(reader.getInvolvesMe()).toBeUndefined();
+    expect(reader.getUnassigned()).toBeUndefined();
+  });
+
+  it("reopens a bookmarked Activity queue with the same filters", async () => {
+    const get = vi.fn(async () => ({ data: { items: [], capped: false }, error: null }));
+    const client = { GET: get } as unknown as GeneratedClient;
+    const first = createActivityStore({ client });
+    first.setViewMode("flat");
+    first.setTimeRange("30d");
+    first.setActivityState("closed");
+    first.setStarred(true);
+    first.cycleLabelFilter("docs");
+    first.cyclePullAttributeFilter("approved", "not_approved");
+    first.syncToURL();
+    await Effect.runPromise(runtime!.disposeEffect);
+    get.mockClear();
+
+    const restored = createActivityStore({ client });
+    restored.initializeFromMount();
+    restored.loadActivity();
+    await vi.waitFor(() => expect(restored.isActivityLoading()).toBe(false));
+    expect(restored.getViewMode()).toBe("flat");
+    expect(restored.getTimeRange()).toBe("30d");
+    expect(get).toHaveBeenCalledWith(
+      "/activity",
+      expect.objectContaining({
+        params: {
+          query: expect.objectContaining({
+            closed_merged: true,
+            starred: true,
+            labels: ["docs"],
+            attributes: "approved",
+          }),
+        },
+      }),
+    );
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("restores required and excluded filters over late defaults and clears labels in the link", async () => {
+    const first = makeStore();
+    first.setBots("require");
+    first.setDraft("require");
+    first.setMergeQueued("require");
+    first.setReferencedByPR("exclude");
+    first.setHideBotAuthoredIssues(true);
+    first.setInvolvesMe("exclude");
+    first.setUnassigned("require");
+    first.setPullAttributeFilters(["failed_ci", "no_workspace"]);
+    first.syncToURL();
+    first.cycleLabelFilter("UI, UX");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("docs");
+    await Effect.runPromise(runtime!.disposeEffect);
+    localStorage.clear();
+
+    const restored = makeStore();
+    restored.initializeFromMount();
+    restored.hydrateDefaults({ ...settings(false), hide_bots: true, hide_drafts: true, hide_merge_queued: true });
+    expect(restored.getBots()).toBe("require");
+    expect(restored.getDraft()).toBe("require");
+    expect(restored.getMergeQueued()).toBe("require");
+    expect(restored.getReferencedByPR()).toBe("exclude");
+    expect(restored.getHideBotAuthoredIssues()).toBe(true);
+    expect(restored.getInvolvesMe()).toBe("exclude");
+    expect(restored.getUnassigned()).toBe("require");
+    expect(restored.getPullAttributeFilters()).toEqual(["failed_ci", "no_workspace"]);
+    expect([...restored.getLabelFilters().values()]).toEqual([
+      { name: "UI, UX", mode: "require" },
+      { name: "docs", mode: "require" },
+      { name: "bug", mode: "exclude" },
+    ]);
+    restored.clearLabelFilters();
+    restored.syncFromURL();
+    expect(restored.getLabelFilters().size).toBe(0);
   });
 
   it("sends State, Bots, Draft, and the pull request conditions in their required and hidden forms", async () => {
@@ -5513,7 +5635,7 @@ describe("activity polling recovery", () => {
 
     const reloaded = mountAt("/");
     expect(reloaded.getActivitySearch()).toBe("@acme");
-    expect(window.location.search).toBe("?search=%40acme");
+    expect(new URLSearchParams(window.location.search).get("search")).toBe("@acme");
     reloaded.loadActivity();
     await vi.waitFor(() => expect(reloaded.isActivityLoading()).toBe(false));
     expect(queries).toContainEqual(expect.objectContaining({ search: "@acme" }));
@@ -5524,7 +5646,7 @@ describe("activity polling recovery", () => {
 
     // An explicit empty ?search= clears saved search so reloading the resulting URL stays unfiltered.
     expect(mountAt("/?search=").getActivitySearch()).toBeUndefined();
-    expect(window.location.search).toBe("");
+    expect(new URLSearchParams(window.location.search).has("search")).toBe(false);
     expect(mountAt().getActivitySearch()).toBeUndefined();
 
     reloaded.setActivitySearch("@acme");
@@ -5544,20 +5666,20 @@ describe("activity polling recovery", () => {
 
     // Stale ?search= is stripped at most once across sustained keystrokes, preserving range=30d.
     expect(replaceSpy).toHaveBeenCalledTimes(1);
-    expect(window.location.search).toBe("?range=30d");
+    expect(window.location.search).toBe("?range=30d&involves_me=off&unassigned=off");
     expect(store.getActivitySearch()).toBe("@acme");
 
     // Toggling another filter before debounce settles writes the pending draft, not stale "@acme", into ?search=.
     store.setHideDefaultBranchActivity(true);
     store.syncToURL();
-    expect(window.location.search).toBe("?range=30d&search=External&hide_branch=1");
+    expect(window.location.search).toBe("?range=30d&involves_me=off&unassigned=off&search=External&hide_branch=1");
     expect(mountAt().getActivitySearch()).toBe("External");
 
     // Clearing via draft and toggling another filter keeps both URL and saved storage empty on reload.
     store.setActivitySearchDraft("");
     store.setHideDefaultBranchActivity(false);
     store.syncToURL();
-    expect(window.location.search).toBe("?range=30d&hide_branch=0");
+    expect(window.location.search).toBe("?range=30d&involves_me=off&unassigned=off&hide_branch=0");
     expect(mountAt().getActivitySearch()).toBeUndefined();
 
     // WebKit SecurityError on history.replaceState never aborts draft input, Enter, Clear, or loadActivity.

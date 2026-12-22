@@ -258,6 +258,16 @@ describe("toggleTaskListItem", () => {
 });
 
 describe("moveTaskListItem", () => {
+  it("drops after a whole task block when dragging upward", () => {
+    const source = "- [ ] Verify\n  - [ ] Linux\n- [ ] Publish\n- [ ] Prepare";
+    expect(moveTaskListItem(source, 3, 0, "after")).toBe("- [ ] Verify\n  - [ ] Linux\n- [ ] Prepare\n- [ ] Publish");
+  });
+
+  it("refuses a drop above a subtask even when its parent is at the dragged task's level", () => {
+    const source = "- [ ] Prepare\n- [ ] Verify\n  - [ ] Linux";
+    expect(moveTaskListItem(source, 0, 2, "before")).toBe(source);
+  });
+
   it("moves an item downward to a later position", () => {
     const src = "- [ ] A\n- [ ] B\n- [ ] C";
     expect(moveTaskListItem(src, 0, 2)).toBe("- [ ] B\n- [ ] C\n- [ ] A");

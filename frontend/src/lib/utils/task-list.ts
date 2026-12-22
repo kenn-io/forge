@@ -106,15 +106,16 @@ function taskLineOwners(tasks: TaskItem[], lineCount: number): (number | undefin
 }
 
 // Returns a new source string with the Nth task-list item moved to
-// the position currently occupied by the Mth task-list item. The
+// the position currently occupied by the Mth task-list item, or to
+// the specified side of that item for a drag and drop. The
 // moved item carries its continuation lines and nested sub-tasks
 // with it. The source is returned unchanged when either index is out
 // of range, when they're equal, when an item in the way holds HTML, or
 // when the move would change which task some other text belongs to.
-export function moveTaskListItem(source: string, fromIndex: number, toIndex: number): string {
+export function moveTaskListItem(source: string, fromIndex: number, toIndex: number, side?: "before" | "after"): string {
   const { tasks, htmlLines } = parseTasks(source);
   const from = tasks[fromIndex];
-  const to = tasks[toIndex];
+  let to = tasks[toIndex];
   if (!from || !to) return source;
   // Refuse cross-hierarchy moves: dropping a nested item onto a
   // top-level sibling (or vice versa) would silently change the
@@ -123,6 +124,15 @@ export function moveTaskListItem(source: string, fromIndex: number, toIndex: num
   // (true siblings under the same parent list) are allowed. An item
   // that shares its line with an outer bullet cannot move alone.
   if (from.indent !== to.indent || from.indent.trim() !== "") return source;
+  // A drop between siblings belongs after the whole preceding block,
+  // even when its last checkbox is a descendant.
+  if (fromIndex < toIndex && side === "before") {
+    to = tasks.findLast((task) => task.index < toIndex && task.indent === from.indent);
+  } else if (fromIndex > toIndex && side === "after") {
+    const end = to.endLine;
+    to = tasks.find((task) => task.line >= end && task.indent === from.indent);
+  }
+  if (!to) return source;
   // Refuse no-ops: dragging a task onto something inside its own
   // block would either be a no-op or self-overlap, both of which we
   // pass through unchanged.

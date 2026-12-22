@@ -2598,13 +2598,7 @@
     if (stalePR || !currentCapabilities().state_mutation || contentGate.unavailable) return;
     const mr = currentPR();
     if (!mr || mr.Body !== dragSourceBody) return;
-    // "before X" with from < X means landing one slot earlier than X
-    // after the splice; "after X" means landing on X. Adjust target.
-    let target = to;
-    if (from < to && side === "before") target = to - 1;
-    else if (from > to && side === "after") target = to + 1;
-    if (target === from) return;
-    const newBody = moveTaskListItem(mr.Body, from, target);
+    const newBody = moveTaskListItem(mr.Body, from, to, side);
     if (newBody === mr.Body) return;
     detailStore.setLocalPRBody(
       provider, platformHost, owner, name, number, newBody,

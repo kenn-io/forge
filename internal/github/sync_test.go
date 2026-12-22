@@ -19658,6 +19658,7 @@ func TestSyncOpenMRFromBulkClearsCIWhenHeadSHAChanges(t *testing.T) {
 		Title:           "test PR",
 		Author:          "alice",
 		State:           "open",
+		BaseBranch:      "main",
 		PlatformHeadSHA: "oldhead",
 		CIStatus:        "success",
 		CIChecksJSON:    `[{"name":"tests","status":"completed","conclusion":"success"}]`,

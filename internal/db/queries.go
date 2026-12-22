@@ -3123,7 +3123,9 @@ func (d *DB) UpdateMRCIStatus(
 // UpdateMRCIStatusForHead writes CI status and check runs JSON only when the
 // merge request still points at the head SHA that was refreshed. observedAt
 // is the time Forge captured ciStatus/ciChecksJSON from the provider; it is
-// stored alongside the values, not derived from ci_had_pending.
+// stored alongside the values, not derived from ci_had_pending. A non-empty
+// baseBranch names the branch whose rules the result applies, and the write
+// also needs the merge request to still target it.
 func (d *DB) UpdateMRCIStatusForHead(
 	ctx context.Context,
 	repoID int64,
@@ -3133,13 +3135,14 @@ func (d *DB) UpdateMRCIStatusForHead(
 	ciChecksJSON string,
 	ciHadPending bool,
 	observedAt *time.Time,
+	baseBranch string,
 ) error {
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
 		SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ci_had_pending OR ?, ci_observed_at = ?
-		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?`,
+		WHERE repo_id = ? AND number = ? AND platform_head_sha = ? AND ? IN ('', base_branch)`,
 		ciStatus, ciChecksJSON, ciHadPending, canonicalUTCTimePtr(observedAt),
-		repoID, number, headSHA,
+		repoID, number, headSHA, baseBranch,
 	)
 	if err != nil {
 		return fmt.Errorf("update mr ci status for head: %w", err)

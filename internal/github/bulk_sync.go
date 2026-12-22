@@ -385,11 +385,6 @@ func (s *Syncer) syncOpenMRFromBulk(
 	}
 	headChanged := existing != nil &&
 		existing.PlatformHeadSHA != normalized.PlatformHeadSHA
-	// The rollup does not say what the base branch requires. A new base needs a
-	// direct CI read, and so does a pull request still waiting for one: its
-	// detail was fetched, but no CI was read since its base or head changed.
-	needsCIRead := existing != nil && (existing.BaseBranch != normalized.BaseBranch ||
-		(existing.DetailFetchedAt != nil && existing.CIObservedAt == nil))
 	if existing != nil {
 		normalized.CommentCount = existing.CommentCount
 		normalized.ReviewDecision = existing.ReviewDecision
@@ -497,8 +492,9 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// UpsertMergeRequest preserves ci_had_pending across upserts, so
 	// the head-changed reset above doesn't actually persist that field
 	// without an explicit clear. Drop the stale CI state here so it
-	// doesn't outlive the old commit.
-	if headChanged {
+	// doesn't outlive the old commit. CI that waits for the base branch's
+	// rules stays pending.
+	if headChanged && !ciRulesUnread(normalized) {
 		ciCleared, err := s.db.ClearMRCISnapshot(
 			ctx, mrID, revision, normalized.PlatformHeadSHA,
 		)
@@ -619,45 +615,43 @@ func (s *Syncer) syncOpenMRFromBulk(
 
 	// CI status — only write if complete (don't write
 	// truncated CI data that could hide failures).
-	var ciChecks []db.CICheck
 	var ciJSON []byte
-	if bulk.CIComplete && needsCIRead {
-		ciApplied, err := s.refreshCIStatusSnapshot(
-			ctx, repo, mrID, revision, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
-		)
-		if err != nil {
-			return fmt.Errorf("read CI for MR #%d after its base changed: %w", number, err)
-		}
-		if !ciApplied {
-			return nil
-		}
-		fresh, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
-		if err != nil {
-			return fmt.Errorf("get CI of MR #%d: %w", number, err)
-		}
-		if fresh == nil {
-			return nil
-		}
-		ciJSON = []byte(fresh.CIChecksJSON)
-		// A failed read leaves CI unknown, so the detail stays due.
-		allComplete = allComplete && fresh.CIObservedAt != nil
-	} else if bulk.CIComplete {
-		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
-		ciChecks = normalizeBulkCI(bulk)
-		if existing != nil && !headChanged {
-			ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
+	if bulk.CIComplete {
+		// The rollup does not say what the base branch requires, so only a direct
+		// read settles outstanding rules.
+		var direct ciStatusFetchResult
+		if ciRulesUnread(normalized) {
+			direct, err = s.fetchGitHubCIStatus(
+				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
+			)
 			if err != nil {
-				return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
+				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
+			}
+			if !direct.Updated && !direct.Refused {
+				return nil
 			}
 		}
-		if ciChecks == nil {
-			ciChecks = []db.CICheck{}
+		ciStatus, ciObservedAt := direct.Status, direct.RequestedAt
+		if direct.Updated {
+			ciJSON = []byte(direct.ChecksJSON)
+		} else {
+			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
+			ciChecks := normalizeBulkCI(bulk)
+			if existing != nil && !headChanged {
+				ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
+				if err != nil {
+					return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
+				}
+			}
+			if ciChecks == nil {
+				ciChecks = []db.CICheck{}
+			}
+			ciJSON, _ = json.Marshal(ciChecks)
+			ciStatus, ciObservedAt = deriveCIStatusFromChecks(ciChecks), requestedAt
 		}
-		ciJSON, _ = json.Marshal(ciChecks)
-		ciStatus := deriveCIStatusFromChecks(ciChecks)
 		ciApplied, err := s.db.UpdateMergeRequestCISnapshot(
 			ctx, mrID, revision, ciStatus, string(ciJSON),
-			&requestedAt,
+			&ciObservedAt,
 		)
 		if err != nil {
 			slog.Warn("update CI status failed",

@@ -72705,6 +72705,7 @@ type DocsCreateFileInputBody struct {
 type DocsFileWriteBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema  *string `json:"$schema,omitempty"`
+	Digest  string  `json:"digest"`
 	RelPath string  `json:"rel_path"`
 	Size    int64   `json:"size"`
 }
@@ -72732,6 +72733,7 @@ type DocsReadFileOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema  *string `json:"$schema,omitempty"`
 	Content string  `json:"content"`
+	Digest  string  `json:"digest"`
 	RelPath string  `json:"rel_path"`
 }
 
@@ -72767,8 +72769,9 @@ type DocsSearchOutputBody struct {
 
 type DocsWriteFileInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema  *string `json:"$schema,omitempty"`
-	Content *string `json:"content,omitempty"`
+	Schema     *string `json:"$schema,omitempty"`
+	BaseDigest string  `json:"base_digest"`
+	Content    *string `json:"content,omitempty"`
 }
 
 type EditCommentHostInputBody struct {

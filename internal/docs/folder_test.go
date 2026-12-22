@@ -127,7 +127,7 @@ func TestReadFileRefusesEscapingSymlink(t *testing.T) {
 func TestWriteFileAtomic(t *testing.T) {
 	require := require.New(t)
 	r, root := newTestRegistry(t)
-	require.NoError(r.WriteFile("notes", "notes/ideas.md", []byte("new body")))
+	require.NoError(r.WriteFile("notes", "notes/ideas.md", []byte("new body"), FileDigest([]byte("# Ideas"))))
 	body, err := os.ReadFile(filepath.Join(root, "notes/ideas.md"))
 	require.NoError(err)
 	assert.Equal(t, "new body", string(body))
@@ -139,7 +139,7 @@ func TestWriteFilePreservesMode(t *testing.T) {
 	target := filepath.Join(root, "notes/ideas.md")
 	require.NoError(os.Chmod(target, 0o664))
 
-	require.NoError(r.WriteFile("notes", "notes/ideas.md", []byte("new body")))
+	require.NoError(r.WriteFile("notes", "notes/ideas.md", []byte("new body"), FileDigest([]byte("# Ideas"))))
 
 	info, err := os.Stat(target)
 	require.NoError(err)
@@ -148,14 +148,14 @@ func TestWriteFilePreservesMode(t *testing.T) {
 
 func TestWriteFileRefusesNonMarkdown(t *testing.T) {
 	r, _ := newTestRegistry(t)
-	err := r.WriteFile("notes", "notes/foo.bin", []byte("x"))
+	err := r.WriteFile("notes", "notes/foo.bin", []byte("x"), "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only .md")
 }
 
 func TestWriteFileRefusesMissingParent(t *testing.T) {
 	r, _ := newTestRegistry(t)
-	err := r.WriteFile("notes", "no/such/dir/file.md", []byte("x"))
+	err := r.WriteFile("notes", "no/such/dir/file.md", []byte("x"), "")
 	require.Error(t, err, "expected parent-missing error")
 }
 
@@ -256,7 +256,7 @@ func TestFileMutationsRefuseExistingNonRegularTargets(t *testing.T) {
 		require.NoError(os.Mkdir(path, 0o755))
 	}
 
-	err := r.WriteFile("notes", "notes/write-dir.md", []byte("x"))
+	err := r.WriteFile("notes", "notes/write-dir.md", []byte("x"), "")
 	require.ErrorIs(err, ErrInvalidFolder)
 	err = r.CreateFile("notes", "notes/create-dir.md", []byte("x"))
 	require.ErrorIs(err, ErrInvalidFolder)
@@ -347,7 +347,7 @@ func TestWriteFileRefusesSymlinkParentEscape(t *testing.T) {
 	outside := t.TempDir()
 	escape := filepath.Join(root, "escape-dir")
 	require.NoError(os.Symlink(outside, escape))
-	err := r.WriteFile("notes", "escape-dir/new.md", []byte("hello"))
+	err := r.WriteFile("notes", "escape-dir/new.md", []byte("hello"), "")
 	require.ErrorIs(err, ErrOutsideFolder, "expected ErrOutsideFolder for symlinked parent")
 	if _, statErr := os.Stat(filepath.Join(outside, "new.md")); statErr == nil {
 		require.Error(statErr, "write should not have created file outside folder")
@@ -358,7 +358,8 @@ func TestWriteFileAllowsLeadingDotDotFilename(t *testing.T) {
 	require := require.New(t)
 	r, root := newTestRegistry(t)
 
-	require.NoError(r.WriteFile("notes", "..notes.md", []byte("ok")))
+	require.NoError(r.CreateFile("notes", "..notes.md", nil))
+	require.NoError(r.WriteFile("notes", "..notes.md", []byte("ok"), FileDigest(nil)))
 
 	got, err := os.ReadFile(filepath.Join(root, "..notes.md"))
 	require.NoError(err)

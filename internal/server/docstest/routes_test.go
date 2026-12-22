@@ -412,7 +412,7 @@ func TestDocsFileEndpointReadsAndWritesMarkdown(t *testing.T) {
 	assert.Equal("# Ideas\n", readBody.Content)
 
 	writeRR := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/docs/folders/notes/file?path=notes/ideas.md", generated.WriteDocsFileBody{
-		Content: new("# Updated\n"),
+		BaseDigest: readBody.Digest, Content: new("# Updated\n"),
 	})
 
 	require.Equal(http.StatusOK, writeRR.Code, writeRR.Body.String())
@@ -423,6 +423,42 @@ func TestDocsFileEndpointReadsAndWritesMarkdown(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(root, "notes/ideas.md"))
 	require.NoError(err)
 	assert.Equal("# Updated\n", string(got))
+}
+
+func TestDocsFileSaveRejectsChangedAndDeletedNotes(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, root := setupDocsRouteServer(t)
+	const url = "/api/v1/docs/folders/notes/file?path=notes/ideas.md"
+	path := filepath.Join(root, "notes/ideas.md")
+	read := func() string {
+		rr := testutil.DoJSON(t, srv, http.MethodGet, url, nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		var body generated.DocsReadFileOutputBody
+		require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+		return body.Digest
+	}
+	save := func(base, content string) *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, url, generated.WriteDocsFileBody{BaseDigest: base, Content: &content})
+	}
+	original := read()
+	outside := []byte("# Ideas\nexternal edit")
+	require.NoError(os.WriteFile(path, outside, 0o644))
+	require.Equal(http.StatusConflict, save(original, "draft").Code)
+	got, err := os.ReadFile(path)
+	require.NoError(err)
+	require.Equal(outside, got)
+
+	rr := save(read(), "merged")
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var body generated.DocsFileWriteBody
+	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+	require.Equal(http.StatusOK, save(body.Digest, "next").Code)
+
+	base := read()
+	require.NoError(os.Remove(path))
+	require.Equal(http.StatusConflict, save(base, "draft").Code)
+	require.NoFileExists(path)
 }
 
 func TestDocsSearchEndpointsReturnArrays(t *testing.T) {
@@ -831,7 +867,7 @@ func TestDocsFileWriteAllowsBodyBelowEditorLimit(t *testing.T) {
 	require := require.New(t)
 	srv, _ := setupDocsRouteServer(t)
 	content := strings.Repeat("a", 2<<20)
-	body, err := json.Marshal(generated.WriteDocsFileBody{Content: new(content)})
+	body, err := json.Marshal(generated.WriteDocsFileBody{BaseDigest: docs.FileDigest([]byte("# Ideas\n")), Content: new(content)})
 	require.NoError(err)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut,

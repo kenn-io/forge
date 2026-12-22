@@ -180,12 +180,14 @@ export function createMockDocsBackend(options: MockDocsBackendOptions = {}): Doc
       if (typeof content !== "string") {
         throw makeError(415, "unsupported_extension", `not text: ${relPath}`);
       }
-      return content;
+      return { content, digest: content };
     },
-    async writeFile(folderID, relPath, content) {
+    async writeFile(folderID, relPath, content, baseDigest) {
       const folder = findFolder(folderID);
       assertWritablePath(folder, relPath);
+      if (folder.files[relPath] !== baseDigest) throw makeError(409, "conflict", "file changed on disk");
       folder.files[relPath] = content;
+      return content;
     },
     async createFile(folderID, relPath, content = "") {
       const folder = findFolder(folderID);

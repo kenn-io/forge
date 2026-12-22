@@ -51,8 +51,14 @@ export interface DocsAPI {
   // server). Used by the add-folder folder picker.
   browseDirectories(path?: string, signal?: AbortSignal): Promise<BrowseResponse>;
   tree(folderID: string, signal?: AbortSignal): Promise<TreeNode>;
-  readFile(folderID: string, relPath: string, signal?: AbortSignal): Promise<string>;
-  writeFile(folderID: string, relPath: string, content: string, signal?: AbortSignal): Promise<void>;
+  readFile(folderID: string, relPath: string, signal?: AbortSignal): Promise<{ content: string; digest: string }>;
+  writeFile(
+    folderID: string,
+    relPath: string,
+    content: string,
+    baseDigest: string,
+    signal?: AbortSignal,
+  ): Promise<string>;
   // Create a new file. Throws DocsAPIError with status 409 / code
   // "already_exists" if the destination is in use.
   createFile(folderID: string, relPath: string, content?: string, signal?: AbortSignal): Promise<void>;
@@ -173,12 +179,18 @@ export function createDocsAPI(options: DocsAPIClientOptions = {}): DocsAPI {
       const data = await request(() =>
         api.DocsService.readDocsFile({ id: folderID }, { path: relPath }, generatedOptions(signal)),
       );
-      return data.content;
+      return data;
     },
-    async writeFile(folderID, relPath, content, signal) {
-      await request(() =>
-        api.DocsService.writeDocsFile({ id: folderID }, { content }, { path: relPath }, generatedOptions(signal)),
+    async writeFile(folderID, relPath, content, baseDigest, signal) {
+      const data = await request(() =>
+        api.DocsService.writeDocsFile(
+          { id: folderID },
+          { content, base_digest: baseDigest },
+          { path: relPath },
+          generatedOptions(signal),
+        ),
       );
+      return data.digest;
     },
     async createFile(folderID, relPath, content = "", signal) {
       await request(() =>

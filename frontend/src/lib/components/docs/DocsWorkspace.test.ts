@@ -289,14 +289,36 @@ describe("DocsWorkspace", () => {
   });
 
   test.each([
-    { name: "same-page", href: "#usage", doc: "one.md", options: { replace: true } },
-    { name: "cross-document", href: "two.md#usage", doc: "two.md", options: undefined },
-  ])("keeps the section of a $name link in the address", async ({ href, doc, options }) => {
+    {
+      name: "same-page link",
+      href: "#usage",
+      role: "link",
+      target: "Jump",
+      url: "one.md#usage",
+      options: { replace: true },
+    },
+    {
+      name: "cross-document link",
+      href: "two.md#usage",
+      role: "link",
+      target: "Jump",
+      url: "two.md#usage",
+      options: undefined,
+    },
+    {
+      name: "outline entry",
+      href: "#usage",
+      role: "button",
+      target: "Install",
+      url: "one.md#install",
+      options: { replace: true },
+    },
+  ])("keeps the section of a $name in the address", async ({ href, role, target, url, options }) => {
     const api = createMockDocsBackend({
       folders: [
         {
           meta: { id: "notes", name: "Notes", path: "/notes" },
-          files: { "one.md": `[Jump](${href})\n\n## Usage\n`, "two.md": "## Usage\n" },
+          files: { "one.md": `[Jump](${href})\n\n## Usage\n\n## Install\n`, "two.md": "## Usage\n" },
         },
       ],
     });
@@ -304,10 +326,10 @@ describe("DocsWorkspace", () => {
     render(DocsWorkspace, {
       props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
     });
-    await fireEvent.click(await screen.findByRole("link", { name: "Jump" }));
+    await fireEvent.click(await screen.findByRole(role, { name: target }));
     expect(onRouteChange).toHaveBeenCalledTimes(1);
     const [next, changeOptions] = onRouteChange.mock.calls[0] as [DocsRoute, { replace?: boolean }?];
-    expect(docsHref(next)).toBe(`/docs?folder=notes&doc=${doc}#usage`);
+    expect(docsHref(next)).toBe(`/docs?folder=notes&doc=${url}`);
     expect(changeOptions).toEqual(options);
   });
 

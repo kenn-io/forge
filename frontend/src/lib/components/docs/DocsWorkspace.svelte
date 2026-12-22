@@ -760,10 +760,6 @@
     else if (anchor) onRouteChange(next, { replace: true });
   }
 
-  function selectHeading(id: string) {
-    pendingAnchor = id;
-  }
-
   function handleMarkdownState(state: DocMarkdownState) {
     headings = state.headings;
     activeHeadingID = state.activeId;
@@ -1746,7 +1742,7 @@
               onAnchorConsumed={() => (pendingAnchor = null)}
             />
           </div>
-          <DocOutline {headings} activeId={activeHeadingID} onSelect={selectHeading} />
+          <DocOutline {headings} activeId={activeHeadingID} onSelect={(id) => route.doc && selectDoc(route.doc, id)} />
         {/if}
       </article>
     {/if}

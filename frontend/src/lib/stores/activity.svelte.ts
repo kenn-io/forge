@@ -2048,25 +2048,25 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     rollUpCommits = sp.has("rollup_commits") ? sp.get("rollup_commits") === "1" : rollUpCommitsDefault;
     hideDefaultBranchActivity = sp.has("hide_branch") ? sp.get("hide_branch") === "1" : hideDefaultBranchDefault;
     showNotifications = sp.has("notif") ? sp.get("notif") !== "0" : showNotificationsDefault;
-    if (sp.has("hide_closed")) {
+    if (["0", "1", "only"].includes(sp.get("hide_closed") ?? "")) {
       const value = sp.get("hide_closed");
       hideClosedMergedOverride = value === "1";
       hideClosedMerged = hideClosedMergedOverride;
       onlyClosedMergedChoice = value === "only";
     }
-    if (sp.has("hide_merge_queued")) {
+    if (["0", "1", "only"].includes(sp.get("hide_merge_queued") ?? "")) {
       const value = sp.get("hide_merge_queued");
       hideMergeQueuedOverride = value === "1";
       hideMergeQueued = hideMergeQueuedOverride;
       onlyMergeQueuedChoice = value === "only";
     }
-    if (sp.has("hide_bots")) {
+    if (["0", "1", "only"].includes(sp.get("hide_bots") ?? "")) {
       const value = sp.get("hide_bots");
       hideBotsOverride = value === "1";
       hideBots = hideBotsOverride;
       onlyBotsChoice = value === "only";
     }
-    if (sp.has("hide_drafts")) {
+    if (["0", "1", "only"].includes(sp.get("hide_drafts") ?? "")) {
       const value = sp.get("hide_drafts");
       hideDraftsOverride = value === "1";
       hideDrafts = hideDraftsOverride;

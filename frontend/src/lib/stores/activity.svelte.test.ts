@@ -1700,6 +1700,17 @@ describe("activity store workspace activity", () => {
     },
   );
 
+  it("keeps saved defaults for invalid Activity link filters", () => {
+    window.history.replaceState(null, "", "/?hide_closed=typo&hide_merge_queued=2&hide_bots=&hide_drafts=true");
+    const store = makeStore();
+    store.initializeFromMount();
+    store.hydrateDefaults({ ...settings(false), hide_closed: true, hide_merge_queued: true, hide_bots: true, hide_drafts: true });
+    expect(store.getHideClosedMerged()).toBe(true);
+    expect(store.getHideMergeQueued()).toBe(true);
+    expect(store.getHideBots()).toBe(true);
+    expect(store.getHideDrafts()).toBe(true);
+  });
+
   it("leaves saved Draft and Merge queued defaults alone when another PR condition changes", () => {
     const defaults = { ...settings(false), hide_drafts: true, hide_merge_queued: true };
     const store = makeStore();

@@ -202,6 +202,9 @@
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
   // An open edit stays on screen under its own file wherever the route goes.
   let shown = $derived(editing && editTarget ? editTarget : route);
+  // A section change replaces the route; these keep the document from rendering again.
+  let shownFolder = $derived(shown.folder);
+  let shownDoc = $derived(shown.doc);
 
   // Names a file, with its folder when the sidebar shows another one.
   function fileLabel(file: { folder: string | null; doc: string | null }): string | null {
@@ -1596,7 +1599,7 @@
   </div>
 
   <section class="docs-detail" aria-label="Document">
-    {#if !shown.folder}
+    {#if !shownFolder}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         {#if foldersError}
@@ -1607,7 +1610,7 @@
           <p>Pick a folder to get started.</p>
         {/if}
       </div>
-    {:else if !shown.doc}
+    {:else if !shownDoc}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         <p>Select a document</p>
@@ -1732,8 +1735,8 @@
             <DocMarkdownView
               source={docContent}
               options={{
-                folderID: shown.folder,
-                currentDocPath: shown.doc,
+                folderID: shownFolder,
+                currentDocPath: shownDoc,
                 index: folderIndex,
                 buildDocURL,
                 buildBlobURL,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "vitest-browser-svelte";
 
@@ -270,6 +270,25 @@ describe("docs drafts (browser)", () => {
     await expect.element(button("Edit")).toBeEnabled();
     await expect.element(page.getByText("Inbox body.")).toBeVisible();
     expect(document.querySelector(".cm-content")).toBeNull();
+  });
+
+  it("puts a refused save's message on its own row on a phone-width screen", async () => {
+    await page.viewport(390, 640);
+    onTestFinished(() => page.viewport(1280, 720));
+    const backend = createBackend();
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    await backend.deleteFile("notes", "README.md");
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const message = box(".save-error");
+    expect(message.top).toBeGreaterThanOrEqual(box(".doc-actions").bottom);
+    expect(message.top).toBeGreaterThanOrEqual(box(".doc-path").bottom);
+    expect(message.width).toBeGreaterThan(box(".doc-toolbar").width - 40);
+    const path = document.querySelector(".doc-path")!;
+    expect(path.scrollWidth).toBeLessThanOrEqual(path.clientWidth);
   });
 
   it("ignores Escape while a save is running", async () => {

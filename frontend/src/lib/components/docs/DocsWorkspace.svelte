@@ -1672,13 +1672,13 @@
           <div class="doc-path" title={fileLabel(shown)}>
             {fileLabel(shown)}{editorDirty ? " *" : ""}
           </div>
+          {#if editHeld && editorDirty}
+            <span class="save-error" role="status">Unsaved changes — Save or Cancel before navigating.</span>
+          {/if}
+          {#if saveError}
+            <span class="save-error" role="status">{saveError}</span>
+          {/if}
           <div class="doc-actions">
-            {#if editHeld && editorDirty}
-              <span class="save-error" role="status">Unsaved changes — Save or Cancel before navigating.</span>
-            {/if}
-            {#if saveError}
-              <span class="save-error" role="status">{saveError}</span>
-            {/if}
             {#if editing}
               <button
                 type="button"
@@ -2144,7 +2144,6 @@
     grid-area: toolbar;
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     padding: 8px 16px;
     border-bottom: 1px solid var(--border-hairline);
@@ -2153,6 +2152,7 @@
   }
 
   .doc-path {
+    margin-right: auto;
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: var(--font-size-sm);
@@ -2376,6 +2376,20 @@
     }
     .doc-pane :global(.doc-outline) {
       display: none;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .doc-toolbar {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+    .doc-path {
+      flex: 1 1 0;
+    }
+    .save-error {
+      order: 1;
+      flex-basis: 100%;
     }
   }
 </style>

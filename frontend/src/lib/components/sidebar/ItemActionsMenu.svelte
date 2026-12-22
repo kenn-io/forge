@@ -40,6 +40,7 @@
     type ListItemTarget,
   } from "../../stores/item-actions.js";
   import { shouldDeferMergeForCI } from "../detail/merge-policy.js";
+  import { commitsNotInPRNote, countCommitsNotInPR } from "../detail/workspace-commits.js";
   import {
     refreshRepoOperations,
     repoMergeMethods,
@@ -252,6 +253,42 @@
       : [],
   );
 
+  const mergeWorkspaces = $derived(
+    (confirmMerge ?? []).flatMap((target) =>
+      target.kind === "pull" && target.item.workspace?.id
+        ? [{ target, id: target.item.workspace.id, headSha: target.item.platform_head_sha }]
+        : [],
+    ),
+  );
+
+  // What deleting each workspace would lose, counted each time the dialog
+  // opens against the head the merge pins. A missing entry is unknown.
+  let commitsNotInPR = $state.raw<ReadonlyMap<ListItemTarget, number>>(new Map());
+  $effect(() => {
+    const found = new Map<ListItemTarget, number>();
+    commitsNotInPR = new Map();
+    const stops = mergeWorkspaces.flatMap(({ target, id, headSha }) => {
+      if (!headSha) return [];
+      return countCommitsNotInPR(runtime, id, headSha, (count) => {
+        if (count === undefined) return;
+        found.set(target, count);
+        commitsNotInPR = new Map(found);
+      });
+    });
+    return () => stops.forEach((stop) => stop());
+  });
+
+  const keptWorkspaceNotes = $derived.by(() => {
+    const targets = mergeWorkspaces.map(({ target }) => target);
+    const ahead = targets.filter((target) => commitsNotInPR.get(target));
+    const unknown = targets.filter((target) => !commitsNotInPR.has(target));
+    const commits = ahead.reduce((sum, target) => sum + (commitsNotInPR.get(target) ?? 0), 0);
+    return [
+      ...(ahead.length > 0 ? [`Keeps ${itemList(ahead)}: ${commitsNotInPRNote(commits, ahead.length)}`] : []),
+      ...(unknown.length > 0 ? [`Keeps ${itemList(unknown)}: commits not checked`] : []),
+    ];
+  });
+
   function chooseMerge(items: readonly ListItemTarget[]): void {
     confirmMerge = items;
     refreshRepoOperations(runtime, distinctRepos(items).map((target) => target.item.repo));
@@ -262,9 +299,20 @@
   function confirmMergeAction(choice: { method: MergeMethod; deleteWorkspaces: boolean }): void {
     const pending = confirmMerge;
     if (!pending) return;
+    // Closing the dialog drops the counts, so the merges use the ones it showed.
+    const counts = commitsNotInPR;
     confirmMerge = null;
     onClearSelection();
-    runListItemAction(runtime, pending, { type: "merge", ...choice }, { onSettled: onChanged });
+    runListItemAction(
+      runtime,
+      pending,
+      (target) => ({
+        type: "merge",
+        method: choice.method,
+        deleteWorkspaces: choice.deleteWorkspaces && counts.get(target) === 0,
+      }),
+      { onSettled: onChanged },
+    );
   }
 
   function deferredMergeCount(items: readonly ListItemTarget[]): number {
@@ -661,7 +709,9 @@
     deferredCount={deferredMergeCount(items)}
     methods={mergeMethods}
     loadFailedRepos={mergeSettingsFailed.map((target) => `${target.item.repo.owner}/${target.item.repo.name}`)}
-    hasWorkspaces={items.some((target) => target.kind === "pull" && target.item.workspace?.id)}
+    hasWorkspaces={mergeWorkspaces.length > 0}
+    canDeleteWorkspaces={mergeWorkspaces.some(({ target }) => commitsNotInPR.get(target) === 0)}
+    {keptWorkspaceNotes}
     confirmLabel={`Merge ${items.length} ${listTargetsNoun(items)}`}
     onCancel={() => { confirmMerge = null; }}
     onConfirm={confirmMergeAction}

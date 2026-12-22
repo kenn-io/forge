@@ -100,6 +100,7 @@
   import ReviewDecisionChip from "./ReviewDecisionChip.svelte";
   import MergeQueueChip from "./MergeQueueChip.svelte";
   import { mergeQueueEntryDescription, mergeQueueRemovalReason } from "./merge-queue.js";
+  import { countCommitsNotInPR } from "./workspace-commits.js";
   import {
     runOpenMerge,
     type PRDetailActionInput,
@@ -1385,23 +1386,9 @@
     mergeCommitsNotInPR = undefined;
     const headSha = untrack(() => mergeModalSettings?.countHeadSha);
     if (!id || !headSha) return;
-    const execution = runtime.runCommand(
-      executeGeneratedApiRequest("GET workspace commits not in pull request", (client, signal) =>
-        client.WorkspacesService.getWorkspace({ id }, { pr_head: headSha }, { signal }),
-      ).pipe(
-        retryIdempotentRead,
-        Effect.tap((found) => Effect.sync(() => {
-          mergeCommitsNotInPR = found.commits_not_in_pr_head;
-        })),
-      ),
-      {
-        operation: "count workspace commits before merge",
-        safeContext: { workspaceId: id },
-        // The count stays unknown, which leaves the workspace kept.
-        onFailure: () => {},
-      },
-    );
-    return execution.interrupt;
+    return countCommitsNotInPR(runtime, id, headSha, (count) => {
+      mergeCommitsNotInPR = count;
+    });
   });
 
   const workflowApproval = $derived(

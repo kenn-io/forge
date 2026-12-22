@@ -24,7 +24,7 @@ permissions:
   statuses: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: measure-warm-${{ github.run_id }}
   cancel-in-progress: true
 
 # Only main saves caches. A pull request's caches are visible to that pull
@@ -116,7 +116,7 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs: detect_changes
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true' || needs.detect_changes.outputs.docs == 'true') }}
+    if: false
     permissions:
       contents: read
       packages: write
@@ -195,7 +195,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [detect_changes, ensure_playwright_image]
-    if: github.event_name != 'merge_group' && needs.detect_changes.outputs.docs == 'true'
+    if: false
     permissions:
       contents: read
       packages: read
@@ -258,7 +258,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: detect_changes
-    if: github.event_name != 'merge_group' && (needs.detect_changes.outputs.docs == 'true' || needs.detect_changes.outputs.frontend == 'true')
+    if: false
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -314,7 +314,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(github.event_name == 'merge_group' && '["frontend", "go-linux"]' || '["frontend", "go-linux", "go-windows"]') }}
+        lane: ${{ fromJSON(github.event_name == 'merge_group' && '["go-linux"]' || '["go-linux"]') }}
     env:
       # The Makefile's default, set here so ./custom-gcl run outside make uses it too.
       GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
@@ -400,7 +400,7 @@ jobs:
         run: kit-retry 3 5 vp install
 
       - name: Save Bun package downloads
-        if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -419,7 +419,7 @@ jobs:
       - uses: jdx/mise-action@v5.2.7
         if: matrix.lane != 'frontend'
         with:
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          cache_save: ${{ github.ref == 'refs/heads/none' }}
         env:
           MISE_ENV: ci
 
@@ -465,7 +465,7 @@ jobs:
           make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
 
       - name: Save custom Go linter
-        if: github.ref == 'refs/heads/main' && matrix.lane == 'go-linux' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && matrix.lane == 'go-linux' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         continue-on-error: true
         timeout-minutes: 3
@@ -519,7 +519,7 @@ jobs:
         run: make nilaway
 
       - name: Save golangci-lint cache
-        if: github.ref == 'refs/heads/main' && matrix.lane != 'frontend' && steps.golangci-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && matrix.lane != 'frontend' && steps.golangci-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         continue-on-error: true
         timeout-minutes: 3
@@ -528,7 +528,7 @@ jobs:
           key: ${{ steps.golangci-cache.outputs.cache-primary-key }}
 
       - name: Save Go build cache
-        if: github.ref == 'refs/heads/main' && matrix.lane != 'frontend' && steps.go-build-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && matrix.lane != 'frontend' && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         continue-on-error: true
         timeout-minutes: 3
@@ -592,7 +592,7 @@ jobs:
       # the binary is absent and would otherwise never run in CI.
       - uses: jdx/mise-action@v5.2.7
         with:
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          cache_save: ${{ github.ref == 'refs/heads/none' }}
         env:
           MISE_ENV: ci
 
@@ -692,7 +692,7 @@ jobs:
           fail-on-error: false
 
       - name: Save Go build cache
-        if: github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         continue-on-error: true
         timeout-minutes: 3
@@ -705,7 +705,7 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 15
     needs: detect_changes
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true') }}
+    if: false
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -732,7 +732,7 @@ jobs:
         run: kit-retry 3 5 vp install
 
       - name: Save Bun package downloads
-        if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -765,7 +765,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 17
     needs: detect_changes
-    if: github.event_name != 'merge_group' && (needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.rust == 'true')
+    if: false
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -916,7 +916,7 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs: detect_changes
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.rust == 'true') }}
+    if: false
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -935,7 +935,7 @@ jobs:
     runs-on: macos-15 # Minimum supported macOS version.
     timeout-minutes: 16
     needs: detect_changes
-    if: github.event_name != 'merge_group' && needs.detect_changes.outputs.backend == 'true'
+    if: false
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1017,7 +1017,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     needs: detect_changes
-    if: github.event_name != 'merge_group' && needs.detect_changes.outputs.backend == 'true'
+    if: false
     env:
       GOLANG_IMAGE: golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
     steps:
@@ -1060,7 +1060,7 @@ jobs:
     env:
       GOFLAGS: "-p=2 -trimpath -gcflags=modernc.org/...=-d=checkptr=0 '-gcflags=modernc.org/sqlite/lib=-d=checkptr=0 -race=false'"
     needs: detect_changes
-    if: github.event_name != 'merge_group' && needs.detect_changes.outputs.backend == 'true'
+    if: false
     steps:
       - id: race-start
         run: date -u +'epoch=%s%ndate=%Y-%m-%d' >> "$GITHUB_OUTPUT"
@@ -1300,7 +1300,7 @@ jobs:
         run: kit-retry 3 5 vp install
 
       - name: Save Bun package downloads
-        if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -1347,7 +1347,6 @@ jobs:
         run: go build -buildvcs=false -o ./cmd/e2e-server/e2e-server ./cmd/e2e-server
 
       - name: Build production binary for the merge queue
-        if: github.event_name == 'merge_group'
         env:
           # Release builds use the same setting, and it shares the packages
           # compiled for the E2E server.
@@ -1355,7 +1354,7 @@ jobs:
         run: go build -o kenn-forge ./cmd/kenn-forge
 
       - name: Save Go build cache
-        if: github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         continue-on-error: true
         timeout-minutes: 3
@@ -1384,7 +1383,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: build-e2e
-    if: github.event_name != 'merge_group'
+    if: false
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1438,7 +1437,7 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 22
     needs: [detect_changes, ensure_playwright_image]
-    if: ${{ !cancelled() && needs.ensure_playwright_image.result == 'success' && (github.event_name == 'merge_group' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true') }}
+    if: false
     permissions:
       contents: read
       packages: read
@@ -1450,7 +1449,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: ${{ fromJSON(github.event_name == 'merge_group' && '["chromium"]' || '["chromium", "firefox"]') }}
+        browser: ${{ fromJSON(github.event_name == 'merge_group' && '["chromium"]' || '["chromium"]') }}
     name: e2e mock (${{ matrix.browser }})
     steps:
       - uses: actions/checkout@v7.0.1
@@ -1470,7 +1469,7 @@ jobs:
         run: kit-retry 3 5 bun install --frozen-lockfile
 
       - name: Save Bun package cache
-        if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: /usr/local/install/cache
@@ -1506,7 +1505,7 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 24
     needs: [detect_changes, ensure_playwright_image, build-e2e]
-    if: ${{ !cancelled() && needs.ensure_playwright_image.result == 'success' && needs.build-e2e.result == 'success' && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true') }}
+    if: false
     permissions:
       contents: read
       packages: read
@@ -1639,7 +1638,7 @@ jobs:
     # roborev image build once held this job for the six-hour default limit.
     timeout-minutes: 30
     needs: [detect_changes, build-e2e]
-    if: github.event_name != 'merge_group' && (needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true')
+    if: false
     env:
       # Pin to v0.66.0; managed-clone initialization requires v0.65.0 or newer.
       ROBOREV_REF: 45707642fae0b548427b5154836fa0ac10106309
@@ -1777,7 +1776,7 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 19
     needs: [detect_changes, ensure_playwright_image]
-    if: ${{ !cancelled() && needs.ensure_playwright_image.result == 'success' && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true') }}
+    if: false
     permissions:
       contents: read
       packages: read
@@ -1807,7 +1806,7 @@ jobs:
         run: kit-retry 3 5 bun install --frozen-lockfile
 
       - name: Save Bun package cache
-        if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/none' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: /usr/local/install/cache

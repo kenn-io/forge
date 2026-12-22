@@ -587,23 +587,21 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// truncated CI data that could hide failures).
 	ciPending := false
 	if bulk.CIComplete {
-		read := ciRead{RequestedAt: requestedAt}
+		reads := []ciRead{{Checks: normalizeBulkCI(bulk), RequestedAt: requestedAt}}
 		if ciRulesUnread(normalized) {
 			// The rollup does not say what the base branch requires, so only a
 			// direct read settles outstanding rules.
-			read, err = s.fetchGitHubCIStatus(
+			direct, err := s.fetchGitHubCIStatus(
 				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
 			)
 			if err != nil {
 				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
 			}
+			reads = append(reads, direct)
 		} else {
 			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
 		}
-		if !read.Full {
-			read.Checks = append([]db.CICheck{}, normalizeBulkCI(bulk)...)
-		}
-		storedCI, err := s.storeGitHubCI(ctx, normalized, revision, read)
+		storedCI, err := s.storeGitHubCI(ctx, normalized, revision, reads...)
 		if err != nil {
 			slog.Warn("update CI status failed",
 				"repo", repo.Owner+"/"+repo.Name,

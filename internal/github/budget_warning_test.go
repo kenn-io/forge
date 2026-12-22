@@ -228,7 +228,7 @@ func TestSyncerBudgetWaitDuringCIAndVisibilityReads(t *testing.T) {
 			if site == "CI check runs" {
 				result, err := syncer.fetchGitHubCIStatus(ctx, repo, 1, "main", "abc123")
 				require.NoError(err)
-				assert.False(result.Full)
+				assert.False(result.Complete)
 			} else {
 				_, _, ok := syncer.currentPRCommentVisibility(ctx, repo, 1)
 				assert.False(ok)

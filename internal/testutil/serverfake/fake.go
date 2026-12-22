@@ -1493,11 +1493,17 @@ func (m *MockGH) ListWorkflowRunsForHeadSHA(
 	return nil, nil
 }
 
-func (m *MockGH) ListAllWorkflowRunsForHeadSHA(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
+func (m *MockGH) ListAllWorkflowRunsForHeadSHA(ctx context.Context, owner, repo, headSHA string) ([]*gh.WorkflowRun, error) {
+	if m.ListAllWorkflowRunsFn != nil {
+		return m.ListAllWorkflowRunsFn(ctx, owner, repo, headSHA)
+	}
 	return nil, nil
 }
 
-func (m *MockGH) GetRequiredChecks(context.Context, string, string, string) (platformgithub.RequiredChecks, error) {
+func (m *MockGH) GetRequiredChecks(ctx context.Context, owner, repo, branch string) (platformgithub.RequiredChecks, error) {
+	if m.GetRequiredChecksFn != nil {
+		return m.GetRequiredChecksFn(ctx, owner, repo, branch)
+	}
 	return platformgithub.RequiredChecks{}, nil
 }
 
@@ -1577,6 +1583,8 @@ type MockGH struct {
 	ListIssuesPageFn             func(context.Context, string, string, string, int) ([]*gh.Issue, bool, error)
 	ListCheckRunsForRefFn        func(context.Context, string, string, string) ([]*gh.CheckRun, error)
 	GetCombinedStatusFn          func(context.Context, string, string, string) (*gh.CombinedStatus, error)
+	ListAllWorkflowRunsFn        func(context.Context, string, string, string) ([]*gh.WorkflowRun, error)
+	GetRequiredChecksFn          func(context.Context, string, string, string) (platformgithub.RequiredChecks, error)
 	ListPRTimelineEventsFn       func(context.Context, string, string, int) ([]platformgithub.PullRequestTimelineEvent, error)
 	ListOpenPRsErr               error
 	ListOpenIssuesFn             func(context.Context, string, string) ([]*gh.Issue, error)

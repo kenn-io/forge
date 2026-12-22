@@ -298,9 +298,10 @@ func TestBulkRollupKeepsAMissingRequiredWorkflowWhenAStatusSharesItsPath(t *test
 		},
 	}
 	syncer, repo, repoID := seedBlockingChecksMR(t, mock, "")
+	now := time.Date(2026, 4, 28, 13, 0, 0, 0, time.UTC)
+	syncer.now = func() time.Time { return now.Add(-time.Minute) }
 	_, err := syncer.RefreshMRCIStatusOnProvider(t.Context(), repo, repoID, 1, blockingChecksHead)
 	require.NoError(t, err)
-	now := time.Date(2026, 4, 28, 13, 0, 0, 0, time.UTC)
 	bulk := bulkRollupPR(now, blockingChecksHead)
 	bulk.Statuses = []*gh.RepoStatus{{Context: new(gate), State: new("success")}}
 

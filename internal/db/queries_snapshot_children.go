@@ -300,19 +300,6 @@ func (d *DB) UpdateMergeRequestReviewDecisionSnapshot(
 		decision, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision)
 }
 
-func (d *DB) ClearMRCISnapshot(
-	ctx context.Context,
-	mergeRequestID int64,
-	expectedRevision int64,
-	expectedHeadSHA string,
-) (bool, error) {
-	return d.updateApplied(ctx, "clear merge-request CI", `
-		UPDATE forge_merge_requests
-		SET ci_status = '', ci_checks_json = '', ci_had_pending = 0, ci_observed_at = NULL
-		WHERE id = ? AND snapshot_revision = ? AND platform_head_sha = ?`,
-		mergeRequestID, expectedRevision, expectedHeadSHA)
-}
-
 func (d *DB) UpdateDiffSHAsSnapshot(
 	ctx context.Context,
 	mergeRequestID int64,

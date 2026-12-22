@@ -135,36 +135,6 @@ func TestUpdateMergeRequestCISnapshotSetsCIObservedAtOnMatchingRevision(t *testi
 	assertUTCInstant(t, observedAt, unchanged.CIObservedAt)
 }
 
-func TestClearMRCISnapshotNullsCIObservedAt(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	d := openTestDB(t)
-	ctx := t.Context()
-
-	repoID := insertTestRepo(t, d, "acme", "clear-ci-observed")
-	mr := testMR(repoID, 1, withMRBranches("feature", "main"))
-	mr.PlatformHeadSHA = "head-sha"
-	mrID, revision, accepted, err := d.UpsertMergeRequestSnapshotWithLabels(ctx, mr)
-	require.NoError(err)
-	require.True(accepted)
-
-	observedAt := nonUTCTestTime()
-	applied, err := d.UpdateMergeRequestCISnapshot(ctx, mrID, revision, "success", `[{"name":"build"}]`, &observedAt)
-	require.NoError(err)
-	require.True(applied)
-
-	applied, err = d.ClearMRCISnapshot(ctx, mrID, revision, "head-sha")
-	require.NoError(err)
-	require.True(applied)
-
-	got, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
-	require.NoError(err)
-	require.NotNil(got)
-	assert.Empty(got.CIStatus)
-	assert.Nil(got.CIObservedAt)
-}
-
 func TestUpdateMRCIStatusForHeadSetsObservedAtOnlyOnMatchingHead(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

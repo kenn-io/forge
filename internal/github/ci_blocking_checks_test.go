@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
@@ -432,6 +433,7 @@ func TestCIRefreshDropsJobsOfACancelledRunThatALaterRunReplaced(t *testing.T) {
 // require it. Its detail was fetched well before any test runs.
 type retarget struct {
 	mock    *mockClient
+	clock   time.Time // when a CI read is requested
 	syncer  *Syncer
 	repo    RepoRef
 	repoID  int64
@@ -483,6 +485,8 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 	}
 	f.mock = mock
 	f.syncer, f.repo, f.repoID = seedBlockingChecksMR(t, mock, "")
+	f.clock = time.Date(2026, 4, 28, 12, 1, 0, 0, time.UTC)
+	f.syncer.now = func() time.Time { return f.clock }
 	_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
 	require.NoError(t, err)
 	mr := f.row(t)
@@ -505,6 +509,7 @@ func (f *retarget) row(t *testing.T) *db.MergeRequest {
 func (f *retarget) bulkSync(t *testing.T, base string, hour int, edit func(*BulkPR)) {
 	t.Helper()
 	now := time.Date(2026, 4, 28, hour, 0, 0, 0, time.UTC)
+	f.clock = now.Add(time.Minute) // a direct read follows the bulk request
 	bulk := bulkRollupPR(now, blockingChecksHead)
 	bulk.PR.Base.Ref = &base
 	bulk.ReviewThreadsComplete, bulk.TimelineComplete = true, true
@@ -893,7 +898,7 @@ func TestAReportedFailureIsStoredWhileTheDirectReadFails(t *testing.T) {
 
 			lint.Conclusion = new("success")
 			sync(t, f, 17, lint)
-			assert.Equal("pending", f.row(t).CIStatus, "every reported check passed, but the rules are unknown")
+			assert.Equal("failure", f.row(t).CIStatus, "only a complete read clears a failure")
 
 			tt.fail(f, nil)
 			sync(t, f, 18, lint)
@@ -990,4 +995,220 @@ func TestABulkRollupKeepsRequirementsReadDuringTheSync(t *testing.T) {
 	f.bulkSync(t, "main", 15, nil)
 
 	f.requireGated(t)
+}
+
+func checkRun(id int64, name, status, conclusion string) *gh.CheckRun {
+	return &gh.CheckRun{
+		ID: &id, Name: &name, Status: &status, Conclusion: &conclusion,
+		CheckSuite: &gh.CheckSuite{ID: new(id * 100)},
+	}
+}
+
+func (f *retarget) refresh(t *testing.T) {
+	t.Helper()
+	_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+	require.NoError(t, err)
+}
+
+// A read describes CI as it was when it was requested, however late it arrives.
+func TestAnOlderReadDoesNotReplaceANewerOne(t *testing.T) {
+	newer := func(t *testing.T, f *retarget) {
+		t.Helper()
+		f.clock = f.clock.Add(time.Minute)
+		f.extraRuns = []*gh.CheckRun{checkRun(3, "gate", "in_progress", "")}
+		f.refresh(t)
+		f.extraRuns = nil
+	}
+	tests := []struct {
+		name string
+		run  func(*testing.T, *retarget)
+	}{
+		{"older bulk read", func(t *testing.T, f *retarget) {
+			t.Helper()
+			f.syncer.afterMergeRequestParentSnapshotCommit = func() {
+				f.syncer.afterMergeRequestParentSnapshotCommit = nil
+				newer(t, f)
+			}
+			f.bulkSync(t, "release/1.x", 13, nil)
+		}},
+		{"older direct read", func(t *testing.T, f *retarget) {
+			t.Helper()
+			f.onRules = func() {
+				f.onRules = nil
+				newer(t, f)
+			}
+			f.clock = f.clock.Add(time.Minute)
+			f.refresh(t)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert := assert.New(t)
+			f := newRetarget(t, nil)
+
+			tt.run(t, f)
+
+			mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+			assert.Equal("pending", mr.CIStatus)
+			assert.Equal("in_progress", checks["gate"].Status)
+			assert.True(mr.CIHadPending)
+			assert.Equal(f.clock, *mr.CIObservedAt)
+		})
+	}
+}
+
+// The credential never learns the commit statuses, so nothing waits for them,
+// but the check runs it could read count.
+func TestRefusedCommitStatusesDoNotHideAFailedCheckRun(t *testing.T) {
+	for _, code := range []int{http.StatusForbidden, http.StatusNotFound} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			assert := assert.New(t)
+			f := newRetarget(t, nil)
+			f.listSync(t, 14)
+			f.mock.ciStatusErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: code}}
+			f.extraRuns = []*gh.CheckRun{checkRun(2, "lint", "completed", "failure")}
+
+			f.unchangedDetail(t)
+
+			mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+			assert.Equal("failure", mr.CIStatus)
+			assert.Equal("failure", checks["lint"].Conclusion)
+			assert.NotNil(mr.CIObservedAt, "nothing is left to wait for")
+			assert.False(f.detailDue(t))
+
+			f.clock = f.clock.Add(time.Minute)
+			f.extraRuns = []*gh.CheckRun{checkRun(2, "lint", "completed", "success")}
+			f.refresh(t)
+			assert.Equal("success", f.row(t).CIStatus, "a rerun that passed clears the failure")
+		})
+	}
+}
+
+func TestAnOlderRollupDoesNotHideAFailureOfAPartialRead(t *testing.T) {
+	assert := assert.New(t)
+	f := newRetarget(t, nil)
+	f.extraRuns = []*gh.CheckRun{checkRun(2, "lint", "completed", "failure")}
+	f.ruleErr = errors.New("connection reset")
+
+	f.bulkSync(t, "main", 14, nil) // the bulk response was sent before lint failed
+
+	mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+	assert.Equal("failure", mr.CIStatus)
+	assert.Contains(checks, "lint")
+	assert.Nil(mr.CIObservedAt)
+}
+
+// What a partial read adds holds only until every source has answered.
+func TestACompleteReadClearsWhatPartialReadsAdded(t *testing.T) {
+	reset := errors.New("connection reset")
+	bulk := func(t *testing.T, f *retarget) {
+		t.Helper()
+		f.bulkSync(t, "main", 16, func(bulk *BulkPR) { bulk.CheckRuns = append(bulk.CheckRuns, f.extraRuns...) })
+	}
+	detail := func(t *testing.T, f *retarget) {
+		t.Helper()
+		f.clock = time.Date(2026, 4, 28, 16, 0, 0, 0, time.UTC)
+		f.unchangedDetail(t)
+	}
+	tests := []struct {
+		name string
+		next []*gh.CheckRun // beside the passing build
+		read func(*testing.T, *retarget)
+	}{
+		{"the job passed on a rerun, bulk", []*gh.CheckRun{checkRun(4, "lint", "completed", "success")}, bulk},
+		{"the job passed on a rerun, detail", []*gh.CheckRun{checkRun(4, "lint", "completed", "success")}, detail},
+		{"the job disappeared, bulk", nil, bulk},
+		{"the job disappeared, detail", nil, detail},
+	}
+	for _, bad := range []*gh.CheckRun{checkRun(2, "lint", "completed", "failure"), checkRun(2, "lint", "in_progress", "")} {
+		for _, tt := range tests {
+			t.Run(tt.name+", was "+bad.GetStatus(), func(t *testing.T) {
+				assert := assert.New(t)
+				f := newRetarget(t, nil)
+				f.listSync(t, 14)
+				f.clock = time.Date(2026, 4, 28, 14, 1, 0, 0, time.UTC)
+				f.extraRuns = []*gh.CheckRun{bad}
+				f.ruleErr = reset
+				f.unchangedDetail(t)
+				_, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+				require.Contains(t, checks, "lint")
+
+				f.extraRuns = tt.next
+				f.clock = f.clock.Add(time.Minute)
+				f.unchangedDetail(t)
+				_, checks = storedCIChecks(t, f.syncer.db, f.repoID)
+				assert.Equal(bad.GetStatus(), checks["lint"].Status, "a partial read never improves CI")
+				assert.NotEqual("success", f.row(t).CIStatus)
+
+				f.ruleErr = nil
+				tt.read(t, f)
+
+				mr := f.row(t)
+				assert.Equal("success", mr.CIStatus)
+				assert.NotNil(mr.CIObservedAt)
+				assert.False(f.detailDue(t))
+			})
+		}
+	}
+}
+
+// Rows written before Forge kept the observation time have none.
+func TestACompleteReadSettlesARowWithoutAnObservationTime(t *testing.T) {
+	assert := assert.New(t)
+	f := newRetarget(t, nil)
+	mr := f.row(t)
+	mr.CIStatus, mr.CIObservedAt = "failure", nil
+	mr.CIChecksJSON = `[{"name":"lint","status":"completed","conclusion":"failure"}]`
+	_, err := f.syncer.db.UpsertMergeRequest(t.Context(), mr)
+	require.NoError(t, err)
+	require.True(t, f.detailDue(t))
+
+	f.unchangedDetail(t)
+
+	assert.Equal("success", f.row(t).CIStatus)
+	assert.NotNil(f.row(t).CIObservedAt)
+	assert.False(f.detailDue(t))
+}
+
+// A GitLab detail response carries the pipeline of the head it describes, so a
+// new head keeps it when a later request of the same sync fails.
+func TestAGitLabSyncKeepsThePipelineOfANewHead(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	d := openTestDB(t)
+	ref := platform.RepoRef{
+		Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "acme", Name: "widget",
+		RepoPath: "acme/widget", Key: platform.RepositoryIDKey(77),
+	}
+	repo := RepoRef{Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name, RepoPath: ref.RepoPath, Key: ref.Key}
+	now := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	repoID, err := reposeed.Seed(t.Context(), d, verifiedDBRepoIdentity(ref))
+	require.NoError(err)
+	_, err = d.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: repoID, PlatformID: 5, Number: 1, Title: "MR", State: "open", HeadBranch: "feature", BaseBranch: "main",
+		PlatformHeadSHA: "old", CIStatus: "pending", CIHadPending: true, CIObservedAt: &now,
+		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
+	provider := &syncTestReadProvider{
+		kind: ref.Platform, host: ref.Host,
+		mergeRequests: []platform.MergeRequest{{
+			Repo: ref, PlatformID: 5, Number: 1, Title: "MR", State: "open", HeadBranch: "feature", BaseBranch: "main",
+			HeadSHA: "new", CIStatus: "failure",
+			CreatedAt: now, UpdatedAt: now.Add(time.Minute), LastActivityAt: now.Add(time.Minute),
+		}},
+		listMRMergeEventsErr: errors.New("discussions unavailable"),
+	}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+
+	err = syncer.SyncMROnProvider(t.Context(), ref.Platform, ref.Host, ref.Owner, ref.Name, 1)
+
+	require.ErrorContains(err, "discussions unavailable")
+	mr, err := d.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+	require.NoError(err)
+	assert.Equal("new", mr.PlatformHeadSHA)
+	assert.Equal("failure", mr.CIStatus)
+	assert.False(mr.CIHadPending, "the old head's pending checks are gone")
 }

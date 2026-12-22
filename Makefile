@@ -210,8 +210,10 @@ frontend-check-core-no-deps: check-vite-plus-bin
 frontend-effect-diagnostics: check-vite-plus-bin
 	cd frontend && NODE_PATH=../node_modules node node_modules/@effect/language-service/cli.js diagnostics --project tsconfig.json --format text --severity error
 
+# Check the header of every Markdown page. Forge serves the embedded MCP guidance
+# as it is, so it has none.
 docs-frontmatter:
-	bash scripts/check-docs-frontmatter.sh
+	$(KENNLINT) frontmatter -exclude internal/mcpserver/guidance.md
 
 # Build the public documentation from the published screenshot assets.
 docs-build:
@@ -303,7 +305,7 @@ context-check:
 	./scripts/context-sync --check
 
 guardrail-check: check-vite-plus-bin
-	$(MAKE) frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check script-tests docs-branding-check
+	$(MAKE) frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check docs-frontmatter script-tests docs-branding-check
 
 
 # Regenerate the checked-in OpenAPI document and generated clients. Client
@@ -556,7 +558,7 @@ help:
 	@echo "  frontend-dev   - Install deps and run Vite dev server, logging to tmp/logs/frontend-dev.log (honors KENN_FORGE_CONFIG)"
 	@echo "  frontend-dev-bun - Install deps with Bun and run Vite+ dev server (honors KENN_FORGE_CONFIG)"
 	@echo "  frontend-check - Run Vite+ format, lint, type, and Svelte checks for frontend packages"
-	@echo "  docs-frontmatter - Check metadata on changed Markdown pages"
+	@echo "  docs-frontmatter - Check the header of every Markdown page"
 	@echo "  docs-build     - Build the public documentation site from published assets"
 	@echo "  docs-check     - Build and verify the rendered documentation site"
 	@echo "  docs-screenshots - Generate the screenshot set for docs-assets"

@@ -123,8 +123,6 @@ Read only the smallest relevant set of topic documents before changing an area.
   branches without permission, or bypass Git hooks (`prek`, no `jj` shortcuts).
 - Never commit `docs/superpowers/` specs/plans or convert them into ADRs. Never
   put Kata task IDs in branch names, commits, PRs, or GitHub comments.
-- Follow [Kit's docs profile](https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md).
-  Stage new Markdown files and run `make docs-frontmatter` before committing.
 - Run `make lint-check` before pushing. Before pushing frontend changes, run
   `../node_modules/.bin/vp test related <changed files> --run` (from `frontend/`),
   `make frontend-check-core-no-deps`, and matching Playwright specs in

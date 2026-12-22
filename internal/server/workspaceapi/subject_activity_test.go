@@ -123,6 +123,7 @@ func TestWorkspaceSubjectSnapshotResolvesAdHocAssociationAsPullReference(t *test
 	snapshot, err := h.WorkspaceSubjectSnapshot(t.Context())
 	require.NoError(err)
 	key := db.WorkspaceSubjectKey{RepoID: repoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 42}
+	assert.Equal(snapshot.Subjects[key].Subject.RepoKey, snapshot.Repositories[repoID].Key)
 	assert.Empty(snapshot.OwnReferences, "ad-hoc identity must not masquerade as a direct PR workspace")
 	require.Contains(snapshot.Subjects, key)
 	assert.Equal(WorkspaceRef{ID: "ws-adhoc", Status: "ready"}, snapshot.Subjects[key].Workspace)

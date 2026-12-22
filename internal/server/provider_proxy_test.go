@@ -362,6 +362,9 @@ func TestSpokeUnassignedActivityKeepsMatchingLocalWorkspaceSubject(t *testing.T)
 	// Filtering removes subjects from the snapshot it is given, so each read gets its own.
 	newSnapshot := func() workspaceapi.WorkspaceSubjectSnapshot {
 		snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+			Repositories: map[int64]platform.RepositoryIdentity{
+				repo.ID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+			},
 			OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 			Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
 		}
@@ -461,6 +464,9 @@ func TestSpokeUnassignedActivityUsesHubAssignmentWithoutLocalProviderRows(t *tes
 	})}
 
 	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		Repositories: map[int64]platform.RepositoryIdentity{
+			spokeRepoID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+		},
 		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{
 			{
 				RepoID: spokeRepoID, ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 7,
@@ -529,6 +535,9 @@ func TestSpokeHideDraftsUsesHubDraftStateForLocalWorkspaceSubjects(t *testing.T)
 
 	now := time.Now().UTC().Truncate(time.Second)
 	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		Repositories: map[int64]platform.RepositoryIdentity{
+			spokeRepoID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+		},
 		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 		Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
 	}
@@ -590,6 +599,9 @@ func TestSpokeTakesForkKindAndPullFilterMatchesFromHubRows(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	repoKey := platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget"))
 	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		Repositories: map[int64]platform.RepositoryIdentity{
+			spokeRepoID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+		},
 		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 		Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
 	}
@@ -670,6 +682,9 @@ func TestSpokeUsesHubStateAndAuthorForLocalWorkspaceSubjects(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		Repositories: map[int64]platform.RepositoryIdentity{
+			spokeRepoID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+		},
 		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 		Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
 	}
@@ -754,6 +769,9 @@ func TestSpokeWorkspaceActivityFollowsHubSearchAndTitles(t *testing.T) {
 	// Every local copy is outdated. The hub does not know pull request 11.
 	newSnapshot := func() workspaceapi.WorkspaceSubjectSnapshot {
 		snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+			Repositories: map[int64]platform.RepositoryIdentity{
+				spokeRepoID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+			},
 			OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 			Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
 		}
@@ -889,6 +907,11 @@ func TestSpokeFiltersLocalWorkspaceSubjectsByGitHubTeamAndOrg(t *testing.T) {
 	gheKey := platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "enterprise"))
 	glKey := platform.RepositoryIDKey(9001)
 	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		Repositories: map[int64]platform.RepositoryIdentity{
+			ghRepoID:  {Provider: "github", PlatformHost: "github.com", Key: ghKey},
+			gheRepoID: {Provider: "github", PlatformHost: "ghe.example.com", Key: gheKey},
+			glRepoID:  {Provider: "gitlab", PlatformHost: "gitlab.com", Key: glKey},
+		},
 		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 		Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
 			{RepoID: ghRepoID, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 1}: {
@@ -1010,6 +1033,9 @@ func TestSpokeHideMergeQueuedUsesHubStateForLocalWorkspaceSubjects(t *testing.T)
 
 	now := time.Now().UTC().Truncate(time.Second)
 	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		Repositories: map[int64]platform.RepositoryIdentity{
+			spokeRepoID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+		},
 		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 		Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
 	}
@@ -1093,6 +1119,9 @@ func TestSpokeActivityUsesHubPrivacyForLocalWorkspaceSubjects(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		Repositories: map[int64]platform.RepositoryIdentity{
+			spokeRepoID: serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget").ProviderIdentity(),
+		},
 		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
 		Subjects:      map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{},
 	}

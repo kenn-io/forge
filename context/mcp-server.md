@@ -1,4 +1,14 @@
+---
+type: Reference
+title: "MCP Companion"
+description: "Defines the MCP companion’s app, media, and resource contracts."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:31:36Z" }
+---
+
 # MCP Companion
+
+The embedded `internal/mcpserver/guidance.md` is served verbatim as an MCP
+resource; exclude it from frontmatter checks to preserve the resource text.
 
 ## Apps and media
 

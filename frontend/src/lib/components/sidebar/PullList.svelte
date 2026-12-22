@@ -43,7 +43,9 @@
     RENDER_BUDGET_STEP,
     applyGroupRenderBudget,
     effectiveRenderBudget,
+    observeElementHeight,
     revealWhenNear,
+    targetBudgetForScroll,
   } from "../../utils/render-budget.js";
   import {
     buildPullRequestFilesRoute,
@@ -328,12 +330,47 @@
     when: !narrowTable && pulls.isTablePartShown("when"),
   });
   const renderedFlatRows = $derived(flatRows.slice(0, mountBudget));
-  const hasUnmountedRows = $derived(
-    renderedGroups === null ? flatRows.length > mountBudget : renderedGroups.truncated,
+  const unmountedCount = $derived(
+    renderedGroups === null ? Math.max(0, flatRows.length - renderedFlatRows.length) : renderedGroups.unmountedCount,
+  );
+  const unmountedGroupCount = $derived(renderedGroups === null ? 0 : renderedGroups.unmountedGroupCount);
+  const hasUnmountedRows = $derived(unmountedCount > 0);
+  const fallbackRowHeight = $derived(tableLayout ? 34 : 68);
+  const DEFAULT_HEADER_HEIGHT_PX = 30;
+  let measuredRowHeight = $state(68);
+  let measuredHeaderHeight = $state(DEFAULT_HEADER_HEIGHT_PX);
+  const unmountedSpacerHeight = $derived(
+    Math.round(unmountedCount * measuredRowHeight + unmountedGroupCount * measuredHeaderHeight),
   );
 
+  $effect(() => {
+    void [tableLayout, renderedFlatRows.length, renderedGroups?.groups.length];
+    if (!listViewport) return;
+    const stopRow = observeElementHeight(listViewport, ".pull-item", fallbackRowHeight, (next) => {
+      if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    });
+    const stopHeader = observeElementHeight(
+      listViewport,
+      ".sidebar-group-heading",
+      DEFAULT_HEADER_HEIGHT_PX,
+      (next) => {
+        if (next !== untrack(() => measuredHeaderHeight)) measuredHeaderHeight = next;
+      },
+    );
+    return () => {
+      stopRow?.();
+      stopHeader?.();
+    };
+  });
+
   function revealMoreRows(): void {
-    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+    renderBudget = targetBudgetForScroll({
+      viewport: listViewport,
+      currentBudget: mountBudget,
+      unmountedRows: unmountedCount,
+      spacerHeightPx: unmountedSpacerHeight,
+      step: RENDER_BUDGET_STEP,
+    });
   }
 
   // On-screen order: rows in collapsed groups or not yet mounted are not
@@ -604,7 +641,12 @@
       </div>
       {#if hasUnmountedRows}
         {#key mountBudget}
-          <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+          <div
+            class="render-sentinel"
+            style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+            aria-hidden="true"
+            {@attach revealWhenNear(revealMoreRows)}
+          ></div>
         {/key}
       {/if}
     {/if}
@@ -948,7 +990,8 @@
   }
 
   .render-sentinel {
-    height: 1px;
+    min-height: 1px;
+    overflow-anchor: none;
   }
 
   .diff-files-wrap {

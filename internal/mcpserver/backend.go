@@ -195,6 +195,9 @@ type Pull struct {
 	DetailLoaded    bool
 	DetailFetchedAt string
 	SearchScore     *float32
+	// WorkspaceRecencyAt is the workspace activity the list ordered this row
+	// by, or zero when it counted none.
+	WorkspaceRecencyAt time.Time
 	// MergeQueue and MergeQueueRemoval are the pull request's place in its
 	// base branch's merge queue, or the queue's latest removal of it, as sync
 	// last read them. At most one is set.
@@ -246,6 +249,9 @@ type Issue struct {
 	DetailLoaded    bool
 	DetailFetchedAt string
 	SearchScore     *float32
+	// WorkspaceRecencyAt is the workspace activity the list ordered this row
+	// by, or zero when it counted none.
+	WorkspaceRecencyAt time.Time
 }
 
 // ItemIdentity names a PR or issue within a keyed repository. JSON encodes

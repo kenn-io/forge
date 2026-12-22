@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Worklists"
+description: "A worklist is an ordered list of pull requests and issues, possibly across repositories and providers, that an agent builds for a maintainer to work through."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-16T17:16:47Z" }
+---
+
 # Worklists
 
 A worklist is an ordered list of pull requests and issues, possibly across

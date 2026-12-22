@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import type { Issue, PullRequest } from "../../api/types.js";
-import type { ParsedQuery } from "./palette-search.svelte.js";
+import { parseItemNumberQuery, type ParsedQuery } from "./palette-search.svelte.js";
 import { visitSetting } from "../visit-setting.js";
 
 // "text" matches loaded titles locally and searches the server when the pull
@@ -36,12 +36,18 @@ export function writeSearchMode(mode: PaletteSearchMode): void {
 }
 
 // semanticQueryFor returns the query to rank by meaning, or null when the
-// palette should match titles instead.
+// palette should match titles/numbers instead. Direct item-number queries
+// (`1234`, `#1234`, `repo#1234`) always use indexed number lookup even when
+// Meaning mode is active.
 export function semanticQueryFor(mode: PaletteSearchMode, parsed: ParsedQuery): SemanticQuery | null {
   if (mode !== "meaning") return null;
-  if (parsed.scope !== "all" && parsed.scope !== "pr" && parsed.scope !== "issue") return null;
-  if (parsed.query.length < SEMANTIC_MIN_QUERY_LENGTH) return null;
-  return { scope: parsed.scope, query: parsed.query };
+  if (parsed.scope !== "all" && parsed.scope !== "items" && parsed.scope !== "pr" && parsed.scope !== "issue") {
+    return null;
+  }
+  if (parseItemNumberQuery(parsed.query) !== null) return null;
+  const query = parsed.query.startsWith("#") ? parsed.query.slice(1).trim() : parsed.query;
+  if (query.length < SEMANTIC_MIN_QUERY_LENGTH) return null;
+  return { scope: parsed.scope === "items" ? "all" : parsed.scope, query };
 }
 
 // rankByMeaning reads the best matches in every state, since related or

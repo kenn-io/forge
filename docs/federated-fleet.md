@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Federated Forge"
+description: "With a Kenn Forge fleet, you can manage several development machines from one shared interface while leaving every repository, worktree, and agent session on the machine where it runs."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-16T13:46:02Z" }
+---
+
 # Federated Forge
 
 With a Kenn Forge fleet, you can manage several development machines from one

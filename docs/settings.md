@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Change settings in the app"
+description: "Find and change everyday Forge settings in the app."
+generated: { by: human:rodboev, at: "2026-12-14T22:36:38Z" }
+---
+
 # Change settings in the app
 
 To change everyday Kenn Forge behavior, open the gear in the app header. The

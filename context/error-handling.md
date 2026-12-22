@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Error Handling"
+description: "Guidance for changes that touch HTTP API failure responses, platform error translation, generated API clients, or frontend behavior that branches on server errors."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-03T13:53:32Z" }
+---
+
 # Error Handling
 
 Use this document for changes that touch HTTP API failure responses, platform

@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Pull Request Workflow"
+description: "Guidance for pushing, opening a pull request, or changing pull request metadata, comments, or review threads."
+generated: { by: human:cpcloud, at: "2026-11-30T22:30:23Z" }
+---
+
 # Pull Request Workflow
 
 Use this document before pushing, opening a pull request, or changing pull

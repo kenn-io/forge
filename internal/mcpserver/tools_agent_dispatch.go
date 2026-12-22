@@ -73,6 +73,19 @@ func dispatchHash(in spawnWorkspaceWithAgentInput) ([]byte, error) {
 	return sum[:], err
 }
 
+// dispatchSourceError keeps a retry whose repository route is gone from reading
+// as a safe failure when its ID already has a record.
+func (s *Server) dispatchSourceError(ctx context.Context, id string, cause error) error {
+	_, _, err := readDispatch(ctx, s.backend.DispatchStore(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cause
+	}
+	if err != nil {
+		return err
+	}
+	return handoffFailure(ctx, &Error{Kind: "agent_handoff_failed", Code: "dispatchSourceUnresolved", Message: "source no longer resolves, but this dispatch_id has a record: look it up", Ambiguous: true}, spawnWorkspaceWithAgentOutput{DispatchID: id}, "", "")
+}
+
 // startDispatch replays a known ID before anything else, so a retry works even
 // when its agent target is gone.
 func (s *Server) startDispatch(ctx context.Context, in spawnWorkspaceWithAgentInput, out *spawnWorkspaceWithAgentOutput) (*dispatchRecorder, error) {
@@ -201,7 +214,8 @@ func (s *Server) lookupAgentDispatch(ctx context.Context, id string) (listWorksp
 	}
 	receipt, _, err := readDispatch(ctx, s.backend.DispatchStore(), id)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = &Error{Kind: "not_found", Code: "dispatchNotFound", Message: "dispatch ID unknown on this node", Details: map[string]any{"dispatch_id": id}}
+		// The spawn call may still be running and not have reserved its ID yet.
+		err = &Error{Kind: "not_found", Code: "dispatchNotFound", Message: "no record on this node, which does not prove nothing launched: repeat the identical spawn call with the same dispatch_id on the node that got it", Ambiguous: true, Details: map[string]any{"dispatch_id": id}}
 	}
 	if err != nil {
 		return listWorkspaceAgentSessionsOutput{}, err

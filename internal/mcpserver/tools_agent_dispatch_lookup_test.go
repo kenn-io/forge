@@ -101,6 +101,7 @@ func TestAgentDispatchLookup(t *testing.T) {
 		var payload toolErrorOutput
 		require.NoError(json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &payload))
 		require.Equal(code, payload.Error.Code)
+		require.True(payload.Error.Ambiguous)
 		var got toolErrorEvidence
 		require.NoError(json.Unmarshal(metadata, &got))
 		require.Equal(payload.Error, got)

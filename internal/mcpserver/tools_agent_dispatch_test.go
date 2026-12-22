@@ -384,6 +384,38 @@ func TestAgentDispatchRecordsRuntimeAfterCallerDisconnects(t *testing.T) {
 	assert.True(t, out.Dispatch.Failure.Ambiguous)
 }
 
+func TestAgentDispatchRetryAfterRouteDisappears(t *testing.T) {
+	b := successfulSpawnBackend("ws", "runtime", "session")
+	b.dispatchStore = dbtest.Open(t)
+	routeErr := error(nil)
+	b.resolveRepositoryRouteFn = func(context.Context, RepositoryIdentity) (RepositoryIdentity, error) {
+		return testRepository(), routeErr
+	}
+	s := newMCPTestServer(t, b)
+	request := func(id string) spawnWorkspaceWithAgentInput {
+		in := dispatchInput()
+		in.DispatchID = &id
+		in.Source.Item.PlatformRepoID = 0
+		return in
+	}
+	_, err := s.spawnWorkspaceWithAgent(t.Context(), request(testDispatchID))
+	require.NoError(t, err)
+	routeErr = &Error{Kind: "not_found", Message: "repository not found"}
+
+	_, err = s.spawnWorkspaceWithAgent(t.Context(), request(testDispatchID))
+	var recorded *Error
+	require.ErrorAs(t, err, &recorded)
+	assert.Equal(t, "dispatchSourceUnresolved", recorded.Code)
+	assert.True(t, recorded.Ambiguous)
+	assert.Equal(t, testDispatchID, recorded.Details["dispatch_id"])
+
+	_, err = s.spawnWorkspaceWithAgent(t.Context(), request("dd470b66-379f-409e-bf3e-17cba4768015"))
+	var unused *Error
+	require.ErrorAs(t, err, &unused)
+	assert.Equal(t, "not_found", unused.Kind)
+	assert.False(t, unused.Ambiguous)
+}
+
 func TestAgentDispatchInvalidReceipt(t *testing.T) {
 	b := successfulSpawnBackend("ws", "runtime", "session")
 	b.dispatchStore = dbtest.Open(t)

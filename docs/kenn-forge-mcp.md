@@ -2,7 +2,7 @@
 type: Guide
 title: "Kenn Forge MCP"
 description: "Forge can expose cached maintainer workflows to local MCP clients from the running daemon."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:28:40Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T10:11:49Z" }
 ---
 
 # Kenn Forge MCP
@@ -287,7 +287,8 @@ If prompt submission or hook observation times out after the response includes
 a workspace ID and runtime session key, call the same tool with `resume` instead
 of `source`. Pass those two IDs along with the same `agent_target` and
 normalized `initial_message`. Resume targets the existing runtime and does not
-launch a second agent, and it cannot take a `dispatch_id`.
+launch a second agent. It cannot take a `dispatch_id`. After a call that had one,
+read [Recover a lost response](#recover-a-lost-response) first.
 
 To inspect live agent runtimes and fresh coding sessions, call
 `kenn_forge_list_workspace_agent_sessions` with `workspace_id`. A runtime with
@@ -302,10 +303,12 @@ Historical sessions and arbitrary terminal bytes are not available through MCP.
 
 ### Recover a lost response
 
-Repeating a source call starts another agent, so save a fresh lowercase UUID
-first and pass it as `dispatch_id` with `source`. If the response goes missing,
-call `kenn_forge_list_workspace_agent_sessions` on the same node with only that
-ID:
+Repeating a source call without an ID starts another agent, so save a fresh
+lowercase UUID first and pass it as `dispatch_id` with `source`. After a lost or
+unclear reply, repeat the identical call with the same ID on the same node. It
+either returns the record or performs the one launch, even after a daemon restart
+or after the workspace is removed. You can also look the ID up by passing only it
+to `kenn_forge_list_workspace_agent_sessions`:
 
 ```json
 {"dispatch_id":"e1685351-ee01-4c45-b377-77afd3c772b4"}
@@ -323,15 +326,22 @@ the workspace and runtime IDs. `outcome` is one of:
 The record does not show whether the agent is still live. Pass the recorded
 workspace ID as `workspace_id` to check.
 
-Repeating the same call with the same ID returns the recorded result and never
-launches again, even after a daemon restart or after the workspace is removed. A
-different source, target or message fails with `dispatchConflict`; a different
-`timeout` does not. Forge stores a digest of the request, not the prompt.
+Use a new ID only when no reply was lost and the reply itself rejected the call:
+its error is not ambiguous and has no workspace ID. These errors are not such a
+rejection:
 
-`dispatchNotFound` means this node never reserved the ID. `dispatchUnavailable`
-means Forge could not read or write the record. Use a new ID only after a
-failure that is not ambiguous and has no workspace ID. If the outcome is
-uncertain, report it instead of retrying with another ID or without one.
+- `dispatchNotFound`: this node has no record yet. The first call may still be
+  about to launch, so repeat it with the same ID.
+- `dispatchSourceUnresolved`: the repository route no longer resolves, but the ID
+  has a record. Look it up.
+- `dispatchUnavailable`: Forge could not read or write the record.
+- `dispatchConflict`: the ID belongs to a call with a different source, target or
+  message. A different `timeout` does not conflict.
+
+Do not use `resume` if the record is `unconfirmed`, is `ambiguous`, or has reached
+`message_delivered`, because the agent may already have the prompt and Forge stops
+detecting duplicates when the daemon restarts. Check the live sessions instead.
+Forge stores a digest of the request, not the prompt.
 
 ## Build worklists
 

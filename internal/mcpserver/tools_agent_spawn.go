@@ -95,6 +95,9 @@ func (s *Server) spawnWorkspaceWithAgent(
 	defer cancel()
 	if in.Source != nil {
 		if err := s.resolveSpawnSource(ctx, in.Source); err != nil {
+			if in.DispatchID != nil {
+				err = s.dispatchSourceError(ctx, *in.DispatchID, err)
+			}
 			return spawnWorkspaceWithAgentOutput{}, err
 		}
 	}

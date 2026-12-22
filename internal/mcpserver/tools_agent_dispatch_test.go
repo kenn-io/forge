@@ -19,7 +19,7 @@ const testDispatchID = "e1685351-ee01-4c45-b377-77afd3c772b4"
 
 func dispatchInput() spawnWorkspaceWithAgentInput {
 	in := prSpawnInput("private fixture prompt\r\nline")
-	in.DispatchID = testDispatchID
+	in.DispatchID = new(testDispatchID)
 	in.AgentTarget = ""
 	return in
 }
@@ -170,7 +170,7 @@ func TestAgentDispatchValidation(t *testing.T) {
 		return nil, nil
 	}
 	client := connectMCPTestSession(t, newMCPTestServer(t, b))
-	for _, id := range []any{nil, "", "  ", "bad", "00000000-0000-0000-0000-000000000000", testDispatchID} {
+	for _, id := range []any{"", "  ", "bad", "00000000-0000-0000-0000-000000000000", testDispatchID} {
 		args := map[string]any{"initial_message": "review", "dispatch_id": id, "source": dispatchInput().Source}
 		if id == testDispatchID {
 			delete(args, "source")
@@ -246,7 +246,7 @@ func TestAgentDispatchInterrupted(t *testing.T) {
 				b.dispatchStore = dbtest.OpenPreparedAt(t, path)
 				row, err := b.dispatchStore.GetAgentDispatch(t.Context(), testDispatchID)
 				require.NoError(t, err)
-				assert.NotContains(t, string(row.Evidence), "private fixture prompt")
+				assert.NotContains(t, string(row.Receipt), "private fixture prompt")
 				_, err = newMCPTestServer(t, b).spawnWorkspaceWithAgent(t.Context(), dispatchInput())
 				var replay *Error
 				require.ErrorAs(t, err, &replay)
@@ -280,25 +280,26 @@ func TestAgentDispatchSourceIdentity(t *testing.T) {
 				return Workspace{ID: "ws"}, nil
 			}
 			s := newMCPTestServer(t, b)
-			in := dispatchInput()
-			in.Source = &workspaceSourceInput{Type: kind}
-			if kind == "adhoc" {
-				in.Source.AdHoc = &adHocWorkspaceSource{Repo: spawnRepoInput(testRepository())}
-			} else {
-				in.Source.Kata = &kataWorkspaceSource{DaemonID: "node", ProjectUID: "project", IssueUID: "task"}
+			request := func(change string) spawnWorkspaceWithAgentInput {
+				in := dispatchInput()
+				in.Source = &workspaceSourceInput{Type: kind}
+				if kind == "adhoc" {
+					in.Source.AdHoc = &adHocWorkspaceSource{Repo: spawnRepoInput(testRepository()), Branch: change}
+				} else {
+					in.Source.Kata = &kataWorkspaceSource{DaemonID: "node" + change, ProjectUID: "project", IssueUID: "task"}
+				}
+				return in
 			}
-			first, err := s.spawnWorkspaceWithAgent(t.Context(), in)
+			first, err := s.spawnWorkspaceWithAgent(t.Context(), request(""))
 			require.NoError(t, err)
-			replay, err := s.spawnWorkspaceWithAgent(t.Context(), in)
-			require.NoError(t, err)
-			require.True(t, replay.Replayed)
 			if kind == "adhoc" {
 				require.Equal(t, "generated", first.Source.AdHoc.Branch)
-				in.Source.AdHoc.Branch = "generated"
-			} else {
-				in.Source.Kata.DaemonID = "other"
 			}
-			_, err = s.spawnWorkspaceWithAgent(t.Context(), in)
+			replay, err := s.spawnWorkspaceWithAgent(t.Context(), request(""))
+			require.NoError(t, err)
+			require.True(t, replay.Replayed)
+			require.Equal(t, first.Source, replay.Source)
+			_, err = s.spawnWorkspaceWithAgent(t.Context(), request("generated"))
 			var conflict *Error
 			require.ErrorAs(t, err, &conflict)
 			assert.Equal(t, "dispatchConflict", conflict.Code)
@@ -341,7 +342,7 @@ func TestAgentDispatchFailure(t *testing.T) {
 			require.ErrorAs(t, err, &first)
 			row, err := b.dispatchStore.GetAgentDispatch(t.Context(), testDispatchID)
 			require.NoError(t, err)
-			require.NotContains(t, string(row.Evidence), "private fixture prompt")
+			require.NotContains(t, string(row.Receipt), "private fixture prompt")
 			_, err = s.spawnWorkspaceWithAgent(t.Context(), dispatchInput())
 			var replay *Error
 			require.ErrorAs(t, err, &replay)
@@ -358,7 +359,32 @@ func TestAgentDispatchFailure(t *testing.T) {
 	}
 }
 
-func TestAgentDispatchInvalidEvidence(t *testing.T) {
+func TestAgentDispatchRecordsRuntimeAfterCallerDisconnects(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := successfulSpawnBackend("ws", "runtime", "session")
+	b.dispatchStore = dbtest.Open(t)
+	launch := b.launchWorkspaceRuntimeFn
+	b.launchWorkspaceRuntimeFn = func(ctx context.Context, w, k, msg string) (RuntimeSession, error) {
+		defer cancel()
+		return launch(ctx, w, k, msg)
+	}
+	b.submitInitialMessageFn = func(ctx context.Context, _ InitialMessageRequest) (InitialMessageStatus, error) {
+		return InitialMessageStatus{}, ctx.Err()
+	}
+	s := newMCPTestServer(t, b)
+	_, err := s.spawnWorkspaceWithAgent(ctx, dispatchInput())
+	require.ErrorContains(t, err, "canceled")
+	out, err := s.lookupAgentDispatch(t.Context(), testDispatchID)
+	require.NoError(t, err)
+	assert.Equal(t, "failed", out.Dispatch.Outcome)
+	assert.Equal(t, "runtime_launched", out.Dispatch.Stage)
+	assert.Equal(t, "runtime", out.Dispatch.Runtime.SessionKey)
+	require.NotNil(t, out.Dispatch.Failure)
+	assert.True(t, out.Dispatch.Failure.Ambiguous)
+}
+
+func TestAgentDispatchInvalidReceipt(t *testing.T) {
 	b := successfulSpawnBackend("ws", "runtime", "session")
 	b.dispatchStore = dbtest.Open(t)
 	s := newMCPTestServer(t, b)
@@ -366,8 +392,8 @@ func TestAgentDispatchInvalidEvidence(t *testing.T) {
 	require.NoError(t, err)
 	row, err := b.dispatchStore.GetAgentDispatch(t.Context(), testDispatchID)
 	require.NoError(t, err)
-	for _, bad := range []string{"{", `{"version":3}`, `{"version":1,"output":{"stage":"coding_session_observed"}}`} {
-		row.Evidence = []byte(bad)
+	for _, bad := range []string{"{", `{"version":3,"dispatch_id":"` + testDispatchID + `","outcome":"complete"}`, `{"version":1,"dispatch_id":"other","outcome":"complete"}`} {
+		row.Receipt = []byte(bad)
 		require.NoError(t, b.dispatchStore.SaveAgentDispatch(t.Context(), row))
 		_, err = s.spawnWorkspaceWithAgent(t.Context(), dispatchInput())
 		var unavailable *Error

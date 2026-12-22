@@ -44,7 +44,8 @@ type adHocWorkspaceSource struct {
 }
 
 type spawnWorkspaceWithAgentInput struct {
-	DispatchID     string                `json:"dispatch_id,omitempty"`
+	// A pointer, so an empty ID fails validation instead of launching unkeyed.
+	DispatchID     *string               `json:"dispatch_id,omitempty"`
 	Source         *workspaceSourceInput `json:"source,omitempty"`
 	Resume         *agentHandoffResume   `json:"resume,omitempty"`
 	AgentTarget    string                `json:"agent_target,omitempty" jsonschema:"omit for the most used agent"`
@@ -98,9 +99,10 @@ func (s *Server) spawnWorkspaceWithAgent(
 		}
 	}
 
-	out := spawnWorkspaceWithAgentOutput{Source: in.Source, DispatchID: in.DispatchID}
+	out := spawnWorkspaceWithAgentOutput{Source: in.Source}
 	var recorder *dispatchRecorder
-	if in.DispatchID != "" {
+	if in.DispatchID != nil {
+		out.DispatchID = *in.DispatchID
 		recorder, err = s.startDispatch(ctx, in, &out)
 		if err != nil || out.Replayed {
 			return out, err
@@ -148,8 +150,8 @@ func (s *Server) spawnWorkspaceWithAgent(
 func validateSpawnWorkspaceInput(
 	in spawnWorkspaceWithAgentInput,
 ) (spawnWorkspaceWithAgentInput, time.Duration, error) {
-	if in.DispatchID != "" {
-		if err := validateDispatchID(in.DispatchID); err != nil {
+	if in.DispatchID != nil {
+		if err := validateDispatchID(*in.DispatchID); err != nil {
 			return in, 0, err
 		}
 		if in.Resume != nil {
@@ -190,36 +192,32 @@ func validateSpawnWorkspaceInput(
 		}
 		return in, timeout, nil
 	}
-	return in, timeout, in.Source.normalize()
-}
-
-func (source *workspaceSourceInput) normalize() error {
-	source.Type = strings.ToLower(strings.TrimSpace(source.Type))
-	switch source.Type {
+	in.Source.Type = strings.ToLower(strings.TrimSpace(in.Source.Type))
+	switch in.Source.Type {
 	case "item":
-		if source.Item == nil || source.AdHoc != nil || source.Kata != nil {
-			return errors.New("source must contain exactly one tagged item")
+		if in.Source.Item == nil || in.Source.AdHoc != nil || in.Source.Kata != nil {
+			return in, 0, errors.New("source must contain exactly one tagged item")
 		}
 	case "adhoc":
-		if source.AdHoc == nil || source.Item != nil || source.Kata != nil {
-			return errors.New("source must contain exactly one tagged adhoc repo")
+		if in.Source.AdHoc == nil || in.Source.Item != nil || in.Source.Kata != nil {
+			return in, 0, errors.New("source must contain exactly one tagged adhoc repo")
 		}
-		source.AdHoc.Branch = strings.TrimSpace(source.AdHoc.Branch)
+		in.Source.AdHoc.Branch = strings.TrimSpace(in.Source.AdHoc.Branch)
 	case "kata":
-		kata := source.Kata
-		if kata == nil || source.Item != nil || source.AdHoc != nil {
-			return errors.New("source must contain exactly one tagged kata task")
+		kata := in.Source.Kata
+		if kata == nil || in.Source.Item != nil || in.Source.AdHoc != nil {
+			return in, 0, errors.New("source must contain exactly one tagged kata task")
 		}
 		kata.DaemonID = strings.TrimSpace(kata.DaemonID)
 		kata.ProjectUID = strings.TrimSpace(kata.ProjectUID)
 		kata.IssueUID = strings.TrimSpace(kata.IssueUID)
 		if kata.DaemonID == "" || kata.ProjectUID == "" || kata.IssueUID == "" {
-			return errors.New("source.kata requires daemon_id, project_uid and issue_uid")
+			return in, 0, errors.New("source.kata requires daemon_id, project_uid and issue_uid")
 		}
 	default:
-		return errors.New("source.type must be item, adhoc or kata")
+		return in, 0, errors.New("source.type must be item, adhoc or kata")
 	}
-	return nil
+	return in, timeout, nil
 }
 
 func (s *Server) prepareAgentHandoff(
@@ -257,20 +255,15 @@ func (s *Server) prepareAgentHandoff(
 		return Workspace{}, RuntimeSession{}, err
 	}
 
-	if recorder != nil {
-		if err := recorder.reserve(ctx, in.AgentTarget, out); err != nil || out.Replayed {
-			return Workspace{}, RuntimeSession{}, err
-		}
+	if err := recorder.reserve(ctx, out); err != nil || out.Replayed {
+		return Workspace{}, RuntimeSession{}, err
 	}
 	workspace, reused, err := s.resolveOrCreateWorkspace(ctx, *in.Source)
 	if err != nil {
 		return Workspace{}, RuntimeSession{}, recorder.fail(ctx, *out, err, "workspace_created")
 	}
 	if in.Source.AdHoc != nil && in.Source.AdHoc.Branch == "" {
-		// Keep the caller's request for an automatic branch unchanged.
-		branch := *in.Source.AdHoc
-		branch.Branch = workspace.GitHeadRef
-		out.Source = &workspaceSourceInput{Type: in.Source.Type, AdHoc: &branch}
+		out.Source.AdHoc.Branch = workspace.GitHeadRef
 	}
 	out.Stage = "workspace_created"
 	out.Workspace = spawnedWorkspace{ID: workspace.ID, Status: workspace.Status, Reused: reused}
@@ -775,11 +768,6 @@ func handoffFailure(
 		result.Kind = "agent_handoff_timeout"
 		result.Message = "agent handoff timed out"
 	}
-	addHandoffDetails(result, state, lastCompletedStage, failedStage)
-	return result
-}
-
-func addHandoffDetails(result *Error, state spawnWorkspaceWithAgentOutput, lastCompletedStage, failedStage string) {
 	if state.DispatchID != "" {
 		result.Details["dispatch_id"] = state.DispatchID
 	}
@@ -805,4 +793,5 @@ func addHandoffDetails(result *Error, state spawnWorkspaceWithAgentOutput, lastC
 	if state.InitialMessage != nil {
 		result.Details["initial_message_state"] = state.InitialMessage.State
 	}
+	return result
 }

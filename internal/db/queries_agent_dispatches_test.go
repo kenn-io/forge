@@ -21,16 +21,15 @@ func TestAgentDispatchUpgradeAndReopen(t *testing.T) {
 	d, err := Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
-	row := AgentDispatch{ID: "d", RequestHash: [32]byte{1}, Evidence: []byte("reserved")}
+	row := AgentDispatch{ID: "d", RequestHash: []byte{1}, Receipt: []byte("reserved")}
 	first, err := d.ReserveAgentDispatch(ctx, row)
 	require.NoError(t, err)
 	require.True(t, first)
-	other := AgentDispatch{ID: "d", RequestHash: [32]byte{2}, Evidence: []byte("changed")}
+	other := AgentDispatch{ID: "d", RequestHash: []byte{2}, Receipt: []byte("changed")}
 	second, err := d.ReserveAgentDispatch(ctx, other)
 	require.NoError(t, err)
 	assert.False(t, second)
-	require.Error(t, d.SaveAgentDispatch(ctx, other))
-	row.Evidence = []byte("saved")
+	row.Receipt = []byte("saved")
 	require.NoError(t, d.SaveAgentDispatch(ctx, row))
 	require.NoError(t, d.Close())
 	reopened, err := Open(path)
@@ -38,9 +37,7 @@ func TestAgentDispatchUpgradeAndReopen(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Close() })
 	got, err := reopened.GetAgentDispatch(ctx, row.ID)
 	require.NoError(t, err)
-	assert.Equal(t, row.RequestHash, got.RequestHash)
-	assert.Equal(t, row.Evidence, got.Evidence)
-	require.False(t, got.UpdatedAt.IsZero())
+	assert.Equal(t, row, got)
 	_, err = reopened.GetAgentDispatch(ctx, "missing")
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	assertDatabaseIntegrityForTest(t, reopened.ReadDB())

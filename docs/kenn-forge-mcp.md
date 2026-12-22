@@ -2,7 +2,7 @@
 type: Guide
 title: "Kenn Forge MCP"
 description: "Forge can expose cached maintainer workflows to local MCP clients from the running daemon."
-generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:28:40Z" }
 ---
 
 # Kenn Forge MCP
@@ -283,51 +283,15 @@ one initial message, and waits for the resulting live hook session. It does not
 clean up a workspace or runtime after a later failure. The response uses
 `stage` and `initial_message.state` as the authoritative handoff evidence.
 
-### Recover a lost handoff response
-
-Before calling spawn, save the execution node and a fresh, lowercase UUID.
-Include it as `dispatch_id` alongside `source` and `initial_message`. If the
-response goes missing, call `kenn_forge_list_workspace_agent_sessions` on
-that same node with only the ID.
-
-```json
-{"dispatch_id":"e1685351-ee01-4c45-b377-77afd3c772b4"}
-```
-
-Read `dispatch.outcome` (`complete`, `failed` or `unconfirmed`), `stage` and
-any failure's `ambiguous` flag. A launch can send the prompt before the
-runtime key is recorded. An unconfirmed dispatch may still be running.
-The receipt describes the last recorded handoff, even after workspace
-removal. With `live_observed=false`, empty session lists say nothing about
-current activity. Inspect the workspace separately using `workspace_id`.
-If the outcome is uncertain, report it and avoid sending more input.
-
-Forge reserves each ID in the local execution database before creating a
-workspace and keeps it across restarts without expiry. It stores a request
-digest and handoff evidence without the prompt text. Identical keyed retries
-return recorded evidence. Changing the message, requested target or resolved
-source returns `dispatchConflict`. Prefer a stable provider repository ID
-because route-only requests must resolve the route again. A timeout change
-does not change the request identity.
-
-`dispatchNotFound` means the ID is unknown on this node. `dispatchUnavailable`
-means Forge could not confirm the receipt. Never switch nodes, use a fresh ID
-or drop the key to retry an uncertain launch. Restoring an older database or
-dropping the receipt table can lose this protection.
-
-### Resume an unkeyed handoff
-
 If prompt submission or hook observation times out after the response includes
 a workspace ID and runtime session key, call the same tool with `resume` instead
 of `source`. Pass those two IDs along with the same `agent_target` and
 normalized `initial_message`. Resume targets the existing runtime and does not
-launch a second agent. Its prompt duplicate check lasts only until daemon
-restart. Check delivery independently after a restart. `resume` cannot take
-a `dispatch_id`.
+launch a second agent, and it cannot take a `dispatch_id`.
 
 To inspect live agent runtimes and fresh coding sessions, call
-`kenn_forge_list_workspace_agent_sessions`. A runtime with `hook_observed=false`
-has launched but has not reported its first hook.
+`kenn_forge_list_workspace_agent_sessions` with `workspace_id`. A runtime with
+`hook_observed=false` has launched but has not reported its first hook.
 
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live
@@ -335,6 +299,39 @@ runtime session key, and the message. The tool submits the prompt to that
 running agent through the same runtime input path as the initial message. It
 does not launch a runtime, resume a handoff, or wait for later agent activity.
 Historical sessions and arbitrary terminal bytes are not available through MCP.
+
+### Recover a lost response
+
+Repeating a source call starts another agent, so save a fresh lowercase UUID
+first and pass it as `dispatch_id` with `source`. If the response goes missing,
+call `kenn_forge_list_workspace_agent_sessions` on the same node with only that
+ID:
+
+```json
+{"dispatch_id":"e1685351-ee01-4c45-b377-77afd3c772b4"}
+```
+
+`dispatch` then holds the handoff output as last recorded, including `stage` and
+the workspace and runtime IDs. `outcome` is one of:
+
+- `complete` when Forge observed the coding session
+- `failed` with the `failure`. If `ambiguous` is true, the failed step may still
+  have taken effect
+- `unconfirmed` when the handoff is still running or Forge stopped partway. The
+  agent may already have the prompt
+
+The record does not show whether the agent is still live. Pass the recorded
+workspace ID as `workspace_id` to check.
+
+Repeating the same call with the same ID returns the recorded result and never
+launches again, even after a daemon restart or after the workspace is removed. A
+different source, target or message fails with `dispatchConflict`; a different
+`timeout` does not. Forge stores a digest of the request, not the prompt.
+
+`dispatchNotFound` means this node never reserved the ID. `dispatchUnavailable`
+means Forge could not read or write the record. Use a new ID only after a
+failure that is not ambiguous and has no workspace ID. If the outcome is
+uncertain, report it instead of retrying with another ID or without one.
 
 ## Build worklists
 

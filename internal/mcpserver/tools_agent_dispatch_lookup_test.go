@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,12 +27,12 @@ func TestAgentDispatchLookup(t *testing.T) {
 	_, err := s.spawnWorkspaceWithAgent(ctx, dispatchInput())
 	require.NoError(err)
 	failed := dispatchInput()
-	failed.DispatchID = "dd470b66-379f-409e-bf3e-17cba4768015"
+	failed.DispatchID = new("dd470b66-379f-409e-bf3e-17cba4768015")
 	b.listWorkspaceAgentSessionsFn = func(context.Context, string) ([]WorkspaceAgentSession, error) { return nil, context.DeadlineExceeded }
 	_, err = s.spawnWorkspaceWithAgent(ctx, failed)
 	require.Error(err)
 	partial := dispatchInput()
-	partial.DispatchID = "51094457-ed68-4680-b949-0bf67a7a01dd"
+	partial.DispatchID = new("51094457-ed68-4680-b949-0bf67a7a01dd")
 	b.dispatchStore = &failingDispatchStore{DispatchStore: database, failAt: 3}
 	_, err = s.spawnWorkspaceWithAgent(ctx, partial)
 	require.Error(err)
@@ -51,8 +50,8 @@ func TestAgentDispatchLookup(t *testing.T) {
 	const name = "kenn_forge_list_workspace_agent_sessions"
 	for _, tc := range []struct{ id, outcome, stage string }{
 		{testDispatchID, "complete", "coding_session_observed"},
-		{failed.DispatchID, "failed", "message_delivered"},
-		{partial.DispatchID, "unconfirmed", "workspace_ready"},
+		{*failed.DispatchID, "failed", "message_delivered"},
+		{*partial.DispatchID, "unconfirmed", "workspace_ready"},
 	} {
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]string{"dispatch_id": tc.id}})
 		require.NoError(err)
@@ -60,7 +59,6 @@ func TestAgentDispatchLookup(t *testing.T) {
 		raw, err := json.Marshal(result.StructuredContent)
 		require.NoError(err)
 		require.NotContains(string(raw), "private fixture prompt")
-		require.NotContains(string(raw), "request_hash")
 		var out listWorkspaceAgentSessionsOutput
 		require.NoError(json.Unmarshal(raw, &out))
 		require.NotNil(out.Dispatch)
@@ -68,9 +66,9 @@ func TestAgentDispatchLookup(t *testing.T) {
 		require.Equal(tc.stage, out.Dispatch.Stage)
 		require.Equal(tc.id, out.Dispatch.DispatchID)
 		require.NotEmpty(out.Dispatch.UpdatedAt)
-		require.Equal(int64(1001), out.Dispatch.Source.RepoID)
-		require.Equal("pr", out.Dispatch.Source.ItemType)
-		require.Equal(42, out.Dispatch.Source.Number)
+		require.Equal(int64(1001), out.Dispatch.Source.Item.PlatformRepoID)
+		require.Equal("pr", out.Dispatch.Source.Item.Type)
+		require.Equal(42, out.Dispatch.Source.Item.Number)
 		if tc.outcome == "complete" {
 			require.NotNil(out.Dispatch.CodingSession)
 			require.Equal("session", out.Dispatch.CodingSession.SessionID)
@@ -81,12 +79,10 @@ func TestAgentDispatchLookup(t *testing.T) {
 			require.Equal("agent_handoff_timeout", out.Dispatch.Failure.Kind)
 			require.Equal("coding_session_observed", out.Dispatch.Failure.Stage)
 		}
-		require.NotNil(out.LiveObserved)
-		require.False(*out.LiveObserved)
 		require.Equal([]workspaceAgentSessionRow{}, out.Sessions)
 		require.Equal([]workspaceAgentRuntimeRow{}, out.Runtimes)
 	}
-	for _, args := range []map[string]any{{}, {"workspace_id": "ws", "dispatch_id": testDispatchID}, {"workspace_id": "", "dispatch_id": testDispatchID}, {"dispatch_id": "malformed"}} {
+	for _, args := range []map[string]any{{}, {"workspace_id": "ws", "dispatch_id": testDispatchID}, {"workspace_id": " ", "dispatch_id": testDispatchID}, {"workspace_id": " "}, {"dispatch_id": ""}, {"dispatch_id": "malformed"}} {
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 		require.True(err != nil || result.IsError)
 	}
@@ -108,46 +104,5 @@ func TestAgentDispatchLookup(t *testing.T) {
 		var got toolErrorEvidence
 		require.NoError(json.Unmarshal(metadata, &got))
 		require.Equal(payload.Error, got)
-	}
-}
-
-func TestAgentDispatchCorruptCompletion(t *testing.T) {
-	ctx := t.Context()
-	b := successfulSpawnBackend("ws", "runtime", "session")
-	b.dispatchStore = dbtest.Open(t)
-	s := newMCPTestServer(t, b)
-	_, err := s.spawnWorkspaceWithAgent(ctx, dispatchInput())
-	require.NoError(t, err)
-	row, err := b.dispatchStore.GetAgentDispatch(ctx, testDispatchID)
-	require.NoError(t, err)
-	for _, path := range [][]string{
-		{"source"}, {"source", "item", "platform_repo_id"}, {"coding_session", "agent"}, {"coding_session", "session_id"}, {"runtime", "status"},
-	} {
-		t.Run(strings.Join(path, "."), func(t *testing.T) {
-			var body map[string]any
-			require.NoError(t, json.Unmarshal(row.Evidence, &body))
-			field := body["output"].(map[string]any)
-			for _, name := range path[:len(path)-1] {
-				field = field[name].(map[string]any)
-			}
-			key := path[len(path)-1]
-			require.Contains(t, field, key)
-			if key == "source" {
-				field[key] = map[string]any{}
-			} else {
-				delete(field, key)
-			}
-			corrupt := row
-			corrupt.Evidence, err = json.Marshal(body)
-			require.NoError(t, err)
-			require.NoError(t, b.dispatchStore.SaveAgentDispatch(t.Context(), corrupt))
-			_, readErr := s.lookupAgentDispatch(t.Context(), testDispatchID)
-			_, retryErr := s.spawnWorkspaceWithAgent(t.Context(), dispatchInput())
-			for _, failure := range []error{readErr, retryErr} {
-				var unavailable *Error
-				require.ErrorAs(t, failure, &unavailable)
-				require.Equal(t, "dispatchUnavailable", unavailable.Code)
-			}
-		})
 	}
 }

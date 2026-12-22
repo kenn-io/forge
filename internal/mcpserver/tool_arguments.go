@@ -46,14 +46,6 @@ func addTool[In, Out any](server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHa
 	if err != nil {
 		panic(fmt.Sprintf("infer MCP input schema for %s: %v", tool.Name, err))
 	}
-	// Treat an explicit empty dispatch ID as invalid, never as unkeyed.
-	if id := schema.Properties["dispatch_id"]; id != nil {
-		id.MinLength = new(1)
-		// An explicitly empty workspace selector must not disappear into ID mode.
-		if workspace := schema.Properties["workspace_id"]; workspace != nil {
-			workspace.MinLength = new(1)
-		}
-	}
 	tool.InputSchema = schema
 	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		res, out, err := handler(ctx, req, in)

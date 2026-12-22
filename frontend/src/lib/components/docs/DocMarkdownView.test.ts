@@ -61,7 +61,7 @@ describe("DocMarkdownView", () => {
       options: {
         ...options(),
         buildDocURL: (_, path, anchor) => `/docs?doc=${path}#${encodeURIComponent(anchor ?? "")}`,
-      },
+      } satisfies DocsMarkdownOptions,
       onSelectDoc,
     });
     const heading = screen.getByRole("heading", { name: "安装" });

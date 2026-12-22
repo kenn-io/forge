@@ -398,7 +398,7 @@ describe("status bar counts", () => {
   });
 
   it("marks flat counts partial after a live burst exceeds the loaded page", async () => {
-    const rows = Array.from({ length: 500 }, (_, index) => ({
+    const rows = Array.from({ length: 201 }, (_, index) => ({
       ...activityItem(`comment:${index + 1}`, index + 1, "comment", "pr", "open"),
       created_at: new Date(Date.now() - index * 1000).toISOString(),
     }));
@@ -411,7 +411,7 @@ describe("status bar counts", () => {
           if (req.url.pathname !== "/api/v1/activity") return null;
           const delta = req.url.searchParams.get("projection") === "events";
           if (delta) polled = true;
-          const items = delta ? rows.slice(0, 300) : rows.slice(300);
+          const items = delta ? rows.slice(0, 1) : rows.slice(1);
           return jsonResponse({
             items,
             capped: false,

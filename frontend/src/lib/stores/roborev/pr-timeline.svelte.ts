@@ -1,30 +1,18 @@
 import { Effect } from "effect";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
 import { createRoborevClient } from "../../api/roborev/client.js";
+import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import { configuredRoborevBasePath } from "../../api/runtime-base.js";
-import type { WorkspaceResponse } from "../../api/generated/models/index.js";
 import type { AppExecution, AppRuntime } from "../../app/runtime.js";
 import type { StoreInstances } from "../../types.js";
 import { createDaemonStore } from "./daemon.svelte.js";
 import { createJobsStore } from "./jobs.svelte.js";
 import { createLogStore } from "./log.svelte.js";
-import { loadReviewWorkspace, resolveRoborevRepoRoot } from "./resolve-repo.js";
+import { resolveRoborevRepoRoot } from "./resolve-repo.js";
 import { createReviewStore } from "./review.svelte.js";
 import { makeRoborevOwner, RoborevWorkflow } from "./roborev-workflow.js";
 
 type ReviewJob = RoborevModels.ReviewJob;
-
-/**
- * The branch holding this pull request's work. Forge checks out
- * `kenn-forge/pr-N` or `kenn-forge/pr-N-M` when the PR's own branch name is
- * taken; any other checkout may be unrelated to the pull request.
- */
-function pullRequestBranch(workspace: WorkspaceResponse): string {
-  const current = workspace.changes?.branch ?? "";
-  const forgeBranch = `kenn-forge/pr-${workspace.item_number}`;
-  const suffix = current.startsWith(forgeBranch) ? current.slice(forgeBranch.length) : undefined;
-  return suffix !== undefined && /^(-\d+)?$/.test(suffix) ? current : workspace.git_head_ref;
-}
 
 /** Why the local daemon contributed no reviews, when it did not. */
 export type LocalReviewsUnavailable = "daemon-unreachable" | "untracked";
@@ -79,11 +67,15 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
     Effect.gen(function* () {
       yield* daemon.refreshEffect;
       if (!daemon.isAvailable()) return { kind: "unavailable", reason: "daemon-unreachable" } as const;
-      const workspace = yield* loadReviewWorkspace(workspaceId);
+      const workspace = yield* executeGeneratedApiRequest("load pull request workspace", (api, signal) =>
+        api.WorkspacesService.getWorkspace({ id: workspaceId }, undefined, { signal }),
+      );
       if (!workspace.worktree_path) return { kind: "unavailable", reason: "untracked" } as const;
       const rootPath = yield* resolveRoborevRepoRoot(client, workspace.worktree_path);
       if (!rootPath) return { kind: "unavailable", reason: "untracked" } as const;
-      yield* Effect.sync(() => jobs.setRepoBranchFilter(rootPath, pullRequestBranch(workspace)));
+      yield* Effect.sync(() =>
+        jobs.setRepoBranchFilter(rootPath, workspace.workspace_branch ?? workspace.git_head_ref),
+      );
       // The jobs store records a failed listing in its error state.
       yield* jobs.loadJobsEffect();
       return jobs.getError() === null ? ({ kind: "jobs" } as const) : ({ kind: "failed" } as const);

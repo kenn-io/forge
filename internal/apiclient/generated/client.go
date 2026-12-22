@@ -77105,6 +77105,9 @@ type WorkspaceResponse struct {
 	TmuxSession        string                           `json:"tmux_session"`
 	TmuxWorking        bool                             `json:"tmux_working"`
 
+	// WorkspaceBranch Branch Forge checked out when it created the workspace, when recorded.
+	WorkspaceBranch *string `json:"workspace_branch,omitempty"`
+
 	// WorktreeDirty True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes.
 	WorktreeDirty *bool  `json:"worktree_dirty,omitempty"`
 	WorktreePath  string `json:"worktree_path"`

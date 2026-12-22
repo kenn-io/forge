@@ -3557,6 +3557,15 @@ func workspaceMergeRequestHeadRef(ws *Workspace) string {
 	return platform.MergeRequestHeadRef(platform.Kind(ws.Platform), ws.ItemNumber)
 }
 
+// RecordedBranch returns a stored workspace branch, or "" when it holds one of
+// the placeholders used before the branch is known.
+func RecordedBranch(branch string) string {
+	if branch == workspaceBranchUnknown || branch == workspaceBranchRecoveryPending {
+		return ""
+	}
+	return branch
+}
+
 func syntheticPRWorktreeBranch(mrNumber int) string {
 	return fmt.Sprintf("kenn-forge/pr-%d", mrNumber)
 }

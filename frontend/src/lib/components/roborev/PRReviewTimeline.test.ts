@@ -80,8 +80,8 @@ function stubServer(options: { daemonAvailable: boolean; branch?: string | undef
           id: "ws-1",
           worktree_path: "/work/widgets",
           git_head_ref: "feature/widgets",
-          item_number: 7,
-          changes: { branch: options.branch },
+          workspace_branch: options.branch,
+          changes: { branch: "main" },
           status: "ready",
         });
       case "/api/roborev/api/repos/resolve":
@@ -136,10 +136,8 @@ describe("PRReviewTimeline", () => {
   });
 
   it.each([
-    ["HEAD is detached", undefined, "feature/widgets"],
-    ["another branch is checked out", "main", "feature/widgets"],
-    ["Forge created another PR's branch", "kenn-forge/pr-70", "feature/widgets"],
-    ["Forge created the PR's branch", "kenn-forge/pr-7-2", "kenn-forge/pr-7-2"],
+    ["Forge created a branch for it", "kenn-forge/pr-7", "kenn-forge/pr-7"],
+    ["no workspace branch is recorded", undefined, "feature/widgets"],
   ])("keeps reviews scoped to the PR when %s", async (_name, branch, expected) => {
     const calls = stubServer({ daemonAvailable: true, branch });
     renderTimeline("ws-1");
@@ -166,7 +164,6 @@ describe("PRReviewTimeline", () => {
 
     const jobsQuery = calls.find((url) => url.pathname === "/api/roborev/api/jobs")?.searchParams;
     expect(jobsQuery?.get("repo")).toBe("/repos/widgets");
-    expect(calls.find((url) => url.pathname === "/api/v1/workspaces/ws-1")?.searchParams.get("changes")).toBe("true");
     expect(jobsQuery?.get("branch")).toBe("feature/widgets");
     expect(jobsQuery?.get("include_findings")).toBe("true");
     expect(jobsQuery?.get("limit")).toBe("0");

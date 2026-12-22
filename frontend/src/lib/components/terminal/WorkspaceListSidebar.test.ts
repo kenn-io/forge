@@ -2921,6 +2921,7 @@ describe("WorkspaceListSidebar", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Force delete workspace?" });
     await waitFor(() => expect(dialog.textContent).toContain("This discards uncommitted changes"));
+    expect(dialog.textContent).toContain("workspace has uncommitted changes: notes.txt");
     await fireEvent.click(within(dialog).getByRole("button", { name: "Force delete workspace" }));
 
     await waitFor(() => {
@@ -4063,6 +4064,7 @@ describe("WorkspaceListSidebar", () => {
 
     const forceDialog = await screen.findByRole("dialog", { name: "Force delete workspace?" });
     expect(forceDialog.textContent).toContain('Delete workspace "Most recently active"?');
+    expect(forceDialog.textContent).toContain("worktree has uncommitted changes: a.txt");
     await fireEvent.click(within(forceDialog).getByRole("button", { name: "Force delete workspace" }));
     await waitFor(() => expect(pending.has("ws-mid:force")).toBe(true));
     pending.get("ws-mid:force")!(204);

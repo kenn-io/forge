@@ -159,6 +159,8 @@
   let stopSession = $state.raw<RuntimeSession | null>(null);
   let deleteConfirmOpen = $state(false);
   let deleteForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteDetail = $state("");
   let deletingWorkspace = $state(false);
   let launchSheetOpen = $state(false);
   let quickActionsSheetOpen = $state(false);
@@ -875,6 +877,7 @@
           const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
           if (!force && problem?.code === ProblemCodes.worktreeDirty) {
             deleteForce = true;
+            deleteDetail = failureMessage(failure, "Delete failed.");
             return;
           }
           deleteConfirmOpen = false;
@@ -1485,7 +1488,7 @@
     workspaceIds={workspace && hostKey === undefined ? [workspace.id] : []}
     open={deleteConfirmOpen}
     title={deleteForce ? "Force delete workspace?" : "Delete workspace?"}
-    message={workspace ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?` : ""}
+    message={workspace ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}` : ""}
     hint={deleteForce
       ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
       : "This removes its managed worktree and runtime sessions."}

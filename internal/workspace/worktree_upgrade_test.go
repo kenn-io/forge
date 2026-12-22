@@ -412,3 +412,128 @@ func TestDeleteRefusesSubmoduleEditsHiddenByIgnoreSetting(t *testing.T) {
 		})
 	}
 }
+
+// lateDeleteFixture is a ready workspace on its own branch in a repository that
+// also has an initialized submodule named lib.
+func lateDeleteFixture(t *testing.T) (*Manager, *Workspace, string) {
+	t.Helper()
+	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
+	lib := gitfixture.ScratchDir(t)
+	initFingerprintRepo(t, lib)
+	runWorkspaceTestGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", lib, "lib")
+	runWorkspaceTestGit(t, root, "commit", "-m", "Add lib")
+	path := filepath.Join(t.TempDir(), "issue-7")
+	runWorkspaceTestGit(t, root, "worktree", "add", path, "-b", "kenn-forge/issue-7", "HEAD")
+	runWorkspaceTestGit(t, path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	database := openTestDB(t)
+	ws := &Workspace{
+		ID: "ws-late", Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeIssue,
+		ItemNumber: 7, GitHeadRef: "kenn-forge/issue-7", WorkspaceBranch: "kenn-forge/issue-7",
+		WorktreePath: path, Status: "ready",
+	}
+	require.NoError(t, database.InsertWorkspace(t.Context(), ws))
+	manager := newTestManager(t, database, t.TempDir())
+	manager.SetWorktreeBasePathResolver(staticBaseResolver(root))
+	return manager, ws, root
+}
+
+// An agent can commit as it shuts down. The checkout is clean afterwards, but
+// deleting its branch would leave no ref to the commit.
+func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		after         []string
+		force         bool
+		reason        string
+		detachedStart bool
+	}{
+		{name: "on the branch", reason: "HEAD moved to "},
+		{name: "on a detached HEAD", detachedStart: true, reason: "HEAD moved to "},
+		{name: "with HEAD moved back", after: []string{"checkout", "--detach", "HEAD~1"}, reason: "refs/heads/kenn-forge/issue-7 moved to "},
+		{name: "forced", force: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, _ := lateDeleteFixture(t)
+			if tt.detachedStart {
+				runWorkspaceTestGit(t, ws.WorktreePath, "checkout", "--detach")
+			}
+			var commit string
+			commitLate := func(context.Context) error {
+				runWorkspaceTestGit(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "Save on exit")
+				commit = strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD")))
+				if tt.after != nil {
+					runWorkspaceTestGit(t, ws.WorktreePath, tt.after...)
+				}
+				return nil
+			}
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, tt.force, commitLate)
+
+			require.NoError(err)
+			if tt.force {
+				require.Empty(dirty)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+			require.Len(dirty, 1)
+			require.Contains(dirty[0], tt.reason+commit[:7])
+			require.DirExists(ws.WorktreePath)
+			stored, err := manager.Get(t.Context(), ws.ID)
+			require.NoError(err)
+			require.NotNil(stored)
+
+			// The commit now predates the delete, so a second one goes ahead.
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(err)
+			require.Empty(dirty)
+			require.NoDirExists(ws.WorktreePath)
+		})
+	}
+}
+
+// The branch is removed only at the commit the delete started from, so a commit
+// survives even when the checkout is gone and there is nothing left to refuse.
+func TestDeleteKeepsMovedBranchWhenCheckoutVanishes(t *testing.T) {
+	require := require.New(t)
+	manager, ws, root := lateDeleteFixture(t)
+	var commit string
+
+	dirty, err := manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+		runWorkspaceTestGit(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "Save on exit")
+		commit = string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))
+		return os.RemoveAll(ws.WorktreePath)
+	})
+
+	require.NoError(err)
+	require.Empty(dirty)
+	require.Equal(commit, string(runWorkspaceTestGit(t, root, "rev-parse", "refs/heads/kenn-forge/issue-7")))
+}
+
+// A repository can hide untracked files from everyday status output. Deleting
+// the workspace would still discard them.
+func TestDeleteRefusesUntrackedFilesHiddenByConfig(t *testing.T) {
+	for name, tt := range map[string]struct{ dir, want string }{
+		"in the worktree": {dir: ".", want: "notes.txt"},
+		"in a submodule":  {dir: "lib", want: "lib"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, _ := lateDeleteFixture(t)
+			dir := filepath.Join(ws.WorktreePath, tt.dir)
+			runWorkspaceTestGit(t, ws.WorktreePath, "config", "status.showUntrackedFiles", "no")
+			runWorkspaceTestGit(t, dir, "config", "status.showUntrackedFiles", "no")
+			notes := filepath.Join(dir, "notes.txt")
+			require.NoError(os.WriteFile(notes, []byte("keep me\n"), 0o600))
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
+
+			require.NoError(err)
+			require.Equal([]string{tt.want}, dirty)
+			require.FileExists(notes)
+			// Branch sync cannot discard the file, so it keeps honoring the setting.
+			require.NoError(ensureBranchSyncClean(t.Context(), ws.WorktreePath))
+		})
+	}
+}

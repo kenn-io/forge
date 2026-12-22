@@ -22,6 +22,8 @@ func newAgentEventsCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			// A write to a full pipe ignores ctx, so a second Ctrl-C must end the process.
+			context.AfterFunc(ctx, stop)
 			err := agentevents.Watch(ctx, func() (*apiclient.Client, error) {
 				daemon, err := daemonclient.Discover(configPath, 0)
 				if err != nil {
@@ -29,8 +31,8 @@ func newAgentEventsCommand() *cobra.Command {
 				}
 				return apiclient.NewWithHTTPClient(daemon.BaseURL, daemon.Client)
 			}, opts, cmd.OutOrStdout())
-			if errors.Is(err, context.Canceled) {
-				return nil // Ctrl-C ends the watch normally.
+			if errors.Is(err, context.Canceled) && !opts.Once {
+				return nil // Ctrl-C ends a watch normally, but leaves --once without its line.
 			}
 			return err
 		},

@@ -313,6 +313,11 @@ func New(deps Deps) *Handler {
 		lifecycleCancel:                lifecycleCancel,
 		lifecycleDone:                  make(chan struct{}),
 	}
+	if deps.AgentActivity != nil {
+		deps.AgentActivity.OnStateChange = func() {
+			h.hub.Broadcast(Event{Type: "agent_activity_changed", Data: struct{}{}})
+		}
+	}
 	if deps.ExecutionWorker.Enabled {
 		h.workerBroker = devbox.NewBrokerClient(deps.ExecutionWorker.BrokerSocket)
 	}

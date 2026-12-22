@@ -87,6 +87,10 @@ type HookEvent struct {
 type Store struct {
 	root string
 	now  func() time.Time
+	// OnStateChange, when set before the store is used, runs after a session's
+	// report is added, removed or changes state. A repeated state is silent.
+	// It must not call back into the store's writers.
+	OnStateChange func()
 
 	// reportLock is a one-token lock serializing each report's read, merge
 	// and write, so one event's merge can't overwrite another's concurrent
@@ -199,7 +203,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 				report.UpdatedAt = previous.UpdatedAt
 			}
 		}
-		return s.writeReport(report)
+		return s.writeReport(report, previous.State)
 	}
 	return nil
 }
@@ -240,15 +244,13 @@ func (s *Store) record(agent, sessionID, runtimeSessionKey, cwd string, state St
 		Agent: agent, SessionID: sessionID, RuntimeSessionKey: runtimeSessionKey,
 		CWD: canonicalCWD, State: state, UpdatedAt: s.now().UTC(),
 	}
+	previous, _ := s.previousReport(agent, sessionID, runtimeSessionKey)
 	if !completedAt.IsZero() {
 		report.UpdatedAt = completedAt.UTC()
-	} else if state == StateDone {
-		previous, ok := s.previousReport(agent, sessionID, runtimeSessionKey)
-		if ok && previous.State == StateDone {
-			report.UpdatedAt = previous.UpdatedAt
-		}
+	} else if state == StateDone && previous.State == StateDone {
+		report.UpdatedAt = previous.UpdatedAt
 	}
-	return s.writeReport(report)
+	return s.writeReport(report, previous.State)
 }
 
 // ClearWorking removes a fallback working report once a hook reports the
@@ -322,8 +324,15 @@ func (s *Store) remove(agent, sessionID, runtimeSessionKey string) error {
 	}
 	if removed {
 		s.invalidateCache()
+		s.stateChanged()
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Store) stateChanged() {
+	if s.OnStateChange != nil {
+		s.OnStateChange()
+	}
 }
 
 // AwaitsPerson reports whether a hook leaves the agent waiting on a person: an
@@ -643,7 +652,7 @@ func statePriority(state State) int {
 	}
 }
 
-func (s *Store) writeReport(report Report) error {
+func (s *Store) writeReport(report Report, previous State) error {
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return err
 	}
@@ -658,6 +667,9 @@ func (s *Store) writeReport(report Report) error {
 		return err
 	}
 	s.invalidateCache()
+	if report.State != previous {
+		s.stateChanged()
+	}
 	return nil
 }
 
@@ -697,16 +709,6 @@ func (s *Store) readReport(path string) (Report, error) {
 func (s *Store) ReportUpdatedAt(agent, sessionID, runtimeSessionKey string) (time.Time, bool) {
 	report, ok := s.previousReport(agent, sessionID, runtimeSessionKey)
 	return report.UpdatedAt, ok
-}
-
-// ReportState returns the state one terminal last reported for a conversation,
-// or "" when it has no report.
-func (s *Store) ReportState(agent, sessionID, runtimeSessionKey string) State {
-	if s == nil {
-		return ""
-	}
-	report, _ := s.previousReport(agent, sessionID, runtimeSessionKey)
-	return report.State
 }
 
 // previousReport returns the newest report for one terminal, including one saved under its name from before terminals had their own.

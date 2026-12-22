@@ -49,7 +49,6 @@ func (s *Handler) receiveAgentHook(
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	conversationHook := input.Body
-	stateBefore := s.agentActivity.ReportState(string(integration), input.Body.SessionID, input.RuntimeSessionKey)
 	if err := s.agentActivity.HandleEvent(
 		ctx, string(integration), &conversationHook, input.RuntimeSessionKey,
 	); err != nil {
@@ -57,10 +56,6 @@ func (s *Handler) receiveAgentHook(
 		if input.Body.HookEventName == "SessionEnd" {
 			return nil, httpapi.Internal("record agent hook activity: " + err.Error())
 		}
-	}
-	// Only a new state is announced; every tool call renews a working report.
-	if s.agentActivity.ReportState(string(integration), input.Body.SessionID, input.RuntimeSessionKey) != stateBefore {
-		s.hub.Broadcast(Event{Type: "agent_activity_changed", Data: struct{}{}})
 	}
 	s.recordAgentConversation(ctx, string(integration), conversationHook, input.RuntimeSessionKey)
 	if err := s.recordExternalAgentHook(ctx, string(integration), input); err != nil {

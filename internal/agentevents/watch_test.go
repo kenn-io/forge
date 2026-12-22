@@ -349,3 +349,57 @@ func TestWatchFailsWhenItCannotStart(t *testing.T) {
 	assert.Equal(t, 1, attempts)
 	assert.Empty(t, out.String())
 }
+
+func TestWatchRediscoversADaemonWithANewToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		frames := make(chan string)
+		daemon := func(denied *atomic.Bool) *apiclient.Client {
+			return testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/v1/events":
+					stream(w, r, frames)
+				case denied.Load():
+					http.Error(w, "private", http.StatusUnauthorized)
+				default:
+					_, _ = io.WriteString(w, list())
+				}
+			})
+		}
+		var oldToken, newToken atomic.Bool
+		clients := []*apiclient.Client{daemon(&oldToken), daemon(&newToken)}
+		var attempts atomic.Int32
+		run := start(t, func() (*apiclient.Client, error) {
+			return clients[min(attempts.Add(1), 2)-1], nil
+		})
+
+		// A hint buffered before the restart rereads with the old token.
+		oldToken.Store(true)
+		frames <- event("agent_activity_changed")
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		require.Equal(t, []string{"initial", "disconnected", "resync"}, reasons(run.lines(t)))
+
+		// Rejecting the rediscovered connection's first read is final.
+		newToken.Store(true)
+		frames <- event("agent_activity_changed")
+		require.EqualError(t, <-run.done, "access to agent sessions denied (HTTP 401)")
+		assert.Equal(t, int32(3), attempts.Load())
+		assert.Equal(t, []string{"initial", "disconnected", "resync", "disconnected"}, reasons(run.lines(t)))
+	})
+}
+
+func TestWatchOnceReportsCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := testClient(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+		ctx, cancel := context.WithCancel(t.Context())
+		var out bytes.Buffer
+		done := make(chan error, 1)
+		go func() {
+			done <- Watch(ctx, func() (*apiclient.Client, error) { return client, nil }, Options{Workspace: "w1", Once: true}, &out)
+		}()
+		synctest.Wait()
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+		assert.Empty(t, out.String())
+	})
+}

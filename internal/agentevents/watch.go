@@ -54,6 +54,8 @@ type Snapshot struct {
 // hold a daemon error body or the request URL.
 var ErrDisconnected = errors.New("cannot reach the Forge daemon")
 
+var errDenied = errors.New("access to agent sessions denied")
+
 // Watch writes a line for the workspace's sessions, then one for each change,
 // until ctx is cancelled and it returns ctx.Err(). A failure before the first
 // line is returned; after it, temporary failures reconnect for as long as they last.
@@ -67,7 +69,11 @@ func Watch(ctx context.Context, discover func() (*apiclient.Client, error), opts
 		if err != nil {
 			return err
 		}
-		return w.refresh(ctx, client, "initial")
+		err = w.refresh(ctx, client, "initial")
+		if err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
 	}
 	reason := "initial"
 	failures := 0
@@ -153,7 +159,13 @@ func (w *watcher) follow(ctx context.Context, reason string) (bool, error) {
 			}
 		case <-tick.C:
 		}
-		if err := w.refresh(ctx, client, "change"); err != nil {
+		err := w.refresh(ctx, client, "change")
+		if errors.Is(err, errDenied) {
+			// A daemon restarted on the same address can have a new token.
+			// The next connection reads it, or finds access really denied.
+			err = ErrDisconnected
+		}
+		if err != nil {
 			return true, err
 		}
 	}
@@ -232,7 +244,7 @@ func readSessions(ctx context.Context, client *apiclient.Client, workspace strin
 func statusError(status int) error {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return fmt.Errorf("access to agent sessions denied (HTTP %d)", status)
+		return fmt.Errorf("%w (HTTP %d)", errDenied, status)
 	case status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout:
 		return fmt.Errorf("%w (HTTP %d)", ErrDisconnected, status)
 	default:

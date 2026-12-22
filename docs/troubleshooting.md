@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Troubleshooting"
+description: "Diagnose daemon, connectivity, authentication, and other common Forge problems."
+generated: { by: human:rodboev, at: "2026-12-14T22:36:38Z" }
+---
+
 # Troubleshooting
 
 ## The UI does not open

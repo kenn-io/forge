@@ -16,6 +16,8 @@ export type ListIssuesParams = {
   /** Only include issues referenced by a pull request. */
   referenced_by_pr?: boolean;
   q?: string;
+  /** Only include issues whose titles contain this text, ignoring case. */
+  title_contains?: string;
   /** Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers. */
   semantic?: boolean;
   assignee?: string;

@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
+	"go.kenn.io/forge/internal/server/mcpapi"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/routepolicy"
 	"go.kenn.io/forge/internal/server/spokeapi"
@@ -1646,7 +1647,15 @@ func TestSpokeMCPGetPullsBatchesHubReads(t *testing.T) {
 		Body: "Please update the test", Summary: "Changes requested", DedupeKey: "review-42",
 		CreatedAt: time.Unix(100, 0).UTC(),
 	}}))
-	syncer := ghclient.NewSyncer(nil, hubDB, nil, nil, time.Minute, nil, nil)
+	var providerCalls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(provider.Close)
+	client, err := ghclient.NewClient(serverfake.TestTokenSource("token"), "github.com", nil, nil, ghclient.WithBaseURLForTesting(provider.URL))
+	require.NoError(err)
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": client}, hubDB, nil, nil, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 	hubServer := New(hubDB, syncer, nil, "/", nil, ServerOptions{
 		DisableWorkspaceBackgroundMonitors: true,
@@ -1660,7 +1669,10 @@ func TestSpokeMCPGetPullsBatchesHubReads(t *testing.T) {
 			paths = append(paths, r.URL.Path)
 		}
 		mu.Unlock()
-		hubServer.ServeHTTP(w, r)
+		hubServer.ServeHTTP(w, r.WithContext(federationauth.WithPrincipal(r.Context(), federationauth.Principal{
+			NodeID: "77777777777777777777777777777777",
+			Scopes: map[federationauth.Scope]struct{}{federationauth.ScopeProviderRead: {}},
+		})))
 	}))
 	t.Cleanup(hub.Close)
 	node, _ := newFederatedProviderNodeForTest(
@@ -1674,8 +1686,23 @@ func TestSpokeMCPGetPullsBatchesHubReads(t *testing.T) {
 		})
 	}
 
-	details, err := node.MCPBackend().GetPulls(t.Context(), items)
+	// Read before the interactive or batch paths can warm the hub's viewer cache.
+	single, err := node.MCPBackend().GetPull(t.Context(), items[1])
+	require.NoError(err)
+	assert.True(single.ReadReviewThreads)
+	item := mcpapi.PullServiceIdentity(items[1])
+	cached, err := node.pullAPI.GetCachedService(t.Context(), item)
+	require.NoError(err)
+	assert.Nil(cached.Repo.Operations)
+	hot, err := hubDB.ListHotMergeRequestIDs(t.Context(), 10)
+	require.NoError(err)
+	assert.Empty(hot)
+	assert.Zero(providerCalls.Load())
 
+	mu.Lock()
+	paths = nil
+	mu.Unlock()
+	details, err := node.MCPBackend().GetPulls(t.Context(), items)
 	require.NoError(err)
 	require.Len(details, 3)
 	for i, item := range items {
@@ -1705,6 +1732,11 @@ func TestSpokeMCPGetPullsBatchesHubReads(t *testing.T) {
 	assert.Equal(1, repoReads, observedPaths)
 	assert.Equal(1, batchReads, observedPaths)
 	assert.Len(observedPaths, 2)
+
+	assert.Equal(details[1], single)
+	interactive, err := node.pullAPI.GetService(t.Context(), item)
+	require.NoError(err)
+	assert.NotNil(interactive.Repo.Operations)
 
 	missing := items[0]
 	missing.Number = 999

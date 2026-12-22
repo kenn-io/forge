@@ -125,6 +125,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 			return []Pull{{
 				Number: 42, Title: "Retry budget", State: "open", Author: "alice",
 				URL:            "https://example.test/pulls/42",
+				Workspace:      &WorkspaceRef{ID: "ws-pr", Status: "ready", AgentState: new("working")},
 				LastActivityAt: time.Date(2026, 7, 1, 14, 0, 0, 0, time.UTC),
 				Repository:     testRepository(), Body: "must not be returned",
 			}}, nil
@@ -134,6 +135,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 			return []Issue{{
 				Number: 7, Title: "Retry docs", State: "open", Author: "bob",
 				URL:            "https://example.test/issues/7",
+				Workspace:      &WorkspaceRef{ID: "ws-issue", Status: "ready"},
 				LastActivityAt: time.Date(2026, 7, 1, 15, 0, 0, 0, time.UTC),
 				Repository:     testRepository(), Body: "must not be returned",
 			}}, nil
@@ -155,6 +157,51 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 	raw, err := json.Marshal(out)
 	require.NoError(err)
 	assert.NotContains(string(raw), "must not be returned")
+	var results struct {
+		Results []struct {
+			Workspace json.RawMessage `json:"workspace"`
+		} `json:"results"`
+	}
+	require.NoError(json.Unmarshal(raw, &results))
+	require.Len(results.Results, 2)
+	assert.JSONEq(`{"ID":"ws-issue","Status":"ready"}`, string(results.Results[0].Workspace))
+	assert.JSONEq(`{"ID":"ws-pr","Status":"ready","agent_state":"working"}`, string(results.Results[1].Workspace))
+}
+
+func TestSearchItemsKeepsBackendOrderWithinEachType(t *testing.T) {
+	at := func(hour int) time.Time { return time.Date(2026, 7, 1, hour, 0, 0, 0, time.UTC) }
+	// A hub orders rows by its own workspace activity and does not send that
+	// activity to a spoke, so pull request 1 leads without a visible reason.
+	backend := &fakeBackend{
+		listPullsFn: func(_ context.Context, query ItemListQuery) ([]Pull, error) {
+			rows := []Pull{
+				{Number: 1, Repository: testRepository(), LastActivityAt: at(12)},
+				{Number: 2, Repository: testRepository(), LastActivityAt: at(14)},
+				{Number: 3, Repository: testRepository(), LastActivityAt: at(10)},
+			}
+			return rows[:min(query.Limit, len(rows))], nil
+		},
+		listIssuesFn: func(_ context.Context, query ItemListQuery) ([]Issue, error) {
+			rows := []Issue{
+				{Number: 4, Repository: testRepository(), LastActivityAt: at(13)},
+				{Number: 5, Repository: testRepository(), LastActivityAt: at(11)},
+			}
+			return rows[:min(query.Limit, len(rows))], nil
+		},
+	}
+	s := newMCPTestServer(t, backend)
+	want := []int{4, 1, 2, 5, 3}
+
+	for limit := 1; limit <= len(want); limit++ {
+		out, err := s.searchItems(t.Context(), searchItemsInput{Query: "retry", Limit: limit})
+
+		require.NoError(t, err)
+		numbers := make([]int, len(out.Results))
+		for i, result := range out.Results {
+			numbers[i] = result.Item.Number
+		}
+		assert.Equal(t, want[:limit], numbers, "limit %d", limit)
+	}
 }
 
 func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {

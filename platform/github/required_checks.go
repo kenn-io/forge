@@ -168,6 +168,7 @@ func WithBlockingChecks(
 			checks = append(checks, platform.CICheck{
 				Name:     path,
 				Status:   platform.CICheckStatusExpected,
+				App:      "GitHub Actions",
 				Required: true,
 				Origin:   platform.CICheckOriginRequiredRule,
 			})
@@ -226,17 +227,25 @@ func trimWorkflowRepository(fullPath string) string {
 	return fullPath
 }
 
+// workflowTrigger is what a later run must share with an earlier one to replace
+// it. A workflow's push and pull_request runs test different commits, so both
+// are current.
+type workflowTrigger struct {
+	workflowID int64
+	event      string
+}
+
+func triggerOf(run *gh.WorkflowRun) workflowTrigger {
+	return workflowTrigger{workflowID: run.GetWorkflowID(), event: run.GetEvent()}
+}
+
 // latestWorkflowRuns keeps the newest run of each workflow and trigger, so a
 // failure that a later run replaced no longer counts. Run IDs grow over time.
 func latestWorkflowRuns(runs []*gh.WorkflowRun) []*gh.WorkflowRun {
-	type trigger struct {
-		workflowID int64
-		event      string
-	}
-	latest := make(map[trigger]*gh.WorkflowRun, len(runs))
-	order := make([]trigger, 0, len(runs))
+	latest := make(map[workflowTrigger]*gh.WorkflowRun, len(runs))
+	order := make([]workflowTrigger, 0, len(runs))
 	for _, run := range runs {
-		key := trigger{workflowID: run.GetWorkflowID(), event: run.GetEvent()}
+		key := triggerOf(run)
 		current, ok := latest[key]
 		if !ok {
 			order = append(order, key)

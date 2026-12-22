@@ -1248,7 +1248,6 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 
 	// Included terms can surface parents through events beyond the returned page.
 	searchHasIncludes := len(db.ParseSearchQuery(opts.Search).Include) > 0
-	hasFullWorkspaceEventItems := projection != "events" && searchHasIncludes
 	if projection == "full" && searchHasIncludes && opts.AfterTime == nil {
 		opts.Limit = itemapi.ActivitySafetyCap + 1
 	}
@@ -1276,19 +1275,6 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 		}
 		if len(items) > 0 {
 			eventCursor = db.EncodeCursor(items[0].CreatedAt, items[0].Source, items[0].SourceID)
-		}
-	}
-	workspaceEventItems := items
-	if hasFullWorkspaceEventItems && (opts.AfterTime != nil || projection == "collapsed") {
-		workspaceOpts := opts
-		workspaceOpts.AfterTime = nil
-		workspaceOpts.AfterSource = ""
-		workspaceOpts.AfterSourceID = 0
-		workspaceOpts.Limit = itemapi.ActivitySafetyCap + 1
-		workspaceEventItems, err = s.Db.ListActivity(ctx, workspaceOpts)
-		if err != nil {
-			slog.Error("list activity search subjects failed", "err", err)
-			return nil, httpapi.Internal("list activity failed")
 		}
 	}
 	if projection == "full" {
@@ -1364,13 +1350,6 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	if len(itemActivity) > pageLimit {
 		itemActivity = itemActivity[:pageLimit]
 		nextSubjectCursor = db.EncodeActivitySubjectCursor(itemActivity[len(itemActivity)-1])
-	}
-	if hasFullWorkspaceEventItems {
-		if len(workspaceEventItems) > itemapi.ActivitySafetyCap {
-			workspaceEventItems = workspaceEventItems[:itemapi.ActivitySafetyCap]
-		}
-	} else {
-		workspaceEventItems = items
 	}
 
 	subjectKeys := activityLabelKeys(items, itemActivity, workspaceSnapshot)
@@ -1494,7 +1473,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 		})
 	}
 	workspaceActivity := s.WorkspaceActivityResponse(
-		input, opts, workspaceSnapshot, workspaceEventItems, labels, headRepoKinds,
+		input, opts, workspaceSnapshot, items, labels, headRepoKinds,
 		useWorkspaceActivityForRecency, slices.Concat(itemActivity, workspaceSubjects),
 	)
 	if projection == "events" {

@@ -29995,6 +29995,7 @@ func (c *Client) ListIssuesWithResponse(ctx context.Context, options *ListIssues
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -49258,6 +49259,7 @@ func (c *Client) ListIssuesRaw(ctx context.Context, httpClient *http.Client, opt
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -57328,6 +57330,7 @@ func NewListIssuesRequest(ctx context.Context, baseURL string, options *ListIssu
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -65284,6 +65287,9 @@ type ListIssuesQuery struct {
 	// ReferencedByPr Only include issues referenced by a pull request.
 	ReferencedByPr *bool   `json:"referenced_by_pr,omitempty"`
 	Q              *string `json:"q,omitempty"`
+
+	// TitleContains Only include issues whose titles contain this text, ignoring case.
+	TitleContains *string `json:"title_contains,omitempty"`
 
 	// Semantic Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
 	Semantic *bool   `json:"semantic,omitempty"`

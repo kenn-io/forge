@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Review pull requests"
+description: "Use Kenn Forge to review the newest pull request context, decide whether the branch is ready, and open local follow-up work when you need it."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
+---
+
 # Review pull requests
 
 Use Kenn Forge to review the newest pull request context, decide whether the

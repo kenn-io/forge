@@ -1168,6 +1168,91 @@ func TestUpsertNotificationsReopensDoneReadForActivityAfterDoneGeneration(t *tes
 	assert.Nil(active[0].SourceAckGenerationAt)
 }
 
+func TestDoneWithoutMarkReadHidesOnlyTheDismissedVersion(t *testing.T) {
+	type step struct {
+		action string
+		at     time.Time
+	}
+	at := func(minute int) time.Time { return time.Date(2026, 5, 1, 12, minute, 0, 0, time.UTC) }
+	tests := []struct {
+		name      string
+		steps     []step
+		wantState string
+	}{
+		{
+			name:      "unseen update from before the click returns",
+			steps:     []step{{"unread", at(0)}, {"done", at(30)}, {"unread", at(15)}},
+			wantState: "active",
+		},
+		{
+			name:      "replayed version stays done",
+			steps:     []step{{"unread", at(0)}, {"done", at(30)}, {"unread", at(0)}},
+			wantState: "done",
+		},
+		{
+			name:      "second click does not dismiss more",
+			steps:     []step{{"unread", at(0)}, {"done", at(30)}, {"done", at(40)}, {"unread", at(15)}},
+			wantState: "active",
+		},
+		{
+			name:      "undo then done dismisses the same version",
+			steps:     []step{{"unread", at(0)}, {"done", at(30)}, {"undone", at(35)}, {"done", at(40)}, {"unread", at(15)}},
+			wantState: "active",
+		},
+		{
+			name:      "returned update can be dismissed",
+			steps:     []step{{"unread", at(0)}, {"done", at(30)}, {"unread", at(15)}, {"done", at(40)}, {"unread", at(15)}},
+			wantState: "done",
+		},
+		{
+			name:      "version read at the provider stays done",
+			steps:     []step{{"unread", at(0)}, {"done", at(30)}, {"read", at(10)}, {"unread", at(10)}},
+			wantState: "done",
+		},
+		{
+			name:      "update after a provider read returns",
+			steps:     []step{{"unread", at(0)}, {"done", at(30)}, {"read", at(10)}, {"unread", at(15)}},
+			wantState: "active",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			seedNotificationRepo(t, d)
+			for _, step := range tt.steps {
+				if step.action == "unread" || step.action == "read" {
+					n := notificationFixture("mention", "mention", step.at)
+					n.Unread = step.action == "unread"
+					require.NoError(d.UpsertNotifications(t.Context(), []Notification{n}))
+					continue
+				}
+				items, err := d.ListNotifications(t.Context(), ListNotificationsOpts{State: "all"})
+				require.NoError(err)
+				require.Len(items, 1)
+				ids := []int64{items[0].ID}
+				if step.action == "undone" {
+					_, err = d.MarkNotificationsUndone(t.Context(), ids)
+				} else {
+					_, err = d.MarkNotificationsDone(t.Context(), ids, step.at, false)
+				}
+				require.NoError(err)
+			}
+
+			items, err := d.ListNotifications(t.Context(), ListNotificationsOpts{State: tt.wantState})
+			require.NoError(err)
+			require.Len(items, 1)
+			if tt.wantState == "active" {
+				require.True(items[0].Unread)
+				require.Empty(items[0].DoneReason)
+			}
+			queued, err := d.ListQueuedNotificationAcks(t.Context(), "github", "github.com", 10, at(59))
+			require.NoError(err)
+			require.Empty(queued)
+		})
+	}
+}
+
 func TestNotificationsRouteFilterFollowsRepositoryRename(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

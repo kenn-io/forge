@@ -1060,6 +1060,7 @@ type ListIssuesOpts struct {
 	Starred           bool
 	Unassigned        bool
 	Search            string
+	TitleContains     string
 	Assignee          string
 	Limit             int
 	Offset            int

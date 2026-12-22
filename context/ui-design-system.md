@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "UI Design System"
+description: "Guidance for visual design intent, tokens, and shared component conventions in kenn-forge."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-09T05:19:34Z" }
+---
+
 # UI Design System
 
 Use this document for visual design intent, tokens, and shared component
@@ -15,8 +22,7 @@ not oversized controls or decorative chrome.
 - **Sources of truth:** `@kenn-io/kit-ui` (`theme.css`, `mermaid.css`,
   `markdown-images.css`) plus `frontend/src/app.css` overrides. Shared app
   compositions live in `frontend/src/lib/components/shared/`; route URLs in
-  `frontend/src/lib/routes.ts`. Follow `skills/svelte-core-bestpractices` and
-  `skills/svelte-code-writer` when editing Svelte.
+  `frontend/src/lib/routes.ts`.
 - **Themes:** quiet (default) and e-reader modes (always light, pure white/black,
   strong edges, `frontend/src/e-reader.css`). When a host page names a theme,
   Forge leaves its theme name unset so kit-ui draws the host's, unless an
@@ -114,6 +120,22 @@ not oversized controls or decorative chrome.
 
 ## Svelte, TypeScript, And Markdown
 
+- **Contributor setup:** Find the checkout root with `git rev-parse
+  --show-toplevel`. From there, use `bun install` for dependencies. The root
+  `package.json` records the package manager and `frontend/package.json` records
+  the Svelte version. Run frontend tools through `./node_modules/.bin/vp`.
+- **Svelte documentation:** Use the checkout's `skills/svelte-core-bestpractices`
+  and `skills/svelte-code-writer`. Do not install another skill with the same
+  name alongside them. The writer skill's CLI Tools section covers section
+  discovery, documentation retrieval, and the autofixer. In its examples, run
+  `./node_modules/.bin/vp` in place of bare `vp` from the checkout root. If the
+  tool is unavailable, the best-practices skill and its `references/` bundle
+  cover a subset of Svelte, including attachments and reactivity. For more detail,
+  consult [Svelte documentation](https://svelte.dev/docs/svelte/overview) for
+  topics outside that subset or links that require the website as their base.
+- **Ownership:** For controls provided by `@kenn-io/kit-ui`, follow the kit-ui
+  contract above. For Forge-owned behavior, including shared compositions, edit
+  the responsible Forge component.
 - Mutate keys on `$state` records (`x[k] = v`) rather than spreading whole
   objects inside `$effect` / `{@attach}` (which loops forever).
 - Keep types precise at the owning module (`frontend/src/lib/routes.ts`); avoid

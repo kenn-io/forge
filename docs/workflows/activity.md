@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Follow activity across repositories"
+description: "Filter and follow activity across tracked repositories."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-03T14:32:13Z" }
+---
+
 # Follow activity across repositories
 
 When you maintain more than one repository, Kenn Forge's **Activity** view is

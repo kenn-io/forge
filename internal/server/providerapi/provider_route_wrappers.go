@@ -85,6 +85,8 @@ type commentAutocompleteHostInput struct {
 	Trigger      string `query:"trigger"`
 	Q            string `query:"q"`
 	Limit        int    `query:"limit"`
+	ItemType     string `query:"item_type" enum:"pr,issue" doc:"Optional item the comment targets; requires item_number."`
+	ItemNumber   int64  `query:"item_number" doc:"Optional item number the comment targets; requires item_type."`
 }
 
 type createIssueWorkspaceHostInput struct {
@@ -160,15 +162,8 @@ func (s *Handlers) listRepoSecurityAlertsOnHost(ctx context.Context, input *getR
 }
 
 func (s *Handlers) getCommentAutocompleteOnHost(ctx context.Context, input *commentAutocompleteHostInput) (*itemapi.CommentAutocompleteOutput, error) {
-	next := itemapi.CommentAutocompleteInput{
-		Provider:     input.Provider,
-		PlatformHost: input.PlatformHost,
-		Owner:        input.Owner,
-		Name:         input.Name,
-		Trigger:      input.Trigger,
-		Q:            input.Q,
-		Limit:        input.Limit,
-	}
+	// The conversion fails to compile when either route gains a field the other lacks.
+	next := itemapi.CommentAutocompleteInput(*input)
 	return s.GetCommentAutocomplete(ctx, &next)
 }
 

@@ -328,6 +328,7 @@ export * from "./getArchiveSnapshotIssueScope.ts";
 export * from "./getArchiveSnapshotParams.ts";
 export * from "./getArchiveSnapshotPullRequestScope.ts";
 export * from "./getCommentAutocompleteItemType.ts";
+export * from "./getCommentAutocompleteOnHostItemType.ts";
 export * from "./getCommentAutocompleteOnHostParams.ts";
 export * from "./getCommentAutocompleteOnHostPathParameters.ts";
 export * from "./getCommentAutocompleteParams.ts";

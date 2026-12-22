@@ -292,6 +292,23 @@ func TestAPICommentAutocomplete(t *testing.T) {
 	require.NoError(json.NewDecoder(itemRR.Body).Decode(&itemBody))
 	assert.Equal([]string{"alex", "albert", "alice"}, itemBody.Users)
 
+	hostUserReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/host/github.com/repo/gh/acme/widget/comment-autocomplete?trigger=@&q=al&limit=10", nil)
+	hostUserRR := httptest.NewRecorder()
+	srv.ServeHTTP(hostUserRR, hostUserReq)
+	require.Equal(http.StatusOK, hostUserRR.Code, hostUserRR.Body.String())
+	var hostUserBody itemapi.CommentAutocompleteResponse
+	require.NoError(json.NewDecoder(hostUserRR.Body).Decode(&hostUserBody))
+	assert.Equal([]string{"albert", "alex", "alice"}, hostUserBody.Users)
+
+	// The explicit-host route ranks for the target item the same way.
+	hostItemReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/host/github.com/repo/gh/acme/widget/comment-autocomplete?trigger=@&q=al&limit=10&item_type=issue&item_number=17", nil)
+	hostItemRR := httptest.NewRecorder()
+	srv.ServeHTTP(hostItemRR, hostItemReq)
+	require.Equal(http.StatusOK, hostItemRR.Code, hostItemRR.Body.String())
+	var hostItemBody itemapi.CommentAutocompleteResponse
+	require.NoError(json.NewDecoder(hostItemRR.Body).Decode(&hostItemBody))
+	assert.Equal([]string{"alex", "albert", "alice"}, hostItemBody.Users)
+
 	halfReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/repo/gh/acme/widget/comment-autocomplete?trigger=@&q=al&item_number=17", nil)
 	halfRR := httptest.NewRecorder()
 	srv.ServeHTTP(halfRR, halfReq)

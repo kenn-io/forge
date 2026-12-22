@@ -1766,6 +1766,20 @@ describe("EventTimeline", () => {
     expect(row?.querySelector(".commit-body-details")).toBeNull();
   });
 
+  it("says whether a review without a body approved or withdrew approval", () => {
+    renderTimeline({
+      props: {
+        events: [
+          makeEvent({ ID: 2, EventType: "review", Author: "cat", Body: "", Summary: "DISMISSED", CreatedAt: "2024-06-01T12:01:00Z" }),
+          makeEvent({ ID: 1, EventType: "review", Author: "cat", Body: "", Summary: "approved", CreatedAt: "2024-06-01T12:00:00Z" }),
+        ],
+      },
+    });
+
+    expect(screen.getByText("Approved")).toBeTruthy();
+    expect(screen.getByText("Dismissed")).toBeTruthy();
+  });
+
   it("renders compact review verdicts and review comment context", () => {
     const { container } = renderTimeline({
       props: {

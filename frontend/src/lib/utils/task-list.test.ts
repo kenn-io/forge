@@ -258,6 +258,16 @@ describe("toggleTaskListItem", () => {
 });
 
 describe("moveTaskListItem", () => {
+  it("drops before the first subtask of the next parent", () => {
+    const source = "- [ ] A\n  - [ ] One\n- [ ] B\n  - [ ] Two";
+    expect(moveTaskListItem(source, 1, 3, "before")).toBe("- [ ] A\n- [ ] B\n  - [ ] One\n  - [ ] Two");
+  });
+
+  it("drops after the last subtask of the previous parent", () => {
+    const source = "- [ ] A\n  - [ ] One\n- [ ] B\n  - [ ] Two";
+    expect(moveTaskListItem(source, 3, 1, "after")).toBe("- [ ] A\n  - [ ] One\n  - [ ] Two\n- [ ] B");
+  });
+
   it("drops after a whole task block when dragging upward", () => {
     const source = "- [ ] Verify\n  - [ ] Linux\n- [ ] Publish\n- [ ] Prepare";
     expect(moveTaskListItem(source, 3, 0, "after")).toBe("- [ ] Verify\n  - [ ] Linux\n- [ ] Prepare\n- [ ] Publish");

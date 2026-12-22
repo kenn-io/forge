@@ -115,24 +115,10 @@ function taskLineOwners(tasks: TaskItem[], lineCount: number): (number | undefin
 export function moveTaskListItem(source: string, fromIndex: number, toIndex: number, side?: "before" | "after"): string {
   const { tasks, htmlLines } = parseTasks(source);
   const from = tasks[fromIndex];
-  let to = tasks[toIndex];
+  const to = tasks[toIndex];
   if (!from || !to) return source;
-  // Refuse cross-hierarchy moves: dropping a nested item onto a
-  // top-level sibling (or vice versa) would silently change the
-  // markdown structure — the moved block keeps its original indent
-  // and would reparent or orphan itself. Only same-indent moves
-  // (true siblings under the same parent list) are allowed. An item
-  // that shares its line with an outer bullet cannot move alone.
+  // Keep the nesting level and refuse tasks that share an outer bullet.
   if (from.indent !== to.indent || from.indent.trim() !== "") return source;
-  // A drop between siblings belongs after the whole preceding block,
-  // even when its last checkbox is a descendant.
-  if (fromIndex < toIndex && side === "before") {
-    to = tasks.findLast((task) => task.index < toIndex && task.indent === from.indent);
-  } else if (fromIndex > toIndex && side === "after") {
-    const end = to.endLine;
-    to = tasks.find((task) => task.line >= end && task.indent === from.indent);
-  }
-  if (!to) return source;
   // Refuse no-ops: dragging a task onto something inside its own
   // block would either be a no-op or self-overlap, both of which we
   // pass through unchanged.
@@ -149,10 +135,9 @@ export function moveTaskListItem(source: string, fromIndex: number, toIndex: num
   const original = lines.map((_, i) => i);
   const moved = original.slice(from.line, from.endLine);
   const rest = [...original.slice(0, from.line), ...original.slice(from.endLine)];
-  // Where to insert depends on direction: moving down lands the block
-  // where the target block ended (minus the removed block's length);
-  // moving up lands it where the target block started.
-  const insertAt = from.line < to.line ? to.endLine - moved.length : to.line;
+  const insertAfter = side ? side === "after" : from.line < to.line;
+  const boundary = insertAfter ? to.endLine : to.line;
+  const insertAt = boundary > from.line ? boundary - moved.length : boundary;
   const order = [...rest.slice(0, insertAt), ...moved, ...rest.slice(insertAt)];
   const result = joinLines(
     order.map((line) => lines[line]!),

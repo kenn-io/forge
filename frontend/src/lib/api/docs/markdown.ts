@@ -455,11 +455,15 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       const [rawPath, rawAnchor] = splitAnchor(href);
       const bare = decodePath(rawPath);
       const anchor = rawAnchor && decodeURIComponentSafe(rawAnchor);
-      // Image links keep opening the raw asset below.
-      const finalPath =
-        options.repoContext && !isAssetRef(bare)
-          ? joinFolderPath(options.currentDocPath, bare)
-          : resolveRelativeDocPath(options.currentDocPath, bare);
+      // Image links open the raw asset through the blob endpoint.
+      if (isAssetRef(bare)) {
+        const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
+        const url = options.buildBlobURL(options.folderID, path);
+        return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
+      }
+      const finalPath = options.repoContext
+        ? joinFolderPath(options.currentDocPath, bare)
+        : resolveRelativeDocPath(options.currentDocPath, bare);
       // The repository root is "".
       if (finalPath !== null) {
         const url = options.buildDocURL(options.folderID, finalPath, anchor);
@@ -470,13 +474,6 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
           (anchor ? ` data-anchor="${escapeHtml(anchor)}"` : "") +
           `${title}>${inner}</a>`
         );
-      }
-      // Asset link or unknown — route through the blob endpoint so users
-      // can click through to images/files referenced inline.
-      if (isAssetRef(bare)) {
-        const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
-        const url = options.buildBlobURL(options.folderID, path);
-        return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
       }
       return `<a href="${escapeHtml(href)}"${title}>${inner}</a>`;
     },
@@ -574,8 +571,11 @@ function decodePath(path: string): string {
   return path.replace(encodedCharacter, decodeURIComponentSafe);
 }
 
+// Returns the file path, without any query string, and the fragment.
 function splitAnchor(href: string): [string, string | undefined] {
   const idx = href.indexOf("#");
-  if (idx === -1) return [href, undefined];
-  return [href.slice(0, idx), href.slice(idx + 1)];
+  const target = idx === -1 ? href : href.slice(0, idx);
+  const query = target.indexOf("?");
+  const path = query === -1 ? target : target.slice(0, query);
+  return [path, idx === -1 ? undefined : href.slice(idx + 1)];
 }

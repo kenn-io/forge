@@ -196,7 +196,7 @@ func (t *transport) ListPullRequestReviews(
 	if err != nil {
 		return nil, gitealike.Page{}, giteaHTTPError(resp, err)
 	}
-	return convertReviews(reviews), giteaPage(resp), nil
+	return convertReviews(reviews), giteaReviewPage(resp, opts.Page, len(reviews)), nil
 }
 
 func (t *transport) ListPullRequestCommits(
@@ -432,6 +432,14 @@ func giteaPage(resp *giteasdk.Response) gitealike.Page {
 		return gitealike.Page{}
 	}
 	return gitealike.Page{Next: resp.NextPage, Last: resp.LastPage}
+}
+
+func giteaReviewPage(resp *giteasdk.Response, page, count int) gitealike.Page {
+	result := giteaPage(resp)
+	if result.Next == 0 && resp != nil && resp.Response != nil {
+		result.Next = gitealike.NextReviewPage(resp.Header, page, count)
+	}
+	return result
 }
 
 func giteaHTTPError(resp *giteasdk.Response, err error) error {

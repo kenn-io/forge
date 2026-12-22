@@ -83,11 +83,12 @@ func (t *transport) listAllPullReviews(
 		if err != nil {
 			return platform.Page[*giteasdk.PullReview]{}, giteaHTTPError(resp, err)
 		}
-		if resp == nil || resp.NextPage == 0 {
+		next := giteaReviewPage(resp, page, len(reviews)).Next
+		if next == 0 {
 			return platform.Page[*giteasdk.PullReview]{Items: reviews, Exhausted: true}, nil
 		}
 		return platform.Page[*giteasdk.PullReview]{
-			Items: reviews, NextCursor: strconv.Itoa(resp.NextPage),
+			Items: reviews, NextCursor: strconv.Itoa(next),
 		}, nil
 	})
 }

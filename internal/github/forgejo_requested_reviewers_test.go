@@ -3,6 +3,7 @@ package github
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -27,7 +28,9 @@ func TestForgejoSyncStoresRequestedReviewersFromReviewRows(t *testing.T) {
 		team  = `{"id":3,"state":"REQUEST_REVIEW","user":null,"team":{"id":5,"name":"core"},"submitted_at":"2026-05-01T09:20:00Z"}`
 		draft = `{"id":4,"state":"PENDING","user":{"id":13,"login":"sam"},"submitted_at":"2026-05-01T09:20:00Z"}`
 	)
-	reviews := "[" + approved + "," + request + "," + team + "," + draft + "]"
+	// The server hides other people's drafts after paging, so the first page is
+	// short. It sends the total of all rows and no Link header.
+	reviews := []string{approved, request + "," + team, draft}
 	responses := map[string]string{
 		"/api/v1/repos/acme/widget": `{"id":42,"name":"widget","full_name":"acme/widget","owner":{"id":1,"login":"acme"},
 			"has_pull_requests":true,"html_url":"https://codeberg.org/acme/widget","default_branch":"main"}`,
@@ -47,7 +50,13 @@ func TestForgejoSyncStoresRequestedReviewersFromReviewRows(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := responses[r.URL.Path]
 		if r.URL.Path == "/api/v1/repos/acme/widget/pulls/7/reviews" {
-			body, ok = reviews, true
+			page, err := strconv.Atoi(r.URL.Query().Get("page"))
+			assert.NoError(err)
+			body, ok = "[]", true
+			if page <= len(reviews) {
+				body = "[" + reviews[page-1] + "]"
+			}
+			w.Header().Set("X-Total-Count", "6")
 		}
 		if !ok {
 			http.NotFound(w, r)
@@ -101,7 +110,7 @@ func TestForgejoSyncStoresRequestedReviewersFromReviewRows(t *testing.T) {
 	assert.Equal("robin", events[0].Author)
 
 	// Withdrawing the request leaves a known, empty list.
-	reviews = "[" + approved + "," + team + "]"
+	reviews = []string{approved, team}
 	sync()
 	mr, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)

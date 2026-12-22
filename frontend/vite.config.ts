@@ -173,7 +173,7 @@ export function webSocketDebugEnabled(env: Record<string, string | undefined> = 
 }
 
 export function resolveBrowserTestWorkers(env: Record<string, string | undefined> = process.env): number | undefined {
-  return env.CI ? 2 : undefined;
+  return env.CI ? 4 : undefined;
 }
 
 export function resolveUnitTestWorkers(env: Record<string, string | undefined> = process.env): number | undefined {

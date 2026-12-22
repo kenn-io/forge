@@ -388,6 +388,8 @@ function docsErrorCodeFromEnvelope(
         return "conflict";
       case "alreadyExists":
         return "already_exists";
+      case "invalidUTF8":
+        return "invalid_utf8";
       case "unsupportedExtension":
         return "unsupported_extension";
       case "outsideFolder":

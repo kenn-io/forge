@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/kit/atomicfile"
@@ -522,6 +523,9 @@ func (r *Registry) ReadBlob(folderID, relPath string) (Blob, error) {
 	return Blob{ContentType: mime, Body: body}, nil
 }
 
+// ErrInvalidUTF8 prevents saving a lossy preview over the original file.
+var ErrInvalidUTF8 = errors.New("file contains invalid UTF-8")
+
 // WriteFile writes content atomically: write to a sibling tempfile then
 // rename. Refuses paths outside the folder root and refuses to create
 // files outside an existing directory (so we don't materialize whole
@@ -546,6 +550,14 @@ func (r *Registry) WriteFile(folderID, relPath string, content []byte) error {
 	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
+	// The editor received replacement characters for any invalid bytes.
+	current, err := os.ReadFile(resolved)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if !utf8.Valid(current) {
+		return ErrInvalidUTF8
+	}
 	return ignorePublished(atomicfile.WriteFile(resolved, content,
 		atomicfile.WithPerm(0o644), atomicfile.WithPreserveMode()))
 }

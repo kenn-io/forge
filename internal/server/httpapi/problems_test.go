@@ -600,6 +600,10 @@ func TestJSONFormatInvalidUTF8(t *testing.T) {
 	require.NoError(t, format.Marshal(&body, []string{"café", "J\xf6rg"}))
 	assert.JSONEq(t, `["café","J�rg"]`, body.String())
 
+	body.Reset()
+	require.NoError(t, format.Marshal(&body, Internal("git: J\xf6rg")))
+	assert.Contains(t, body.String(), "git: J�rg")
+
 	var input string
 	require.Error(t, format.Unmarshal([]byte("\"J\xf6rg\""), &input))
 }

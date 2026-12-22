@@ -203,7 +203,7 @@ func (p *ProblemError) MarshalJSON() ([]byte, error) {
 	safe.Instance = tokenauth.RedactKnownSecrets(safe.Instance)
 	safe.Errors = sanitizeProblemErrors(safe.Errors)
 	safe.Details = sanitizeProblemDetails(safe.Details)
-	return json.Marshal(problemErrorJSON(safe))
+	return json.Marshal(problemErrorJSON(safe), jsontext.AllowInvalidUTF8(true))
 }
 
 // GetStatus satisfies huma.StatusError.

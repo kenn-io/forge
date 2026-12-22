@@ -754,6 +754,8 @@ func docsRegistryProblem(err error) huma.StatusError {
 		return httpapi.NewProblem(http.StatusUnsupportedMediaType, httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "unsupportedExtension"})
 	case errors.Is(err, docs.ErrAlreadyExists):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "alreadyExists"})
+	case errors.Is(err, docs.ErrInvalidUTF8):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "invalidUTF8"})
 	case errors.Is(err, os.ErrNotExist):
 		return httpapi.NotFound(httpapi.CodeNotFound, err.Error(), map[string]any{"reason": "notFound"})
 	default:

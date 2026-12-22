@@ -1356,10 +1356,10 @@ func pendingDeferredMergeCheckKeys(checksJSON string) ([]deferredMergeCheckKey, 
 	}
 	keys := make([]deferredMergeCheckKey, 0)
 	for _, check := range checks {
-		// An entry with an origin stands in for a check that does not exist yet.
+		// Any other entry stands in for a check that does not exist yet.
 		// The check reports under its own app and name, so a key would never
 		// match; the current snapshot still holds the merge while it is pending.
-		if check.Status != "completed" && check.Origin == "" {
+		if check.Status != "completed" && (check.Origin == "" || check.Origin == platform.CICheckOriginCommitStatus) {
 			keys = append(keys, deferredMergeCheckKey{App: check.App, Name: check.Name})
 		}
 	}

@@ -1635,12 +1635,12 @@ func upsertMergeRequestSnapshot(
 		     additions, deletions, files_changed, merge_commit_sha, comment_count,
 		     review_decision, review_decision_observed_at,
 		     ci_status, ci_checks_json, ci_observed_at,
-		     detail_fetched_at, ci_had_pending,
+		     detail_fetched_at, ci_had_pending, ci_rules_unread,
 		     created_at, updated_at,
 		     last_activity_at, merged_at, closed_at, mergeable_state, mergeable_state_observed_at,
 		     assignees_json, reviewers_json, auto_merge_enabled, auto_merge_enabled_by, head_repo_identity_stale,
 		     snapshot_revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
 		ON CONFLICT(repo_id, number) DO UPDATE SET
 		    platform_id          = excluded.platform_id,
 		    platform_external_id = COALESCE(NULLIF(excluded.platform_external_id, ''), forge_merge_requests.platform_external_id),
@@ -1690,6 +1690,7 @@ func upsertMergeRequestSnapshot(
 		    ci_observed_at       = excluded.ci_observed_at,
 		    detail_fetched_at    = COALESCE(forge_merge_requests.detail_fetched_at, excluded.detail_fetched_at),
 		    ci_had_pending       = forge_merge_requests.ci_had_pending,
+		    ci_rules_unread      = excluded.ci_rules_unread,
 		    updated_at           = excluded.updated_at,
 		    last_activity_at     = excluded.last_activity_at,
 		    merged_at            = excluded.merged_at,
@@ -1717,7 +1718,7 @@ func upsertMergeRequestSnapshot(
 		mr.Additions, mr.Deletions, mr.FilesChanged, mr.MergeCommitSHA,
 		mr.CommentCount, mr.ReviewDecision, mr.ReviewDecisionObservedAt,
 		mr.CIStatus, mr.CIChecksJSON, mr.CIObservedAt,
-		mr.DetailFetchedAt, mr.CIHadPending,
+		mr.DetailFetchedAt, mr.CIHadPending, mr.CIRulesUnread,
 		mr.CreatedAt, mr.UpdatedAt,
 		mr.LastActivityAt, mr.MergedAt, mr.ClosedAt, mr.MergeableState, mr.MergeableStateObservedAt,
 		mr.AssigneesJSON, mr.ReviewersJSON, mr.AutoMergeEnabled, autoMergeEnabledBy,
@@ -1836,7 +1837,7 @@ func (d *DB) GetMergeRequest(
 		       p.ci_status, p.ci_checks_json, p.ci_observed_at,
 		       p.created_at, p.updated_at, p.last_activity_at,
 		       p.merged_at, p.closed_at, p.mergeable_state, p.mergeable_state_observed_at,
-		       p.detail_fetched_at, p.ci_had_pending,
+		       p.detail_fetched_at, p.ci_had_pending, p.ci_rules_unread,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
 		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
@@ -1870,7 +1871,7 @@ func (d *DB) GetMergeRequest(
 		&mr.CIStatus, &mr.CIChecksJSON, &mr.CIObservedAt,
 		&mr.CreatedAt, &mr.UpdatedAt, &mr.LastActivityAt,
 		&mr.MergedAt, &mr.ClosedAt, &mr.MergeableState, &mr.MergeableStateObservedAt,
-		&mr.DetailFetchedAt, &mr.CIHadPending,
+		&mr.DetailFetchedAt, &mr.CIHadPending, &mr.CIRulesUnread,
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
 		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
@@ -1932,7 +1933,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		       p.ci_status, p.ci_checks_json, p.ci_observed_at,
 		       p.created_at, p.updated_at, p.last_activity_at,
 		       p.merged_at, p.closed_at, p.mergeable_state, p.mergeable_state_observed_at,
-		       p.detail_fetched_at, p.ci_had_pending,
+		       p.detail_fetched_at, p.ci_had_pending, p.ci_rules_unread,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
 		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
@@ -1955,7 +1956,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		&mr.CIStatus, &mr.CIChecksJSON, &mr.CIObservedAt,
 		&mr.CreatedAt, &mr.UpdatedAt, &mr.LastActivityAt,
 		&mr.MergedAt, &mr.ClosedAt, &mr.MergeableState, &mr.MergeableStateObservedAt,
-		&mr.DetailFetchedAt, &mr.CIHadPending,
+		&mr.DetailFetchedAt, &mr.CIHadPending, &mr.CIRulesUnread,
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
 		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
@@ -2311,7 +2312,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		       p.ci_status, p.ci_checks_json, p.ci_observed_at,
 		       p.created_at, p.updated_at, p.last_activity_at,
 		       p.merged_at, p.closed_at, p.mergeable_state, p.mergeable_state_observed_at,
-		       p.detail_fetched_at, p.ci_had_pending,
+		       p.detail_fetched_at, p.ci_had_pending, p.ci_rules_unread,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
 		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
@@ -2345,7 +2346,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 			&mr.CIStatus, &mr.CIChecksJSON, &mr.CIObservedAt,
 			&mr.CreatedAt, &mr.UpdatedAt, &mr.LastActivityAt,
 			&mr.MergedAt, &mr.ClosedAt, &mr.MergeableState, &mr.MergeableStateObservedAt,
-			&mr.DetailFetchedAt, &mr.CIHadPending,
+			&mr.DetailFetchedAt, &mr.CIHadPending, &mr.CIRulesUnread,
 			&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 			&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
 			&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
@@ -3220,12 +3221,12 @@ func mergeRequestCITx(ctx context.Context, tx *sql.Tx, repoID int64, number int)
 	row := MergeRequest{RepoID: repoID, Number: number}
 	err := tx.QueryRowContext(ctx, `
 		SELECT id, snapshot_revision, state, base_branch, platform_head_sha,
-		       ci_status, ci_checks_json, ci_observed_at, ci_had_pending
+		       ci_status, ci_checks_json, ci_observed_at, ci_had_pending, ci_rules_unread
 		FROM forge_merge_requests WHERE repo_id = ? AND number = ?`,
 		repoID, number,
 	).Scan(
 		&row.ID, &row.SnapshotRevision, &row.State, &row.BaseBranch, &row.PlatformHeadSHA,
-		&row.CIStatus, &row.CIChecksJSON, &row.CIObservedAt, &row.CIHadPending,
+		&row.CIStatus, &row.CIChecksJSON, &row.CIObservedAt, &row.CIHadPending, &row.CIRulesUnread,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -3239,9 +3240,9 @@ func mergeRequestCITx(ctx context.Context, tx *sql.Tx, repoID int64, number int)
 func writeMergeRequestCITx(ctx context.Context, tx *sql.Tx, id int64, mr *MergeRequest) error {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE forge_merge_requests
-		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = ?, ci_had_pending = ?
+		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = ?, ci_had_pending = ?, ci_rules_unread = ?
 		WHERE id = ?`,
-		mr.CIStatus, mr.CIChecksJSON, canonicalUTCTimePtr(mr.CIObservedAt), mr.CIHadPending, id,
+		mr.CIStatus, mr.CIChecksJSON, canonicalUTCTimePtr(mr.CIObservedAt), mr.CIHadPending, mr.CIRulesUnread, id,
 	); err != nil {
 		return fmt.Errorf("write merge request CI: %w", err)
 	}

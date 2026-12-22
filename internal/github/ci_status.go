@@ -149,16 +149,14 @@ func (s *Syncer) storeGitHubCI(
 			(revision != 0 && row.SnapshotRevision != revision) {
 			return false
 		}
-		changed, partial := false, false
+		applied := false
 		for _, read := range reads {
-			if read.applyTo(row) {
-				changed, partial = true, !read.Complete && read.Warning != ""
-			}
+			applied = read.applyTo(row, s.nowUTC()) || applied
 		}
-		if !partial && !ciRulesUnread(row) {
+		if !row.CIRulesUnread {
 			settled = row
 		}
-		return changed
+		return applied
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store CI of MR #%d: %w", mr.Number, err)
@@ -174,14 +172,18 @@ const ciRefreshWarning = "Could not refresh CI checks; showing last known status
 
 // ciRead is what one read says about the CI of a head commit. It asks several
 // sources, and combines with the stored CI by these rules:
-//   - A read requested before the stored observation changes nothing.
+//   - A read requested before the stored observation changes nothing, unless the
+//     clock has gone back since.
 //   - A read that misses an answer can only make CI worse. It adds the failed and
-//     unfinished checks it saw, and removes none.
+//     unfinished checks it saw, and removes none. If it adds any, only a read in
+//     which every source answered settles CI again.
 //   - A read in which every source answered replaces the stored checks. The bulk
-//     rollup does so for reported checks while the branch's rules are known; the
-//     requirements it cannot see stay.
+//     rollup does so for reported checks while the branch's rules are known.
 //   - A source that the credential may not read counts as answered, so nothing
-//     waits for it. It says nothing new, so what is stored from it stays.
+//     waits for it. What is stored from an unseen source stays.
+//
+// Checks stored before commit statuses had an origin count as check runs until a
+// read replaces them.
 type ciRead struct {
 	// Checks are what the sources that answered reported.
 	Checks []db.CICheck
@@ -190,8 +192,9 @@ type ciRead struct {
 	// Complete reports that no answer is missing. A bulk rollup is not complete,
 	// because it does not ask for the branch's rules.
 	Complete bool
-	// Refused are the sources that the credential may not read.
-	Refused []ciSource
+	// Unseen are the sources this read says nothing about: the credential may not
+	// read them, or a rollup does not contain them.
+	Unseen []ciSource
 	// Warning is set when a source failed or refused.
 	Warning string
 	// RequestedAt is when the first request was sent.
@@ -214,42 +217,43 @@ func ciSourceOf(check db.CICheck) ciSource {
 		return ciWorkflowRuns
 	case check.Origin == platform.CICheckOriginRequiredRule:
 		return ciRequiredContexts
-	case check.App == check.Name:
-		return ciCommitStatuses // normalized with its context as both
+	case check.Origin == platform.CICheckOriginCommitStatus:
+		return ciCommitStatuses
 	}
 	return ciCheckRuns
 }
 
 // applyTo combines the read with row, the stored pull request it is for, and
-// reports whether row changed.
-func (r ciRead) applyTo(row *db.MergeRequest) bool {
-	if row.CIObservedAt != nil && r.RequestedAt.Before(*row.CIObservedAt) {
+// reports whether the read applied.
+func (r ciRead) applyTo(row *db.MergeRequest, now time.Time) bool {
+	if at := row.CIObservedAt; at != nil && r.RequestedAt.Before(*at) && !at.After(now) {
 		return false
 	}
-	unread := ciRulesUnread(row)
+	if !r.Complete && r.Warning != "" && len(r.Checks) == 0 {
+		return false // the read saw nothing
+	}
+	row.CIObservedAt = &r.RequestedAt
 	stored := decodeCIChecks(row.CIChecksJSON)
-	checks, status := r.Checks, r.Status
-	partial := !r.Complete && (unread || r.Warning != "")
-	if partial {
+	checks, status, unread := r.Checks, r.Status, false
+	switch {
+	case !r.Complete && (row.CIRulesUnread || r.Warning != ""):
 		var changed bool
 		if checks, changed = worsenCIChecks(stored, r.Checks); !changed {
-			return false
+			return true
 		}
-	}
-	if !r.Complete || len(r.Refused) > 0 {
-		if !partial {
-			checks = carryBlockingChecks(stored, r.Checks, r.Refused)
-		}
+		unread = row.State == db.MergeRequestStateOpen
+		status = deriveCIStatusFromChecks(checks)
+	case len(r.Unseen) > 0:
+		checks = carryUnseenChecks(stored, r.Checks, r.Unseen)
 		status = deriveCIStatusFromChecks(checks)
 	}
-	row.CIChecksJSON = ""
+	row.CIStatus, row.CIRulesUnread, row.CIChecksJSON = status, false, ""
 	if len(checks) > 0 {
 		encoded, _ := json.Marshal(checks)
 		row.CIChecksJSON = string(encoded)
 	}
-	row.CIStatus, row.CIObservedAt = status, &r.RequestedAt
 	row.CIHadPending = row.CIHadPending || ciHasPending(row.CIChecksJSON)
-	if partial && unread {
+	if unread {
 		holdCIForUnreadRules(row)
 	}
 	return true
@@ -292,18 +296,11 @@ func ciRulesBranch(mr *db.MergeRequest) string {
 	return mr.BaseBranch
 }
 
-// ciRulesUnread reports a GitHub pull request that changed base or reopened and
-// whose CI no read has observed since. Its status is pending, or failure when a
-// stored check failed, because the base branch's rules are outstanding, so only a
-// CI read may replace it.
-func ciRulesUnread(mr *db.MergeRequest) bool {
-	return mr.State == db.MergeRequestStateOpen && mr.CIStatus != "" && mr.CIObservedAt == nil
-}
-
-// holdCIForUnreadRules marks the rules of mr's base branch as unread. A check
-// that failed on this head stays failed under any rules.
+// holdCIForUnreadRules marks the rules of mr's base branch as unread, so CI
+// cannot pass until a read applies them. A check that failed on this head stays
+// failed under any rules.
 func holdCIForUnreadRules(mr *db.MergeRequest) {
-	mr.CIStatus, mr.CIObservedAt = "pending", nil
+	mr.CIStatus, mr.CIRulesUnread = "pending", true
 	if deriveCIStatusFromChecks(decodeCIChecks(mr.CIChecksJSON)) == "failure" {
 		mr.CIStatus = "failure"
 	}
@@ -336,7 +333,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 		)
 		read.Warning = ciRefreshWarning
 		if platformgithub.IsAccessRefusal(err) {
-			read.Refused = append(read.Refused, source)
+			read.Unseen = append(read.Unseen, source)
 		} else {
 			read.Complete = false
 		}
@@ -363,15 +360,19 @@ func (s *Syncer) fetchGitHubCIStatus(
 			required = platformgithub.RequiredChecks{}
 		}
 	}
-	if len(read.Refused) > 0 {
+	if len(read.Unseen) > 0 {
 		// A context that is not listed may have reported to a refused source.
 		required.Contexts = nil
+		read.Unseen = append(read.Unseen, ciRequiredContexts)
 	}
 	workflowRuns, err := client.ListAllWorkflowRunsForHeadSHA(ctx, repo.Owner, repo.Name, headSHA)
 	if err != nil {
 		// Without the list nothing says which required workflows ran.
 		required.WorkflowPaths = nil
-		if !platformgithub.IsAccessRefusal(err) {
+		if platformgithub.IsAccessRefusal(err) {
+			// Many credentials lack Actions access, so this is no warning.
+			read.Unseen = append(read.Unseen, ciWorkflowRuns)
+		} else {
 			unanswered(ciWorkflowRuns, "list workflow runs for CI failed", err)
 		}
 	}
@@ -389,14 +390,14 @@ func (s *Syncer) fetchGitHubCIStatus(
 	return read, nil
 }
 
-// carryBlockingChecks keeps what a read without every answer cannot see on the
-// same head. A GraphQL rollup has no entry for a check that never reported or a
-// run that created no check, and no required flag. A reported entry of the same
-// name replaces the placeholder of a required context. For a rollup, a failed run
-// and a required workflow stay until a REST read clears them, because an entry's
-// name says nothing about which workflow it belongs to. What refused sources
-// reported earlier stays as well.
-func carryBlockingChecks(stored, reported []db.CICheck, refused []ciSource) []db.CICheck {
+// carryUnseenChecks keeps the stored checks of the sources that a read says
+// nothing about. A GraphQL rollup has no entry for a check that never reported or
+// a run that created no check, and no required flag. A reported entry of the same
+// name replaces the placeholder of a required context. A failed run and a required
+// workflow stay, because an entry's name says nothing about which workflow it
+// belongs to.
+func carryUnseenChecks(stored, reported []db.CICheck, unseen []ciSource) []db.CICheck {
+	rulesUnseen := slices.Contains(unseen, ciRequiredContexts)
 	required := make(map[string]bool, len(stored))
 	for _, check := range stored {
 		if !awaitsWorkflow(check) {
@@ -406,13 +407,11 @@ func carryBlockingChecks(stored, reported []db.CICheck, refused []ciSource) []db
 	names := make(map[string]bool, len(reported))
 	for i := range reported {
 		names[reported[i].Name] = true
-		reported[i].Required = reported[i].Required || required[reported[i].Name]
+		reported[i].Required = reported[i].Required || (rulesUnseen && required[reported[i].Name])
 	}
 	for _, check := range stored {
 		source := ciSourceOf(check)
-		if source == ciRequiredContexts && !names[check.Name] ||
-			source == ciWorkflowRuns && len(refused) == 0 ||
-			source != ciRequiredContexts && slices.Contains(refused, source) {
+		if slices.Contains(unseen, source) && (source != ciRequiredContexts || !names[check.Name]) {
 			reported = append(reported, check)
 		}
 	}

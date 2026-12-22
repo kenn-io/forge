@@ -316,7 +316,7 @@ func TestBulkRollupKeepsAMissingRequiredWorkflowWhenAStatusSharesItsPath(t *test
 	require.NoError(t, json.Unmarshal([]byte(mr.CIChecksJSON), &checks))
 	assert.ElementsMatch([]db.CICheck{
 		{Name: "build", Status: "completed", Conclusion: "success"},
-		{Name: gate, Status: "completed", Conclusion: "success", App: gate},
+		{Name: gate, Status: "completed", Conclusion: "success", App: gate, Origin: "commit_status"},
 		{Name: gate, Status: "expected", App: "GitHub Actions", Required: true, Origin: "required_rule"},
 	}, checks)
 }

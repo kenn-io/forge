@@ -731,7 +731,9 @@ type MergeRequest struct {
 	// ReviewDecisionObservedAt, CIObservedAt, and MergeableStateObservedAt
 	// record when Forge observed the value currently stored in the sibling
 	// field, not when the row was last written. A nil time means the value
-	// is unknown-provenance (never stamped, or explicitly cleared).
+	// is unknown-provenance (never stamped, or explicitly cleared). CIObservedAt
+	// is when the newest applied read was requested, also when that read missed
+	// an answer.
 	ReviewDecisionObservedAt *time.Time `json:"review_decision_observed_at,omitzero"`
 	CIStatus                 string
 	CIChecksJSON             string
@@ -745,6 +747,9 @@ type MergeRequest struct {
 	MergeableStateObservedAt *time.Time `json:"mergeable_state_observed_at,omitzero"`
 	DetailFetchedAt          *time.Time
 	CIHadPending             bool
+	// CIRulesUnread reports that CI still needs a read that applies the rules of
+	// the base branch. Only open GitHub pull requests set it.
+	CIRulesUnread bool `json:"-"`
 	// MergeRules records how branch protection and repository rules treat the
 	// merge credential's merge: "clear", "blocked", "blocked_bypassable", or
 	// "" when unknown. Only GitHub reports it.
@@ -797,7 +802,7 @@ type CICheck struct {
 	App             string `json:"app"`        // app name (e.g., "GitHub Actions")
 	DurationSeconds *int64 `json:"duration_seconds,omitempty"`
 	Required        bool   `json:"required,omitzero"` // the base branch's rules require this check
-	Origin          string `json:"origin,omitempty"`  // required_rule or workflow_run on an entry the commit's own checks do not contain
+	Origin          string `json:"origin,omitempty"`  // commit_status, or required_rule or workflow_run on an entry the commit's own checks do not contain
 }
 
 func (c CICheck) Compare(other CICheck) int {

@@ -441,6 +441,7 @@ type retarget struct {
 	readErr error // fails the check-run request
 	ruleErr error // fails the rules request
 	runsErr error // fails the workflow run request
+	runs    []*gh.WorkflowRun
 	// extraRuns are check runs beside the passing build.
 	extraRuns []*gh.CheckRun
 	onRead    func() // runs during the check-run request
@@ -455,7 +456,7 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 	f := &retarget{}
 	mock := &mockClient{
 		listAllWorkflowRunsFn: func(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
-			return nil, f.runsErr
+			return f.runs, f.runsErr
 		},
 		getUserFn: func(_ context.Context, login string) (*gh.User, error) {
 			if f.onUser != nil {
@@ -641,7 +642,7 @@ func TestARetargetStaysPendingUntilTheNewRulesAreRead(t *testing.T) {
 			mr := f.row(t)
 			assert.Equal("main", mr.BaseBranch)
 			assert.Equal("pending", mr.CIStatus)
-			assert.Nil(mr.CIObservedAt)
+			assert.True(mr.CIRulesUnread)
 			if mr.DetailFetchedAt != nil {
 				assert.Equal(retargetDetailFetchedAt, *mr.DetailFetchedAt, "the detail is not fetched while CI is outstanding")
 			}
@@ -652,7 +653,7 @@ func TestARetargetStaysPendingUntilTheNewRulesAreRead(t *testing.T) {
 
 			mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
 			assert.Equal("pending", mr.CIStatus)
-			assert.NotNil(mr.CIObservedAt)
+			assert.False(mr.CIRulesUnread)
 			assert.Contains(checks, "gate", "a complete bulk read never stands in for the rules")
 			assert.Equal(1, f.reads)
 		})
@@ -668,7 +669,7 @@ func TestUnchangedDetailReadSettlesARetarget(t *testing.T) {
 
 	mr := f.row(t)
 	assert.Equal("success", mr.CIStatus)
-	assert.NotNil(mr.CIObservedAt)
+	assert.False(mr.CIRulesUnread)
 	assert.True(mr.DetailFetchedAt.After(retargetDetailFetchedAt))
 	assert.Equal(1, f.reads)
 	assert.False(f.detailDue(t))
@@ -708,7 +709,7 @@ func TestARetargetSettlesWhenTheCredentialMayNotReadChecks(t *testing.T) {
 			mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
 			assert.Equal(tt.wantStatus, mr.CIStatus)
 			assert.ElementsMatch(tt.wantChecks, slices.Collect(maps.Keys(checks)))
-			assert.NotNil(mr.CIObservedAt, "the rules are no longer outstanding")
+			assert.False(mr.CIRulesUnread, "the rules are no longer outstanding")
 			assert.True(mr.DetailFetchedAt.After(retargetDetailFetchedAt))
 			assert.Equal(tt.wantStatus == "pending", f.detailDue(t), "only pending checks keep the detail due")
 			assert.Equal(1, f.reads)
@@ -757,7 +758,7 @@ func TestACIReadInFlightDuringARetargetIsDiscarded(t *testing.T) {
 	mr := f.row(t)
 	assert.Equal("main", mr.BaseBranch)
 	assert.Equal("pending", mr.CIStatus, "the old base's rules do not answer for the new one")
-	assert.Nil(mr.CIObservedAt)
+	assert.True(mr.CIRulesUnread)
 }
 
 // A failure on the head holds whatever the new base requires, so it stays
@@ -779,7 +780,7 @@ func TestARetargetKeepsAKnownFailureUntilTheRulesAreRead(t *testing.T) {
 
 	mr := f.row(t)
 	assert.Equal("failure", mr.CIStatus)
-	assert.Nil(mr.CIObservedAt)
+	assert.True(mr.CIRulesUnread)
 	assert.True(f.detailDue(t))
 
 	// The job passes on a rerun, and only then are the rules read.
@@ -788,7 +789,7 @@ func TestARetargetKeepsAKnownFailureUntilTheRulesAreRead(t *testing.T) {
 
 	mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
 	assert.Equal("pending", mr.CIStatus)
-	assert.NotNil(mr.CIObservedAt)
+	assert.False(mr.CIRulesUnread)
 	assert.Contains(checks, "gate")
 	assert.Equal(1, f.reads)
 }
@@ -814,7 +815,7 @@ func TestACIReadStartedWhileClosedIsDiscardedAfterAReopen(t *testing.T) {
 	mr := f.row(t)
 	assert.Equal(db.MergeRequestStateOpen, mr.State)
 	assert.Equal("pending", mr.CIStatus, "a read of a closed pull request applied no rules")
-	assert.Nil(mr.CIObservedAt)
+	assert.True(mr.CIRulesUnread)
 }
 
 // The cancelled job already shows why the workflow did not pass, so nothing is
@@ -891,7 +892,7 @@ func TestAReportedFailureIsStoredWhileTheDirectReadFails(t *testing.T) {
 				assert.Equal("failure", mr.CIStatus)
 				assert.Equal("failure", checks["lint"].Conclusion)
 				assert.Contains(checks, "build")
-				assert.Nil(mr.CIObservedAt, "the rules are still outstanding")
+				assert.True(mr.CIRulesUnread, "the rules are still outstanding")
 				assert.Equal(retargetDetailFetchedAt, *mr.DetailFetchedAt)
 				assert.True(f.detailDue(t))
 			}
@@ -904,7 +905,7 @@ func TestAReportedFailureIsStoredWhileTheDirectReadFails(t *testing.T) {
 			sync(t, f, 18, lint)
 			mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
 			assert.Equal("pending", mr.CIStatus)
-			assert.NotNil(mr.CIObservedAt)
+			assert.False(mr.CIRulesUnread)
 			assert.Contains(checks, "gate")
 		})
 	}
@@ -973,7 +974,7 @@ func (f *retarget) requireGated(t *testing.T) {
 	mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
 	require.Equal(t, "main", mr.BaseBranch)
 	require.Equal(t, "pending", mr.CIStatus)
-	require.NotNil(t, mr.CIObservedAt)
+	require.False(t, mr.CIRulesUnread)
 	require.Contains(t, checks, "gate")
 }
 
@@ -1073,7 +1074,7 @@ func TestRefusedCommitStatusesDoNotHideAFailedCheckRun(t *testing.T) {
 			mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
 			assert.Equal("failure", mr.CIStatus)
 			assert.Equal("failure", checks["lint"].Conclusion)
-			assert.NotNil(mr.CIObservedAt, "nothing is left to wait for")
+			assert.False(mr.CIRulesUnread, "nothing is left to wait for")
 			assert.False(f.detailDue(t))
 
 			f.clock = f.clock.Add(time.Minute)
@@ -1095,7 +1096,7 @@ func TestAnOlderRollupDoesNotHideAFailureOfAPartialRead(t *testing.T) {
 	mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
 	assert.Equal("failure", mr.CIStatus)
 	assert.Contains(checks, "lint")
-	assert.Nil(mr.CIObservedAt)
+	assert.True(mr.CIRulesUnread)
 }
 
 // What a partial read adds holds only until every source has answered.
@@ -1145,19 +1146,19 @@ func TestACompleteReadClearsWhatPartialReadsAdded(t *testing.T) {
 
 				mr := f.row(t)
 				assert.Equal("success", mr.CIStatus)
-				assert.NotNil(mr.CIObservedAt)
+				assert.False(mr.CIRulesUnread)
 				assert.False(f.detailDue(t))
 			})
 		}
 	}
 }
 
-// Rows written before Forge kept the observation time have none.
+// The upgrade marks a row whose CI has no observation time as unread.
 func TestACompleteReadSettlesARowWithoutAnObservationTime(t *testing.T) {
 	assert := assert.New(t)
 	f := newRetarget(t, nil)
 	mr := f.row(t)
-	mr.CIStatus, mr.CIObservedAt = "failure", nil
+	mr.CIStatus, mr.CIObservedAt, mr.CIRulesUnread = "failure", nil, true
 	mr.CIChecksJSON = `[{"name":"lint","status":"completed","conclusion":"failure"}]`
 	_, err := f.syncer.db.UpsertMergeRequest(t.Context(), mr)
 	require.NoError(t, err)
@@ -1166,7 +1167,7 @@ func TestACompleteReadSettlesARowWithoutAnObservationTime(t *testing.T) {
 	f.unchangedDetail(t)
 
 	assert.Equal("success", f.row(t).CIStatus)
-	assert.NotNil(f.row(t).CIObservedAt)
+	assert.False(f.row(t).CIRulesUnread)
 	assert.False(f.detailDue(t))
 }
 
@@ -1211,4 +1212,163 @@ func TestAGitLabSyncKeepsThePipelineOfANewHead(t *testing.T) {
 	assert.Equal("new", mr.PlatformHeadSHA)
 	assert.Equal("failure", mr.CIStatus)
 	assert.False(mr.CIHadPending, "the old head's pending checks are gone")
+}
+
+func refused() error {
+	return &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}
+}
+
+// An app may give its check run its own name, as a commit status always has its
+// context for both.
+func TestACheckRunNamedLikeItsAppIsNotACommitStatus(t *testing.T) {
+	assert := assert.New(t)
+	exampleCI := func(conclusion string) []*gh.CheckRun {
+		run := checkRun(5, "Example CI", "completed", conclusion)
+		run.App = &gh.App{Name: new("Example CI")}
+		return []*gh.CheckRun{run}
+	}
+	f := newRetarget(t, nil)
+	f.extraRuns = exampleCI("failure")
+	f.refresh(t)
+	require.Equal(t, "failure", f.row(t).CIStatus)
+
+	f.clock = f.clock.Add(time.Minute)
+	f.mock.ciStatusErr = refused()
+	f.extraRuns = exampleCI("success")
+	f.refresh(t)
+
+	status, rows := storedCheckRows(t, f.syncer.db, f.repoID)
+	assert.Equal("success", status)
+	assert.ElementsMatch([]checkRow{{"build", "success"}, {"Example CI", "success"}}, rows)
+}
+
+func TestRefusedWorkflowRunsKeepStoredWorkflowEntries(t *testing.T) {
+	const path = ".github/workflows/gate.yml"
+	failed := []*gh.WorkflowRun{{
+		ID: new(int64(9)), WorkflowID: new(int64(2)), CheckSuiteID: new(int64(900)), Event: new("pull_request"),
+		Name: new("Gate"), Path: new(path), Status: new("completed"), Conclusion: new("startup_failure"),
+	}}
+	tests := []struct {
+		name       string
+		runs       []*gh.WorkflowRun
+		required   []string
+		wantStatus string
+	}{
+		{"a run that failed at startup", failed, nil, "failure"},
+		{"a required workflow that never ran", nil, []string{path}, "pending"},
+		{"nothing known", nil, nil, "success"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert := assert.New(t)
+			f := newRetarget(t, nil)
+			f.mock.getRequiredChecksFn = func(context.Context, string, string, string) (platformgithub.RequiredChecks, error) {
+				return platformgithub.RequiredChecks{WorkflowPaths: tt.required}, nil
+			}
+			f.runs = tt.runs
+			f.refresh(t)
+			_, before := storedCheckRows(t, f.syncer.db, f.repoID)
+
+			f.clock = f.clock.Add(time.Minute)
+			f.runs, f.runsErr = nil, refused()
+			warnings, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+
+			require.NoError(t, err)
+			assert.Empty(warnings, "a credential without Actions access gets no permanent warning")
+			status, after := storedCheckRows(t, f.syncer.db, f.repoID)
+			assert.Equal(tt.wantStatus, status)
+			assert.ElementsMatch(before, after)
+		})
+	}
+}
+
+func TestAReadAfterTheClockWentBackStillCounts(t *testing.T) {
+	f := newRetarget(t, nil)
+	f.clock = f.clock.Add(6 * time.Hour)
+	f.refresh(t)
+
+	f.clock = f.clock.Add(-6 * time.Hour)
+	f.extraRuns = []*gh.CheckRun{checkRun(2, "lint", "completed", "failure")}
+	f.refresh(t)
+
+	assert.Equal(t, "failure", f.row(t).CIStatus)
+	assert.Equal(t, f.clock, *f.row(t).CIObservedAt)
+}
+
+// A partial read observes CI too, whether or not it changes anything, so a
+// complete read that was requested before it is out of date.
+func TestAnOlderCompleteReadDoesNotReplaceANewerPartialOne(t *testing.T) {
+	lint := func(conclusion string) []*gh.CheckRun {
+		return []*gh.CheckRun{checkRun(2, "lint", "completed", conclusion)}
+	}
+	tests := []struct {
+		name    string
+		prepare func(*testing.T, *retarget)
+	}{
+		{"the rules are unread and the partial read adds a failure", func(t *testing.T, f *retarget) {
+			t.Helper()
+			f.listSync(t, 14)
+		}},
+		{"the rules are known and the partial read confirms a failure", func(t *testing.T, f *retarget) {
+			t.Helper()
+			f.extraRuns = lint("failure")
+			f.refresh(t)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert := assert.New(t)
+			f := newRetarget(t, nil)
+			tt.prepare(t, f)
+			f.clock = time.Date(2026, 4, 28, 15, 0, 0, 0, time.UTC)
+			f.extraRuns = lint("success")
+			f.onRules = func() {
+				f.onRules = nil
+				f.clock = f.clock.Add(time.Minute)
+				f.extraRuns, f.ruleErr = lint("failure"), errors.New("connection reset")
+				_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+				assert.NoError(err)
+				f.extraRuns, f.ruleErr = nil, nil
+			}
+
+			f.refresh(t)
+
+			_, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+			assert.Equal("failure", f.row(t).CIStatus)
+			assert.Equal("failure", checks["lint"].Conclusion)
+			assert.Equal(f.clock, *f.row(t).CIObservedAt)
+		})
+	}
+}
+
+// The parent does not change when a job is rerun, so an unchanged detail read
+// must still ask for the complete answer that a partial read could not give.
+func TestAnUnchangedDetailReadCompletesAPartialReadOfSettledCI(t *testing.T) {
+	assert := assert.New(t)
+	f := newRetarget(t, nil)
+	f.clock = f.clock.Add(time.Minute)
+	f.extraRuns = []*gh.CheckRun{checkRun(2, "lint", "completed", "failure")}
+	f.ruleErr = errors.New("connection reset")
+	f.refresh(t)
+	require.Equal(t, "failure", f.row(t).CIStatus)
+	assert.True(f.detailDue(t))
+
+	f.clock = f.clock.Add(time.Minute)
+	f.extraRuns = []*gh.CheckRun{checkRun(2, "lint", "completed", "success")}
+	f.ruleErr = nil
+	f.unchangedDetail(t)
+
+	assert.Equal("success", f.row(t).CIStatus)
+	assert.False(f.detailDue(t))
+}
+
+func TestAReadThatSawNothingIsNotAnObservation(t *testing.T) {
+	f := newRetarget(t, nil)
+	before := *f.row(t).CIObservedAt
+	f.clock = f.clock.Add(time.Hour)
+	f.readErr = errors.New("connection reset")
+
+	f.refresh(t)
+
+	assert.Equal(t, before, *f.row(t).CIObservedAt)
 }

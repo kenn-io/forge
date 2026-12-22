@@ -587,8 +587,10 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// truncated CI data that could hide failures).
 	ciPending := false
 	if bulk.CIComplete {
-		reads := []ciRead{{Checks: normalizeBulkCI(bulk), RequestedAt: requestedAt}}
-		if ciRulesUnread(normalized) {
+		reads := []ciRead{{
+			Checks: normalizeBulkCI(bulk), Unseen: []ciSource{ciWorkflowRuns, ciRequiredContexts}, RequestedAt: requestedAt,
+		}}
+		if normalized.CIRulesUnread {
 			// The rollup does not say what the base branch requires, so only a
 			// direct read settles outstanding rules.
 			direct, err := s.fetchGitHubCIStatus(

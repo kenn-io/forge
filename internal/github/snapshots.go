@@ -62,22 +62,20 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 // settleParentCI gives a GitHub pull request snapshot its CI. The provider's
 // parent payload has none, so it comes from the row stored now: the checks hold
 // for the same head only, and the result only while the pull request is open on
-// the same base. After a base change or a reopen the rules are unread (see
-// ciRulesUnread). A pull request that closes before they are read settles from
+// the same base. After a base change or a reopen the rules are unread. A pull request that closes before they are read settles from
 // its checks, because rules bind only an open one.
 func settleParentCI(stored, mr *db.MergeRequest) {
-	mr.CIStatus, mr.CIChecksJSON, mr.CIObservedAt, mr.CIHadPending = "", "", nil, false
+	mr.CIStatus, mr.CIChecksJSON, mr.CIObservedAt, mr.CIHadPending, mr.CIRulesUnread = "", "", nil, false, false
 	if stored.PlatformHeadSHA == mr.PlatformHeadSHA {
 		mr.CIStatus, mr.CIChecksJSON = stored.CIStatus, stored.CIChecksJSON
 		mr.CIObservedAt, mr.CIHadPending = stored.CIObservedAt, stored.CIHadPending
 	}
-	unread := ciRulesUnread(stored)
 	switch {
 	case mr.State != db.MergeRequestStateOpen:
-		if unread {
+		if stored.CIRulesUnread {
 			mr.CIStatus = deriveCIStatusFromChecks(decodeCIChecks(mr.CIChecksJSON))
 		}
-	case unread || ciRulesBranch(stored) != mr.BaseBranch:
+	case stored.CIRulesUnread || ciRulesBranch(stored) != mr.BaseBranch:
 		holdCIForUnreadRules(mr)
 	}
 }

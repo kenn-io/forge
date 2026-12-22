@@ -290,13 +290,15 @@ type CICheck struct {
 	CompletedAt        *time.Time
 	// Required reports that the base branch's rules require this check.
 	Required bool
-	// Origin is set on an entry the commit's own checks do not contain.
+	// Origin says where the entry comes from. It is empty for a check run.
 	Origin string
 }
 
 const (
 	// CICheckStatusExpected is a required check that has not reported yet.
 	CICheckStatusExpected = "expected"
+	// CICheckOriginCommitStatus marks a GitHub commit status.
+	CICheckOriginCommitStatus = "commit_status"
 	// CICheckOriginRequiredRule marks a requirement with nothing reported for it.
 	CICheckOriginRequiredRule = "required_rule"
 	// CICheckOriginWorkflowRun marks a workflow run that failed, or is required

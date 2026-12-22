@@ -39,6 +39,19 @@ func TestDeferMergeRefusesAFailureKnownFromAPartialCIRead(t *testing.T) {
 			},
 		},
 		{
+			name:   "check runs are refused after one named like its app failed",
+			status: "failure",
+			stored: `[{"name":"Example CI","status":"completed","conclusion":"failure","app":"Example CI"}]`,
+			mock: func(m *serverfake.MockGH) {
+				m.ListCheckRunsForRefFn = func(context.Context, string, string, string) ([]*gh.CheckRun, error) {
+					return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}
+				}
+				m.GetCombinedStatusFn = func(context.Context, string, string, string) (*gh.CombinedStatus, error) {
+					return &gh.CombinedStatus{Statuses: []*gh.RepoStatus{{Context: new("deploy"), State: new("pending")}}}, nil
+				}
+			},
+		},
+		{
 			name:   "a workflow failed before it created a job",
 			status: "success",
 			stored: `[{"name":"build","status":"completed","conclusion":"success","app":"GitHub Actions"}]`,

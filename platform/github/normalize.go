@@ -661,6 +661,7 @@ func normalizeCIChecks(
 				Conclusion: repoStatusConclusion(s),
 				URL:        sanitizeURL(s.GetTargetURL()),
 				App:        s.GetContext(),
+				Origin:     platform.CICheckOriginCommitStatus,
 			},
 			key:   repoStatusDedupeKey(s),
 			at:    repoStatusRecency(s),

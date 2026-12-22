@@ -42,6 +42,7 @@ func TestPendingDeferredMergeCheckKeysCapturesOnlyPendingChecks(t *testing.T) {
 		{App: "GitHub Actions", Name: "unit", Status: "in_progress"},
 		{App: "Buildkite", Name: "integration", Status: "queued"},
 		{App: "GitHub Actions", Name: "lint", Status: "completed", Conclusion: "success"},
+		{App: "ci/deploy", Name: "ci/deploy", Status: "in_progress", Origin: "commit_status"},
 	})
 
 	keys, err := pendingDeferredMergeCheckKeys(checksJSON)
@@ -49,6 +50,7 @@ func TestPendingDeferredMergeCheckKeysCapturesOnlyPendingChecks(t *testing.T) {
 	require.Equal(t, []deferredMergeCheckKey{
 		{App: "GitHub Actions", Name: "unit"},
 		{App: "Buildkite", Name: "integration"},
+		{App: "ci/deploy", Name: "ci/deploy"},
 	}, keys)
 }
 

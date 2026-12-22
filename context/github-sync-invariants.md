@@ -2,7 +2,7 @@
 type: Reference
 title: "GitHub Sync Invariants"
 description: "Guidance for internal/github/, GitHub adapter code, sync handlers, and GitHub-derived freshness."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T19:55:15Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T20:37:44Z" }
 ---
 
 # GitHub Sync Invariants
@@ -78,9 +78,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   unknown collapses by app and name. Drop jobs of a cancelled run replaced
   on the same commit (`WithoutReplacedRuns`), keep failed runs and unresolved
   required workflows, and preserve them across GraphQL rollups on the same head
-  and base. After a new base or a reopen, CI has no observation time and stays
-  `pending`, or `failure` when a stored check failed, until a direct read applies
-  the rules (`ciRulesUnread`); no rollup replaces it. Only `settleParentCI` and
+  and base. After a new base or a reopen, `ci_rules_unread` keeps CI `pending`, or
+  `failure` when a stored check failed, until a complete direct read applies the
+  rules; no rollup replaces it. Only `settleParentCI` and
   `storeGitHubCI` write GitHub CI, each from the row in its own transaction;
   carrying CI from an earlier read loses requirements stored in between.
   No check or status name satisfies a required workflow. GitHub fails a whole

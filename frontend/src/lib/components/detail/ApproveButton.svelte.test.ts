@@ -176,7 +176,9 @@ describe("ApproveButton", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
 
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/request-changes", { body: { body: "    # Enable tracing\n    trace = true" } }),
+      expect(post).toHaveBeenCalledWith("/request-changes", {
+        body: { body: "    # Enable tracing\n    trace = true" },
+      }),
     );
   });
 

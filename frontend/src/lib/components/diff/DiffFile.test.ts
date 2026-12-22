@@ -898,7 +898,11 @@ describe("DiffFile", () => {
     await fireEvent.input(textarea, { target: { value: "    # Enable tracing\n    trace = true" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
 
-    expect(createComment).toHaveBeenCalledWith("    # Enable tracing\n    trace = true", expect.anything(), expect.anything());
+    expect(createComment).toHaveBeenCalledWith(
+      "    # Enable tracing\n    trace = true",
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it("keeps the final line visible when opening an inline composer", async () => {

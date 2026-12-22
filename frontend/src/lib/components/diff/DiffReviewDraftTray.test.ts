@@ -433,7 +433,9 @@ describe("DiffReviewDraftTray", () => {
     });
     await fireEvent.click(inlineComment.getByRole("button", { name: "Save draft comment" }));
 
-    await waitFor(() => expect(editComment).toHaveBeenCalledWith(expect.anything(), "    # Enable tracing\n    trace = true"));
+    await waitFor(() =>
+      expect(editComment).toHaveBeenCalledWith(expect.anything(), "    # Enable tracing\n    trace = true"),
+    );
   });
 
   it("keeps publish and discard unavailable while an inline draft comment edit is open", async () => {

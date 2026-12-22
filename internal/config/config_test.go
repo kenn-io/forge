@@ -5318,8 +5318,33 @@ outbound_disabled = true
 	assert.True(t, loaded.Fleet.Members[0].OutboundDisabled)
 }
 
-func TestBitbucketCloneURLConfiguration(t *testing.T) {
+func TestBitbucketIncompleteRepositoryURL(t *testing.T) {
+	for _, tc := range []struct{ path, missing string }{
+		{"/projects/DEMO/repos/", "repository slug"},
+		{"/users/alex/repos/", "repository slug"},
+		{"/projects//repos/widgets", "project key"},
+		{"/users//repos/widgets", "username"},
+		{"/projects/DEMO/repos//browse", "repository slug"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			remote := "https://code.example.com" + tc.path
+			repo := Repo{Platform: "bitbucket", Name: remote}
+			err := repo.normalize("")
+			require.ErrorContains(t, err, "Bitbucket")
+			require.ErrorContains(t, err, remote)
+			require.ErrorContains(t, err, tc.missing)
+		})
+	}
+}
+
+func TestBitbucketRepositoryURLConfiguration(t *testing.T) {
 	for _, tc := range []struct{ name, provider, remote, owner, repo string }{
+		{"browse", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets/browse", "DEMO", "widgets"},
+		{"file", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets/browse/src/main.go?at=main", "DEMO", "widgets"},
+		{"repository", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets", "DEMO", "widgets"},
+		{"personal file", "bitbucket", "https://code.example.com/users/alex/repos/widgets/browse/main.go", "~alex", "widgets"},
+		{"cloud with default port", "bitbucket", "https://bitbucket.org:443/projects/demo/repos/widgets", "projects", "demo"},
+		{"cloud workspace named projects", "bitbucket", "https://bitbucket.org/projects/demo/repos/widgets", "projects", "demo"},
 		{"data center", "bitbucket", "https://code.example.test:8443/scm/PROJECT/widgets.git", "PROJECT", "widgets"},
 		{"cloud workspace named scm", "bitbucket", "https://bitbucket.org/scm/widgets.git", "scm", "widgets"},
 		{"gitlab group named scm", "gitlab", "https://code.example.test/scm/PROJECT/widgets.git", "scm/PROJECT", "widgets"},

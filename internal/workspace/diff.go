@@ -30,6 +30,10 @@ const (
 
 const maxUntrackedTextFileBytes = 1 << 20
 
+// gitBinaryCheckBytes is how far into a file Git looks for a NUL byte when it
+// decides whether the file is binary.
+const gitBinaryCheckBytes = 8000
+
 var workspaceDiffTracer = otel.Tracer("go.kenn.io/forge/internal/workspace/diff")
 
 var untrackedFileReads = newUntrackedReadPool(runtime.GOMAXPROCS(0))
@@ -672,22 +676,24 @@ func buildUntrackedDiffFile(
 		Hunks:   []gitclone.Hunk{},
 	}
 	content, ok, err := readUntrackedFileContent(ctx, dir, path)
-	if err != nil || !ok {
-		return gitclone.DiffFile{}, false, err
-	}
-	if content == nil {
+	if errors.Is(err, gitclone.ErrTooLarge) {
 		file.IsBinary = true
 		return file, true, nil
+	}
+	if err != nil || !ok {
+		return gitclone.DiffFile{}, false, err
 	}
 	if hideWhitespace && len(content) > 0 &&
 		!bytes.Contains(content, []byte{0}) &&
 		len(bytes.TrimSpace(content)) == 0 {
 		return gitclone.DiffFile{}, false, nil
 	}
-	file.Additions = countAddedLines(content)
-	if bytes.Contains(content, []byte{0}) {
+	if bytes.IndexByte(content[:min(len(content), gitBinaryCheckBytes)], 0) >= 0 {
 		file.IsBinary = true
-	} else if withHunks {
+		return file, true, nil
+	}
+	file.Additions = countAddedLines(content)
+	if withHunks && len(content) > 0 {
 		file.Hunks = []gitclone.Hunk{
 			untrackedFileHunk(content),
 		}
@@ -720,7 +726,7 @@ func readUntrackedFileContent(
 	}
 	defer opened.file.Close()
 	if opened.info.Size() > maxUntrackedTextFileBytes {
-		return nil, true, nil
+		return nil, false, gitclone.ErrTooLarge
 	}
 	content, err := readAllWithContext(ctx, opened.file, maxUntrackedTextFileBytes+1)
 	if err != nil {
@@ -730,7 +736,7 @@ func readUntrackedFileContent(
 		return nil, false, nil
 	}
 	if len(content) > maxUntrackedTextFileBytes {
-		return nil, true, nil
+		return nil, false, gitclone.ErrTooLarge
 	}
 	return content, true, nil
 }

@@ -3028,17 +3028,43 @@ func (s *Handler) validateSHAs(
 
 // --- Stacks ---
 
-func (s *Handler) listStacks(ctx context.Context, input *listStacksInput) (*listStacksOutput, error) {
-	if input.Repo != "" {
-		if strings.Count(input.Repo, "/") != 1 {
-			return nil, httpapi.Validation("query.repo", "invalid repo filter: expected owner/name")
+// stackRepoFilters accepts the repository filter of the other lists, and a bare owner/name.
+func (s *Handler) stackRepoFilters(ctx context.Context, repo string) ([]db.RepoFilter, error) {
+	if repo == "" {
+		return nil, nil
+	}
+	invalid := httpapi.Validation("query.repo", "invalid repo filter: expected provider|platform_host/repo_path or owner/name")
+	if strings.Contains(repo, "|") {
+		if hasInvalidRepoFilter(repo) {
+			return nil, invalid
 		}
-		owner, name, _ := strings.Cut(input.Repo, "/")
-		if owner == "" || name == "" {
-			return nil, httpapi.Validation("query.repo", "invalid repo filter: expected owner/name")
+		return parseRepoFilters(repo), nil
+	}
+	parts := strings.Split(repo, "/")
+	if len(parts) < 2 || slices.ContainsFunc(parts, func(part string) bool { return strings.TrimSpace(part) == "" }) {
+		return nil, invalid
+	}
+	if len(parts) > 2 {
+		// A longer path can be a subgroup, or a host that needs its provider.
+		registered, err := s.db.ListRepositoryCatalog(ctx, db.RepositoryCatalogFilter{
+			RepoPath: repo, Lifecycle: db.RepositoryLifecycleActive,
+		})
+		if err != nil {
+			return nil, httpapi.Internal("list stacks failed")
+		}
+		if len(registered) == 0 {
+			return nil, invalid
 		}
 	}
-	stackList, memberMap, err := s.db.ListStacksWithMembers(ctx, input.Repo)
+	return []db.RepoFilter{{RepoPath: repo}}, nil
+}
+
+func (s *Handler) listStacks(ctx context.Context, input *listStacksInput) (*listStacksOutput, error) {
+	repoFilters, err := s.stackRepoFilters(ctx, input.Repo)
+	if err != nil {
+		return nil, err
+	}
+	stackList, memberMap, err := s.db.ListStacksWithMembers(ctx, repoFilters)
 	if err != nil {
 		return nil, httpapi.Internal("list stacks failed")
 	}

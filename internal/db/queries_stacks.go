@@ -145,31 +145,11 @@ func (d *DB) ReplaceStackMembers(ctx context.Context, stackID int64, members []S
 
 // ListStacksWithMembers returns stacks with repo info and their members.
 // Only stacks that have at least one open member are returned.
-func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilter string) ([]StackWithRepo, map[int64][]StackMemberWithPR, error) {
+func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilters []RepoFilter) ([]StackWithRepo, map[int64][]StackMemberWithPR, error) {
 	var conds []string
 	var args []any
-	if repoFilter != "" {
-		pathKey := canonicalRepoPathKey(repoFilter)
-		if pathKey == "" || !strings.Contains(pathKey, "/") {
-			return nil, nil, fmt.Errorf("invalid repo filter %q: expected owner/name", repoFilter)
-		}
-		if strings.Count(pathKey, "/") > 1 {
-			var exists int
-			err := d.roQueryRowContext(ctx,
-				`SELECT 1 FROM forge_repos
-				 WHERE repo_path_key = ? AND lifecycle_state = 'active'
-				 LIMIT 1`,
-				pathKey,
-			).Scan(&exists)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, nil, fmt.Errorf("invalid repo filter %q: expected owner/name", repoFilter)
-			}
-			if err != nil {
-				return nil, nil, fmt.Errorf("validate repo filter: %w", err)
-			}
-		}
-		conds = append(conds, "r.repo_path_key = ?")
-		args = append(args, pathKey)
+	if cond := repoListFilterCondition("r", repoFilters, &args); cond != "" {
+		conds = append(conds, cond)
 	}
 	conds = append(conds, `EXISTS (
 		SELECT 1 FROM forge_stack_members sm2

@@ -1355,7 +1355,7 @@ func TestProviderCanonicalReadPathsUseLookupKeys(t *testing.T) {
 		MergeRequestID: mrID,
 		Position:       0,
 	}}))
-	stacks, members, err := d.ListStacksWithMembers(ctx, "group/subgroup/projectname")
+	stacks, members, err := d.ListStacksWithMembers(ctx, []RepoFilter{{RepoPath: "group/subgroup/projectname"}})
 	require.NoError(err)
 	require.Len(stacks, 1)
 	assert.Equal(stackID, stacks[0].ID)

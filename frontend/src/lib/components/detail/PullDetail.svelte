@@ -890,11 +890,11 @@
     const storedTitle = readTitleDraft(titleKey);
     const storedBody = readPRDraft(bodyKey);
     untrack(() => {
-      if (!editingTitle && storedTitle !== undefined) {
+      if (!editingTitle && storedTitle !== undefined && !isSendingPRDraft(titleKey)) {
         titleDraft = storedTitle;
         editingTitle = true;
       }
-      if (!editingBody && storedBody !== undefined) {
+      if (!editingBody && storedBody !== undefined && !isSendingPRDraft(bodyKey)) {
         bodyDraft = storedBody;
         editingBody = true;
       }
@@ -986,7 +986,7 @@
   }
 
   function saveTitle(): void {
-    if (stalePR || contentGate.unavailable || titleSending) return;
+    if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     const trimmed = titleDraft.trim();
@@ -1048,7 +1048,7 @@
   }
 
   function saveBody(): void {
-    if (stalePR || contentGate.unavailable || bodySending) return;
+    if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (bodyDraft === mr?.Body) {
@@ -2886,7 +2886,7 @@
             <button
               class="title-edit-save"
               onclick={saveTitle}
-              disabled={savingTitle || titleSending || !titleDraft.trim() || contentGate.unavailable}
+              disabled={savingTitle || !titleDraft.trim() || contentGate.unavailable}
               title={contentGate.unavailable ? contentGate.reason : undefined}
             >
               {savingTitle ? "Saving..." : "Save"}
@@ -4135,7 +4135,7 @@
               <button
                 class="title-edit-save"
                 onclick={saveBody}
-                disabled={savingBody || bodySending || contentGate.unavailable}
+                disabled={savingBody || contentGate.unavailable}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
                 {savingBody ? "Saving..." : "Save"}

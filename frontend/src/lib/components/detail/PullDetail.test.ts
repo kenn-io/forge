@@ -6771,7 +6771,7 @@ describe("PullDetail saves with a draft from another tab", () => {
     expect(readPRDraft(key)?.replace("\n", " ")).toBe(joined.replace("\n", " "));
   });
 
-  it.each(["title", "body"] as const)("blocks another %s submission during a pending save on return", async (field) => {
+  it.each(["title", "body"] as const)("waits for a pending %s save before reopening both edits on failure", async (field) => {
     const first = editPR(field);
     await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
     await fireEvent.input(first.editor(), { target: { value: "Mine" } });
@@ -6780,11 +6780,11 @@ describe("PullDetail saves with a draft from another tab", () => {
     first.unmount();
 
     const next = editPR(field);
-    const button = next.container.querySelector<HTMLButtonElement>(".title-edit-save")!;
-    const disabledWhileSaving = button.disabled;
-    first.succeed();
-    expect(disabledWhileSaving).toBe(true);
-    await waitFor(() => expect(button.disabled).toBe(false));
+    const pendingEditor = next.editor();
+    first.fail();
+    expect(pendingEditor).toBeNull();
+    const expected = field === "title" ? "Mine Theirs" : "Mine\nTheirs";
+    await waitFor(() => expect(next.editor().value).toBe(expected));
   });
 
   it.each(["title", "body"] as const)("shows both %s edits in the open editor", async (field) => {

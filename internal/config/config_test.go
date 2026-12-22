@@ -2326,6 +2326,29 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 	assert.Equal("project", cfg.Repos[0].Name)
 }
 
+func TestLoadGitLabOwnerConfiguredPort(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+platform_host = "gitlab.example.com:8443"
+owner = "gitlab.example.com/group/widget"
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "gitlab.example.com:8443", cfg.Repos[0].PlatformHost)
+	assert.Equal(t, "group", cfg.Repos[0].Owner)
+	assert.Equal(t, "widget", cfg.Repos[0].Name)
+}
+
+func TestLoadGitLabOwnerInvalidPort(t *testing.T) {
+	_, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "gitlab.example.com:99999/group/project"
+name = "widget"
+`))
+	require.ErrorContains(t, err, "99999")
+}
+
 func TestLoadGitLabDottedGroupRoundTrip(t *testing.T) {
 	const hosted = `platform_host = "gitlab.example.com"
 `

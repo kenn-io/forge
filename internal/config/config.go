@@ -536,7 +536,7 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 		return err
 	}
 	r.Platform = platform
-
+	// Extract owner and name from URLs or SSH addresses pasted into either field.
 	for i, raw := range []string{r.Owner, r.Name} {
 		var ownerHost *string
 		if i == 0 && r.Platform == string(platformpkg.KindGitLab) && (hadPlatformHost || strings.TrimSpace(r.Name) != "") {
@@ -666,12 +666,12 @@ func parseRepoRef(raw, configuredPlatform string, ownerHost *string) (parsedRepo
 			path = m[2]
 		} else if m := bareHostRepoRe.FindStringSubmatch(raw); m != nil {
 			// A dotted GitLab group can look like a host in a pasted path.
-			if ownerHost != nil {
+			if ownerHost != nil && !strings.Contains(m[1], ":") {
 				expected, err := normalizePlatformHost(platform, *ownerHost)
 				if err != nil {
 					return parsedRepoRef{}, err
 				}
-				if normalizePublicHost(m[1]) != expected {
+				if !strings.EqualFold(hostNameForMatch(m[1]), hostNameForMatch(expected)) {
 					return parsedRepoRef{}, nil
 				}
 			}

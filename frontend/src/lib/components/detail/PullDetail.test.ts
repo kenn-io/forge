@@ -6712,7 +6712,7 @@ describe("PullDetail saves with a draft from another tab", () => {
       1,
       field,
     );
-    const { container } = renderPullDetail(pullDetail(), undefined, undefined, {
+    const { container, unmount } = renderPullDetail(pullDetail(), undefined, undefined, {
       detailProps: { repositoryKey: { kind: "id", id: 1001 } },
       storeOverrides: {
         updatePRContent: vi.fn<UpdatePRContent>((_ref, _number, content, next) => {
@@ -6733,7 +6733,7 @@ describe("PullDetail saves with a draft from another tab", () => {
       callbacks!.onSuccess?.();
       callbacks!.onSettled?.();
     };
-    return { container, key, editor, sent, save, fail, succeed };
+    return { container, unmount, key, editor, sent, save, fail, succeed };
   }
 
   it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save succeeds", async (field) => {
@@ -6771,6 +6771,22 @@ describe("PullDetail saves with a draft from another tab", () => {
     expect(readPRDraft(key)?.replace("\n", " ")).toBe(joined.replace("\n", " "));
   });
 
+  it.each(["title", "body"] as const)("blocks another %s submission during a pending save on return", async (field) => {
+    const first = editPR(field);
+    await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(first.editor(), { target: { value: "Mine" } });
+    writePRDraft(first.key, "Theirs");
+    await first.save();
+    first.unmount();
+
+    const next = editPR(field);
+    const button = next.container.querySelector<HTMLButtonElement>(".title-edit-save")!;
+    const disabledWhileSaving = button.disabled;
+    first.succeed();
+    expect(disabledWhileSaving).toBe(true);
+    await waitFor(() => expect(button.disabled).toBe(false));
+  });
+
   it.each(["title", "body"] as const)("shows both %s edits in the open editor", async (field) => {
     const { container, key, editor, save, fail } = editPR(field);
 
@@ -6783,7 +6799,7 @@ describe("PullDetail saves with a draft from another tab", () => {
     fail();
 
     // The one-line title box joins the edits with a space.
-    const expected = field === "title" ? "Mine Theirs Theirs, extended" : "Mine\nTheirs\nTheirs, extended";
+    const expected = field === "title" ? "Mine Theirs, extended" : "Mine\nTheirs, extended";
     await waitFor(() => expect(editor().value).toBe(expected));
   });
 });

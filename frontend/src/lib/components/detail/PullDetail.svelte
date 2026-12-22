@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
-  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
@@ -955,13 +955,7 @@
     return sendPRDraft(key, async () => {
       // Sending takes this tab's text. Put the other tab's edit back immediately.
       if (other !== undefined) writePRDraft(key, other);
-      try {
-        await save();
-      } catch (error) {
-        // Keep both versions if the other tab typed again while saving.
-        if (other !== readPRDraft(key)) restorePRDraft(key, other);
-        throw error;
-      }
+      await save();
     });
   }
 
@@ -992,7 +986,7 @@
   }
 
   function saveTitle(): void {
-    if (stalePR || contentGate.unavailable) return;
+    if (stalePR || contentGate.unavailable || titleSending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     const trimmed = titleDraft.trim();
@@ -1054,7 +1048,7 @@
   }
 
   function saveBody(): void {
-    if (stalePR || contentGate.unavailable) return;
+    if (stalePR || contentGate.unavailable || bodySending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (bodyDraft === mr?.Body) {
@@ -2892,7 +2886,7 @@
             <button
               class="title-edit-save"
               onclick={saveTitle}
-              disabled={savingTitle || !titleDraft.trim() || contentGate.unavailable}
+              disabled={savingTitle || titleSending || !titleDraft.trim() || contentGate.unavailable}
               title={contentGate.unavailable ? contentGate.reason : undefined}
             >
               {savingTitle ? "Saving..." : "Save"}
@@ -4141,7 +4135,7 @@
               <button
                 class="title-edit-save"
                 onclick={saveBody}
-                disabled={savingBody || contentGate.unavailable}
+                disabled={savingBody || bodySending || contentGate.unavailable}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
                 {savingBody ? "Saving..." : "Save"}

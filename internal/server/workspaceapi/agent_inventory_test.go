@@ -52,6 +52,9 @@ func TestAllWorkspaceAgentSessions(t *testing.T) { //nolint:paralleltest // Sets
 			WorktreePath: path, TmuxSession: id, Status: "ready",
 		}))
 		if id == "zero" {
+			require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+				WorkspaceID: id, SessionKey: "saved", Scope: "session", TargetKey: "worker", Kind: "agent",
+			}))
 			continue
 		}
 		live, err := runtime.Launch(ctx, id, path, "worker")
@@ -74,18 +77,25 @@ func TestAllWorkspaceAgentSessions(t *testing.T) { //nolint:paralleltest // Sets
 		assert.Equal(id, got[i].WorkspaceID)
 		assert.False(got[i].Incomplete)
 	}
-	require.Len(got[0].Sessions, 1)
-	assert.Equal(agentactivity.StateWaiting, got[0].Sessions[0].State)
-	assert.Equal(reported, got[0].Sessions[0].UpdatedAt)
-	require.Len(got[1].Sessions, 1)
-	assert.NotEmpty(got[1].Sessions[0].RuntimeSessionKey)
-	assert.Empty(got[1].Sessions[0].State)
-	assert.Empty(got[2].Sessions)
+	require.Len(got[0].Agents, 1)
+	assert.Equal("codex", got[0].Agents[0].Agent)
+	assert.Equal(agentactivity.StateWaiting, got[0].Agents[0].State)
+	assert.Equal(reported, got[0].Agents[0].UpdatedAt)
+	// Neither has a matching report; only the status tells the live agent from
+	// the saved one that no longer runs.
+	require.Len(got[1].Agents, 1)
+	assert.NotEmpty(got[1].Agents[0].Runtime.Key)
+	assert.Empty(got[1].Agents[0].State)
+	assert.Equal(localruntime.SessionStatusRunning, got[1].Agents[0].Runtime.Status)
+	require.Len(got[2].Agents, 1)
+	assert.Equal("saved", got[2].Agents[0].Runtime.Key)
+	assert.Empty(got[2].Agents[0].State)
+	assert.Equal(localruntime.SessionStatusError, got[2].Agents[0].Runtime.Status)
 	require.NoError(os.WriteFile(filepath.Join(dir, "bad.json"), nil, 0o600))
 	got, err = h.ListAllWorkspaceAgentSessions(ctx)
 	require.NoError(err)
 	assert.True(got[1].Incomplete)
-	assert.Equal(agentactivity.StateWaiting, got[0].Sessions[0].State)
+	assert.Equal(agentactivity.StateWaiting, got[0].Agents[0].State)
 	assert.Zero(inputs.Load())
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -136,25 +146,42 @@ func TestAllWorkspaceAgentSessionsPassive(t *testing.T) {
 	require.NoError(store.Record("claude", "nested", "mirror", ws.WorktreePath, agentactivity.StateDone))
 	require.NoError(store.Record("codex", "external", "mirror", ws.WorktreePath, agentactivity.StateDone))
 	require.NoError(store.Record("codex", "nested", "thread", ws.WorktreePath, agentactivity.StateDone))
+	type agentRow struct {
+		key, agent string
+		status     localruntime.SessionStatus
+		state      agentactivity.State
+		updatedAt  time.Time
+	}
+	rows := func(agents []AgentReport) []agentRow {
+		out := make([]agentRow, 0, len(agents))
+		for _, a := range agents {
+			out = append(out, agentRow{a.Runtime.Key, a.Agent, a.Runtime.Status, a.State, a.UpdatedAt})
+		}
+		return out
+	}
+	const parked, running, unavailable = localruntime.SessionStatusParked, localruntime.SessionStatusRunning, localruntime.SessionStatusError
 	before := f.storedChats()
 	got, err := f.handler.ListAllWorkspaceAgentSessions(ctx)
 	require.NoError(err)
 	require.Len(got, 1)
 	assert.False(got[0].Incomplete)
-	assert.Equal([]AgentSessionResult{
-		{RuntimeSessionKey: chatKey},
-		{RuntimeSessionKey: "mirror", State: agentactivity.StateApproval, UpdatedAt: approvalAt},
-		{RuntimeSessionKey: "parent"},
-		{RuntimeSessionKey: "thread", State: agentactivity.StateApproval, UpdatedAt: approvalAt},
-	}, got[0].Sessions)
+	assert.Equal([]agentRow{
+		{key: chatKey, status: parked},
+		{key: "mirror", agent: "claude", status: parked, state: agentactivity.StateApproval, updatedAt: approvalAt},
+		{key: "parent", status: unavailable},
+		{key: "thread", agent: "t3code", status: running, state: agentactivity.StateApproval, updatedAt: approvalAt},
+	}, rows(got[0].Agents))
 	require.NoError(f.database.MarkExternalAgentSessionHandedOff(ctx, "claude", "external", reported))
 	require.NoError(store.Remove("t3code", "private-thread", "thread"))
 	require.NoError(store.Record("acp", "owner", chatKey, ws.WorktreePath, agentactivity.StateInput))
 	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
 	require.NoError(err)
-	assert.Contains(got[0].Sessions, AgentSessionResult{RuntimeSessionKey: chatKey, State: agentactivity.StateInput, UpdatedAt: reported})
-	assert.Contains(got[0].Sessions, AgentSessionResult{RuntimeSessionKey: "mirror"})
-	assert.Contains(got[0].Sessions, AgentSessionResult{RuntimeSessionKey: "thread"})
+	assert.Equal([]agentRow{
+		{key: chatKey, agent: "acp", status: parked, state: agentactivity.StateInput, updatedAt: reported},
+		{key: "mirror", status: parked},
+		{key: "parent", status: unavailable},
+		{key: "thread", status: running},
+	}, rows(got[0].Agents))
 	assert.Empty(f.runtime.ListSessions(ws.ID))
 	assert.Equal(before, f.storedChats())
 	assert.Zero(binds.Load())
@@ -174,7 +201,7 @@ func TestAllWorkspaceAgentSessionsUnavailable(t *testing.T) {
 	require.NoError(err)
 	require.Len(got, 1)
 	assert.True(got[0].Incomplete)
-	assert.Len(got[0].Sessions, 1)
+	assert.Len(got[0].Agents, 1)
 	f.handler.agentActivity = agentactivity.NewStore(t.TempDir())
 	ws, err := f.database.GetWorkspace(ctx, "workspace")
 	require.NoError(err)
@@ -185,12 +212,12 @@ func TestAllWorkspaceAgentSessionsUnavailable(t *testing.T) {
 	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
 	require.NoError(err)
 	assert.True(got[0].Incomplete)
-	assert.Empty(got[0].Sessions[0].State)
+	assert.Empty(got[0].Agents[0].State)
 	_, err = f.database.WriteDB().ExecContext(ctx, "DROP TABLE forge_workspace_runtime_sessions")
 	require.NoError(err)
 	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
 	require.NoError(err)
 	require.Len(got, 1)
 	assert.True(got[0].Incomplete)
-	assert.Empty(got[0].Sessions)
+	assert.Empty(got[0].Agents)
 }

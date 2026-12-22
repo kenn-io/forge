@@ -2,7 +2,7 @@
 type: Guide
 title: "Kenn Forge MCP"
 description: "Forge can expose cached maintainer workflows to local MCP clients from the running daemon."
-generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:20:11Z" }
 ---
 
 # Kenn Forge MCP
@@ -296,12 +296,18 @@ one workspace's live runtimes and coding sessions. A runtime with
 Pass `{"all_workspaces":true}` instead to list local workspaces without opening
 chats, launching agents or contacting providers. Each entry in `workspaces`
 groups `agents` by `workspace_id`. Use `runtime_session_key` to identify an agent.
-Its `state` and `updated_at` describe its last matching report, which may predate
-the read time in `observed_at`. A saved runtime may no longer be running.
+`target_key` and `protocol` name the target it was launched from. `status` is:
 
-A missing `state` means no matching report was found. If the workspace has
-`incomplete=true`, some runtime or report data was unavailable. In either case,
-do not assume the agent is idle.
+- `starting` or `running` for a live agent
+- `parked` for an agent stopped while idle, or a saved chat that Forge has not
+  opened since the daemon started
+- `error` for a saved agent that is unavailable
+
+`agent`, `state` and `updated_at` describe its last matching report, which may
+predate the read time in `observed_at`. They are missing when no matching report
+was found, so a `running` agent without a `state` has not reported yet. If the
+workspace has `incomplete=true`, some runtime or report data was unavailable. In
+either case, do not assume the agent is idle.
 
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live

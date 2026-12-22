@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/server/mcpapi"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
+	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
 
@@ -453,24 +454,6 @@ func (b mcpBackend) ListWorkspaceAgentSessions(
 	if err != nil {
 		return nil, mcpapi.McpBackendError(err)
 	}
-	return mcpWorkspaceAgentSessions(sessions), nil
-}
-
-func (b mcpBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]mcpserver.WorkspaceAgentReports, error) {
-	workspaces, err := b.server.workspaceAPI.ListAllWorkspaceAgentSessions(ctx)
-	if err != nil {
-		return nil, mcpapi.McpBackendError(err)
-	}
-	out := make([]mcpserver.WorkspaceAgentReports, 0, len(workspaces))
-	for _, ws := range workspaces {
-		out = append(out, mcpserver.WorkspaceAgentReports{
-			WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete, Sessions: mcpWorkspaceAgentSessions(ws.Sessions),
-		})
-	}
-	return out, nil
-}
-
-func mcpWorkspaceAgentSessions(sessions []workspaceapi.AgentSessionResult) []mcpserver.WorkspaceAgentSession {
 	out := make([]mcpserver.WorkspaceAgentSession, 0, len(sessions))
 	for _, session := range sessions {
 		row := mcpserver.WorkspaceAgentSession{
@@ -483,7 +466,26 @@ func mcpWorkspaceAgentSessions(sessions []workspaceapi.AgentSessionResult) []mcp
 		}
 		out = append(out, row)
 	}
-	return out
+	return out, nil
+}
+
+func (b mcpBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]mcpserver.WorkspaceAgentReports, error) {
+	workspaces, err := b.server.workspaceAPI.ListAllWorkspaceAgentSessions(ctx)
+	if err != nil {
+		return nil, mcpapi.McpBackendError(err)
+	}
+	out := make([]mcpserver.WorkspaceAgentReports, 0, len(workspaces))
+	for _, ws := range workspaces {
+		row := mcpserver.WorkspaceAgentReports{WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete}
+		for _, agent := range ws.Agents {
+			row.Agents = append(row.Agents, mcpserver.AgentReport{
+				Runtime: mcpRuntimeSession(agent.Runtime),
+				Agent:   agent.Agent, State: string(agent.State), UpdatedAt: agent.UpdatedAt,
+			})
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func (b mcpBackend) GetWorkspace(
@@ -578,10 +580,14 @@ func (b mcpBackend) LaunchWorkspaceRuntime(
 	if err != nil {
 		return mcpserver.RuntimeSession{}, mcpapi.McpBackendMutationError(err)
 	}
+	return mcpRuntimeSession(session), nil
+}
+
+func mcpRuntimeSession(session localruntime.SessionInfo) mcpserver.RuntimeSession {
 	return mcpserver.RuntimeSession{
 		Key: session.Key, TargetKey: session.TargetKey,
 		Kind: string(session.Kind), Status: string(session.Status), CreatedAt: session.CreatedAt,
-	}, nil
+	}
 }
 
 func (b mcpBackend) PreferredWorkspaceAgentTarget(
@@ -605,10 +611,7 @@ func (b mcpBackend) GetWorkspaceRuntime(
 	}
 	out := mcpserver.WorkspaceRuntime{Sessions: make([]mcpserver.RuntimeSession, 0, len(result.Sessions))}
 	for _, session := range result.Sessions {
-		out.Sessions = append(out.Sessions, mcpserver.RuntimeSession{
-			Key: session.Key, TargetKey: session.TargetKey,
-			Kind: string(session.Kind), Status: string(session.Status), CreatedAt: session.CreatedAt,
-		})
+		out.Sessions = append(out.Sessions, mcpRuntimeSession(session))
 	}
 	return out, nil
 }

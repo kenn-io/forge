@@ -76,6 +76,10 @@ type workspaceAgentReportsRow struct {
 
 type agentReportRow struct {
 	RuntimeSessionKey string `json:"runtime_session_key"`
+	TargetKey         string `json:"target_key"`
+	Protocol          string `json:"protocol"`
+	Status            string `json:"status"`
+	Agent             string `json:"agent,omitempty"`
 	State             string `json:"state,omitempty"`
 	UpdatedAt         string `json:"updated_at,omitempty"`
 }
@@ -96,9 +100,9 @@ func (s *Server) registerAgentTools() {
 		Description: "List configured coding-agent targets.",
 	}, wrapTool(s.listAgentTargets))
 	addTool(s.mcp, &mcp.Tool{
-		Name:        "kenn_forge_list_workspace_agent_sessions",
+		Name: "kenn_forge_list_workspace_agent_sessions", OutputSchema: map[string]any{"type": "object"},
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for local reports. Missing state means no matching report unless incomplete.",
+		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for local reports. status tells a running agent from a parked or unavailable (error) one; missing state means no matching report unless incomplete.",
 	}, wrapTool(s.listWorkspaceAgentSessions))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
@@ -189,11 +193,14 @@ func (s *Server) listWorkspaceAgentSessions(
 		for _, ws := range workspaces {
 			row := workspaceAgentReportsRow{
 				WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete,
-				Agents: make([]agentReportRow, 0, len(ws.Sessions)),
+				Agents: make([]agentReportRow, 0, len(ws.Agents)),
 			}
-			for _, session := range ws.Sessions {
+			for _, agent := range ws.Agents {
+				protocol, _ := agentProtocol(agent.Runtime.Kind)
 				row.Agents = append(row.Agents, agentReportRow{
-					RuntimeSessionKey: session.RuntimeSessionKey, State: session.State, UpdatedAt: formatMCPTime(session.UpdatedAt),
+					RuntimeSessionKey: agent.Runtime.Key, TargetKey: agent.Runtime.TargetKey,
+					Protocol: protocol, Status: agent.Runtime.Status,
+					Agent: agent.Agent, State: agent.State, UpdatedAt: formatMCPTime(agent.UpdatedAt),
 				})
 			}
 			rows = append(rows, row)

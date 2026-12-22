@@ -24,9 +24,9 @@ func TestAllWorkspaceAgentSessionsTool(t *testing.T) {
 		allAgentSessionsFn: func(context.Context) ([]WorkspaceAgentReports, error) {
 			localCalls.Add(1)
 			return []WorkspaceAgentReports{
-				{WorkspaceID: "a", Sessions: []WorkspaceAgentSession{
-					{RuntimeSessionKey: "a1", State: "approval", UpdatedAt: reported, SessionID: "private"},
-					{RuntimeSessionKey: "a2"},
+				{WorkspaceID: "a", Agents: []AgentReport{
+					{Runtime: RuntimeSession{Key: "a1", TargetKey: "claude", Kind: "agent", Status: "running"}, Agent: "claude", State: "approval", UpdatedAt: reported},
+					{Runtime: RuntimeSession{Key: "a2", TargetKey: "codex-acp", Kind: "acp", Status: "parked"}},
 				}},
 				{WorkspaceID: "b", Incomplete: true},
 			}, nil
@@ -70,7 +70,9 @@ func TestAllWorkspaceAgentSessionsTool(t *testing.T) {
 	_, err = time.Parse(time.RFC3339, out.ObservedAt)
 	require.NoError(err)
 	assert.JSONEq(`{"runtimes":[],"sessions":[],"observed_at":"`+out.ObservedAt+`","workspaces":[
-		{"workspace_id":"a","agents":[{"runtime_session_key":"a1","state":"approval","updated_at":"2026-01-02T02:04:05Z"},{"runtime_session_key":"a2"}]},
+		{"workspace_id":"a","agents":[
+			{"runtime_session_key":"a1","target_key":"claude","protocol":"terminal","status":"running","agent":"claude","state":"approval","updated_at":"2026-01-02T02:04:05Z"},
+			{"runtime_session_key":"a2","target_key":"codex-acp","protocol":"acp","status":"parked"}]},
 		{"workspace_id":"b","agents":[],"incomplete":true}]}`, string(data))
 	require.Len(result.Content, 1)
 	assert.JSONEq(string(data), result.Content[0].(*mcp.TextContent).Text)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/db"
@@ -13,8 +14,17 @@ import (
 
 type WorkspaceAgentReports struct {
 	WorkspaceID string
-	Sessions    []AgentSessionResult
+	Agents      []AgentReport
 	Incomplete  bool
+}
+
+// AgentReport is one agent runtime and its last matching report. Agent, State
+// and UpdatedAt are empty when there is none.
+type AgentReport struct {
+	Runtime   localruntime.SessionInfo
+	Agent     string
+	State     agentactivity.State
+	UpdatedAt time.Time
 }
 
 // ListAllWorkspaceAgentSessions reads the local workspace list without opening
@@ -33,7 +43,7 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 	stored, storedErr := h.workspaces.AllRuntimeSessions(ctx)
 	reports, complete := h.agentActivity.ReportsByRuntime()
 	byWorkspace := make(map[string][]db.WorkspaceRuntimeSession)
-	for _, row := range h.retainedRuntimeSessions(stored) {
+	for _, row := range stored {
 		byWorkspace[row.WorkspaceID] = append(byWorkspace[row.WorkspaceID], row)
 		// Nested agents can inherit a terminal key or T3 Code thread.
 		// The thread's own reports use the thread ID, checked below.
@@ -56,12 +66,12 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 			WorkspaceID: ws.ID,
 			Incomplete:  storedErr != nil || !complete || strings.TrimSpace(ws.WorktreePath) == "",
 		}
-		sessions := mergeStoredRuntimeSessions(h.RuntimeSnapshot(ws.ID), byWorkspace[ws.ID])
+		sessions := h.withStoredRuntimeSessions(ctx, h.runtime.ListSessions(ws.ID), byWorkspace[ws.ID])
 		for _, info := range sessions {
 			if !info.Kind.IsAgent() || info.Status == localruntime.SessionStatusExited {
 				continue
 			}
-			latest := AgentSessionResult{RuntimeSessionKey: info.Key}
+			latest := AgentReport{Runtime: info}
 			var mirror *db.ExternalAgentSession
 			if info.Kind == localruntime.LaunchTargetACP && len(reports[info.Key]) > 0 {
 				mirror, err = h.db.GetExternalAgentSessionByRuntimeKey(ctx, info.Key)
@@ -84,11 +94,11 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 				} else if _, ok := reportedAgent(report, info); !ok {
 					continue
 				}
-				latest.State, latest.UpdatedAt = report.State, report.UpdatedAt.UTC()
+				latest.Agent, latest.State, latest.UpdatedAt = report.Agent, report.State, report.UpdatedAt.UTC()
 			}
-			w.Sessions = append(w.Sessions, latest)
+			w.Agents = append(w.Agents, latest)
 		}
-		slices.SortFunc(w.Sessions, func(a, b AgentSessionResult) int { return strings.Compare(a.RuntimeSessionKey, b.RuntimeSessionKey) })
+		slices.SortFunc(w.Agents, func(a, b AgentReport) int { return strings.Compare(a.Runtime.Key, b.Runtime.Key) })
 		out = append(out, w)
 	}
 	return out, ctx.Err()

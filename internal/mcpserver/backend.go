@@ -498,8 +498,15 @@ type InitialMessageStatus struct {
 
 type WorkspaceAgentReports struct {
 	WorkspaceID string
-	Sessions    []WorkspaceAgentSession
+	Agents      []AgentReport
 	Incomplete  bool
+}
+
+type AgentReport struct {
+	Runtime   RuntimeSession
+	Agent     string
+	State     string
+	UpdatedAt time.Time
 }
 
 type WorkspaceAgentSession struct {

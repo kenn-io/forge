@@ -266,6 +266,10 @@ func NormalizeMergeRequestEvents(
 		})
 	}
 	for _, review := range reviews {
+		// The reviews endpoint also lists review requests and unsent drafts.
+		if review.State == "REQUEST_REVIEW" || review.State == "PENDING" {
+			continue
+		}
 		externalID := strconv.FormatInt(review.ID, 10)
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,

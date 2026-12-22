@@ -62,7 +62,7 @@ func TestBuildFleetSnapshotMergesMemberAndDegrades(t *testing.T) {
 			assert.Equal(fleet.RoleSpoke, h.FederationRole)
 			assert.Equal(peer.URL, h.BaseURL)
 			require.NotNil(h.Capacity)
-			assert.Equal("2026-01-01T12:00:00Z", h.Capacity.SampledAt)
+			assert.Equal(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), h.Capacity.SampledAt)
 		}
 		if h.Reachable {
 			reachable++
@@ -237,7 +237,7 @@ func TestSpokeProjectionConsumesHubAggregateAndRefreshesSelf(t *testing.T) {
 			},
 			{
 				NodeID: siblingID, FederationRole: fleet.RoleSpoke,
-				Capacity: &fleet.HostCapacity{LogicalCPUs: new(8), SampledAt: "2026-01-01T12:00:00Z"}, Name: "sibling", BaseURL: "https://sibling.example", Reachable: true,
+				Capacity: &fleet.HostCapacity{LogicalCPUs: new(8), SampledAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}, Name: "sibling", BaseURL: "https://sibling.example", Reachable: true,
 			},
 		},
 		Workspaces: []fleet.RawWorkspace{
@@ -317,7 +317,7 @@ func TestSpokeProjectionConsumesHubAggregateAndRefreshesSelf(t *testing.T) {
 	require.Contains(byNode, testMemberNodeID)
 	assert.Nil(byNode[testMemberNodeID].Capacity)
 	require.NotNil(byNode[string(siblingID)].Capacity)
-	assert.Equal("2026-01-01T12:00:00Z", byNode[string(siblingID)].Capacity.SampledAt)
+	assert.Equal(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), byNode[string(siblingID)].Capacity.SampledAt)
 }
 
 // newProviderStateSpoke builds an active spoke whose hub serves hubHandler and

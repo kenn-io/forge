@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
-	"go.kenn.io/forge/internal/federation"
 )
 
 // ProjectForObserver replaces the observer's aggregate entries with fresh
@@ -270,13 +269,11 @@ func buildHost(host NeutralHost, observer Observer, identity Identity) HostSumma
 		BaseURL:               host.BaseURL,
 		Platform:              strings.ToLower(host.Platform),
 		Reachable:             host.Reachable,
+		Capacity:              host.Capacity,
 		PreferredTransport:    transport,
 		Capabilities:          host.Capabilities,
 		Diagnostics:           []HostDiagnostic{},
 		OperationAvailability: map[string]HostOperationAvailability{},
-	}
-	if host.Reachable && host.Error == nil && (host.FederationRole == RoleHub || host.FederationRole == RoleSpoke) && federation.ValidNodeID(h.NodeID) {
-		h.Capacity = host.Capacity
 	}
 	if host.Hostname != "" {
 		h.Hostname = &host.Hostname

@@ -73457,8 +73457,8 @@ type HostCapacity struct {
 	// MemoryTotalBytes Total physical memory in bytes.
 	MemoryTotalBytes *int64 `json:"memoryTotalBytes,omitempty"`
 
-	// SampledAt UTC source time (RFC3339).
-	SampledAt string `json:"sampledAt"`
+	// SampledAt UTC source time.
+	SampledAt time.Time `json:"sampledAt"`
 }
 
 type HostDiagnostic struct {

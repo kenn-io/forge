@@ -17,6 +17,6 @@ export interface HostCapacity {
    * @minimum 0
    */
   memoryTotalBytes?: number;
-  /** UTC source time (RFC3339). */
+  /** UTC source time. */
   sampledAt: string;
 }

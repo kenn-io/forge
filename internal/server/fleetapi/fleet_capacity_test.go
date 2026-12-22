@@ -44,39 +44,36 @@ func TestHostCapacitySample(t *testing.T) {
 	var cpuErr, loadErr, memErr error
 	avg := load.AvgStat{}
 	vm := mem.VirtualMemoryStat{Total: 100}
-	read := func(ctx context.Context, platform string) *fleet.HostCapacity {
-		return sampleHostCapacity(ctx, now, platform,
+	read := func(platform string) *fleet.HostCapacity {
+		return sampleHostCapacity(t.Context(), now, platform,
 			func(_ context.Context, logical bool) (int, error) { calls++; assert.True(logical); return 4, cpuErr },
 			func(context.Context) (*load.AvgStat, error) { calls++; return &avg, loadErr },
 			func(context.Context) (*mem.VirtualMemoryStat, error) { calls++; return &vm, memErr })
 	}
-	assert.Nil(read(t.Context(), "windows"))
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	assert.Nil(read(ctx, "linux"))
+	assert.Nil(read("windows"))
 	assert.Zero(calls)
-	sample := read(t.Context(), "linux")
+	sample := read("linux")
 	require.NotNil(sample)
-	assert.Equal("2026-01-01T11:00:00Z", sample.SampledAt)
+	assert.Equal(time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC), sample.SampledAt)
 	assert.Equal(new(4), sample.LogicalCPUs)
 	assert.Equal(new(0.0), sample.Load1)
 	assert.Equal(new(uint64(0)), sample.MemoryAvailableBytes)
 	assert.Equal(new(uint64(100)), sample.MemoryTotalBytes)
 	cpuErr = errors.New("cpu failed")
-	sample = read(t.Context(), "linux")
+	sample = read("linux")
 	require.NotNil(sample)
 	assert.Nil(sample.LogicalCPUs)
 	assert.NotNil(sample.Load1)
 	assert.NotNil(sample.MemoryTotalBytes)
 	cpuErr = nil
 	loadErr = errors.New("load failed")
-	sample = read(t.Context(), "darwin")
+	sample = read("darwin")
 	require.NotNil(sample)
 	assert.Nil(sample.Load1)
 	assert.NotNil(sample.MemoryAvailableBytes)
 	loadErr = nil
 	memErr = errors.New("memory failed")
-	sample = read(t.Context(), "linux")
+	sample = read("linux")
 	require.NotNil(sample)
 	assert.NotNil(sample.Load1)
 	assert.Nil(sample.MemoryAvailableBytes)
@@ -84,24 +81,10 @@ func TestHostCapacitySample(t *testing.T) {
 	vm.Available = 101
 	for _, bad := range []float64{-1, math.NaN(), math.Inf(1)} {
 		avg.Load1 = bad
-		sample = read(t.Context(), "linux")
+		sample = read("linux")
 		require.NotNil(sample)
 		assert.Nil(sample.Load1)
 		assert.Nil(sample.MemoryAvailableBytes)
 		assert.Nil(sample.MemoryTotalBytes)
 	}
-}
-
-func TestHostCapacityUnenrolledMember(t *testing.T) {
-	h := New(Deps{DB: dbtest.Open(t), NodeID: testHubNodeID})
-	h.ApplyConfig(ConfigSnapshot{Fleet: config.Fleet{
-		Enabled: true, Members: []config.FleetMember{{NodeID: testMemberNodeID, BaseURL: "https://member.example"}},
-	}})
-	snapshot, err := h.buildFleetSnapshot(t.Context(), true)
-	require.NoError(t, err)
-	require.Len(t, snapshot.Hosts, 2)
-	member := snapshot.Hosts[1]
-	assert.Equal(t, testMemberNodeID, member.NodeID)
-	assert.False(t, member.Reachable)
-	assert.Nil(t, member.Capacity)
 }

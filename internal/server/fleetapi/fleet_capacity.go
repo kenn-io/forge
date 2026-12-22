@@ -2,7 +2,6 @@ package fleetapi
 
 import (
 	"context"
-	"math"
 	"runtime"
 	"time"
 
@@ -23,29 +22,20 @@ func sampleHostCapacity(
 	avg func(context.Context) (*load.AvgStat, error),
 	memory func(context.Context) (*mem.VirtualMemoryStat, error),
 ) *fleet.HostCapacity {
-	if ctx.Err() != nil || (goos != "linux" && goos != "darwin") {
+	if goos != "linux" && goos != "darwin" {
 		return nil
 	}
-	sample := &fleet.HostCapacity{SampledAt: now.UTC().Format(time.RFC3339Nano)}
+	sample := &fleet.HostCapacity{SampledAt: now.UTC()}
 	// runtime.NumCPU can reflect process affinity rather than the host.
-	if n, err := count(ctx, true); err == nil && n > 0 {
+	if n, err := count(ctx, true); err == nil {
 		sample.LogicalCPUs = &n
 	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	if a, err := avg(ctx); err == nil && a != nil && a.Load1 >= 0 && !math.IsInf(a.Load1, 1) {
+	if a, err := avg(ctx); err == nil {
 		sample.Load1 = &a.Load1
 	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	if m, err := memory(ctx); err == nil && m != nil && m.Total > 0 && m.Available <= m.Total {
+	if m, err := memory(ctx); err == nil {
 		sample.MemoryAvailableBytes = &m.Available
 		sample.MemoryTotalBytes = &m.Total
 	}
-	if ctx.Err() != nil || (sample.LogicalCPUs == nil && sample.Load1 == nil && sample.MemoryTotalBytes == nil) {
-		return nil
-	}
-	return sample
+	return sample.Usable()
 }

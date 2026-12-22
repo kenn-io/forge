@@ -4538,7 +4538,8 @@ components:
           minimum: 0
           type: integer
         sampledAt:
-          description: UTC source time (RFC3339).
+          description: UTC source time.
+          format: date-time
           type: string
       required:
         - sampledAt

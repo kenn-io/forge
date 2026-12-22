@@ -2,7 +2,7 @@
 type: Guide
 title: "Commands"
 description: "Find command help and set up local embeddings, agent integration, and other CLI features."
-generated: { by: human:rodboev, at: "2026-12-17T03:59:42Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:22:27Z" }
 ---
 
 # Commands
@@ -155,22 +155,15 @@ file.
 
 ## Set up and manage a fleet
 
-Use the local daemon's Fleet snapshot to see which operations and workloads
-are visible from this machine. Add `--include-peers` for the same view of peers
-that this daemon can show in Fleet. The CLI never connects directly to a peer.
+See what this machine can run and what is already running, or add its peers:
 
 ```sh
 kenn-forge fleet capacity
 kenn-forge fleet capacity --include-peers --json
 ```
 
-The table shows workspace write, worktree creation and session creation
-availability. Counts cover distinct listed runtimes that are running, starting
-or in another unrecognized state. They exclude parked, exited and failed
-sessions. A tmux poll older than 30 seconds is stale. Some rows can survive
-a missed poll. Unknown counts appear as `?` (`null` in JSON), including devbox
-work viewed from a spoke. An incomplete snapshot can omit entire machines.
-Use `--timeout` to change the 30-second request timeout.
+See [Check workload and host readings](federated-fleet.md#check-workload-and-host-readings)
+for what the columns mean and how a machine shares its CPU, load and memory.
 
 Configure a hub or spoke and manage fleet enrollment:
 

@@ -529,11 +529,11 @@ install-hooks:
 	prek install -f
 
 # Clean build artifacts and worktree-local dependencies
-clean:
+clean: ensure-embed-dir
 	rm -f kenn-forge kenn-forge.exe custom-gcl
 	rm -rf target dist frontend/dist packages/github-app-ui/dist .golangci-cache
 	rm -rf node_modules frontend/node_modules packages/*/node_modules mobile/node_modules
-	git clean -fdX -- internal/web/dist internal/githubapp/ui/dist
+	find internal/web/dist internal/githubapp/ui/dist -mindepth 1 -maxdepth 1 ! -name stub.html -exec rm -rf {} +
 
 # Show help
 help:

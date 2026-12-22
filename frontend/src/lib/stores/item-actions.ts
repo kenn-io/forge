@@ -270,6 +270,14 @@ function actionRequest(target: ListItemTarget, action: ListItemAction, onMerge: 
   const route = itemParams(target);
   const operation = `${action.type} ${target.kind}`;
   const isPull = target.kind === "pull";
+  // Skip rows that already match. Otherwise send the requested changes
+  // so the server preserves unrelated labels and assignees.
+  if (action.type === "labels" || action.type === "assignees") {
+    const current = new Set(
+      action.type === "labels" ? target.item.labels?.map((label) => label.name) : target.item.assignees,
+    );
+    if (action.add.every((name) => current.has(name)) && action.remove.every((name) => !current.has(name))) return null;
+  }
   switch (action.type) {
     case "close":
     case "reopen":
@@ -355,12 +363,8 @@ function actionRequest(target: ListItemTarget, action: ListItemAction, onMerge: 
           ? client.SettingsService.setStarred(starRequest(target), { signal })
           : client.SettingsService.unsetStarred(starRequest(target), { signal }),
       ).pipe(Effect.asVoid);
-    // Only the requested additions and removals are sent; the server applies
-    // them to the item's current set, so labels and assignees this change
-    // does not mention are never touched, whatever the list row showed.
     case "labels": {
       const change = { add: [...action.add], remove: [...action.remove] };
-      if (change.add.length === 0 && change.remove.length === 0) return null;
       return executeGeneratedApiRequest(operation, (client, signal) => {
         if (isPull) {
           return route.onHost
@@ -374,7 +378,6 @@ function actionRequest(target: ListItemTarget, action: ListItemAction, onMerge: 
     }
     case "assignees": {
       const change = { add: [...action.add], remove: [...action.remove] };
-      if (change.add.length === 0 && change.remove.length === 0) return null;
       return executeGeneratedApiRequest(operation, (client, signal) => {
         if (isPull) {
           return route.onHost
@@ -495,7 +498,7 @@ export function runListItemAction(
           if (failures.length === 0) {
             if (action.type === "star") return;
             const warn = merges.some(({ outcome }) => outcome.cleanupWarning || outcome.kind === "alreadyWaiting");
-            showFlash(summary, { tone: warn ? "warning" : "success" });
+            showFlash(summary, { tone: done === 0 ? "neutral" : warn ? "warning" : "success" });
             return;
           }
           showFlash(

@@ -451,7 +451,7 @@ test("closes a selection of pull requests after one confirmation", async ({ page
   expect(mutation(recorded, "POST /api/v1/pulls/github/acme/widgets/24/github-state")).toEqual([]);
 });
 
-async function openCrossRepoLabels(page: Page) {
+async function openCrossRepoLabels(page: Page, label = "docs") {
   const rows = page.locator(".pr-list-row");
   await page.goto("/pulls");
   await rows.filter({ hasText: "Retry flaky upload" }).click({ modifiers: ["Shift"] });
@@ -459,7 +459,7 @@ async function openCrossRepoLabels(page: Page) {
   await rows.filter({ hasText: "Retry flaky upload" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit labels..." }).click();
   const dialog = page.getByRole("dialog", { name: "Labels for 2 PRs" });
-  await dialog.getByRole("checkbox", { name: /docs/ }).click();
+  await dialog.getByRole("checkbox", { name: new RegExp(label) }).click();
   return dialog;
 }
 
@@ -484,6 +484,17 @@ for (const failed of [false, true]) {
   });
 }
 
+test("reports a skip without success when no selected PR needs the label", async ({ page }) => {
+  const recorded = await mockQuickActions(page, { secondRepo });
+  await page.route("**/repo/github/acme/gadgets/labels", (route) => route.fulfill({ json: { labels: [] } }));
+  const dialog = await openCrossRepoLabels(page, "bug");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  const banner = page.locator(".kit-flash-banner");
+  await expect(banner).toContainText("Skipped 2 PRs.");
+  await expect(banner).not.toHaveAttribute("data-kit-tone", "success");
+  expect(mutation(recorded, "PATCH /api/v1/pulls/github/acme/widgets/21/labels")).toEqual([]);
+});
+
 test("lets users clear a checked label after another repository fails to load", async ({ page }) => {
   await mockQuickActions(page, { secondRepo });
   const release = Promise.withResolvers<void>();
@@ -492,10 +503,14 @@ test("lets users clear a checked label after another repository fails to load", 
     await route.fulfill({ status: 500, json: { detail: "Unavailable" } });
   });
   const dialog = await openCrossRepoLabels(page);
+  const bugRow = dialog.getByRole("checkbox", { name: /bug/ });
+  await bugRow.click();
   release.resolve();
   await expect(dialog.getByRole("alert")).toBeVisible();
   const docsRow = dialog.getByRole("checkbox", { name: /docs/ });
-  await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await bugRow.click();
+  await expect(bugRow).toHaveAttribute("aria-checked", "mixed");
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeEnabled();
   await expect(docsRow).toBeEnabled();
   await docsRow.click();
   await expect(docsRow).toHaveAttribute("aria-checked", "false");
@@ -595,7 +610,7 @@ test("only removes labels when the label list refresh failed", async ({ page }) 
   await expect(bugRow).toHaveAttribute("aria-checked", "false");
   await dialog.getByRole("button", { name: "Apply" }).click();
 
-  await expect(page.locator(".kit-flash-stack")).toContainText("Updated labels on 3 PRs.");
+  await expect(page.locator(".kit-flash-stack")).toContainText("Updated labels on 1 PR. Skipped 2 PRs.");
   expect(mutation(recorded, "PATCH /api/v1/pulls/github/acme/widgets/21/labels")).toEqual([
     { add: [], remove: ["bug"] },
   ]);
@@ -626,7 +641,7 @@ test("only removes labels when the repository label list cannot load", async ({ 
   await bugRow.click();
   await dialog.getByRole("button", { name: "Apply" }).click();
 
-  await expect(page.locator(".kit-flash-stack")).toContainText("Updated labels on 3 PRs.");
+  await expect(page.locator(".kit-flash-stack")).toContainText("Updated labels on 1 PR. Skipped 2 PRs.");
   expect(mutation(recorded, "PATCH /api/v1/pulls/github/acme/widgets/21/labels")).toEqual([
     { add: [], remove: ["bug"] },
   ]);

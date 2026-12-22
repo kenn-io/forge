@@ -964,6 +964,7 @@ func TestWorklistCommentPostedBeforeTheListIsNotNew(t *testing.T) {
 				detail, err := d.GetWorklist(ctx, put.ID, nil)
 				require.NoError(err)
 				require.Len(detail.Items, 1)
+				assert.Equal(t, len(tt.synced)-tt.wantNewComments, detail.Items[0].Snapshot.CommentCount)
 				assert.Equal(t, WorklistChanges{NewComments: tt.wantNewComments}, detail.Items[0].Changes)
 			})
 		}

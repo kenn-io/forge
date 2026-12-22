@@ -1,6 +1,7 @@
 package workspaceapi
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,17 +23,27 @@ func TestWorkspaceChangesScheduleNoBackgroundProbe(t *testing.T) {
 		GitHeadRef: "feature", WorkspaceBranch: "feature",
 		WorktreePath: t.TempDir(), TmuxSession: "ws", Status: "ready",
 	}))
-	// The handler is never started, so scheduled probes stay pending.
 	handler := New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir())})
+	t.Cleanup(func() { assert.NoError(handler.Shutdown(context.WithoutCancel(t.Context()))) })
+	// With every probe slot taken, a scheduled probe stays pending.
+	for range cap(handler.workspaceEnrichmentSlots) {
+		handler.workspaceEnrichmentSlots <- struct{}{}
+	}
+	pending := func() bool {
+		handler.workspaceEnrichmentMu.Lock()
+		defer handler.workspaceEnrichmentMu.Unlock()
+		_, ok := handler.workspaceEnrichmentPending["ws"]
+		return ok
+	}
 
 	observed, err := handler.getWorkspace(t.Context(), &getWorkspaceDetailInput{ID: "ws", Changes: true})
 	require.NoError(err)
 	require.NotNil(observed.Body.Changes)
 	assert.Equal("unavailable", observed.Body.Changes.Reason)
-	assert.Empty(handler.workspaceEnrichmentPending)
+	assert.False(pending())
 
 	ordinary, err := handler.getWorkspace(t.Context(), &getWorkspaceDetailInput{ID: "ws"})
 	require.NoError(err)
 	assert.Nil(ordinary.Body.Changes)
-	assert.Contains(handler.workspaceEnrichmentPending, "ws")
+	assert.True(pending())
 }

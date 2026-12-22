@@ -12,6 +12,10 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 )
 
+// errUpstreamNotStored means the branch has an upstream, but the saved fetch
+// configuration does not cover it, so Git cannot name its tracking ref.
+var errUpstreamNotStored = errors.New("upstream is not stored as a remote-tracking branch")
+
 // Divergence reports how the worktree's HEAD has drifted from its
 // upstream tracking branch.
 type Divergence struct {
@@ -30,11 +34,11 @@ func WorktreeDivergence(
 	ctx context.Context, dir string,
 ) (Divergence, bool, error) {
 	div, ok, err := worktreeDivergenceFrom(ctx, dir, "@{upstream}")
-	if err == nil || !strings.Contains(err.Error(), "not stored as a remote-tracking branch") {
+	if !errors.Is(err, errUpstreamNotStored) {
 		return div, ok, err
 	}
-	// The saved fetch configuration does not cover the branch, so Git cannot name
-	// its tracking ref. Branch sync still keeps that ref; read it directly.
+	// Branch sync keeps the tracking ref even when the saved fetch configuration
+	// does not cover the branch, so read it directly.
 	upstream, err := currentBranchUpstream(ctx, dir)
 	if errors.Is(err, ErrWorktreeNoUpstream) {
 		return Divergence{}, false, nil
@@ -102,6 +106,9 @@ func worktreeDivergenceFrom(
 		stderrText := stderr.String()
 		if _, ok := errors.AsType[*exec.ExitError](err); ok && isNoUpstreamMessage(stderrText) {
 			return Divergence{}, false, nil
+		}
+		if strings.Contains(stderrText, "not stored as a remote-tracking branch") {
+			return Divergence{}, false, errUpstreamNotStored
 		}
 		return Divergence{}, false, fmt.Errorf(
 			"git rev-list: %w: %s", err, strings.TrimSpace(stderrText),

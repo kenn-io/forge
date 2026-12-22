@@ -17,6 +17,15 @@ describe("HTTP provider item links", () => {
     });
   });
 
+  it("preserves the configured host when HTTP uses its default port", () => {
+    const defaultPortRepo = { ...repo, platformHost: "gitea.example.test:80" };
+    expect(parseProviderItemURL("http://gitea.example.test:80/team/widgets/pulls/42", defaultPortRepo)).toMatchObject({
+      ...defaultPortRepo,
+      itemType: "pr",
+      number: 42,
+    });
+  });
+
   it.each([
     "http://gitea.example.test:3001/team/widgets/pulls/42",
     "http://other.example.test:3000/team/widgets/pulls/42",

@@ -107,7 +107,12 @@ function taskLineOwners(tasks: TaskItem[], lineCount: number): (number | undefin
 // with it. The source is returned unchanged when either index is out
 // of range, when they're equal, when an item in the way holds HTML, or
 // when the move would change which task some other text belongs to.
-export function moveTaskListItem(source: string, fromIndex: number, toIndex: number, side?: "before" | "after"): string {
+export function moveTaskListItem(
+  source: string,
+  fromIndex: number,
+  toIndex: number,
+  side?: "before" | "after",
+): string {
   const { tasks, htmlLines } = parseTasks(source);
   const from = tasks[fromIndex];
   const to = tasks[toIndex];

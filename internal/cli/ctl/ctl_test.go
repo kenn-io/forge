@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,10 +24,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	configpkg "go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -569,12 +572,68 @@ func TestForgectlCommandsUseRealAPIAndSQLite(t *testing.T) {
 	assert.Contains(syncOut, `"generation"`)
 }
 
+func TestRepoFilterExamplesInHelpSelectTheirRepository(t *testing.T) {
+	database := dbtest.Open(t)
+	_, err := testutil.SeedFixtures(t.Context(), database)
+	require.NoError(t, err)
+	repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com:8443",
+		Owner: "group/subgroup", Name: "project", RepoPath: "group/subgroup/project",
+	})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: repoID, PlatformID: 1, Number: 1, Title: "Nested merge request", State: "open",
+		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
+	_, err = database.UpsertIssue(t.Context(), &db.Issue{
+		RepoID: repoID, PlatformID: 2, Number: 2, Title: "Nested issue", State: "open",
+		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
+	ts := serveForgectlE2E(t, database)
+
+	quotedRepo := regexp.MustCompile(`--repo "([^"]+)"`)
+	for _, command := range []string{"pulls", "issues"} {
+		t.Run(command, func(t *testing.T) {
+			examples := quotedRepo.FindAllStringSubmatch(runForge(t, ts.URL, command, "--help"), -1)
+			var selected []string
+			for _, example := range examples {
+				var rows []struct {
+					Repo struct {
+						Provider     string `json:"provider"`
+						PlatformHost string `json:"platform_host"`
+						Owner        string `json:"owner"`
+						Name         string `json:"name"`
+					} `json:"repo"`
+				}
+				out := runForge(t, ts.URL, command, "--repo", example[1])
+				require.NoError(t, json.Unmarshal([]byte(out), &rows))
+				for _, row := range rows {
+					selected = append(selected, strings.Join([]string{
+						row.Repo.Provider, row.Repo.PlatformHost, row.Repo.Owner, row.Repo.Name,
+					}, " "))
+				}
+			}
+			assert.Equal(t, []string{
+				"github github.com acme widgets",
+				"gitlab gitlab.example.com:8443 group/subgroup project",
+			}, slices.Compact(selected))
+		})
+	}
+}
+
 func setupForgectlE2E(t *testing.T) *httptest.Server {
 	t.Helper()
 	database := dbtest.Open(t)
 	_, err := testutil.SeedFixtures(t.Context(), database)
 	require.NoError(t, err)
+	return serveForgectlE2E(t, database)
+}
 
+func serveForgectlE2E(t *testing.T, database *db.DB) *httptest.Server {
+	t.Helper()
 	syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 

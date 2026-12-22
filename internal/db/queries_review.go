@@ -158,7 +158,7 @@ func (d *DB) UpdateMRReviewDraftComment(
 	draftID, commentID int64,
 	input MRReviewDraftCommentInput,
 ) (*MRReviewDraftComment, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := d.execContext(ctx, `
 		UPDATE forge_mr_review_draft_comments
 		SET body = ?, path = ?, old_path = ?, side = ?, start_side = ?,
@@ -211,38 +211,22 @@ func (d *DB) DeleteMRReviewDraftComment(ctx context.Context, draftID, commentID 
 	return nil
 }
 
-// DeletePublishedMRReviewDraftComments removes only the versions sent to the
-// provider. Timestamps alone can't distinguish edits made in the same second.
+// DeletePublishedMRReviewDraftComments keeps comments added or edited while the provider was publishing the review.
 func (d *DB) DeletePublishedMRReviewDraftComments(ctx context.Context, draft *MRReviewDraft, published []MRReviewDraftComment) error {
 	return d.Tx(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `
-			UPDATE forge_mr_review_drafts SET updated_at = ?
-			WHERE id = ? AND merge_request_id = ? AND created_at = ?`,
-			time.Now().UTC().Format(time.RFC3339), draft.ID, draft.MergeRequestID, draft.CreatedAt.UTC().Format(time.RFC3339Nano))
-		if err != nil {
-			return fmt.Errorf("touch published review draft: %w", err)
-		}
-		if n, err := result.RowsAffected(); err != nil || n == 0 {
-			return err
-		}
 		for _, comment := range published {
-			r := comment.Range
 			if _, err := tx.ExecContext(ctx, `
 				DELETE FROM forge_mr_review_draft_comments
-				WHERE draft_id = ? AND id = ? AND created_at = ? AND body = ? AND path = ? AND old_path IS ?
-					AND side = ? AND start_side IS ? AND start_line IS ? AND line = ?
-					AND old_line IS ? AND new_line IS ? AND line_type = ? AND diff_head_sha = ? AND commit_sha = ?`,
-				draft.ID, comment.ID, comment.CreatedAt.UTC().Format(time.RFC3339Nano), comment.Body, r.Path, nullString(r.OldPath),
-				r.Side, nullString(r.StartSide), nullInt(r.StartLine), r.Line,
-				nullInt(r.OldLine), nullInt(r.NewLine), r.LineType, r.DiffHeadSHA, r.CommitSHA,
+				WHERE draft_id = ? AND id = ? AND updated_at = ?`,
+				draft.ID, comment.ID, comment.UpdatedAt.UTC().Format(time.RFC3339Nano),
 			); err != nil {
 				return fmt.Errorf("delete published review comment: %w", err)
 			}
 		}
-		_, err = tx.ExecContext(ctx, `
-			DELETE FROM forge_mr_review_drafts WHERE id = ?
+		_, err := tx.ExecContext(ctx, `
+			DELETE FROM forge_mr_review_drafts WHERE id = ? AND merge_request_id = ?
 				AND NOT EXISTS (SELECT 1 FROM forge_mr_review_draft_comments WHERE draft_id = ?)`,
-			draft.ID, draft.ID)
+			draft.ID, draft.MergeRequestID, draft.ID)
 		return err
 	})
 }

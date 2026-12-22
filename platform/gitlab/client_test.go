@@ -325,7 +325,7 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/api/v4/projects/42/merge_requests/7/approvals":
-			writeJSON(w, `{"approved":true}`)
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -357,25 +357,36 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 
 	mr, err := client.GetMergeRequest(t.Context(), ref, 7)
 	require.NoError(err)
-	assert.Empty(mr.ReviewDecision)
 	assert.Equal(7, mr.Number)
 	assert.Empty(mr.HeadRepoCloneURL)
 }
 
-func TestClientGetMergeRequestWithoutApprovalsEndpoint(t *testing.T) {
+func TestClientGetMergeRequestWithoutApproval(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v4/projects/42/merge_requests/7" {
-			writeJSON(w, `{"id":1001,"iid":7,"project_id":42,"source_project_id":42}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	mr, err := newTestClient(t, server.URL).GetMergeRequest(t.Context(), projectRef(), 7)
-	require.NoError(t, err)
-	assert.Equal(t, 7, mr.Number)
-	assert.Empty(t, mr.ReviewDecision)
+	for name, body := range map[string]string{
+		"no approvers":         `{"approved":true}`,
+		"not approved":         `{"approved":false,"approved_by":[{"user":{"username":"ada"}}]}`,
+		"endpoint unavailable": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v4/projects/42/merge_requests/7" {
+					writeJSON(w, `{"id":1001,"iid":7,"project_id":42,"source_project_id":42}`)
+					return
+				}
+				if r.URL.Path == "/api/v4/projects/42/merge_requests/7/approvals" && body != "" {
+					writeJSON(w, body)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			mr, err := newTestClient(t, server.URL).GetMergeRequest(t.Context(), projectRef(), 7)
+			require.NoError(t, err)
+			assert.Equal(t, 7, mr.Number)
+			assert.Empty(t, mr.ReviewDecision)
+		})
+	}
 }
 
 func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
@@ -384,7 +395,7 @@ func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/api/v4/projects/42/merge_requests/7/approvals":
-			writeJSON(w, `{"approved_by":[{"user":{"username":"ada"}}]}`)
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -413,7 +424,6 @@ func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
 
 	mr, err := client.GetMergeRequest(t.Context(), ref, 7)
 	require.NoError(err)
-	assert.Empty(mr.ReviewDecision)
 	assert.Equal("legacy-admin", mr.MergedBy)
 }
 

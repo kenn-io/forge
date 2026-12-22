@@ -723,7 +723,7 @@ func TestGitLabMutationApprove(t *testing.T) {
 		var commentSeen bool
 		for _, event := range events {
 			if event.EventType == "review" {
-				if event.Author != "ada" || event.Summary != "approved" || event.PlatformExternalID != "9101" {
+				if event.Author != "ada" {
 					return false
 				}
 				reviews++

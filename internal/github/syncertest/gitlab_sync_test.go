@@ -100,13 +100,17 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	}`
 	var issueOpen atomic.Bool
 	issueOpen.Store(true)
-	var mrMerged, withdrawn, approvalsUnavailable atomic.Bool
+	var showApproval, mrMerged, withdrawn, approvalsUnavailable atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
 		case "/api/v4/projects/group%2Fproject", "/api/v4/projects/42":
 			_, _ = w.Write([]byte(projectJSON))
 		case "/api/v4/projects/42/merge_requests":
+			if mrMerged.Load() {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
 			_, _ = w.Write([]byte(`[{
 				"id": 1001, "iid": 8, "project_id": 42,
 				"title": "open MR", "state": "opened",
@@ -148,13 +152,17 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"approved":true,"approved_by":[{"user":{"username":"cat"}}]}`))
 		case "/api/v4/projects/42/merge_requests/8/discussions":
+			approval := ""
+			if showApproval.Load() {
+				approval = `{"id":"approval","notes":[{"id":404,"system":true,"body":"approved this merge request","author":{"username":"cat"},"created_at":"2026-06-01T13:00:00Z"}]},`
+			}
 			withdrawal := ""
 			if withdrawn.Load() {
 				withdrawal = `{"id":"withdrawal","notes":[{"id":405,"system":true,"body":"unapproved this merge request","author":{"username":"cat"},"created_at":"2026-06-01T14:00:00Z"}]},`
 			}
 			_, _ = w.Write([]byte(`[
 				` + withdrawal + `
-				{"id":"approval","notes":[{"id":404,"system":true,"body":"approved this merge request","author":{"username":"cat"},"created_at":"2026-06-01T13:00:00Z"}]},
+				` + approval + `
 				{"id": "ordinary", "notes": [{"id": 401, "body": "ordinary comment", "author": {"username": "omar"}, "created_at": "2026-06-01T10:00:00Z"}]},
 				{"id": "system", "notes": [{"id": 402, "body": "merged", "system": true, "author": {"username": "maintainer"}, "created_at": "2026-06-01T11:00:00Z"}]},
 				{"id": "inline", "notes": [{
@@ -247,6 +255,16 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	require.NotNil(mr, "inventory sync must persist the open merge request")
 	assert.Equal("open MR", mr.Title)
 
+	refresh := func() error {
+		return seedSyncer.SyncMROnProvider(ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8)
+	}
+	require.NoError(d.UpsertMREvents(ctx, []db.MREvent{{
+		MergeRequestID: mr.ID, EventType: "review", Author: "cat", Summary: "approved",
+		CreatedAt: time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+		DedupeKey: "gitlab:gitlab.example.com:group/project:mr:8:approval:cat",
+	}}))
+	showApproval.Store(true)
+	require.NoError(refresh())
 	mrEvents, err := d.ListMREvents(ctx, mr.ID)
 	require.NoError(err)
 	bodies := make(map[string]bool, len(mrEvents))
@@ -273,20 +291,12 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	}
 	assert.Equal([]string{"approved"}, reviews)
 
-	refresh := func() error {
-		return seedSyncer.SyncMROnProvider(ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8)
-	}
 	approvalsUnavailable.Store(true)
 	require.Error(refresh())
 	matches, err = d.ListMergeRequests(ctx, approved)
 	require.NoError(err)
 	require.Len(matches, 1)
 	approvalsUnavailable.Store(false)
-	require.NoError(d.UpsertMREvents(ctx, []db.MREvent{{
-		MergeRequestID: mr.ID, EventType: "review", Author: "cat", Summary: "approved",
-		CreatedAt: time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
-		DedupeKey: "gitlab:gitlab.example.com:group/project:mr:8:approval:cat",
-	}}))
 	withdrawn.Store(true)
 	require.NoError(refresh())
 	matches, err = d.ListMergeRequests(ctx, approved)
@@ -301,11 +311,6 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch([]string{"approved", "DISMISSED"}, reviews)
-	reviewRows, err := d.ListActivity(ctx, db.ListActivityOpts{Types: []string{"review"}, Limit: 10})
-	require.NoError(err)
-	require.Len(reviewRows, 2)
-	assert.Equal("cat", reviewRows[0].Author)
-
 	threads, err := d.ListMRReviewThreads(ctx, mr.ID)
 	require.NoError(err)
 	require.NotEmpty(threads, "inline review threads must persist through the neutral path")
@@ -317,19 +322,22 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	}))
 	require.NoError(err)
 	require.NotNil(repoRow)
+	withdrawn.Store(false)
+	require.NoError(refresh())
+	matches, err = d.ListMergeRequests(ctx, approved)
+	require.NoError(err)
+	require.Len(matches, 1)
 	mrMerged.Store(true)
-	mergedMR, err := client.GetMergeRequest(ctx, platform.RepoRef{
-		Platform: repo.Platform, Host: repo.PlatformHost, Owner: repo.Owner,
-		Name: repo.Name, RepoPath: repo.RepoPath, Key: platform.RepositoryIDKey(42),
-	}, 8)
-	require.NoError(err)
-	_, err = d.UpsertMergeRequest(ctx, platformdb.DBMergeRequest(repoRow.ID, mergedMR))
-	require.NoError(err)
+	withdrawn.Store(true)
+	seedSyncer.RunOnce(ctx)
+	require.Empty(seedResults[0].Error)
 	storedMergedMR, err := d.GetMergeRequest(
 		ctx, "gitlab", "gitlab.example.com", "group", "project", 8,
 	)
 	require.NoError(err)
 	require.NotNil(storedMergedMR)
+	assert.Empty(storedMergedMR.ReviewDecision)
+	require.NotNil(storedMergedMR.ReviewDecisionObservedAt)
 	assert.Equal("merge-sha", storedMergedMR.MergeCommitSHA)
 
 	tx, err := d.ReadDB().BeginTx(ctx, nil)

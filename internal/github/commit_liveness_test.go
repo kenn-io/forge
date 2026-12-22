@@ -1102,7 +1102,6 @@ func TestCommitLivenessFinalizedByPeriodicCloseDetection(t *testing.T) {
 	require.NoError(err)
 	now := time.Date(2026, 8, 5, 12, 1, 0, 0, time.UTC)
 	providerMRID, err := fixture.database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
-		ReviewDecision:     "approved",
 		RepoID:             providerRepoID,
 		PlatformID:         101,
 		PlatformExternalID: "mr-1",
@@ -1164,10 +1163,6 @@ func TestCommitLivenessFinalizedByPeriodicCloseDetection(t *testing.T) {
 	require.NoError(syncer.fetchAndUpdateClosedMergeRequest(
 		t.Context(), provider, providerRepo, providerRepoID, 1, false,
 	))
-	closed, err := fixture.database.GetMergeRequestByRepoIDAndNumber(t.Context(), providerRepoID, 1)
-	require.NoError(err)
-	require.Empty(closed.ReviewDecision)
-	require.NotNil(closed.ReviewDecisionObservedAt)
 	assertLivenessCommitFlags(t, providerFixture, map[string]bool{
 		h.a1: true, h.a2: true, h.a3: true,
 	})

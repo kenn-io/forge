@@ -212,7 +212,7 @@ func MatchedRepoCount(
 	for _, repo := range tracked {
 		if !strings.EqualFold(spokeapi.RepoProvider(repo), provider) ||
 			!spokeapi.SamePlatformHost(repo.PlatformHost, host) ||
-			!strings.EqualFold(repo.Owner, raw.Owner) {
+			!ownerMatchesConfig(repo, raw) {
 			continue
 		}
 		if raw.HasNameGlob() {
@@ -432,7 +432,7 @@ func repoMatchesConfig(
 	if repoConfiguredPathMatches(repo, raw) {
 		return true
 	}
-	if !strings.EqualFold(repo.Owner, raw.Owner) {
+	if !ownerMatchesConfig(repo, raw) {
 		return false
 	}
 	if raw.HasNameGlob() {
@@ -444,6 +444,15 @@ func repoMatchesConfig(
 	}
 	return strings.EqualFold(spokeapi.TrackedRepoPath(repo), ConfigRepoPath(raw)) ||
 		strings.EqualFold(repo.Name, raw.Name)
+}
+
+// ownerMatchesConfig gives a wildcard entry the scope that discovery listed for
+// it. An entry that names one repository keeps its exact owner.
+func ownerMatchesConfig(repo ghclient.RepoRef, raw config.Repo) bool {
+	if raw.HasNameGlob() {
+		return ghclient.GlobOwnerMatches(platform.Kind(raw.PlatformOrDefault()), raw.Owner, repo.Owner)
+	}
+	return strings.EqualFold(repo.Owner, raw.Owner)
 }
 
 // repoMatchesConfigProvenance reports whether raw is the exact entry the

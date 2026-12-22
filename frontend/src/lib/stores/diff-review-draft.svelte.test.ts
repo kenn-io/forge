@@ -406,9 +406,8 @@ describe("createDiffReviewDraftStore", () => {
 
     store.publish("comment", "summary");
 
-    await vi.waitFor(() =>
-      expect(getFlash()).toMatchObject({ message: expect.stringContaining(detail), tone: "danger" }),
-    );
+    await vi.waitFor(() => expect(getFlash()?.message).toContain(detail));
+    expect(getFlash()?.tone).toBe("danger");
     expect(store.getComments()).toEqual([{ id: "kept", body: "kept" }]);
     expect(store.isSubmitting()).toBe(false);
   });

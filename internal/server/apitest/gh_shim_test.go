@@ -127,6 +127,7 @@ func TestGHShimServesExtendedPullAndIssueSchemas(t *testing.T) {
 		pr.HeadRepoCloneURL = "https://github.com/forker/widget.git"
 		pr.Additions = 14
 		pr.Deletions = 4
+		pr.AdditionsKnown, pr.DeletionsKnown = true, true
 		pr.FilesChanged = &filesChanged
 		pr.MergeCommitSHA = "ignored-test-merge"
 		pr.CreatedAt = now

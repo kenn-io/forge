@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -452,20 +453,23 @@ func githubSuggestionPlatformError(
 	}
 }
 
+const utf8BOM = "\ufeff"
+
 type reviewSuggestionEdit struct {
 	start       int
 	end         int
 	replacement []string
 }
 
+// applyReviewSuggestionEdits replaces the suggested lines and keeps every other
+// byte of content. Each replacement line takes the ending of the line it
+// replaces. Added lines and the last replacement line take the ending of the
+// last replaced line.
 func applyReviewSuggestionEdits(
 	content string,
 	suggestions []platform.ReviewSuggestion,
 ) (string, error) {
-	lines, newline, trailingNewline := splitGitHubSuggestionContent(content)
-	if lines == nil {
-		lines = []string{}
-	}
+	lines := slices.Collect(strings.Lines(content))
 	edits := make([]reviewSuggestionEdit, 0, len(suggestions))
 	for _, suggestion := range suggestions {
 		if strings.ToLower(strings.TrimSpace(suggestion.Range.Side)) != "right" {
@@ -501,33 +505,38 @@ func applyReviewSuggestionEdits(
 	}
 	for i := len(edits) - 1; i >= 0; i -= 1 {
 		edit := edits[i]
-		prefix := append([]string{}, lines[:edit.start-1]...)
-		prefix = append(prefix, edit.replacement...)
-		lines = append(prefix, lines[edit.end:]...)
+		last := len(edit.replacement) - 1
+		for j := range edit.replacement {
+			target := min(edit.start-1+j, edit.end-1)
+			if j == last {
+				target = edit.end - 1
+				if !strings.HasSuffix(lines[target], "\n") {
+					break
+				}
+			}
+			edit.replacement[j] += githubSuggestionLineEnding(lines[:target+1])
+		}
+		lines = slices.Replace(lines, edit.start-1, edit.end, edit.replacement...)
 	}
-	return joinGitHubSuggestionContent(lines, newline, trailingNewline), nil
+	next := strings.Join(lines, "")
+	if strings.HasPrefix(content, utf8BOM) && !strings.HasPrefix(next, utf8BOM) {
+		next = utf8BOM + next
+	}
+	return next, nil
 }
 
-func splitGitHubSuggestionContent(content string) ([]string, string, bool) {
-	newline := "\n"
-	if strings.Contains(content, "\r\n") {
-		newline = "\r\n"
-		content = strings.ReplaceAll(content, "\r\n", "\n")
+// githubSuggestionLineEnding returns the ending of the last line. A final line
+// without one uses the ending of the line before it.
+func githubSuggestionLineEnding(lines []string) string {
+	for _, line := range slices.Backward(lines) {
+		if strings.HasSuffix(line, "\r\n") {
+			return "\r\n"
+		}
+		if strings.HasSuffix(line, "\n") {
+			break
+		}
 	}
-	trailingNewline := strings.HasSuffix(content, "\n")
-	content = strings.TrimSuffix(content, "\n")
-	if content == "" {
-		return []string{}, newline, trailingNewline
-	}
-	return strings.Split(content, "\n"), newline, trailingNewline
-}
-
-func joinGitHubSuggestionContent(lines []string, newline string, trailingNewline bool) string {
-	content := strings.Join(lines, newline)
-	if trailingNewline && len(lines) > 0 {
-		content += newline
-	}
-	return content
+	return "\n"
 }
 
 func githubSuggestionReplacementLines(replacement string) []string {

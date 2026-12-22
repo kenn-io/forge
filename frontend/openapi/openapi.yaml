@@ -4516,6 +4516,34 @@ components:
         - cwd
         - hook_event_name
       type: object
+    HostCapacity:
+      additionalProperties: false
+      properties:
+        load1:
+          description: One-minute load average.
+          format: double
+          type: number
+        logicalCPUs:
+          description: Logical processors reported by the host OS.
+          format: int64
+          type: integer
+        memoryAvailableBytes:
+          description: Estimated available physical memory in bytes.
+          format: int64
+          minimum: 0
+          type: integer
+        memoryTotalBytes:
+          description: Total physical memory in bytes.
+          format: int64
+          minimum: 0
+          type: integer
+        sampledAt:
+          description: UTC source time.
+          format: date-time
+          type: string
+      required:
+        - sampledAt
+      type: object
     HostDiagnostic:
       additionalProperties: false
       properties:
@@ -4592,6 +4620,8 @@ components:
           type: string
         capabilities:
           $ref: "#/components/schemas/Capabilities"
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         configKey:
           type: string
         connectionState:
@@ -6951,6 +6981,8 @@ components:
           type: string
         capabilities:
           $ref: "#/components/schemas/Capabilities"
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         error:
           type: string
         federationRole:
@@ -8423,6 +8455,8 @@ components:
     RawHost:
       additionalProperties: false
       properties:
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         hostname:
           type: string
         lastSeenAt:

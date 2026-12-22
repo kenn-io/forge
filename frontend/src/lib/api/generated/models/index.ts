@@ -506,6 +506,7 @@ export * from "./gitStatusEntry.ts";
 export * from "./gitStatusResponse.ts";
 export * from "./hit.ts";
 export * from "./hookEvent.ts";
+export * from "./hostCapacity.ts";
 export * from "./hostDiagnostic.ts";
 export * from "./hostOperationAvailability.ts";
 export * from "./hostRuntimeSession.ts";

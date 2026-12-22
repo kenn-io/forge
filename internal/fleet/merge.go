@@ -71,6 +71,7 @@ func neutralLocalHost(raw RawSnapshot, role Role) NeutralHost {
 	}
 	return NeutralHost{
 		NodeID: raw.NodeID, FederationRole: role, Name: name,
+		Capacity: raw.Host.Capacity,
 		Hostname: raw.Host.Hostname, BaseURL: raw.BaseURL,
 		Platform:  raw.Host.Platform,
 		Reachable: true, PlatformAuthenticated: raw.PlatformAuthenticated,
@@ -104,6 +105,10 @@ func neutralMemberHost(member PeerResult) NeutralHost {
 	}
 	if member.Raw == nil {
 		return host
+	}
+	// Duplicate and mismatched members arrive here unreachable with a payload.
+	if member.Reachable {
+		host.Capacity = member.Raw.Host.Capacity.Usable()
 	}
 	host.Platform = member.Raw.Host.Platform
 	host.Hostname = member.Raw.Host.Hostname

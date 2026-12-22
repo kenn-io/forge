@@ -47,6 +47,10 @@ export const schemaConstraints = {
     settled_generation: { minimum: 0 },
     successful_generation: { minimum: 0 },
   },
+  HostCapacity: {
+    memoryAvailableBytes: { minimum: 0 },
+    memoryTotalBytes: { minimum: 0 },
+  },
   ItemIdentity: {
     number: { minimum: 1 },
   },

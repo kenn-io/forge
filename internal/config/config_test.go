@@ -4108,9 +4108,10 @@ func TestSaveRoundTripsFleet(t *testing.T) {
 		Activity:       Activity{ViewMode: "threaded", TimeRange: "7d"},
 		API:            API{RequireAuth: true},
 		Fleet: Fleet{
-			Enabled: true,
-			Role:    FleetRoleSpoke,
-			BaseURL: "https://spoke.test:8443",
+			Enabled:            true,
+			ReportHostCapacity: true,
+			Role:               FleetRoleSpoke,
+			BaseURL:            "https://spoke.test:8443",
 			Hub: &FleetHub{
 				NodeID:  "0123456789abcdef0123456789abcdef",
 				Name:    "Studio",
@@ -4125,6 +4126,7 @@ func TestSaveRoundTripsFleet(t *testing.T) {
 	reloaded, err := Load(path)
 	require.NoError(t, err)
 	assert.True(reloaded.Fleet.Enabled)
+	assert.True(reloaded.Fleet.ReportHostCapacity)
 	assert.Equal(FleetRoleSpoke, reloaded.Fleet.RoleOrDefault())
 	assert.Equal("https://spoke.test:8443", reloaded.Fleet.BaseURL)
 	assert.Equal(cfg.Fleet.Hub, reloaded.Fleet.Hub)

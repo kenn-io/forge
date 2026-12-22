@@ -2,7 +2,7 @@
 type: Guide
 title: "Commands"
 description: "Find command help and set up local embeddings, agent integration, and other CLI features."
-generated: { by: human:rodboev, at: "2026-12-17T03:59:42Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:22:27Z" }
 ---
 
 # Commands
@@ -154,6 +154,16 @@ For normal configuration changes, use Settings in the app or edit your TOML
 file.
 
 ## Set up and manage a fleet
+
+See what this machine can run and what is already running, or add its peers:
+
+```sh
+kenn-forge fleet capacity
+kenn-forge fleet capacity --include-peers --json
+```
+
+See [Check workload and host readings](federated-fleet.md#check-workload-and-host-readings)
+for what the columns mean and how a machine shares its CPU, load and memory.
 
 Configure a hub or spoke and manage fleet enrollment:
 

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"maps"
 	"reflect"
@@ -102,7 +103,7 @@ func field(t table, key string) any {
 
 func rowRepo(t table) Repo {
 	get := func(k string) string { v, _ := field(t, k).(string); return v }
-	return Repo{Platform: get("platform"), PlatformHost: get("platform_host"), RepoPath: get("repo_path"), Owner: get("owner"), Name: get("name")}
+	return Repo{Platform: cmp.Or(get("platform"), get("provider")), PlatformHost: get("platform_host"), RepoPath: get("repo_path"), Owner: get("owner"), Name: get("name")}
 }
 
 func sameRepository(a, b table) bool {

@@ -136,15 +136,22 @@ func TestRuntimeWinningInputValidation(t *testing.T) {
 }
 
 func TestSaveWithoutRuntimeOverlaysPreservesMalformedFile(t *testing.T) {
-	path := runtimeConfigFile(t, "")
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, []byte(`port="invalid"`), 0o600))
-	cfg.AirplaneMode = true
-	require.Error(t, cfg.Save(path))
-	saved, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, `port="invalid"`, string(saved))
+	for _, tc := range []struct{ key, input string }{
+		{"port", `port="invalid"`},
+		{"local_embeddings", "local_embeddings='bad'\n"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			path := runtimeConfigFile(t, "")
+			cfg, err := Load(path)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, []byte(tc.input), 0o600))
+			cfg.AirplaneMode = true
+			require.ErrorContains(t, cfg.Save(path), tc.key)
+			saved, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.input, string(saved))
+		})
+	}
 }
 
 func TestRoborevAuthKeyValidation(t *testing.T) {

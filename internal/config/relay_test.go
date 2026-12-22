@@ -140,27 +140,36 @@ owners = ["widgets", "gadgets"]
 }
 
 func TestLoadOrCreateUpgradesLegacyRelayTable(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	t.Setenv("KENN_FORGE_HOME", t.TempDir())
-	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(os.WriteFile(path, []byte("[relay] # private relay\nurl = \"https://relay.example.com/\"\n"), 0o600))
+	const terminal = "terminal = {\n font_size=12,\n}\n"
+	for _, tc := range []struct{ name, input, want string }{
+		{"header comment", "[relay] # private relay\nurl = \"https://relay.example.com/\"", "[[relay]]"},
+		{"value comment", "[relay]\nurl='https://relay.example.com' # private relay", "[[relay]]"},
+		{"dotted", "relay.url='https://relay.example.com' # private relay", "[[relay]]"},
+		{"inline", "relay={url='https://relay.example.com'} # private relay", "relay=[{"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			t.Setenv("KENN_FORGE_HOME", t.TempDir())
+			path := writeConfig(t, terminal+tc.input+"\n")
+			cfg, err := LoadOrCreate(path)
+			require.NoError(err)
+			assert.Equal([]Relay{{URL: "https://relay.example.com"}}, cfg.Relays)
+			assert.False(cfg.upgradedRelay)
 
-	cfg, err := LoadOrCreate(path)
-	require.NoError(err)
-	assert.Equal([]Relay{{URL: "https://relay.example.com"}}, cfg.Relays)
-	assert.False(cfg.upgradedRelay)
+			saved, err := os.ReadFile(path)
+			require.NoError(err)
+			assert.Contains(string(saved), terminal)
+			assert.Contains(string(saved), "# private relay")
+			assert.Contains(string(saved), tc.want)
+			assert.NotContains(string(saved), "\n[relay]\n")
 
-	saved, err := os.ReadFile(path)
-	require.NoError(err)
-	assert.Contains(string(saved), "# private relay")
-	assert.Contains(string(saved), "[[relay]]")
-	assert.NotContains(string(saved), "\n[relay]\n")
-
-	reloaded, err := Load(path)
-	require.NoError(err)
-	assert.False(reloaded.upgradedRelay, "the saved file already uses [[relay]]")
-	assert.Equal(cfg.Relays, reloaded.Relays)
+			reloaded, err := Load(path)
+			require.NoError(err)
+			assert.False(reloaded.upgradedRelay)
+			assert.Equal(cfg.Relays, reloaded.Relays)
+		})
+	}
 }
 
 func TestLoadOrCreateDropsDisabledLegacyRelayTable(t *testing.T) {

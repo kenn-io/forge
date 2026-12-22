@@ -27,6 +27,7 @@
     GitStatusResponse,
     TreeNode,
     Folder,
+    DocsFile,
   } from "../../api/docs/types";
   import PublishDocsDialog from "./PublishDocsDialog.svelte";
   import { buildFolderIndex, type FolderIndex } from "../../api/docs/folderLinks";
@@ -137,7 +138,9 @@
   let docExecution: AppExecution<void, never> | undefined;
   let editorExecution: AppExecution<void, never> | undefined;
 
-  let docContent: string | null = $state(null);
+  const NOT_UTF8 = "This file isn't UTF-8. Convert it to UTF-8 before editing.";
+  let docFile = $state<DocsFile | null>(null);
+  let docContent = $derived(docFile?.content ?? null);
   // Identifies which (folder, doc) the current docContent belongs to.
   // beginEdit / saveEdit refuse to fire when this doesn't match the
   // live route, so a slow read can't smuggle the previous file's body
@@ -234,11 +237,9 @@
   let currentRouteKey = $derived(docKey(route.folder, route.doc));
   // The route has moved on but the edit still holds the pane.
   let editHeld = $derived(editing && docKey(shown.folder, shown.doc) !== currentRouteKey);
-  // A preview with replacement characters may be lossy, so saving it could
-  // destroy the original bytes even after the file is converted.
-  let editReady = $derived(
-    docContent !== null && docContentKey === currentRouteKey && !loadingDoc && !docContent.includes("\uFFFD"),
-  );
+  // A file that isn't UTF-8 loses bytes in the preview, so saving that text
+  // could destroy them even after the file is converted.
+  let editReady = $derived(docFile?.valid_utf8 === true && docContentKey === currentRouteKey && !loadingDoc);
 
   interface TreeReconciliation {
     readonly value: TreeNode | null;
@@ -252,7 +253,7 @@
 
   interface DocumentReconciliation {
     readonly path: string;
-    readonly value: string | null;
+    readonly value: DocsFile | null;
     readonly error: DocsRequestError | null;
   }
 
@@ -442,7 +443,7 @@
     // Clear the previous doc immediately so a slow load doesn't render
     // stale content under the new route, and so beginEdit can't capture
     // the previous body until the new content lands.
-    docContent = null;
+    docFile = null;
     docContentKey = null;
     docError = null;
     headings = [];
@@ -576,12 +577,12 @@
   function applyDocumentReconciliation(folderID: string, reconciliation: DocumentReconciliation): void {
     if (route.folder !== folderID || route.doc !== reconciliation.path || editing) return;
     if (reconciliation.error !== null) {
-      docContent = null;
+      docFile = null;
       docContentKey = null;
       docError = reconciliation.error.message || "Failed to load document";
       return;
     }
-    docContent = reconciliation.value;
+    docFile = reconciliation.value;
     docContentKey = docKey(folderID, reconciliation.path);
     docError = null;
   }
@@ -714,14 +715,14 @@
           onFailure: (failure) =>
             Effect.sync(() => {
               if (!isCurrent()) return;
-              docContent = null;
+              docFile = null;
               docContentKey = null;
               docError = failure.message || "Failed to load document";
             }),
-          onSuccess: (content) =>
+          onSuccess: (file) =>
             Effect.sync(() => {
               if (!isCurrent()) return;
-              docContent = content;
+              docFile = file;
               docContentKey = requestedKey;
             }),
         }),
@@ -869,10 +870,10 @@
               requestedAPI.writeFile(target.folder, target.doc, value, signal),
             ).pipe(
               // The file holds this text now, even if reading it back fails.
-              Effect.tap(() => Effect.sync(() => (docContent = value))),
+              Effect.tap(() => Effect.sync(() => (docFile = { content: value, valid_utf8: true }))),
             ),
             readDoc(target.folder, target.doc, requestedAPI, docsMutationOwner),
-            (content) => (content === value ? Option.some(undefined) : Option.none()),
+            (file) => (file.content === value ? Option.some(undefined) : Option.none()),
           );
         }),
       ),
@@ -884,7 +885,7 @@
           // Neither the write's response nor the confirming read arrived, so
           // the file may hold either text.
           if (failure instanceof DocsMutationStateUncertainError && failure.requestFailure !== null) {
-            docContent = null;
+            docFile = null;
           }
           const message = describeFileError(failure, "Failed to save");
           if (isFileInputError(failure)) saveError = message;
@@ -894,10 +895,10 @@
           if (editTarget?.folder !== target.folder || editTarget.doc !== target.doc) return;
           if (editorDraft !== submittedDraft) {
             // Text typed after Save is not in the file yet, so keep editing it.
-            docContent = value;
+            docFile = { content: value, valid_utf8: true };
             return;
           }
-          docContent = outcome.snapshot;
+          docFile = outcome.snapshot;
           editing = false;
           editTarget = null;
         },
@@ -1245,7 +1246,7 @@
     }
     if (err instanceof DocsRequestError) {
       if (err.code === "already_exists") return "A file with that name already exists.";
-      if (err.code === "invalid_utf8") return "Convert this file to UTF-8 before saving.";
+      if (err.code === "invalid_utf8") return NOT_UTF8;
       if (err.code === "unsupported_extension") return "Only .md files are supported.";
       if (err.code === "outside_folder") return "That path isn't allowed.";
       return err.message || fallback;
@@ -1643,6 +1644,9 @@
             {/if}
             {#if saveError}
               <span class="save-error" role="status">{saveError}</span>
+            {/if}
+            {#if !editing && docFile?.valid_utf8 === false && docContentKey === currentRouteKey}
+              <span class="save-error" role="status">{NOT_UTF8}</span>
             {/if}
             {#if editing}
               <button

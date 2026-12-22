@@ -143,7 +143,7 @@ describe("DocsWorkspace", () => {
     const readFile = vi.fn((folderID: string, relPath: string, signal?: AbortSignal) => {
       if (folderID === "notes") {
         obsoleteSignal = signal;
-        return new Promise<string>(() => {});
+        return new Promise<Awaited<ReturnType<typeof backend.readFile>>>(() => {});
       }
       return backend.readFile(folderID, relPath);
     });
@@ -329,18 +329,22 @@ describe("DocsWorkspace", () => {
     expect(screen.getByRole("heading", { name: /Welcome to Notes/ })).toBeTruthy();
   });
 
-  test("edit is disabled for a lossy preview until a fresh read returns clean text", async () => {
+  test("edit is disabled with a reason until the note reads as UTF-8", async () => {
     const backend = createMockDocsBackend();
-    let content = "# J\uFFFDrg";
-    const api = { ...backend, readFile: vi.fn(async () => content) };
+    const reason = "This file isn't UTF-8. Convert it to UTF-8 before editing.";
+    let file = { content: "# J\uFFFDrg", valid_utf8: false };
+    const api = { ...backend, readFile: vi.fn(async () => file) };
     const route: DocsRoute = { mode: "docs", folder: "notes", doc: "README.md" };
     const { rerender } = render(DocsWorkspace, { props: { route, onRouteChange: vi.fn(), api } });
     await waitFor(() => expect(screen.getByRole("heading", { name: "J\uFFFDrg" })).toBeTruthy());
     expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(true);
-    content = "# Jörg";
+    expect(screen.getByText(reason)).toBeTruthy();
+    // A UTF-8 note may hold a literal replacement character.
+    file = { content: "# Jörg \uFFFD", valid_utf8: true };
     await rerender({ route: { ...route, doc: "projects.md" } });
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Jörg" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Jörg \uFFFD" })).toBeTruthy());
     expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByText(reason)).toBeNull();
   });
 
   test("finishes saving when the write response is lost but the document read confirms the content", async () => {
@@ -363,6 +367,26 @@ describe("DocsWorkspace", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy());
+  });
+
+  test("says why a save was refused for a file that stopped being UTF-8", async () => {
+    const backend = createMockDocsBackend();
+    const writeFile = vi.fn(async () => {
+      throw Object.assign(new Error("file contains invalid UTF-8"), { status: 409, code: "invalid_utf8" });
+    });
+    render(DocsWorkspace, {
+      props: {
+        route: { mode: "docs", folder: "notes", doc: "README.md" },
+        onRouteChange: vi.fn(),
+        api: { ...backend, writeFile },
+      },
+    });
+    await screen.findByRole("heading", { name: /Welcome to Notes/ });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("This file isn't UTF-8. Convert it to UTF-8 before editing.")).toBeTruthy();
   });
 
   test("Add folder action opens the AddFolderDialog", async () => {

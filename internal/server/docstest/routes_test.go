@@ -425,6 +425,26 @@ func TestDocsFileEndpointReadsAndWritesMarkdown(t *testing.T) {
 	assert.Equal("# Updated\n", string(got))
 }
 
+func TestDocsFileEndpointReportsUTF8Validity(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, root := setupDocsRouteServer(t)
+	target := filepath.Join(root, "notes/ideas.md")
+
+	for _, tc := range []struct {
+		bytes string
+		valid string
+	}{
+		{"Caf\xe9", `"valid_utf8":false`},
+		{"Caf\uFFFD", `"valid_utf8":true`},
+	} {
+		require.NoError(os.WriteFile(target, []byte(tc.bytes), 0o644))
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/folders/notes/file?path=notes/ideas.md", nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		require.Contains(rr.Body.String(), tc.valid)
+	}
+}
+
 func TestDocsSearchEndpointsReturnArrays(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

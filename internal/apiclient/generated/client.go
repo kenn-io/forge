@@ -72730,9 +72730,10 @@ type DocsGitPublishInputBody struct {
 
 type DocsReadFileOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema  *string `json:"$schema,omitempty"`
-	Content string  `json:"content"`
-	RelPath string  `json:"rel_path"`
+	Schema    *string `json:"$schema,omitempty"`
+	Content   string  `json:"content"`
+	RelPath   string  `json:"rel_path"`
+	ValidUTF8 bool    `json:"valid_utf8"`
 }
 
 type DocsRenameFileInputBody struct {

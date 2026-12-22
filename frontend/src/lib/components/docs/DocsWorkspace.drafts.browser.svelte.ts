@@ -102,7 +102,7 @@ async function type(keys: string): Promise<void> {
 async function markdownFiles(backend: DocsAPI, folderID: string): Promise<Record<string, string>> {
   const paths = flattenTreePaths(await backend.tree(folderID));
   return Object.fromEntries(
-    await Promise.all(paths.map(async (path) => [path, await backend.readFile(folderID, path)] as const)),
+    await Promise.all(paths.map(async (path) => [path, (await backend.readFile(folderID, path)).content] as const)),
   );
 }
 
@@ -130,7 +130,7 @@ describe("docs drafts (browser)", () => {
     await expect.element(button("Save")).toBeEnabled();
     expect(editorText()).toBe("First. Second. Notes body.");
     expect(shownPath()).toBe("README.md *");
-    expect(await backend.readFile("notes", "README.md")).toBe("First. Notes body.");
+    expect((await backend.readFile("notes", "README.md")).content).toBe("First. Notes body.");
 
     // The first save is the new clean baseline: undoing back to it leaves nothing to save.
     await type("{Backspace}".repeat("Second. ".length));
@@ -142,7 +142,7 @@ describe("docs drafts (browser)", () => {
 
     await expect.element(page.getByText("First. Third. Notes body.")).toBeVisible();
     await expect.element(button("Edit")).toBeEnabled();
-    expect(await backend.readFile("notes", "README.md")).toBe("First. Third. Notes body.");
+    expect((await backend.readFile("notes", "README.md")).content).toBe("First. Third. Notes body.");
   });
 
   it("keeps text typed during a save that fails and lets it be saved again", async () => {
@@ -158,13 +158,13 @@ describe("docs drafts (browser)", () => {
 
     await expect.element(button("Save")).toBeEnabled();
     expect(editorText()).toBe("First. Second. Notes body.");
-    expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
+    expect((await backend.readFile("notes", "README.md")).content).toBe("Notes body.");
 
     await button("Save").click();
     await expect.poll(() => pending.length).toBe(2);
     pending[1]!.resolve();
     await expect.element(button("Edit")).toBeEnabled();
-    expect(await backend.readFile("notes", "README.md")).toBe("First. Second. Notes body.");
+    expect((await backend.readFile("notes", "README.md")).content).toBe("First. Second. Notes body.");
   });
 
   it("ignores Escape while a save is running", async () => {
@@ -208,8 +208,8 @@ describe("docs drafts (browser)", () => {
 
     await expect.element(page.getByText("Engineering body.")).toBeVisible();
     await expect.poll(shownPath).toBe("README.md");
-    expect(await backend.readFile("notes", "README.md")).toBe("First. Second. Notes body.");
-    expect(await backend.readFile("engineering", "README.md")).toBe("Engineering body.");
+    expect((await backend.readFile("notes", "README.md")).content).toBe("First. Second. Notes body.");
+    expect((await backend.readFile("engineering", "README.md")).content).toBe("Engineering body.");
   });
 
   it("opens the other folder and writes nothing when the held draft is cancelled", async () => {
@@ -223,8 +223,8 @@ describe("docs drafts (browser)", () => {
     await button("Cancel").click();
 
     await expect.element(page.getByText("Engineering body.")).toBeVisible();
-    expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
-    expect(await backend.readFile("engineering", "README.md")).toBe("Engineering body.");
+    expect((await backend.readFile("notes", "README.md")).content).toBe("Notes body.");
+    expect((await backend.readFile("engineering", "README.md")).content).toBe("Engineering body.");
   });
 
   it("names the draft's own file while another document in the folder waits", async () => {
@@ -290,7 +290,7 @@ describe("docs drafts (browser)", () => {
       await expect.element(button("Save")).toBeEnabled();
       await expect.element(page.getByText(unsavedNotice)).toBeVisible();
       expect(editorText()).toBe("Notes body.");
-      expect(await backend.readFile("notes", "README.md")).toBe("First. Notes body.");
+      expect((await backend.readFile("notes", "README.md")).content).toBe("First. Notes body.");
 
       network.responsesLost = false;
       network.readsFail = false;
@@ -298,7 +298,7 @@ describe("docs drafts (browser)", () => {
       await expect.poll(() => pending.length).toBe(2);
       pending[1]!.resolve();
       await expect.element(page.getByText("Inbox body.")).toBeVisible();
-      expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
+      expect((await backend.readFile("notes", "README.md")).content).toBe("Notes body.");
     },
   );
 

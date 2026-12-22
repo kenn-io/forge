@@ -7,4 +7,5 @@ export interface DocsReadFileOutputBody {
   readonly $schema?: string;
   content: string;
   rel_path: string;
+  valid_utf8: boolean;
 }

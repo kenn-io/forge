@@ -17,6 +17,7 @@ import type {
   BrowseResponse,
   CrossFolderSearchHit,
   CrossFolderSearchResponse,
+  DocsFile,
   GitChangesResponse,
   GitFileStatus,
   GitPublishChange,
@@ -51,7 +52,7 @@ export interface DocsAPI {
   // server). Used by the add-folder folder picker.
   browseDirectories(path?: string, signal?: AbortSignal): Promise<BrowseResponse>;
   tree(folderID: string, signal?: AbortSignal): Promise<TreeNode>;
-  readFile(folderID: string, relPath: string, signal?: AbortSignal): Promise<string>;
+  readFile(folderID: string, relPath: string, signal?: AbortSignal): Promise<DocsFile>;
   writeFile(folderID: string, relPath: string, content: string, signal?: AbortSignal): Promise<void>;
   // Create a new file. Throws DocsAPIError with status 409 / code
   // "already_exists" if the destination is in use.
@@ -170,10 +171,9 @@ export function createDocsAPI(options: DocsAPIClientOptions = {}): DocsAPI {
       return normalizeTree(data);
     },
     async readFile(folderID, relPath, signal) {
-      const data = await request(() =>
+      return await request(() =>
         api.DocsService.readDocsFile({ id: folderID }, { path: relPath }, generatedOptions(signal)),
       );
-      return data.content;
     },
     async writeFile(folderID, relPath, content, signal) {
       await request(() =>

@@ -293,3 +293,78 @@ func BenchmarkActivityInvolvesMeHotPullRequest(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkListsByWorkspaceActivity reads the first page of both lists when
+// workspace times change the order. The time must not grow with items times
+// workspaces.
+func BenchmarkListsByWorkspaceActivity(b *testing.B) {
+	const items, page = 512, 25
+	path := seedHotReadDatabase(b, 1, items, 0)
+	d, err := Open(path)
+	require.NoError(b, err)
+	b.Cleanup(func() { require.NoError(b, d.Close()) })
+	ctx := b.Context()
+	repos, err := d.ListRepos(ctx)
+	require.NoError(b, err)
+	require.Len(b, repos, 1)
+	repoID := repos[0].ID
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for number := 1; number <= items; number++ {
+		issue := testIssue(repoID, number)
+		issue.LastActivityAt = base.Add(time.Duration(number) * time.Minute)
+		_, err := d.UpsertIssue(ctx, issue)
+		require.NoError(b, err)
+	}
+	require.NoError(b, d.Optimize(ctx))
+
+	lists := []struct {
+		name string
+		read func(overrides []ItemActivityOverride) ([]int, error)
+	}{
+		{name: "issues", read: func(overrides []ItemActivityOverride) ([]int, error) {
+			rows, err := d.ListIssues(ctx, ListIssuesOpts{State: "all", Limit: page, WorkspaceActivity: overrides})
+			numbers := make([]int, 0, len(rows))
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			return numbers, err
+		}},
+		{name: "pulls", read: func(overrides []ItemActivityOverride) ([]int, error) {
+			rows, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "all", Limit: page, WorkspaceActivity: overrides})
+			numbers := make([]int, 0, len(rows))
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			return numbers, err
+		}},
+	}
+	for _, list := range lists {
+		for _, workspaces := range []int{0, 1, 16, 128} {
+			b.Run(fmt.Sprintf("%s/%d", list.name, workspaces), func(b *testing.B) {
+				// The oldest items get the newest workspace times, so they lead the page.
+				overrides := make([]ItemActivityOverride, 0, workspaces)
+				for i := range workspaces {
+					overrides = append(overrides, ItemActivityOverride{
+						RepoID: repoID, ItemNumber: i + 1, ActivityAt: base.AddDate(1, 0, 0).Add(-time.Duration(i) * time.Minute),
+					})
+				}
+				want := make([]int, 0, page)
+				for i := range page {
+					if i < workspaces {
+						want = append(want, i+1)
+					} else {
+						want = append(want, items-(i-workspaces))
+					}
+				}
+				got, err := list.read(overrides)
+				require.NoError(b, err)
+				require.Equal(b, want, got)
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := list.read(overrides)
+					require.NoError(b, err)
+				}
+			})
+		}
+	}
+}

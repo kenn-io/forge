@@ -22,8 +22,6 @@ import (
 )
 
 func TestGitLabIssueStateChangeKeepsTheProviderCloser(t *testing.T) {
-	t.Parallel()
-
 	type closure struct {
 		author string
 		at     time.Time

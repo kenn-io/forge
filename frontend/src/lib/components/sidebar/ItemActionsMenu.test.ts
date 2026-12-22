@@ -235,6 +235,34 @@ describe("ItemActionsMenu with a mixed selection", () => {
     expect(deletedWorkspaces()).toEqual({ 42: undefined, 43: undefined });
   });
 
+  // Forge ignores a second request while its own merge waits for CI, so the
+  // dialog could not keep a promise about that pull request's workspace.
+  it("leaves out a pull request that Forge already merges after CI", async () => {
+    getWorkspace.mockResolvedValue({ commits_not_in_pr_head: 2 });
+    const waiting = pullWithWorkspace(43);
+    Object.assign(waiting.item, { CIStatus: "pending", deferred_merge_pending: true });
+    renderMenu([pullWithWorkspace(42), waiting]);
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Merge 1 of 2 PRs..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge 1 PR?" });
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toContain("2 commits"));
+    expect(dialog.textContent).not.toContain("#43");
+  });
+
+  it.each([
+    { state: "Forge's merge waits for CI", row: { CIStatus: "pending" }, reason: "Merges after CI" },
+    // The provider's auto-merge takes the workspace choice of a repeated request.
+    { state: "auto-merge is on", row: { CIStatus: "pending", auto_merge_enabled: true }, reason: null },
+    // With CI done the merge runs now and replaces the one that waited.
+    { state: "CI has finished", row: { CIStatus: "success", CIChecksJSON: "[]" }, reason: null },
+  ])("offers a merge again only when it takes effect: $state", ({ row, reason }) => {
+    renderMenu([{ kind: "pull", item: { ...pullOnGitHub, deferred_merge_pending: true, ...row } }]);
+
+    const merge = screen.getByRole("menuitem", { name: /^Merge PR/ });
+    expect(merge.getAttribute("aria-disabled") === "true" || merge.hasAttribute("disabled")).toBe(reason !== null);
+    if (reason) expect(merge.textContent).toContain(reason);
+  });
+
   it("says when a repository's merge settings could not load instead of loading forever", async () => {
     const failure = {
       type: "about:blank",

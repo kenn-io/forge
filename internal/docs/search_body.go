@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"unicode"
+
+	"golang.org/x/text/cases"
 )
 
 // Hard limits enforced by the body scanner. Constants so tests can
@@ -53,14 +54,14 @@ type BodyHit struct {
 }
 
 // scanBody opens absPath and returns the first matching line for the
-// lowercased query, plus an aggregate score. A non-empty warning
+// folded query, plus an aggregate score. A non-empty warning
 // indicates a recoverable per-file condition (oversize, token-too-long)
 // that callers should surface to the user.
 //
-// query MUST already be lowercased - scanBody does the case-folding on
-// the file side only.
-func scanBody(absPath, lowerQuery string) (BodyHit, string, error) {
-	if lowerQuery == "" {
+// foldedQuery MUST already be folded with foldCase - scanBody does the
+// case-folding on the file side only.
+func scanBody(absPath, foldedQuery string) (BodyHit, string, error) {
+	if foldedQuery == "" {
 		return BodyHit{}, "", nil
 	}
 	info, err := os.Stat(absPath)
@@ -88,14 +89,14 @@ func scanBody(absPath, lowerQuery string) (BodyHit, string, error) {
 	for scanner.Scan() {
 		line++
 		text := scanner.Text()
-		if !containsFold(text, lowerQuery) {
+		if !containsFold(text, foldedQuery) {
 			continue
 		}
 		matched++
 		if matched > 1 {
 			continue
 		}
-		first = BodyHit{Line: line, Snippet: buildSnippet(text, lowerQuery)}
+		first = BodyHit{Line: line, Snippet: buildSnippet(text, foldedQuery)}
 	}
 	if err := scanner.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
@@ -110,17 +111,24 @@ func scanBody(absPath, lowerQuery string) (BodyHit, string, error) {
 	return first, "", nil
 }
 
-// containsFold reports whether text contains lowerQuery, case-insensitively.
-func containsFold(text, lowerQuery string) bool {
-	return strings.Contains(strings.ToLower(text), lowerQuery)
+// foldCase folds text for case-insensitive comparison, one character at a time, so σ equals ς
+// and ß equals ss. Unicode folding alone turns İ into i plus a combining dot, which "istanbul"
+// would not match, so text is lowercased first.
+func foldCase(text string) string {
+	return cases.Fold().String(strings.ToLower(text))
+}
+
+// containsFold reports whether text contains foldedQuery, case-insensitively.
+func containsFold(text, foldedQuery string) bool {
+	return strings.Contains(foldCase(text), foldedQuery)
 }
 
 // buildSnippet produces a code-point-windowed view of text centered on
 // the first match. Match offsets are code-point indices relative to
 // the returned Snippet.Text, so the frontend can render <mark> spans
 // via Array.from(text) without byte/rune misalignment.
-func buildSnippet(text, lowerQuery string) BodySnippet {
-	matches := findRuneMatches(text, lowerQuery)
+func buildSnippet(text, foldedQuery string) BodySnippet {
+	matches := findRuneMatches(text, foldedQuery)
 	runes := []rune(text)
 	if len(runes) <= MaxSnippetRunes || len(matches) == 0 {
 		return BodySnippet{Text: text, Matches: matches}
@@ -147,32 +155,37 @@ func buildSnippet(text, lowerQuery string) BodySnippet {
 	return BodySnippet{Text: snipText, Matches: adjusted}
 }
 
-// findRuneMatches walks text by rune and returns all positions where a
-// case-folded match for lowerQuery begins. Offsets are code-point
-// indices, not byte indices, so the frontend doesn't have to deal with
-// Go's mixed byte/rune model.
-func findRuneMatches(text, lowerQuery string) []SnippetRange {
-	textRunes := []rune(text)
-	queryRunes := []rune(lowerQuery)
-	if len(queryRunes) == 0 || len(textRunes) < len(queryRunes) {
+// findRuneMatches returns the positions in text whose folded form contains
+// foldedQuery. Offsets are code-point indices, not byte indices, so the
+// frontend doesn't have to deal with Go's mixed byte/rune model. A character
+// that folds to several is marked whole when the match covers part of it.
+func findRuneMatches(text, foldedQuery string) []SnippetRange {
+	if foldedQuery == "" {
 		return nil
 	}
-	var out []SnippetRange
-	i := 0
-	for i+len(queryRunes) <= len(textRunes) {
-		ok := true
-		for j, qr := range queryRunes {
-			if unicode.ToLower(textRunes[i+j]) != qr {
-				ok = false
-				break
-			}
+	var b strings.Builder
+	// source[i] is the code point of text that byte i of the folded text came from.
+	source := make([]int, 0, len(text))
+	for i, r := range []rune(text) {
+		b.WriteString(foldCase(string(r)))
+		for len(source) < b.Len() {
+			source = append(source, i)
 		}
-		if ok {
-			out = append(out, SnippetRange{Start: i, End: i + len(queryRunes)})
-			i += len(queryRunes)
-			continue
-		}
-		i++
 	}
-	return out
+	folded := b.String()
+	var out []SnippetRange
+	at := 0
+	for {
+		offset := strings.Index(folded[at:], foldedQuery)
+		if offset < 0 {
+			return out
+		}
+		start := at + offset
+		at = start + len(foldedQuery)
+		end := source[at-1] + 1
+		out = append(out, SnippetRange{Start: source[start], End: end})
+		for at < len(source) && source[at] < end {
+			at++
+		}
+	}
 }

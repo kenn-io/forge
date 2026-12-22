@@ -437,10 +437,6 @@ func parseCursorTime(value string) time.Time {
 	return parsed
 }
 
-// collectTransportPages drains a numeric-page transport list through the
-// bounded neutral collector, so every whole-dataset read shares one
-// cycle-guarded, page-capped drain instead of a hand-rolled loop. Transport
-// errors surface unmapped; callers apply their own error mapping.
 // NextReviewPage returns the page after a review list response, or 0. Gitea and
 // Forgejo send a total but no Link header for reviews, so the SDKs report no next
 // page. They hide other people's drafts after paging, so a page can be short and
@@ -454,6 +450,10 @@ func NextReviewPage(header http.Header, page, count int) int {
 	return page + 1
 }
 
+// collectTransportPages drains a numeric-page transport list through the
+// bounded neutral collector, so every whole-dataset read shares one
+// cycle-guarded, page-capped drain instead of a hand-rolled loop. Transport
+// errors surface unmapped; callers apply their own error mapping.
 func collectTransportPages[T any](
 	ctx context.Context,
 	fetch func(context.Context, PageOptions) ([]T, Page, error),

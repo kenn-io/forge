@@ -707,7 +707,9 @@ func TestSpokeUsesHubStateAndAuthorForLocalWorkspaceSubjects(t *testing.T) {
 // spoke's workspace rows follow the hub's rows and titles, not its own copies.
 func TestSpokeWorkspaceActivityFollowsHubSearchAndTitles(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	hub, hubDatabase, _ := setupTestServer(t)
+	hub, hubDatabase, _ := setupTestServerWithMock(t, &serverfake.MockGH{
+		AuthenticatedViewerLoginFn: func(context.Context) (string, error) { return "viewer", nil },
+	})
 	now := time.Now().UTC().Truncate(time.Second)
 	old := now.AddDate(0, 0, -30)
 	// Pull requests 7 and 8 have a recent matching comment. Pull request 9 and
@@ -728,6 +730,9 @@ func TestSpokeWorkspaceActivityFollowsHubSearchAndTitles(t *testing.T) {
 	hubRepo, err := hubDatabase.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
 	require.NoError(t, err)
 	require.NotNil(t, hubRepo)
+	assigned, err := hubDatabase.GetMergeRequestByRepoIDAndNumber(t.Context(), hubRepo.ID, 8)
+	require.NoError(t, err)
+	require.NoError(t, hubDatabase.UpdateMergeRequestAssignees(t.Context(), hubRepo.ID, assigned.ID, []string{"viewer"}))
 	_, err = hubDatabase.UpsertIssue(t.Context(), &db.Issue{
 		RepoID: hubRepo.ID, PlatformID: 10000, Number: 10, URL: "https://github.com/acme/widget/issues/10",
 		Title: "Indexing", Author: "lee", State: "open", CreatedAt: old, UpdatedAt: old, LastActivityAt: old,
@@ -795,12 +800,14 @@ func TestSpokeWorkspaceActivityFollowsHubSearchAndTitles(t *testing.T) {
 		{"the current title", itemapi.ListActivityInput{Search: "indexing"}, map[int]string{7: pull, 8: pull, 9: pull, 10: issue}},
 		{"an outdated title matches only what the hub cannot name", itemapi.ListActivityInput{Search: "planning"}, map[int]string{11: unknown}},
 		{"no match", itemapi.ListActivityInput{Search: "missing"}, map[int]string{}},
-		{"a comment match with an excluded title", itemapi.ListActivityInput{Search: "quartz -indexing"}, map[int]string{}},
+		{"a comment match with an excluded title", itemapi.ListActivityInput{Search: "quartz !indexing"}, map[int]string{}},
 		{"a comment match by the item's author", itemapi.ListActivityInput{Search: "quartz", Author: "lee"}, map[int]string{7: pull, 8: pull}},
 		{"a comment match by the outdated author", itemapi.ListActivityInput{Search: "quartz", Author: "sam"}, map[int]string{}},
 		{"a comment match by the commenter", itemapi.ListActivityInput{Search: "quartz", Author: "kim"}, map[int]string{}},
 		{"a comment match in the wrong state", itemapi.ListActivityInput{Search: "quartz", ClosedMerged: true}, map[int]string{}},
 		{"a comment match without the label", itemapi.ListActivityInput{Search: "quartz", Labels: []string{"bug"}}, map[int]string{}},
+		{"items the hub says do not involve the viewer", itemapi.ListActivityInput{NotInvolvesMe: true}, map[int]string{7: pull}},
+		{"items the hub says involve the viewer", itemapi.ListActivityInput{InvolvesMe: true}, map[int]string{8: pull}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			rows, _ := read(t, test.input)
@@ -813,7 +820,7 @@ func TestSpokeWorkspaceActivityFollowsHubSearchAndTitles(t *testing.T) {
 		assert.Equal(t, map[int]string{7: pull}, first)
 		require.NotEmpty(t, cursor)
 		second, _ := read(t, itemapi.ListActivityInput{Search: "quartz", Limit: 1, SubjectBefore: cursor})
-		assert.Contains(t, second, 8)
+		assert.Equal(t, map[int]string{8: pull}, second)
 	})
 }
 

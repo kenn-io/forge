@@ -916,8 +916,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 		return nil, httpapi.Internal("list workspace activity failed")
 	}
 	overlays := activityWorkspaceOverlays(snapshot, repositories)
-	// Only the hub can tell whether a standalone local subject involves the viewer.
-	listWorkspaceActivity := input.Projection != "events" && input.InvolvesMe == input.NotInvolvesMe
+	listWorkspaceActivity := input.Projection != "events"
 	var opts db.ListActivityOpts
 	var identitiesByKey map[db.WorkspaceSubjectKey]providerplane.ItemIdentity
 	if listWorkspaceActivity {
@@ -956,8 +955,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 		}
 		if listWorkspaceActivity {
 			// The hub owns provider data: it classifies forks and matches pull request
-			// and issue filters, so its rows for the same items supply both. They also show
-			// which items match the search, such as by a comment only the hub has. An item the
+			// and issue filters, so its rows for the same items supply both. An item the
 			// hub's filtered response leaves out cannot be shown to match them. A pull
 			// request with only recent workspace output has no hub row, so its own
 			// workspace's head repository classification decides From fork.
@@ -965,8 +963,13 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 			for _, item := range response.Items {
 				hubItems[itemapi.ActivityItemIdentity(item)] = item.HeadRepoKind
 			}
+			// Only the subject page says which items match the search and involve the
+			// viewer: the event rows repeat on every page.
+			hubSubjects := make(map[providerplane.ItemIdentity]struct{}, len(response.ItemActivity))
 			for _, subject := range response.ItemActivity {
-				hubItems[itemapi.ActivitySubjectIdentity(subject)] = subject.HeadRepoKind
+				identity := itemapi.ActivitySubjectIdentity(subject)
+				hubItems[identity] = subject.HeadRepoKind
+				hubSubjects[identity] = struct{}{}
 			}
 			items := input.ActivityItemFilterInput
 			parentFiltered := len(httpapi.LabelNames(items.Labels)) > 0 || len(httpapi.LabelNames(items.ExcludeLabels)) > 0 || items.Starred
@@ -974,16 +977,19 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 			issuesFiltered := parentFiltered || items.HideBotAuthoredIssues || items.ReferencedByPR != items.NotReferencedByPR
 			listed := snapshot
 			headRepoKinds := make(map[db.WorkspaceSubjectKey]pullapi.HeadRepoKind)
-			var hubSubjects []db.ActivitySubject
-			if pullsFiltered || issuesFiltered {
+			var matched []db.ActivitySubject
+			involvementFiltered := input.InvolvesMe != input.NotInvolvesMe
+			if pullsFiltered || issuesFiltered || involvementFiltered {
 				listed.Subjects = make(map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity, len(snapshot.Subjects))
 			}
 			for key, activity := range snapshot.Subjects {
 				kind, onHub := hubItems[identitiesByKey[key]]
-				if onHub {
+				if _, ok := hubSubjects[identitiesByKey[key]]; ok {
 					hubKey := key
 					hubKey.ItemType = itemapi.ActivityItemTypeFromWorkspace(key.ItemType)
-					hubSubjects = append(hubSubjects, db.ActivitySubject{Subject: db.WorkspaceSubjectMetadata{Key: hubKey}})
+					matched = append(matched, db.ActivitySubject{Subject: db.WorkspaceSubjectMetadata{Key: hubKey}})
+				} else if involvementFiltered {
+					continue
 				}
 				isPull := key.ItemType == db.WorkspaceItemTypePullRequest
 				if isPull {
@@ -993,14 +999,14 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 						headRepoKinds[key] = pullapi.HeadRepoKind(activity.HeadRepoKind)
 					}
 				}
-				if (pullsFiltered || issuesFiltered) && (onHub || (isPull && !pullsFiltered) || (!isPull && !issuesFiltered)) {
+				if (pullsFiltered || issuesFiltered || involvementFiltered) && (onHub || (isPull && !pullsFiltered) || (!isPull && !issuesFiltered)) {
 					listed.Subjects[key] = activity
 				}
 			}
 			// No labels: this server's label rows can be left over from before it
 			// joined. The browser takes each subject's labels from the hub's rows.
 			response.WorkspaceActivity = s.WorkspaceActivityResponse(
-				input, opts, listed, nil, nil, headRepoKinds, response.UseWorkspaceActivityForRecency, hubSubjects,
+				input, opts, listed, nil, nil, headRepoKinds, response.UseWorkspaceActivityForRecency, matched,
 			)
 		}
 		return response

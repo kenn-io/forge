@@ -138,6 +138,10 @@
   let editorExecution: AppExecution<void, never> | undefined;
 
   let docContent: string | null = $state(null);
+  // Names the file version docContent came from. A save sends it so the
+  // server can refuse to replace a file that changed since. It outlives a
+  // cleared docContent, so a draft keeps its own starting version.
+  let docDigest = "";
   // Identifies which (folder, doc) the current docContent belongs to.
   // beginEdit / saveEdit refuse to fire when this doesn't match the
   // live route, so a slow read can't smuggle the previous file's body
@@ -250,7 +254,7 @@
 
   interface DocumentReconciliation {
     readonly path: string;
-    readonly value: string | null;
+    readonly value: Awaited<ReturnType<DocsAPI["readFile"]>> | null;
     readonly error: DocsRequestError | null;
   }
 
@@ -579,7 +583,8 @@
       docError = reconciliation.error.message || "Failed to load document";
       return;
     }
-    docContent = reconciliation.value;
+    docContent = reconciliation.value?.content ?? null;
+    docDigest = reconciliation.value?.digest ?? "";
     docContentKey = docKey(folderID, reconciliation.path);
     docError = null;
   }
@@ -716,10 +721,11 @@
               docContentKey = null;
               docError = failure.message || "Failed to load document";
             }),
-          onSuccess: (content) =>
+          onSuccess: (file) =>
             Effect.sync(() => {
               if (!isCurrent()) return;
-              docContent = content;
+              docContent = file.content;
+              docDigest = file.digest;
               docContentKey = requestedKey;
             }),
         }),
@@ -846,6 +852,12 @@
     }
     const target = editTarget;
     const submittedDraft = editorDraft;
+    const baseDigest = docDigest;
+    // docContent and docDigest always describe the same version of the file.
+    const holdSaved = (digest: string) => {
+      docContent = value;
+      docDigest = digest;
+    };
     // The route may have changed under us between opening the editor
     // and the user hitting Save. We persist against the doc the editor
     // was opened on (editTarget) — never the live route — so a
@@ -864,13 +876,13 @@
             },
             "save Docs document",
             executeDocsRequest("save Docs document", (signal) =>
-              requestedAPI.writeFile(target.folder, target.doc, value, signal),
+              requestedAPI.writeFile(target.folder, target.doc, value, baseDigest, signal),
             ).pipe(
               // The file holds this text now, even if reading it back fails.
-              Effect.tap(() => Effect.sync(() => (docContent = value))),
+              Effect.tap((digest) => Effect.sync(() => holdSaved(digest))),
             ),
             readDoc(target.folder, target.doc, requestedAPI, docsMutationOwner),
-            (content) => (content === value ? Option.some(undefined) : Option.none()),
+            (file) => (file.content === value ? Option.some(file.digest) : Option.none()),
           );
         }),
       ),
@@ -884,6 +896,12 @@
           if (failure instanceof DocsMutationStateUncertainError && failure.requestFailure !== null) {
             docContent = null;
           }
+          // Refused: the draft stays, and Cancel loads the file as it is now.
+          if (failure instanceof DocsRequestError && failure.code === "conflict") {
+            docContent = null;
+            saveError = "This file changed on disk, so it wasn't saved. Copy your text, then Cancel to see the current file.";
+            return;
+          }
           const message = describeFileError(failure, "Failed to save");
           if (isFileInputError(failure)) saveError = message;
           else showFlash(message, { tone: "danger" });
@@ -892,10 +910,11 @@
           if (editTarget?.folder !== target.folder || editTarget.doc !== target.doc) return;
           if (editorDraft !== submittedDraft) {
             // Text typed after Save is not in the file yet, so keep editing it.
-            docContent = value;
+            holdSaved(outcome.result);
             return;
           }
-          docContent = outcome.snapshot;
+          docContent = outcome.snapshot.content;
+          docDigest = outcome.snapshot.digest;
           editing = false;
           editTarget = null;
         },

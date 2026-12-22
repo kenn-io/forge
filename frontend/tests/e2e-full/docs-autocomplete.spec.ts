@@ -313,7 +313,7 @@ async function writeReadme(page: Page, baseURL: string, content: string) {
   const url = `${baseURL}/api/v1/docs/folders/notes/file?path=README.md`;
   const read = await page.request.get(url);
   expect(read.ok()).toBe(true);
-  const { digest } = await read.json();
+  const { digest } = (await read.json()) as { digest: string };
   const write = await page.request.put(url, { data: { content, base_digest: digest } });
   expect(write.ok()).toBe(true);
 }

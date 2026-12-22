@@ -852,9 +852,10 @@
   // A successful delete publishes the deletion, which replaces this route
   // with the workspace list.
   function confirmDeleteWorkspace(): void {
-    const current = usableWorkspace;
-    if (!current || deletingWorkspace) return;
     const force = deleteForce;
+    // A late refusal marks the workspace failed, which usableWorkspace leaves out.
+    const current = force ? workspace : usableWorkspace;
+    if (!current || deletingWorkspace) return;
     deletingWorkspace = true;
     appRuntime.runCommand(
       deleteMobileWorkspace(current, force).pipe(

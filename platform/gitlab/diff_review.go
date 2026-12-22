@@ -244,7 +244,8 @@ func (c *Client) createPlacedDraftNote(
 	position *gitlab.PositionOptions,
 ) (int64, error) {
 	// No commit_id: it makes the draft a comment on that commit's own diff, and
-	// GitLab refuses it unless base and start are both the commit's parent.
+	// older GitLab releases refuse it unless base and start are both the
+	// commit's parent.
 	draftNote, _, err := c.api.DraftNotes.CreateDraftNote(
 		pid,
 		number,

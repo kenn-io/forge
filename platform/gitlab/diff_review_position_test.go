@@ -27,10 +27,10 @@ type draftPosition struct {
 // gitlabDraftServer places drafts the way GitLab does: a position resolves only
 // when it names a line of the diff exactly, with both line numbers for an
 // unchanged line. A draft that does not resolve is still created, with a null
-// line_code. Publishing it reports success but saves no comment. GitLab would
-// show a wrong start_sha as an outdated comment; here it does not resolve.
-// The head is the only commit on "base". GitLab refuses a commit_id unless the
-// position's base and start are both that commit's parent.
+// line_code. Publishing it reports success but saves no comment. GitLab
+// can still place a wrong start_sha; here it does not resolve, so a test notices.
+// The head is the only commit on "base". Older GitLab releases refuse a commit_id
+// unless the position's base and start are both that commit's parent.
 type gitlabDraftServer struct {
 	versions  string
 	lines     []draftPosition

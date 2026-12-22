@@ -2,7 +2,7 @@
 type: Reference
 title: "Workspace Runtime Lifecycle"
 description: "Guidance for workspace deletion, runtime sessions, ACP chat owners, tmux/ptyowner persistence, idle stop, and terminal transport."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:25:44Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:41:44Z" }
 ---
 
 # Workspace Runtime Lifecycle
@@ -133,7 +133,8 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   admission (`BeginLaunch`/`EndLaunch`). Deletion waits for admitted launches
   (`WaitLaunches`), then stops every recorded thread (T3 Code's Stop, then
   force-stop, then a best-effort settle). A refused deletion holds the stopped
-  threads in memory so the attempt that removes the worktree still moves them.
+  threads in memory; the attempt that removes the worktree moves them if T3 Code
+  is running then and Forge has not restarted.
   Stop and delete never delete a T3 Code thread, and refuse while T3 Code is
   down or does not report the thread (a lost launch reply may still start it)
   unless forced.

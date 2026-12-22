@@ -3912,7 +3912,9 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 				return err
 			}
 			for _, ref := range slices.Sorted(maps.Keys(after)) {
-				if after[ref] != before[ref] {
+				// A renamed or deleted branch puts nothing at risk by itself.
+				vanished := after[ref] == "" && ref != "HEAD"
+				if after[ref] != before[ref] && !vanished {
 					files = append(files, fmt.Sprintf("(%s moved to %.7s while sessions were stopping; deleting may lose new commits)", ref, after[ref]))
 					break
 				}

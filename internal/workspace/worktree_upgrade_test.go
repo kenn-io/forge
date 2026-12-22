@@ -511,6 +511,32 @@ func TestDeleteKeepsMovedBranchWhenCheckoutVanishes(t *testing.T) {
 	require.Equal(commit, string(runWorkspaceTestGit(t, root, "rev-parse", "refs/heads/kenn-forge/issue-7")))
 }
 
+// Renaming or deleting the branch puts no commit at risk while HEAD stays put,
+// so it does not block a normal delete.
+func TestDeleteAllowsBranchGoneDuringShutdown(t *testing.T) {
+	for name, steps := range map[string][][]string{
+		"renamed": {{"branch", "-m", "kept"}},
+		"deleted": {{"checkout", "--detach"}, {"branch", "-D", "kenn-forge/issue-7"}, {"branch", "kept"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, root := lateDeleteFixture(t)
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+				for _, args := range steps {
+					runWorkspaceTestGit(t, ws.WorktreePath, args...)
+				}
+				return nil
+			})
+
+			require.NoError(err)
+			require.Empty(dirty)
+			require.NoDirExists(ws.WorktreePath)
+			require.NotEmpty(runWorkspaceTestGit(t, root, "branch", "--list", "kept"))
+		})
+	}
+}
+
 // A repository can hide untracked files from everyday status output. Deleting
 // the workspace would still discard them.
 func TestDeleteRefusesUntrackedFilesHiddenByConfig(t *testing.T) {

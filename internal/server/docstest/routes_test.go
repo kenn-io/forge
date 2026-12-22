@@ -404,61 +404,40 @@ func TestDocsFileEndpointReadsAndWritesMarkdown(t *testing.T) {
 	require := require.New(t)
 	srv, root := setupDocsRouteServer(t)
 
-	readRR := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/folders/notes/file?path=notes/ideas.md", nil)
-	require.Equal(http.StatusOK, readRR.Code, readRR.Body.String())
-	var readBody generated.DocsReadFileOutputBody
-	require.NoError(json.NewDecoder(readRR.Body).Decode(&readBody))
-	assert.Equal("notes/ideas.md", readBody.RelPath)
-	assert.Equal("# Ideas\n", readBody.Content)
-
-	writeRR := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/docs/folders/notes/file?path=notes/ideas.md", generated.WriteDocsFileBody{
-		BaseDigest: readBody.Digest, Content: new("# Updated\n"),
-	})
-
-	require.Equal(http.StatusOK, writeRR.Code, writeRR.Body.String())
-	var writeBody generated.DocsFileWriteBody
-	require.NoError(json.NewDecoder(writeRR.Body).Decode(&writeBody))
-	assert.Equal("notes/ideas.md", writeBody.RelPath)
-	assert.Equal(int64(len("# Updated\n")), writeBody.Size)
-	got, err := os.ReadFile(filepath.Join(root, "notes/ideas.md"))
-	require.NoError(err)
-	assert.Equal("# Updated\n", string(got))
-}
-
-func TestDocsFileSaveRejectsChangedAndDeletedNotes(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	srv, root := setupDocsRouteServer(t)
 	const url = "/api/v1/docs/folders/notes/file?path=notes/ideas.md"
 	path := filepath.Join(root, "notes/ideas.md")
-	read := func() string {
+	read := func() generated.DocsReadFileOutputBody {
 		rr := testutil.DoJSON(t, srv, http.MethodGet, url, nil)
 		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
 		var body generated.DocsReadFileOutputBody
 		require.NoError(json.NewDecoder(rr.Body).Decode(&body))
-		return body.Digest
+		return body
 	}
 	save := func(base, content string) *httptest.ResponseRecorder {
 		return testutil.DoJSON(t, srv, http.MethodPut, url, generated.WriteDocsFileBody{BaseDigest: base, Content: &content})
 	}
 	original := read()
+	assert.Equal("notes/ideas.md", original.RelPath)
+	assert.Equal("# Ideas\n", original.Content)
+
 	outside := []byte("# Ideas\nexternal edit")
 	require.NoError(os.WriteFile(path, outside, 0o644))
-	require.Equal(http.StatusConflict, save(original, "draft").Code)
+	require.Equal(http.StatusConflict, save(original.Digest, "draft").Code)
 	got, err := os.ReadFile(path)
 	require.NoError(err)
 	require.Equal(outside, got)
 
-	rr := save(read(), "merged")
+	rr := save(read().Digest, "# Updated\n")
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
 	var body generated.DocsFileWriteBody
 	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
-	require.Equal(http.StatusOK, save(body.Digest, "next").Code)
+	assert.Equal("notes/ideas.md", body.RelPath)
+	assert.Equal(int64(len("# Updated\n")), body.Size)
+	got, err = os.ReadFile(path)
+	require.NoError(err)
+	assert.Equal("# Updated\n", string(got))
 
-	base := read()
-	require.NoError(os.Remove(path))
-	require.Equal(http.StatusConflict, save(base, "draft").Code)
-	require.NoFileExists(path)
+	require.Equal(http.StatusOK, save(body.Digest, "next").Code)
 }
 
 func TestDocsSearchEndpointsReturnArrays(t *testing.T) {

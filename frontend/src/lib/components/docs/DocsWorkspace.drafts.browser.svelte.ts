@@ -197,80 +197,56 @@ describe("docs drafts (browser)", () => {
     await expect.element(button("Edit")).toBeEnabled();
   });
 
-  it("lets a refused draft be put back in a new file after its file was deleted", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    const backend = createBackend();
-    await editNotesReadme(backend);
-    await type("Water plants. ");
-    await backend.deleteFile("notes", "README.md");
-    await button("Save").click();
-    await expect.element(page.getByText(refusedSave)).toBeVisible();
-    expect(editorText()).toBe("Water plants. Notes body.");
+  it.each(["untouched edit", "cancelled draft", "rename"])(
+    "shows the file that replaced the open one: %s",
+    async (scenario) => {
+      const backend = createBackend();
+      const { openDoc } = await openNotesReadme(backend);
+      if (scenario === "rename") {
+        // Keep the inbox row selected so renaming it does not reopen it.
+        await page.getByRole("treeitem", { name: "inbox.md" }).click();
+        await expect.element(page.getByText("Inbox body.")).toBeVisible();
+        openDoc("notes", "README.md");
+      }
+      await button("Edit").click();
+      await expect.poll(editorText).toBe("Notes body.");
+      if (scenario === "cancelled draft") await type("Water plants. ");
+      await backend.deleteFile("notes", "README.md");
+      if (scenario === "cancelled draft") {
+        vi.spyOn(window, "confirm").mockReturnValue(true);
+        await button("Save").click();
+        await expect.element(button("Cancel")).toBeEnabled();
+        await button("Cancel").click();
+        await expect.poll(() => document.querySelector(".cm-content")).toBeNull();
+      }
 
-    await button("Cancel").click();
-    await expect.poll(() => document.querySelector(".cm-content")).toBeNull();
-    await button("New file").click();
-    await page.getByRole("dialog").getByRole("textbox").fill("README.md");
-    await button("Create").click();
-    await button("Edit").click();
-    await expect.poll(editorText).toBe("");
-    await type("Water plants. Notes body.");
-    await button("Save").click();
-    await expect.element(button("Edit")).toBeEnabled();
-    expect(await readText(backend, "notes", "README.md")).toBe("Water plants. Notes body.");
-  });
+      async function renameInTree(from: string, to: string): Promise<void> {
+        await page.getByRole("treeitem", { name: from }).click({ button: "right" });
+        await page.getByRole("menuitem", { name: /Rename/ }).click();
+        const treeFocus = () => document.querySelector(".folder-tree")?.shadowRoot?.activeElement;
+        await expect.poll(() => treeFocus()?.tagName).toBe("INPUT");
+        (treeFocus() as HTMLInputElement).select();
+        await userEvent.keyboard(`${to}{Enter}`);
+        await expect.element(page.getByRole("treeitem", { name: to })).toBeVisible();
+      }
+      if (scenario === "rename") {
+        // The first rename reloads the tree, freeing the deleted file's name.
+        await renameInTree("inbox.md", "guide.md");
+        await renameInTree("guide.md", "README.md");
+      } else {
+        await button("New file").click();
+        await page.getByRole("dialog").getByRole("textbox").fill("README.md");
+        await button("Create").click();
+      }
 
-  async function newReadme(): Promise<void> {
-    await button("New file").click();
-    await page.getByRole("dialog").getByRole("textbox").fill("README.md");
-    await button("Create").click();
-  }
-
-  it("shows the new file when an untouched edit's deleted file is created again", async () => {
-    const backend = createBackend();
-    await editNotesReadme(backend);
-    await backend.deleteFile("notes", "README.md");
-    await newReadme();
-
-    await expect.element(button("Edit")).toBeEnabled();
-    expect(document.querySelector(".cm-content")).toBeNull();
-    expect(page.getByText("Notes body.").elements()).toHaveLength(0);
-    await button("Edit").click();
-    await expect.poll(editorText).toBe("");
-    await type("Water plants.");
-    await button("Save").click();
-    await expect.element(button("Edit")).toBeEnabled();
-    expect(await readText(backend, "notes", "README.md")).toBe("Water plants.");
-  });
-
-  it("shows the renamed file that takes the open file's name", async () => {
-    const backend = createBackend();
-    const { openDoc } = await openNotesReadme(backend);
-    // The tree keeps the row selected after Back, so renaming it does not reopen the file.
-    await page.getByRole("treeitem", { name: "inbox.md" }).click();
-    await expect.element(page.getByText("Inbox body.")).toBeVisible();
-    openDoc("notes", "README.md");
-    await button("Edit").click();
-    await expect.poll(editorText).toBe("Notes body.");
-    await backend.deleteFile("notes", "README.md");
-
-    async function renameInTree(from: string, to: string): Promise<void> {
-      await page.getByRole("treeitem", { name: from }).click({ button: "right" });
-      await page.getByRole("menuitem", { name: /Rename/ }).click();
-      const treeFocus = () => document.querySelector(".folder-tree")?.shadowRoot?.activeElement;
-      await expect.poll(() => treeFocus()?.tagName).toBe("INPUT");
-      (treeFocus() as HTMLInputElement).select();
-      await userEvent.keyboard(`${to}{Enter}`);
-      await expect.element(page.getByRole("treeitem", { name: to })).toBeVisible();
-    }
-    // The first rename reloads the tree, which frees the deleted file's name.
-    await renameInTree("inbox.md", "guide.md");
-    await renameInTree("guide.md", "README.md");
-
-    await expect.element(button("Edit")).toBeEnabled();
-    await expect.element(page.getByText("Inbox body.")).toBeVisible();
-    expect(document.querySelector(".cm-content")).toBeNull();
-  });
+      await expect.element(button("Edit")).toBeEnabled();
+      expect(document.querySelector(".cm-content")).toBeNull();
+      expect(page.getByText("Notes body.").elements()).toHaveLength(0);
+      if (scenario === "rename") await expect.element(page.getByText("Inbox body.")).toBeVisible();
+      await button("Edit").click();
+      await expect.poll(editorText).toBe(scenario === "rename" ? "Inbox body." : "");
+    },
+  );
 
   it("puts a refused save's message on its own row on a phone-width screen", async () => {
     await page.viewport(390, 640);

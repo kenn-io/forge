@@ -183,10 +183,14 @@ func TestWriteFileRefusesNonMarkdown(t *testing.T) {
 	assert.Contains(t, err.Error(), "only .md")
 }
 
-func TestWriteFileRefusesMissingParent(t *testing.T) {
-	r, _ := newTestRegistry(t)
-	err := r.WriteFile("notes", "no/such/dir/file.md", []byte("x"), "")
-	require.Error(t, err, "expected parent-missing error")
+func TestWriteFileRefusesToSaveMissingNote(t *testing.T) {
+	r, root := newTestRegistry(t)
+	path := filepath.Join(root, "notes/ideas.md")
+	require.NoError(t, os.Remove(path))
+
+	err := r.WriteFile("notes", "notes/ideas.md", []byte("draft"), FileDigest([]byte("# Ideas")))
+	require.ErrorIs(t, err, ErrFileChanged)
+	require.NoFileExists(t, path)
 }
 
 func TestReadBlobServesImageWithMime(t *testing.T) {

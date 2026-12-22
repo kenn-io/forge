@@ -666,3 +666,50 @@ func TestListItemsByNumbersQueryPlan(t *testing.T) { //nolint:tparallel // subte
 		assert.Equal(t, 1, rows[1].Number)
 	})
 }
+
+type workspaceActivityPlanQueryer struct {
+	queryer
+	t  *testing.T
+	ro *sql.DB
+}
+
+func (q workspaceActivityPlanQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	plan := strings.Join(explainQueryPlan(q.t, q.ro, query, args...), "\n")
+	assert.Contains(q.t, plan, "SEARCH wa USING ", "each item must look up its workspace time instead of reading the whole list")
+	return q.queryer.QueryContext(ctx, query, args...)
+}
+
+func TestItemListsLookUpWorkspaceActivity(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	repo := insertTestRepo(t, d, "acme", "widget")
+	other := insertTestRepo(t, d, "acme", "gadget")
+	base := baseTime()
+	for number := 1; number <= 5; number++ {
+		activity := base.Add(time.Duration(number) * time.Hour)
+		insertTestMR(t, d, repo, number, "Example pull", activity)
+		insertTestIssue(t, d, repo, number, "Example issue", activity)
+	}
+	overrides := []ItemActivityOverride{
+		{RepoID: repo, ItemNumber: 1, ActivityAt: base.Add(9 * time.Hour)},
+		{RepoID: repo, ItemNumber: 2, ActivityAt: base.Add(8 * time.Hour)},
+		{RepoID: repo, ItemNumber: 5, ActivityAt: base},                     // older than the item itself
+		{RepoID: other, ItemNumber: 3, ActivityAt: base.Add(9 * time.Hour)}, // same number elsewhere
+	}
+	q := workspaceActivityPlanQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	var pulls, issues []int
+	for offset := 0; offset < 6; offset += 2 {
+		pullPage, err := d.listMergeRequests(t.Context(), q, ListMergeRequestsOpts{Limit: 2, Offset: offset, WorkspaceActivity: overrides})
+		require.NoError(t, err)
+		for _, pull := range pullPage {
+			pulls = append(pulls, pull.Number)
+		}
+		issuePage, err := d.listIssues(t.Context(), q, ListIssuesOpts{Limit: 2, Offset: offset, WorkspaceActivity: overrides})
+		require.NoError(t, err)
+		for _, issue := range issuePage {
+			issues = append(issues, issue.Number)
+		}
+	}
+	assert.Equal(t, []int{1, 2, 5, 4, 3}, pulls)
+	assert.Equal(t, []int{1, 2, 5, 4, 3}, issues)
+}

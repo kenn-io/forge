@@ -50,7 +50,8 @@ export interface DocsMarkdownOptions {
   // cannot make the maintainer's browser fetch arbitrary network URLs.
   allowExternalImages?: boolean;
   // Repository previews provide this so #123-style references render like
-  // issue/PR comments instead of Docs/Kata short-id links.
+  // issue/PR comments instead of Docs/Kata short-id links, and so relative
+  // links open any repository file or folder instead of only Markdown.
   repoContext?: RepoContext | undefined;
 }
 
@@ -454,8 +455,13 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       const [rawPath, rawAnchor] = splitAnchor(href);
       const bare = decodePath(rawPath);
       const anchor = rawAnchor && decodeURIComponentSafe(rawAnchor);
-      const finalPath = resolveRelativeDocPath(options.currentDocPath, bare);
-      if (finalPath) {
+      // Image links keep opening the raw asset below.
+      const finalPath =
+        options.repoContext && !isAssetRef(bare)
+          ? joinFolderPath(options.currentDocPath, bare)
+          : resolveRelativeDocPath(options.currentDocPath, bare);
+      // The repository root is "".
+      if (finalPath !== null) {
         const url = options.buildDocURL(options.folderID, finalPath, anchor);
         return (
           `<a class="doc-link" href="${escapeHtml(url)}"` +

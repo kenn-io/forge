@@ -27,6 +27,7 @@
   import type { FolderIndex } from "../../api/docs/folderLinks";
   import { observeResizes } from "../../browser/observers.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
+  import { chooseRepoBrowserInitialPath } from "../../utils/repo-browser-path.js";
 
   type RepoBrowserFeatureRoute = {
     page: "repo-browser";
@@ -622,7 +623,9 @@
     }
   }
 
-  function openMarkdownDoc(path: string, anchor?: string): void {
+  function openMarkdownDoc(linkedPath: string, anchor?: string): void {
+    // A link to the repository root opens the file Source starts on.
+    const path = linkedPath || (chooseRepoBrowserInitialPath(store.getTree()) ?? "");
     const load = path === store.getSelectedPath() ? Effect.void : mounted.selectPath(path);
     runtime.runCommand(
       load.pipe(

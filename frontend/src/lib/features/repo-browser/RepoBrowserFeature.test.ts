@@ -38,6 +38,7 @@ type TestGetOptions = RouteRequest;
 type TestClient = { readonly GET: Mock<RouteMethod> };
 
 type TestClientOptions = {
+  readme?: string;
   readmeBlobResponse?: Promise<unknown>;
   sourceFile?: {
     path: string;
@@ -114,6 +115,31 @@ describe("RepoBrowserFeature", () => {
         undefined,
       );
     });
+  });
+
+  it.each([
+    ["src/app.py", "src/app.py"],
+    ["src/", "src"],
+    ["./", "README.md"],
+  ])("opens the repository link %s in the source browser", async (href, path) => {
+    const onRouteChange = vi.fn();
+    const sourceFile = { path: "src/app.py", content: "def main():\n    return 1\n" };
+    render(RepoBrowserFeature, {
+      props: {
+        client: testClient({ sourceFile, readme: `[target](${href})\n` }),
+        route,
+        onRouteChange,
+      },
+    });
+
+    await fireEvent.click(await screen.findByRole("link", { name: "target" }));
+
+    await waitFor(() =>
+      expect(onRouteChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ path, refName: "main", refSHA: "main-sha" }),
+        undefined,
+      ),
+    );
   });
 
   it("renders markdown issue references as provider item links", async () => {
@@ -1087,7 +1113,7 @@ function testClient(clientOptions: TestClientOptions = {}): TestClient {
         "/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=README.md"
       ) {
         if (clientOptions.readmeBlobResponse) return clientOptions.readmeBlobResponse;
-        return blobResponse("README.md", "[Guide](docs/guide.md#install)\n\nSee #12.\n");
+        return blobResponse("README.md", clientOptions.readme ?? "[Guide](docs/guide.md#install)\n\nSee #12.\n");
       }
       if (
         url ===

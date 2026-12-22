@@ -293,6 +293,15 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/src="\/api\/v1\/docs\/folders\/notes\/blob\?path=assets%2Flogo.png"/);
   });
 
+  test("opens relative code and folder links only in repository previews", () => {
+    const source = "[app](../src/app.py) [logo](../assets/logo.png)";
+    const repoContext = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+    const html = renderDocsMarkdown(source, { ...baseOptions, repoContext });
+    expect(html).toContain('data-doc-link="src/app.py"');
+    expect(html).toContain('href="/api/v1/docs/folders/notes/blob?path=assets%2Flogo.png"');
+    expect(renderDocsMarkdown(source, baseOptions)).toContain('<a href="../src/app.py">app</a>');
+  });
+
   test("does not rewrite local SVG images to the blob endpoint", () => {
     const html = renderDocsMarkdown("![diagram](../assets/diagram.svg)", baseOptions);
     expect(html).not.toContain("/api/v1/docs/folders/notes/blob");

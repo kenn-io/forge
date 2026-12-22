@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,6 +43,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucket"
 
 	platformgithub "go.kenn.io/forge/platform/github"
 
@@ -1804,6 +1807,74 @@ func TestAPIGitLabSentDiffReplySurvivesPublishAndSync(t *testing.T) {
 	assert.Equal(http.StatusOK, editRR.Code, editRR.Body.String())
 	deleteRR := testutil.DoJSON(t, srv, http.MethodDelete, basePath+"/comments/102", nil)
 	assert.Equal(http.StatusNoContent, deleteRR.Code, deleteRR.Body.String())
+}
+
+func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	const (
+		user  = `"user":{"uuid":"{22222222-2222-4222-8222-222222222222}"}`
+		root  = `{"id":10,"created_on":"2026-09-01T01:00:00Z","content":{"raw":"please rename this"},"inline":{"path":"main.go","to":2},` + user + `}`
+		reply = `{"id":11,"created_on":"2026-09-01T02:00:00Z","content":{"raw":"done"},"parent":{"id":10},` + user + `}`
+	)
+	comments := root
+	client, err := bitbucket.NewClient(platform.DefaultBitbucketHost, serverfake.TestTokenSource("token"), platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusOK, `{"values":[]}`
+		switch route := path.Base(r.URL.Path); {
+		case r.Method == http.MethodPost:
+			comments = root + "," + reply
+			status, body = http.StatusCreated, reply
+		case route == "comments":
+			body = `{"values":[` + comments + `]}`
+		case route == "7":
+			body = `{"id":7,"state":"OPEN","title":"Example","created_on":"2026-09-01T00:00:00Z","updated_on":"2026-09-01T03:00:00Z",
+				"source":{"branch":{"name":"feature"},"commit":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+				"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}`
+		case route == "widgets", route == "{11111111-1111-4111-8111-111111111111}":
+			body = `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}`
+		}
+		return &http.Response{
+			StatusCode: status, Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader(body)), Request: r,
+		}, nil
+	}), nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+	database := dbtest.Open(t)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: platform.KindBitbucket, PlatformHost: platform.DefaultBitbucketHost, Owner: "team", Name: "widgets",
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	require.NoError(syncer.SyncMROnProvider(ctx, platform.KindBitbucket, platform.DefaultBitbucketHost, "team", "widgets", 7))
+	mr, err := database.GetMergeRequest(ctx, "bitbucket", platform.DefaultBitbucketHost, "team", "widgets", 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	threads, err := database.ListMRReviewThreads(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(threads, 1)
+
+	basePath := "/api/v1/pulls/bitbucket/team/widgets/7"
+	replyRR := testutil.DoJSON(t, srv, http.MethodPost,
+		basePath+"/discussions/"+strconv.FormatInt(threads[0].ID, 10)+"/reply", map[string]string{"body": "done"})
+	require.Equal(http.StatusCreated, replyRR.Code, replyRR.Body.String())
+	sent, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(sent, 2)
+	assert.Equal("done", sent[0].Body)
+	assert.Equal("review_comment", sent[0].EventType)
+	require.NotNil(sent[0].ThreadID)
+	assert.Equal("10", *sent[0].ThreadID)
+
+	syncRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/sync", nil)
+	require.Equal(http.StatusOK, syncRR.Code, syncRR.Body.String())
+	synced, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	assert.Equal(sent, synced, "sync must recognize the stored reply")
 }
 
 func setupActualGitLabReviewServer(

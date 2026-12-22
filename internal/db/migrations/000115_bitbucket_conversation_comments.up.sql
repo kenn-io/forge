@@ -1,6 +1,27 @@
 -- Bitbucket Cloud conversation comments were stored as 'comment'. Sync now
 -- writes 'issue_comment' like every other provider, but closed items are not
 -- fetched again, so their stored rows would keep the old name.
+
+-- Drop a 'comment' row when the item holds the same provider comment under
+-- another type. An inline reply sent from Forge was stored both as 'comment' and
+-- as 'review_comment', and renaming it would list it as a conversation comment.
+-- This also keeps the rename clear of the unique (item, type, provider ID) index.
+DELETE FROM forge_mr_events AS copy
+WHERE copy.event_type = 'comment' AND copy.platform_external_id <> ''
+  AND copy.repo_id IN (SELECT id FROM forge_repos WHERE platform = 'bitbucket')
+  AND EXISTS (SELECT 1 FROM forge_mr_events e
+    WHERE e.merge_request_id = copy.merge_request_id
+      AND e.platform_external_id = copy.platform_external_id
+      AND e.event_type <> 'comment');
+
+DELETE FROM forge_issue_events AS copy
+WHERE copy.event_type = 'comment' AND copy.platform_external_id <> ''
+  AND copy.repo_id IN (SELECT id FROM forge_repos WHERE platform = 'bitbucket')
+  AND EXISTS (SELECT 1 FROM forge_issue_events e
+    WHERE e.issue_id = copy.issue_id
+      AND e.platform_external_id = copy.platform_external_id
+      AND e.event_type <> 'comment');
+
 UPDATE forge_mr_events SET event_type = 'issue_comment'
 WHERE event_type = 'comment'
   AND repo_id IN (SELECT id FROM forge_repos WHERE platform = 'bitbucket');
@@ -26,11 +47,13 @@ WHERE i.repo_id IN (SELECT id FROM forge_repos WHERE platform = 'bitbucket')
 
 -- Worklists report the growth of that count as new comments. Recount what
 -- existed when each item was written, or every old comment would look new.
+-- snap_last_activity_at is provider time, like the comment times; written_at is
+-- Forge's own clock and only stands in when the provider time is missing.
 UPDATE forge_worklist_items AS wi
 SET snap_comment_count = (SELECT COUNT(*) FROM forge_mr_events e
     JOIN forge_merge_requests p ON p.id = e.merge_request_id
     WHERE p.repo_id = wi.repo_id AND p.number = wi.item_number
-      AND e.event_type = 'issue_comment' AND e.created_at <= wi.written_at)
+      AND e.event_type = 'issue_comment' AND e.created_at <= COALESCE(wi.snap_last_activity_at, wi.written_at))
 WHERE wi.item_type = 'pr'
   AND wi.repo_id IN (SELECT id FROM forge_repos WHERE platform = 'bitbucket')
   AND EXISTS (SELECT 1 FROM forge_mr_events e
@@ -42,7 +65,7 @@ UPDATE forge_worklist_items AS wi
 SET snap_comment_count = (SELECT COUNT(*) FROM forge_issue_events e
     JOIN forge_issues i ON i.id = e.issue_id
     WHERE i.repo_id = wi.repo_id AND i.number = wi.item_number
-      AND e.event_type = 'issue_comment' AND e.created_at <= wi.written_at)
+      AND e.event_type = 'issue_comment' AND e.created_at <= COALESCE(wi.snap_last_activity_at, wi.written_at))
 WHERE wi.item_type = 'issue'
   AND wi.repo_id IN (SELECT id FROM forge_repos WHERE platform = 'bitbucket')
   AND EXISTS (SELECT 1 FROM forge_issue_events e

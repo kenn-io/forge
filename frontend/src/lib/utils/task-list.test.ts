@@ -258,6 +258,22 @@ describe("toggleTaskListItem", () => {
 });
 
 describe("moveTaskListItem", () => {
+  it("refuses equal indentation at different list depths", () => {
+    const source = "  - [ ] A\n\n## Next\n- [ ] B\n  - [ ] C";
+    expect(moveTaskListItem(source, 0, 2, "before")).toBe(source);
+  });
+
+  it("allows a drop immediately before a commented item", () => {
+    const source = "- [ ] A\n- [ ] B\n- [ ] C <!-- note -->";
+    expect(moveTaskListItem(source, 0, 2, "before")).toBe("- [ ] B\n- [ ] A\n- [ ] C <!-- note -->");
+  });
+
+  it("preserves blank lines when dropping in the current gap", () => {
+    const source = "- [ ] A\n\n- [ ] B";
+    expect(moveTaskListItem(source, 1, 0, "after")).toBe(source);
+    expect(moveTaskListItem(source, 0, 1, "before")).toBe(source);
+  });
+
   it("drops before the first subtask of the next parent", () => {
     const source = "- [ ] A\n  - [ ] One\n- [ ] B\n  - [ ] Two";
     expect(moveTaskListItem(source, 1, 3, "before")).toBe("- [ ] A\n- [ ] B\n  - [ ] One\n  - [ ] Two");

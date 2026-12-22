@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/server/mcpapi"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
+	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
 
@@ -470,6 +471,25 @@ func (b mcpBackend) ListWorkspaceAgentSessions(
 	return out, nil
 }
 
+func (b mcpBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]mcpserver.WorkspaceAgentReports, error) {
+	workspaces, err := b.server.workspaceAPI.ListAllWorkspaceAgentSessions(ctx)
+	if err != nil {
+		return nil, mcpapi.McpBackendError(err)
+	}
+	out := make([]mcpserver.WorkspaceAgentReports, 0, len(workspaces))
+	for _, ws := range workspaces {
+		row := mcpserver.WorkspaceAgentReports{WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete}
+		for _, agent := range ws.Agents {
+			row.Agents = append(row.Agents, mcpserver.AgentReport{
+				Runtime: mcpRuntimeSession(agent.Runtime),
+				Agent:   agent.Agent, State: string(agent.State), UpdatedAt: agent.UpdatedAt,
+			})
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
 func (b mcpBackend) GetWorkspace(
 	ctx context.Context, workspaceID string,
 ) (mcpserver.Workspace, error) {
@@ -562,10 +582,14 @@ func (b mcpBackend) LaunchWorkspaceRuntime(
 	if err != nil {
 		return mcpserver.RuntimeSession{}, mcpapi.McpBackendMutationError(err)
 	}
+	return mcpRuntimeSession(session), nil
+}
+
+func mcpRuntimeSession(session localruntime.SessionInfo) mcpserver.RuntimeSession {
 	return mcpserver.RuntimeSession{
 		Key: session.Key, TargetKey: session.TargetKey,
 		Kind: string(session.Kind), Status: string(session.Status), CreatedAt: session.CreatedAt,
-	}, nil
+	}
 }
 
 func (b mcpBackend) PreferredWorkspaceAgentTarget(
@@ -589,10 +613,7 @@ func (b mcpBackend) GetWorkspaceRuntime(
 	}
 	out := mcpserver.WorkspaceRuntime{Sessions: make([]mcpserver.RuntimeSession, 0, len(result.Sessions))}
 	for _, session := range result.Sessions {
-		out.Sessions = append(out.Sessions, mcpserver.RuntimeSession{
-			Key: session.Key, TargetKey: session.TargetKey,
-			Kind: string(session.Kind), Status: string(session.Status), CreatedAt: session.CreatedAt,
-		})
+		out.Sessions = append(out.Sessions, mcpRuntimeSession(session))
 	}
 	return out, nil
 }

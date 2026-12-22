@@ -81,6 +81,7 @@ type Deps struct {
 
 // Handler implements Fleet routes, caches, transports, and workers.
 type Handler struct {
+	readHostCapacity            func(context.Context, time.Time) *fleet.HostCapacity
 	executionTargets            func(context.Context, time.Duration) []fleet.PeerResult
 	db                          *db.DB
 	syncer                      *ghclient.Syncer
@@ -149,6 +150,7 @@ func New(deps Deps) *Handler {
 		basePath:                    deps.BasePath,
 		buildVersion:                deps.BuildVersion,
 		now:                         now,
+		readHostCapacity:            readHostCapacity,
 		localHandler:                deps.LocalHandler,
 		broadcast:                   deps.Broadcast,
 		generation:                  deps.Generation,

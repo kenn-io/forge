@@ -14,6 +14,7 @@ func (b *fakeBackend) DispatchStore() DispatchStore { return b.dispatchStore }
 
 type fakeBackend struct {
 	lookupWorkspacesFn           func(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
+	allAgentSessionsFn           func(context.Context) ([]WorkspaceAgentReports, error)
 	dispatchStore                DispatchStore
 	kataTargetsAvailableFn       func() bool
 	addWorkspaceTargetFn         func(context.Context, string, WorkspaceTargetRequest) (WorkspaceTarget, error)
@@ -318,4 +319,11 @@ func (b *fakeBackend) LookupWorkspaces(ctx context.Context, item ItemIdentity) (
 		return b.lookupWorkspacesFn(ctx, item)
 	}
 	return WorkspaceLookupResult{Item: item, Matches: []WorkspaceMatch{}}, nil
+}
+
+func (b *fakeBackend) ListAllWorkspaceAgentSessions(ctx context.Context) ([]WorkspaceAgentReports, error) {
+	if b.allAgentSessionsFn != nil {
+		return b.allAgentSessionsFn(ctx)
+	}
+	return nil, nil
 }

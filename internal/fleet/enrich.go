@@ -269,6 +269,7 @@ func buildHost(host NeutralHost, observer Observer, identity Identity) HostSumma
 		BaseURL:               host.BaseURL,
 		Platform:              strings.ToLower(host.Platform),
 		Reachable:             host.Reachable,
+		Capacity:              host.Capacity,
 		PreferredTransport:    transport,
 		Capabilities:          host.Capabilities,
 		Diagnostics:           []HostDiagnostic{},

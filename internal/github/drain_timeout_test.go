@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -58,4 +60,65 @@ func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) {
 			require.Contains(t, results[0].Error, "context deadline exceeded")
 		})
 	}
+}
+
+// One silent host must not hold the sync workers that a healthy host needs.
+func TestRunOnceSilentHostDoesNotHoldWorkersFromHealthyHost(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
+	synctest.Test(t, func(t *testing.T) {
+		var silentCalls [6]atomic.Int32
+		var silentDone atomic.Int32
+		doneAtHealthy := int32(-1)
+		var once sync.Once
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for i := range silentCalls {
+				if strings.HasSuffix(r.URL.Path, fmt.Sprintf("/repos/acme/silent%d", i)) {
+					silentCalls[i].Add(1)
+					<-r.Context().Done()
+					silentDone.Add(1)
+					return
+				}
+			}
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/repos/acme/healthy"), strings.HasSuffix(r.URL.Path, "/repositories/2"):
+				once.Do(func() { doneAtHealthy = silentDone.Load() })
+				_, _ = w.Write([]byte(`{"id":2,"name":"healthy","owner":{"login":"acme"}}`))
+			default:
+				_, _ = w.Write([]byte(`[]`))
+			}
+		})
+		previous := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, r)
+			if err := r.Context().Err(); err != nil {
+				return nil, err
+			}
+			result := response.Result()
+			result.Request = r
+			return result, nil
+		})
+		defer func() { http.DefaultTransport = previous }()
+		silent, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting("https://silent.example.com"))
+		require.NoError(t, err)
+		healthy, err := NewClient(testTokenSource("token"), "other.example.com", nil, nil, WithBaseURLForTesting("https://other.example.com"))
+		require.NoError(t, err)
+		var repos []RepoRef
+		for i := range silentCalls {
+			repos = append(repos, RepoRef{Owner: "acme", Name: fmt.Sprintf("silent%d", i), PlatformHost: "github.com"})
+		}
+		repos = append(repos, RepoRef{Owner: "acme", Name: "healthy", PlatformHost: "other.example.com"})
+		syncer := NewSyncer(map[string]Client{"github.com": silent, "other.example.com": healthy}, openTestDB(t), nil, repos, time.Minute, nil, testBudget(1000))
+		syncer.SetParallelism(2)
+		var results []RepoSyncResult
+		syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+		defer syncer.Stop()
+		syncer.RunOnce(t.Context())
+		require.GreaterOrEqual(t, doneAtHealthy, int32(0), "the healthy host was never reached")
+		require.LessOrEqual(t, doneAtHealthy, int32(2), "the healthy host waited for more than one round of silent requests")
+		require.Empty(t, results[len(results)-1].Error)
+		require.Len(t, syncer.Status().RepoErrors, len(silentCalls))
+		for i := range silentCalls {
+			require.Positive(t, silentCalls[i].Load())
+		}
+	})
 }

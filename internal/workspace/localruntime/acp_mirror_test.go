@@ -286,7 +286,7 @@ func startRealMirrorWithStatus(t *testing.T, agent, transcriptText string, statu
 	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true, ExitGrace: testOwnerExitGrace}
+	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
 	targetKey := agent + "-chat"
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir: filepath.Join(dir, "acp"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil),

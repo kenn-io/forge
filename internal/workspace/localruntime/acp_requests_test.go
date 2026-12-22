@@ -42,7 +42,7 @@ func launchRequestChat(t *testing.T) *requestChat {
 	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true, ExitGrace: testOwnerExitGrace}
+	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
 	options := Options{
 		ACPSessionsDir:   filepath.Join(dir, "acp"),
 		AgentActivityDir: filepath.Join(dir, "activity"),
@@ -98,7 +98,7 @@ func (c *requestChat) disconnect(pidFile string, signal os.Signal) {
 	process, err := os.FindProcess(fixturePID(c.t, c.dir, pidFile))
 	require.NoError(c.t, err)
 	require.NoError(c.t, process.Signal(signal))
-	require.Eventually(c.t, func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(c.t, c.owner, c.info.Key)
 }
 
 func (c *requestChat) restore() {

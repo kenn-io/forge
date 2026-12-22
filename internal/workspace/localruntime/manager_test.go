@@ -87,10 +87,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// testOwnerExitGrace replaces the seconds an in-process owner waits after its
-// process exits for a client that these tests never send.
-const testOwnerExitGrace = 200 * time.Millisecond
-
 func requirePTYAvailable(t *testing.T) {
 	t.Helper()
 	ptmx, tty, err := pty.Open()
@@ -111,7 +107,6 @@ func withTestPtyOwnerRuntime(t *testing.T, options Options) Options {
 	options.PtyOwnerRuntime = ptyownerruntime.New(&ptyowner.Client{
 		Root:      root,
 		InProcess: true,
-		ExitGrace: testOwnerExitGrace,
 	}, nil)
 	return options
 }

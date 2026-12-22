@@ -39,9 +39,6 @@ type Client struct {
 	StripEnvVars []string
 	ExtraEnv     map[string]string
 	InProcess    bool
-	// ExitGrace sets Options.ExitGrace for an in-process owner. Tests that end
-	// a session with no client attached shorten it.
-	ExitGrace time.Duration
 
 	stripMu sync.RWMutex
 }
@@ -164,7 +161,6 @@ func (c *Client) Ensure(ctx context.Context, session, cwd string) error {
 				Command:      command,
 				StripEnvVars: c.currentStripEnvVars(),
 				ExtraEnv:     c.ExtraEnv,
-				ExitGrace:    c.ExitGrace,
 			})
 			if err != nil {
 				slog.Warn("in-process pty owner exited with an error", "session", session, "err", err)

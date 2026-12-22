@@ -183,8 +183,8 @@ describe("docs drafts (browser)", () => {
     await expect.element(page.getByText("First. Notes body.")).toBeVisible();
   });
 
-  it("keeps LF as the separator when a file also contains a Windows line ending", async () => {
-    const backend = createBackend("Notes\r\n body.\n\n");
+  it.each(["\n", "\r"])("saves mixed Windows line endings and %j as LF", async (separator) => {
+    const backend = createBackend("Notes\r\n body." + separator.repeat(2));
     await editNotesReadme(backend);
 
     await type("First. ");

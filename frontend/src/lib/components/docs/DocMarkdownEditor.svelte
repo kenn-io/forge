@@ -49,7 +49,8 @@
     // rebuild the editor on every keystroke.
     const startingValue = untrack(() => initialValue);
     // Keep CodeMirror's default parsing so pasted LF and CRLF both split into lines.
-    lineBreak = startingValue.includes("\r\n") && !/(?<!\r)\n/.test(startingValue) ? "\r\n" : "\n";
+    const separators = new Set(startingValue.match(/\r\n?|\n/g));
+    lineBreak = separators.size === 1 ? [...separators][0]! : "\n";
     const baseExtensions: Extension[] = [
       lineNumbers(),
       history(),

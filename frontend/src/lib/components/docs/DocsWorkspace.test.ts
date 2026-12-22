@@ -247,7 +247,7 @@ describe("DocsWorkspace", () => {
     }
   });
 
-  test("does not re-apply a consumed hash anchor to a later document", async () => {
+  test("scrolls to the address's section only, including after going back", async () => {
     const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
     const original = proto.scrollIntoView;
     const scrolled: string[] = [];
@@ -275,13 +275,19 @@ describe("DocsWorkspace", () => {
       await waitFor(() => expect(scrolled).toContain("architecture"));
 
       // Navigate to another doc that shares the heading id, the way a
-      // folder switch + landing auto-open does (no explicit anchor). The
-      // consumed hash anchor must not scroll the new document.
+      // folder switch + landing auto-open does (no hash in the address).
+      // The consumed anchor must not scroll the new document.
+      window.location.hash = "";
       scrolled.length = 0;
       await rerender({ route: { mode: "docs", folder: "notes", doc: "two.md" }, onRouteChange, api });
       await waitFor(() => expect(screen.getByRole("heading", { name: "Two", level: 1 })).toBeTruthy());
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(scrolled).not.toContain("architecture");
+
+      // Back restores the earlier address, hash included.
+      window.location.hash = "#architecture";
+      await rerender({ route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api });
+      await waitFor(() => expect(scrolled).toContain("architecture"));
     } finally {
       if (original) proto.scrollIntoView = original;
       else delete proto.scrollIntoView;

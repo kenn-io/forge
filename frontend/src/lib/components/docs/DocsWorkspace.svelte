@@ -146,16 +146,13 @@
   let docContentKey: string | null = $state(null);
   let docError: string | null = $state(null);
   let loadingDoc = $state(false);
-  // On direct navigation, refresh, or open-in-new-tab the target heading
-  // arrives only in window.location.hash — in-app clicks route it through
-  // selectDoc instead, so this seed only fires for the initial load. The
-  // anchor is one-shot:
-  // DocMarkdownView fires onAnchorConsumed once it scrolls, clearing this
-  // so a later folder switch / landing auto-open can't reuse the stale
-  // anchor on an unrelated doc with a matching heading id.
-  let pendingAnchor: string | null = $state(readInitialAnchor());
+  // Seeded from window.location.hash on first load and again whenever another
+  // document is selected, so Back and Forward scroll to the address's section.
+  // The anchor is one-shot: DocMarkdownView fires onAnchorConsumed once it
+  // scrolls, so a later refresh of the same document doesn't jump again.
+  let pendingAnchor: string | null = $state(readHashAnchor());
 
-  function readInitialAnchor(): string | null {
+  function readHashAnchor(): string | null {
     if (typeof window === "undefined") return null;
     const hash = window.location.hash;
     if (!hash || hash === "#") return null;
@@ -433,6 +430,7 @@
     // the effect re-runs once the edit closes.
     if (editing) return;
     lastDocLoaded = key;
+    pendingAnchor = readHashAnchor();
     // Clear the previous doc immediately so a slow load doesn't render
     // stale content under the new route, and so beginEdit can't capture
     // the previous body until the new content lands.

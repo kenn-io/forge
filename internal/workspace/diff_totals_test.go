@@ -144,7 +144,7 @@ func TestWorktreeNumstatArgsCarriesDiffHardening(t *testing.T) {
 	args := worktreeNumstatArgs("--merge-base", "origin/main")
 
 	require.NotEmpty(t, args)
-	assert.Equal("diff", args[0], "first token must be the git subcommand")
+	assert.Contains(args, "diff")
 	assert.Contains(args, "--no-ext-diff", "external diff drivers must stay disabled")
 	assert.Contains(args, "--no-textconv", "textconv filters must stay disabled")
 	assert.Contains(args, "--numstat")

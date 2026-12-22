@@ -2,7 +2,7 @@
 type: Reference
 title: "MCP Companion"
 description: "Defines the MCP companion’s app, media, and resource contracts."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T10:20:14Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T12:17:32Z" }
 ---
 
 # MCP Companion
@@ -153,8 +153,9 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   same-name diff or evicts others, and an entry whose eviction failed stays counted (`internal/mcpserver/difftmp.go::diffFileStore.write`).
 - A failed eviction must not stop eviction of newer entries; one undeletable file cannot keep the
   store over budget.
-- Files without text hunks keep minimal Git-style headers, including `/dev/null` and binary
-  markers; one empty patch must not drop the rest of the diff (`internal/mcpserver/tools_diff.go::serializeDiffPatches`).
+- `git apply` must accept the emitted diff, so files without text hunks keep their Git headers. A
+  binary carries its blob IDs, not its content, and applies only where the new blob exists
+  (`internal/gitclone/patch.go::BuildPatch`).
 
 ## Agent handoff
 

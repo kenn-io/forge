@@ -38,6 +38,9 @@ func TestDiffCopyDetection(t *testing.T) {
 	}
 	files, err := mgr.DiffFiles(t.Context(), "github", "example.com", "test", "repo", base, head)
 	require.NoError(t, err)
+	for i := range files {
+		files[i].Raw = RawEntry{}
+	}
 	assert.Equal(want, files)
 	for _, hideWhitespace := range []bool{false, true} {
 		result, err := mgr.Diff(t.Context(), "github", "example.com", "test", "repo", base, head, hideWhitespace)
@@ -52,6 +55,7 @@ func TestDiffCopyDetection(t *testing.T) {
 		for i := range result.Files {
 			result.Files[i].Patch = ""
 			result.Files[i].Hunks = []Hunk{}
+			result.Files[i].Raw = RawEntry{}
 		}
 		assert.Equal(want, result.Files)
 	}

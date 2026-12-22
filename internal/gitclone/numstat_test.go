@@ -22,5 +22,5 @@ func TestParseNumstatZ(t *testing.T) {
 		counts["internal/path\twith-tab.go"],
 	)
 	assert.Equal(numstatCount{additions: 3, deletions: 0}, counts["new/path.go"])
-	assert.Equal(numstatCount{additions: 0, deletions: 0}, counts["assets/logo.png"])
+	assert.Equal(numstatCount{binary: true}, counts["assets/logo.png"])
 }

@@ -287,9 +287,11 @@ func TestRemovalNamesFailedChecksOnlyAfterReadingEveryPage(t *testing.T) {
 	t.Parallel()
 
 	const (
-		lintFailed = `{"__typename":"CheckRun","databaseId":1,"name":"lint","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-10-14T19:05:20Z"}`
-		lintPassed = `{"__typename":"CheckRun","databaseId":4,"name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-10-14T19:05:40Z"}`
-		unitFailed = `{"__typename":"CheckRun","databaseId":3,"name":"unit","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-10-14T19:05:20Z"}`
+		lintFailed = `{"__typename":"CheckRun","databaseId":1,"name":"lint","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-10-14T19:05:20Z","checkSuite":{"databaseId":17}}`
+		lintPassed = `{"__typename":"CheckRun","databaseId":4,"name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-10-14T19:05:40Z","checkSuite":{"databaseId":17}}`
+		unitFailed = `{"__typename":"CheckRun","databaseId":3,"name":"unit","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-10-14T19:05:20Z","checkSuite":{"databaseId":17}}`
+		// Another workflow's lint job, which runs in its own check suite.
+		otherLintPassed = `{"__typename":"CheckRun","databaseId":5,"name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-10-14T19:05:50Z","checkSuite":{"databaseId":19}}`
 	)
 	page := func(checks, next string) string {
 		return fmt.Sprintf(`{"contexts":{"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":%q}}}`, checks, next != "", next)
@@ -321,6 +323,25 @@ func TestRemovalNamesFailedChecksOnlyAfterReadingEveryPage(t *testing.T) {
 			later:       map[string]string{"c1": page(unitFailed, "c2"), "c2": page(lintPassed, "")},
 			wantFailed:  []db.MergeQueueFailedCheck{{Name: "unit"}},
 			wantCursors: []string{"c1", "c2"},
+		},
+		{
+			name:       "same job name in another workflow on one page",
+			first:      page(lintFailed+","+otherLintPassed, ""),
+			wantFailed: []db.MergeQueueFailedCheck{{Name: "lint"}},
+		},
+		{
+			name:        "same job name in another workflow on the third page",
+			first:       page(lintFailed, "c1"),
+			later:       map[string]string{"c1": page(unitFailed, "c2"), "c2": page(otherLintPassed, "")},
+			wantFailed:  []db.MergeQueueFailedCheck{{Name: "lint"}, {Name: "unit"}},
+			wantCursors: []string{"c1", "c2"},
+		},
+		{
+			name:        "rerun and another workflow with the same job name",
+			first:       page(lintFailed+","+otherLintPassed, "c1"),
+			later:       map[string]string{"c1": page(lintPassed+","+unitFailed, "")},
+			wantFailed:  []db.MergeQueueFailedCheck{{Name: "unit"}},
+			wantCursors: []string{"c1"},
 		},
 		{
 			name:        "second page refused",
@@ -1049,6 +1070,33 @@ func TestBulkHydrationChecksQueueOfNewBaseWithoutWaiting(t *testing.T) {
 			gql.set(tc.main)
 			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
 			assert.EqualValues(3, gql.prReads.Load(), "moving back is a base change too")
+
+			// A detail refresh reads release between two bulk refreshes of main.
+			now = now.Add(time.Minute)
+			retargetPR7(t, database, repoID, "release", now)
+			gql.set(tc.release)
+			syncer.refreshPullRequestMergeQueueIfDue(t.Context(), repo, repoID, 7)
+			require.EqualValues(4, gql.prReads.Load())
+			now = now.Add(time.Minute)
+			retargetPR7(t, database, repoID, "main", now)
+			gql.set(tc.main)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "main")
+			assert.EqualValues(5, gql.prReads.Load(), "the earlier read of main was replaced by the detail refresh")
+			state, err = database.GetMergeQueueState(t.Context(), repoID, 7)
+			require.NoError(err)
+			require.NotNil(state)
+			assert.Equal("main", state.BaseBranch)
+			assert.Equal(!tc.wantQueued, state.Queued)
+
+			// A read that fails after the stored state still waits out the hour.
+			now = now.Add(time.Minute)
+			retargetPR7(t, database, repoID, "release", now)
+			gql.set(refusedResponse)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+			assert.EqualValues(6, gql.prReads.Load())
+			now = now.Add(time.Minute)
+			syncer.refreshMergeQueueAfterBulkDetail(t.Context(), repo, repoID, 7, "release")
+			assert.EqualValues(6, gql.prReads.Load())
 		})
 	}
 }

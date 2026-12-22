@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/shurcooL/githubv4"
 
 	"go.kenn.io/forge/internal/db"
@@ -128,9 +129,22 @@ func (g *GraphQLFetcher) fetchRemainingMergeGroupChecks(
 // mergeGroupFailedChecks returns the checks and statuses that did not pass
 // on a merge group commit. It uses the pull request CI normalization, so a
 // rerun replaces its earlier attempt and links are sanitized the same way.
+//
+// Workflows share job names, and a passing job must not hide another
+// workflow's failure. Naming the workflow needs Actions read access, so each
+// check suite stands in for one: a rerun stays in its suite, and every workflow
+// run has its own. A workflow that ran twice on the commit keeps both results.
 func mergeGroupFailedChecks(contexts []platformgithub.GraphQLCheckContext) []db.MergeQueueFailedCheck {
+	checkRuns, statuses := splitCheckContexts(contexts)
+	suites := make([]*gh.WorkflowRun, 0, len(checkRuns))
+	for _, run := range checkRuns {
+		suite := run.GetCheckSuite().GetID()
+		suites = append(suites, &gh.WorkflowRun{WorkflowID: new(suite), CheckSuiteID: new(suite)})
+	}
 	var failed []db.MergeQueueFailedCheck
-	for _, check := range normalizeCIChecks(splitCheckContexts(contexts)) {
+	for _, check := range platformgithub.NormalizeCIChecks(
+		platform.RepoRef{}, checkRuns, &gh.CombinedStatus{Statuses: statuses}, suites,
+	) {
 		switch check.Conclusion {
 		case "failure", "cancelled", "timed_out", "action_required", "stale", "startup_failure":
 			failed = append(failed, db.MergeQueueFailedCheck{Name: check.Name, URL: check.URL})
@@ -165,8 +179,8 @@ func (g *GraphQLFetcher) FetchPullRequestMergeQueue(
 		"owner":  githubv4.String(owner),
 		"name":   githubv4.String(name),
 		"number": githubv4.Int(number),
-		// The failed checks need no workflow, and a refusal here would send the
-		// whole read to the merge credential.
+		// The check suite tells workflows apart, and a refusal here would send
+		// the whole read to the merge credential.
 		"workflowRuns": githubv4.Boolean(false),
 	}); err != nil {
 		if isMergeQueueSchemaRejection(err) {
@@ -428,7 +442,8 @@ type mergeQueueBulkCheck struct {
 // refresh, which is where a pull request enqueued without a relay hint is
 // otherwise noticed. A pull request read, or tried, for baseBranch within
 // mergeQueueBulkRecheck is skipped, on top of the usual due rules, so reads
-// that keep failing do not cost a request per pull request on every pass.
+// that keep failing do not cost a request per pull request on every pass. A try
+// made before the stored state was read says nothing about that state.
 func (s *Syncer) refreshMergeQueueAfterBulkDetail(
 	ctx context.Context, repo RepoRef, repoID int64, number int, baseBranch string,
 ) {
@@ -445,7 +460,9 @@ func (s *Syncer) refreshMergeQueueAfterBulkDetail(
 	}
 	key := mergeQueueRepoKey(repo) + "\x00" + strconv.Itoa(number)
 	if last, ok := s.mergeQueueBulkChecked.Load(key); ok {
-		if check, _ := last.(mergeQueueBulkCheck); check.baseBranch == baseBranch && now.Sub(check.triedAt) < mergeQueueBulkRecheck {
+		if check, _ := last.(mergeQueueBulkCheck); check.baseBranch == baseBranch &&
+			now.Sub(check.triedAt) < mergeQueueBulkRecheck &&
+			(stored == nil || !stored.ObservedAt.After(check.triedAt)) {
 			return
 		}
 	}

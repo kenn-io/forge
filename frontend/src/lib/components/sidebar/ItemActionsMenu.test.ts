@@ -33,6 +33,8 @@ describe("ItemActionsMenu with a mixed selection", () => {
   const getRepo = vi.fn();
   const getRepoOnHost = vi.fn();
   const listRepoLabels = vi.fn();
+  const getCommentAutocomplete = vi.fn();
+  const getCommentAutocompleteOnHost = vi.fn();
   const getWorkspace = vi.fn();
 
   beforeEach(() => {
@@ -61,7 +63,13 @@ describe("ItemActionsMenu with a mixed selection", () => {
       props: {
         client: makeGeneratedClient({
           PullRequestsService: { mergePull, mergePullOnHost, approvePullWorkflows, approvePullWorkflowsOnHost },
-          RepositoriesService: { getRepo, getRepoOnHost, listRepoLabels },
+          RepositoriesService: {
+            getRepo,
+            getRepoOnHost,
+            listRepoLabels,
+            getCommentAutocomplete,
+            getCommentAutocompleteOnHost,
+          },
           WorkspacesService: { getWorkspace },
         }),
         anchor: { x: 10, y: 10 },
@@ -316,6 +324,39 @@ describe("ItemActionsMenu with a mixed selection", () => {
     expect(document.activeElement).toBe(within(dialog).getByRole("searchbox"));
     await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: /triage/ })).toBeTruthy());
     expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the people it found and names the repository it could not search", async () => {
+    const failure = {
+      type: "about:blank",
+      title: "Internal error",
+      status: 500,
+      code: "internalError" as const,
+      detail: "boom",
+    };
+    getCommentAutocomplete.mockReset().mockResolvedValue({ users: ["alex"] });
+    getCommentAutocompleteOnHost
+      .mockReset()
+      .mockRejectedValueOnce(new GeneratedProblemResponse(failure, Response.json(failure, { status: 500 })))
+      .mockResolvedValue({ users: ["sam"] });
+    const repo = { ...pullOnGitHub.repo, capabilities: { ...pullOnGitHub.repo.capabilities, assignee_mutation: true } };
+    const gadgets = { ...repo, platform_host: "git.example.com", name: "gadgets", repo_path: "acme/gadgets" };
+    renderMenu([
+      { kind: "pull", item: { ...pullOnGitHub, assignees: [], repo } },
+      { kind: "pull", item: { ...pullOnMirror, assignees: [], repo: gadgets } },
+    ]);
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit assignees..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Assignees for 2 PRs" });
+    await waitFor(() =>
+      expect(within(dialog).getByRole("alert").textContent).toContain("Could not search for people in acme/gadgets."),
+    );
+    expect(within(dialog).getByRole("checkbox", { name: "alex" })).toBeTruthy();
+
+    // A later search that reaches both repositories clears the error.
+    await fireEvent.input(within(dialog).getByRole("searchbox"), { target: { value: "a" } });
+    await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+    expect(within(dialog).getByRole("checkbox", { name: "sam" })).toBeTruthy();
   });
 
   it("explains why a pull request with failed CI cannot be merged from the list", () => {

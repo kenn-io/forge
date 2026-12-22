@@ -514,7 +514,14 @@
                 route.onHost
                   ? client.RepositoriesService.getCommentAutocompleteOnHost(route.params, params, { signal })
                   : client.RepositoriesService.getCommentAutocomplete(route.params, params, { signal }),
-              ).pipe(Effect.map((response) => response.users ?? []));
+              ).pipe(
+                Effect.map((response) => ({ users: response.users ?? [], failedRepo: "" })),
+                // One repository failing keeps the people the others returned.
+                Effect.orElseSucceed(() => ({
+                  users: [],
+                  failedRepo: `${target.item.repo.owner}/${target.item.repo.name}`,
+                })),
+              );
             },
             { concurrency: 4 },
           ),
@@ -522,7 +529,12 @@
         Effect.flatMap((results) =>
           Effect.sync(() => {
             if (membership?.field !== "assignees") return;
-            membership = { ...membership, options: assigneeOptions(membership.targets, results.flat()) };
+            const failed = results.flatMap(({ failedRepo }) => (failedRepo ? [failedRepo] : []));
+            membership = {
+              ...membership,
+              options: assigneeOptions(membership.targets, results.flatMap(({ users }) => users)),
+              error: failed.length > 0 ? `Could not search for people in ${failed.join(", ")}.` : "",
+            };
           }),
         ),
       ),

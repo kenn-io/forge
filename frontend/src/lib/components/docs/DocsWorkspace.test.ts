@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { makeAppRuntime } from "../../app/runtime";
 import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
 import { createMockDocsBackend } from "./docsTestBackend";
-import { defaultDocsRoute, type DocsRoute } from "../../api/docs/route";
+import { defaultDocsRoute, docsHref, type DocsRoute } from "../../api/docs/route";
 
 const kataRoster = vi.hoisted(() => ({ fetch: vi.fn() }));
 
@@ -286,6 +286,29 @@ describe("DocsWorkspace", () => {
       if (original) proto.scrollIntoView = original;
       else delete proto.scrollIntoView;
     }
+  });
+
+  test.each([
+    { name: "same-page", href: "#usage", doc: "one.md", options: { replace: true } },
+    { name: "cross-document", href: "two.md#usage", doc: "two.md", options: undefined },
+  ])("keeps the section of a $name link in the address", async ({ href, doc, options }) => {
+    const api = createMockDocsBackend({
+      folders: [
+        {
+          meta: { id: "notes", name: "Notes", path: "/notes" },
+          files: { "one.md": `[Jump](${href})\n\n## Usage\n`, "two.md": "## Usage\n" },
+        },
+      ],
+    });
+    const onRouteChange = vi.fn();
+    render(DocsWorkspace, {
+      props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
+    });
+    await fireEvent.click(await screen.findByRole("link", { name: "Jump" }));
+    expect(onRouteChange).toHaveBeenCalledTimes(1);
+    const [next, changeOptions] = onRouteChange.mock.calls[0] as [DocsRoute, { replace?: boolean }?];
+    expect(docsHref(next)).toBe(`/docs?folder=notes&doc=${doc}#usage`);
+    expect(changeOptions).toEqual(options);
   });
 
   test("clicking a wikilink emits a route change to the resolved doc", async () => {

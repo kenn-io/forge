@@ -148,8 +148,8 @@
   let loadingDoc = $state(false);
   // On direct navigation, refresh, or open-in-new-tab the target heading
   // arrives only in window.location.hash — in-app clicks route it through
-  // selectDoc instead, and the router rebuilds the URL without a fragment,
-  // so this seed only fires for the initial load. The anchor is one-shot:
+  // selectDoc instead, so this seed only fires for the initial load. The
+  // anchor is one-shot:
   // DocMarkdownView fires onAnchorConsumed once it scrolls, clearing this
   // so a later folder switch / landing auto-open can't reuse the stale
   // anchor on an unrelated doc with a matching heading id.
@@ -754,11 +754,10 @@
 
   function selectDoc(relPath: string, anchor?: string) {
     pendingAnchor = anchor ?? null;
-    if (relPath === route.doc) {
-      // Already viewing this doc — just scroll to the anchor if requested.
-      return;
-    }
-    onRouteChange({ mode: "docs", folder: route.folder, doc: relPath });
+    const next: DocsRoute = { mode: "docs", folder: route.folder, doc: relPath, anchor };
+    if (relPath !== route.doc) onRouteChange(next);
+    // Replace within a doc: Back doesn't scroll, so a new entry would seem to do nothing.
+    else if (anchor) onRouteChange(next, { replace: true });
   }
 
   function selectHeading(id: string) {
@@ -771,8 +770,7 @@
   }
 
   function buildDocURL(folderID: string, docPath: string, anchor?: string): string {
-    const url = withBasePath(docsHref({ mode: "docs", folder: folderID, doc: docPath }));
-    return anchor ? `${url}#${encodeURIComponent(anchor)}` : url;
+    return withBasePath(docsHref({ mode: "docs", folder: folderID, doc: docPath, anchor }));
   }
 
   function buildBlobURL(folderID: string, relPath: string): string {

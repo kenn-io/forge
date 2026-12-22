@@ -81,7 +81,12 @@ func TestWithBlockingChecks(t *testing.T) {
 	passing := func() []platform.CICheck {
 		return []platform.CICheck{{Name: "build", Status: "completed", Conclusion: "success"}}
 	}
-	buildRun := []*gh.CheckRun{{Name: new("build"), CheckSuite: &gh.CheckSuite{ID: new(int64(100))}}}
+	// The external check names no suite, which must not link it to a workflow run
+	// that names none either.
+	checkRuns := []*gh.CheckRun{
+		{Name: new("build"), CheckSuite: &gh.CheckSuite{ID: new(int64(100))}},
+		{Name: new("build")},
+	}
 	workflowRun := func(id, workflowID, suiteID int64, event, name, path, conclusion string) *gh.WorkflowRun {
 		return &gh.WorkflowRun{
 			ID: &id, WorkflowID: &workflowID, CheckSuiteID: &suiteID, Event: &event,
@@ -198,6 +203,47 @@ func TestWithBlockingChecks(t *testing.T) {
 			},
 		},
 		{
+			name:     "queued required workflow without a suite ID is listed as pending",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml"}},
+			runs: []*gh.WorkflowRun{{
+				ID: new(int64(13)), WorkflowID: new(int64(20)), Event: new("pull_request"),
+				Name: new("Gate"), Path: new(".github/workflows/gate.yml"), Status: new("queued"),
+			}},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "Gate", Status: "queued", Origin: "workflow_run", Required: true},
+			},
+		},
+		{
+			name:     "required workflow that passed without a suite ID adds nothing",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml"}},
+			runs: []*gh.WorkflowRun{{
+				ID: new(int64(13)), WorkflowID: new(int64(20)), Event: new("pull_request"),
+				Name: new("Gate"), Path: new(".github/workflows/gate.yml"), Status: new("completed"), Conclusion: new("success"),
+			}},
+			want: []row{{Name: "build", Status: "completed", Conclusion: "success"}},
+		},
+		{
+			name: "run that failed at startup without a suite ID",
+			runs: []*gh.WorkflowRun{{
+				ID: new(int64(13)), WorkflowID: new(int64(20)), Event: new("pull_request"),
+				Name: new("Gate"), Path: new(".github/workflows/gate.yml"), Status: new("completed"), Conclusion: new("startup_failure"),
+			}},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "Gate", Status: "completed", Conclusion: "startup_failure", Origin: "workflow_run"},
+			},
+		},
+		{
+			name:     "completed required workflow without a conclusion is still running",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml"}},
+			runs:     []*gh.WorkflowRun{workflowRun(18, 20, 1800, "pull_request", "Gate", ".github/workflows/gate.yml", "")},
+			want: []row{
+				{Name: "build", Status: "completed", Conclusion: "success"},
+				{Name: "Gate", Status: "in_progress", Origin: "workflow_run", Required: true},
+			},
+		},
+		{
 			name: "queued optional workflow adds nothing",
 			runs: []*gh.WorkflowRun{{
 				ID: new(int64(14)), WorkflowID: new(int64(20)), CheckSuiteID: new(int64(1400)), Event: new("pull_request"),
@@ -236,7 +282,7 @@ func TestWithBlockingChecks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := WithBlockingChecks(passing(), buildRun, tt.required, tt.runs)
+			got := WithBlockingChecks(passing(), checkRuns, tt.required, tt.runs)
 			rows := make([]row, 0, len(got))
 			for _, check := range got {
 				rows = append(rows, row{check.Name, check.Status, check.Conclusion, check.Origin, check.Required})

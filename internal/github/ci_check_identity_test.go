@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -63,14 +64,18 @@ func restClientFor(jobs []actionsJob, refuseWorkflowRuns bool) *mockClient {
 func checkContextNodes(jobs []actionsJob, workflowRuns bool) string {
 	nodes := make([]string, 0, len(jobs))
 	for _, job := range jobs {
+		conclusion := "null"
+		if job.conclusion != "" {
+			conclusion = strconv.Quote(strings.ToUpper(job.conclusion))
+		}
 		suite := fmt.Sprintf(`"databaseId":%d,"createdAt":"2026-04-28T12:00:00Z","app":{"name":"GitHub Actions"}`, job.suite)
 		if workflowRuns {
-			suite += fmt.Sprintf(`,"conclusion":%q,"workflowRun":{"databaseId":%d,"event":%q,"workflow":{"databaseId":%d}}`,
-				strings.ToUpper(job.conclusion), job.suite+1, job.event, job.workflow)
+			suite += fmt.Sprintf(`,"conclusion":%s,"workflowRun":{"databaseId":%d,"event":%q,"workflow":{"databaseId":%d}}`,
+				conclusion, job.suite+1, job.event, job.workflow)
 		}
 		nodes = append(nodes, fmt.Sprintf(
-			`{"__typename":"CheckRun","databaseId":%d,"name":%q,"status":"COMPLETED","conclusion":%q,"detailsUrl":%q,"checkSuite":{%s}}`,
-			job.id, job.name, strings.ToUpper(job.conclusion), job.url(), suite))
+			`{"__typename":"CheckRun","databaseId":%d,"name":%q,"status":"COMPLETED","conclusion":%s,"detailsUrl":%q,"checkSuite":{%s}}`,
+			job.id, job.name, conclusion, job.url(), suite))
 	}
 	return strings.Join(nodes, ",")
 }
@@ -206,6 +211,15 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 			want:       []checkRow{{"lint", "success"}, {"test", "failure"}},
 		},
 		{
+			name: "a completed job without a conclusion is still running",
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: ""},
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "lint", conclusion: "success"},
+			},
+			wantStatus: "pending",
+			want:       []checkRow{{"lint", "success"}, {"test", ""}},
+		},
+		{
 			name:    "without workflow access the newest suite's job replaces the failure",
 			refused: true,
 			jobs: []actionsJob{
@@ -239,6 +253,7 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 				result, err := fetcher.FetchRepoPRs(t.Context(), "owner", "repo", false)
 				require.NoError(t, err)
 				require.Len(t, result.PullRequests, 1)
+				result.PullRequests[0].PR.Base.Ref = new("release/1.x")
 
 				err = syncer.syncOpenMRFromBulk(t.Context(), repo, repoID,
 					snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), time.Now(),

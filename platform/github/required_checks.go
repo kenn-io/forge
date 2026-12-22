@@ -145,7 +145,9 @@ func WithBlockingChecks(
 		ran[path] = true
 		runRequired := slices.Contains(required.WorkflowPaths, path)
 		blocking := workflowRunFailed(run) || (runRequired && workflowRunUnresolved(run))
-		if run.GetCheckSuiteID() == 0 || suitesWithChecks[run.GetCheckSuiteID()] || !blocking {
+		// Without a suite ID nothing shows that the run has checks, so it is listed.
+		hasChecks := run.GetCheckSuiteID() != 0 && suitesWithChecks[run.GetCheckSuiteID()]
+		if hasChecks || !blocking {
 			continue
 		}
 		name := run.GetName()
@@ -155,7 +157,7 @@ func WithBlockingChecks(
 		checks = append(checks, platform.CICheck{
 			PlatformID: run.GetID(),
 			Name:       name,
-			Status:     run.GetStatus(),
+			Status:     statusWithVerdict(run.GetStatus(), run.GetConclusion()),
 			Conclusion: run.GetConclusion(),
 			URL:        run.GetHTMLURL(),
 			App:        "GitHub Actions",

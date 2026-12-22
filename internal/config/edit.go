@@ -34,14 +34,14 @@ func configValues(f configFile) (table, error) {
 }
 
 func editConfig(path string, data []byte, after configFile, overrides Overrides) ([]byte, error) {
-	original := data
-	data = bytes.TrimPrefix(data, []byte("\ufeff"))
+	data, bom := bytes.CutPrefix(data, []byte("\ufeff"))
 	disk, err := decodeConfig(path, data, overrides)
 	if err != nil {
 		return nil, err
 	}
-	// Apply the same normalization, but allow the save to repair invalid settings.
-	_ = disk.Validate()
+	if err := disk.Validate(); err != nil {
+		return nil, err
+	}
 	before, err := disk.fileForm(path)
 	if err != nil {
 		return nil, err
@@ -56,22 +56,7 @@ func editConfig(path string, data []byte, after configFile, overrides Overrides)
 	}
 	// Compare the raw upgrade separately so unknown fields never look deleted.
 	if disk.upgradedRepositoryIDs || disk.upgradedRelay {
-		upgraded, _, err := upgradeRepositoryIDs(string(data))
-		if err != nil {
-			return nil, err
-		}
-		upgraded, _, err = upgradeLegacyRelay(upgraded)
-		if err != nil {
-			return nil, err
-		}
-		var raw, converted table
-		if _, err := toml.Decode(string(data), &raw); err != nil {
-			return nil, err
-		}
-		if _, err := toml.Decode(upgraded, &converted); err != nil {
-			return nil, err
-		}
-		data, err = editTOML(data, nil, raw, converted)
+		data, err = editUpgrades(data)
 		if err != nil {
 			return nil, err
 		}
@@ -80,11 +65,30 @@ func editConfig(path string, data []byte, after configFile, overrides Overrides)
 	if err != nil {
 		return nil, err
 	}
-	if bytes.HasPrefix(original, []byte("\ufeff")) {
+	if bom {
 		data = append([]byte("\ufeff"), data...)
 	}
 	_, err = decodeConfig(path, data, overrides)
 	return data, err
+}
+
+func editUpgrades(data []byte) ([]byte, error) {
+	upgraded, _, err := upgradeRepositoryIDs(string(data))
+	if err != nil {
+		return nil, err
+	}
+	upgraded, _, err = upgradeLegacyRelay(upgraded)
+	if err != nil {
+		return nil, err
+	}
+	var raw, converted table
+	if _, err := toml.Decode(string(data), &raw); err != nil {
+		return nil, err
+	}
+	if _, err := toml.Decode(upgraded, &converted); err != nil {
+		return nil, err
+	}
+	return editTOML(data, nil, raw, converted)
 }
 
 func field(t table, key string) any {
@@ -96,22 +100,40 @@ func field(t table, key string) any {
 	return nil
 }
 
+func rowRepo(t table) Repo {
+	get := func(k string) string { v, _ := field(t, k).(string); return v }
+	return Repo{Platform: get("platform"), PlatformHost: get("platform_host"), RepoPath: get("repo_path"), Owner: get("owner"), Name: get("name")}
+}
+
 func sameRepository(a, b table) bool {
-	for _, k := range []string{"platform", "provider", "platform_host"} {
-		if field(a, k) != field(b, k) {
+	x, y := rowRepo(a), rowRepo(b)
+	if x.PlatformOrDefault() != y.PlatformOrDefault() || x.PlatformHostOrDefault() != y.PlatformHostOrDefault() {
+		return false
+	}
+	for _, k := range []string{"platform_repo_id", "bitbucket_repository_uuid"} {
+		u, v := field(a, k), field(b, k)
+		if u != nil && v != nil && u != "" && v != "" && u != int64(0) && v != int64(0) && reflect.TypeOf(u) == reflect.TypeOf(v) {
+			return u == v
+		}
+	}
+	return repoIdentityKey(x) == repoIdentityKey(y)
+}
+
+func renamedRepo(a, b table) bool {
+	x, y := rowRepo(a), rowRepo(b)
+	if x.RepoPath != "" || y.RepoPath != "" || x.Name == "" || y.Name == "" {
+		return false
+	}
+	for _, r := range []table{a, b} {
+		if id := field(r, "platform_repo_id"); id != nil && id != int64(0) {
+			return false
+		}
+		if id := field(r, "bitbucket_repository_uuid"); id != nil && id != "" {
 			return false
 		}
 	}
-	for _, k := range []string{"platform_repo_id", "bitbucket_repository_uuid"} {
-		x, y := field(a, k), field(b, k)
-		if x != nil && y != nil && x != "" && y != "" && x != int64(0) && y != int64(0) && reflect.TypeOf(x) == reflect.TypeOf(y) {
-			return x == y
-		}
-	}
-	if field(a, "name") != nil && field(b, "name") != nil && field(a, "name") != "" && field(b, "name") != "" {
-		return strings.EqualFold(fmt.Sprint(field(a, "owner")), fmt.Sprint(field(b, "owner"))) && strings.EqualFold(fmt.Sprint(field(a, "name")), fmt.Sprint(field(b, "name")))
-	}
-	return field(a, "repo_path") != nil && field(a, "repo_path") == field(b, "repo_path")
+	x.Name = y.Name
+	return repoIdentityKey(x) == repoIdentityKey(y)
 }
 
 var rowKeys = map[string][]string{
@@ -148,6 +170,17 @@ func sameRow(name string, a, b table) bool {
 	return len(keys) > 0
 }
 
+func rowMatchers(name string, allowRename bool) []func(table, table) bool {
+	matches := []func(table, table) bool{
+		func(a, b table) bool { return reflect.DeepEqual(a, b) },
+		func(a, b table) bool { return sameRow(name, a, b) },
+	}
+	if allowRename && strings.EqualFold(name, "repos") {
+		matches = append(matches, renamedRepo)
+	}
+	return matches
+}
+
 // Reserve exact matches before pairing edits. Never transfer a deleted row's
 // unknown settings to a new row just because it occupies the same slot.
 func matchRows(name string, old, next []table) []int {
@@ -156,13 +189,13 @@ func matchRows(name string, old, next []table) []int {
 	for i := range matches {
 		matches[i] = -1
 	}
-	for _, exact := range []bool{true, false} {
+	for _, match := range rowMatchers(name, len(old) == len(next)) {
 		for i, row := range next {
 			if matches[i] >= 0 {
 				continue
 			}
 			for j, prior := range old {
-				if !used[j] && (exact && reflect.DeepEqual(row, prior) || !exact && sameRow(name, row, prior)) {
+				if !used[j] && match(row, prior) {
 					matches[i] = j
 					used[j] = true
 					break
@@ -282,17 +315,25 @@ func statements(data []byte) ([]statement, error) {
 		if i := bytes.IndexByte(data[pos:], '\n'); i >= 0 {
 			s.end = pos + i + 1
 		}
-		s.leading = s.start
-		for s.leading > 0 {
-			i := bytes.LastIndexByte(data[:s.leading-1], '\n') + 1
-			if !bytes.HasPrefix(bytes.TrimSpace(data[i:s.leading]), []byte("#")) {
-				break
-			}
-			s.leading = i
-		}
+		s.leading = leadingComments(data, s.start)
 		result = append(result, s)
 	}
+	if err, ok := p.Error().(*unstable.ParserError); ok {
+		pos := p.Shape(p.Range(err.Highlight)).Start
+		return nil, fmt.Errorf("line %d, column %d: %w", pos.Line, pos.Column, err)
+	}
 	return result, p.Error()
+}
+
+func leadingComments(data []byte, start int) int {
+	for start > 0 {
+		i := bytes.LastIndexByte(data[:start-1], '\n') + 1
+		if !bytes.HasPrefix(bytes.TrimSpace(data[i:start]), []byte("#")) {
+			break
+		}
+		start = i
+	}
+	return start
 }
 
 func encodeValue(v any) (string, error) {
@@ -386,12 +427,20 @@ func editSetting(data []byte, key keyPath, a, b any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return insertSetting(data, ss, key, val)
+}
+
+func insertSetting(data []byte, ss []statement, key keyPath, val string) ([]byte, error) {
 	base := key[:len(key)-1]
 	pos, depth := -1, len(base)
 	if len(base) == 0 {
-		pos = 0
+		pos = len(data)
 	}
 	for _, s := range ss {
+		if len(base) == 0 && s.kind != unstable.KeyValue {
+			pos = min(pos, s.start)
+			break
+		}
 		if s.kind != unstable.KeyValue && len(s.key) == len(base) && s.key.hasPrefix(base) {
 			pos, depth = s.end, len(base)
 		}
@@ -426,20 +475,18 @@ func inlineRows(v any) []table {
 	return rows
 }
 
-// Merge only the modeled differences into the original inline value. A
-// structural change requires re-encoding, including keys Forge doesn't know.
-func mergeValue(key keyPath, raw, a, b any) (any, bool) {
+// Merge only modeled changes so unknown inline fields survive.
+func mergeValue(key keyPath, raw, a, b any) any {
 	if reflect.DeepEqual(a, b) {
-		return raw, false
+		return raw
 	}
 	if next, ok := b.(table); ok || b == nil {
 		old, _ := a.(table)
 		src, _ := raw.(table)
 		out := maps.Clone(src)
 		if out == nil {
-			return next, true
+			return next
 		}
-		structural := false
 		for _, k := range changes(old, next) {
 			found := false
 			for actual, v := range out {
@@ -449,43 +496,31 @@ func mergeValue(key keyPath, raw, a, b any) (any, bool) {
 				found = true
 				if next[k] == nil {
 					delete(out, actual)
-					structural = true
 					continue
 				}
-				value, changed := mergeValue(key.child(k), v, old[k], next[k])
-				out[actual] = value
-				structural = structural || changed
+				out[actual] = mergeValue(key.child(k), v, old[k], next[k])
 			}
 			if !found && next[k] != nil {
 				out[k] = next[k]
-				structural = true
 			}
 		}
-		return out, structural
+		return out
 	}
 	if next, ok := b.([]table); ok {
 		old, _ := a.([]table)
 		rows := inlineRows(raw)
 		out := make([]table, len(next))
-		structural := len(rows) != len(next)
 		for i, j := range matchRows(key[len(key)-1], old, next) {
 			if j < 0 || j >= len(rows) {
 				out[i] = next[i]
-				structural = true
 				continue
 			}
-			v, changed := mergeValue(key, rows[j], old[j], next[i])
+			v := mergeValue(key, rows[j], old[j], next[i])
 			out[i] = v.(table)
-			structural = structural || changed || i != j
 		}
-		return out, structural
+		return out
 	}
-	return b, false
-}
-
-type replacement struct {
-	start, end int
-	text       string
+	return b
 }
 
 func valueRange(line []byte, n *unstable.Node) (int, int) {
@@ -502,48 +537,6 @@ func valueRange(line []byte, n *unstable.Node) (int, int) {
 	return start, int(n.Raw.Offset + n.Raw.Length)
 }
 
-func inlineEdits(line []byte, n *unstable.Node, before, after any, edits *[]replacement) error {
-	if reflect.DeepEqual(before, after) {
-		return nil
-	}
-	if n.Kind == unstable.KeyValue {
-		if _, ok := after.([]table); ok || n.Value().Kind == unstable.InlineTable {
-			return inlineEdits(line, n.Value(), before, after, edits)
-		}
-		val, err := encodeValue(after)
-		if err != nil {
-			return err
-		}
-		start, end := valueRange(line, n)
-		if notes := comments(n.Value(), newline(line)); notes != "" {
-			pos := bytes.LastIndexByte(line[:start], '\n') + 1
-			*edits = append(*edits, replacement{pos, pos, notes})
-		}
-		*edits = append(*edits, replacement{start, end, val})
-		return nil
-	}
-	i := 0
-	for it := n.Children(); it.Next(); {
-		child := it.Node()
-		if child.Kind == unstable.Comment {
-			continue
-		}
-		a, b := before, after
-		if n.Kind == unstable.Array {
-			a, b = inlineRows(before)[i], after.([]table)[i]
-			i++
-		} else {
-			for _, k := range nodeKey(nil, child) {
-				a, b = a.(table)[k], b.(table)[k]
-			}
-		}
-		if err := inlineEdits(line, child, a, b, edits); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func editValue(line []byte, key keyPath, a, b any) ([]byte, error) {
 	p := unstable.Parser{KeepComments: true}
 	p.Reset(line)
@@ -553,54 +546,77 @@ func editValue(line []byte, key keyPath, a, b any) ([]byte, error) {
 	n := p.Expression()
 	start, end := valueRange(line, n)
 	var raw table
-	if _, err := toml.Decode("x = "+string(line[start:end]), &raw); err != nil {
+	if err := v2.Unmarshal(append([]byte("x = "), line[start:end]...), &raw); err != nil {
 		return nil, err
 	}
-	before := raw["x"]
-	merged, structural := mergeValue(key, before, a, b)
+	merged := mergeValue(key, raw["x"], a, b)
 	if b == nil && len(merged.(table)) == 0 {
 		return []byte(comments(n, newline(line))), nil
 	}
-	if structural {
-		val, err := encodeValue(merged)
-		if err != nil {
-			return nil, err
-		}
-		return []byte(comments(n.Value(), newline(line)) + string(line[:start]) + val + string(line[end:])), nil
-	}
-	var edits []replacement
-	if err := inlineEdits(line, n, before, merged, &edits); err != nil {
+	val, err := encodeValue(merged)
+	if err != nil {
 		return nil, err
 	}
-	for _, e := range slices.Backward(edits) {
-		line = slices.Replace(line, e.start, e.end, []byte(e.text)...)
+	return []byte(comments(n.Value(), newline(line)) + string(line[:start]) + val + string(line[end:])), nil
+}
+
+type block struct {
+	key        keyPath
+	start, end int
+	parts      [][2]int
+	gaps       []byte
+	notes      string
+}
+
+func (b block) row(data []byte, stationary bool) []byte {
+	if stationary {
+		return bytes.Clone(data[b.start:b.end])
 	}
-	return line, nil
+	var row []byte
+	for _, part := range b.parts {
+		row = append(row, data[part[0]:part[1]]...)
+	}
+	return row
+}
+
+func rowBlocks(data []byte, ss []statement, key keyPath) []block {
+	var blocks []block
+	for _, s := range ss {
+		if !s.key.hasPrefix(key) {
+			continue
+		}
+		if len(s.key) == len(key) {
+			if s.kind != unstable.ArrayTable {
+				continue
+			}
+			blocks = append(blocks, block{key: s.key, start: s.leading, end: s.leading})
+		}
+		if len(blocks) == 0 {
+			continue
+		}
+		b := &blocks[len(blocks)-1]
+		b.notes += string(data[b.end:s.start]) + s.comments
+		if len(b.parts) == 0 || s.leading > b.end && len(bytes.TrimSpace(data[b.end:s.leading])) > 0 {
+			b.gaps = append(b.gaps, data[b.end:s.leading]...)
+			b.parts = append(b.parts, [2]int{s.leading, s.end})
+		} else {
+			b.parts[len(b.parts)-1][1] = s.end
+		}
+		b.end = s.end
+	}
+	return blocks
 }
 
 // Edit each row in isolation so nested array tables belong to the right
 // parent. Keep unrelated sections in their slots when rows move.
 func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]byte, error) {
-	type block struct {
-		start, end int
-		notes      string
-	}
-	var blocks []block
-	for i := 0; i < len(ss); i++ {
-		s := ss[i]
-		if s.kind != unstable.ArrayTable || len(s.key) != len(key) || !s.key.hasPrefix(key) {
-			continue
-		}
-		key = s.key
-		b := block{s.leading, s.end, string(data[s.leading:s.start]) + s.comments}
-		for i+1 < len(ss) && len(ss[i+1].key) > len(key) && ss[i+1].key.hasPrefix(key) {
-			i++
-			b.notes += string(data[b.end:ss[i].start]) + ss[i].comments
-			b.end = ss[i].end
-		}
-		blocks = append(blocks, b)
+	blocks := rowBlocks(data, ss, key)
+	if len(blocks) > 0 {
+		key = blocks[0].key
 	}
 	matches := matchRows(key[len(key)-1], old, next)
+	// Insertions and deletions shift indices without changing the order of surviving rows.
+	stationary := slices.IsSorted(slices.DeleteFunc(slices.Clone(matches), func(i int) bool { return i < 0 }))
 	nl := newline(data)
 	var rows []string
 	for i, j := range matches {
@@ -608,7 +624,7 @@ func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]
 		row := []byte("[[" + strings.Join(key, ".") + "]]" + nl)
 		if j >= 0 && j < len(blocks) {
 			prior = old[j]
-			row = bytes.Clone(data[blocks[j].start:blocks[j].end])
+			row = blocks[j].row(data, stationary)
 		}
 		row, err := editTOML(row, key, prior, next[i])
 		if err != nil {
@@ -636,6 +652,12 @@ func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]
 			writeRow()
 		}
 		writeRow()
+		if !stationary && len(b.gaps) > 0 {
+			if out.Bytes()[out.Len()-1] != '\n' {
+				out.WriteString(nl)
+			}
+			out.Write(b.gaps)
+		}
 	}
 	if len(blocks) == 0 {
 		out.Write(data)

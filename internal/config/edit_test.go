@@ -49,6 +49,8 @@ name = "c"
 `
 	const a = "[[agents]]\nkey='a'\ncommand=['a']\nextra=1\n"
 	const b = "# B\n[[agents]]\nkey='b'\ncommand=['b']\nextra=2\n"
+	const middle = "[terminal]\nfont_size=12\n"
+	const env = "[agents.env]\nMODE='old'\n"
 	add := func(c *Config) { c.Repos = append(c.Repos, Repo{Owner: "acme", Name: "d"}) }
 	font := func(c *Config) { c.Terminal.FontSize = 14 }
 	for _, tc := range []struct {
@@ -56,6 +58,12 @@ name = "c"
 		change      func(*Config)
 		want        string
 	}{
+		{"swap separated", a + middle + env + b, func(c *Config) { c.Agents[0], c.Agents[1] = c.Agents[1], c.Agents[0] }, b + middle + a + env},
+		{"edit separated", a + middle + env + b, func(c *Config) { c.Agents[0].Env["MODE"] = "new" }, a + middle + "[agents.env]\nMODE='new'\n" + b},
+		{"remove separated", a + middle + env + b, func(c *Config) { c.Agents = c.Agents[1:] }, middle + b},
+		{"date", "terminal={future=2020-01-01}\n", font, "terminal={font_size = 14, future = 2020-01-01}\n"},
+		{"header", "# config\n[terminal]\nfont_size=12\n", func(c *Config) { c.AirplaneMode = true }, "# config\nairplane_mode = true\n[terminal]\nfont_size=12\n"},
+		{"rename", "[[repos]] # mine\nowner='a'\nname='b'\nfuture=1\n", func(c *Config) { c.Repos[0].Name = "c" }, "[[repos]] # mine\nowner='a'\nname='c'\nfuture=1\n"},
 		{"edit survivor", a + b, func(c *Config) {
 			c.Agents = c.Agents[1:]
 			c.Agents[0].Command = []string{"new"}
@@ -68,9 +76,9 @@ name = "c"
 		}, b + "# A\n" + a},
 		{"split sections", "[terminal]\nfuture=1\n[Terminal]\nfont_size=12\n", font, "[terminal]\nfuture=1\n[Terminal]\nfont_size=14\n"},
 		{"two spellings", "[terminal]\nFont_Size=12\nfont_size=13\n", font, "[terminal]\nFont_Size=14\nfont_size=14\n"},
-		{"multiline inline", "terminal = {\n # mine\n font_size=12,\n}\n", font, "terminal = {\n # mine\n font_size=14,\n}\n"},
+		{"multiline inline", "terminal = {\n # mine\n font_size=12,\n}\n", font, "# mine\nterminal = {font_size = 14}\n"},
 		{"BOM and CRLF", "\ufeff[terminal]\r\nfont_size=12\r\n", font, "\ufeff[terminal]\r\nfont_size=14\r\n"},
-		{"inline edit", "repos=[{owner='a',name='b',future=1,token_env='OLD'}]\n", func(c *Config) { c.Repos[0].TokenEnv = "NEW" }, "repos=[{owner='a',name='b',future=1,token_env='NEW'}]\n"},
+		{"inline edit", "repos=[{owner='a',name='b',future=1,token_env='OLD'}]\n", func(c *Config) { c.Repos[0].TokenEnv = "NEW" }, "repos=[{future = 1, name = 'b', owner = 'a', token_env = 'NEW'}]\n"},
 		{"remove first", `# disabled
 # [[repos]]
 [[repos]] # paused
@@ -91,7 +99,7 @@ platform_repo_id = 0
 		{"preset", preset + `repo_path = "acme/old" # moved
 `, func(c *Config) { c.RepoPresets[0].Repos[0].RepoPath = "acme/new" }, preset + `repo_path = 'acme/new' # moved
 `},
-		{"inline table", "terminal = {font_size=13, future=1}\n", font, "terminal = {font_size=14, future=1}\n"},
+		{"inline table", "terminal = {font_size=13, future=1}\n", font, "terminal = {font_size = 14, future = 1}\n"},
 		{"add inline", "terminal = {future=1}\n", font, "terminal = {font_size = 14, future = 1}\n"},
 		{"dotted", "terminal.future=1\n", font, "terminal.future=1\nterminal.font_size = 14\n"},
 		{"reset", "airplane_mode = true # travel\n", func(c *Config) { c.AirplaneMode = false }, "# travel\n"},
@@ -136,7 +144,7 @@ func TestSavePreservesSettingSpelling(t *testing.T) {
 	require.NoError(t, cfg.Save(path))
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, "Sync_Interval='11m'\r\n[Terminal]\r\nFont_Size=16\r\n[[Repos]]\r\nname = 'b'\r\nowner = 'acme'\r\nplatform_repo_id = 0\r\n[[agents]]\r\nkey='x'\r\ncommand=['x']\r\nenv={MODE='a',mode='c'}\r\n", string(data))
+	assert.Equal(t, "Sync_Interval='11m'\r\n[Terminal]\r\nFont_Size=16\r\n[[Repos]]\r\nOwner='acme'\r\nName='b'\r\n[[agents]]\r\nkey='x'\r\ncommand=['x']\r\nenv={MODE = 'a', mode = 'c'}\r\n", string(data))
 }
 
 func TestSaveKeepsRepoIdentityAndPosition(t *testing.T) {
@@ -190,4 +198,25 @@ func TestLoadOrCreateUpgradesRelaySpellings(t *testing.T) {
 		require.Len(t, saved.Relays, 1)
 		assert.Equal(t, "https://relay.example.com", saved.Relays[0].URL)
 	}
+}
+
+func TestSaveInvalidDisk(t *testing.T) {
+	path := writeConfig(t, "")
+	c, err := Load(path)
+	require.NoError(t, err)
+	invalid := []byte("local_embeddings='bad'\n")
+	require.NoError(t, os.WriteFile(path, invalid, 0o600))
+	assert.ErrorContains(t, c.Save(path), "local_embeddings")
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, invalid, got)
+}
+
+func TestEditorLocation(t *testing.T) {
+	_, err := statements([]byte("# config\nx = !\n"))
+	require.ErrorContains(t, err, "line 2, column 5")
+}
+
+func TestRepositoryPathIdentity(t *testing.T) {
+	assert.False(t, sameRow("repos", table{"name": "x", "repo_path": "one"}, table{"name": "x", "repo_path": "two"}))
 }

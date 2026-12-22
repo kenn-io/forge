@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/tokenauth"
 	providerplatform "go.kenn.io/forge/platform"
 )
@@ -1305,6 +1306,59 @@ func TestRepoBrowserLastChangedFindsMergesThatEditFiles(t *testing.T) {
 		gitLog := gitfixture.Run(t, work, "log", "-1", "--format=%H", "main", "--", name)
 		assert.Equal(sha, strings.TrimSpace(string(gitLog)), "git log %s", name)
 	}
+}
+
+func TestRepoBrowserLastChangedIgnoresMergeEditThatALaterMergeDropped(t *testing.T) {
+	require := require.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	run := func(at string, args ...string) {
+		runner := gitsafe.Runner()
+		_, stderr, err := runner.
+			WithEnv(append(runner.Env, "GIT_COMMITTER_DATE="+at)).
+			Run(t.Context(), work, nil, args...)
+		require.NoError(err, string(stderr))
+	}
+	write := func(name, body string) {
+		require.NoError(os.WriteFile(filepath.Join(work, name), []byte(body), 0o644))
+	}
+
+	write("kept.txt", "base\n")
+	write("combined.txt", "base\n")
+	run("2026-01-01T00:00:00Z", "add", "--all")
+	run("2026-01-01T00:00:00Z", "commit", "-m", "base")
+	run("2026-01-02T00:00:00Z", "checkout", "-b", "nested")
+	run("2026-01-02T00:00:00Z", "commit", "--allow-empty", "-m", "nested")
+	run("2026-01-02T00:00:00Z", "checkout", "-b", "side", "main")
+	run("2026-01-02T00:00:00Z", "commit", "--allow-empty", "-m", "side")
+
+	run("2026-01-03T00:00:00Z", "checkout", "main")
+	write("kept.txt", "main\n")
+	run("2026-01-03T00:00:00Z", "commit", "--all", "-m", "main")
+	want := gitSHA(t, work, "HEAD")
+
+	// The side branch edits both files in a merge that is newer than main's edit.
+	run("2026-01-04T00:00:00Z", "checkout", "side")
+	run("2026-01-04T00:00:00Z", "merge", "--no-ff", "--no-commit", "nested")
+	write("kept.txt", "side\n")
+	write("combined.txt", "side\n")
+	run("2026-01-04T00:00:00Z", "commit", "--all", "-m", "merge with edits")
+
+	// The last merge keeps main's kept.txt, so the side branch's edit is not in it.
+	run("2026-01-05T00:00:00Z", "checkout", "main")
+	run("2026-01-05T00:00:00Z", "merge", "--no-ff", "--no-commit", "-s", "ours", "side")
+	write("combined.txt", "both\n")
+	run("2026-01-05T00:00:00Z", "commit", "--all", "-m", "keep main")
+	merge := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+
+	changed, err := mgr.RepoBrowserLastChanged(
+		t.Context(), repo, repoBrowserMainRef(t, mgr, repo), []string{"combined.txt", "kept.txt"},
+	)
+	require.NoError(err)
+	assert.Equal(t, merge, changed["combined.txt"].SHA)
+	assert.Equal(t, want, changed["kept.txt"].SHA)
+	assert.Equal(t, want, strings.TrimSpace(string(gitfixture.Run(t, work, "log", "-1", "--format=%H", "main", "--", "kept.txt"))))
 }
 
 func TestRepoBrowserLastChangedHandlesCommitPrefixedPathsAndUTCTimes(t *testing.T) {

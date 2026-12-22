@@ -519,7 +519,7 @@ func (m *Manager) RepoBrowserLastChanged(
 	if err != nil {
 		return nil, err
 	}
-	// Paths the bounded log did not reach each need their own history walk.
+	// Paths the bounded log did not settle each need their own history walk.
 	// The walks are independent reads of the pinned commit, so run a few at
 	// once instead of one after another.
 	// Collect the misses before starting workers, which write to changed.
@@ -555,25 +555,34 @@ func (m *Manager) RepoBrowserLastChanged(
 // subprocess limiter to other work.
 const repoBrowserLastChangedFallbackConcurrency = 8
 
+// parseRepoBrowserLastChanged returns the first commit listed for each wanted
+// path. It leaves out a path whose first commit is a merge. A log of several
+// paths can reach a merge edit that a later merge dropped, so such a path needs
+// its own history walk.
 func parseRepoBrowserLastChanged(out []byte, wanted map[string]bool) (map[string]RepoBrowserCommit, error) {
 	changed := make(map[string]RepoBrowserCommit, len(wanted))
+	seen := make(map[string]bool, len(wanted))
 	var current RepoBrowserCommit
+	var isMerge bool
 	for part := range bytes.SplitSeq(out, []byte{0}) {
 		token := strings.TrimPrefix(string(part), "\n")
 		if line, ok := strings.CutPrefix(token, repoBrowserLastChangedCommitMark); ok {
+			parents, line, _ := strings.Cut(line, "\x1f")
 			commit, err := parseRepoBrowserCommitLine(line)
 			if err != nil {
 				return nil, err
 			}
 			current = commit
+			isMerge = strings.Contains(parents, " ")
 			continue
 		}
-		if wanted[token] {
-			if _, exists := changed[token]; !exists {
+		if wanted[token] && !seen[token] {
+			seen[token] = true
+			if !isMerge {
 				changed[token] = current
 			}
 		}
-		if len(changed) == len(wanted) {
+		if len(seen) == len(wanted) {
 			break
 		}
 	}
@@ -749,7 +758,7 @@ const (
 	// The mark tells a commit from a path in NUL-separated output, where Git
 	// separates the two differently for merges. No Git path starts with a slash.
 	repoBrowserLastChangedCommitMark   = "/"
-	repoBrowserLastChangedCommitFormat = "%x00" + repoBrowserLastChangedCommitMark + repoBrowserCommitFormat
+	repoBrowserLastChangedCommitFormat = "%x00" + repoBrowserLastChangedCommitMark + "%P%x1f" + repoBrowserCommitFormat
 )
 
 func parseRepoBrowserCommitLines(out []byte) ([]RepoBrowserCommit, error) {

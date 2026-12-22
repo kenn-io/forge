@@ -2,7 +2,7 @@
 type: Guide
 title: "Commands"
 description: "Find command help and set up local embeddings, agent integration, and other CLI features."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:22:27Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T10:20:13Z" }
 ---
 
 # Commands
@@ -105,6 +105,30 @@ stderr.
 
 For API request examples and output formats, run `kenn-forge quickstart`. For
 MCP connectivity and client configuration, run `kenn-forge mcp quickstart`.
+
+## Check for overlapping work
+
+Before assigning a file to a second writer, compare the candidate workspace
+with a peer on the same server. Repeat `--path` for each proposed
+repository-relative file. For a name that starts with a dash, write
+`--path=-draft.go`.
+
+```sh
+kenn-forge workspaces overlap candidate peer --path src/parser.go
+```
+
+The report gives each checkout's repository identity, current branch or
+detached HEAD, commit, and observation time. `observed_overlap` lists paths
+changed in both checkouts. `planned_overlap` lists proposed paths changed in
+the peer, even when the candidate is clean. Both cover uncommitted staged,
+unstaged, and untracked files and both names of a rename. They leave out
+committed changes, ignored files, and submodules.
+
+An empty list means no match. A list is absent when the two checkouts are not
+known to share a repository, or when Forge could not read a checkout it needs:
+either one for `observed_overlap`, the peer for `planned_overlap`. The unread
+side has a `reason`. Matches do not change the exit status. The command
+reserves nothing, so edits can happen after each observation.
 
 ## Relay an API request
 

@@ -3,6 +3,8 @@
  */
 
 export type GetDevboxWorkspaceParams = {
+  /** Observe the current branch, HEAD and changed paths without scheduling a background refresh. */
+  changes?: boolean;
   /** Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks */
   pr_head?: string;
 };

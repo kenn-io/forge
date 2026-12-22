@@ -114,6 +114,7 @@ export * from "./callMcpAppTool200.ts";
 export * from "./cancelDeferredMergePullOnHostPathParameters.ts";
 export * from "./cancelDeferredMergePullPathParameters.ts";
 export * from "./capabilities.ts";
+export * from "./changeObservation.ts";
 export * from "./checkDetail.ts";
 export * from "./cICheck.ts";
 export * from "./cloneFleetProjectBody.ts";

@@ -187,7 +187,7 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 		newIssuesCommand(request, fetch, deps.Stdout),
 		newSyncCommand(request),
 		newSimpleGetCommand("stacks", "List detected pull request stacks", "/stacks", nil, request),
-		newWorkspacesCommand(request),
+		newWorkspacesCommand(request, fetch, deps.Stdout),
 		newSimpleGetCommand("rate-limits", "Show provider rate limit status", "/rate-limits", nil, request),
 		newActivityCommand(request),
 	}
@@ -646,7 +646,7 @@ func newSyncCommand(request func(context.Context, string, string, url.Values, []
 	return cmd
 }
 
-func newWorkspacesCommand(request func(context.Context, string, string, url.Values, []string) error) *cobra.Command {
+func newWorkspacesCommand(request func(context.Context, string, string, url.Values, []string) error, fetch listFetcher, stdout io.Writer) *cobra.Command {
 	cmd := newSimpleGetCommand("workspaces", "List kenn-forge workspaces", "/workspaces", nil, request)
 	read := func(name, short, suffix string) *cobra.Command {
 		return &cobra.Command{
@@ -662,6 +662,7 @@ func newWorkspacesCommand(request func(context.Context, string, string, url.Valu
 		read("get", "Get one workspace", ""),
 		read("targets", "List the owning item and tracked targets for a workspace", "/targets"),
 		read("agent-sessions", "List live coding sessions that have reported in a workspace", "/agent-sessions"),
+		newWorkspaceOverlapCommand(fetch, stdout),
 	)
 	return cmd
 }

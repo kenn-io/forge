@@ -87,8 +87,9 @@ type getWorkspaceInput struct {
 }
 
 type getWorkspaceDetailInput struct {
-	ID     string `path:"id"`
-	PRHead string `query:"pr_head" doc:"Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks"`
+	ID      string `path:"id"`
+	Changes bool   `query:"changes" doc:"Observe the current branch, HEAD and changed paths without scheduling a background refresh."`
+	PRHead  string `query:"pr_head" doc:"Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks"`
 }
 
 type getWorkspaceFilesInput struct {
@@ -1177,11 +1178,15 @@ func (s *Handler) getWorkspaceLocalOnlyCommits(
 func (s *Handler) getWorkspace(
 	ctx context.Context, input *getWorkspaceDetailInput,
 ) (*getWorkspaceOutput, error) {
-	result, err := s.GetWorkspaceService(ctx, input.ID)
+	// An observation must not start Git or terminal probes on the checkout.
+	result, err := s.workspaceDetail(ctx, input.ID, !input.Changes)
 	if err != nil {
 		return nil, err
 	}
 	response := result.Workspace
+	if input.Changes {
+		response.Changes = new(s.workspaces.ObserveChanges(ctx, result.record))
+	}
 	if db.ValidSourceRevision(input.PRHead) && response.Status == "ready" {
 		response.CommitsNotInPRHead = s.commitsNotInPRHead(ctx, result.record, input.PRHead)
 	}
@@ -1203,6 +1208,10 @@ func (s *Handler) commitsNotInPRHead(
 }
 
 func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (WorkspaceResult, error) {
+	return s.workspaceDetail(ctx, id, true)
+}
+
+func (s *Handler) workspaceDetail(ctx context.Context, id string, scheduleRefresh bool) (WorkspaceResult, error) {
 	if s.workspaces == nil {
 		return WorkspaceResult{}, httpapi.ServiceUnavailable("workspace manager not configured")
 	}
@@ -1215,7 +1224,7 @@ func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (Workspace
 			httpapi.CodeWorkspaceNotFound, "workspace not found", nil,
 		)
 	}
-	response := s.toCachedWorkspaceResponse(ctx, summary)
+	response := s.cachedWorkspaceResponse(ctx, summary, scheduleRefresh)
 	response.PushState = s.workspaces.ExecutionPushState(ctx, summary)
 	if response.TerminalBackend == workspace.TerminalBackendRex {
 		shell, err := s.db.WorkspaceRexShell(ctx, summary.ID)

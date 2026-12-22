@@ -4,7 +4,7 @@ description: Use when setting up or operating kenn-forge to find and triage repo
 metadata:
   type: Skill
   status: stable
-  generated: { by: codex/gpt-6, at: "2026-12-20T06:07:39Z" }
+  generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:18:11Z" }
 ---
 
 # Kenn Forge Operator
@@ -37,4 +37,4 @@ Provider issue links and Forge workspace tracking do not authorize writes to Kat
 
 ## Development stack readiness
 
-Choose the worktree and inspect only `<work-dir>/dev-ephemeral.json` before using the [launcher](../kenn-forge-ephemeral-dev/SKILL.md); do not replace a partially live stack or its data. Confirm its worktree and config, then compare each recorded PID's trimmed `ps -p PID -o lstart=` with its corresponding `pid_started_at`, `backend_started_at` or `frontend_started_at`. A missing or mismatched process is not the recorded process. For at most 30 seconds, repeat those identity checks and GET both recorded URLs with a one-second timeout, retrying every two seconds; all three identities must match and both responses be HTTP 2xx or 3xx. Report each failed PID or URL and the status path if degraded. If no stack needs preserving, launch from the selected worktree with `make dev-ephemeral ARGS="-work-dir <work-dir>"` and check that same status file. The [inspector](../dev-ephemeral-running-instances/SKILL.md), when explicitly invoked, discovers `*/kenn-forge/tmp/**/dev-ephemeral.json` under its worktrees root, not arbitrary selected files. Read the revision again after readiness; a running stack does not refresh its mirror.
+Choose the worktree and use the [launcher](../kenn-forge-ephemeral-dev/SKILL.md) with its status file, `<work-dir>/dev-ephemeral.json`. Follow its [readiness check](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness) before reporting the stack as running. Do not replace a partially live stack or its data. Read the revision again after readiness; a running stack does not refresh its mirror.

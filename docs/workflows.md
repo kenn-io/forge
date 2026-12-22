@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Workflows"
+description: "Navigate Forge workflows for activity, reviews, repositories, and workspaces."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Workflows
 
 ## Scan recent activity
@@ -28,13 +35,19 @@ terminal has focus, press `Cmd/Ctrl+Shift+K` instead.
 
 Add a prefix in the palette to narrow results:
 
+- `#` for pull requests and issues (or type `1234`, `#1234`, or `repo#1234` directly)
+- `@` or `repo:` for repositories
+- `ws:` for workspaces
 - `>` for commands
 - `pr:` for pull requests
 - `issue:` for issues
 
-In **Title** mode, the palette searches pull request titles beyond the rows
-loaded in the pull list, applies the list's active filters, and shows up to 10
-matches.
+In **Title** mode, the palette searches open, closed, and merged pull requests
+and issues across tracked repositories—showing loaded matches immediately and
+merging server results up to 10 per kind. Choosing an item opens it without
+leaving the current view (for example, staying in **Activity**). Press
+`Cmd/Ctrl+Enter` to open the highlighted item in a new tab (or view repository
+source for a repository row), and `Cmd/Ctrl+C` to copy its link or reference.
 
 To find pull requests and issues by topic, such as "flaky CI" or "login
 redirect loops", switch the palette from **Title** to **Meaning**. Forge ranks

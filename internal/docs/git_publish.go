@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -17,24 +17,48 @@ type PorcelainRecord struct {
 	Y       byte
 	Path    string
 	OldPath string
+	// Submodule marks a nested repository (mode 160000) in HEAD, the index, or
+	// the worktree.
+	Submodule bool
 }
 
+// parsePorcelainRecords reads `git status --porcelain=v2 -z` output. Unlike
+// version 1, version 2 says which entries are nested repositories.
 func parsePorcelainRecords(data []byte) ([]PorcelainRecord, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	scanner.Split(splitNUL)
 	var out []PorcelainRecord
 	for scanner.Scan() {
-		record := scanner.Bytes()
-		if len(record) < 4 {
+		kind, rest, _ := strings.Cut(scanner.Text(), " ")
+		var fieldCount int
+		switch kind {
+		case "?", "!":
+			out = append(out, PorcelainRecord{X: kind[0], Y: kind[0], Path: filepath.ToSlash(rest)})
+			continue
+		case "1":
+			fieldCount = 8
+		case "2":
+			fieldCount = 9
+		case "u":
+			fieldCount = 10
+		default:
 			continue
 		}
-		rec := PorcelainRecord{
-			X:    record[0],
-			Y:    record[1],
-			Path: filepath.ToSlash(string(record[3:])),
+		// Every tracked entry starts with XY and the submodule state and ends
+		// with the path, which may itself contain spaces.
+		fields := strings.SplitN(rest, " ", fieldCount)
+		if len(fields) != fieldCount || len(fields[0]) != 2 {
+			return nil, fmt.Errorf("malformed status entry %q", scanner.Text())
 		}
-		if isRenameOrCopy(rec.X) || isRenameOrCopy(rec.Y) {
+		xy := strings.ReplaceAll(fields[0], ".", " ")
+		rec := PorcelainRecord{
+			X:         xy[0],
+			Y:         xy[1],
+			Path:      filepath.ToSlash(fields[fieldCount-1]),
+			Submodule: strings.HasPrefix(fields[1], "S"),
+		}
+		if kind == "2" {
 			if !scanner.Scan() {
 				return nil, fmt.Errorf("malformed rename: missing source path for %q", rec.Path)
 			}
@@ -67,6 +91,8 @@ type PublishChange struct {
 	OldPath        string          `json:"old_path,omitempty"`
 	Status         GitChangeStatus `json:"status"`
 	WorktreeRename bool            `json:"-"`
+	// Staged reports that the index already holds the whole change.
+	Staged bool `json:"-"`
 }
 
 type PublishSet struct {
@@ -96,7 +122,7 @@ func computePublishSet(records []PorcelainRecord) PublishSet {
 				continue
 			}
 		}
-		if !isMarkdownPath(rec.Path) {
+		if rec.Submodule || !isMarkdownPath(rec.Path) {
 			set.IgnoredNonMarkdownCount++
 			if isIndexEntry(rec.X) {
 				set.UnrelatedStagedPresent = true
@@ -116,12 +142,11 @@ func computePublishSet(records []PorcelainRecord) PublishSet {
 		change := PublishChange{
 			Path:   rec.Path,
 			Status: classifyPublish(rec.X, rec.Y),
+			Staged: rec.Y == ' ',
 		}
 		if isRenameOrCopy(rec.X) || isRenameOrCopy(rec.Y) {
 			change.OldPath = rec.OldPath
-			if !isRenameOrCopy(rec.X) && isRenameOrCopy(rec.Y) {
-				change.WorktreeRename = true
-			}
+			change.WorktreeRename = rec.Y == 'R'
 		}
 		set.Changes = append(set.Changes, change)
 	}
@@ -270,7 +295,7 @@ func (r *Registry) readPorcelain(ctx context.Context, root string) ([]PorcelainR
 	out, err := r.runGit(ctx, root, nil,
 		"--no-optional-locks",
 		"-c", "color.status=false",
-		"status", "--porcelain=v1", "-z",
+		"status", "--porcelain=v2", "-z",
 		"--untracked-files=all",
 		"--ignored",
 	)
@@ -383,7 +408,7 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (Pu
 		return PublishResponse{}, err
 	}
 	if err := r.stagePublishSet(ctx, v.Path, publishable); err != nil {
-		return PublishResponse{}, fmt.Errorf("git add: %w", err)
+		return PublishResponse{}, fmt.Errorf("staging changes: %w", err)
 	}
 	commitSHA, err := r.runCommit(ctx, v.Path, message)
 	if err != nil {
@@ -423,26 +448,68 @@ func filterPublishable(changes []PublishChange, unmerged []string) []PublishChan
 	return out
 }
 
+// stagePublishSet puts exactly the given changes in the index, skipping those it
+// already holds. Deletions go through `git rm`, because `git add` on a deleted
+// document that is now a directory stages the directory's files. Both commands
+// apply Git's own rules for letter case, sparse checkouts, and refused paths.
 func (r *Registry) stagePublishSet(ctx context.Context, root string, changes []PublishChange) error {
-	args := []string{"--literal-pathspecs", "add", "-A", "--"}
+	var added, removed []string
 	for _, c := range changes {
-		args = append(args, c.Path)
-		if c.OldPath == "" {
-			continue
-		}
-		if c.WorktreeRename {
-			args = append(args, c.OldPath)
-			continue
-		}
-		_, statErr := os.Stat(filepath.Join(root, c.OldPath))
-		if statErr == nil {
-			args = append(args, c.OldPath)
-		} else if !errors.Is(statErr, fs.ErrNotExist) {
-			return fmt.Errorf("stat old path %s: %w", c.OldPath, statErr)
+		switch {
+		case c.Staged:
+		case c.Status == GitChangeDeleted:
+			removed = append(removed, c.Path)
+		default:
+			added = append(added, c.Path)
+			if c.WorktreeRename {
+				removed = append(removed, c.OldPath)
+			}
 		}
 	}
-	if _, err := r.runGit(ctx, root, nil, args...); err != nil {
+	if err := r.assertDropsNoTrackedFile(ctx, root, added, removed); err != nil {
 		return err
+	}
+	if len(removed) > 0 {
+		stdin := strings.NewReader(strings.Join(removed, "\x00") + "\x00")
+		if _, err := r.runGit(ctx, root, stdin,
+			"--literal-pathspecs", "rm", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return err
+		}
+	}
+	if len(added) > 0 {
+		stdin := strings.NewReader(strings.Join(added, "\x00") + "\x00")
+		if _, err := r.runGit(ctx, root, stdin,
+			"--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// assertDropsNoTrackedFile refuses a publish that would delete a tracked file
+// outside it. The index cannot hold both x and x/y, and `git add` of one
+// silently drops the other.
+func (r *Registry) assertDropsNoTrackedFile(ctx context.Context, root string, added, removed []string) error {
+	paths, err := r.worktreePaths(ctx, root)
+	if err != nil {
+		return err
+	}
+	isAdded := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		isAdded[p] = false
+	}
+	for _, p := range removed {
+		delete(isAdded, p)
+	}
+	for _, p := range added {
+		isAdded[p] = true
+	}
+	for p := range isAdded {
+		for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+			if dirAdded, ok := isAdded[dir]; ok && (dirAdded || isAdded[p]) {
+				return fmt.Errorf("git cannot store both %s and %s, so publishing would delete a tracked file that is not in the preview", dir, p)
+			}
+		}
 	}
 	return nil
 }

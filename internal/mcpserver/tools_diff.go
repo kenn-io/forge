@@ -35,11 +35,15 @@ type diffFileRow struct {
 }
 
 type diffFileHandle struct {
-	Path  string `json:"path"`
-	Bytes int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+	Path   string `json:"path"`
+	Bytes  int64  `json:"bytes"`
 }
 
 type getItemDiffOutput struct {
+	DiffHeadSHA    string          `json:"diff_head_sha"`
+	DiffBaseSHA    string          `json:"diff_base_sha"`
+	MergeBaseSHA   string          `json:"merge_base_sha"`
 	Stale          bool            `json:"stale"`
 	TotalAdditions int             `json:"total_additions"`
 	TotalDeletions int             `json:"total_deletions"`
@@ -94,14 +98,17 @@ func (s *Server) getItemDiff(ctx context.Context, in getItemDiffInput) (getItemD
 	if err != nil {
 		return getItemDiffOutput{}, &Error{Kind: "internal_error", Message: "write diff file: " + err.Error()}
 	}
-	out.DiffFile = &diffFileHandle{Path: path, Bytes: size}
+	out.DiffFile = &diffFileHandle{Path: path, Bytes: size, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
 	return out, nil
 }
 
 func diffOutputFromFiles(resp Diff) getItemDiffOutput {
 	out := getItemDiffOutput{
-		Stale: resp.Stale,
-		Files: make([]diffFileRow, 0, len(resp.Files)),
+		DiffHeadSHA:  resp.SHAs.DiffHeadSHA,
+		DiffBaseSHA:  resp.SHAs.DiffBaseSHA,
+		MergeBaseSHA: resp.SHAs.MergeBaseSHA,
+		Stale:        resp.Stale,
+		Files:        make([]diffFileRow, 0, len(resp.Files)),
 	}
 	for _, file := range resp.Files {
 		out.TotalAdditions += file.Additions

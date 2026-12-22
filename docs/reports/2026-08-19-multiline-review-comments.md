@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "Multiline review comments research"
+description: "Evaluates multiline review comments using the existing diff viewer APIs."
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-21T16:50:24Z" }
+---
+
 # Multiline review comments research
 
 ## Recommendation

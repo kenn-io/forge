@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Server Runtime"
+description: "Guidance for daemon startup, locks, discovery, Host/CSRF boundaries, SSE replay, OpenTelemetry tracing, activity relay, and execution workers."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-14T14:47:06Z" }
+---
+
 # Server Runtime
 
 Use this document for daemon startup, locks, discovery, Host/CSRF boundaries,

@@ -510,12 +510,16 @@ func NormalizeIssueCommentEvent(
 	}
 }
 
+// NormalizeCIChecks lists the current result of each check. Workflows can share
+// a job name, so workflowRuns tells their jobs apart. A check whose workflow run
+// is not listed counts as the same check as others of its app and name.
 func NormalizeCIChecks(
 	repo platform.RepoRef,
 	runs []*gh.CheckRun,
 	combined *gh.CombinedStatus,
+	workflowRuns []*gh.WorkflowRun,
 ) []platform.CICheck {
-	return normalizeCIChecks(repo, runs, combinedStatuses(combined))
+	return normalizeCIChecks(repo, runs, combinedStatuses(combined), workflowRuns)
 }
 
 func DeriveOverallCIStatus(checks []platform.CICheck, combined *gh.CombinedStatus) string {
@@ -610,7 +614,12 @@ func normalizeCIChecks(
 	repo platform.RepoRef,
 	runs []*gh.CheckRun,
 	statuses []*gh.RepoStatus,
+	workflowRuns []*gh.WorkflowRun,
 ) []platform.CICheck {
+	triggers := make(map[int64]workflowTrigger, len(workflowRuns))
+	for _, run := range workflowRuns {
+		triggers[run.GetCheckSuiteID()] = triggerOf(run)
+	}
 	candidates := make([]ciCheckCandidate, 0, len(runs)+len(statuses))
 	for _, r := range runs {
 		candidates = append(candidates, ciCheckCandidate{
@@ -627,7 +636,7 @@ func normalizeCIChecks(
 					timestampTime(r.CompletedAt),
 				),
 			},
-			key:   checkRunDedupeKey(r),
+			key:   checkRunDedupeKey(r, triggers[r.GetCheckSuite().GetID()]),
 			suite: r.GetCheckSuite().GetID(),
 			at:    checkRunRecency(r),
 			id:    r.GetID(),
@@ -842,12 +851,12 @@ func checkRunRecency(r *gh.CheckRun) time.Time {
 	return timestampTime(r.CompletedAt)
 }
 
-func checkRunDedupeKey(r *gh.CheckRun) string {
+func checkRunDedupeKey(r *gh.CheckRun, trigger workflowTrigger) string {
 	name := r.GetName()
 	if name == "" {
 		return ""
 	}
-	return "check-run\x00" + appName(r) + "\x00" + name
+	return fmt.Sprintf("check-run\x00%s\x00%s\x00%d\x00%s", appName(r), name, trigger.workflowID, trigger.event)
 }
 
 func repoStatusDedupeKey(s *gh.RepoStatus) string {

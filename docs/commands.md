@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Commands"
+description: "Find command help and set up local embeddings, agent integration, and other CLI features."
+generated: { by: human:rodboev, at: "2026-12-17T03:59:42Z" }
+---
+
 # Commands
 
 To see the complete Kenn Forge command tree, run `kenn-forge` or

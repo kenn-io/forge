@@ -248,6 +248,8 @@
   let selectionAnchorKey = $state<string | null>(null);
   let deleteConfirmWorkspace = $state<Workspace | null>(null);
   let deleteConfirmForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteConfirmDetail = $state<string | null | undefined>(null);
   let bulkDeleteConfirm = $state.raw<Workspace[] | null>(null);
   let stopSessionsConfirm = $state.raw<Workspace[] | null>(null);
   let quickActionConfirm = $state.raw<{ action: QuickAction; targets: Workspace[] } | null>(null);
@@ -1527,9 +1529,10 @@
     );
   }
 
-  function openDeleteWorkspaceDialog(ws: Workspace, force = false): void {
+  function openDeleteWorkspaceDialog(ws: Workspace, force = false, detail = ws.error_message): void {
     deleteConfirmWorkspace = ws;
     deleteConfirmForce = force;
+    deleteConfirmDetail = detail;
     closeContextMenu();
   }
 
@@ -1635,7 +1638,7 @@
             stopSessionsConfirm === null &&
             quickActionConfirm === null
           ) {
-            openDeleteWorkspaceDialog(ws, true);
+            openDeleteWorkspaceDialog(ws, true, deleteFailureMessage(failure));
             return;
           }
           showFlash(`${workspaceActionLabel(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
@@ -2391,7 +2394,7 @@
   open={deleteConfirmWorkspace !== null && hostVisible}
   title={deleteConfirmForce ? "Force delete workspace?" : deleteConfirmWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
   message={deleteConfirmWorkspace
-    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?`
+    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?${deleteConfirmForce && deleteConfirmDetail ? ` ${deleteConfirmDetail}` : ""}`
     : ""}
   hint={deleteConfirmForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."

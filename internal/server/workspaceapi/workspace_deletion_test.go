@@ -10,12 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
 )
 
@@ -296,6 +299,52 @@ func TestDeleteWorkspaceDirtyPreservesReadyStatus(t *testing.T) {
 	require.NotNil(got)
 	assert.Equal("ready", got.Status)
 	assert.Nil(got.ErrorMessage)
+}
+
+// An edit saved while sessions stop arrives after the deletion was admitted.
+// The user gets the dirty-worktree conflict, sees why the deletion failed, and
+// can still force it.
+func TestDeleteWorkspaceReportsEditSavedDuringShutdown(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+	worktreePath := filepath.Join(base, "ws-late-edit")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", worktreePath, "-b", "kenn-forge/pr-42", "HEAD")
+	insertDeletionTestWorkspace(t, database, "ws-late-edit", worktreePath, "ready")
+	notes := filepath.Join(worktreePath, "notes.txt")
+	script := filepath.Join(base, "saving-tmux")
+	require.NoError(os.WriteFile(
+		script, []byte("#!/bin/sh\necho 'keep me' > "+shellquote.Join(notes)+"\n"), 0o755,
+	))
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetTmuxCommand([]string{script})
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+	handler := New(Deps{DB: database, Workspaces: manager})
+
+	_, err := handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{ID: "ws-late-edit"})
+
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok, "want *ProblemError, got %T", err)
+	assert.Equal(http.StatusConflict, problem.Status)
+	assert.Equal(httpapi.CodeWorktreeDirty, problem.Code)
+	assert.Contains(problem.Detail, "notes.txt")
+	assert.FileExists(notes)
+	got, err := database.GetWorkspace(t.Context(), "ws-late-edit")
+	require.NoError(err)
+	require.NotNil(got)
+	assert.Equal("deletion_failed", got.Status)
+	require.NotNil(got.ErrorMessage)
+	assert.Contains(*got.ErrorMessage, "notes.txt")
+
+	_, err = handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{ID: "ws-late-edit", Force: true})
+	require.NoError(err)
+	assert.NoDirExists(worktreePath)
 }
 
 func TestDeleteWorkspacePersistsFailureAfterAdmission(t *testing.T) {

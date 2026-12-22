@@ -314,7 +314,7 @@ func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir string)
 }
 
 func ensureBranchSyncClean(ctx context.Context, dir string) error {
-	dirty, err := dirtyFiles(ctx, dir)
+	dirty, err := dirtyFiles(ctx, dir, false)
 	if err != nil {
 		return fmt.Errorf("check worktree dirty state: %w", err)
 	}

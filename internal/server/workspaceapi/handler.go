@@ -203,6 +203,10 @@ type Handler struct {
 	workspaceRuntimeLocks httpapi.KeyedLocks
 	// t3Launches joins overlapping identical T3 Code launches into one thread.
 	t3Launches singleflight.Group
+	// stoppedT3Threads holds, by workspace ID, the threads that deletion
+	// attempts stopped and that still need moving once the worktree is gone.
+	stoppedT3ThreadsMu sync.Mutex
+	stoppedT3Threads   map[string][]stoppedT3CodeThread
 	// runtimeRecoveryPassMu serializes recovery passes with each other. It
 	// guards runtimeRecoveryCursor and keeps the base-terminal bookkeeping a
 	// pass reads and rewrites around its I/O from interleaving.
@@ -307,6 +311,7 @@ func New(deps Deps) *Handler {
 		workspaceWarmWake:              make(chan struct{}, 1),
 		baseRestoreBudget:              10 * time.Second,
 		workspaceDeleting:              make(map[string]*workspaceDeletion),
+		stoppedT3Threads:               make(map[string][]stoppedT3CodeThread),
 		initialMessages:                make(map[initialMessageKey]initialMessageAttempt),
 		tmuxActivity:                   newTmuxActivityTracker(now),
 		lifecycleCtx:                   lifecycleCtx,

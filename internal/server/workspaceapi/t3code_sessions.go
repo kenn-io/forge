@@ -300,18 +300,18 @@ type stoppedT3CodeThread struct {
 }
 
 // stopWorkspaceT3CodeThreads stops every T3 Code thread recorded for the
-// workspace and returns the threads it stopped. Callers hold BeginStopping and
-// have waited for admitted launches, so no thread is recorded after this reads
+// workspace and holds the threads it stopped until the deletion removes the
+// worktree, which a later attempt may do. Callers hold BeginStopping and have
+// waited for admitted launches, so no thread is recorded after this reads
 // the rows. A forced deletion goes ahead even when T3 Code cannot be told to
 // stop a thread.
 func (s *Handler) stopWorkspaceT3CodeThreads(
 	ctx context.Context, workspaceID string, force bool,
-) ([]stoppedT3CodeThread, error) {
+) error {
 	stored, err := s.workspaces.RuntimeSessionsForWorkspace(ctx, workspaceID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var stopped []stoppedT3CodeThread
 	for _, item := range stored {
 		if item.Kind != string(localruntime.LaunchTargetT3Code) || item.T3CodeThreadID == "" {
 			continue
@@ -322,18 +322,21 @@ func (s *Handler) stopWorkspaceT3CodeThreads(
 			slog.Warn("force-deleting a workspace whose T3 Code thread could not be stopped",
 				"workspace_id", workspaceID, "thread_id", item.T3CodeThreadID, "err", err)
 			if unlinkErr := s.unlinkT3CodeThread(ctx, item.T3CodeThreadID); unlinkErr != nil {
-				return stopped, unlinkErr
+				return unlinkErr
 			}
 		case err != nil:
-			return stopped, fmt.Errorf("stop T3 Code thread %s: %w", item.T3CodeThreadID, err)
+			return fmt.Errorf("stop T3 Code thread %s: %w", item.T3CodeThreadID, err)
 		default:
 			// The thread is settled and unlinked, so its session has ended
 			// even if a later step refuses the deletion.
 			s.endT3CodeSession(ctx, workspaceID, item.SessionKey)
-			stopped = append(stopped, stoppedT3CodeThread{id: item.T3CodeThreadID, state: state})
+			s.stoppedT3ThreadsMu.Lock()
+			s.stoppedT3Threads[workspaceID] = append(
+				s.stoppedT3Threads[workspaceID], stoppedT3CodeThread{id: item.T3CodeThreadID, state: state})
+			s.stoppedT3ThreadsMu.Unlock()
 		}
 	}
-	return stopped, nil
+	return nil
 }
 
 // moveT3CodeThreadsOffRemovedWorktrees hands each stopped thread whose
@@ -341,7 +344,11 @@ func (s *Handler) stopWorkspaceT3CodeThreads(
 // unsettling it in T3 Code checks its branch out again instead of failing on
 // a missing folder. A thread without a branch, or whose folder is still
 // there, keeps its folder.
-func (s *Handler) moveT3CodeThreadsOffRemovedWorktrees(ctx context.Context, threads []stoppedT3CodeThread) {
+func (s *Handler) moveT3CodeThreadsOffRemovedWorktrees(ctx context.Context, workspaceID string) {
+	s.stoppedT3ThreadsMu.Lock()
+	threads := s.stoppedT3Threads[workspaceID]
+	delete(s.stoppedT3Threads, workspaceID)
+	s.stoppedT3ThreadsMu.Unlock()
 	if s.t3Code == nil || len(threads) == 0 {
 		return
 	}

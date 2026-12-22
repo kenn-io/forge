@@ -744,7 +744,7 @@ func TestDirtyFilesKeepsFullPaths(t *testing.T) {
 	runWorkspaceTestGit(t, work, "mv", "base.txt", "renamed.txt")
 	require.NoError(os.WriteFile(filepath.Join(work, "with space.md"), []byte("x\n"), 0o644))
 
-	files, err := dirtyFiles(t.Context(), work)
+	files, err := dirtyFiles(t.Context(), work, false)
 
 	require.NoError(err)
 	assert.New(t).ElementsMatch(

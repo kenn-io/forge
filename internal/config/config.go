@@ -1343,6 +1343,7 @@ type Config struct {
 	// upgradedRelay records that load converted a single [relay] table into
 	// [[relay]], so startup saves the file once.
 	upgradedRelay bool
+	upgradedNomic bool
 }
 
 // API configures the HTTP API surface.

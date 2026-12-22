@@ -25,15 +25,6 @@ sync_interval = "10m"   # slower on purpose, shared API quota
 name = "work"
 
 `
-	const github = "[[repo_presets.repos]] # github\nprovider='github'\n"
-	const gitlab = "[[repo_presets.repos]] # gitlab\nprovider='gitlab'\n"
-	const identity = "platform_host='git.example.com'\nplatform_repo_id=42\nrepo_path='acme/app'\n"
-	const moved = "platform_host='git.example.com'\nplatform_repo_id=42\nrepo_path='acme/new'\n"
-	const preset = work + `[[repo_presets.repos]]
-provider = "github"
-platform_host = "github.com"
-platform_repo_id = 42
-`
 	const repos = `[[repos]]  # keep B
 owner = "acme"
 name = "b"
@@ -59,33 +50,21 @@ name = "c"
 			c.AirplaneMode = false
 			c.SyncInterval = "11m"
 			c.Terminal.FontSize = 16
-			c.Repos[0].Name = "b"
+			c.Repos[0].TokenEnv = "WORK"
 			c.Agents[0].Env["mode"] = "c"
-		}, "\ufeffSync_Interval='11m'\r\n[Terminal]\r\nFont_Size=16\r\n[[Repos]]\r\nOwner='acme'\r\nName='b'\r\n[[agents]]\r\nkey='x'\r\ncommand=['x']\r\nenv={MODE = 'a', mode = 'c'}\r\n"},
+		}, "\ufeffSync_Interval='11m'\r\n[Terminal]\r\nFont_Size=16\r\n[[Repos]]\r\nOwner='acme'\r\nName='a'\r\ntoken_env = 'WORK'\r\n[[agents]]\r\nkey='x'\r\ncommand=['x']\r\nenv={MODE = 'a', mode = 'c'}\r\n"},
 		{"edit remaining repo", first + middle + last, func(c *Config) {
 			c.Repos = c.Repos[1:]
 			c.Repos[0].TokenEnv = "WORK_TOKEN"
 		}, middle + last + "token_env = 'WORK_TOKEN'\n"},
-		{"rename pinned repo", "[[repos]]\nowner='acme'\nname='a'\nplatform_repo_id=1\n[[repos]] # B\nowner='acme'\nname='b'\nplatform_repo_id=2\nfuture=42\n", func(c *Config) {
-			c.Repos = c.Repos[1:]
-			c.Repos[0].Name = "renamed"
-		}, "[[repos]] # B\nowner='acme'\nname='renamed'\nplatform_repo_id=2\nfuture=42\n"},
 		{"replace repo path", "[[repos]]\nrepo_path='acme/one'\nfuture=42\n", func(c *Config) {
 			c.Repos[0] = Repo{RepoPath: "acme/two"}
 		}, "[[repos]]\nname = 'two'\nowner = 'acme'\nplatform_repo_id = 0\nrepo_path = 'acme/two'\n"},
 		{"remove ACP option", model, func(c *Config) { delete(c.QuickActions[0].ACPOptions, "model") }, action},
 		{"edit ACP option", model, func(c *Config) { c.QuickActions[0].ACPOptions["model"] = "fast" }, options + "' model '='fast'\n"},
-		{"preset providers", work + github + identity + gitlab + identity, func(c *Config) {
-			repos := c.RepoPresets[0].Repos
-			repos[0], repos[1] = repos[1], repos[0]
-			repos[0].RepoPath, repos[1].RepoPath = "acme/new", "acme/new"
-		}, work + gitlab + moved + github + moved},
-		{"swap separated", a + middle + env + b, func(c *Config) { c.Agents[0], c.Agents[1] = c.Agents[1], c.Agents[0] }, b + middle + a + env},
 		{"edit separated", a + middle + env + b, func(c *Config) { c.Agents[0].Env["MODE"] = "new" }, a + middle + "[agents.env]\nMODE='new'\n" + b},
 		{"remove separated", a + middle + env + b, func(c *Config) { c.Agents = c.Agents[1:] }, middle + b},
-		{"date", "terminal={future=2020-01-01}\n", font, "terminal={font_size = 14, future = 2020-01-01}\n"},
 		{"header", "# config\n[terminal]\nfont_size=12\n", func(c *Config) { c.AirplaneMode = true }, "# config\nairplane_mode = true\n[terminal]\nfont_size=12\n"},
-		{"rename", "[[repos]] # mine\nowner='a'\nname='b'\nfuture=1\n", func(c *Config) { c.Repos[0].Name = "c" }, "[[repos]] # mine\nowner='a'\nname='c'\nfuture=1\n"},
 		{"edit survivor", a + b, func(c *Config) {
 			c.Agents = c.Agents[1:]
 			c.Agents[0].Command = []string{"new"}
@@ -93,13 +72,10 @@ name = "c"
 		{"new identity", a + b, func(c *Config) {
 			c.Agents = []Agent{c.Agents[1], {Key: "c", Command: []string{"c"}}}
 		}, b + "[[agents]]\ncommand = ['c']\nkey = 'c'\nlabel = 'c'\n"},
-		{"swap", "# A\n" + a + b, func(c *Config) {
-			c.Agents[0], c.Agents[1] = c.Agents[1], c.Agents[0]
-		}, b + "# A\n" + a},
 		{"split sections", "[terminal]\nfuture=1\n[Terminal]\nfont_size=12\n", font, "[terminal]\nfuture=1\n[Terminal]\nfont_size=14\n"},
 		{"two spellings", "[terminal]\nFont_Size=12\nfont_size=13\n", font, "[terminal]\nFont_Size=14\nfont_size=14\n"},
-		{"multiline inline", "terminal = {\n # mine\n font_size=12,\n}\n", font, "# mine\nterminal = {font_size = 14}\n"},
-		{"inline edit", "repos=[{owner='a',name='b',future=1,token_env='OLD'}]\n", func(c *Config) { c.Repos[0].TokenEnv = "NEW" }, "repos=[{future = 1, name = 'b', owner = 'a', token_env = 'NEW'}]\n"},
+		{"multiline inline", "shell = {\n # mine\n command=['bash'],\n}\n", func(c *Config) { c.Shell.Command = []string{"zsh"} }, "# mine\nshell = {command = ['zsh']}\n"},
+		{"inline edit", "repos=[{owner='a',name='b',future=1,token_env='OLD'}]\n", func(c *Config) { c.Repos[0].TokenEnv = "NEW" }, "repos=[{name = 'b', owner = 'a', platform_repo_id = 0, token_env = 'NEW'}]\n"},
 		{"remove first", `# disabled
 # [[repos]]
 [[repos]] # paused
@@ -117,17 +93,14 @@ name = 'd'
 owner = 'acme'
 platform_repo_id = 0
 `},
-		{"preset", preset + `repo_path = "acme/old" # moved
-`, func(c *Config) { c.RepoPresets[0].Repos[0].RepoPath = "acme/new" }, preset + `repo_path = 'acme/new' # moved
-`},
+		{"preset members", work + "[[repo_presets.repos]] # old route\nprovider='github'\nplatform_host='github.com'\nplatform_repo_id=42\nrepo_path='acme/old'\n", func(c *Config) { c.RepoPresets[0].Repos[0].RepoPath = "acme/new" }, work + "# old route\n[[repo_presets.repos]]\nplatform_host = 'github.com'\nplatform_repo_id = 42\nprovider = 'github'\nrepo_path = 'acme/new'\n"},
 		{"dotted", "terminal.future=1\n", font, "terminal.future=1\nterminal.font_size = 14\n"},
 		{"reset", "airplane_mode = true # travel\n", func(c *Config) { c.AirplaneMode = false }, "# travel\n"},
-		{"inline unknown", "shell={command=['bash'], future=1}\n", func(c *Config) { c.Shell = Shell{} }, "shell={future = 1}\n"},
 		{"remove table", "[shell] # personal\ncommand = ['bash'] # login\n", func(c *Config) { c.Shell = Shell{} }, "# personal\n# login\n"},
 		{"array", "[shell]\ncommand = [\n# preferred\n'bash',\n]\n", func(c *Config) { c.Shell.Command = []string{"zsh"} }, "[shell]\n# preferred\ncommand = ['zsh']\n"},
 		{"unchanged", "\ufeff# mine\nport = 8_091\nfuture = 'x'\n", func(*Config) {}, "\ufeff# mine\nport = 8_091\nfuture = 'x'\n"},
 		{"inline list", `repos = [{owner="acme",name="b",future=1}]
-`, add, `repos = [{future = 1, name = 'b', owner = 'acme'}, {name = 'd', owner = 'acme', platform_repo_id = 0}]
+`, add, `repos = [{name = 'b', owner = 'acme', platform_repo_id = 0}, {name = 'd', owner = 'acme', platform_repo_id = 0}]
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,4 +122,29 @@ platform_repo_id = 0
 			assert.Equal(t, want, got)
 		})
 	}
+}
+
+func TestSaveStockNomicToGraniteServer(t *testing.T) {
+	if !graniteServed() {
+		t.Skip("Granite unavailable")
+	}
+	path := writeConfig(t, `local_embeddings = "builtin"
+[embeddings]
+model = "nomic-embed-text" # model
+dims = 768
+document_prefix = "search_document: "
+query_prefix = "search_query: "
+`)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	cfg.LocalEmbeddings = ""
+	cfg.Embeddings = DefaultLocalEmbeddingRecipe()
+	cfg.Embeddings.BaseURL = "https://example.com/v1"
+	require.NoError(t, cfg.Save(path))
+	saved, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, cfg.Embeddings, saved.Embeddings)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "# model")
 }

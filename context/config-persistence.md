@@ -12,7 +12,7 @@ back to TOML.
 
 ## Saving and loading
 
-- Save only changed values so comments and unknown settings survive. Give each new list of tables an identity in `matchRows`; scalar fields need no editor changes.
+- Edit changed settings in place and preserve comments. Replace changed inline values and preset membership lists in full. Give each new list of tables an identity in `rowKeys`.
 - Wire each new persisted field into `Config`, `configFile`, and the `fileForm`
   initializer, with a save/load round-trip test using a non-default value
   (`internal/config/config_test.go::TestPullRequestsConfigRoundTrip`).

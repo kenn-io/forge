@@ -222,7 +222,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	}
 	if cond, condArgs := searchText.sqlCondition(
 		"(item_type IN ('pr', 'issue') AND ('#' || item_number || ' ' || item_title) LIKE ?) OR "+
-			"item_title LIKE ? OR body_preview LIKE ? OR branch_name LIKE ? OR "+
+			"item_title LIKE ? OR body_text LIKE ? OR branch_name LIKE ? OR "+
 			"commit_sha LIKE ? OR before_sha LIKE ? OR after_sha LIKE ? OR "+
 			"author LIKE ? OR item_author LIKE ? OR "+
 			"author_name LIKE ? OR author_email LIKE ? OR "+
@@ -456,7 +456,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'pr', p.number, p.title, p.url, p.state,
 			       e.author, p.author, e.created_at,
 			       p.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -497,7 +497,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'issue', i.number, i.title, i.url, i.state,
 			       e.author, i.author, e.created_at,
 			       i.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -634,7 +634,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       '' AS item_url, '' AS item_state,
 			       '' AS author, '' AS item_author, '' AS created_at,
 			       NULL AS parent_id,
-			       '' AS body_preview,
+			       '' AS body_text,
 			       '' AS branch_name, '' AS commit_sha, '' AS before_sha, '' AS after_sha,
 			       '' AS author_name, '' AS author_email,
 			       '' AS committer_name, '' AS committer_email,
@@ -663,7 +663,7 @@ var activityEventColumnAliases = []string{
 	"repo_owner", "repo_name", "repo_path_key",
 	"item_type", "item_number", "item_title",
 	"item_url", "item_state", "author", "item_author", "created_at",
-	"parent_id", "body_preview",
+	"parent_id", "body_text",
 	"branch_name", "commit_sha", "before_sha", "after_sha",
 	"author_name", "author_email", "committer_name", "committer_email",
 	"authored_at", "committed_at", "activity_url", "subject_state",
@@ -841,7 +841,7 @@ func queryActivityWithQueryer(
 		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
-		       created_at, parent_id, body_preview,
+		       created_at, parent_id, substr(body_text, 1, 200) AS body_preview,
 		       branch_name, commit_sha, before_sha, after_sha,
 		       author_name, author_email, committer_name, committer_email,
 		       authored_at, committed_at, activity_url,
@@ -1295,7 +1295,7 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			evTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
-				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " +
+				alias + ".title LIKE ? OR COALESCE(e.body, '') LIKE ? OR " +
 				"e.author LIKE ? OR " + alias + ".author LIKE ? OR " +
 				"(r.platform = 'github' AND e.event_type = 'commit' AND " + activityPRCommitIdentitySQL() + " LIKE ?)"
 			if cond, condArgs := eventSearch.sqlCondition(evTerm, 6, lowerLikePattern); cond != "" {
@@ -1319,7 +1319,7 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			evTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
-				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " +
+				alias + ".title LIKE ? OR COALESCE(e.body, '') LIKE ? OR " +
 				"e.author LIKE ? OR " + alias + ".author LIKE ?"
 			if cond, condArgs := eventSearch.sqlCondition(evTerm, 5, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)

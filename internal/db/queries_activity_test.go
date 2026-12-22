@@ -4166,3 +4166,45 @@ func TestActivitySearchQueryPlansAvoidRedundantEventScans(t *testing.T) {
 	keyedPlan := strings.Join(recKeys.plans[0], "\n")
 	assert.NotContains(keyedPlan, "idx_mr_repo_signal", "keyed subject lookup should seek the requested keys directly")
 }
+
+func TestActivitySearchFullComment(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	repoID := insertTestRepo(t, d, "alice", "alpha")
+	id := insertTestMRWithOptions(t, d, testMR(repoID, 1))
+	body := "checklist " + strings.Repeat("step ", 45) + "rollback required"
+	require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{
+		MergeRequestID: id, EventType: "issue_comment", Author: "reviewer",
+		Body: body, CreatedAt: baseTime(), DedupeKey: "comment",
+	}}))
+	issueID := insertTestIssue(t, d, repoID, 2, "Deployment", baseTime())
+	require.NoError(t, d.UpsertIssueEvents(ctx, []IssueEvent{{
+		IssueID: issueID, EventType: "issue_comment", Author: "reviewer",
+		Body: body, CreatedAt: baseTime(), DedupeKey: "comment",
+	}}))
+
+	for _, tc := range []struct {
+		search string
+		want   int
+	}{
+		{"rollback", 2},
+		{"checklist NOT rollback", 0},
+	} {
+		t.Run(tc.search, func(t *testing.T) {
+			opts := ListActivityOpts{Search: tc.search, Limit: 50}
+			items, err := d.ListActivity(ctx, opts)
+			require.NoError(t, err)
+			assert.Len(t, items, tc.want)
+			for _, item := range items {
+				assert.Equal(t, body[:200], item.BodyPreview)
+			}
+
+			subjects, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{
+				Search: tc.search, SearchEventOpts: &opts, Limit: 50,
+			})
+			require.NoError(t, err)
+			assert.Len(t, subjects, tc.want)
+		})
+	}
+}

@@ -249,6 +249,8 @@ func TestSearchAllHighlightsCharactersThatFoldToAnotherLength(t *testing.T) {
 		{"dotted capital I before the match", "İİ budget", "BUDGET", []SnippetRange{{Start: 3, End: 9}}},
 		{"combining accent before the match", "cafe\u0301 budget", "budget", []SnippetRange{{Start: 6, End: 12}}},
 		{"combining accent inside the match", "un CAFE\u0301 noir", "cafe\u0301", []SnippetRange{{Start: 3, End: 8}}},
+		{"overlapping matches in a sharp s join", "sßs", "ss", []SnippetRange{{Start: 0, End: 3}}},
+		{"plain letters find every match", "Budget, BUDGET", "budget", []SnippetRange{{Start: 0, End: 6}, {Start: 8, End: 14}}},
 		{"adjacent matches stay separate", "ΣςσΣ", "σς", []SnippetRange{{Start: 0, End: 2}, {Start: 2, End: 4}}},
 	}
 	for _, tt := range tests {

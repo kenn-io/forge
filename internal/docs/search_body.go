@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 )
@@ -113,9 +114,16 @@ func scanBody(absPath, foldedQuery string) (BodyHit, string, error) {
 
 // foldCase folds text for case-insensitive comparison, one character at a time, so σ equals ς
 // and ß equals ss. Unicode folding alone turns İ into i plus a combining dot, which "istanbul"
-// would not match, so text is lowercased first.
+// would not match, so text is lowercased first. For ASCII, lowercasing is all folding does.
 func foldCase(text string) string {
+	if isASCII(text) {
+		return strings.ToLower(text)
+	}
 	return cases.Fold().String(strings.ToLower(text))
+}
+
+func isASCII(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool { return r >= utf8.RuneSelf }) < 0
 }
 
 // containsFold reports whether text contains foldedQuery, case-insensitively.
@@ -131,7 +139,8 @@ func buildSnippet(text, foldedQuery string) BodySnippet {
 	matches := findRuneMatches(text, foldedQuery)
 	runes := []rune(text)
 	if len(runes) <= MaxSnippetRunes || len(matches) == 0 {
-		return BodySnippet{Text: text, Matches: matches}
+		// JSON cannot carry invalid UTF-8, so bytes that are not text become U+FFFD, as in runes.
+		return BodySnippet{Text: string(runes), Matches: matches}
 	}
 	first := matches[0].Start
 	// A bit of left context, the rest right context.
@@ -163,16 +172,24 @@ func findRuneMatches(text, foldedQuery string) []SnippetRange {
 	if foldedQuery == "" {
 		return nil
 	}
-	var b strings.Builder
-	// source[i] is the code point of text that byte i of the folded text came from.
-	source := make([]int, 0, len(text))
-	for i, r := range []rune(text) {
-		b.WriteString(foldCase(string(r)))
-		for len(source) < b.Len() {
-			source = append(source, i)
+	folded := foldCase(text)
+	// source[i] is the code point of text that byte i of folded came from. In ASCII text it is
+	// i itself, so source stays nil.
+	var source []int
+	if !isASCII(text) {
+		source = make([]int, 0, len(folded))
+		for i, r := range []rune(text) {
+			for range len(foldCase(string(r))) {
+				source = append(source, i)
+			}
 		}
 	}
-	folded := b.String()
+	codePoint := func(i int) int {
+		if source == nil {
+			return i
+		}
+		return source[i]
+	}
 	var out []SnippetRange
 	at := 0
 	for {
@@ -180,12 +197,14 @@ func findRuneMatches(text, foldedQuery string) []SnippetRange {
 		if offset < 0 {
 			return out
 		}
-		start := at + offset
-		at = start + len(foldedQuery)
-		end := source[at-1] + 1
-		out = append(out, SnippetRange{Start: source[start], End: end})
-		for at < len(source) && source[at] < end {
-			at++
+		start := codePoint(at + offset)
+		at += offset + len(foldedQuery)
+		end := codePoint(at-1) + 1
+		if n := len(out); n > 0 && start < out[n-1].End {
+			// Both matches cover part of the same character.
+			out[n-1].End = end
+			continue
 		}
+		out = append(out, SnippetRange{Start: start, End: end})
 	}
 }

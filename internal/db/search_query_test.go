@@ -76,16 +76,20 @@ func TestParseSearchQuery(t *testing.T) {
 	}
 }
 
-func TestListSearchMatchesPatternCharactersLiterally(t *testing.T) {
+func TestListSearchComparesTextLiterallyAndIgnoresCase(t *testing.T) {
 	t.Parallel()
 
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "owner", "repo")
-	for number, title := range map[int]string{
+	titles := map[int]string{
 		1: "Repair build_id at 50%",
 		2: "Repair buildXid at 500",
 		3: `Repair build\id`,
-	} {
+		4: "Repair CAFÉ export",
+		5: "Repair CAFE export",
+		6: "Straße closure",
+	}
+	for number, title := range titles {
 		insertTestMRWithOptions(t, d, testMR(repoID, number, withMRTitle(title)))
 		insertTestIssueWithOptions(t, d, testIssue(repoID, number, withIssueTitle(title)))
 	}
@@ -95,11 +99,16 @@ func TestListSearchMatchesPatternCharactersLiterally(t *testing.T) {
 		want   []int
 	}{
 		{search: `"build_id"`, want: []int{1}},
-		{search: `!"build_id"`, want: []int{2, 3}},
+		{search: `!"build_id"`, want: []int{2, 3, 4, 5, 6}},
 		{search: `"50%"`, want: []int{1}},
-		{search: `!"50%"`, want: []int{2, 3}},
+		{search: `!"50%"`, want: []int{2, 3, 4, 5, 6}},
 		{search: `"build\id"`, want: []int{3}},
-		{search: `!"build\id"`, want: []int{1, 2}},
+		{search: `!"build\id"`, want: []int{1, 2, 4, 5, 6}},
+		{search: "café", want: []int{4}},
+		{search: "CAFÉ", want: []int{4}},
+		{search: "cafe", want: []int{5}},
+		{search: "!café", want: []int{1, 2, 3, 5, 6}},
+		{search: "STRASSE", want: []int{6}},
 	} {
 		t.Run(tt.search, func(t *testing.T) {
 			t.Parallel()
@@ -141,6 +150,14 @@ func TestListSearchMatchesPatternCharactersLiterally(t *testing.T) {
 				got = append(got, subject.Subject.Key.ItemNumber)
 			}
 			assert.ElementsMatch(tt.want, got, "activity subjects")
+
+			got = nil
+			for number, title := range titles {
+				if ParseSearchQuery(tt.search).Matches(title) {
+					got = append(got, number)
+				}
+			}
+			assert.ElementsMatch(tt.want, got, "in memory")
 		})
 	}
 }

@@ -47,7 +47,7 @@ func titleContainsCondition(column, raw string) (string, []any) {
 	parts := make([]string, 0, len(terms))
 	args := make([]any, 0, len(terms))
 	for _, term := range terms {
-		parts = append(parts, "instr("+casefoldSQLFunction+"("+column+"), "+casefoldSQLFunction+"(?)) > 0")
+		parts = append(parts, containsFoldedSQL(column))
 		args = append(args, term)
 	}
 	return "(" + strings.Join(parts, " AND ") + ")", args
@@ -75,9 +75,9 @@ func listSearchCondition(alias, search string) (string, []any) {
 				SELECT 1
 				FROM forge_merge_request_labels mrl
 				JOIN forge_labels l ON l.id = mrl.label_id
-				WHERE mrl.merge_request_id = %s.id AND l.name LIKE ?
+				WHERE mrl.merge_request_id = %s.id AND %s
 			)`,
-			alias,
+			alias, containsFoldedSQL("l.name"),
 		)
 	case "i":
 		labelCondition = fmt.Sprintf(
@@ -85,15 +85,13 @@ func listSearchCondition(alias, search string) (string, []any) {
 				SELECT 1
 				FROM forge_issue_labels il
 				JOIN forge_labels l ON l.id = il.label_id
-				WHERE il.issue_id = %s.id AND l.name LIKE ?
+				WHERE il.issue_id = %s.id AND %s
 			)`,
-			alias,
+			alias, containsFoldedSQL("l.name"),
 		)
 	}
-	termCondition := fmt.Sprintf(
-		"('#' || %s.number || ' ' || %s.title) LIKE ? OR %s.author LIKE ? OR r.repo_path LIKE ? OR r.owner LIKE ? OR r.name LIKE ?%s",
-		alias, alias, alias, labelCondition,
-	)
+	termCondition := containsFoldedSQL("'#' || "+alias+".number || ' ' || "+alias+".title",
+		alias+".author", "r.repo_path", "r.owner", "r.name") + labelCondition
 	argsPerTerm := 5
 	if labelCondition != "" {
 		argsPerTerm++
@@ -101,9 +99,7 @@ func listSearchCondition(alias, search string) (string, []any) {
 	var conds []string
 	var args []any
 	textQuery := SearchQuery{Include: query.Include, Exclude: query.Exclude}
-	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm, func(term string) string {
-		return "%" + term + "%"
-	}); textCond != "" {
+	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm); textCond != "" {
 		conds = append(conds, textCond)
 		args = append(args, textArgs...)
 	}

@@ -226,13 +226,13 @@ func (q SearchQuery) teamAuthorCondition(platformExpr, hostExpr, authorExpr stri
 // Matches reports whether the fields satisfy the query, comparing each term
 // case-insensitively as a substring of any single field.
 func (q SearchQuery) Matches(fields ...string) bool {
-	lowered := make([]string, len(fields))
+	folded := make([]string, len(fields))
 	for i, field := range fields {
-		lowered[i] = strings.ToLower(field)
+		folded[i] = casefold(field)
 	}
 	containsTerm := func(term string) bool {
-		term = strings.ToLower(term)
-		return slices.ContainsFunc(lowered, func(field string) bool {
+		term = casefold(term)
+		return slices.ContainsFunc(folded, func(field string) bool {
 			return strings.Contains(field, term)
 		})
 	}
@@ -244,25 +244,19 @@ func (q SearchQuery) Matches(fields ...string) bool {
 	return !slices.ContainsFunc(q.Exclude, containsTerm)
 }
 
-// likeEscaper keeps a term's own LIKE metacharacters literal under ESCAPE '\'.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
 // sqlCondition ANDs termCondition once per term, wrapping excluded terms in
 // NOT COALESCE(..., 0) so NULL columns never hide rows from a negated search.
-// termCondition must contain argsPerTerm "LIKE ?" comparisons, each bound to
-// the escaped term's LIKE pattern built by pattern. sqlCondition adds the
-// matching ESCAPE clause, so terms match literally as in Matches.
-func (q SearchQuery) sqlCondition(termCondition string, argsPerTerm int, pattern func(string) string) (string, []any) {
+// termCondition must contain argsPerTerm containsFoldedSQL comparisons, each
+// bound to the term, so terms match the same text as in Matches.
+func (q SearchQuery) sqlCondition(termCondition string, argsPerTerm int) (string, []any) {
 	if q.Empty() {
 		return "", nil
 	}
-	termCondition = strings.ReplaceAll(termCondition, "LIKE ?", `LIKE ? ESCAPE '\'`)
 	conds := make([]string, 0, len(q.Include)+len(q.Exclude))
 	args := make([]any, 0, (len(q.Include)+len(q.Exclude))*argsPerTerm)
 	appendArgs := func(term string) {
-		like := pattern(likeEscaper.Replace(term))
 		for range argsPerTerm {
-			args = append(args, like)
+			args = append(args, term)
 		}
 	}
 	for _, term := range q.Include {

@@ -2,7 +2,7 @@
 type: Guide
 title: "Federated Forge"
 description: "With a Kenn Forge fleet, you can manage several development machines from one shared interface while leaving every repository, worktree, and agent session on the machine where it runs."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:22:27Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:36:52Z" }
 ---
 
 # Federated Forge
@@ -793,9 +793,9 @@ or starting. A `?` workload (`null` in JSON) means Forge cannot see that
 machine's work: it is offline, or it is one of the hub's devboxes viewed from
 a spoke.
 
-CPU, load and memory readings are off by default. To share a Linux or macOS
-machine's readings with everyone who can see it in the fleet, add this to the
-`[fleet]` section of its own config:
+CPU, load and memory readings are off by default. A Linux or macOS hub or
+spoke can share its own with everyone who can see it in the fleet. Add this to
+the `[fleet]` section of its config, where Fleet must already be enabled:
 
 ```toml
 report_host_capacity = true

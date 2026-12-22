@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,7 +27,8 @@ type listAgentTargetsOutput struct {
 }
 
 type listWorkspaceAgentSessionsInput struct {
-	WorkspaceID string `json:"workspace_id"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	AllWorkspaces bool   `json:"all_workspaces,omitempty"`
 }
 
 type sendAgentMessageInput struct {
@@ -60,8 +62,26 @@ type workspaceAgentSessionRow struct {
 }
 
 type listWorkspaceAgentSessionsOutput struct {
-	Runtimes []workspaceAgentRuntimeRow `json:"runtimes"`
-	Sessions []workspaceAgentSessionRow `json:"sessions"`
+	ObservedAt string                      `json:"observed_at,omitempty"`
+	Workspaces *[]workspaceAgentReportsRow `json:"workspaces,omitempty"`
+	Runtimes   []workspaceAgentRuntimeRow  `json:"runtimes"`
+	Sessions   []workspaceAgentSessionRow  `json:"sessions"`
+}
+
+type workspaceAgentReportsRow struct {
+	WorkspaceID string           `json:"workspace_id"`
+	Agents      []agentReportRow `json:"agents"`
+	Incomplete  bool             `json:"incomplete,omitempty"`
+}
+
+type agentReportRow struct {
+	RuntimeSessionKey string `json:"runtime_session_key"`
+	TargetKey         string `json:"target_key"`
+	Protocol          string `json:"protocol"`
+	Status            string `json:"status"`
+	Agent             string `json:"agent,omitempty"`
+	State             string `json:"state,omitempty"`
+	UpdatedAt         string `json:"updated_at,omitempty"`
 }
 
 type workspaceAgentRuntimeRow struct {
@@ -80,9 +100,9 @@ func (s *Server) registerAgentTools() {
 		Description: "List configured coding-agent targets.",
 	}, wrapTool(s.listAgentTargets))
 	addTool(s.mcp, &mcp.Tool{
-		Name:        "kenn_forge_list_workspace_agent_sessions",
+		Name: "kenn_forge_list_workspace_agent_sessions", OutputSchema: map[string]any{"type": "object"},
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "List a workspace's live agent runtimes and sessions; hook_observed=false means not reported yet.",
+		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for every local agent's status and last report. There, a chat nothing has opened since Forge started can read parked while it runs; check it with workspace_id. status error means unavailable; missing state means no matching report unless incomplete.",
 	}, wrapTool(s.listWorkspaceAgentSessions))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",
@@ -161,6 +181,38 @@ func (s *Server) listWorkspaceAgentSessions(
 	in listWorkspaceAgentSessionsInput,
 ) (listWorkspaceAgentSessionsOutput, error) {
 	workspaceID := strings.TrimSpace(in.WorkspaceID)
+	if in.AllWorkspaces {
+		if in.WorkspaceID != "" {
+			return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "omit workspace_id when using all_workspaces")
+		}
+		workspaces, err := s.backend.ListAllWorkspaceAgentSessions(ctx)
+		if err != nil {
+			return listWorkspaceAgentSessionsOutput{}, err
+		}
+		rows := make([]workspaceAgentReportsRow, 0, len(workspaces))
+		for _, ws := range workspaces {
+			row := workspaceAgentReportsRow{
+				WorkspaceID: ws.WorkspaceID, Incomplete: ws.Incomplete,
+				Agents: make([]agentReportRow, 0, len(ws.Agents)),
+			}
+			for _, agent := range ws.Agents {
+				protocol, _ := agentProtocol(agent.Runtime.Kind)
+				row.Agents = append(row.Agents, agentReportRow{
+					RuntimeSessionKey: agent.Runtime.Key, TargetKey: agent.Runtime.TargetKey,
+					Protocol: protocol, Status: agent.Runtime.Status,
+					Agent: agent.Agent, State: agent.State, UpdatedAt: formatMCPTime(agent.UpdatedAt),
+				})
+			}
+			rows = append(rows, row)
+		}
+		return listWorkspaceAgentSessionsOutput{
+			ObservedAt: formatMCPTime(time.Now()), Workspaces: &rows,
+			Runtimes: []workspaceAgentRuntimeRow{}, Sessions: []workspaceAgentSessionRow{},
+		}, nil
+	}
+	if workspaceID == "" {
+		return listWorkspaceAgentSessionsOutput{}, FieldError("workspace_id", "provide workspace_id or set all_workspaces to true")
+	}
 	runtime, err := s.backend.GetWorkspaceRuntime(ctx, workspaceID)
 	if err != nil {
 		return listWorkspaceAgentSessionsOutput{}, err

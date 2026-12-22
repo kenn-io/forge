@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
-  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
@@ -949,6 +949,12 @@
     return readPRDraft(key)?.replace(/\n/g, " ");
   }
 
+  // Another tab may have written the shared draft since this one did, so keep its text too.
+  function holdDraft(key: string | undefined, text: string, stored: string | undefined): void {
+    if (stored === text) writePRDraft(key, text);
+    else restorePRDraft(key, text);
+  }
+
   function currentPR() {
     return detailStore.getDetail()?.merge_request;
   }
@@ -988,8 +994,7 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
-    // Another tab may have written the shared draft since this one did.
-    writePRDraft(key, titleDraft);
+    holdDraft(key, titleDraft, readTitleDraft(key));
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
         onSuccess: () => {
@@ -1050,8 +1055,7 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
     savingBody = true;
-    // Another tab may have written the shared draft since this one did.
-    writePRDraft(key, bodyDraft);
+    holdDraft(key, bodyDraft, readPRDraft(key));
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
         onSuccess: () => {

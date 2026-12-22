@@ -953,11 +953,11 @@ func worktreeDiffBaseRef(
 	case WorktreeDiffBaseHead:
 		return "HEAD", true, nil
 	case WorktreeDiffBasePushed:
-		_, ok, err := WorktreeDivergence(ctx, dir)
+		upstream, _, ok, err := worktreeUpstreamDivergence(ctx, dir)
 		if err != nil || !ok {
 			return "", ok, err
 		}
-		return "@{upstream}", true, nil
+		return upstream, true, nil
 	default:
 		return "", false, fmt.Errorf("unknown worktree diff base %q", base)
 	}

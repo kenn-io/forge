@@ -14,35 +14,57 @@ import (
 // forge_casefold('Straße') = forge_casefold('STRASSE'). SQLite's lower() folds only ASCII.
 const casefoldSQLFunction = "forge_casefold"
 
+// searchFoldSQLFunction is searchFold for text in the database.
+const searchFoldSQLFunction = "forge_search_fold"
+
 func init() {
-	sqlite.MustRegisterDeterministicScalarFunction(casefoldSQLFunction, 1,
+	registerFold(casefoldSQLFunction, func(text string) string { return cases.Fold().String(text) })
+	registerFold(searchFoldSQLFunction, searchFold)
+}
+
+func registerFold(name string, fold func(string) string) {
+	sqlite.MustRegisterDeterministicScalarFunction(name, 1,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			switch value := args[0].(type) {
 			case string:
-				return casefold(value), nil
+				return fold(value), nil
 			case []byte:
-				return casefold(string(value)), nil
+				return fold(string(value)), nil
 			default:
 				return value, nil
 			}
 		})
 }
 
-// casefold is casefoldSQLFunction for text already in Go. Searches fold every row, and most text
-// is ASCII, where folding is lowercasing and strings.ToLower is several times cheaper.
-func casefold(text string) string {
-	if strings.IndexFunc(text, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
-		return strings.ToLower(text)
+// searchFold folds text so that a search ignores case. It lowercases first because folding alone
+// turns İ into i plus a combining dot, and a search for İstanbul would miss Istanbul.
+func searchFold(text string) string {
+	lower := strings.ToLower(text)
+	if isASCII(lower) {
+		return lower
 	}
-	return cases.Fold().String(text)
+	return cases.Fold().String(lower)
 }
 
-// containsFoldedSQL matches rows where any text expression contains the search term, ignoring case.
-// Bind the term once per expression. Its characters, including % and _, match only themselves.
-func containsFoldedSQL(exprs ...string) string {
-	conds := make([]string, len(exprs))
-	for i, expr := range exprs {
-		conds[i] = "instr(" + casefoldSQLFunction + "(" + expr + "), " + casefoldSQLFunction + "(?)) > 0"
+func isASCII(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool { return r >= utf8.RuneSelf }) < 0
+}
+
+// textContains returns a condition that holds when any text expression contains one search term.
+// Bind the term's value once per expression.
+type textContains func(exprs ...string) string
+
+// searchTermSQL returns how to look for term, ignoring case, and the value to bind. Its characters,
+// including % and _, match only themselves. LIKE ignores the case of ASCII letters only, but it is
+// much cheaper than calling Go for every row, so only a term with other characters folds the text.
+func searchTermSQL(term string) (textContains, string) {
+	if isASCII(term) {
+		return func(exprs ...string) string {
+			return "(" + strings.Join(exprs, `) LIKE ? ESCAPE '\' OR (`) + `) LIKE ? ESCAPE '\'`
+		}, lowerLikePattern(likeEscaper.Replace(term))
 	}
-	return strings.Join(conds, " OR ")
+	return func(exprs ...string) string {
+		fold := "instr(" + searchFoldSQLFunction + "("
+		return fold + strings.Join(exprs, "), ?) > 0 OR "+fold) + "), ?) > 0"
+	}, searchFold(term)
 }

@@ -88,6 +88,8 @@ func TestListSearchComparesTextLiterallyAndIgnoresCase(t *testing.T) {
 		4: "Repair CAFÉ export",
 		5: "Repair CAFE export",
 		6: "Straße closure",
+		7: "Port the Istanbul parser",
+		8: "Port the İSTANBUL parser",
 	}
 	for number, title := range titles {
 		insertTestMRWithOptions(t, d, testMR(repoID, number, withMRTitle(title)))
@@ -99,16 +101,19 @@ func TestListSearchComparesTextLiterallyAndIgnoresCase(t *testing.T) {
 		want   []int
 	}{
 		{search: `"build_id"`, want: []int{1}},
-		{search: `!"build_id"`, want: []int{2, 3, 4, 5, 6}},
+		{search: `!"build_id"`, want: []int{2, 3, 4, 5, 6, 7, 8}},
 		{search: `"50%"`, want: []int{1}},
-		{search: `!"50%"`, want: []int{2, 3, 4, 5, 6}},
+		{search: `!"50%"`, want: []int{2, 3, 4, 5, 6, 7, 8}},
 		{search: `"build\id"`, want: []int{3}},
-		{search: `!"build\id"`, want: []int{1, 2, 4, 5, 6}},
+		{search: `!"build\id"`, want: []int{1, 2, 4, 5, 6, 7, 8}},
 		{search: "café", want: []int{4}},
 		{search: "CAFÉ", want: []int{4}},
 		{search: "cafe", want: []int{5}},
-		{search: "!café", want: []int{1, 2, 3, 5, 6}},
-		{search: "STRASSE", want: []int{6}},
+		{search: "!café", want: []int{1, 2, 3, 5, 6, 7, 8}},
+		{search: "STRAßE", want: []int{6}},
+		{search: "strasse", want: nil},
+		{search: "İstanbul", want: []int{7, 8}},
+		{search: "istanbul", want: []int{7}},
 	} {
 		t.Run(tt.search, func(t *testing.T) {
 			t.Parallel()

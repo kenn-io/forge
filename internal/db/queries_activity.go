@@ -191,23 +191,19 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 
 	searchQuery := ParseSearchQuery(opts.Search)
 	searchText := SearchQuery{Include: searchQuery.Include, Exclude: searchQuery.Exclude}
-	searchIdentityCondition := ""
 	searchNamedColumn, searchEmptyColumn := "", ""
 	searchPRColumn, searchBranchColumn := "", ""
-	searchArgsPerTerm := 13
 	if !searchText.Empty() {
-		searchIdentityCondition = " OR " + containsFoldedSQL("search_commit_author")
 		searchNamedColumn, searchEmptyColumn = ", '' AS search_commit_author", ", ''"
 		searchPRColumn = ", CASE WHEN r.platform = 'github' AND e.event_type = 'commit' THEN " +
 			activityPRCommitIdentitySQL() + " ELSE '' END"
 		searchBranchColumn = ", CASE WHEN r.platform = 'github' THEN " + activityBranchCommitIdentitySQL("bc.repo_id", "bc.commit_sha", "CASE WHEN bc.author_name != '' THEN NULLIF(ce.author, '') END", "''") + " ELSE '' END"
-		searchArgsPerTerm++
 	}
-	searchTerm := "(item_type IN ('pr', 'issue') AND " + containsFoldedSQL("'#' || item_number || ' ' || item_title") + ") OR " +
-		containsFoldedSQL("item_title", "body_preview", "branch_name", "commit_sha", "before_sha", "after_sha",
-			"author", "item_author", "author_name", "author_email", "committer_name", "committer_email") +
-		searchIdentityCondition
-	if cond, condArgs := searchText.sqlCondition(searchTerm, searchArgsPerTerm); cond != "" {
+	if cond, condArgs := searchText.sqlCondition(func(contains textContains) string {
+		return "(item_type IN ('pr', 'issue') AND " + contains("'#' || item_number || ' ' || item_title") + ") OR " +
+			contains("item_title", "body_preview", "branch_name", "commit_sha", "before_sha", "after_sha",
+				"author", "item_author", "author_name", "author_email", "committer_name", "committer_email", "search_commit_author")
+	}, 14); cond != "" {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
 	}
@@ -1025,8 +1021,9 @@ func queryActivitySubjects(
 	}
 	searchQuery := ParseSearchQuery(opts.Search)
 	if len(searchQuery.Exclude) > 0 {
-		subjectTerm := containsFoldedSQL("'#' || item_number || ' ' || item_title", "item_title", "item_author")
-		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(subjectTerm, 3)
+		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(func(contains textContains) string {
+			return contains("'#' || item_number || ' ' || item_title", "item_title", "item_author")
+		}, 3)
 		whereClauses = append(whereClauses, excludeCond)
 		whereArgs = append(whereArgs, excludeArgs...)
 	}
@@ -1258,7 +1255,9 @@ func activitySubjectArmSearchCondition(
 	if len(searchQuery.Include) == 0 {
 		return ""
 	}
-	subjectTerm := containsFoldedSQL("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author")
+	subjectTerm := func(contains textContains) string {
+		return contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author")
+	}
 	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(subjectTerm, 3)
 	branches := []string{includeCond}
 	*args = append(*args, includeArgs...)
@@ -1281,9 +1280,10 @@ func activitySubjectArmSearchCondition(
 			} else if eventOpts.HideBots {
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
-			evTerm := subjectTerm + " OR " + containsFoldedSQL("substr(COALESCE(e.body, ''), 1, 200)", "e.author") +
-				" OR (r.platform = 'github' AND e.event_type = 'commit' AND " + containsFoldedSQL(activityPRCommitIdentitySQL()) + ")"
-			if cond, condArgs := eventSearch.sqlCondition(evTerm, 6); cond != "" {
+			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
+				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author") +
+					" OR (r.platform = 'github' AND e.event_type = 'commit' AND " + contains(activityPRCommitIdentitySQL()) + ")"
+			}, 6); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1303,8 +1303,9 @@ func activitySubjectArmSearchCondition(
 			} else if eventOpts.HideBots {
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
-			evTerm := subjectTerm + " OR " + containsFoldedSQL("substr(COALESCE(e.body, ''), 1, 200)", "e.author")
-			if cond, condArgs := eventSearch.sqlCondition(evTerm, 5); cond != "" {
+			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
+				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author")
+			}, 5); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1336,8 +1337,9 @@ func activitySubjectArmSearchCondition(
 			ntfConds = append(ntfConds, activityNotBotCondition(ntfAuthor))
 		}
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
-		ntfTerm := containsFoldedSQL("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor)
-		if cond, condArgs := eventSearch.sqlCondition(ntfTerm, 4); cond != "" {
+		if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
+			return contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor)
+		}, 4); cond != "" {
 			ntfConds = append(ntfConds, cond)
 			*args = append(*args, condArgs...)
 		}
@@ -1712,6 +1714,10 @@ func DecodeCursor(cursor string) (
 			fmt.Errorf("invalid cursor source_id: %w", err)
 	}
 	return time.Unix(seconds, nanoseconds).UTC(), parts[2], sourceID, nil
+}
+
+func lowerLikePattern(term string) string {
+	return "%" + strings.ToLower(term) + "%"
 }
 
 // The cached author records original authorship even when the actor is a committer.

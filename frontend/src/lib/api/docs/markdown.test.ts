@@ -312,6 +312,16 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('data-doc-link="src/why?.py"');
   });
 
+  test.each(["?plain=1", "?tab=x#install"])("keeps the query-only link %s on the repository file", (href) => {
+    const repoContext = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+    const html = renderDocsMarkdown(`[here](${href})`, {
+      ...baseOptions,
+      currentDocPath: "docs/guide.md",
+      repoContext,
+    });
+    expect(html).toContain('data-doc-link="docs/guide.md"');
+  });
+
   test("does not rewrite local SVG images to the blob endpoint", () => {
     const html = renderDocsMarkdown("![diagram](../assets/diagram.svg)", baseOptions);
     expect(html).not.toContain("/api/v1/docs/folders/notes/blob");

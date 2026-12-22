@@ -400,6 +400,8 @@
     lastSelectedPathRevealKey = selectedPathRevealKey;
     if (selectedPathRevealKey === 0) return;
     if (!path || !canRevealPath) return;
+    const item = tree?.getItem(path);
+    if (item && "expand" in item) item.expand();
     tree?.focusNearestPath(path);
     if (virtualized) {
       tree?.scrollToPath(path, { offset: "nearest", focus: false });

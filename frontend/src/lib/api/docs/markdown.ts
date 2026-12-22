@@ -461,8 +461,11 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
         const url = options.buildBlobURL(options.folderID, path);
         return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
       }
+      // In a repository, a query-only link points at the current file.
       const finalPath = options.repoContext
-        ? joinFolderPath(options.currentDocPath, bare)
+        ? bare
+          ? joinFolderPath(options.currentDocPath, bare)
+          : options.currentDocPath
         : resolveRelativeDocPath(options.currentDocPath, bare);
       // The repository root is "".
       if (finalPath !== null) {

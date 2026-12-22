@@ -139,6 +139,21 @@ describe("DiffSidebar", () => {
     expect(treeRoot()?.querySelector('[data-item-path="docs/guide.md"]')).toBeNull();
   });
 
+  it("expands a collapsed folder when it is revealed", async () => {
+    const entries = [{ path: "docs/guide.md" }, { path: "src/app.ts" }];
+    const { rerender } = render(PierreFileTree, {
+      props: { files: null, entries, selectedPath: "docs/guide.md", selectedPathRevealKey: 0 },
+    });
+
+    await findTreeItem("src/app.ts");
+    await fireEvent.click(treeRoot()!.querySelector<HTMLElement>("[data-item-type='folder'][data-item-path^='src']")!);
+    await waitFor(() => expect(treeRoot()?.querySelector('[data-item-path="src/app.ts"]')).toBeNull());
+
+    await rerender({ files: null, entries, selectedPath: "src", selectedPathRevealKey: 1 });
+
+    await findTreeItem("src/app.ts");
+  });
+
   it("preserves diff file order without folding case", async () => {
     const files = [makeFile("src/B.ts"), makeFile("src/C.ts"), makeFile("src/a.ts")];
     renderSidebar(makeDiffStore(files));

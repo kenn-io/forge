@@ -332,7 +332,7 @@
       mounted.selectPath(path).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            selectedPathRevealKey += 1;
+            // No reveal: the path was picked in the tree, and a reveal would reopen a folder just closed there.
             pushRoute({ path }, options);
           }),
         ),
@@ -626,6 +626,9 @@
   function openMarkdownDoc(linkedPath: string, anchor?: string): void {
     // A link to the repository root opens the file Source starts on.
     const path = linkedPath || (chooseRepoBrowserInitialPath(store.getTree()) ?? "");
+    // The linked file or folder has to be in the tree to be shown there.
+    pathFilter = "";
+    store.setFileCategoryFilter("all");
     const load = path === store.getSelectedPath() ? Effect.void : mounted.selectPath(path);
     runtime.runCommand(
       load.pipe(

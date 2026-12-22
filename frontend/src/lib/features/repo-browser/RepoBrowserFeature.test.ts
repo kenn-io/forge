@@ -142,6 +142,39 @@ describe("RepoBrowserFeature", () => {
     );
   });
 
+  it.each([
+    [
+      "path",
+      () => fireEvent.input(screen.getByRole("searchbox", { name: "Filter files" }), { target: { value: "md" } }),
+    ],
+    ["category", () => fireEvent.click(screen.getByRole("button", { name: /^Plans\/docs/ }))],
+  ])("shows a linked file hidden by the %s filter", async (_name, applyFilter) => {
+    const sourceFile = { path: "src/app.py", content: "def main():\n    return 1\n" };
+    render(RepoBrowserFeature, {
+      props: { client: testClient({ sourceFile, readme: "[target](src/app.py)\n" }), route, onRouteChange: vi.fn() },
+    });
+    const link = await screen.findByRole("link", { name: "target" });
+    await applyFilter();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "src/app.py" })).toBeNull());
+
+    await fireEvent.click(link);
+
+    await screen.findByRole("button", { name: "src/app.py" });
+  });
+
+  it("does not ask the file tree to reveal a path picked in the tree", async () => {
+    const onRouteChange = vi.fn();
+    render(RepoBrowserFeature, { props: { client: testClient(), route, onRouteChange } });
+    await screen.findByRole("link", { name: "Guide" });
+    const revealKey = screen.getByTestId("tree-reveal-key").textContent;
+
+    await fireEvent.click(screen.getByRole("button", { name: "docs/guide.md" }));
+
+    await screen.findByRole("heading", { name: "Install" });
+    await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
+    expect(screen.getByTestId("tree-reveal-key").textContent).toBe(revealKey);
+  });
+
   it("renders markdown issue references as provider item links", async () => {
     render(RepoBrowserFeature, {
       props: {

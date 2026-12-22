@@ -48,7 +48,7 @@ function urlOf(input: RequestInfo | URL): URL {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://localhost");
 }
 
-function stubServer(options: { daemonAvailable: boolean }): URL[] {
+function stubServer(options: { daemonAvailable: boolean; detached?: boolean }): URL[] {
   const calls: URL[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
     const url = urlOf(input);
@@ -80,7 +80,7 @@ function stubServer(options: { daemonAvailable: boolean }): URL[] {
           id: "ws-1",
           worktree_path: "/work/widgets",
           git_head_ref: "feature/widgets",
-          changes: { branch: "local/widgets" },
+          changes: options.detached ? {} : { branch: "local/widgets" },
           status: "ready",
         });
       case "/api/roborev/api/repos/resolve":
@@ -132,6 +132,17 @@ describe("PRReviewTimeline", () => {
     vi.restoreAllMocks();
     localStorage.clear();
     await Effect.runPromise(runtime.disposeEffect);
+  });
+
+  it("keeps reviews scoped to the PR when HEAD is detached", async () => {
+    const calls = stubServer({ daemonAvailable: true, detached: true });
+    renderTimeline("ws-1");
+
+    await waitFor(() =>
+      expect(calls.find((url) => url.pathname === "/api/roborev/api/jobs")?.searchParams.get("branch")).toBe(
+        "feature/widgets",
+      ),
+    );
   });
 
   it("lists provider and workspace reviews in order and opens each in a drawer", async () => {

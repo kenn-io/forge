@@ -7574,7 +7574,27 @@ test.describe("sidebar Reviews tab", () => {
 
   test("branch picker follows checkout changes and allows clearing the filter", async ({ page }) => {
     await setupTerminalMocks(page);
-    let branch = "local/auth";
+    await page.addInitScript(() => {
+      class WorkspaceEvents extends EventTarget {
+        constructor(url: string) {
+          super();
+          if (new URL(url, location.href).searchParams.get("workspace_id") === "ws-123") {
+            window.addEventListener("checkout", this.changed);
+          }
+        }
+
+        changed = (event: Event) => {
+          const data = JSON.stringify({ workspace_id: "ws-123", version: (event as CustomEvent).detail });
+          this.dispatchEvent(new MessageEvent("workspace_diff_changed", { data }));
+        };
+
+        close() {
+          window.removeEventListener("checkout", this.changed);
+        }
+      }
+      window.EventSource = WorkspaceEvents as unknown as typeof EventSource;
+    });
+    let branch: string | undefined = "local/auth";
     await page.route("**/api/v1/workspaces/ws-123?changes=true", (route) =>
       route.fulfill({ json: { ...testWorkspace, changes: { branch } } }),
     );
@@ -7588,8 +7608,11 @@ test.describe("sidebar Reviews tab", () => {
     const picker = page.locator('.right-sidebar .picker-button[title="Filter by repository"]');
     await expect(picker).toContainText(branch);
     branch = "local/next";
-    await page.getByRole("button", { name: "Refresh local reviews" }).click();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "switch" })));
     await expect(picker).toContainText(branch);
+    branch = undefined;
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "detach" })));
+    await expect(picker).toContainText("feature/auth");
 
     // Selecting All Repos clears the branch filter
     await picker.click();

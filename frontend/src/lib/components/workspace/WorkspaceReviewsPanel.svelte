@@ -60,7 +60,7 @@
         yield* daemon.refreshEffect;
         if (!daemon.isAvailable()) return;
         const workspace = manualFilter ? undefined : yield* loadReviewWorkspace(id);
-        const branch = workspace?.changes?.branch;
+        const branch = workspace?.changes?.branch ?? workspace?.git_head_ref;
         if (!repositorySelected) {
           if (!requestedPath) return;
           const rootPath = yield* resolveRoborevRepoRoot(client, requestedPath);

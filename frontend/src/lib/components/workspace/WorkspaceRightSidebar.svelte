@@ -211,7 +211,7 @@
       <EmptyState title="Local reviews are unavailable for remote workspaces" />
     {:else}
       {#key `${workspaceID}:${worktreePath}`}
-        <WorkspaceReviewsPanel {workspaceID} {worktreePath} workspaceRefreshToken={targetsRefreshToken + refreshToken} {roborevBaseUrl} {disabled} />
+        <WorkspaceReviewsPanel {workspaceID} {worktreePath} workspaceRefreshToken={targetsRefreshToken + refreshToken + diffRefreshToken} {roborevBaseUrl} {disabled} />
       {/key}
     {/if}
   {/if}

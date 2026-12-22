@@ -4733,7 +4733,8 @@
   // route already names the workspace, so a saved Diff tab prewarms before
   // metadata arrives.
   $effect(() => {
-    if (!hostVisible || hideRightSidebar || !sidebarOpen || sidebarTab !== "diff") return;
+    if (!hostVisible || hideRightSidebar || !sidebarOpen) return;
+    if (sidebarTab !== "diff" && !(sidebarTab === "reviews" && !workspaceHostKey)) return;
     const id = workspaceId;
     const hostKey = workspaceHostKey;
     if (!hostKey) return eventsStore.selectWorkspace(id);

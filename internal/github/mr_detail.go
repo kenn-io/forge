@@ -372,7 +372,10 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 		}
 	}
 	pending := existing.CIHadPending
-	if (existing.CIHadPending || ciHasWorkflowRunEntry(existing.CIChecksJSON)) && existing.PlatformHeadSHA != "" {
+	// An open pull request whose base changed has no CI until a read succeeds.
+	ciUnread := existing.State == db.MergeRequestStateOpen && existing.CIObservedAt == nil
+	if (existing.CIHadPending || ciUnread || ciHasWorkflowRunEntry(existing.CIChecksJSON)) &&
+		existing.PlatformHeadSHA != "" {
 		ciApplied, err := s.refreshCIStatusSnapshot(
 			ctx, repo, existing.ID, existing.SnapshotRevision,
 			number, ciRulesBranch(existing), existing.PlatformHeadSHA,

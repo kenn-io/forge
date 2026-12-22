@@ -385,6 +385,11 @@ func (s *Syncer) syncOpenMRFromBulk(
 	}
 	headChanged := existing != nil &&
 		existing.PlatformHeadSHA != normalized.PlatformHeadSHA
+	// The rollup does not say what the base branch requires. A new base needs a
+	// direct CI read, and so does a pull request still waiting for one: its
+	// detail was fetched, but no CI was read since its base or head changed.
+	needsCIRead := existing != nil && (existing.BaseBranch != normalized.BaseBranch ||
+		(existing.DetailFetchedAt != nil && existing.CIObservedAt == nil))
 	if existing != nil {
 		normalized.CommentCount = existing.CommentCount
 		normalized.ReviewDecision = existing.ReviewDecision
@@ -616,7 +621,27 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// truncated CI data that could hide failures).
 	var ciChecks []db.CICheck
 	var ciJSON []byte
-	if bulk.CIComplete {
+	if bulk.CIComplete && needsCIRead {
+		ciApplied, err := s.refreshCIStatusSnapshot(
+			ctx, repo, mrID, revision, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
+		)
+		if err != nil {
+			return fmt.Errorf("read CI for MR #%d after its base changed: %w", number, err)
+		}
+		if !ciApplied {
+			return nil
+		}
+		fresh, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
+		if err != nil {
+			return fmt.Errorf("get CI of MR #%d: %w", number, err)
+		}
+		if fresh == nil {
+			return nil
+		}
+		ciJSON = []byte(fresh.CIChecksJSON)
+		// A failed read leaves CI unknown, so the detail stays due.
+		allComplete = allComplete && fresh.CIObservedAt != nil
+	} else if bulk.CIComplete {
 		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
 		ciChecks = normalizeBulkCI(bulk)
 		if existing != nil && !headChanged {

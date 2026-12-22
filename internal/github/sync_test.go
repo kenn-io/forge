@@ -19719,6 +19719,7 @@ func TestSyncOpenMRFromBulkPreservesCIWhenHeadSHAUnchanged(t *testing.T) {
 		Title:           "test PR",
 		Author:          "alice",
 		State:           "open",
+		BaseBranch:      "main",
 		PlatformHeadSHA: sameSHA,
 		CIStatus:        "success",
 		CIChecksJSON:    `[{"name":"tests","status":"completed","conclusion":"success"}]`,

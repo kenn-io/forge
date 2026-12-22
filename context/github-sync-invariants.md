@@ -2,7 +2,7 @@
 type: Reference
 title: "GitHub Sync Invariants"
 description: "Guidance for internal/github/, GitHub adapter code, sync handlers, and GitHub-derived freshness."
-generated: { by: unknown/claude-opus-5-5, at: "2026-12-05T23:38:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:08:54Z" }
 ---
 
 # GitHub Sync Invariants
@@ -77,8 +77,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   trigger, because workflows share job names. A check whose workflow run is
   unknown collapses by app and name. Drop jobs of a cancelled run replaced
   on the same commit (`WithoutReplacedRuns`), keep failed runs and unresolved
-  required workflows, and preserve them across GraphQL rollups on the same head;
-  no check or status name satisfies a required workflow. GitHub fails a whole
+  required workflows, and preserve them across GraphQL rollups on the same head
+  and base; a new base clears stored CI until a direct read applies its rules.
+  No check or status name satisfies a required workflow. GitHub fails a whole
   bulk query that asks for workflow runs without Actions read access, so a
   refusal drops them for that repository.
 - **SHA-sensitive rules:**

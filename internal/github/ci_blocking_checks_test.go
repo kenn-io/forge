@@ -209,8 +209,10 @@ func TestUnchangedParentRechecksAStoredFailedRun(t *testing.T) {
 }
 
 func bulkRollupPR(now time.Time, headSHA string) *BulkPR {
+	pr := buildOpenPRWithSHA(1, now, headSHA)
+	pr.Base.Ref = new("release/1.x")
 	return &BulkPR{
-		PR:               buildOpenPRWithSHA(1, now, headSHA),
+		PR:               pr,
 		Comments:         []*gh.IssueComment{},
 		CommentsComplete: true, ReviewsComplete: true, CommitsComplete: true, CIComplete: true,
 		CheckRuns: []*gh.CheckRun{{Name: new("build"), Status: new("completed"), Conclusion: new("success")}},
@@ -421,4 +423,155 @@ func TestCIRefreshDropsJobsOfACancelledRunThatALaterRunReplaced(t *testing.T) {
 	mr, checks = storedCIChecks(t, syncer.db, repoID)
 	assert.Equal("success", mr.CIStatus)
 	assert.Len(checks, 1)
+}
+
+// retargetFixture is a pull request on release/1.x whose CI a direct refresh
+// has read. The build passes, gate never reports, and only the branches in
+// gated require it. The returned function bulk-syncs the same head on base.
+func retargetFixture(t *testing.T, gated map[string]bool) (
+	mock *mockClient, syncer *Syncer, repo RepoRef, repoID int64, bulkSync func(base string, hour int),
+) {
+	t.Helper()
+	mock = &mockClient{
+		checkRuns: passingBuildRun(),
+		getRequiredChecksFn: func(_ context.Context, _, _, branch string) (platformgithub.RequiredChecks, error) {
+			if gated[branch] {
+				return platformgithub.RequiredChecks{Contexts: []string{"build", "gate"}}, nil
+			}
+			return platformgithub.RequiredChecks{Contexts: []string{"build"}}, nil
+		},
+	}
+	syncer, repo, repoID = seedBlockingChecksMR(t, mock, "")
+	mr, err := syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+	require.NoError(t, err)
+	applied, err := syncer.refreshCIStatusSnapshot(
+		t.Context(), repo, mr.ID, mr.SnapshotRevision, 1, mr.BaseBranch, mr.PlatformHeadSHA)
+	require.NoError(t, err)
+	require.True(t, applied)
+	applied, err = syncer.db.MarkMergeRequestDetailFetchedSnapshot(t.Context(), mr.ID, mr.SnapshotRevision, false, nil)
+	require.NoError(t, err)
+	require.True(t, applied)
+	return mock, syncer, repo, repoID, func(base string, hour int) {
+		t.Helper()
+		now := time.Date(2026, 4, 28, hour, 0, 0, 0, time.UTC)
+		bulk := bulkRollupPR(now, blockingChecksHead)
+		bulk.PR.Base.Ref = &base
+		bulk.ReviewThreadsComplete, bulk.TimelineComplete = true, true
+		require.NoError(t, syncer.syncOpenMRFromBulk(t.Context(), repo, repoID,
+			snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), now, bulk, false))
+	}
+}
+
+func TestBulkSyncAppliesTheNewBaseBranchRulesAfterARetarget(t *testing.T) {
+	tests := []struct {
+		name       string
+		gated      map[string]bool
+		wantStatus string
+		want       map[string]db.CICheck
+	}{
+		{
+			name:       "the new base requires a check that never reported",
+			gated:      map[string]bool{"main": true},
+			wantStatus: "pending",
+			want: map[string]db.CICheck{
+				"build": {Name: "build", Status: "completed", Conclusion: "success", Required: true},
+				"gate":  {Name: "gate", Status: "expected", Required: true, Origin: "required_rule"},
+			},
+		},
+		{
+			name:       "only the old base required it",
+			gated:      map[string]bool{"release/1.x": true},
+			wantStatus: "success",
+			want: map[string]db.CICheck{
+				"build": {Name: "build", Status: "completed", Conclusion: "success", Required: true},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert := assert.New(t)
+			mock, syncer, _, repoID, bulkSync := retargetFixture(t, tt.gated)
+			ruleReads := 0
+			rules := mock.getRequiredChecksFn
+			mock.getRequiredChecksFn = func(ctx context.Context, owner, name, branch string) (platformgithub.RequiredChecks, error) {
+				ruleReads++
+				return rules(ctx, owner, name, branch)
+			}
+
+			bulkSync("release/1.x", 13)
+			assert.Zero(ruleReads, "an unchanged base needs no direct read")
+			for _, hour := range []int{14, 15} {
+				bulkSync("main", hour)
+
+				mr, checks := storedCIChecks(t, syncer.db, repoID)
+				assert.Equal(tt.wantStatus, mr.CIStatus)
+				assert.Equal(tt.want, checks)
+			}
+			assert.Equal(1, ruleReads, "a retarget costs one direct read")
+		})
+	}
+}
+
+// The new base's rules stay unknown until a read succeeds, so neither the old
+// base's result nor the rollup alone may stand in for them.
+func TestBulkSyncReportsNoCIUntilTheNewBaseBranchRulesAreRead(t *testing.T) {
+	assert := assert.New(t)
+	mock, syncer, _, repoID, bulkSync := retargetFixture(t, map[string]bool{"main": true})
+	rules := mock.getRequiredChecksFn
+	mock.getRequiredChecksFn = func(context.Context, string, string, string) (platformgithub.RequiredChecks, error) {
+		return platformgithub.RequiredChecks{}, errors.New("connection reset")
+	}
+	before, err := syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+	require.NoError(t, err)
+	require.Equal(t, "success", before.CIStatus)
+
+	for _, hour := range []int{14, 15} {
+		bulkSync("main", hour)
+
+		mr, err := syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+		require.NoError(t, err)
+		assert.Equal("main", mr.BaseBranch)
+		assert.Empty(mr.CIStatus)
+		assert.Empty(mr.CIChecksJSON)
+		assert.Equal(before.DetailFetchedAt, mr.DetailFetchedAt, "an incomplete read must not count as a detail fetch")
+	}
+
+	mock.getRequiredChecksFn = rules
+	bulkSync("main", 16)
+
+	mr, checks := storedCIChecks(t, syncer.db, repoID)
+	assert.Equal("pending", mr.CIStatus)
+	assert.Contains(checks, "gate")
+}
+
+// A list read can store the new base before any CI read, so the base change is
+// no longer visible to the next bulk or unchanged detail read.
+func TestARetargetStoredByTheListStillRereadsTheRules(t *testing.T) {
+	for _, next := range []string{"bulk", "unchanged detail"} {
+		t.Run(next, func(t *testing.T) {
+			assert := assert.New(t)
+			_, syncer, repo, repoID, bulkSync := retargetFixture(t, map[string]bool{"main": true})
+			now := time.Date(2026, 4, 28, 14, 0, 0, 0, time.UTC)
+			listed, err := platformgithub.NormalizePullRequest(platformRepoRef(repo), buildOpenPRWithSHA(1, now, blockingChecksHead))
+			require.NoError(t, err)
+
+			require.NoError(t, syncer.indexUpsertMergeRequest(t.Context(), repo, repoID, listed, now, false))
+
+			mr, err := syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+			require.NoError(t, err)
+			require.Equal(t, "main", mr.BaseBranch)
+			assert.Empty(mr.CIStatus, "the old base's result does not carry over")
+
+			if next == "bulk" {
+				bulkSync("main", 15)
+			} else {
+				_, err = syncer.markUnchangedMRDetailFetched(t.Context(), repo, repoID, 1, mr, 0)
+				require.NoError(t, err)
+			}
+
+			mr, checks := storedCIChecks(t, syncer.db, repoID)
+			assert.Equal("pending", mr.CIStatus)
+			assert.Contains(checks, "gate")
+		})
+	}
 }

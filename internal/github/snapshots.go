@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 )
 
 func (s *Syncer) commitIssueParentSnapshot(
@@ -36,6 +37,9 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 ) (int64, int64, bool, error) {
 	ctx = withCloneRepositoryIdentity(ctx, repo)
 	clearUnknownMergeableStateTime(mr)
+	if err := s.dropCIFromPreviousBase(ctx, repo, mr); err != nil {
+		return 0, 0, false, err
+	}
 	mrID, revision, accepted, err := s.db.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 		ctx, mr, s.terminalLivenessComputer(ctx, repo, mr),
 	)
@@ -52,6 +56,24 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 		s.onMergeRequestTerminal(ctx, mr.RepoID, mr.Number)
 	}
 	return mrID, revision, accepted, err
+}
+
+// dropCIFromPreviousBase clears the CI a snapshot carried over from the stored
+// row when an open GitHub pull request changes base. The stored result and
+// required checks followed the old base's rules, so CI stays unknown until a
+// read applies the new ones. Other providers' CI does not depend on the base.
+func (s *Syncer) dropCIFromPreviousBase(ctx context.Context, repo RepoRef, mr *db.MergeRequest) error {
+	if repoPlatform(repo) != platform.KindGitHub || mr.State != db.MergeRequestStateOpen {
+		return nil
+	}
+	stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, mr.RepoID, mr.Number)
+	if err != nil {
+		return fmt.Errorf("get stored base of MR #%d: %w", mr.Number, err)
+	}
+	if stored != nil && stored.BaseBranch != mr.BaseBranch {
+		mr.CIStatus, mr.CIChecksJSON, mr.CIObservedAt = "", "", nil
+	}
+	return nil
 }
 
 // commitIssueCommentsSnapshot binds the child snapshot to the parent issue ID

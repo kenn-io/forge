@@ -352,11 +352,18 @@ func (p *Provider) ListCIChecks(
 	ref platform.RepoRef,
 	sha string,
 ) ([]platform.CICheck, error) {
-	statuses, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]StatusDTO, Page, error) {
-		return p.transport.ListStatuses(ctx, ref, sha, opts)
-	})
+	statuses, complete, err := p.readStatuses(ctx, ref, sha)
+	if err == nil && !complete {
+		statuses, complete, err = p.readStatuses(ctx, ref, sha)
+	}
 	if err != nil {
 		return nil, p.mapError(err)
+	}
+	if !complete {
+		return nil, &platform.Error{
+			Code: platform.ErrCodeTransient, Provider: p.kind, PlatformHost: p.host,
+			Err: errors.New("commit statuses changed while they were being read"),
+		}
 	}
 	var actionRuns []ActionRunDTO
 	if p.options.ReadActions {
@@ -370,6 +377,30 @@ func (p *Provider) ListCIChecks(
 		}
 	}
 	return NormalizeStatuses(ref, statuses, actionRuns), nil
+}
+
+// readStatuses reports whether the pages cover every check. The newest report
+// comes first, so a check that reports between two page requests moves to a page
+// already read, and the next page repeats a report.
+func (p *Provider) readStatuses(
+	ctx context.Context,
+	ref platform.RepoRef,
+	sha string,
+) ([]StatusDTO, bool, error) {
+	total := 0
+	statuses, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]StatusDTO, Page, error) {
+		items, page, err := p.transport.ListStatuses(ctx, ref, sha, opts)
+		total = max(total, page.Total)
+		return items, page, err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	ids := make(map[int64]struct{}, len(statuses))
+	for _, status := range statuses {
+		ids[status.ID] = struct{}{}
+	}
+	return statuses, len(ids) == len(statuses) && len(ids) >= total, nil
 }
 
 func (p *Provider) ListLabels(

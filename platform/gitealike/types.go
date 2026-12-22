@@ -98,6 +98,8 @@ type PageOptions struct {
 type Page struct {
 	Next int
 	Last int
+	// Total is the item count across all pages, or 0 when it is not known.
+	Total int
 }
 
 type UserDTO struct {

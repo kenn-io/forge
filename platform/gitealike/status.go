@@ -10,9 +10,10 @@ import (
 
 // ReadCurrentStatusPage reads the newest report of each check on a commit,
 // decoded into the SDK's status type. Only the server can choose the newest
-// report: Gitea tracks same-named checks from different workflows separately
-// and does not say so in the statuses it returns. The SDKs cannot page this
-// endpoint, and not every server version sends a Link header for it.
+// report: since 1.27.0 Gitea tracks same-named checks from different workflows
+// separately and does not say so in the statuses it returns. Other servers merge
+// them into one check. The SDKs cannot page this endpoint, and not every server
+// version sends a Link header for it.
 func ReadCurrentStatusPage[T any](
 	ctx context.Context,
 	client *http.Client,
@@ -31,10 +32,10 @@ func ReadCurrentStatusPage[T any](
 	if err != nil {
 		return nil, Page{}, err
 	}
-	var page Page
 	// The server may return fewer items than requested on every page, so a
 	// short page is not the last one. Without a total, read until a page is empty.
 	total, totalErr := strconv.Atoi(header.Get("X-Total-Count"))
+	page := Page{Total: total}
 	if count := len(combined.Statuses); count > 0 && (totalErr != nil || opts.Page*count < total) {
 		page.Next = opts.Page + 1
 	}

@@ -440,7 +440,8 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       // Split off an optional fragment before checking for a .md target.
       // Without this, `other.md#heading` fails the `.md` suffix check in
       // resolveRelativeDocPath and falls through to the generic anchor.
-      const [bare, anchor] = splitAnchor(href);
+      const [rawPath, anchor] = splitAnchor(href);
+      const bare = decodePath(rawPath);
       const finalPath = resolveRelativeDocPath(options.currentDocPath, bare);
       if (finalPath) {
         const url = options.buildDocURL(options.folderID, finalPath, anchor);
@@ -454,8 +455,8 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       }
       // Asset link or unknown — route through the blob endpoint so users
       // can click through to images/files referenced inline.
-      if (isAssetRef(href)) {
-        const path = joinFolderPath(options.currentDocPath, href) ?? stripLeadingSlash(href);
+      if (isAssetRef(bare)) {
+        const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
         const url = options.buildBlobURL(options.folderID, path);
         return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
       }
@@ -482,10 +483,12 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
         }
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(externalHref)}" alt="${alt}" ${imgAttrs}${title}>`;
       }
-      if (!isAssetRef(href)) {
+      const [rawPath] = splitAnchor(href);
+      const bare = decodePath(rawPath);
+      if (!isAssetRef(bare)) {
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(href)}" alt="${alt}" ${imgAttrs}${title}>`;
       }
-      const path = joinFolderPath(options.currentDocPath, href) ?? stripLeadingSlash(href);
+      const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
       const url = options.buildBlobURL(options.folderID, path);
       return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(url)}" alt="${alt}" ${imgAttrs}${title}>`;
     },
@@ -546,6 +549,15 @@ function isAssetRef(href: string): boolean {
 
 function stripLeadingSlash(href: string): string {
   return href.startsWith("/") ? href.slice(1) : href;
+}
+
+function decodePath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    // A literal percent sign need not start a valid escape.
+    return path;
+  }
 }
 
 function splitAnchor(href: string): [string, string | undefined] {

@@ -118,6 +118,22 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/data-kata-uid="abc"/);
   });
 
+  test("decodes Markdown paths once after splitting the fragment", () => {
+    const html = renderDocsMarkdown("[Instructions](docs/Quick%20Start.md#install)", {
+      ...baseOptions,
+      currentDocPath: "README.md",
+    });
+    expect(html).toContain('data-doc-link="docs/Quick Start.md"');
+    expect(html).toContain('data-anchor="install"');
+  });
+
+  test("keeps encoded hashes, literal escapes, and malformed percentages in filenames", () => {
+    const html = renderDocsMarkdown("[Note](C%23%2520.md) [Draft](50%.md) ![Image](a%20b.png)", baseOptions);
+    expect(html).toContain('data-doc-link="Projects/C#%20.md"');
+    expect(html).toContain('data-doc-link="Projects/50%.md"');
+    expect(html).toContain("blob?path=Projects%2Fa%20b.png");
+  });
+
   test("preserves anchor fragments on relative markdown links", () => {
     const html = renderDocsMarkdown("[See API](obsidian.md#api)", baseOptions);
     expect(html).toMatch(/data-doc-link="Projects\/obsidian\.md"/);

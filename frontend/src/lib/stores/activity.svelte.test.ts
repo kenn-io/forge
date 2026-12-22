@@ -1873,6 +1873,81 @@ describe("activity store workspace activity", () => {
     }
   });
 
+  it("reopens a bookmarked Activity queue with the same filters", async () => {
+    const get = vi.fn(async () => ({ data: { items: [], capped: false }, error: null }));
+    const client = { GET: get } as unknown as GeneratedClient;
+    const first = createActivityStore({ client });
+    first.setViewMode("flat");
+    first.setTimeRange("30d");
+    first.setActivityState("closed");
+    first.setStarred(true);
+    first.cycleLabelFilter("docs");
+    first.cyclePullAttributeFilter("approved", "not_approved");
+    first.syncToURL();
+    await Effect.runPromise(runtime!.disposeEffect);
+    get.mockClear();
+
+    const restored = createActivityStore({ client });
+    restored.initializeFromMount();
+    restored.loadActivity();
+    await vi.waitFor(() => expect(restored.isActivityLoading()).toBe(false));
+    expect(restored.getViewMode()).toBe("flat");
+    expect(restored.getTimeRange()).toBe("30d");
+    expect(get).toHaveBeenCalledWith(
+      "/activity",
+      expect.objectContaining({
+        params: {
+          query: expect.objectContaining({
+            closed_merged: true,
+            starred: true,
+            labels: ["docs"],
+            attributes: "approved",
+          }),
+        },
+      }),
+    );
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("restores required and excluded filters over late defaults and clears labels in the link", async () => {
+    const first = makeStore();
+    first.setBots("require");
+    first.setDraft("require");
+    first.setMergeQueued("require");
+    first.setReferencedByPR("exclude");
+    first.setHideBotAuthoredIssues(true);
+    first.setInvolvesMe("exclude");
+    first.setUnassigned("require");
+    first.setPullAttributeFilters(["failed_ci", "no_workspace"]);
+    first.syncToURL();
+    first.cycleLabelFilter("UI, UX");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("docs");
+    await Effect.runPromise(runtime!.disposeEffect);
+    localStorage.clear();
+
+    const restored = makeStore();
+    restored.initializeFromMount();
+    restored.hydrateDefaults({ ...settings(false), hide_bots: true, hide_drafts: true, hide_merge_queued: true });
+    expect(restored.getBots()).toBe("require");
+    expect(restored.getDraft()).toBe("require");
+    expect(restored.getMergeQueued()).toBe("require");
+    expect(restored.getReferencedByPR()).toBe("exclude");
+    expect(restored.getHideBotAuthoredIssues()).toBe(true);
+    expect(restored.getInvolvesMe()).toBe("exclude");
+    expect(restored.getUnassigned()).toBe("require");
+    expect(restored.getPullAttributeFilters()).toEqual(["failed_ci", "no_workspace"]);
+    expect([...restored.getLabelFilters().values()]).toEqual([
+      { name: "UI, UX", mode: "require" },
+      { name: "docs", mode: "require" },
+      { name: "bug", mode: "exclude" },
+    ]);
+    restored.clearLabelFilters();
+    restored.syncFromURL();
+    expect(restored.getLabelFilters().size).toBe(0);
+  });
+
   it("sends State, Bots, Draft, and the pull request conditions in their required and hidden forms", async () => {
     const get = vi.fn(async () => ({ data: { items: [], capped: false }, error: null }));
     const store = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });

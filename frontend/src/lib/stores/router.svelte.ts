@@ -455,6 +455,16 @@ const RESTORABLE_ACTIVITY_FILTER_PARAMS = [
   "view",
   "hide_closed",
   "hide_merge_queued",
+  "hide_bots",
+  "hide_drafts",
+  "starred",
+  "hide_bot_authored_issues",
+  "referenced_by_pr",
+  "involves_me",
+  "unassigned",
+  "attributes",
+  "labels",
+  "exclude_labels",
   "rollup_commits",
   "collapsed",
   "search",
@@ -508,7 +518,7 @@ function restoreMissingActivityFilters(): void {
   for (const param of RESTORABLE_ACTIVITY_FILTER_PARAMS) {
     const representedByLegacyTypes = currentHasLegacyTypes && (param === "item_types" || param === "event_types");
     if (!currentURL.searchParams.has(param) && !representedByLegacyTypes && storedURL.searchParams.has(param)) {
-      currentURL.searchParams.set(param, storedURL.searchParams.get(param)!);
+      for (const value of storedURL.searchParams.getAll(param)) currentURL.searchParams.append(param, value);
       restored = true;
     }
   }

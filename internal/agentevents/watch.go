@@ -1,7 +1,8 @@
-// Package agentevents follows current, scoped observations from a local Forge daemon.
+// Package agentevents follows the agent sessions of one workspace on a local Forge daemon.
 package agentevents
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
@@ -9,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,13 +17,19 @@ import (
 
 	"go.kenn.io/forge/internal/apiclient"
 	"go.kenn.io/forge/internal/apiclient/generated"
-	"go.kenn.io/forge/internal/retry"
+	"go.kenn.io/forge/internal/daemonclient"
+	"go.kenn.io/forge/internal/providerplane"
+)
+
+const (
+	refreshInterval = 30 * time.Second
+	requestTimeout  = 10 * time.Second
+	maxLineBytes    = 1 << 20
 )
 
 type Options struct {
-	Workspaces []string
-	Once       bool
-	StallAfter time.Duration
+	Workspace string
+	Once      bool
 }
 
 type Session struct {
@@ -32,41 +38,30 @@ type Session struct {
 	RuntimeSessionKey string    `json:"runtime_session_key"`
 	State             string    `json:"state"`
 	UpdatedAt         time.Time `json:"updated_at"`
-	PossibleStall     bool      `json:"possible_stall,omitzero"`
 }
 
-type Unknown struct {
-	Component  string `json:"component"`
-	Code       string `json:"code"`
-	HTTPStatus int    `json:"http_status,omitzero"`
-}
-
+// Snapshot is one output line. A disconnected line has no sessions field,
+// which keeps an unknown state apart from an empty workspace.
 type Snapshot struct {
 	Version     int       `json:"version"`
 	WorkspaceID string    `json:"workspace_id"`
 	Reason      string    `json:"reason"`
 	ObservedAt  time.Time `json:"observed_at"`
-	Sessions    []Session `json:"sessions"`
-	Failures    []Failure `json:"failures"`
-	Unknown     []Unknown `json:"unknown"`
+	Sessions    []Session `json:"sessions,omitzero"`
 }
 
-// ErrDisconnected indicates a temporary transport failure. It never wraps
-// daemon error bodies, configuration paths or the request URL.
-var ErrDisconnected = errors.New("agent event stream unavailable")
+// ErrDisconnected is a temporary failure. It never wraps the cause, which can
+// hold a daemon error body or the request URL.
+var ErrDisconnected = errors.New("cannot reach the Forge daemon")
 
+// Watch writes a line for the workspace's sessions, then one for each change,
+// until ctx is cancelled and it returns ctx.Err(). A failure before the first
+// line is returned; after it, temporary failures reconnect for as long as they last.
 func Watch(ctx context.Context, discover func() (*apiclient.Client, error), opts Options, out io.Writer) error {
-	if len(opts.Workspaces) == 0 {
+	if strings.TrimSpace(opts.Workspace) == "" {
 		return errors.New("--workspace is required")
 	}
-	seen := make(map[string]bool)
-	for _, id := range opts.Workspaces {
-		if strings.TrimSpace(id) == "" || seen[id] {
-			return errors.New("--workspace values must be nonblank and unique")
-		}
-		seen[id] = true
-	}
-	w := watcher{opts: opts, output: jsontext.NewEncoder(out), previous: make(map[string]Snapshot)}
+	w := watcher{discover: discover, workspace: opts.Workspace, output: jsontext.NewEncoder(out)}
 	if opts.Once {
 		client, err := discover()
 		if err != nil {
@@ -75,215 +70,172 @@ func Watch(ctx context.Context, discover func() (*apiclient.Client, error), opts
 		return w.refresh(ctx, client, "initial")
 	}
 	reason := "initial"
+	failures := 0
 	for {
-		_, err := retry.Do(ctx, retry.Config[struct{}]{
-			Label:       "watch agent events",
-			IsTransient: func(err error) bool { return errors.Is(err, ErrDisconnected) || errors.Is(err, errFrame) },
-			Op: func() (struct{}, error) {
-				client, err := discover()
-				var opened time.Time
-				if err == nil {
-					err = follow(ctx, client, func(ctx context.Context, why string) error {
-						if why == "open" {
-							why = reason
-							opened = time.Now()
-						}
-						return w.refresh(ctx, client, why)
-					})
-				}
-				if ctx.Err() != nil {
-					return struct{}{}, ctx.Err()
-				}
-				if !errors.Is(err, ErrDisconnected) && !errors.Is(err, errFrame) {
-					return struct{}{}, err
-				}
-				if reason != "resync" || !opened.IsZero() {
-					if writeErr := w.gap(err); writeErr != nil {
-						return struct{}{}, writeErr
-					}
-				}
-				reason = "resync"
-				// A sustained connection earns a fresh retry budget. Rapid EOFs
-				// still back off and eventually return control to the caller.
-				if !opened.IsZero() && time.Since(opened) >= refreshInterval {
-					return struct{}{}, nil
-				}
-				return struct{}{}, err
-			},
-		})
-		if err != nil {
+		opened, err := w.follow(ctx, reason)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !errors.Is(err, ErrDisconnected) && !errors.Is(err, daemonclient.ErrNotRunning) {
+			return err
+		}
+		if opened {
+			reason = "resync"
+			failures = 0
+			if err := w.emit("disconnected", nil); err != nil {
+				return err
+			}
+		} else if reason == "initial" {
+			return err
+		}
+		failures++
+		if err := providerplane.WaitForEventRetry(ctx, providerplane.EventRetryDelay(failures)); err != nil {
 			return err
 		}
 	}
 }
 
 type watcher struct {
-	opts     Options
-	output   *jsontext.Encoder
-	previous map[string]Snapshot
+	discover  func() (*apiclient.Client, error)
+	workspace string
+	output    *jsontext.Encoder
+	previous  []Session
 }
 
-func (w *watcher) emit(snapshot Snapshot) error {
-	snapshot.ObservedAt = time.Now().UTC()
-	if err := json.MarshalEncode(w.output, snapshot); err != nil {
-		return errors.New("write agent observations failed")
+func (w *watcher) emit(reason string, sessions []Session) error {
+	if err := json.MarshalEncode(w.output, Snapshot{
+		Version: 1, WorkspaceID: w.workspace, Reason: reason, ObservedAt: time.Now().UTC(), Sessions: sessions,
+	}); err != nil {
+		return fmt.Errorf("write agent sessions: %w", err)
 	}
-	w.previous[snapshot.WorkspaceID] = snapshot
 	return nil
 }
 
-func (w *watcher) gap(cause error) error {
-	code := "unavailable"
-	if errors.Is(cause, errFrame) {
-		code = "invalid"
+// follow holds one connection until it fails. It reports whether the
+// connection became healthy, meaning its first snapshot was written.
+func (w *watcher) follow(ctx context.Context, reason string) (bool, error) {
+	client, err := w.discover()
+	if err != nil {
+		return false, err
 	}
-	for _, id := range w.opts.Workspaces {
-		if err := w.emit(Snapshot{Version: 1, WorkspaceID: id, Reason: "disconnected", Unknown: []Unknown{{Component: "stream", Code: code}}}); err != nil {
-			return err
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// A starting daemon accepts connections and holds requests until it is ready.
+	opening := time.AfterFunc(requestTimeout, cancel)
+	response, err := client.HTTP.StreamEventsRaw(ctx, client.Transport, &generated.StreamEventsRequestOptions{})
+	opening.Stop()
+	if err != nil {
+		return false, ErrDisconnected
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return false, statusError(response.StatusCode)
+	}
+	// The daemon subscribes before it sends headers, so a change during any
+	// read below, including the first, leaves a hint for another read.
+	hints := make(chan struct{}, 1)
+	go readHints(response.Body, hints)
+	defer func() {
+		cancel()
+		for range hints { // Wait for the reader to exit.
+		}
+	}()
+	if err := w.refresh(ctx, client, reason); err != nil {
+		return false, err
+	}
+	tick := time.NewTicker(refreshInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case _, ok := <-hints:
+			if !ok {
+				return true, ErrDisconnected
+			}
+		case <-tick.C:
+		}
+		if err := w.refresh(ctx, client, "change"); err != nil {
+			return true, err
 		}
 	}
-	return nil
+}
+
+// readHints signals that sessions may have changed, merging signals the
+// watcher has not taken yet. It closes hints when the stream ends.
+func readHints(body io.Reader, hints chan<- struct{}) {
+	defer close(hints)
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(nil, maxLineBytes)
+	for scanner.Scan() {
+		switch scanner.Text() {
+		case "event: agent_activity_changed", "event: workspace_status":
+			select {
+			case hints <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
 func (w *watcher) refresh(ctx context.Context, client *apiclient.Client, reason string) error {
-	var incomplete *readProblem
-	for _, id := range w.opts.Workspaces {
-		current := Snapshot{Version: 1, WorkspaceID: id, Reason: reason}
-		sessions, problem := readSessions(ctx, client, id)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		current.Sessions = sessions
-		if problem != nil {
-			current.Unknown = append(current.Unknown, problem.Unknown)
-			incomplete = moreSevere(incomplete, problem)
-		}
-		if problem == nil || !problem.denied() {
-			failures, issue := readFailures(ctx, client, id)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			current.Failures = failures
-			if issue != nil {
-				current.Unknown = append(current.Unknown, issue.Unknown)
-				incomplete = moreSevere(incomplete, issue)
-			}
-		}
-		now := time.Now()
-		for i, s := range current.Sessions {
-			current.Sessions[i].PossibleStall = possibleStall(s, now, w.opts.StallAfter)
-		}
-		previous := w.previous[id]
-		if reason == "change" && len(previous.Unknown) > 0 && len(current.Unknown) == 0 {
-			current.Reason = "resync"
-		}
-		if current.Reason != "change" || !sameObservations(previous, current) {
-			if err := w.emit(current); err != nil {
-				return err
-			}
-		}
-		if !w.opts.Once && incomplete != nil && incomplete.denied() {
-			break
-		}
+	sessions, err := readSessions(ctx, client, w.workspace)
+	if err != nil {
+		return err
 	}
-	switch {
-	case incomplete == nil:
+	if reason == "change" && slices.EqualFunc(w.previous, sessions, sameReport) {
 		return nil
-	case incomplete.denied():
-		return fmt.Errorf("agent observations denied (HTTP %d)", incomplete.HTTPStatus)
-	case !w.opts.Once:
-		return nil // Retry unavailable evidence on the next refresh.
-	case incomplete.temporary:
-		return ErrDisconnected
-	default:
-		return errors.New("incomplete agent observations")
 	}
+	w.previous = sessions
+	return w.emit(reason, sessions)
 }
 
-// Keep retry policy out of the JSON report. A missing target and a dropped
-// connection can both mean unavailable CI, but only the latter merits exit 75.
-type readProblem struct {
-	Unknown
-	temporary bool
-}
-
-// A permission or data problem must not be hidden by a later connection loss.
-func moreSevere(previous, next *readProblem) *readProblem {
-	if previous == nil || next.denied() || previous.temporary && !next.temporary {
-		return next
+// sameReport ignores the time of a working report, which every tool call renews.
+func sameReport(a, b Session) bool {
+	if a.State == "working" {
+		a.UpdatedAt = b.UpdatedAt
 	}
-	return previous
+	return a == b
 }
 
-func (u Unknown) denied() bool {
-	return u.HTTPStatus == http.StatusUnauthorized || u.HTTPStatus == http.StatusForbidden
-}
-
-func sameObservations(a, b Snapshot) bool {
-	// A recheck of the same failing revision doesn't signal a new failure.
-	if !slices.EqualFunc(a.Failures, b.Failures, func(x, y Failure) bool {
-		return x.Repo == y.Repo && x.Number == y.Number && x.HeadSHA == y.HeadSHA
-	}) {
-		return false
-	}
-	return slices.Equal(a.Unknown, b.Unknown) && slices.EqualFunc(a.Sessions, b.Sessions, func(x, y Session) bool {
-		// An advisory belongs to a specific working report. Two heartbeats
-		// may both look old by the time we sample them.
-		if x.State == "working" && !x.PossibleStall && !y.PossibleStall {
-			x.UpdatedAt = y.UpdatedAt
-		}
-		return x == y
-	})
-}
-
-func unavailable(component string, status int) *readProblem {
-	return &readProblem{Component: component, Code: "unavailable", HTTPStatus: status, temporary: temporaryStatus(status)}
-}
-
-func failedRead(component string, err error) *readProblem {
-	problem := unavailable(component, 0)
-	_, connection := errors.AsType[*net.OpError](err)
-	network, ok := errors.AsType[net.Error](err)
-	problem.temporary = connection || ok && network.Timeout() || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
-	return problem
-}
-
-func readSessions(ctx context.Context, client *apiclient.Client, id string) ([]Session, *readProblem) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+func readSessions(ctx context.Context, client *apiclient.Client, workspace string) ([]Session, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	response, err := client.HTTP.ListWorkspaceAgentSessionsWithResponse(ctx, &generated.ListWorkspaceAgentSessionsRequestOptions{PathParams: &generated.ListWorkspaceAgentSessionsPath{ID: id}})
-	if response == nil {
-		return nil, failedRead("sessions", err)
+	response, err := client.HTTP.ListWorkspaceAgentSessionsWithResponse(ctx, &generated.ListWorkspaceAgentSessionsRequestOptions{
+		PathParams: &generated.ListWorkspaceAgentSessionsPath{ID: workspace},
+	})
+	switch {
+	case response == nil:
+		return nil, ErrDisconnected
+	case response.StatusCode == http.StatusNotFound:
+		return nil, errors.New("workspace not found")
+	case response.StatusCode != http.StatusOK:
+		return nil, statusError(response.StatusCode)
+	case err != nil || response.JSON200 == nil:
+		return nil, errors.New("cannot decode the agent sessions response")
 	}
-	if response.StatusCode != http.StatusOK {
-		return nil, unavailable("sessions", response.StatusCode)
-	}
-	invalid := &readProblem{Component: "sessions", Code: "invalid"}
-	if err != nil || response.JSON200 == nil || response.JSON200.Sessions == nil {
-		return nil, invalid
-	}
-	var sessions []Session
+	sessions := make([]Session, 0, len(response.JSON200.Sessions))
 	for _, r := range response.JSON200.Sessions {
-		if strings.TrimSpace(r.Agent) == "" || strings.TrimSpace(r.SessionID) == "" || strings.TrimSpace(r.RuntimeSessionKey) == "" || r.UpdatedAt.IsZero() {
-			return nil, invalid
-		}
-		switch r.State {
-		case "idle", "working", "waiting", "input", "approval", "done":
-		default:
-			return nil, invalid
-		}
-		sessions = append(sessions, Session{Agent: r.Agent, SessionID: r.SessionID, RuntimeSessionKey: r.RuntimeSessionKey, State: r.State, UpdatedAt: r.UpdatedAt.UTC()})
+		sessions = append(sessions, Session{
+			Agent: r.Agent, SessionID: r.SessionID, RuntimeSessionKey: r.RuntimeSessionKey,
+			State: r.State, UpdatedAt: r.UpdatedAt.UTC(),
+		})
 	}
-	compare := func(a, b Session) int {
-		return cmp.Or(strings.Compare(a.Agent, b.Agent), strings.Compare(a.SessionID, b.SessionID), strings.Compare(a.RuntimeSessionKey, b.RuntimeSessionKey))
-	}
-	slices.SortFunc(sessions, compare)
-	sessions = slices.Compact(sessions)
-	for i := 1; i < len(sessions); i++ {
-		if compare(sessions[i-1], sessions[i]) == 0 {
-			return nil, &readProblem{Component: "sessions", Code: "ambiguous"}
-		}
-	}
+	// The daemon lists the newest report first, so a heartbeat reorders it.
+	slices.SortFunc(sessions, func(a, b Session) int {
+		return cmp.Or(
+			strings.Compare(a.Agent, b.Agent), strings.Compare(a.SessionID, b.SessionID),
+			strings.Compare(a.RuntimeSessionKey, b.RuntimeSessionKey),
+		)
+	})
 	return sessions, nil
+}
+
+func statusError(status int) error {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return fmt.Errorf("access to agent sessions denied (HTTP %d)", status)
+	case status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout:
+		return fmt.Errorf("%w (HTTP %d)", ErrDisconnected, status)
+	default:
+		return fmt.Errorf("agent sessions request failed (HTTP %d)", status)
+	}
 }

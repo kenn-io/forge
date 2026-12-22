@@ -122,33 +122,24 @@ func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, r
 // hooks, it updates hook.CWD to the Git checkout root, or its canonical path
 // if Git fails, even when the event does not produce an activity report.
 func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
-	_, err := s.HandleEventWithChange(ctx, agent, hook, runtimeSessionKey)
-	return err
-}
-
-// HandleEventWithChange reports whether a successful write created, removed
-// or changed the state of a session. A working heartbeat only updates time.
-func (s *Store) HandleEventWithChange(
-	ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string,
-) (bool, error) {
 	if s == nil || strings.TrimSpace(s.root) == "" {
-		return false, nil
+		return nil
 	}
 	if hook.AgentID != "" {
-		return false, nil
+		return nil
 	}
 	agent = strings.ToLower(strings.TrimSpace(agent))
 	hook.SessionID = strings.TrimSpace(hook.SessionID)
 	runtimeSessionKey = strings.TrimSpace(runtimeSessionKey)
 	if agent == "" || hook.SessionID == "" || runtimeSessionKey == "" {
-		return false, nil
+		return nil
 	}
 
 	state, remove, ok := stateForHook(*hook)
 	select {
 	case s.reportLock <- struct{}{}:
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return ctx.Err()
 	}
 	defer func() { <-s.reportLock }()
 	cwd, err := canonicalWorkspacePath(hook.CWD)
@@ -160,7 +151,7 @@ func (s *Store) HandleEventWithChange(
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return err
 	}
 	if err == nil {
 		hook.CWD = cwd
@@ -169,7 +160,7 @@ func (s *Store) HandleEventWithChange(
 		return s.remove(agent, hook.SessionID, runtimeSessionKey)
 	}
 	if !ok {
-		return false, nil
+		return nil
 	}
 	if err == nil {
 		backgroundTasks, _ := hook.BackgroundTasks.([]any)
@@ -194,7 +185,7 @@ func (s *Store) HandleEventWithChange(
 			// it a completion: an unanswered question or permission prompt
 			// is still pending, and a session never prompted has no
 			// conversation to finish or resume.
-			return false, nil
+			return nil
 		}
 		report.UpdatedAt = s.now().UTC()
 		if ok {
@@ -208,12 +199,9 @@ func (s *Store) HandleEventWithChange(
 				report.UpdatedAt = previous.UpdatedAt
 			}
 		}
-		if err := s.writeReport(report); err != nil {
-			return false, err
-		}
-		return !ok || previous.State != report.State || previous.CWD != report.CWD, nil
+		return s.writeReport(report)
 	}
-	return false, nil
+	return nil
 }
 
 // Record stores state reported directly by a runtime protocol rather than by a
@@ -276,8 +264,7 @@ func (s *Store) ClearWorking(ctx context.Context, agent, sessionID, runtimeSessi
 	}
 	defer func() { <-s.reportLock }()
 	if report, ok := s.previousReport(agent, sessionID, runtimeSessionKey); ok && report.State == StateWorking {
-		_, err := s.remove(agent, sessionID, runtimeSessionKey)
-		return err
+		return s.remove(agent, sessionID, runtimeSessionKey)
 	}
 	return nil
 }
@@ -294,11 +281,10 @@ func (s *Store) Remove(agent, sessionID, runtimeSessionKey string) error {
 	}
 	s.reportLock <- struct{}{}
 	defer func() { <-s.reportLock }()
-	_, err := s.remove(agent, sessionID, runtimeSessionKey)
-	return err
+	return s.remove(agent, sessionID, runtimeSessionKey)
 }
 
-func (s *Store) remove(agent, sessionID, runtimeSessionKey string) (bool, error) {
+func (s *Store) remove(agent, sessionID, runtimeSessionKey string) error {
 	legacy := s.legacyReportPath(agent, sessionID)
 	paths := []string{s.reportPath(agent, sessionID, runtimeSessionKey)}
 	var errs []error
@@ -337,7 +323,7 @@ func (s *Store) remove(agent, sessionID, runtimeSessionKey string) (bool, error)
 	if removed {
 		s.invalidateCache()
 	}
-	return removed && len(errs) == 0, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // AwaitsPerson reports whether a hook leaves the agent waiting on a person: an
@@ -711,6 +697,16 @@ func (s *Store) readReport(path string) (Report, error) {
 func (s *Store) ReportUpdatedAt(agent, sessionID, runtimeSessionKey string) (time.Time, bool) {
 	report, ok := s.previousReport(agent, sessionID, runtimeSessionKey)
 	return report.UpdatedAt, ok
+}
+
+// ReportState returns the state one terminal last reported for a conversation,
+// or "" when it has no report.
+func (s *Store) ReportState(agent, sessionID, runtimeSessionKey string) State {
+	if s == nil {
+		return ""
+	}
+	report, _ := s.previousReport(agent, sessionID, runtimeSessionKey)
+	return report.State
 }
 
 // previousReport returns the newest report for one terminal, including one saved under its name from before terminals had their own.

@@ -127,14 +127,7 @@ func normalizeSingleDashLongFlags(args []string) []string {
 	if len(normalized) > 0 && normalized[0] == ghcli.CommandName {
 		return normalized
 	}
-	for i := 0; i < len(normalized); i++ {
-		arg := normalized[i]
-		if arg == "-path" || arg == "--path" {
-			// A proposed file can itself start with a dash.
-			normalized[i] = "--path"
-			i++
-			continue
-		}
+	for i, arg := range normalized {
 		if arg == "--" {
 			break
 		}

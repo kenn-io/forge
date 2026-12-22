@@ -3,10 +3,8 @@
  */
 
 export type GetWorkspaceParams = {
-  /** Observe the current branch, HEAD and changed paths. */
+  /** Observe the current branch, HEAD and changed paths without scheduling a background refresh. */
   changes?: boolean;
-  /** With changes, include paths differing from this full ancestor commit ID. */
-  changes_base?: string;
   /** Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks */
   pr_head?: string;
 };

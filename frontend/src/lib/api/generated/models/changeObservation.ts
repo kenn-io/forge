@@ -3,15 +3,12 @@
  */
 
 export interface ChangeObservation {
-  base?: string;
-  base_reason?: string;
   /** Current local branch. Omitted for detached HEAD or unavailable observations. */
   branch?: string;
-  /** Paths differing between the requested ancestor and observed HEAD. */
-  committed_paths?: string[];
   head?: string;
   observed_at: string;
   /** Staged, unstaged and untracked names, excluding ignored files and submodules. */
   paths?: string[];
+  /** Why the checkout could not be observed: not_ready or unavailable. */
   reason?: string;
 }

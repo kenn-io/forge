@@ -2,7 +2,7 @@
 type: Guide
 title: "Commands"
 description: "Find command help and set up local embeddings, agent integration, and other CLI features."
-generated: { by: human:rodboev, at: "2026-12-17T03:59:42Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:22:13Z" }
 ---
 
 # Commands
@@ -109,33 +109,25 @@ MCP connectivity and client configuration, run `kenn-forge mcp quickstart`.
 ## Check for overlapping work
 
 Before assigning a file to a second writer, compare the candidate workspace
-with a peer. Repeat `--path` for each proposed repository-relative file.
+with a peer on the same server. Repeat `--path` for each proposed
+repository-relative file. For a name that starts with a dash, write
+`--path=-draft.go`.
 
 ```sh
 kenn-forge workspaces overlap candidate peer --path src/parser.go
-kenn-forge workspaces overlap candidate peer --base "$BASE_SHA"
 ```
 
-Use two workspace IDs on the selected server or two `NODE_ID/ID` pairs on a
-fleet hub. Forge reports each checkout's repository identity, current branch or
-detached HEAD, commit and observation time. A branch name match does not prove
-a shared push target. Local project IDs only match on the same server.
-For fork pull requests, Forge compares paths in the base repository and leaves
-the branch comparison unknown.
+The report gives each checkout's repository identity, current branch or
+detached HEAD, commit, and observation time. `observed_overlap` lists paths
+changed in both checkouts. `planned_overlap` lists proposed paths changed in
+the peer, even when the candidate is clean. Both cover uncommitted staged,
+unstaged, and untracked files and both names of a rename. They leave out
+committed changes, ignored files, and submodules.
 
-`observed_overlap` lists exact paths changed in both checkouts. `planned_overlap`
-checks the proposed paths against the peer, even when the candidate is clean.
-The checks include staged, unstaged and untracked files and both names of a
-rename. Ignored files, submodule pointers and submodule contents are excluded.
-With `--base`, supply the full lowercase commit ID of a known common ancestor
-to include each checkout's net committed changes since that commit. Forge
-never fetches missing commits.
-
-An empty list means no match in the requested scope. Missing evidence can
-leave a list absent or incomplete. Check each side's `reason` and `base_reason`
-before relying on results. A failed request exits nonzero. Matches alone do
-not change the exit status. These reads reserve nothing and edits can happen
-between observations.
+An empty list means no match. A list is absent when the two checkouts are not
+known to share a repository, or when Forge could not read a checkout. The
+unread side has a `reason`. Matches do not change the exit status. The command
+reserves nothing, so edits can happen after each observation.
 
 ## Relay an API request
 

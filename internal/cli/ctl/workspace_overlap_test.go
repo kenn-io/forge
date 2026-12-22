@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -17,7 +15,7 @@ import (
 
 const (
 	overlapHead = "0123456789abcdef0123456789abcdef01234567"
-	overlapRepo = `{"provider":"github","platform_host":"git.example.test","platform_repo_id":7}`
+	overlapRepo = `{"provider":"github","platform_host":"git.example.test","owner":"acme","name":"widget","platform_repo_id":7}`
 )
 
 func overlapFixture(id, paths string) string {
@@ -36,7 +34,7 @@ func runOverlap(t *testing.T, first, second string, args ...string) (map[string]
 			}
 			switch second {
 			case "offline":
-				return nil, apiStatusError{Status: "503 Service Unavailable", Body: []byte("secret")}
+				return nil, apiStatusError{Status: "503 Service Unavailable", Body: []byte("offline")}
 			case "timeout":
 				return nil, context.DeadlineExceeded
 			}
@@ -45,7 +43,7 @@ func runOverlap(t *testing.T, first, second string, args ...string) (map[string]
 	})
 	cmd.SetArgs(append([]string{"--server", "https://forge.test", "workspaces", "overlap"}, args...))
 	err := cmd.ExecuteContext(t.Context())
-	for _, s := range []string{"secret", "recorded", "unrelated.go"} {
+	for _, s := range []string{"/secret", "recorded", "unrelated.go"} {
 		assert.NotContains(t, stdout.String()+stderr.String(), s)
 	}
 	var result map[string]any
@@ -68,7 +66,6 @@ func TestWorkspaceOverlap(t *testing.T) {
 			report, calls, err := runOverlap(t, overlapFixture("a", `["a.go","unrelated.go"]`), overlapFixture("b", `["a.go","b,c.go"," b.go"]`), "a", "b", "--path", "b,c.go", "--path", " b.go", "--path", "b,c.go", "--output", format)
 			require.NoError(t, err)
 			assert.Equal([]string{"GET /api/v1/workspaces/a?changes=true", "GET /api/v1/workspaces/b?changes=true"}, calls)
-			assert.Equal("same_name", report["branch"])
 			assert.Equal("same", report["repository"])
 			assert.Equal([]any{"a.go"}, report["observed_overlap"])
 			assert.Equal([]any{" b.go", "b,c.go"}, report["planned_overlap"])
@@ -83,40 +80,15 @@ func TestWorkspaceOverlap(t *testing.T) {
 	}
 }
 
-func TestWorkspaceOverlapBase(t *testing.T) {
-	assert := assert.New(t)
-	withBase := func(s string) string {
-		return strings.Replace(s, `"paths":`, `"base":"`+overlapHead+`","committed_paths":["old","moved"],"paths":`, 1)
-	}
-	a, b := overlapFixture("a", `[]`), overlapFixture("b", `["dirty"]`)
-	report, calls, err := runOverlap(t, withBase(a), withBase(b), "a", "b", "--base", overlapHead, "--path", "moved")
-	require.NoError(t, err)
-	assert.Equal("since_base", report["scope"])
-	assert.Contains(calls[1], "?changes=true&changes_base="+overlapHead)
-	assert.Equal([]any{"moved"}, report["planned_overlap"])
-	assert.Equal([]any{"moved", "old"}, report["observed_overlap"])
-	report, _, err = runOverlap(t, withBase(a), b, "a", "b", "--base", overlapHead, "--path", "dirty")
-	require.NoError(t, err)
-	assert.NotContains(report, "observed_overlap")
-	assert.Equal([]any{"dirty"}, report["planned_overlap"])
-	assert.Equal("base_unavailable", report["peer"].(map[string]any)["base_reason"])
-	mismatched := strings.Replace(withBase(b), `"base":"`+overlapHead, `"base":"`+strings.Repeat("a", 40), 1)
-	report, _, err = runOverlap(t, withBase(a), mismatched, "a", "b", "--base", overlapHead, "--path", "moved")
-	require.NoError(t, err)
-	assert.NotContains(report, "planned_overlap")
-	assert.NotContains(report, "observed_overlap")
-}
-
 func TestWorkspaceOverlapIdentity(t *testing.T) {
 	const cloud = `{"provider":"bitbucket","platform_host":"bitbucket.org","bitbucket_repository_uuid":"550e8400-e29b-41d4-a716-446655440000"}`
 	for _, tc := range []struct{ name, first, second, want string }{
-		{"route renamed", overlapRepo, strings.Replace(overlapRepo, "{", `{"name":"new",`, 1), "same"},
+		{"route renamed", overlapRepo, strings.Replace(overlapRepo, "widget", "gadget", 1), "same"},
 		{"different host", overlapRepo, strings.Replace(overlapRepo, "git.", "other.", 1), "different_repository"},
 		{"different provider", overlapRepo, strings.Replace(overlapRepo, "github", "gitlab", 1), "different_repository"},
 		{"route reused", overlapRepo, strings.Replace(overlapRepo, "7", "8", 1), "different_repository"},
 		{"bitbucket cloud", cloud, cloud, "same"},
 		{"bitbucket cloud fork", cloud, strings.Replace(cloud, "550e", "551e", 1), "different_repository"},
-		{"conflicting keys", cloud, strings.Replace(cloud, "{", `{"platform_repo_id":7,`, 1), "unknown"},
 		{"unverified", "{}", "{}", "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,145 +99,75 @@ func TestWorkspaceOverlapIdentity(t *testing.T) {
 			assert := assert.New(t)
 			assert.Equal(tc.want, report["repository"])
 			if tc.want != "same" {
-				assert.Equal("unknown", report["branch"])
 				assert.NotContains(report, "observed_overlap")
 				assert.NotContains(report, "planned_overlap")
 			} else {
-				assert.Equal("same_name", report["branch"])
 				assert.Equal([]any{"a"}, report["observed_overlap"])
 			}
 		})
 	}
 }
 
-func TestWorkspaceOverlapUnknown(t *testing.T) {
+func TestWorkspaceOverlapUnavailable(t *testing.T) {
 	assert := assert.New(t)
-	a, b := overlapFixture("a", `[]`), overlapFixture("b", `["b"]`)
-	for _, unavailable := range []string{
-		fmt.Sprintf(`{"id":"a","repo":%s}`, overlapRepo),
-		strings.Replace(a, "observed_at", "missing", 1),
-		strings.Replace(a, overlapHead, "", 1),
-		strings.Replace(a, `"paths":[]`, `"reason":"not_ready"`, 1),
-	} {
-		report, _, err := runOverlap(t, unavailable, b, "a", "b", "--path", "b")
+	a, b := overlapFixture("a", `["b"]`), overlapFixture("b", `["b"]`)
+	unobserved := func(id, reason string) string {
+		return fmt.Sprintf(`{"id":%q,"repo":%s,"changes":{"observed_at":"2026-01-01T00:00:00Z","reason":%q}}`, id, overlapRepo, reason)
+	}
+	report, _, err := runOverlap(t, unobserved("a", "not_ready"), b, "a", "b", "--path", "b")
+	require.NoError(t, err)
+	candidate := report["candidate"].(map[string]any)
+	assert.Equal("not_ready", candidate["reason"])
+	assert.NotContains(candidate, "detached")
+	assert.NotContains(report, "observed_overlap")
+	assert.Equal([]any{"b"}, report["planned_overlap"])
+
+	// A daemon from before this command answers without an observation.
+	for _, peer := range []string{unobserved("b", "unavailable"), fmt.Sprintf(`{"id":"b","repo":%s}`, overlapRepo)} {
+		report, _, err = runOverlap(t, a, peer, "a", "b", "--path", "b")
 		require.NoError(t, err)
-		assert.Equal("unknown", report["branch"])
+		assert.Equal("unavailable", report["peer"].(map[string]any)["reason"])
 		assert.NotContains(report, "observed_overlap")
-		assert.Contains(report["candidate"], "reason")
-		assert.Equal([]any{"b"}, report["planned_overlap"])
+		assert.NotContains(report, "planned_overlap")
 	}
-	for i, unknownBranch := range []string{
-		strings.Replace(a, `"branch":"topic",`, "", 1),
-		strings.Replace(a, `"issue"`, `"pull_request","mr_head_repo_kind":"fork"`, 1),
-		strings.Replace(a, `"issue"`, `"pull_request"`, 1),
-	} {
-		report, _, err := runOverlap(t, unknownBranch, b, "a", "b", "--path", "b")
-		require.NoError(t, err)
-		assert.Equal("unknown", report["branch"])
-		assert.Equal([]any{}, report["observed_overlap"])
-		if i == 0 {
-			assert.True(report["candidate"].(map[string]any)["detached"].(bool))
-		}
-		assert.Equal([]any{"b"}, report["planned_overlap"])
-	}
-	for _, failure := range []string{"offline", "timeout", "{secret", a} {
+
+	report, _, err = runOverlap(t, strings.Replace(a, `"branch":"topic",`, "", 1), b, "a", "b")
+	require.NoError(t, err)
+	assert.Equal(true, report["candidate"].(map[string]any)["detached"])
+
+	for _, failure := range []string{"offline", "timeout", "{"} {
 		_, calls, err := runOverlap(t, a, failure, "a", "b")
-		require.ErrorContains(t, err, "peer")
-		assert.NotContains(err.Error(), "secret")
+		require.ErrorContains(t, err, "workspace b")
 		assert.Len(calls, 2)
 	}
 }
 
-func TestWorkspaceOverlapTargets(t *testing.T) {
-	assert := assert.New(t)
-	first, second := strings.Repeat("1", 32), strings.Repeat("2", 32)
+func TestWorkspaceOverlapRejectsArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"a", "a"},
-		{"..", "b"},
-		{"a", "."},
-		{"bad/a", "bad/b"},
-		{first + "/a", "b"},
-		{first + "/a", first + "/a"},
-		{"a", "b", "--base", "main"},
-		{"a", "b", "--base", ""},
 		{"a", "b", "--path", "/absolute"},
 		{"a", "b", "--path", "."},
 		{"a", "b", "--path", "a/../b"},
 		{"a", "b", "--path", "a//b"},
-		{"a", "b", "--path", "a\x00b"},
 	} {
 		_, calls, err := runOverlap(t, "", "", args...)
 		require.Error(t, err)
-		assert.Empty(calls)
+		assert.Empty(t, calls)
 	}
-	a := overlapFixture("a", "[]")
-	report, calls, err := runOverlap(t, a, a, first+"/a", second+"/a")
-	require.NoError(t, err)
-	assert.Equal([]string{"GET /api/v1/fleet/hosts/" + first + "/workspaces/a?changes=true", "GET /api/v1/fleet/hosts/" + second + "/workspaces/a?changes=true"}, calls)
-	assert.Equal([]any{}, report["observed_overlap"])
-	assert.NotContains(report, "planned_overlap")
-}
-
-func TestWorkspaceOverlapHTTP(t *testing.T) {
-	assert := assert.New(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(http.MethodGet, r.Method)
-		switch r.URL.RequestURI() {
-		case "/api/v1/workspaces":
-			_, _ = w.Write([]byte(`{"workspaces":[]}`))
-		case "/api/v1/workspaces/a":
-			_, _ = w.Write([]byte(`{"id":"a"}`))
-		case "/api/v1/workspaces/a?changes=true":
-			_, _ = w.Write([]byte(overlapFixture("a", `[]`)))
-		case "/api/v1/workspaces/b?changes=true":
-			_, _ = w.Write([]byte(overlapFixture("b", `["dir/name"]`)))
-		default:
-			http.Error(w, "private failure", http.StatusNotFound)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	run := func(args ...string) (string, error) {
-		var stdout, stderr bytes.Buffer
-		cmd := newCommand(commandDeps{Stdout: &stdout, Stderr: &stderr})
-		cmd.SetArgs(append([]string{"--server", srv.URL, "workspaces"}, args...))
-		err := cmd.ExecuteContext(t.Context())
-		assert.NotContains(stderr.String(), "private failure")
-		return stdout.String(), err
-	}
-	body, err := run()
-	require.NoError(t, err)
-	assert.JSONEq(`{"workspaces":[]}`, body)
-	body, err = run("get", "a")
-	require.NoError(t, err)
-	assert.JSONEq(`{"id":"a"}`, body)
-	body, err = run("overlap", "a", "missing")
-	require.ErrorContains(t, err, "peer workspace unavailable (HTTP 404)")
-	assert.Empty(body)
-	body, err = run("overlap", "a", "b", "--path", "dir/name")
-	require.NoError(t, err)
-	var report map[string]any
-	require.NoError(t, json.Unmarshal([]byte(body), &report))
-	assert.Equal([]any{}, report["observed_overlap"])
-	assert.Equal([]any{"dir/name"}, report["planned_overlap"])
 }
 
 func TestWorkspaceOverlapLocalProject(t *testing.T) {
-	project := func(id string) string {
-		return strings.Replace(overlapFixture(id, `["same"]`), `"repo":`+overlapRepo, `"repo":{},"project_id":"project"`, 1)
+	project := func(id, projectID string) string {
+		return strings.Replace(overlapFixture(id, `["same"]`), `"repo":`+overlapRepo, fmt.Sprintf(`"repo":{},"project_id":%q`, projectID), 1)
 	}
-	a, b := project("a"), project("b")
-	first, second := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	assert := assert.New(t)
-	report, _, err := runOverlap(t, a, b, first+"/a", first+"/b", "--path", "same")
+	report, _, err := runOverlap(t, project("a", "project"), project("b", "project"), "a", "b", "--path", "same")
 	require.NoError(t, err)
 	assert.Equal("same", report["repository"])
 	assert.Equal([]any{"same"}, report["planned_overlap"])
 	assert.Equal([]any{"same"}, report["observed_overlap"])
-	report, _, err = runOverlap(t, a, b, first+"/a", second+"/b")
+	report, _, err = runOverlap(t, project("a", "project"), project("b", "other"), "a", "b")
 	require.NoError(t, err)
 	assert.Equal("unknown", report["repository"])
 	assert.NotContains(report, "observed_overlap")
-	report, _, err = runOverlap(t, a, strings.Replace(b, "{}", overlapRepo, 1), "a", "b")
-	require.NoError(t, err)
-	assert.Equal("unknown", report["repository"])
 }

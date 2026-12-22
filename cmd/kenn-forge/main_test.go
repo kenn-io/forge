@@ -1817,8 +1817,3 @@ func TestReportFatalLogsVersionMismatchToConfiguredFile(t *testing.T) {
 		assert.NotContains(out, "ghp_example_secret")
 	}
 }
-
-func TestWorkspaceOverlapLiteralPath(t *testing.T) {
-	args := []string{"workspaces", "overlap", "a", "b", "-path", "-draft.go", "--path", "-edit", "-output", "json"}
-	assert.Equal(t, []string{"workspaces", "overlap", "a", "b", "--path", "-draft.go", "--path", "-edit", "--output", "json"}, normalizeSingleDashLongFlags(args))
-}

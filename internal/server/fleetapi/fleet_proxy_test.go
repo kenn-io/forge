@@ -721,24 +721,3 @@ func TestResolveFleetHostTargetUsesActiveMembersWhenFederationEnabled(t *testing
 	require.True(t, ok)
 	assert.Equal(testMemberNodeID, target.member.NodeID)
 }
-
-func TestFleetWorkspaceChanges(t *testing.T) {
-	const query = "?changes=true&changes_base=0123456789abcdef0123456789abcdef01234567"
-	peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "/api/v1/workspaces/a"+query, r.URL.RequestURI())
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"a","changes":{"paths":[]}}`))
-	}))
-	t.Cleanup(peer.Close)
-	srv, _ := setupTestServer(t)
-	configureTestMembers(t, srv, testTLSClient(t, peer), config.FleetMember{NodeID: testMemberNodeID, BaseURL: peer.URL})
-	hub := httptest.NewServer(srv.localHandler())
-	t.Cleanup(hub.Close)
-	resp := httpDo(t, hub, http.MethodGet, "/api/v1/fleet/hosts/"+testMemberNodeID+"/workspaces/a"+query, nil)
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"id":"a","changes":{"paths":[]}}`, string(body))
-}

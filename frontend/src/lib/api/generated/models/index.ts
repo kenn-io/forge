@@ -371,7 +371,6 @@ export * from "./getFleetWorkspaceFilePreviewPathParameters.ts";
 export * from "./getFleetWorkspaceFilesDefaultOne.ts";
 export * from "./getFleetWorkspaceFilesParams.ts";
 export * from "./getFleetWorkspaceFilesPathParameters.ts";
-export * from "./getFleetWorkspaceParams.ts";
 export * from "./getFleetWorkspacePathParameters.ts";
 export * from "./getFleetWorkspaceRuntimeDefaultOne.ts";
 export * from "./getFleetWorkspaceRuntimeParams.ts";

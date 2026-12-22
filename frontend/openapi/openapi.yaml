@@ -1868,18 +1868,9 @@ components:
     ChangeObservation:
       additionalProperties: false
       properties:
-        base:
-          type: string
-        base_reason:
-          type: string
         branch:
           description: Current local branch. Omitted for detached HEAD or unavailable observations.
           type: string
-        committed_paths:
-          description: Paths differing between the requested ancestor and observed HEAD.
-          items:
-            type: string
-          type: array
         head:
           type: string
         observed_at:
@@ -1891,6 +1882,7 @@ components:
             type: string
           type: array
         reason:
+          description: "Why the checkout could not be observed: not_ready or unavailable."
           type: string
       required:
         - observed_at
@@ -15988,25 +15980,18 @@ paths:
     get:
       operationId: get-devbox-workspace
       parameters:
-        - description: Observe the current branch, HEAD and changed paths.
-          explode: false
-          in: query
-          name: changes
-          schema:
-            description: Observe the current branch, HEAD and changed paths.
-            type: boolean
-        - description: With changes, include paths differing from this full ancestor commit ID.
-          explode: false
-          in: query
-          name: changes_base
-          schema:
-            description: With changes, include paths differing from this full ancestor commit ID.
-            type: string
         - in: path
           name: id
           required: true
           schema:
             type: string
+        - description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+            type: boolean
         - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
           explode: false
           in: query
@@ -19251,16 +19236,6 @@ paths:
         - in: path
           name: id
           required: true
-          schema:
-            type: string
-        - description: Observe the current branch, HEAD and changed paths.
-          in: query
-          name: changes
-          schema:
-            type: boolean
-        - description: With changes, include paths differing from this full ancestor commit ID.
-          in: query
-          name: changes_base
           schema:
             type: string
       responses:
@@ -32176,25 +32151,18 @@ paths:
     get:
       operationId: get-workspace
       parameters:
-        - description: Observe the current branch, HEAD and changed paths.
-          explode: false
-          in: query
-          name: changes
-          schema:
-            description: Observe the current branch, HEAD and changed paths.
-            type: boolean
-        - description: With changes, include paths differing from this full ancestor commit ID.
-          explode: false
-          in: query
-          name: changes_base
-          schema:
-            description: With changes, include paths differing from this full ancestor commit ID.
-            type: string
         - in: path
           name: id
           required: true
           schema:
             type: string
+        - description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+            type: boolean
         - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
           explode: false
           in: query

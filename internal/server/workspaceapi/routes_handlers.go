@@ -87,10 +87,9 @@ type getWorkspaceInput struct {
 }
 
 type getWorkspaceDetailInput struct {
-	Changes     bool   `query:"changes" doc:"Observe the current branch, HEAD and changed paths."`
-	ChangesBase string `query:"changes_base" doc:"With changes, include paths differing from this full ancestor commit ID."`
-	ID          string `path:"id"`
-	PRHead      string `query:"pr_head" doc:"Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks"`
+	ID      string `path:"id"`
+	Changes bool   `query:"changes" doc:"Observe the current branch, HEAD and changed paths without scheduling a background refresh."`
+	PRHead  string `query:"pr_head" doc:"Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks"`
 }
 
 type getWorkspaceFilesInput struct {
@@ -1179,20 +1178,14 @@ func (s *Handler) getWorkspaceLocalOnlyCommits(
 func (s *Handler) getWorkspace(
 	ctx context.Context, input *getWorkspaceDetailInput,
 ) (*getWorkspaceOutput, error) {
-	result, err := s.workspaceDetail(ctx, input.ID, input.Changes)
+	// An observation must not start Git or terminal probes on the checkout.
+	result, err := s.workspaceDetail(ctx, input.ID, !input.Changes)
 	if err != nil {
 		return nil, err
 	}
 	response := result.Workspace
-	if input.ChangesBase != "" && (!input.Changes || !db.ValidSourceRevision(input.ChangesBase)) {
-		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "changes_base requires changes=true and a full commit ID", nil)
-	}
 	if input.Changes {
-		obs, err := s.workspaces.ObserveChanges(ctx, *result.record, input.ChangesBase)
-		if err != nil {
-			return nil, err
-		}
-		response.Changes = &obs
+		response.Changes = new(s.workspaces.ObserveChanges(ctx, result.record))
 	}
 	if db.ValidSourceRevision(input.PRHead) && response.Status == "ready" {
 		response.CommitsNotInPRHead = s.commitsNotInPRHead(ctx, result.record, input.PRHead)
@@ -1215,10 +1208,10 @@ func (s *Handler) commitsNotInPRHead(
 }
 
 func (s *Handler) GetWorkspaceService(ctx context.Context, id string) (WorkspaceResult, error) {
-	return s.workspaceDetail(ctx, id, false)
+	return s.workspaceDetail(ctx, id, true)
 }
 
-func (s *Handler) workspaceDetail(ctx context.Context, id string, observingChanges bool) (WorkspaceResult, error) {
+func (s *Handler) workspaceDetail(ctx context.Context, id string, scheduleRefresh bool) (WorkspaceResult, error) {
 	if s.workspaces == nil {
 		return WorkspaceResult{}, httpapi.ServiceUnavailable("workspace manager not configured")
 	}
@@ -1231,14 +1224,7 @@ func (s *Handler) workspaceDetail(ctx context.Context, id string, observingChang
 			httpapi.CodeWorkspaceNotFound, "workspace not found", nil,
 		)
 	}
-	if observingChanges {
-		// Ordinary detail can schedule Git and terminal enrichment. A names-only
-		// observation must not initiate background work on either checkout.
-		entry, _ := s.cachedWorkspaceEnrichment(id, workspaceEnrichmentFull)
-		response := s.workspaceResponseFromEnrichmentCacheEntry(summary, entry)
-		return WorkspaceResult{Workspace: response, record: &summary.Workspace}, nil
-	}
-	response := s.toCachedWorkspaceResponse(ctx, summary)
+	response := s.cachedWorkspaceResponse(ctx, summary, scheduleRefresh)
 	response.PushState = s.workspaces.ExecutionPushState(ctx, summary)
 	if response.TerminalBackend == workspace.TerminalBackendRex {
 		shell, err := s.db.WorkspaceRexShell(ctx, summary.ID)

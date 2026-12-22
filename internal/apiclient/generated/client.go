@@ -3626,7 +3626,6 @@ func (o *DeleteFleetWorkspaceRequestOptions) GetHeader() (map[string]string, err
 // GetFleetWorkspaceRequestOptions is the options needed to make a request to GetFleetWorkspace.
 type GetFleetWorkspaceRequestOptions struct {
 	PathParams *GetFleetWorkspacePath
-	Query      *GetFleetWorkspaceQuery
 }
 
 // GetPathParams returns the path params as a map.
@@ -3643,7 +3642,7 @@ func (o *GetFleetWorkspaceRequestOptions) GetPathParams() (map[string]any, error
 
 // GetQuery returns the query params as a map.
 func (o *GetFleetWorkspaceRequestOptions) GetQuery() (map[string]any, error) {
-	return paramcodec.Map(o.Query)
+	return nil, nil
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -16073,9 +16072,8 @@ func (c *Client) GetDevboxWorkspaceWithResponse(ctx context.Context, options *Ge
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"changes":      {Style: "form", Explode: &[]bool{false}[0]},
-		"changes_base": {Style: "form", Explode: &[]bool{false}[0]},
-		"pr_head":      {Style: "form", Explode: &[]bool{false}[0]},
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
@@ -42927,9 +42925,8 @@ func (c *Client) GetWorkspaceWithResponse(ctx context.Context, options *GetWorks
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"changes":      {Style: "form", Explode: &[]bool{false}[0]},
-		"changes_base": {Style: "form", Explode: &[]bool{false}[0]},
-		"pr_head":      {Style: "form", Explode: &[]bool{false}[0]},
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
@@ -45653,9 +45650,8 @@ func (c *Client) DeleteDevboxWorkspaceRaw(ctx context.Context, httpClient *http.
 func (c *Client) GetDevboxWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetDevboxWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"changes":      {Style: "form", Explode: &[]bool{false}[0]},
-		"changes_base": {Style: "form", Explode: &[]bool{false}[0]},
-		"pr_head":      {Style: "form", Explode: &[]bool{false}[0]},
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
@@ -52446,9 +52442,8 @@ func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client
 func (c *Client) GetWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *GetWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"changes":      {Style: "form", Explode: &[]bool{false}[0]},
-		"changes_base": {Style: "form", Explode: &[]bool{false}[0]},
-		"pr_head":      {Style: "form", Explode: &[]bool{false}[0]},
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
@@ -53508,9 +53503,8 @@ func NewGetDevboxWorkspaceRequest(ctx context.Context, baseURL string, options *
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"changes":      {Style: "form", Explode: &[]bool{false}[0]},
-		"changes_base": {Style: "form", Explode: &[]bool{false}[0]},
-		"pr_head":      {Style: "form", Explode: &[]bool{false}[0]},
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
@@ -60714,9 +60708,8 @@ func NewGetWorkspaceRequest(ctx context.Context, baseURL string, options *GetWor
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"changes":      {Style: "form", Explode: &[]bool{false}[0]},
-		"changes_base": {Style: "form", Explode: &[]bool{false}[0]},
-		"pr_head":      {Style: "form", Explode: &[]bool{false}[0]},
+		"changes": {Style: "form", Explode: &[]bool{false}[0]},
+		"pr_head": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
@@ -64919,11 +64912,8 @@ type DeleteDevboxWorkspaceQuery struct {
 }
 
 type GetDevboxWorkspaceQuery struct {
-	// Changes Observe the current branch, HEAD and changed paths.
+	// Changes Observe the current branch, HEAD and changed paths without scheduling a background refresh.
 	Changes *bool `json:"changes,omitempty"`
-
-	// ChangesBase With changes, include paths differing from this full ancestor commit ID.
-	ChangesBase *string `json:"changes_base,omitempty"`
 
 	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
 	PrHead *string `json:"pr_head,omitempty"`
@@ -65074,14 +65064,6 @@ type ValidateFleetFilesystemRepoQuery struct {
 type DeleteFleetWorkspaceQuery struct {
 	// Force Forward force deletion to the owning host.
 	Force *bool `json:"force,omitempty"`
-}
-
-type GetFleetWorkspaceQuery struct {
-	// Changes Observe the current branch, HEAD and changed paths.
-	Changes *bool `json:"changes,omitempty"`
-
-	// ChangesBase With changes, include paths differing from this full ancestor commit ID.
-	ChangesBase *string `json:"changes_base,omitempty"`
 }
 
 type GetFleetWorkspaceDiffQuery struct {
@@ -65641,11 +65623,8 @@ type DeleteWorkspaceQuery struct {
 }
 
 type GetWorkspaceQuery struct {
-	// Changes Observe the current branch, HEAD and changed paths.
+	// Changes Observe the current branch, HEAD and changed paths without scheduling a background refresh.
 	Changes *bool `json:"changes,omitempty"`
-
-	// ChangesBase With changes, include paths differing from this full ancestor commit ID.
-	ChangesBase *string `json:"changes_base,omitempty"`
 
 	// PrHead Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
 	PrHead *string `json:"pr_head,omitempty"`
@@ -72229,20 +72208,16 @@ type Capabilities struct {
 }
 
 type ChangeObservation struct {
-	Base       *string `json:"base,omitempty"`
-	BaseReason *string `json:"base_reason,omitempty"`
-
 	// Branch Current local branch. Omitted for detached HEAD or unavailable observations.
-	Branch *string `json:"branch,omitempty"`
-
-	// CommittedPaths Paths differing between the requested ancestor and observed HEAD.
-	CommittedPaths []string  `json:"committed_paths,omitempty"`
-	Head           *string   `json:"head,omitempty"`
-	ObservedAt     time.Time `json:"observed_at"`
+	Branch     *string   `json:"branch,omitempty"`
+	Head       *string   `json:"head,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
 
 	// Paths Staged, unstaged and untracked names, excluding ignored files and submodules.
-	Paths  []string `json:"paths,omitempty"`
-	Reason *string  `json:"reason,omitempty"`
+	Paths []string `json:"paths,omitempty"`
+
+	// Reason Why the checkout could not be observed: not_ready or unavailable.
+	Reason *string `json:"reason,omitempty"`
 }
 
 type CheckDetail struct {

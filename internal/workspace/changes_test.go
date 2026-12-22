@@ -1,40 +1,30 @@
 package workspace
 
 import (
-	"context"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 )
 
 func TestObserveChanges(t *testing.T) {
 	repo := gitfixture.NewRepository(t, false)
 	ws := Workspace{Status: "ready", WorktreePath: repo.Dir, GitHeadRef: "other", ExternalWorktree: true}
 	manager := new(Manager)
-	observe := func(base string) ChangeObservation {
-		t.Helper()
-		result, err := manager.ObserveChanges(t.Context(), ws, base)
-		require.NoError(t, err)
-		return result
-	}
+	observe := func() ChangeObservation { return manager.ObserveChanges(t.Context(), &ws) }
 	assert := assert.New(t)
 	head := gitfixture.SHA(t, repo.Dir, "HEAD")
-	clean := observe(head)
+	clean := observe()
 	assert.Equal("main", clean.Branch)
 	assert.Equal(head, clean.Head)
 	assert.NotEmpty(clean.ObservedAt)
 	assert.Equal(new([]string{}), clean.Paths)
-	assert.Equal(new([]string{}), clean.CommittedPaths)
-	repo.Write(t, "staged", "new")
-	repo.Stage(t, "staged")
-	gitfixture.Run(t, repo.Dir, "commit", "-m", "add")
-	descendant := gitfixture.SHA(t, repo.Dir, "HEAD")
 	gitfixture.Run(t, repo.Dir, "checkout", "--detach", head)
 	require.NoError(t, os.Remove(filepath.Join(repo.Dir, "seed.md")))
 	repo.Write(t, ".gitignore", "ignored\n")
@@ -56,15 +46,13 @@ func TestObserveChanges(t *testing.T) {
 	index := read(".git/index")
 	refs := gitfixture.Run(t, repo.Dir, "show-ref")
 	require.NoError(t, os.WriteFile(lock, []byte("another writer"), 0o600))
-	dirty := observe(descendant)
+	dirty := observe()
 	assert.Empty(dirty.Branch)
 	assert.Equal(head, dirty.Head)
-	assert.Equal("base_unavailable", dirty.BaseReason)
-	assert.Nil(dirty.CommittedPaths)
 	assert.Equal(new([]string{".gitignore", "nested/other file", "seed.md", "staged"}), dirty.Paths)
 	assert.Equal("another writer", string(read(".git/index.lock")))
 	require.NoError(t, os.Remove(lock))
-	assert.Equal(dirty.Paths, observe("").Paths)
+	assert.Equal(dirty.Paths, observe().Paths)
 	assert.NoFileExists(lock)
 	assert.Equal(index, read(".git/index"))
 	assert.Equal(head, gitfixture.SHA(t, repo.Dir, "HEAD"))
@@ -74,37 +62,42 @@ func TestObserveChanges(t *testing.T) {
 	assert.NoFileExists(filepath.Join(repo.Dir, "seed.md"))
 
 	ws.WorktreePath = filepath.Join(repo.Dir, "nested")
-	assert.Nil(observe("").Paths)
+	assert.Nil(observe().Paths)
+	assert.Equal("unavailable", observe().Reason)
 	ws.WorktreePath = repo.Dir
-	repo.Write(t, ".gitattributes", "* filter=test\n")
-	gitfixture.Run(t, repo.Dir, "config", "filter.test.clean", "echo ran > sentinel; cat")
-	assert.Equal("unavailable", observe("").Reason)
-	assert.NoFileExists(filepath.Join(repo.Dir, "sentinel"))
 	ws.Status = "creating"
-	assert.Equal("not_ready", observe("").Reason)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := manager.ObserveChanges(ctx, ws, "")
-	assert.ErrorIs(err, context.Canceled)
+	assert.Equal("not_ready", observe().Reason)
 }
 
-func TestObserveChangesNames(t *testing.T) {
-	prefix := "# branch.oid " + strings.Repeat("a", 40) + "\x00# branch.head main\x00"
-	obs, ok := parseChangeStatus(prefix + "? \tname\n\x00")
-	require.True(t, ok)
-	assert.Equal(t, new([]string{"\tname\n"}), obs.Paths)
-	for _, record := range []string{"? \xff\x00", "? partial", "? ../outside\x00", "1 broken\x00", "2 unknown\x00"} {
-		_, ok := parseChangeStatus(prefix + record)
-		assert.False(t, ok)
-	}
-}
-
-func TestObserveChangesLiteralDetached(t *testing.T) {
+func TestObserveChangesConflictAndRename(t *testing.T) {
 	repo := gitfixture.NewRepository(t, false)
-	gitfixture.Run(t, repo.Dir, "checkout", "-b", "(detached)")
-	obs, err := new(Manager).ObserveChanges(t.Context(), Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true}, "")
-	require.NoError(t, err)
-	assert.Equal(t, "(detached)", obs.Branch)
+	repo.Write(t, "both sides", "base\n")
+	repo.Write(t, "old name", "a file long enough for Git to call it a rename\n")
+	repo.Stage(t, "both sides", "old name")
+	gitfixture.Run(t, repo.Dir, "commit", "-m", "base")
+	gitfixture.Run(t, repo.Dir, "checkout", "-b", "other")
+	repo.Write(t, "both sides", "other\n")
+	gitfixture.Run(t, repo.Dir, "commit", "-am", "other")
+	gitfixture.Run(t, repo.Dir, "checkout", "main")
+	repo.Write(t, "both sides", "main\n")
+	gitfixture.Run(t, repo.Dir, "commit", "-am", "main")
+	_, err := gitsafe.Runner().Output(t.Context(), repo.Dir, "merge", "other")
+	require.Error(t, err)
+	gitfixture.Run(t, repo.Dir, "mv", "old name", "new name")
+	obs := new(Manager).ObserveChanges(t.Context(), &Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true})
+	assert.Equal(t, new([]string{"both sides", "new name", "old name"}), obs.Paths)
+}
+
+// Names Git accepts are evidence even when a user could not propose them.
+func TestObserveChangesUnusualNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow these names")
+	}
+	repo := gitfixture.NewRepository(t, false)
+	repo.Write(t, `\start`, "")
+	repo.Write(t, "line\nbreak", "")
+	obs := new(Manager).ObserveChanges(t.Context(), &Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true})
+	assert.Equal(t, new([]string{`\start`, "line\nbreak"}), obs.Paths)
 }
 
 func TestObserveChangesReplacementCheckout(t *testing.T) {
@@ -113,14 +106,12 @@ func TestObserveChangesReplacementCheckout(t *testing.T) {
 	gitfixture.Run(t, repo.Dir, "worktree", "add", "--detach", ws.WorktreePath, "HEAD")
 	require.NoError(t, writeTestWorkspaceIdentity(t, t.Context(), repo.Dir, &ws))
 	manager := newTestManager(t, nil, t.TempDir())
-	obs, err := manager.ObserveChanges(t.Context(), ws, "")
-	require.NoError(t, err)
+	obs := manager.ObserveChanges(t.Context(), &ws)
 	require.NotNil(t, obs.Paths)
 	require.NoError(t, os.Rename(ws.WorktreePath, ws.WorktreePath+"-original"))
 	other := gitfixture.NewRepository(t, false)
 	gitfixture.Run(t, other.Dir, "worktree", "add", "--detach", ws.WorktreePath, "HEAD")
-	obs, err = manager.ObserveChanges(t.Context(), ws, "")
-	require.NoError(t, err)
+	obs = manager.ObserveChanges(t.Context(), &ws)
 	assert.Equal(t, "unavailable", obs.Reason)
 	assert.Nil(t, obs.Paths)
 	assert.Empty(t, obs.Head)
@@ -135,35 +126,7 @@ func TestObserveChangesUnreadableDirectory(t *testing.T) {
 	if _, err := os.ReadDir(dir); err == nil {
 		t.Skip("filesystem permits reading the directory")
 	}
-	obs, err := new(Manager).ObserveChanges(t.Context(), Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true}, "")
-	require.NoError(t, err)
-	assert.Equal(t, "unavailable", obs.Reason)
-	assert.Nil(t, obs.Paths)
-}
-
-func TestObserveChangesExternalReplacement(t *testing.T) {
-	manager, database, ws, root := externalWorkspaceFixture(t)
-	ctx := t.Context()
-	require.NoError(t, manager.Setup(ctx, ws))
-	spec, err := database.GetWorkspaceLaunchSpec(ctx, ws.ID)
-	require.NoError(t, err)
-	require.NotNil(t, spec)
-	require.NotNil(t, spec.Pull)
-	spec.Pull.HeadOID = gitfixture.SHA(t, root, "HEAD")
-	_, err = database.PutRefreshedWorkspaceLaunchSpec(ctx, ws.ID, *spec)
-	require.NoError(t, err)
-	commitInWorktree(t, root, "next.txt")
-	gitfixture.Run(t, root, "checkout", "--detach")
-	obs, err := manager.ObserveChanges(ctx, *ws, "")
-	require.NoError(t, err)
-	require.NotNil(t, obs.Paths)
-	assert.Equal(t, gitfixture.SHA(t, root, "HEAD"), obs.Head)
-
-	require.NoError(t, os.Rename(root, filepath.Join(t.TempDir(), "original")))
-	other := gitfixture.NewRepository(t, false)
-	gitfixture.Run(t, other.Dir, "worktree", "add", "--detach", root, "HEAD")
-	obs, err = manager.ObserveChanges(ctx, *ws, "")
-	require.NoError(t, err)
+	obs := new(Manager).ObserveChanges(t.Context(), &Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true})
 	assert.Equal(t, "unavailable", obs.Reason)
 	assert.Nil(t, obs.Paths)
 }

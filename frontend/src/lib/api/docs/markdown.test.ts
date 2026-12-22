@@ -118,6 +118,58 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/data-kata-uid="abc"/);
   });
 
+  test("decodes Markdown paths once after splitting the fragment", () => {
+    const html = renderDocsMarkdown("[Instructions](docs/Quick%20Start.md#install)", {
+      ...baseOptions,
+      currentDocPath: "README.md",
+    });
+    expect(html).toContain('data-doc-link="docs/Quick Start.md"');
+    expect(html).toContain('data-anchor="install"');
+  });
+
+  test("keeps encoded hashes, literal escapes, and malformed percentages in filenames", () => {
+    const html = renderDocsMarkdown(
+      "[Note](C%23%2520.md) [Draft](Quick%20100%.md) [Bad](%FF.md) [a](My%20a.png) ![Image](a%20b.png)",
+      baseOptions,
+    );
+    expect(html).toContain('data-doc-link="Projects/C#%20.md"');
+    expect(html).toContain('data-doc-link="Projects/Quick 100%.md"');
+    expect(html).toContain('data-doc-link="Projects/%FF.md"');
+    expect(html).toContain('href="/api/v1/docs/folders/notes/blob?path=Projects%2FMy%20a.png"');
+    expect(html).toContain("blob?path=Projects%2Fa%20b.png");
+  });
+
+  test("loads folder links and images with an encoded extension separator", () => {
+    const html = renderDocsMarkdown("[Plot](My%20Plot%2Epng) ![Plot](My%20Plot%2Epng)", baseOptions);
+    const url = "/api/v1/docs/folders/notes/blob?path=Projects%2FMy%20Plot.png";
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`src="${url}"`);
+  });
+
+  test("loads assets whose encoded names resemble URLs", () => {
+    const html = renderDocsMarkdown("[x](http%3Anote.png) ![x](http%3Anote.png)", baseOptions);
+    const url = "/api/v1/docs/folders/notes/blob?path=Projects%2Fhttp%3Anote.png";
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`src="${url}"`);
+  });
+
+  test("decodes valid escapes beside incomplete UTF-8", () => {
+    const html = renderDocsMarkdown("[x](%E9%20a.md)", baseOptions);
+    expect(html).toContain('data-doc-link="Projects/%E9 a.md"');
+  });
+
+  test("preserves a leading space in a root document name", () => {
+    const html = renderDocsMarkdown("[x](%20Note.md)", { ...baseOptions, currentDocPath: "README.md" });
+    expect(html).toContain('data-doc-link=" Note.md"');
+  });
+
+  test("loads asset links and images whose filenames start with a hash", () => {
+    const html = renderDocsMarkdown("[Plot](%23plot.png) ![Plot](%23plot.png)", baseOptions);
+    const url = "/api/v1/docs/folders/notes/blob?path=Projects%2F%23plot.png";
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`src="${url}"`);
+  });
+
   test("preserves anchor fragments on relative markdown links", () => {
     const html = renderDocsMarkdown("[See API](obsidian.md#api)", baseOptions);
     expect(html).toMatch(/data-doc-link="Projects\/obsidian\.md"/);

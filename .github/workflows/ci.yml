@@ -112,7 +112,7 @@ jobs:
 
   ensure_playwright_image:
     name: Ensure Playwright CI image
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs: detect_changes
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true' || needs.detect_changes.outputs.docs == 'true') }}
@@ -308,7 +308,7 @@ jobs:
 
   lint:
     name: lint (${{ matrix.lane }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.lane == 'frontend' && 10 || matrix.lane == 'go-linux' && 21 || 19 }}
     strategy:
       fail-fast: false
@@ -486,7 +486,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [server, core, rest]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 29
     env:
       GOFLAGS: -p=2 -trimpath
@@ -516,9 +516,13 @@ jobs:
           MISE_ENV: ci
 
       # Ubuntu's AppArmor default blocks unprivileged user namespaces, which
-      # the daemon PID-namespace tests need; they skip without them.
+      # the daemon PID-namespace tests need; they skip without them. The
+      # Namespace kernel has no such restriction, so the setting is absent there.
       - name: Allow unprivileged user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        run: |
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - name: Run tests
         env:
@@ -608,7 +612,7 @@ jobs:
 
   test_frontend:
     name: Frontend unit tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 15
     needs: detect_changes
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true') }}
@@ -819,7 +823,7 @@ jobs:
 
   pty-rust-linux:
     name: Rust PTY manager tests (linux)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs: detect_changes
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.rust == 'true') }}
@@ -1171,7 +1175,7 @@ jobs:
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   build-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs: detect_changes
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.result == 'success') }}
@@ -1278,7 +1282,7 @@ jobs:
         run: go build -o kenn-forge ./cmd/kenn-forge
 
   e2e-mock:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 22
     needs: [detect_changes, ensure_playwright_image]
     if: ${{ !cancelled() && needs.ensure_playwright_image.result == 'success' && (github.event_name == 'merge_group' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true') }}
@@ -1346,7 +1350,7 @@ jobs:
           retention-days: 7
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 24
     needs: [detect_changes, ensure_playwright_image, build-e2e]
     if: ${{ !cancelled() && needs.ensure_playwright_image.result == 'success' && needs.build-e2e.result == 'success' && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true') }}
@@ -1617,7 +1621,7 @@ jobs:
 
   test_browser:
     name: frontend browser tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 19
     needs: [detect_changes, ensure_playwright_image]
     if: ${{ !cancelled() && needs.ensure_playwright_image.result == 'success' && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true') }}

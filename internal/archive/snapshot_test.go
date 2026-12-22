@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -322,6 +323,8 @@ func TestSnapshotDistinguishesUnknownHeadRepository(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name, head string
+		kind       platform.Kind
+		clone      string
 		stale      bool
 		want       *bool
 	}{
@@ -332,6 +335,8 @@ func TestSnapshotDistinguishesUnknownHeadRepository(t *testing.T) {
 		{name: "another port", head: "https://github.test:8443/owner/project.git", want: new(false)},
 		{name: "malformed", head: "https://github.test/%zz/project.git"},
 		{name: "no repository path", head: "https://github.test/project.git"},
+		{name: "data center behind another address", kind: platform.KindBitbucket, clone: "https://code.test/scm/owner/project.git", head: "https://code.test/scm/OWNER/project.git", want: new(true)},
+		{name: "data center fork behind another address", kind: platform.KindBitbucket, clone: "https://code.test/scm/owner/project.git", head: "https://code.test/scm/~contributor/project.git", want: new(false)},
 		{name: "missing"},
 		{name: "stale", head: "https://github.test/owner/project.git", stale: true},
 	} {
@@ -340,8 +345,8 @@ func TestSnapshotDistinguishesUnknownHeadRepository(t *testing.T) {
 			require := require.New(t)
 			database := dbtest.Open(t)
 			now := archiveTestTime()
-			ref := archiveServiceRef(platform.KindGitHub, "github.test", "project")
-			ref.CloneURL = "https://github.test/owner/project.git"
+			ref := archiveServiceRef(cmp.Or(test.kind, platform.KindGitHub), "github.test", "project")
+			ref.CloneURL = cmp.Or(test.clone, "https://github.test/owner/project.git")
 			repoID := archiveServiceSeedRepo(t, database, ref)
 			_, err := database.WriteDB().ExecContext(t.Context(), `UPDATE forge_repos SET clone_url=? WHERE id=?`, ref.CloneURL, repoID)
 			require.NoError(err)

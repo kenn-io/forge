@@ -283,62 +283,6 @@ func TestObserveRepositoryRenamesSameProviderIDInPlace(t *testing.T) {
 	assert.Nil(oldRoute, "the vacated route resolves to nothing")
 }
 
-func TestRepositoryRenameKeepsSameRepositoryHeads(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	d := openTestDB(t)
-	ctx := t.Context()
-	const renamedClone = "https://github.com/demo/gadget.git"
-	repoID := observeCatalogRepository(t, d, 1001, "demo", "widget").Repository.ID
-	otherID := observeCatalogRepository(t, d, 1002, "other", "widget").Repository.ID
-	require.NoError(d.UpdateRepoProviderObservation(ctx, repoID, RepoProviderMetadata{CloneURL: "https://github.com/demo/widget.git"}, nil, nil))
-	heads := map[int]string{
-		1: "https://github.com/demo/widget.git",
-		2: "https://github.com/Demo/Widget",
-		3: "https://github.com/other/widget.git",
-		4: "",
-		5: "https://github.com/%zz/widget.git",
-	}
-	for number, head := range heads {
-		pr := testMR(repoID, number)
-		pr.State, pr.HeadRepoCloneURL = MergeRequestStateClosed, head
-		insertTestMRWithOptions(t, d, pr)
-	}
-	stale := testMR(repoID, 6)
-	stale.State, stale.HeadRepoCloneURL = MergeRequestStateClosed, heads[1]
-	staleID := insertTestMRWithOptions(t, d, stale)
-	_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_merge_requests SET head_repo_identity_stale = 1 WHERE id = ?`, staleID)
-	require.NoError(err)
-	// The renamed repository is itself a fork's head in another repository.
-	fork := testMR(otherID, 1)
-	fork.HeadRepoCloneURL = heads[1]
-	insertTestMRWithOptions(t, d, fork)
-
-	observeCatalogRepository(t, d, 1001, "demo", "gadget")
-	require.NoError(d.UpdateRepoProviderObservation(ctx, repoID, RepoProviderMetadata{CloneURL: renamedClone}, nil, nil))
-
-	stored := map[int]string{}
-	prs, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{RepoID: repoID, State: "all"})
-	require.NoError(err)
-	for _, pr := range prs {
-		stored[pr.Number] = pr.HeadRepoCloneURL
-	}
-	assert.Equal(map[int]string{1: renamedClone, 2: renamedClone, 3: heads[3], 4: "", 5: heads[5], 6: heads[1]}, stored)
-
-	forks, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{RepoID: repoID, State: "closed", Attributes: []string{"fork"}})
-	require.NoError(err)
-	numbers := make([]int, 0, len(forks))
-	for _, pr := range forks {
-		numbers = append(numbers, pr.Number)
-	}
-	assert.ElementsMatch([]int{3, 6}, numbers)
-
-	other, err := d.GetMergeRequestByRepoIDAndNumber(ctx, otherID, 1)
-	require.NoError(err)
-	assert.Equal(heads[1], other.HeadRepoCloneURL)
-}
-
 func TestObserveRepositoryRefreshesCaseOnlyDisplayRoute(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

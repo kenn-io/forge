@@ -198,8 +198,9 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 			pull.Gaps = append(pull.Gaps, "merge_status_observation_time_unknown")
 		}
 		if !row.HeadRepoIdentityStale {
-			base := platform.CloneRepoIdentity(repo.Platform, repo.PlatformHost, repo.CloneURL)
-			head := platform.CloneRepoIdentity(repo.Platform, repo.PlatformHost, row.HeadRepoCloneURL)
+			host := platform.PlatformHostIdentity(repo.CloneURL)
+			base := platform.CloneRepoIdentity(repo.Platform, host, repo.CloneURL)
+			head := platform.CloneRepoIdentity(repo.Platform, host, row.HeadRepoCloneURL)
 			if base != "" && head != "" {
 				pull.HeadInSameRepository = new(base == head)
 			}

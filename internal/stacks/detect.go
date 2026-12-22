@@ -16,9 +16,10 @@ type branchKey struct {
 }
 
 // repoKey identifies the repository a clone URL names, or "" when the URL does
-// not name one on the repository's provider.
+// not name one on the repository's provider. The provider reports head and base
+// clone URLs with its own address, which can differ from the configured host.
 func repoKey(repo db.Repo, cloneURL string) string {
-	return platform.CloneRepoIdentity(repo.Platform, repo.PlatformHost, cloneURL)
+	return platform.CloneRepoIdentity(repo.Platform, platform.PlatformHostIdentity(repo.CloneURL), cloneURL)
 }
 
 func headKey(pr db.MergeRequest, repo db.Repo) branchKey {

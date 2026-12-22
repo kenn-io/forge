@@ -156,6 +156,23 @@ func TestCIChecksUseStatusInventory(t *testing.T) {
 	}
 }
 
+func TestCIChecksUseBuildKeyWithoutDisplayName(t *testing.T) {
+	c := client(t, func(*http.Request) (int, string) {
+		return 200, `{"values":[
+			{"key":"lint","state":"FAILED","url":"https://ci.example/run"},
+			{"key":"unit","name":null,"state":"SUCCESSFUL","url":"https://ci.example/run"},
+			{"key":"docs","name":"Documentation","state":"INPROGRESS","url":"https://ci.example/run"}
+		],"isLastPage":true}`
+	})
+	checks, err := c.ListCIChecks(t.Context(), ref, "abc123")
+	require.NoError(t, err)
+	got := make([]string, 0, len(checks))
+	for _, check := range checks {
+		got = append(got, check.Name+" "+check.Status+" "+check.Conclusion)
+	}
+	assert.Equal(t, []string{"lint completed failure", "unit completed success", "Documentation in_progress "}, got)
+}
+
 func TestPullRequestKeepsProviderCloseDate(t *testing.T) {
 	closed := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

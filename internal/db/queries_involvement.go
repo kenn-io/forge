@@ -87,7 +87,7 @@ func workspaceSubjectCandidateCondition(
 // viewersByLogin groups repositories that share a login, so that an involvement condition has one
 // term per login. SQLite limits the depth of an expression, which one term per repository exceeds.
 func viewersByLogin(viewers []RepoViewerLogin) [][]RepoViewerLogin {
-	var groups [][]RepoViewerLogin
+	groups := [][]RepoViewerLogin{}
 	indexes := make(map[string]int)
 	for _, viewer := range viewers {
 		viewer.Login = strings.TrimSpace(viewer.Login)

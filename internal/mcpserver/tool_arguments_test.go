@@ -21,7 +21,7 @@ func TestRepositoryArgumentsAcceptListRepoRowsAndReportIgnoredFields(t *testing.
 	var listed []ItemListQuery
 	var fetched []ItemIdentity
 	backend := &fakeBackend{
-		listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+		listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 			return []RepositorySummary{{
 				Repository: repo, OpenPRCount: 3, OpenIssueCount: 2,
 				LastSyncCompletedAt: "2026-11-01T12:00:00Z",

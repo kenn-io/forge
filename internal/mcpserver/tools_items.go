@@ -83,7 +83,7 @@ type contextPullStatus struct {
 }
 
 // itemIdentityHint tells agents how single-item tools identify an item.
-const itemIdentityHint = ` For a unique path pass item: {"type":"pr","number":7,"owner":"o","name":"r"}, or pass a listing's repository as item.repository; URLs and undeclared fields fail.`
+const itemIdentityHint = ` For a unique path use item={"type":"pr","number":7,"owner":"o","name":"r"}. Reuse a listed repository as item.repository. URLs and extra item fields fail.`
 
 func (s *Server) registerItemTools() {
 	addTool(s.mcp, &mcp.Tool{
@@ -328,7 +328,7 @@ func (s *Server) resolveRepositoryKey(ctx context.Context, repo RepositoryIdenti
 // Use the same tracked repositories as kenn_forge_list_repos, including
 // when the catalog belongs to a remote hub.
 func (s *Server) resolveUnqualifiedRoute(ctx context.Context, route RepositoryIdentity) (RepositoryIdentity, error) {
-	rows, err := s.backend.ListRepositories(ctx)
+	rows, err := s.backend.ListRepositories(ctx, RepositoryListOptions{})
 	if err != nil {
 		return RepositoryIdentity{}, err
 	}

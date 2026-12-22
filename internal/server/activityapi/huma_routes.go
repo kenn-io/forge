@@ -252,7 +252,8 @@ func (s *Handlers) GetRepo(ctx context.Context, input *itemapi.GetRepoInput) (*i
 	return &itemapi.GetRepoOutput{Body: s.RepoResponse(repo.Repo)}, nil
 }
 
-func (s *Handlers) ListRepos(ctx context.Context, _ *struct{}) (*listReposOutput, error) {
+// ListVisibleRepos applies the repository list's visibility rules without computing PR counts.
+func (s *Handlers) ListVisibleRepos(ctx context.Context) ([]db.Repo, error) {
 	repos, err := s.Db.ListRepos(ctx)
 	if err != nil {
 		return nil, httpapi.Internal("list repos failed")
@@ -267,7 +268,14 @@ func (s *Handlers) ListRepos(ctx context.Context, _ *struct{}) (*listReposOutput
 	if err != nil {
 		return nil, httpapi.Internal(err.Error())
 	}
+	return repos, nil
+}
 
+func (s *Handlers) ListRepos(ctx context.Context, _ *struct{}) (*listReposOutput, error) {
+	repos, err := s.ListVisibleRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
 	openPRCounts, err := s.Db.OpenPullRequestCounts(ctx)
 	if err != nil {
 		return nil, httpapi.Internal("count open pull requests failed")

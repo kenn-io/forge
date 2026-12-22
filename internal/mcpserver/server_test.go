@@ -183,7 +183,7 @@ func TestServerInstructionsNameOnlyRegisteredTools(t *testing.T) {
 func TestToolErrorsPreserveStructuredEvidenceThroughClientSession(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return nil, &Error{
 			Kind: "agent_handoff_failed", Code: "runtime_launch_failed",
 			Message: "agent launch outcome is unknown", Ambiguous: true,

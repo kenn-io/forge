@@ -61,6 +61,8 @@ type Repository struct {
 	Description string
 	// Private is nil when the provider did not report privacy.
 	Private        *bool
+	Fork           bool
+	Empty          bool
 	Archived       bool
 	Features       RepositoryFeatures
 	MergeSettings  *RepositoryMergeSettings

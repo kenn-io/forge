@@ -29,6 +29,8 @@ func convertRepository(repo *forgejosdk.Repository) (gitealike.RepositoryDTO, er
 		HTMLURL:              repo.HTMLURL,
 		CloneURL:             repo.CloneURL,
 		DefaultBranch:        repo.DefaultBranch,
+		Fork:                 repo.Fork,
+		Empty:                repo.Empty,
 		Private:              repo.Private,
 		Archived:             repo.Archived,
 		Description:          repo.Description,

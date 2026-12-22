@@ -119,6 +119,8 @@ type RepositoryDTO struct {
 	CloneURL             string
 	DefaultBranch        string
 	Private              bool
+	Fork                 bool
+	Empty                bool
 	Archived             bool
 	Description          string
 	AllowSquash          bool

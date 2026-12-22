@@ -59,6 +59,8 @@ func NormalizeProject(host string, p *gitlab.Project) (platform.Repository, erro
 	return platform.Repository{
 		Ref:         ref,
 		Description: p.Description,
+		Fork:        p.ForkedFromProject != nil,
+		Empty:       p.EmptyRepo,
 		Private:     gitLabProjectPrivate(p.Visibility),
 		Archived:    p.Archived,
 		Features: platform.RepositoryFeatures{

@@ -118,6 +118,7 @@ const rows = [
     private: false,
     fork: false,
     pushed_at: null,
+    never_pushed: true,
     already_configured: false,
   },
 ];
@@ -193,7 +194,17 @@ describe("RepoImportModal", () => {
       platform_host: "github.com",
       owner: "acme",
       pattern: "*",
-      repos: rows,
+      repos: [
+        ...rows,
+        {
+          ...rows[2]!,
+          provider: "gitlab",
+          platform_host: "gitlab.com",
+          name: "lib",
+          repo_path: "acme/lib",
+          pushed_at: null,
+        },
+      ],
     });
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
 
@@ -211,7 +222,7 @@ describe("RepoImportModal", () => {
         }) as HTMLInputElement
       ).disabled,
     ).toBe(true);
-    expect(screen.getByText("Never pushed")).toBeTruthy();
+    expect(screen.getAllByText("Never pushed")).toHaveLength(1);
   });
 
   it("filters, deselects visible rows, and submits remaining selected rows", async () => {

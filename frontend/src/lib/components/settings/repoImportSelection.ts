@@ -12,6 +12,7 @@ export interface RepoImportRow {
   private: boolean;
   fork: boolean;
   pushed_at: string | null;
+  never_pushed?: boolean;
   already_configured: boolean;
 }
 

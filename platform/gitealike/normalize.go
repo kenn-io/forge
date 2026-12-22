@@ -40,6 +40,8 @@ func NormalizeRepository(
 	return platform.Repository{
 		Ref:         ref,
 		Description: repo.Description,
+		Fork:        repo.Fork,
+		Empty:       repo.Empty,
 		Private:     new(repo.Private),
 		Archived:    repo.Archived,
 		Features: platform.RepositoryFeatures{

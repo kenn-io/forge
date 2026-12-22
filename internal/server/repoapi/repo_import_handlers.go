@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 type repoPreviewInput struct {
@@ -50,6 +51,7 @@ type repoPreviewRow struct {
 	Private           bool    `json:"private"`
 	Fork              bool    `json:"fork"`
 	PushedAt          *string `json:"pushed_at"`
+	NeverPushed       bool    `json:"never_pushed,omitempty"`
 	AlreadyConfigured bool    `json:"already_configured"`
 }
 
@@ -259,6 +261,7 @@ func buildRepoPreviewRow(
 		formatted := repo.PushedAt.Time.UTC().Format(time.RFC3339)
 		pushedAt = &formatted
 	}
+	private := platformgithub.RepositoryPrivate(repo.Visibility, repo.Private)
 	repoPath := canonicalOwner + "/" + canonicalName
 	_, already := exactConfigured[ConfiguredRepoImportKey(config.Repo{
 		Owner:        ownerOrFallback(canonicalOwner, fallbackOwner),
@@ -272,7 +275,8 @@ func buildRepoPreviewRow(
 		Name:              canonicalName,
 		RepoPath:          repoPath,
 		Description:       repo.Description,
-		Private:           repo.GetPrivate(),
+		Private:           private != nil && *private,
+		NeverPushed:       repo.PushedAt == nil,
 		Fork:              repo.GetFork(),
 		PushedAt:          pushedAt,
 		AlreadyConfigured: already,
@@ -414,11 +418,6 @@ func buildPlatformRepoPreviewRow(
 	if repoPath == "" {
 		repoPath = owner + "/" + name
 	}
-	var pushedAt *string
-	if !repo.UpdatedAt.IsZero() {
-		formatted := repo.UpdatedAt.UTC().Format(time.RFC3339)
-		pushedAt = &formatted
-	}
 	desc := repo.Description
 	var description *string
 	if desc != "" {
@@ -439,7 +438,8 @@ func buildPlatformRepoPreviewRow(
 		RepoPath:          repoPath,
 		Description:       description,
 		Private:           repo.Private != nil && *repo.Private,
-		PushedAt:          pushedAt,
+		Fork:              repo.Fork,
+		NeverPushed:       repo.Empty,
 		AlreadyConfigured: already,
 	}
 }

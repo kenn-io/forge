@@ -2,7 +2,7 @@
 type: Reference
 title: "MCP Companion"
 description: "Defines the MCP companion’s app, media, and resource contracts."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:31:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:20:11Z" }
 ---
 
 # MCP Companion
@@ -187,6 +187,8 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
   and handoffs match the live runtime and target key (`internal/mcpserver/tools_agent_spawn.go::Server.waitForCodingSession`).
 - Agent-session inspection returns live runtimes separately from reported sessions;
   `hook_observed=false` marks a launched runtime awaiting its first report (`internal/mcpserver/tools_agent.go::Server.listWorkspaceAgentSessions`).
+- The `all_workspaces` read never attaches chats, so a running chat that nothing has opened reads as
+  `parked` (`internal/server/workspaceapi/agent_inventory.go::Handler.ListAllWorkspaceAgentSessions`).
 - MCP agent tools cover terminal and ACP agents; ACP sessions come only from `agent=acp` owner
   reports on ACP runtimes, never hooks (`internal/server/workspaceapi/agent_sessions.go::reportedAgent`).
 - Follow-up messages address one existing live runtime and return without launching, persisting,

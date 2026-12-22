@@ -39,6 +39,9 @@ func (s *Handler) buildLocalRaw(ctx context.Context) (fleet.RawSnapshot, error) 
 			Version:  s.currentBuildVersion(),
 		},
 	}
+	if configSnapshot.Fleet.Enabled && configSnapshot.Fleet.ReportHostCapacity {
+		raw.Host.Capacity = s.readHostCapacity(ctx, s.now())
+	}
 	if s.generation != nil {
 		raw.Generation = s.generation()
 	}

@@ -1865,6 +1865,28 @@ components:
         - dependencies
         - features
       type: object
+    ChangeObservation:
+      additionalProperties: false
+      properties:
+        branch:
+          description: Current local branch. Omitted for detached HEAD or unavailable observations.
+          type: string
+        head:
+          type: string
+        observed_at:
+          format: date-time
+          type: string
+        paths:
+          description: Staged, unstaged and untracked names, excluding ignored files and submodules.
+          items:
+            type: string
+          type: array
+        reason:
+          description: "Why the checkout could not be observed: not_ready or unavailable."
+          type: string
+      required:
+        - observed_at
+      type: object
     CheckDetail:
       additionalProperties: false
       properties:
@@ -4516,6 +4538,34 @@ components:
         - cwd
         - hook_event_name
       type: object
+    HostCapacity:
+      additionalProperties: false
+      properties:
+        load1:
+          description: One-minute load average.
+          format: double
+          type: number
+        logicalCPUs:
+          description: Logical processors reported by the host OS.
+          format: int64
+          type: integer
+        memoryAvailableBytes:
+          description: Estimated available physical memory in bytes.
+          format: int64
+          minimum: 0
+          type: integer
+        memoryTotalBytes:
+          description: Total physical memory in bytes.
+          format: int64
+          minimum: 0
+          type: integer
+        sampledAt:
+          description: UTC source time.
+          format: date-time
+          type: string
+      required:
+        - sampledAt
+      type: object
     HostDiagnostic:
       additionalProperties: false
       properties:
@@ -4592,6 +4642,8 @@ components:
           type: string
         capabilities:
           $ref: "#/components/schemas/Capabilities"
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         configKey:
           type: string
         connectionState:
@@ -6951,6 +7003,8 @@ components:
           type: string
         capabilities:
           $ref: "#/components/schemas/Capabilities"
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         error:
           type: string
         federationRole:
@@ -8423,6 +8477,8 @@ components:
     RawHost:
       additionalProperties: false
       properties:
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         hostname:
           type: string
         lastSeenAt:
@@ -14067,6 +14123,9 @@ components:
         branch_upstream_missing:
           description: True when the current branch has an origin upstream configured but its local remote-tracking ref is absent; clients may offer Push so branch sync can verify or create the remote branch.
           type: boolean
+        changes:
+          $ref: "#/components/schemas/ChangeObservation"
+          description: Live Git observation, only when requested on workspace detail.
         commit_attribution:
           $ref: "#/components/schemas/Attribution"
         commits_ahead:
@@ -15960,6 +16019,13 @@ paths:
           required: true
           schema:
             type: string
+        - description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+            type: boolean
         - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
           explode: false
           in: query
@@ -32124,6 +32190,13 @@ paths:
           required: true
           schema:
             type: string
+        - description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+            type: boolean
         - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
           explode: false
           in: query

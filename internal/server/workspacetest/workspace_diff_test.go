@@ -782,8 +782,8 @@ func TestWorkspaceDiffEndpointQuotesDangerousPathsE2E(t *testing.T) {
 	assert.Equal(1, strings.Count(file.Patch, "\n@@ "))
 
 	unicodeFile := testutil.RequireWorkspaceDiffFile(t, diff.Files, filepath.ToSlash(unicodeSeparatorPath))
-	assert.Contains(unicodeFile.Patch, `diff --git "a/src/unicode\u2028separator\u2029file.go" "b/src/unicode\u2028separator\u2029file.go"`)
-	assert.Contains(unicodeFile.Patch, `+++ "b/src/unicode\u2028separator\u2029file.go"`)
+	assert.Contains(unicodeFile.Patch, `diff --git "a/src/unicode\342\200\250separator\342\200\251file.go" "b/src/unicode\342\200\250separator\342\200\251file.go"`)
+	assert.Contains(unicodeFile.Patch, `+++ "b/src/unicode\342\200\250separator\342\200\251file.go"`)
 	assert.NotContains(unicodeFile.Patch, "\u2028")
 	assert.NotContains(unicodeFile.Patch, "\u2029")
 }

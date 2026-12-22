@@ -2166,6 +2166,11 @@
     animation: fade-in 0.3s ease;
   }
 
+  /* A long repository name must not push the button beside it off a phone. */
+  .loading-state > span {
+    overflow-wrap: anywhere;
+  }
+
   .provider-unavailable-state {
     display: flex;
     align-items: center;

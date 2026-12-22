@@ -7,9 +7,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { settleUntypedItemRoute } from "./lib/utils/itemRefHandler.js";
 import { renderMarkdown } from "./lib/utils/markdown.js";
 import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
 import { jsonResponse, type MockRouteOverride } from "./test/mockApiFetch.js";
+
+// Records the lookups, which run for real, so that a test can wait for one to end.
+vi.mock("./lib/utils/itemRefHandler.js", { spy: true });
 
 const WAIT = 10_000;
 
@@ -184,6 +188,9 @@ describe("item references through the timeline", () => {
   });
 
   describe("a #number link opened from its address", () => {
+    const lookupRuns = vi.mocked(settleUntypedItemRoute);
+    beforeEach(() => void lookupRuns.mockClear());
+
     const issue = { number: 7, item_type: "issue", repo_tracked: true };
     const pull = { number: 7, item_type: "pr", repo_tracked: true };
     const problem = (status: number, code: string) => jsonResponse({ status, code, title: code, detail: code }, status);
@@ -260,6 +267,7 @@ describe("item references through the timeline", () => {
       const resolve = vi.fn(() => lookup.promise);
       await open("github", "github.com", resolve);
       await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1), WAIT);
+      const run = lookupRuns.mock.results[0]!.value as ReturnType<typeof settleUntypedItemRoute>;
       await userEvent.keyboard("{Control>}k{/Control}");
       await userEvent.keyboard("Add browser regression coverage");
       await page.getByRole("dialog", { name: "Command palette" }).getByText("Add browser regression coverage").click();
@@ -267,25 +275,29 @@ describe("item references through the timeline", () => {
       await vi.waitFor(() => expect(currentAddress()).toBe("/pulls/github/acme/widgets/42"), WAIT);
 
       lookup.resolve(jsonResponse(pull));
-      await vi.waitFor(() => expect(detailTitle()).toContain("Add browser regression coverage"), WAIT);
+      await run.exit;
       expect(currentAddress()).toBe("/pulls/github/acme/widgets/42");
+      await vi.waitFor(() => expect(detailTitle()).toContain("Add browser regression coverage"), WAIT);
     });
 
     it("looks the number up once when the layout changes from phone to desktop", async () => {
       window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
       await page.viewport(390, 844);
       const lookup = Promise.withResolvers<Response>();
-      const resolve = vi.fn(() => lookup.promise);
-      await open("github", "github.com", resolve);
+      await open("github", "github.com", () => lookup.promise);
       await expect.element(page.getByRole("status", { name: "Loading" })).toBeVisible();
       // The menu holds "Open desktop view", which rewrites the address.
       expect(document.querySelector("button[aria-label='Menu']")).toBeNull();
+      const phoneType = () => document.documentElement.classList.contains("kit-type-touch");
+      expect(phoneType()).toBe(true);
 
       window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = false;
       await page.viewport(1280, 900);
+      await vi.waitFor(() => expect(phoneType()).toBe(false), WAIT);
+      expect(lookupRuns).toHaveBeenCalledTimes(1);
       lookup.resolve(jsonResponse(pull));
       await vi.waitFor(() => expect(currentAddress()).toBe("/pulls/github/acme/widgets/7"), WAIT);
-      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(lookupRuns).toHaveBeenCalledTimes(1);
     });
 
     it.each([
@@ -311,6 +323,16 @@ describe("item references through the timeline", () => {
       );
       expect(currentAddress()).toBe(address);
       expect(issueReads()).toEqual([]);
+    });
+
+    it("keeps Reload on a narrow screen beside a long repository name", async () => {
+      await page.viewport(360, 640);
+      mounted = await mountBrowserApp(
+        "/issues/github/acme/infrastructure_automation_configuration_management_tools/42?type=unknown",
+        { overrides: [(req) => (req.url.pathname.endsWith("/resolve/42") ? problem(502, "upstreamError") : null)] },
+      );
+
+      await expect.element(page.getByRole("button", { name: "Reload" })).toBeInViewport({ ratio: 1 });
     });
   });
 

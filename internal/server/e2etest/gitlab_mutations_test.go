@@ -146,8 +146,14 @@ func setupGitLabMutationServer(
 				"created_at": "2026-05-01T09:00:00Z",
 				"updated_at": "`+time.Now().UTC().Add(time.Minute).Format(time.RFC3339)+`"
 			}`)
+		case path == "/api/v4/projects/4242/merge_requests/7/approvals" && r.Method == http.MethodGet:
+			writeGitLabJSON(w, `{}`)
 		case path == "/api/v4/projects/4242/merge_requests/7/discussions" && r.Method == http.MethodGet:
-			writeGitLabJSON(w, `[{
+			approval := ""
+			if _, ok := recorder.find(http.MethodPost, "/api/v4/projects/4242/merge_requests/7/approve"); ok {
+				approval = `{"id":"approval","notes":[{"id":9101,"system":true,"body":"approved this merge request","author":{"username":"ada"},"created_at":"2026-06-01T11:00:00Z"}]},`
+			}
+			writeGitLabJSON(w, `[`+approval+`{
 				"id": "`+gitlabMutationThreadID+`",
 				"notes": [{
 					"id": 9100,
@@ -725,12 +731,17 @@ func TestGitLabMutationApprove(t *testing.T) {
 		if err != nil {
 			return false
 		}
+		reviews := 0
+		var commentSeen bool
 		for _, event := range events {
+			if event.EventType == "review" {
+				reviews++
+			}
 			if event.EventType == "issue_comment" && event.Body == "ship it" {
-				return true
+				commentSeen = true
 			}
 		}
-		return false
+		return commentSeen && reviews == 1
 	}, 10*time.Second, 20*time.Millisecond, "approval comment was not synced into local events")
 }
 

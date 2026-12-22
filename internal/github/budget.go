@@ -35,6 +35,8 @@ func detailWorstCaseAttemptCost(kind platform.Kind, itemType QueueItemType) int 
 		logicalRequests = PRDetailWorstCase
 		if kind == platform.KindGitHub {
 			logicalRequests += githubBlockingCheckReads
+		} else if kind == platform.KindGitLab {
+			logicalRequests++ // merge request approvals
 		}
 	} else if kind != platform.KindGitHub {
 		logicalRequests++ // provider-native reference or timeline read

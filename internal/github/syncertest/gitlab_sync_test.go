@@ -100,7 +100,7 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	}`
 	var issueOpen atomic.Bool
 	issueOpen.Store(true)
-	var mrMerged atomic.Bool
+	var mrMerged, withdrawn, approvalsUnavailable atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
@@ -137,8 +137,24 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 				"web_url": "https://gitlab.example.com/group/project/-/merge_requests/8",
 				"created_at": "2026-06-01T00:00:00Z", "updated_at": "2026-06-02T00:00:00Z"
 			}`))
+		case "/api/v4/projects/42/merge_requests/8/approvals":
+			if approvalsUnavailable.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if withdrawn.Load() {
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"approved":true,"approved_by":[{"user":{"username":"cat"}}]}`))
 		case "/api/v4/projects/42/merge_requests/8/discussions":
+			withdrawal := ""
+			if withdrawn.Load() {
+				withdrawal = `{"id":"withdrawal","notes":[{"id":405,"system":true,"body":"unapproved this merge request","author":{"username":"cat"},"created_at":"2026-06-01T14:00:00Z"}]},`
+			}
 			_, _ = w.Write([]byte(`[
+				` + withdrawal + `
+				{"id":"approval","notes":[{"id":404,"system":true,"body":"approved this merge request","author":{"username":"cat"},"created_at":"2026-06-01T13:00:00Z"}]},
 				{"id": "ordinary", "notes": [{"id": 401, "body": "ordinary comment", "author": {"username": "omar"}, "created_at": "2026-06-01T10:00:00Z"}]},
 				{"id": "system", "notes": [{"id": 402, "body": "merged", "system": true, "author": {"username": "maintainer"}, "created_at": "2026-06-01T11:00:00Z"}]},
 				{"id": "inline", "notes": [{
@@ -242,6 +258,45 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 	assert.True(bodies["ordinary comment"], "ordinary MR comments must persist")
 	assert.True(types["merged"], "system-note lifecycle events must persist")
 
+	assert.Equal("approved", mr.ReviewDecision)
+	approved := db.ListMergeRequestsOpts{Attributes: []string{"approved"}}
+	matches, err := d.ListMergeRequests(ctx, approved)
+	require.NoError(err)
+	require.Len(matches, 1)
+	assert.Equal(mr.ID, matches[0].ID)
+	var reviews []string
+	for _, event := range mrEvents {
+		if event.EventType == "review" {
+			assert.Equal("cat", event.Author)
+			reviews = append(reviews, event.Summary)
+		}
+	}
+	assert.Equal([]string{"approved"}, reviews)
+
+	refresh := func() error {
+		return seedSyncer.SyncMROnProvider(ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8)
+	}
+	approvalsUnavailable.Store(true)
+	require.Error(refresh())
+	matches, err = d.ListMergeRequests(ctx, approved)
+	require.NoError(err)
+	require.Len(matches, 1)
+	approvalsUnavailable.Store(false)
+	withdrawn.Store(true)
+	require.NoError(refresh())
+	matches, err = d.ListMergeRequests(ctx, approved)
+	require.NoError(err)
+	assert.Empty(matches)
+	mrEvents, err = d.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	reviews = nil
+	for _, event := range mrEvents {
+		if event.EventType == "review" {
+			reviews = append(reviews, event.Summary)
+		}
+	}
+	assert.ElementsMatch([]string{"approved", "DISMISSED"}, reviews)
+
 	threads, err := d.ListMRReviewThreads(ctx, mr.ID)
 	require.NoError(err)
 	require.NotEmpty(threads, "inline review threads must persist through the neutral path")
@@ -343,6 +398,8 @@ func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
 				"web_url": "https://gitlab.example.com/group/project/-/merge_requests/8",
 				"created_at": "2026-06-01T00:00:00Z", "updated_at": "2026-06-02T00:00:00Z"
 			}`))
+		case "/api/v4/projects/42/merge_requests/8/approvals":
+			_, _ = w.Write([]byte(`{}`))
 		case "/api/v4/projects/42/merge_requests/8/discussions":
 			_, _ = w.Write([]byte(`[{"id": "discussion-1", "individual_note": false, "notes": [
 				{"id": 101, "type": "DiffNote", "body": "please rename this", "author": {"username": "reviewer"},

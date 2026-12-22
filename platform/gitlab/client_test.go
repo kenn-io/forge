@@ -324,6 +324,8 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{"approved":true}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -355,6 +357,7 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 
 	mr, err := client.GetMergeRequest(t.Context(), ref, 7)
 	require.NoError(err)
+	assert.Empty(mr.ReviewDecision)
 	assert.Equal(7, mr.Number)
 	assert.Empty(mr.HeadRepoCloneURL)
 }
@@ -364,6 +367,8 @@ func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
 	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{"approved_by":[{"user":{"username":"ada"}}]}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -392,6 +397,7 @@ func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
 
 	mr, err := client.GetMergeRequest(t.Context(), ref, 7)
 	require.NoError(err)
+	assert.Empty(mr.ReviewDecision)
 	assert.Equal("legacy-admin", mr.MergedBy)
 }
 
@@ -996,6 +1002,8 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 			}
 			w.Header().Set("X-Next-Page", "2")
 			writeJSON(w, `[{"id": 1001, "iid": 7, "project_id": 42, "title": "MR one", "state": "opened", "pipeline": {"id": 501, "status": "running"}}]`)
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{"id": 1001, "iid": 7, "project_id": 42, "title": "MR detail", "state": "opened", "source_branch": "feature", "target_branch": "main", "sha": "abc", "draft": false, "work_in_progress": true, "pipeline": {"id": 501, "sha": "abc", "status": "success"}}`)
 		case "/api/v4/projects/42/merge_requests/7/discussions":

@@ -511,7 +511,7 @@ func rowBlocks(data []byte, ss []statement, key keyPath, matches []int) []rowBlo
 func editBlocks(data []byte, ss []statement, key keyPath, old, next []table) ([]byte, error) {
 	// Replace preset membership as a whole, including duplicate entries.
 	if key.hasPrefix(keyPath{"repo_presets", "repos"}) {
-		old = nil
+		old = []table{}
 	}
 	matches := matchRows(key[len(key)-1], old, next)
 	blocks := rowBlocks(data, ss, key, matches)

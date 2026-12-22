@@ -29,6 +29,8 @@ type draftPosition struct {
 // unchanged line. A draft that does not resolve is still created, with a null
 // line_code. Publishing it reports success but saves no comment. GitLab would
 // show a wrong start_sha as an outdated comment; here it does not resolve.
+// The head is the only commit on "base". GitLab refuses a commit_id unless the
+// position's base and start are both that commit's parent.
 type gitlabDraftServer struct {
 	versions  string
 	lines     []draftPosition
@@ -47,10 +49,15 @@ func (s *gitlabDraftServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.versions)
 	case r.Method == http.MethodPost && r.URL.Path == mergeRequest+"/draft_notes":
 		var body struct {
+			CommitID string        `json:"commit_id"`
 			Position draftPosition `json:"position"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if body.CommitID != "" && (body.Position.BaseSHA != "base" || body.Position.StartSHA != "base") {
+			http.Error(w, `{"message": {"commit_id": ["does not match the diff refs"]}}`, http.StatusBadRequest)
 			return
 		}
 		s.created++

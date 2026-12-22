@@ -2781,7 +2781,6 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 			next := createAttempts.Add(1)
 			var body struct {
 				Note     string `json:"note"`
-				CommitID string `json:"commit_id"`
 				Position struct {
 					NewPath string `json:"new_path"`
 					NewLine int64  `json:"new_line"`
@@ -2791,7 +2790,6 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 				http.Error(w, "invalid request body", http.StatusBadRequest)
 				return
 			}
-			assert.Equal("gitlab-head", body.CommitID)
 			assert.Equal("src/main.go", body.Position.NewPath)
 			assert.Equal(int64(40+next), body.Position.NewLine)
 			writeRawJSON(w, fmt.Sprintf(`{"id": %d, "note": %q, "line_code": "abc_0_%d"}`, 54+next, body.Note, body.Position.NewLine))

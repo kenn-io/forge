@@ -1708,6 +1708,52 @@ func TestAPIGitLabPublishReviewDraftKeepsDraftWithoutReviewedLine(t *testing.T) 
 	}
 }
 
+func TestAPIGitLabPublishReviewDraftReportsFailedReadAsUpstreamError(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	var writes atomic.Int32
+	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writes.Add(1)
+		}
+		if r.URL.Path == "/api/v4/projects/4242/merge_requests/7/versions" && r.URL.Query().Get("page") != "2" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Next-Page", "2")
+			writeRawJSONForTest(w, `[{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`)
+			return
+		}
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	}))
+	defer gitlabServer.Close()
+	srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, time.Now().UTC())
+	require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "base"))
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+		"body": "inline note",
+		"range": map[string]any{
+			"path": "src/main.go", "side": "right", "line": 9, "new_line": 9,
+			"line_type": "add", "diff_head_sha": "gitlab-head",
+		},
+	})
+	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+
+	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+
+	require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+	assert.Equal("upstreamError", problem.Code)
+	assert.Zero(writes.Load())
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(err)
+	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+	require.NoError(err)
+	require.NotNil(draft)
+	assert.Len(draft.Comments, 1)
+}
+
 func TestAPIReviewDraftKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

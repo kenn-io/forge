@@ -126,7 +126,6 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 			createdDrafts++
 			var body struct {
 				Note     string `json:"note"`
-				CommitID string `json:"commit_id"`
 				Position struct {
 					PositionType string `json:"position_type"`
 					NewPath      string `json:"new_path"`
@@ -141,7 +140,6 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 				return
 			}
 			assert.Equal("range note", body.Note)
-			assert.Equal("head-sha", body.CommitID)
 			assert.Equal("text", body.Position.PositionType)
 			assert.Equal("src/main.go", body.Position.NewPath)
 			assert.Equal(int64(5), body.Position.NewLine)

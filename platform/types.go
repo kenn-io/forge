@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -357,6 +358,10 @@ type PublishedDiffReview struct {
 	ProviderReviewID string
 	SubmittedAt      time.Time
 }
+
+// ErrDiffReviewNotStarted marks a publish that failed before its first write,
+// so the provider holds no part of the review.
+var ErrDiffReviewNotStarted = errors.New("diff review not started")
 
 type DiffReviewPublishPartialError struct {
 	Err                 error

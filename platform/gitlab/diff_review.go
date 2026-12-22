@@ -166,8 +166,8 @@ func (c *Client) UnresolveDiffReviewThread(
 	return c.ResolveThread(ctx, ref, number, providerThreadID, false)
 }
 
-// reviewedPositions finds the diff version each comment was written against and
-// returns the comment's position in it. It writes nothing, so a comment whose
+// reviewedPositions returns each comment's position in the diff version GitLab
+// recorded for the reviewed head and base. It writes nothing, so a comment whose
 // target is unknown stops the review before GitLab has any part of it.
 func (c *Client) reviewedPositions(
 	ctx context.Context,
@@ -191,7 +191,7 @@ func (c *Client) reviewedPositions(
 		return versions, nextGitLabPage(resp), nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", platform.ErrDiffReviewNotStarted, err)
 	}
 	for _, comment := range comments {
 		version, err := c.reviewedDiffVersion(versions, comment.Range)
@@ -243,12 +243,13 @@ func (c *Client) createPlacedDraftNote(
 	comment platform.LocalDiffReviewDraftComment,
 	position *gitlab.PositionOptions,
 ) (int64, error) {
+	// No commit_id: it makes the draft a comment on that commit's own diff, and
+	// GitLab refuses it unless base and start are both the commit's parent.
 	draftNote, _, err := c.api.DraftNotes.CreateDraftNote(
 		pid,
 		number,
 		&gitlab.CreateDraftNoteOptions{
 			Note:     new(comment.Body),
-			CommitID: nonEmptyStringPtr(comment.Range.CommitSHA, comment.Range.DiffHeadSHA),
 			Position: position,
 		},
 		gitlab.WithContext(ctx),

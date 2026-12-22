@@ -697,7 +697,7 @@ func (s *Handler) syncAfterReviewDraftPublish(repo db.Repo, number int) {
 // preserve their normal error mapping instead of claiming the review may have
 // been saved.
 func isOutcomeUnknown(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, platform.ErrDiffReviewNotStarted) {
 		return false
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok {

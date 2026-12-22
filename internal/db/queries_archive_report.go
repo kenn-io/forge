@@ -436,7 +436,9 @@ func archiveReportActivityQuery(
 		deduplicated AS (
 			SELECT activity.*,
 				ROW_NUMBER() OVER (
-					PARTITION BY repo_id, kind, provider_external_id
+					-- Bitbucket Data Center approval IDs are unique only within a pull request.
+					PARTITION BY repo_id, kind, provider_external_id,
+						CASE WHEN kind = 'review' THEN item_number END
 					ORDER BY occurred_at, item_number, provider_external_id,
 						source_rank, source_row_id
 				) AS identity_rank

@@ -144,7 +144,7 @@ func TestLoadOrCreateUpgradesLegacyRelayTable(t *testing.T) {
 	assert := assert.New(t)
 	t.Setenv("KENN_FORGE_HOME", t.TempDir())
 	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(os.WriteFile(path, []byte("[relay]\nurl = \"https://relay.example.com/\"\n"), 0o600))
+	require.NoError(os.WriteFile(path, []byte("[relay] # private relay\nurl = \"https://relay.example.com/\"\n"), 0o600))
 
 	cfg, err := LoadOrCreate(path)
 	require.NoError(err)
@@ -153,6 +153,7 @@ func TestLoadOrCreateUpgradesLegacyRelayTable(t *testing.T) {
 
 	saved, err := os.ReadFile(path)
 	require.NoError(err)
+	assert.Contains(string(saved), "# private relay")
 	assert.Contains(string(saved), "[[relay]]")
 	assert.NotContains(string(saved), "\n[relay]\n")
 

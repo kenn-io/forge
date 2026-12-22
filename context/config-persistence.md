@@ -12,9 +12,8 @@ back to TOML.
 
 ## Saving and loading
 
-- `Save` writes only the hand-maintained `configFile` subset; a `Config` field missing from it
-  loads fine but is silently dropped on the next save (`internal/config/config.go::configFile`).
-- Every new persisted field or section must be wired into `Config`, `configFile`, and the `Save`
+- Save only changed values so comments and unknown settings survive. Give each new list of tables an identity in `matchRows`; scalar fields need no editor changes.
+- Wire each new persisted field into `Config`, `configFile`, and the `fileForm`
   initializer, with a save/load round-trip test using a non-default value
   (`internal/config/config_test.go::TestPullRequestsConfigRoundTrip`).
 - When zero is meaningful, store the value as optional so TOML `omitempty` cannot turn an

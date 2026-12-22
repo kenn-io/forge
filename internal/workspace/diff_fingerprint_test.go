@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,20 +19,19 @@ func TestFingerprintDiffSnapshotTracksDiffInputs(t *testing.T) {
 		gitfixture.Run(t, dir, "add", "-A")
 		gitfixture.Run(t, dir, "commit", "-m", "change")
 	}
-	// moveSubmodule commits one more change inside the submodule at lib.
-	moveSubmodule := func(t *testing.T, repo *gitfixture.Repository, body string) {
-		t.Helper()
-		repo.Write(t, "lib/lib.txt", body)
-		commit(t, filepath.Join(repo.Dir, "lib"))
-	}
+	// addSubmodule records the first of three commits for lib and checks out the second.
 	addSubmodule := func(t *testing.T, repo *gitfixture.Repository) {
 		t.Helper()
-		gitfixture.Run(t, repo.Dir, "init", "lib")
-		gitfixture.Run(t, repo.Dir, "-C", "lib", "config", "user.email", "user-a@example.com")
-		gitfixture.Run(t, repo.Dir, "-C", "lib", "config", "user.name", "User A")
-		moveSubmodule(t, repo, "a\n")
+		source := gitfixture.NewRepository(t, false)
+		for _, body := range []string{"b\n", "c\n"} {
+			source.Write(t, "lib.txt", body)
+			commit(t, source.Dir)
+		}
+		gitfixture.Run(t, repo.Dir, "clone", source.Dir, "lib")
+		lib := filepath.Join(repo.Dir, "lib")
+		gitfixture.Run(t, lib, "checkout", "--detach", "origin/HEAD~2")
 		commit(t, repo.Dir)
-		moveSubmodule(t, repo, "b\n")
+		gitfixture.Run(t, lib, "checkout", "--detach", "origin/HEAD~1")
 	}
 	tests := []struct {
 		name string
@@ -46,7 +46,7 @@ func TestFingerprintDiffSnapshotTracksDiffInputs(t *testing.T) {
 			setup: addSubmodule,
 			change: func(t *testing.T, repo *gitfixture.Repository) {
 				t.Helper()
-				moveSubmodule(t, repo, "c\n")
+				gitfixture.Run(t, filepath.Join(repo.Dir, "lib"), "checkout", "--detach", "origin/HEAD")
 			},
 		},
 		{
@@ -123,6 +123,19 @@ func TestFingerprintDiffSnapshotTracksDiffInputs(t *testing.T) {
 			change: func(t *testing.T, repo *gitfixture.Repository) {
 				t.Helper()
 				repo.Write(t, ".gitattributes", "*.txt -diff\n")
+			},
+		},
+		{
+			name:       "ignored submodule in a commit range",
+			lastCommit: true,
+			setup: func(t *testing.T, repo *gitfixture.Repository) {
+				t.Helper()
+				repo.Write(t, ".gitmodules", "[submodule \"lib\"]\n\tpath = lib\n\turl = https://example.com/lib.git\n")
+				addSubmodule(t, repo)
+			},
+			change: func(t *testing.T, repo *gitfixture.Repository) {
+				t.Helper()
+				gitfixture.Run(t, repo.Dir, "config", "submodule.lib.ignore", "all")
 			},
 		},
 		{
@@ -208,6 +221,29 @@ func TestDiffSnapshotWhenDirectoryIsReplaced(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestFingerprintMetadataReadsDoNotRunFsmonitor(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	repo := gitfixture.NewRepository(t, false)
+	hookDir := t.TempDir()
+	marker := filepath.Join(hookDir, "ran")
+	hook := filepath.Join(hookDir, "fsmonitor")
+	require.NoError(os.WriteFile(hook, []byte("#!/bin/sh\necho ran >> \""+marker+"\"\nexit 1\n"), 0o755))
+	gitfixture.Run(t, repo.Dir, "config", "core.fsmonitor", hook)
+	resolved := ResolvedDiffSnapshotSpec{
+		WorktreePath: repo.Dir,
+		BaseOID:      gitfixture.SHA(t, repo.Dir, "HEAD"),
+	}
+	submodule := gitclone.DiffFile{Path: "lib", Raw: gitclone.RawEntry{NewMode: "160000"}}
+
+	require.NoError(fingerprintDiffConfig(t.Context(), sha256.New(), repo.Dir))
+	assert.NoFileExists(t, marker, "config")
+	require.NoError(fingerprintPathAttributes(t.Context(), sha256.New(), repo.Dir, []string{"note.txt"}))
+	assert.NoFileExists(t, marker, "attributes")
+	require.NoError(fingerprintSubmodules(t.Context(), sha256.New(), resolved, []gitclone.DiffFile{submodule}))
+	assert.NoFileExists(t, marker, "submodules")
 }
 
 func readDiffSnapshot(t *testing.T, spec DiffSnapshotSpec) (DiffFingerprint, *gitclone.DiffResult) {

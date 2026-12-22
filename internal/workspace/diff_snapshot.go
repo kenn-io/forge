@@ -204,6 +204,7 @@ func FingerprintDiffSnapshot(
 		span.RecordError(err)
 		return "", fmt.Errorf("fingerprint tracked changes: %w", err)
 	}
+	writeDiffFingerprintField(h, rawOut)
 	changed := gitclone.ParseRawZ(rawOut)
 	attributePaths := make([]string, 0, len(changed))
 	for _, file := range changed {
@@ -228,7 +229,6 @@ func FingerprintDiffSnapshot(
 		span.RecordError(err)
 		return "", fmt.Errorf("fingerprint untracked changes: %w", err)
 	}
-	writeDiffFingerprintField(h, rawOut)
 	writeDiffFingerprintField(h, untrackedOut)
 	paths := make(map[string]struct{})
 	for _, file := range changed {
@@ -329,13 +329,35 @@ func fingerprintDiffConfig(ctx context.Context, h hash.Hash, dir string) error {
 }
 
 // fingerprintPathAttributes covers the attributes in effect for each path,
-// whichever file sets them.
+// whichever file sets them. It leaves out paths whose directory was replaced,
+// because Git would follow a symlink there and read attributes outside the worktree.
 func fingerprintPathAttributes(ctx context.Context, h hash.Hash, dir string, paths []string) error {
-	if len(paths) == 0 {
+	replaced := map[string]bool{".": false}
+	var isReplaced func(string) bool
+	isReplaced = func(parent string) bool {
+		if known, ok := replaced[parent]; ok {
+			return known
+		}
+		result := isReplaced(filepath.Dir(parent))
+		if !result {
+			info, err := os.Lstat(filepath.Join(dir, parent))
+			result = err == nil && !info.IsDir()
+		}
+		replaced[parent] = result
+		return result
+	}
+	var input []byte
+	for _, path := range paths {
+		if !isReplaced(filepath.Dir(filepath.FromSlash(path))) {
+			input = append(append(input, path...), 0)
+		}
+	}
+	if len(input) == 0 {
 		return nil
 	}
-	input := []byte(strings.Join(paths, "\x00") + "\x00")
-	out, err := worktreeGitOutputWithInput(ctx, dir, input, "check-attr", "-z", "--all", "--stdin")
+	out, err := worktreeGitOutputWithInput(
+		ctx, dir, input, "-c", "core.fsmonitor=false", "check-attr", "-z", "--all", "--stdin",
+	)
 	if err != nil {
 		return fmt.Errorf("fingerprint attributes: %w", err)
 	}
@@ -348,7 +370,7 @@ func fingerprintPathAttributes(ctx context.Context, h hash.Hash, dir string, pat
 func fingerprintSubmodules(
 	ctx context.Context, h hash.Hash, resolved ResolvedDiffSnapshotSpec, changed []gitclone.DiffFile,
 ) error {
-	args := append([]string{"--literal-pathspecs"}, gitclone.DiffArgs(resolved.BaseOID, "--")...)
+	args := append([]string{"-c", "core.fsmonitor=false", "--literal-pathspecs"}, gitclone.DiffArgs(resolved.BaseOID, "--")...)
 	pathspecStart := len(args)
 	for _, file := range changed {
 		if file.Raw.NewMode == "160000" {

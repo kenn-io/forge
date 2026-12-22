@@ -1458,6 +1458,83 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 	}
 }
 
+func TestAPIGitHubPublishReviewDraftHonorsKnownHead(t *testing.T) {
+	const reviewedHead, reviewedBase = "reviewed-head", "reviewed-base"
+	tests := []struct {
+		name         string
+		action       string
+		platformHead string
+		platformBase string
+		inline       bool
+		wantStatus   int
+	}{
+		{"comment on a newer head", "comment", "newer-head", reviewedBase, true, http.StatusConflict},
+		{"change request on a newer head", "request_changes", "newer-head", reviewedBase, true, http.StatusConflict},
+		{"approval on a newer head", "approve", "newer-head", reviewedBase, true, http.StatusConflict},
+		{"summary only on a newer head", "request_changes", "newer-head", reviewedBase, false, http.StatusConflict},
+		{"comment on the current head", "comment", reviewedHead, reviewedBase, true, http.StatusOK},
+		{"change request after only the base moved", "request_changes", reviewedHead, "newer-base", true, http.StatusOK},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+			var publishedHeads []string
+			mock := &serverfake.MockGH{
+				CreateReviewWithCommentsFn: func(
+					_ context.Context, _, _ string, _ int, _, _, commitID string, _ []*gh.DraftReviewComment,
+				) (*gh.PullRequestReview, error) {
+					publishedHeads = append(publishedHeads, commitID)
+					return &gh.PullRequestReview{ID: new(int64(1))}, nil
+				},
+			}
+			srv, database, _ := setupTestServerWithMock(t, mock)
+			serverfake.SeedPR(t, database, "acme", "widget", 42)
+			mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 42)
+			require.NoError(err)
+			require.NotNil(mr)
+			require.NoError(database.UpdateDiffSHAs(ctx, mr.RepoID, 42, reviewedHead, reviewedBase, "merge-base"))
+
+			basePath := "/api/v1/pulls/gh/acme/widget/42/review-draft"
+			if tc.inline {
+				createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+					"body": "Please tighten this line.",
+					"range": map[string]any{
+						"path": "src/main.go", "side": "right", "line": 42, "new_line": 42,
+						"line_type": "add", "diff_head_sha": reviewedHead,
+					},
+				})
+				require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+			}
+			require.NoError(database.UpdatePlatformSHAs(ctx, mr.RepoID, 42, tc.platformHead, tc.platformBase))
+
+			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
+				"action": tc.action, "body": "review summary",
+			})
+
+			require.Equal(tc.wantStatus, publishRR.Code, publishRR.Body.String())
+			draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			if tc.wantStatus == http.StatusOK {
+				assert.Equal([]string{reviewedHead}, publishedHeads)
+				assert.Nil(draft)
+				return
+			}
+			var problem serverfake.RawProblemDetail
+			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+			assert.Equal("stale_state", problem.Details["reason"])
+			assert.Empty(publishedHeads)
+			if tc.inline {
+				require.NotNil(draft)
+				require.Len(draft.Comments, 1)
+				assert.Equal("Please tighten this line.", draft.Comments[0].Body)
+			}
+		})
+	}
+}
+
 func TestAPIGitHubApprovePullRejectsSelfApprovalBeforeProvider(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -1776,6 +1853,7 @@ func TestAPIReviewDraftKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(repo)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "base", "merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	comment := func(path, oldPath string) map[string]any {

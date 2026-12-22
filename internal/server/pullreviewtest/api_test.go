@@ -2987,6 +2987,7 @@ func TestAPIForgejoPublishReviewDraftIngestsTimelineThread(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 42, "forgejo-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 42, "forgejo-head", "base"))
 	now := time.Now().UTC().Truncate(time.Second)
 	line := 7
 	provider.ReviewThreads = []platform.MergeRequestReviewThread{{

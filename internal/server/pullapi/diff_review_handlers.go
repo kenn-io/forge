@@ -591,7 +591,11 @@ func (s *Handler) publishDiffReviewDraft(
 	// a moved base SHA with an unchanged head. The per-comment head check
 	// below only compares DiffHeadSHA, so a stale base would otherwise let
 	// an approval land on an out-of-date diff.
-	if action == platform.ReviewActionApprove && caps.MutationHeadBinding {
+	// The other actions use the same gate once the provider reported a
+	// newer head than the reviewed diff. They stay allowed when only the
+	// base moved, because their comments are bound to the unchanged head.
+	headMoved := mr.PlatformHeadSHA != "" && mr.PlatformHeadSHA != reviewHeadSHA
+	if headMoved || (action == platform.ReviewActionApprove && caps.MutationHeadBinding) {
 		gatedHead, gateErr := s.reviewedHeadSHA(repo.Row(), mr)
 		if gateErr != nil {
 			return nil, gateErr

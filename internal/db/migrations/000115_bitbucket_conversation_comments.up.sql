@@ -3,7 +3,7 @@
 -- fetched again, so their stored rows would keep the old name.
 
 -- Drop a 'comment' row when the item holds the same provider comment under
--- another type. An inline reply sent from Forge was stored both as 'comment' and
+-- another comment type. An inline reply sent from Forge was stored both as 'comment' and
 -- as 'review_comment', and renaming it would list it as a conversation comment.
 -- This also keeps the rename clear of the unique (item, type, provider ID) index.
 DELETE FROM forge_mr_events AS copy
@@ -12,7 +12,7 @@ WHERE copy.event_type = 'comment' AND copy.platform_external_id <> ''
   AND EXISTS (SELECT 1 FROM forge_mr_events e
     WHERE e.merge_request_id = copy.merge_request_id
       AND e.platform_external_id = copy.platform_external_id
-      AND e.event_type <> 'comment');
+      AND e.event_type IN ('issue_comment', 'review_comment'));
 
 DELETE FROM forge_issue_events AS copy
 WHERE copy.event_type = 'comment' AND copy.platform_external_id <> ''
@@ -20,7 +20,18 @@ WHERE copy.event_type = 'comment' AND copy.platform_external_id <> ''
   AND EXISTS (SELECT 1 FROM forge_issue_events e
     WHERE e.issue_id = copy.issue_id
       AND e.platform_external_id = copy.platform_external_id
-      AND e.event_type <> 'comment');
+      AND e.event_type = 'issue_comment');
+
+-- An inline reply sent from Forge and not synced since has no second copy. Its
+-- stored review thread identifies it, so give it the form sync writes.
+UPDATE OR IGNORE forge_mr_events AS reply
+SET event_type = 'review_comment', platform_id = NULL,
+    dedupe_key = 'review_comment:' || reply.platform_external_id
+WHERE reply.event_type = 'comment' AND reply.platform_external_id <> ''
+  AND reply.repo_id IN (SELECT id FROM forge_repos WHERE platform = 'bitbucket')
+  AND EXISTS (SELECT 1 FROM forge_mr_review_threads t
+    WHERE t.merge_request_id = reply.merge_request_id
+      AND t.provider_thread_id = reply.thread_id);
 
 UPDATE forge_mr_events SET event_type = 'issue_comment'
 WHERE event_type = 'comment'

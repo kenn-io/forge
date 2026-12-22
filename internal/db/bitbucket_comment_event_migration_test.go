@@ -43,13 +43,28 @@ func TestMigration115RenamesStoredBitbucketComments(t *testing.T) {
 				(108, 11, 1, 13, '13', 'comment', ?1, 'comment:13'),
 				-- Rows without a provider ID are never copies of each other.
 				(109, 11, 1, NULL, '', 'comment', ?1, 'no-id'),
+				-- A comment that shares its ID with an unrelated event.
+				(112, 11, 1, 14, '14', 'comment', ?1, 'comment:14'),
+				(113, 11, 1, NULL, '14', 'review', ?1, 'review:14'),
 				(105, 13, 2, 30, '30', 'issue_comment', ?1, 'comment:30'),
 				(110, 13, 2, 31, '31', 'comment', ?1, 'comment:31'),
 				(111, 13, 2, NULL, '31', 'review_comment', ?1, 'review_comment:31')`, []any{at(1), at(3)}},
+			// Reply 15 sent from Forge to inline thread 12 and not synced since.
+			// Comment 16 replies to conversation comment 10, which is not a review thread.
+			{`INSERT INTO forge_mr_review_threads (merge_request_id, provider_thread_id, provider_comment_id, path, side, line, line_type, diff_head_sha, commit_sha, body, created_at, updated_at) VALUES
+				(11, '12', '12', 'main.go', 'RIGHT', 2, '', '', '', '', ?1, ?1)`, []any{at(1)}},
+			{`INSERT INTO forge_mr_events (id, merge_request_id, repo_id, platform_id, platform_external_id, event_type, created_at, dedupe_key, thread_id) VALUES
+				(114, 11, 1, 15, '15', 'comment', ?1, 'comment:15', '12'),
+				(115, 11, 1, 16, '16', 'comment', ?2, 'comment:16', '10'),
+				-- Reply 17 whose key another event already holds must not stop the upgrade.
+				(116, 11, 1, 17, '17', 'comment', ?2, 'comment:17', '12'),
+				(117, 11, 1, NULL, '', 'review', ?2, 'review_comment:17', NULL)`, []any{at(3), at(1)}},
 			{`INSERT INTO forge_issue_events (id, issue_id, repo_id, platform_id, platform_external_id, event_type, created_at, dedupe_key) VALUES
 				(201, 21, 1, 20, '20', 'comment', ?1, 'comment:20'),
 				(202, 21, 1, 22, '22', 'issue_comment', ?1, 'other:22'),
-				(203, 21, 1, 22, '22', 'comment', ?1, 'comment:22')`, []any{at(1)}},
+				(203, 21, 1, 22, '22', 'comment', ?1, 'comment:22'),
+				(204, 21, 1, 23, '23', 'comment', ?1, 'comment:23'),
+				(205, 21, 1, NULL, '23', 'closed', ?1, 'closed:23')`, []any{at(1)}},
 			{`INSERT INTO forge_worklists (id, title, recipe, created_by, workspace_id, created_at, updated_at) VALUES (1, 'Review', '', '', '', ?1, ?1)`, []any{at(2)}},
 			{
 				`INSERT INTO forge_worklist_items (worklist_id, position, repo_id, item_type, item_number, section, note, caveat, written_at, snap_last_activity_at, snap_state, snap_head_sha, snap_comment_count, snap_ci_status, snap_review_decision) VALUES
@@ -85,14 +100,15 @@ func TestMigration115RenamesStoredBitbucketComments(t *testing.T) {
 	}
 	assert.Equal(map[int64]string{
 		101: "issue_comment", 102: "issue_comment", 103: "review_comment", 104: "review",
-		107: "issue_comment", 109: "issue_comment",
+		107: "issue_comment", 109: "issue_comment", 112: "issue_comment", 113: "review",
+		114: "review_comment", 115: "issue_comment", 116: "issue_comment", 117: "review",
 		105: "issue_comment", 110: "comment", 111: "review_comment",
-		201: "issue_comment", 202: "issue_comment",
+		201: "issue_comment", 202: "issue_comment", 204: "issue_comment", 205: "closed",
 	}, types)
 
 	items, err := database.ListActivity(ctx, ListActivityOpts{Types: []string{"comment"}, Limit: 50})
 	require.NoError(err)
-	assert.Len(items, 7)
+	assert.Len(items, 11)
 
 	counts := map[string]int{}
 	rows, err := database.ReadDB().QueryContext(ctx, `
@@ -107,7 +123,7 @@ func TestMigration115RenamesStoredBitbucketComments(t *testing.T) {
 		counts[kind+number] = count
 	}
 	require.NoError(rows.Err())
-	assert.Equal(map[string]int{"pr7": 4, "pr8": 5, "pr9": 6, "issue4": 2}, counts)
+	assert.Equal(map[string]int{"pr7": 7, "pr8": 5, "pr9": 6, "issue4": 3}, counts)
 
 	worklists, err := database.listWorklistItems(ctx, []int64{1}, nil)
 	require.NoError(err)
@@ -117,13 +133,24 @@ func TestMigration115RenamesStoredBitbucketComments(t *testing.T) {
 	}
 	assert.Equal([]int{1, 0, 0, 0}, newComments, "only the reply newer than the saved provider activity is new")
 
-	// The next sync matches each renamed comment by its unchanged key.
-	id := int64(10)
-	require.NoError(database.UpsertMREvents(ctx, []MREvent{{
-		MergeRequestID: 11, PlatformID: &id, PlatformExternalID: "10", EventType: "issue_comment",
-		Body: "edited", CreatedAt: at(1), DedupeKey: "comment:10",
-	}}))
-	pullEvents, err = database.ListMREvents(ctx, 11)
+	// The next sync matches migrated rows by their keys instead of adding copies.
+	id, thread := int64(10), "12"
+	require.NoError(database.UpsertMREvents(ctx, []MREvent{
+		{
+			MergeRequestID: 11, PlatformID: &id, PlatformExternalID: "10", EventType: "issue_comment",
+			Body: "edited", CreatedAt: at(1), DedupeKey: "comment:10",
+		},
+		{
+			MergeRequestID: 11, PlatformExternalID: "15", EventType: "review_comment",
+			CreatedAt: at(3), DedupeKey: "review_comment:15", ThreadID: &thread,
+		},
+	}))
+	synced, err := database.ListMREvents(ctx, 11)
 	require.NoError(err)
-	assert.Len(pullEvents, 6)
+	assert.Len(synced, len(pullEvents))
+	for _, event := range pullEvents {
+		if event.ID == 114 {
+			assert.Contains(synced, event, "the converted reply already has the form sync stores")
+		}
+	}
 }

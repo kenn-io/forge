@@ -435,7 +435,7 @@ describe("status bar counts", () => {
     }, WAIT);
   });
 
-  it("uses open activity threads for activity-page counts", async () => {
+  it("counts each listed activity item once", async () => {
     mounted = await mountBrowserApp("/?view=threaded&range=30d", {
       overrides: [pullsWithExtraOpenRows(), issuesWithExtraOpenRows(), activityWithNewRows()],
     });

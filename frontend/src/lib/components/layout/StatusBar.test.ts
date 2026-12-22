@@ -12,6 +12,7 @@ const activityState = vi.hoisted(() => ({
   items: [] as ActivityItem[],
   itemActivity: [] as ActivitySubject[],
   workspaceActivity: [] as WorkspaceActivitySubject[],
+  useWorkspaceActivityForRecency: true,
   enabledItemTypes: new Set<"pr" | "issue">(["pr", "issue"]),
   bots: undefined as "require" | "exclude" | undefined,
   pullAttributeFilters: [] as string[],
@@ -54,7 +55,7 @@ vi.mock("../../context.js", () => ({
       getHideBotAuthoredIssues: () => false,
       getLabelFilters: () => activityState.labelFilters,
       getViewMode: () => activityState.viewMode,
-      getUseWorkspaceActivityForRecency: () => true,
+      getUseWorkspaceActivityForRecency: () => activityState.useWorkspaceActivityForRecency,
       isActivityCapped: () => activityState.activityCapped,
       isItemActivityCapped: () => activityState.itemActivityCapped,
     },
@@ -133,6 +134,7 @@ describe("StatusBar Activity counts", () => {
     activityState.items = [];
     activityState.itemActivity = [];
     activityState.workspaceActivity = [];
+    activityState.useWorkspaceActivityForRecency = true;
     activityState.enabledItemTypes = new Set(["pr", "issue"]);
     activityState.bots = undefined;
     activityState.pullAttributeFilters = [];
@@ -203,6 +205,17 @@ describe("StatusBar Activity counts", () => {
     expect(screen.getByText("1 PRs")).toBeTruthy();
     expect(screen.getByText("1 issues")).toBeTruthy();
     expect(screen.getByText("1 code-host repos")).toBeTruthy();
+  });
+
+  it("excludes workspace-only items when workspace recency is disabled", () => {
+    activityState.useWorkspaceActivityForRecency = false;
+    activityState.itemActivity = [parentSubject("pr", 7)];
+    activityState.workspaceActivity = [workspaceSubject("issue", 8)];
+
+    render(StatusBar);
+
+    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("0 issues")).toBeTruthy();
   });
 
   it("counts only visible events in flat activity", () => {

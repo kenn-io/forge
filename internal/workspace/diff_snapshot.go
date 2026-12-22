@@ -11,6 +11,7 @@ import (
 	"hash"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -186,17 +187,38 @@ func FingerprintDiffSnapshot(
 		span.RecordError(err)
 		return "", err
 	}
-	if !current.IncludeUntracked {
-		return DiffFingerprint(hex.EncodeToString(h.Sum(nil))), nil
+	if err := fingerprintDiffConfig(ctx, h, current.WorktreePath); err != nil {
+		span.RecordError(err)
+		return "", err
 	}
-
+	headRef := ""
+	if !current.IncludeUntracked {
+		headRef = current.HeadOID
+	}
 	rawOut, err := worktreeGitOutput(
-		ctx, current.WorktreePath,
-		gitclone.DiffArgs("--raw", "-z", "--no-renames", current.BaseOID)...,
+		ctx, current.WorktreePath, appendWorktreeHeadRef(
+			gitclone.DiffArgs("--raw", "-z", "--no-renames", current.BaseOID), headRef,
+		)...,
 	)
 	if err != nil {
 		span.RecordError(err)
 		return "", fmt.Errorf("fingerprint tracked changes: %w", err)
+	}
+	changed := gitclone.ParseRawZ(rawOut)
+	attributePaths := make([]string, 0, len(changed))
+	for _, file := range changed {
+		attributePaths = append(attributePaths, file.Path)
+	}
+	if !current.IncludeUntracked {
+		if err := fingerprintPathAttributes(ctx, h, current.WorktreePath, attributePaths); err != nil {
+			span.RecordError(err)
+			return "", err
+		}
+		return DiffFingerprint(hex.EncodeToString(h.Sum(nil))), nil
+	}
+	if err := fingerprintSubmodules(ctx, h, current, changed); err != nil {
+		span.RecordError(err)
+		return "", err
 	}
 	untrackedOut, err := worktreeGitOutput(
 		ctx, current.WorktreePath,
@@ -209,13 +231,22 @@ func FingerprintDiffSnapshot(
 	writeDiffFingerprintField(h, rawOut)
 	writeDiffFingerprintField(h, untrackedOut)
 	paths := make(map[string]struct{})
-	for _, file := range gitclone.ParseRawZ(rawOut) {
-		paths[file.Path] = struct{}{}
+	for _, file := range changed {
+		// A deleted path has no content to read, and its directory may now be
+		// a file or a symlink.
+		if file.Status != "deleted" {
+			paths[file.Path] = struct{}{}
+		}
 	}
 	for part := range bytes.SplitSeq(untrackedOut, []byte{0}) {
 		if len(part) > 0 {
 			paths[string(part)] = struct{}{}
+			attributePaths = append(attributePaths, string(part))
 		}
+	}
+	if err := fingerprintPathAttributes(ctx, h, current.WorktreePath, attributePaths); err != nil {
+		span.RecordError(err)
+		return "", err
 	}
 	orderedPaths := make([]string, 0, len(paths))
 	for path := range paths {
@@ -277,6 +308,61 @@ func fingerprintRepositoryAttributes(
 		return fmt.Errorf("read repository attributes: %w", err)
 	}
 	writeDiffFingerprintField(h, data)
+	return nil
+}
+
+// fingerprintDiffConfig covers the settings that change how Git renders a diff
+// it already listed, such as diff.renameLimit, a diff driver or
+// core.bigFileThreshold. Other sections stay out because Git rewrites them often,
+// for example branch.* on every new upstream.
+func fingerprintDiffConfig(ctx context.Context, h hash.Hash, dir string) error {
+	out, err := worktreeGitOutput(ctx, dir, "config", "-z", "--get-regexp", `^(core|diff|filter)\.`)
+	// Git exits with 1 when no setting matches.
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		err = nil
+	}
+	if err != nil {
+		return fmt.Errorf("fingerprint diff config: %w", err)
+	}
+	writeDiffFingerprintField(h, out)
+	return nil
+}
+
+// fingerprintPathAttributes covers the attributes in effect for each path,
+// whichever file sets them.
+func fingerprintPathAttributes(ctx context.Context, h hash.Hash, dir string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	input := []byte(strings.Join(paths, "\x00") + "\x00")
+	out, err := worktreeGitOutputWithInput(ctx, dir, input, "check-attr", "-z", "--all", "--stdin")
+	if err != nil {
+		return fmt.Errorf("fingerprint attributes: %w", err)
+	}
+	writeDiffFingerprintField(h, out)
+	return nil
+}
+
+// fingerprintSubmodules covers the commit checked out in each changed submodule
+// and whether it is dirty. git diff --raw reports neither.
+func fingerprintSubmodules(
+	ctx context.Context, h hash.Hash, resolved ResolvedDiffSnapshotSpec, changed []gitclone.DiffFile,
+) error {
+	args := append([]string{"--literal-pathspecs"}, gitclone.DiffArgs(resolved.BaseOID, "--")...)
+	pathspecStart := len(args)
+	for _, file := range changed {
+		if file.Raw.NewMode == "160000" {
+			args = append(args, file.Path)
+		}
+	}
+	if len(args) == pathspecStart {
+		return nil
+	}
+	out, err := worktreeGitOutput(ctx, resolved.WorktreePath, args...)
+	if err != nil {
+		return fmt.Errorf("fingerprint submodules: %w", err)
+	}
+	writeDiffFingerprintField(h, out)
 	return nil
 }
 

@@ -90,7 +90,7 @@ func TestFingerprintDiffSnapshotDetectsUntrackedContentChange(t *testing.T) {
 	assert.NotEqual(t, first, second)
 }
 
-func TestFingerprintDiffSnapshotRejectsIntermediateSymlink(t *testing.T) {
+func TestFingerprintDiffSnapshotIgnoresFilesBehindIntermediateSymlink(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	work := t.TempDir()
@@ -115,8 +115,13 @@ func TestFingerprintDiffSnapshotRejectsIntermediateSymlink(t *testing.T) {
 	require.NoError(err)
 	require.True(ok)
 
-	_, err = FingerprintDiffSnapshot(t.Context(), resolved)
-	require.Error(err)
+	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(err)
+
+	require.NoError(os.WriteFile(filepath.Join(outside, "tracked.txt"), []byte("changed\n"), 0o600))
+	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(err)
+	assert.Equal(t, first, second)
 }
 
 func TestFingerprintDiffSnapshotDetectsRepositoryAttributeChange(t *testing.T) {

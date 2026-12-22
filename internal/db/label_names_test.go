@@ -72,6 +72,18 @@ func assignTestLabel(t *testing.T, d *DB, repoID int64, number int, labels ...La
 	require.NoError(t, d.ReplaceMergeRequestLabels(t.Context(), repoID, mrID, labels))
 }
 
+func issueProviderIDs(t *testing.T, d *DB, number int) []int64 {
+	t.Helper()
+	issue, err := d.GetIssue(t.Context(), "github", "github.com", "acme", "widget", number)
+	require.NoError(t, err)
+	require.NotNil(t, issue)
+	ids := make([]int64, 0, len(issue.Labels))
+	for _, label := range issue.Labels {
+		ids = append(ids, label.PlatformID)
+	}
+	return ids
+}
+
 // A provider ID identifies a label, whatever names it and other labels have.
 func TestReplaceRepoLabelCatalogKeepsItemsOnTheirLabel(t *testing.T) {
 	t.Parallel()
@@ -206,6 +218,7 @@ func TestReplaceRepoLabelCatalogKeepsNewerName(t *testing.T) {
 	require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{providerLabel(12, "alpha"), providerLabel(11, "beta")}, now))
 
 	assertItemLabels(t, d, map[int]string{7: "alpha"})
+	assert.Equal(t, []int64{11}, issueProviderIDs(t, d, 7))
 }
 
 func TestItemKeepsTwoLabelsWithOneName(t *testing.T) {
@@ -288,4 +301,106 @@ func TestDuplicateRepositoryMergeKeepsLabelsWithOneName(t *testing.T) {
 	require.NoError(err)
 	require.Len(labels[issueID], 1)
 	assert.Equal(t, int64(12), labels[issueID][0].PlatformID)
+}
+
+// GitLab items name labels without IDs. A bare name that two labels could mean
+// when it was read must not go to one of them after the other is renamed.
+func TestAmbiguousBareNameIsNeverResolvedByALaterRename(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		refreshes [][]Label
+	}{
+		{name: "the other label keeps the name", refreshes: [][]Label{
+			{providerLabel(11, "project"), providerLabel(12, "bug")},
+			{providerLabel(11, "project"), providerLabel(12, "group")},
+		}},
+		{name: "a third label takes the name", refreshes: [][]Label{
+			{providerLabel(11, "project"), providerLabel(12, "group"), providerLabel(13, "bug")},
+			{providerLabel(11, "project"), providerLabel(12, "group"), providerLabel(13, "release")},
+		}},
+	} {
+		for _, reversed := range []bool{false, true} {
+			t.Run(tt.name+" reversed="+strconv.FormatBool(reversed), func(t *testing.T) {
+				t.Parallel()
+				require := require.New(t)
+				d := openTestDB(t)
+				repoID := insertTestRepo(t, d, "acme", "widget")
+				now := baseTime()
+				refresh := func(labels ...Label) {
+					labels = slices.Clone(labels)
+					if reversed {
+						slices.Reverse(labels)
+					}
+					now = now.Add(time.Minute)
+					require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, labels, now))
+				}
+				refresh(providerLabel(11, "bug"), providerLabel(12, "other"))
+				assignTestLabel(t, d, repoID, 7, Label{Name: "bug"})
+				refresh(providerLabel(11, "bug"), providerLabel(12, "bug"))
+				assignTestLabel(t, d, repoID, 7, Label{Name: "bug"})
+
+				for _, labels := range tt.refreshes {
+					refresh(labels...)
+					assertItemLabels(t, d, map[int]string{7: "bug"})
+				}
+
+				// Reading the item again settles which label it has.
+				last := tt.refreshes[len(tt.refreshes)-1]
+				assignTestLabel(t, d, repoID, 7, Label{Name: last[0].Name})
+				assert.Equal(t, []int64{11}, issueProviderIDs(t, d, 7))
+			})
+		}
+	}
+}
+
+func TestReplaceRepoLabelCatalogJoinsHalfIdentifiedRows(t *testing.T) {
+	t.Parallel()
+	numeric, external := Label{PlatformID: 11, Name: "bug"}, Label{PlatformExternalID: "LA_11", Name: "bug"}
+	for _, tt := range []struct {
+		name          string
+		first, second Label
+		wantErr       bool
+	}{
+		{name: "numeric ID first", first: numeric, second: external},
+		{name: "external ID first", first: external, second: numeric},
+		{name: "numeric row has another external ID", first: Label{PlatformID: 11, PlatformExternalID: "LA_99", Name: "bug"}, second: external, wantErr: true},
+		{name: "external row has another numeric ID", first: numeric, second: Label{PlatformID: 99, PlatformExternalID: "LA_11", Name: "bug"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			repoID := insertTestRepo(t, d, "acme", "widget")
+			assignTestLabel(t, d, repoID, 7, tt.first)
+			assignTestLabel(t, d, repoID, 8, tt.second)
+			assignTestLabel(t, d, repoID, 9, tt.first, tt.second)
+
+			err := d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{providerLabel(11, "bug")}, baseTime().Add(time.Minute))
+			if tt.wantErr {
+				require.ErrorContains(err, "matches different rows by external id and platform id")
+				assertItemLabels(t, d, map[int]string{7: "bug", 8: "bug", 9: "bug,bug"})
+				return
+			}
+			require.NoError(err)
+			assertItemLabels(t, d, map[int]string{7: "bug", 8: "bug", 9: "bug"})
+			for _, number := range []int{7, 8, 9} {
+				assert.Equal(t, []int64{11}, issueProviderIDs(t, d, number))
+			}
+		})
+	}
+}
+
+func TestBareNameJoinsTheSameItemsProviderLabel(t *testing.T) {
+	t.Parallel()
+	for _, labels := range [][]Label{
+		{{Name: "bug"}, providerLabel(11, "bug")},
+		{providerLabel(11, "bug"), {Name: "bug"}},
+	} {
+		d := openTestDB(t)
+		repoID := insertTestRepo(t, d, "acme", "widget")
+		assignTestLabel(t, d, repoID, 7, labels...)
+		assertItemLabels(t, d, map[int]string{7: "bug"})
+		assert.Equal(t, []int64{11}, issueProviderIDs(t, d, 7))
+	}
 }

@@ -363,12 +363,38 @@ func canonicalRepoIdentity(identity RepoIdentity) RepoIdentity {
 	return identity
 }
 
-// lookupLabelIDWithoutProviderIDTx finds the label that Forge knows by name alone.
-func lookupLabelIDWithoutProviderIDTx(ctx context.Context, tx *sql.Tx, repoID int64, name string) (int64, bool, error) {
-	var id int64
+// bareLabelSQL matches a label that Forge knows by name alone.
+const bareLabelSQL = `platform_id IS NULL AND platform_external_id = ''`
+
+// namedLabelSQL matches a provider label that a bare name can mean. A label that
+// left the catalog no longer has its name; one the catalog never listed can.
+const namedLabelSQL = `NOT (` + bareLabelSQL + `) AND (catalog_present = 1 OR catalog_seen_at IS NULL)`
+
+func (l Label) isBare() bool {
+	return l.PlatformID == 0 && l.PlatformExternalID == ""
+}
+
+// lookupLabelIDByNameTx finds the row for a bare name: the provider label with
+// that name, preferably from the catalog, or the bare label when no provider
+// label or more than one has it.
+func lookupLabelIDByNameTx(ctx context.Context, tx *sql.Tx, repoID int64, name string) (int64, bool, error) {
+	var id, matches int64
 	err := tx.QueryRowContext(ctx, `
-		SELECT id FROM forge_labels
-		WHERE repo_id = ? AND name = ? AND platform_id IS NULL AND platform_external_id = ''`,
+		SELECT MIN(id), COUNT(*) FROM forge_labels
+		WHERE repo_id = ? AND name = ? AND `+namedLabelSQL+`
+		GROUP BY catalog_present
+		ORDER BY catalog_present DESC
+		LIMIT 1`,
+		repoID, name,
+	).Scan(&id, &matches)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	if matches == 1 {
+		return id, true, nil
+	}
+	err = tx.QueryRowContext(ctx,
+		`SELECT id FROM forge_labels WHERE repo_id = ? AND name = ? AND `+bareLabelSQL,
 		repoID, name,
 	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -380,28 +406,47 @@ func lookupLabelIDWithoutProviderIDTx(ctx context.Context, tx *sql.Tx, repoID in
 	return id, true, nil
 }
 
-// lookupProviderLabelIDByNameTx finds the one label with a provider ID that name
-// can mean. A label in the catalog comes before one the catalog never listed. A
-// label that left the catalog no longer has the name, and a name that two such
-// labels share identifies neither.
-func lookupProviderLabelIDByNameTx(ctx context.Context, tx *sql.Tx, repoID int64, name string) (int64, bool, error) {
-	var id, matches int64
-	err := tx.QueryRowContext(ctx, `
-		SELECT MIN(id), COUNT(*) FROM forge_labels
-		WHERE repo_id = ? AND name = ? AND (platform_id IS NOT NULL OR platform_external_id <> '')
-		  AND (catalog_present = 1 OR catalog_seen_at IS NULL)
-		GROUP BY catalog_present
-		ORDER BY catalog_present DESC
-		LIMIT 1`,
-		repoID, name,
-	).Scan(&id, &matches)
-	if errors.Is(err, sql.ErrNoRows) || matches > 1 {
-		return 0, false, nil
-	}
+// resolvableBareLabelsTx returns, by name, the stored bare labels that writing
+// labels can resolve. Exactly one label in the write must have the name, and no
+// provider label may have it yet: otherwise the bare name was already ambiguous
+// when it was stored, and only reading the item again can tell what it means.
+// Call it before the write changes any name.
+func resolvableBareLabelsTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Label) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, name FROM forge_labels AS bare
+		WHERE repo_id = ? AND `+bareLabelSQL+`
+		  AND NOT EXISTS (
+			SELECT 1 FROM forge_labels
+			WHERE repo_id = bare.repo_id AND name = bare.name AND `+namedLabelSQL+`
+		  )`, repoID)
 	if err != nil {
-		return 0, false, err
+		return nil, fmt.Errorf("list labels known by name: %w", err)
 	}
-	return id, true, nil
+	defer rows.Close()
+	resolvable := map[string]int64{}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan label known by name: %w", err)
+		}
+		resolvable[name] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list labels known by name: %w", err)
+	}
+	owners := make(map[string]Label, len(labels))
+	for _, label := range labels {
+		if label.isBare() {
+			continue
+		}
+		owner, ok := owners[label.Name]
+		if ok && (owner.PlatformID != label.PlatformID || owner.PlatformExternalID != label.PlatformExternalID) {
+			delete(resolvable, label.Name)
+		}
+		owners[label.Name] = label
+	}
+	return resolvable, nil
 }
 
 func mergeLabelRowAssociationsTx(ctx context.Context, tx *sql.Tx, fromLabelID, toLabelID int64) error {
@@ -551,25 +596,10 @@ func lookupLabelIDByPlatformExternalIDTx(
 	return id, true, nil
 }
 
-// labelIDForUpsertTx finds the row of label by its provider IDs. The name counts
-// only when the label or the row has no provider ID. sharedName reports that
-// another label in the same write has this name, so the name identifies neither.
-func labelIDForUpsertTx(ctx context.Context, tx *sql.Tx, repoID int64, label Label, sharedName bool) (int64, bool, error) {
-	nameID, foundByName, err := lookupLabelIDWithoutProviderIDTx(ctx, tx, repoID, label.Name)
-	if err != nil {
-		return 0, false, fmt.Errorf("lookup label %s by name: %w", label.Name, err)
-	}
-	if label.PlatformID == 0 && label.PlatformExternalID == "" {
-		id, found, err := lookupProviderLabelIDByNameTx(ctx, tx, repoID, label.Name)
-		if err != nil {
-			return 0, false, fmt.Errorf("lookup provider label %s by name: %w", label.Name, err)
-		}
-		if found {
-			return id, true, nil
-		}
-		return nameID, foundByName, nil
-	}
-	id, found, err := lookupLabelIDByPlatformExternalIDTx(ctx, tx, repoID, label.PlatformExternalID)
+// lookupLabelIDByProviderIDsTx finds the row of a provider label. Two rows that
+// each hold only one of its two IDs are the same label, so it joins them.
+func lookupLabelIDByProviderIDsTx(ctx context.Context, tx *sql.Tx, repoID int64, label Label) (int64, bool, error) {
+	externalID, foundByExternalID, err := lookupLabelIDByPlatformExternalIDTx(ctx, tx, repoID, label.PlatformExternalID)
 	if err != nil {
 		return 0, false, fmt.Errorf("lookup label %s by platform external id: %w", label.Name, err)
 	}
@@ -577,31 +607,54 @@ func labelIDForUpsertTx(ctx context.Context, tx *sql.Tx, repoID int64, label Lab
 	if err != nil {
 		return 0, false, fmt.Errorf("lookup label %s by platform id: %w", label.Name, err)
 	}
-	if found && foundByPlatform && id != platformID {
+	if !foundByExternalID {
+		return platformID, foundByPlatform, nil
+	}
+	if !foundByPlatform || platformID == externalID {
+		return externalID, true, nil
+	}
+	var halves bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT (SELECT platform_id IS NULL FROM forge_labels WHERE id = ?)
+		   AND (SELECT platform_external_id = '' FROM forge_labels WHERE id = ?)`,
+		externalID, platformID,
+	).Scan(&halves); err != nil {
+		return 0, false, fmt.Errorf("compare rows of label %s: %w", label.Name, err)
+	}
+	if !halves {
 		return 0, false, fmt.Errorf("label %s in repo %d matches different rows by external id and platform id", label.Name, repoID)
 	}
-	if !found {
-		id, found = platformID, foundByPlatform
+	if err := mergeLabelRowAssociationsTx(ctx, tx, platformID, externalID); err != nil {
+		return 0, false, fmt.Errorf("join rows of label %s: %w", label.Name, err)
 	}
-	if !foundByName || sharedName {
+	return externalID, true, nil
+}
+
+// labelIDForUpsertTx finds the row to write label to. A provider label takes
+// over the bare label with its name when resolvable has it.
+func labelIDForUpsertTx(
+	ctx context.Context, tx *sql.Tx, repoID int64, label Label, resolvable map[string]int64,
+) (int64, bool, error) {
+	if label.isBare() {
+		id, found, err := lookupLabelIDByNameTx(ctx, tx, repoID, label.Name)
+		if err != nil {
+			return 0, false, fmt.Errorf("lookup label %s by name: %w", label.Name, err)
+		}
 		return id, found, nil
 	}
-	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM forge_labels
-			WHERE repo_id = ? AND name = ? AND catalog_present = 1 AND id NOT IN (?, ?)
-		)`,
-		repoID, label.Name, id, nameID,
-	).Scan(&sharedName); err != nil {
-		return 0, false, fmt.Errorf("check label name %s: %w", label.Name, err)
+	id, found, err := lookupLabelIDByProviderIDsTx(ctx, tx, repoID, label)
+	if err != nil {
+		return 0, false, err
 	}
-	if sharedName {
+	bareID, ok := resolvable[label.Name]
+	if !ok {
 		return id, found, nil
 	}
+	delete(resolvable, label.Name)
 	if !found {
-		return nameID, true, nil
+		return bareID, true, nil
 	}
-	if err := mergeLabelRowAssociationsTx(ctx, tx, nameID, id); err != nil {
+	if err := mergeLabelRowAssociationsTx(ctx, tx, bareID, id); err != nil {
 		return 0, false, fmt.Errorf("merge label %s known by name: %w", label.Name, err)
 	}
 	return id, true, nil
@@ -639,18 +692,28 @@ func repoIDForMergeRequestTx(ctx context.Context, tx *sql.Tx, mrID int64) (int64
 
 // upsertLabelsTx returns the row ID of each label, in the order of labels.
 func upsertLabelsTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Label) ([]int64, error) {
-	named := make(map[string]int, len(labels))
-	for _, label := range labels {
-		named[label.Name]++
+	resolvable, err := resolvableBareLabelsTx(ctx, tx, repoID, labels)
+	if err != nil {
+		return nil, err
 	}
-	ids := make([]int64, 0, len(labels))
-	for _, label := range labels {
+	// Provider labels go first, so a bare name in the same write can find them.
+	order := make([]int, 0, len(labels))
+	for _, bare := range []bool{false, true} {
+		for i, label := range labels {
+			if label.isBare() == bare {
+				order = append(order, i)
+			}
+		}
+	}
+	ids := make([]int64, len(labels))
+	for _, i := range order {
+		label := labels[i]
 		catalogSeenAt := label.CatalogSeenAt
 		if label.CatalogPresent && catalogSeenAt == nil {
 			seenAt := label.UpdatedAt.UTC()
 			catalogSeenAt = &seenAt
 		}
-		id, found, err := labelIDForUpsertTx(ctx, tx, repoID, label, named[label.Name] > 1)
+		id, found, err := labelIDForUpsertTx(ctx, tx, repoID, label, resolvable)
 		if err != nil {
 			return nil, err
 		}
@@ -717,7 +780,7 @@ func upsertLabelsTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Labe
 				return nil, fmt.Errorf("update label %s: %w", label.Name, err)
 			}
 		}
-		ids = append(ids, id)
+		ids[i] = id
 	}
 	return ids, nil
 }
@@ -818,12 +881,6 @@ func (d *DB) ReplaceRepoLabelCatalog(ctx context.Context, repoID int64, labels [
 		if rowsAffected == 0 {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE forge_labels SET catalog_present = 0 WHERE repo_id = ?`,
-			repoID,
-		); err != nil {
-			return fmt.Errorf("clear label catalog: %w", err)
-		}
 		for i := range labels {
 			labels[i].CatalogPresent = true
 			labels[i].CatalogSeenAt = &syncedAt
@@ -831,8 +888,20 @@ func (d *DB) ReplaceRepoLabelCatalog(ctx context.Context, repoID int64, labels [
 				labels[i].UpdatedAt = syncedAt
 			}
 		}
-		if _, err := upsertLabelsTx(ctx, tx, repoID, labels); err != nil {
+		ids, err := upsertLabelsTx(ctx, tx, repoID, labels)
+		if err != nil {
 			return err
+		}
+		listed, err := json.Marshal(ids)
+		if err != nil {
+			return fmt.Errorf("encode label catalog: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE forge_labels SET catalog_present = 0
+			WHERE repo_id = ? AND catalog_present = 1 AND id NOT IN (SELECT value FROM json_each(?))`,
+			repoID, string(listed),
+		); err != nil {
+			return fmt.Errorf("clear label catalog: %w", err)
 		}
 		return nil
 	})

@@ -95,15 +95,17 @@ function lineNumberForSide(line: DiffLine, side: "left" | "right"): number | und
   return side === "left" ? line.old_num : line.new_num;
 }
 
-function pathMatches(thread: ReviewThread, filePath: string, oldPath: string): boolean {
-  return (
-    thread.path === filePath ||
-    thread.path === oldPath ||
-    (!!thread.old_path && !!oldPath && thread.old_path === oldPath)
-  );
+function oldPathMatches(thread: ReviewThread, oldPath: string): boolean {
+  return thread.path === oldPath || (!!thread.old_path && !!oldPath && thread.old_path === oldPath);
 }
 
-export function reviewThreadContext(diff: DiffResult | null | undefined, thread: ReviewThread): ReviewThreadContext {
+// A diff of a single commit or a commit range carries no pull request head, so
+// callers pass the current one for it.
+export function reviewThreadContext(
+  diff: DiffResult | null | undefined,
+  thread: ReviewThread,
+  currentHeadSHA?: string,
+): ReviewThreadContext {
   const fallback: ReviewThreadContext = {
     path: thread.path,
     lineLabel: reviewThreadLineLabel(thread),
@@ -111,8 +113,13 @@ export function reviewThreadContext(diff: DiffResult | null | undefined, thread:
     outdated: true,
   };
   if (!diff) return fallback;
+  if (reviewThreadSnapshotState(thread, diff.diff_head_sha || currentHeadSHA) === "stale") return fallback;
 
-  const file = diff.files.find((item) => pathMatches(thread, item.path, item.old_path));
+  // Git reports the source of a copy as its old path, so an old path can also
+  // match the copy.
+  const file =
+    diff.files.find((item) => item.path === thread.path) ??
+    diff.files.find((item) => oldPathMatches(thread, item.old_path));
   if (!file || file.is_binary) return fallback;
 
   const side = reviewThreadTargetSide(thread);

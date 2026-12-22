@@ -3921,6 +3921,39 @@ describe("EventTimeline", () => {
     expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
   });
 
+  it.each([
+    ["the loaded diff", "newer-head", ""],
+    ["the pull request when a single commit is loaded", undefined, "newer-head"],
+  ])("does not show newer code under a comment older than the head of %s", (_name, diffHead, currentHeadSHA) => {
+    const loaded = makeDiffStore().getDiff() as DiffResult;
+    const diff = makeDiffStore({
+      getDiff: () => ({ ...loaded, ...(diffHead !== undefined && { diff_head_sha: diffHead }) }),
+    });
+
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({
+            diff_thread: { ...makeReviewThreadEvent().diff_thread!, diff_head_sha: "reviewed-head" },
+          }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        currentHeadSHA,
+      },
+      context: new Map([
+        [STORES_KEY, { diff, diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false } }],
+      ]),
+    });
+
+    expect(screen.getByText("Outdated")).toBeTruthy();
+    expect(container.querySelector(".thread-code")).toBeNull();
+  });
+
   it("marks review thread context outdated when the line is absent from the loaded diff", () => {
     const diff = makeDiffStore({
       getDiff: () => ({

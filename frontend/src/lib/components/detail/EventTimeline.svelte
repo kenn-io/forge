@@ -1793,7 +1793,7 @@
       {#if !nested && reviewThread}
         <DiffReviewThreadSnippet
           thread={reviewThread.thread}
-          context={diff ? reviewThreadContext(diff, reviewThread.thread) : null}
+          context={diff ? reviewThreadContext(diff, reviewThread.thread, currentHeadSHA) : null}
           canResolve={reviewThread.thread.can_resolve && canResolveReviewThreads && diffReviewDraft != null}
           onchanged={refreshAfterThreadChange}
           jumpToDiff={jumpToReviewThread
@@ -1872,7 +1872,7 @@
                     {@const blockKey = suggestionKey(event, block)}
                     <ReviewSuggestionBlock
                       thread={reviewThread.thread}
-                      context={suggestionDiff ? reviewThreadContext(suggestionDiff, reviewThread.thread) : reviewThreadContext(null, reviewThread.thread)}
+                      context={reviewThreadContext(suggestionDiff, reviewThread.thread, currentHeadSHA)}
                       replacement={block.replacement}
                       {currentHeadSHA}
                       applying={applyingSuggestionKey === blockKey}

@@ -84,4 +84,45 @@ describe("reviewThreadContext", () => {
     expect(context.outdated).toBe(true);
     expect(context.lines).toHaveLength(0);
   });
+
+  it.each([
+    ["shows the code for the reviewed head", "reviewed-head", "reviewed-head", undefined, false],
+    ["hides newer code from an older comment", "reviewed-head", "newer-head", undefined, true],
+    ["keeps the code when the comment has no head", undefined, "newer-head", undefined, false],
+    ["keeps the code when no diff head is known", "reviewed-head", undefined, undefined, false],
+    ["uses the pull request head when the diff has none", "reviewed-head", undefined, "newer-head", true],
+    ["prefers the head of the shown diff", "reviewed-head", "reviewed-head", "newer-head", false],
+  ] as const)("%s", (_name, threadHead, diffHead, currentHead, outdated) => {
+    const diff = makeDiff();
+    if (diffHead !== undefined) diff.diff_head_sha = diffHead;
+    const thread = makeThread({
+      path: "src/new.ts",
+      ...(threadHead !== undefined && { diff_head_sha: threadHead }),
+    });
+
+    const context = reviewThreadContext(diff, thread, currentHead);
+
+    expect(context.outdated).toBe(outdated);
+    expect(context.lines.map((line) => line.content)).toEqual(outdated ? [] : ["new line"]);
+  });
+
+  it.each([
+    ["its own file when a copy comes first", "source.txt", ["alpha.txt", "source.txt"], "source.txt"],
+    ["its own file when a copy comes last", "source.txt", ["source.txt", "zulu.txt"], "source.txt"],
+    ["the renamed file when its own path is gone", "source.txt", ["renamed.txt"], "renamed.txt"],
+  ] as const)("shows code from %s", (_name, path, files, expected) => {
+    const diff = makeDiff();
+    const [template] = diff.files;
+    diff.files = files.map((file) => ({
+      ...template!,
+      path: file,
+      old_path: "source.txt",
+      hunks: [{ ...template!.hunks[0]!, lines: [{ type: "add", content: `line of ${file}`, new_num: 2 }] }],
+    }));
+
+    const context = reviewThreadContext(diff, makeThread({ path }));
+
+    expect(context.path).toBe(expected);
+    expect(context.lines.map((line) => line.content)).toEqual([`line of ${expected}`]);
+  });
 });

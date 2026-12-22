@@ -68,6 +68,29 @@ describe("CIStatus", () => {
     expect(screen.getByTestId("ci-chip").getAttribute("aria-label")).toBe("CI: 1 pending check, 1 passed check");
   });
 
+  it("shows CI as pending beside its passed checks when only the status is pending", () => {
+    render(CIStatus, {
+      props: {
+        ...chipBaseProps,
+        status: "pending",
+        checksJSON: JSON.stringify([mkCheck({ name: "build" })]),
+        expanded: true,
+      },
+    });
+
+    expect(screen.getByTestId("ci-token-pending").textContent.trim()).toBe("");
+    expect(screen.getByTestId("ci-token-passed").textContent.trim()).toBe("1");
+    expect(screen.getByTestId("ci-chip").getAttribute("aria-label")).toBe("CI: pending, 1 passed check");
+    expect(screen.getByTestId("ci-section-passed").textContent).toContain("build");
+  });
+
+  it("shows CI as pending when no check has reported", () => {
+    render(CIStatus, { props: { ...chipBaseProps, status: "pending", checksJSON: "" } });
+
+    expect(screen.getByTestId("ci-token-pending")).toBeTruthy();
+    expect(screen.getByTestId("ci-chip").getAttribute("aria-label")).toBe("CI: pending");
+  });
+
   it("lists a run that failed before creating a check as failed, linked to the run", () => {
     render(CIStatus, {
       props: {

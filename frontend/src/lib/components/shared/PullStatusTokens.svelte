@@ -118,7 +118,7 @@
     <CircleAlertIcon size={10} strokeWidth={2.5} />
   </span>
   <span class="kit-sr-only">CI unavailable: {ciError}</span>
-{:else if bucketed.all.length > 0}
+{:else if bucketed.all.length > 0 || bucketed.pendingOverall}
   <span class="ci" aria-hidden="true">
     <CITokenCluster {bucketed} size="compact" pendingStyle="static" />
   </span>

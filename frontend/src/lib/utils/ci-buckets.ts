@@ -31,6 +31,8 @@ export interface CIBucketedChecks {
   skipped: CICheck[];
   unknown: CICheck[];
   all: CICheck[];
+  /** CI as a whole is pending although no single check is. */
+  pendingOverall: boolean;
   longestCompletedDurationSeconds: number | undefined;
 }
 
@@ -47,13 +49,14 @@ const ARIA_ORDER: LabeledBucket[] = [
 export function composeAriaLabel(bucketed: CIBucketedChecks): string {
   const parts = ARIA_ORDER.map(({ key, singular, plural }) => {
     const n = bucketed[key].length;
+    if (key === "pending" && bucketed.pendingOverall) return "pending";
     if (n === 0) return null;
     return `${n} ${n === 1 ? singular : plural}`;
   }).filter((p): p is string => p !== null);
   return parts.length === 0 ? "CI: no checks" : `CI: ${parts.join(", ")}`;
 }
 
-export function bucketCIChecks(checks: CICheck[]): CIBucketedChecks {
+export function bucketCIChecks(checks: CICheck[], statusPending = false): CIBucketedChecks {
   const result: CIBucketedChecks = {
     failed: [],
     pending: [],
@@ -61,6 +64,7 @@ export function bucketCIChecks(checks: CICheck[]): CIBucketedChecks {
     skipped: [],
     unknown: [],
     all: checks,
+    pendingOverall: false,
     longestCompletedDurationSeconds: undefined,
   };
   let longest: number | undefined;
@@ -77,6 +81,7 @@ export function bucketCIChecks(checks: CICheck[]): CIBucketedChecks {
       }
     }
   }
+  result.pendingOverall = statusPending && result.pending.length === 0;
   result.longestCompletedDurationSeconds = longest;
   return result;
 }

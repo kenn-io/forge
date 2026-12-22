@@ -135,6 +135,21 @@ describe("PullItem CI cluster", () => {
     expect(document.querySelector("[data-testid^='ci-token-']")).toBeNull();
   });
 
+  it.each([
+    {
+      name: "every check passed",
+      checks: [{ name: "build", status: "completed", conclusion: "success" }],
+      passed: "1",
+      label: "CI: pending, 1 passed check",
+    },
+    { name: "no check reported", checks: [], passed: undefined, label: "CI: pending" },
+  ])("shows CI as pending when its status is pending and $name", ({ checks, passed, label }) => {
+    renderItem(mkPR({ CIStatus: "pending", CIChecksJSON: JSON.stringify(checks) }));
+    expect(document.querySelector("[data-testid='ci-token-pending']")?.textContent.trim()).toBe("");
+    expect(document.querySelector("[data-testid='ci-token-passed']")?.textContent.trim()).toBe(passed);
+    expect(document.body.textContent).toContain(label);
+  });
+
   it("hides cluster when CIStatus is set but CIChecksJSON is empty", () => {
     renderItem(mkPR({ CIStatus: "success", CIChecksJSON: "" }));
     expect(document.querySelector("[data-testid^='ci-token-']")).toBeNull();

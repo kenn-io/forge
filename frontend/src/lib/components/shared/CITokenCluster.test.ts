@@ -27,6 +27,7 @@ function bucketed(
     skipped,
     unknown,
     all: [...failed, ...pending, ...unknown, ...passed, ...skipped],
+    pendingOverall: false,
     longestCompletedDurationSeconds: undefined,
   };
 }

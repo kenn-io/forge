@@ -108,10 +108,12 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 			UserName: "merge-admin",
 			FullName: "Merge Admin",
 		},
+		MergedCommitID: new("cccccccccccccccccccccccccccccccccccccccc"),
 	}, &mergeable, metrics)
 	assert.Equal(4, pr.Index)
 	assert.Equal("alice", pr.User.UserName)
 	assert.Equal("merge-admin", pr.MergedBy.UserName)
+	assert.Equal("cccccccccccccccccccccccccccccccccccccccc", pr.MergeCommitSHA)
 	assert.Equal("open", pr.State)
 	assert.True(pr.IsLocked)
 	assert.False(pr.Draft)
@@ -143,6 +145,7 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 		Index: 5,
 	}, nil, gitealike.PullRequestMetrics{})
 	assert.Empty(unmergedPR.MergedBy.UserName)
+	assert.Empty(unmergedPR.MergeCommitSHA)
 
 	issue := convertIssue(&forgejosdk.Issue{
 		ID:          7,

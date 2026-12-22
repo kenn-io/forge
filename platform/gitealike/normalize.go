@@ -102,6 +102,7 @@ func NormalizePullRequest(repo platform.RepoRef, pr PullRequestDTO) platform.Mer
 		LastActivityAt:     pr.Updated.UTC(),
 		MergedAt:           timePtrUTC(pr.MergedAt),
 		MergedBy:           pr.MergedBy.UserName,
+		MergeCommitSHA:     pr.MergeCommitSHA,
 		ClosedAt:           timePtrUTC(pr.Closed),
 		Labels:             NormalizeLabels(repo, pr.Labels),
 		Assignees:          userDTONames(pr.Assignees),

@@ -669,7 +669,7 @@ func TestNormalizeMergeRequestDiscussions(t *testing.T) {
 
 	events := NormalizeMergeRequestDiscussions(repo, 7, "", discussions)
 
-	// Positioned diff notes are synced through review-thread reads, not timeline comments.
+	// The root of a diff discussion is synced through review-thread reads, not timeline comments.
 	assert.Len(events, 3)
 
 	// Reply from first discussion

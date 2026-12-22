@@ -1727,6 +1727,85 @@ func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 	assert.Equal([]string{"unsent summary"}, summaries)
 }
 
+func TestAPIGitLabSentDiffReplySurvivesPublishAndSync(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	const discussionID = "0123456789abcdef0123456789abcdef01234567"
+	diffNote := func(id int, body string) string {
+		return fmt.Sprintf(`{"id": %d, "type": "DiffNote", "body": %q, "author": {"username": "ada"},
+			"system": false, "resolvable": true, "resolved": false,
+			"created_at": "2026-06-01T10:00:%02dZ", "updated_at": "2026-06-01T10:00:%02dZ",
+			"position": {"base_sha": "base", "start_sha": "merge-base", "head_sha": "gitlab-head", "position_type": "text",
+				"old_path": "src/main.go", "new_path": "src/main.go", "new_line": 41}}`, id, body, id-100, id-100)
+	}
+	reply := diffNote(102, "done")
+	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.EscapedPath() {
+		case "POST /api/v4/projects/4242/merge_requests/7/discussions/" + discussionID + "/notes",
+			"PUT /api/v4/projects/4242/merge_requests/7/notes/102":
+			writeRawJSONForTest(w, reply)
+		case "POST /api/v4/projects/4242/merge_requests/7/notes":
+			writeRawJSONForTest(w, `{"id": 103, "body": "review summary"}`)
+		case "DELETE /api/v4/projects/4242/merge_requests/7/notes/102":
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /api/v4/projects/4242/merge_requests/7/discussions":
+			writeRawJSONForTest(w, `[{"id": "`+discussionID+`", "individual_note": false, "notes": [`+
+				diffNote(101, "please rename this")+`,`+reply+`]}]`)
+		case "GET /api/v4/projects/4242/merge_requests/7/commits":
+			writeRawJSONForTest(w, `[]`)
+		case "GET /api/v4/projects/4242/merge_requests/7":
+			writeRawJSONForTest(w, `{"id": 7001, "iid": 7, "project_id": 4242, "title": "GitLab provider MR", "state": "opened",
+				"web_url": "https://gitlab.example.com/group/project/-/merge_requests/7", "author": {"username": "ada"},
+				"source_branch": "feature/gitlab", "target_branch": "main",
+				"created_at": "2026-06-01T09:00:00Z", "updated_at": "2026-06-01T12:00:00Z"}`)
+		case "GET /api/v4/projects/4242":
+			writeRawJSONForTest(w, `{"id": 4242, "path": "project", "path_with_namespace": "group/project",
+				"web_url": "https://gitlab.example.com/group/project", "default_branch": "main"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gitlabServer.Close()
+
+	now := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, now)
+	require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "merge-base"))
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7"
+	replyRR := testutil.DoJSON(t, srv, http.MethodPost,
+		basePath+"/discussions/"+discussionID+"/reply", map[string]string{"body": "done"})
+	require.Equal(http.StatusCreated, replyRR.Code, replyRR.Body.String())
+	sent, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(sent, 1)
+
+	for _, refresh := range []struct {
+		path string
+		body any
+	}{
+		{"/review-draft/publish", map[string]string{"action": "comment", "body": "review summary"}},
+		{"/sync", nil},
+	} {
+		refreshRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+refresh.path, refresh.body)
+		require.Equal(http.StatusOK, refreshRR.Code, refreshRR.Body.String())
+		events, err := database.ListMREvents(ctx, mr.ID)
+		require.NoError(err)
+		require.Len(events, 2, refresh.path)
+		assert.Equal(sent[0], events[0], refresh.path)
+		assert.Equal("101", events[1].PlatformExternalID, refresh.path)
+	}
+
+	editRR := testutil.DoJSON(t, srv, http.MethodPatch, basePath+"/comments/102", map[string]string{"body": "done"})
+	assert.Equal(http.StatusOK, editRR.Code, editRR.Body.String())
+	deleteRR := testutil.DoJSON(t, srv, http.MethodDelete, basePath+"/comments/102", nil)
+	assert.Equal(http.StatusNoContent, deleteRR.Code, deleteRR.Body.String())
+}
+
 func setupActualGitLabReviewServer(
 	t *testing.T,
 	gitlabServerURL string,

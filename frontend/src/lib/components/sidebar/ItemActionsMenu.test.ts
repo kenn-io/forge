@@ -33,6 +33,7 @@ describe("ItemActionsMenu with a mixed selection", () => {
   const getRepo = vi.fn();
   const getRepoOnHost = vi.fn();
   const listRepoLabels = vi.fn();
+  const getWorkspace = vi.fn();
 
   beforeEach(() => {
     globalThis.fetch = createMockApiFetch().fetch;
@@ -40,6 +41,7 @@ describe("ItemActionsMenu with a mixed selection", () => {
     mergePullOnHost.mockReset().mockResolvedValue({ merged: true, sha: "", message: "" });
     approvePullWorkflows.mockReset().mockResolvedValue({ status: "approved_workflows", approved_count: 1 });
     approvePullWorkflowsOnHost.mockReset().mockResolvedValue({ status: "approved_workflows", approved_count: 1 });
+    getWorkspace.mockReset();
     // The two repositories share only rebase merges.
     getRepo
       .mockReset()
@@ -60,6 +62,7 @@ describe("ItemActionsMenu with a mixed selection", () => {
         client: makeGeneratedClient({
           PullRequestsService: { mergePull, mergePullOnHost, approvePullWorkflows, approvePullWorkflowsOnHost },
           RepositoriesService: { getRepo, getRepoOnHost, listRepoLabels },
+          WorkspacesService: { getWorkspace },
         }),
         anchor: { x: 10, y: 10 },
         returnFocus: undefined,
@@ -136,6 +139,128 @@ describe("ItemActionsMenu with a mixed selection", () => {
 
     response.resolve({ merged: true, sha: "abc", message: "" });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  function pullWithWorkspace(number: number): ListItemTarget {
+    return {
+      kind: "pull",
+      item: { ...pullOnGitHub, Number: number, workspace: { id: `ws-${number}`, status: "ready" } },
+    };
+  }
+
+  async function openBulkMerge(count: number) {
+    await fireEvent.click(screen.getByRole("menuitem", { name: `Merge ${count} PRs...` }));
+    const dialog = within(await screen.findByRole("dialog", { name: `Merge ${count} PRs?` }));
+    const confirm = dialog.getByRole("button", { name: `Merge ${count} PRs` });
+    await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+    return {
+      dialog,
+      confirm,
+      checkbox: dialog.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspaces after merge" }),
+    };
+  }
+
+  const deletedWorkspaces = () =>
+    Object.fromEntries(mergePull.mock.calls.map((call) => [call[0].number, call[1].delete_workspace_id]));
+
+  it("deletes only the workspaces known to hold nothing their pull request lacks", async () => {
+    const notFound = { type: "about:blank", title: "Not found", status: 404, code: "notFound" as const };
+    getWorkspace.mockImplementation(({ id }: { id: string }) => {
+      if (id === "ws-42") return Promise.resolve({ commits_not_in_pr_head: 0 });
+      if (id === "ws-43") return Promise.resolve({ commits_not_in_pr_head: 2 });
+      // A workspace that is not ready reports no count.
+      if (id === "ws-44") return Promise.resolve({});
+      if (id === "ws-45") {
+        return Promise.reject(new GeneratedProblemResponse(notFound, Response.json(notFound, { status: 404 })));
+      }
+      return new Promise(() => {});
+    });
+    renderMenu([42, 43, 44, 45, 46].map(pullWithWorkspace));
+
+    const { dialog, confirm, checkbox } = await openBulkMerge(5);
+    await waitFor(() => expect(checkbox.checked).toBe(true));
+    await waitFor(() =>
+      expect(dialog.getAllByRole("status").map((note) => note.textContent?.trim())).toEqual([
+        "Keeps acme/widgets#43: 2 commits in this workspace aren't in the pull request",
+        "Keeps acme/widgets#44, acme/widgets#45, acme/widgets#46: commits not checked",
+      ]),
+    );
+    expect(getWorkspace.mock.calls[0]?.slice(0, 2)).toEqual([
+      { id: "ws-42" },
+      { pr_head: pullOnGitHub.platform_head_sha },
+    ]);
+    await fireEvent.click(confirm);
+
+    await waitFor(() => expect(mergePull).toHaveBeenCalledTimes(5));
+    expect(deletedWorkspaces()).toEqual({
+      42: "ws-42",
+      43: undefined,
+      44: undefined,
+      45: undefined,
+      46: undefined,
+    });
+  });
+
+  it("keeps every workspace when the counts arrive after the merge was confirmed", async () => {
+    const count = Promise.withResolvers<{ commits_not_in_pr_head: number }>();
+    getWorkspace.mockReturnValue(count.promise);
+    renderMenu([42, 43].map(pullWithWorkspace));
+
+    const { confirm, checkbox } = await openBulkMerge(2);
+    expect(checkbox.checked).toBe(false);
+    expect(checkbox.disabled).toBe(true);
+    await fireEvent.click(confirm);
+    count.resolve({ commits_not_in_pr_head: 0 });
+
+    await waitFor(() => expect(mergePull).toHaveBeenCalledTimes(2));
+    expect(deletedWorkspaces()).toEqual({ 42: undefined, 43: undefined });
+  });
+
+  it("keeps the workspaces the user unticked when another count arrives", async () => {
+    const late = Promise.withResolvers<{ commits_not_in_pr_head: number }>();
+    getWorkspace.mockImplementation(({ id }: { id: string }) =>
+      id === "ws-42" ? Promise.resolve({ commits_not_in_pr_head: 0 }) : late.promise,
+    );
+    renderMenu([42, 43].map(pullWithWorkspace));
+
+    const { dialog, confirm, checkbox } = await openBulkMerge(2);
+    await waitFor(() => expect(checkbox.checked).toBe(true));
+    await fireEvent.click(checkbox);
+    late.resolve({ commits_not_in_pr_head: 0 });
+    await waitFor(() => expect(dialog.queryByRole("status")).toBeNull());
+    expect(checkbox.checked).toBe(false);
+    await fireEvent.click(confirm);
+
+    await waitFor(() => expect(mergePull).toHaveBeenCalledTimes(2));
+    expect(deletedWorkspaces()).toEqual({ 42: undefined, 43: undefined });
+  });
+
+  // Forge ignores a second request while its own merge waits for CI, so the
+  // dialog could not keep a promise about that pull request's workspace.
+  it("leaves out a pull request that Forge already merges after CI", async () => {
+    getWorkspace.mockResolvedValue({ commits_not_in_pr_head: 2 });
+    const waiting = pullWithWorkspace(43);
+    Object.assign(waiting.item, { CIStatus: "pending", deferred_merge_pending: true });
+    renderMenu([pullWithWorkspace(42), waiting]);
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Merge 1 of 2 PRs..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge 1 PR?" });
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toContain("2 commits"));
+    expect(dialog.textContent).not.toContain("#43");
+  });
+
+  it.each([
+    { state: "Forge's merge waits for CI", row: { CIStatus: "pending" }, reason: "Merges after CI" },
+    // The provider's auto-merge takes the workspace choice of a repeated request.
+    { state: "auto-merge is on", row: { CIStatus: "pending", auto_merge_enabled: true }, reason: null },
+    // With CI done the merge runs now and replaces the one that waited.
+    { state: "CI has finished", row: { CIStatus: "success", CIChecksJSON: "[]" }, reason: null },
+  ])("offers a merge again only when it takes effect: $state", ({ row, reason }) => {
+    renderMenu([{ kind: "pull", item: { ...pullOnGitHub, deferred_merge_pending: true, ...row } }]);
+
+    const merge = screen.getByRole("menuitem", { name: /^Merge PR/ });
+    expect(merge.getAttribute("aria-disabled") === "true" || merge.hasAttribute("disabled")).toBe(reason !== null);
+    if (reason) expect(merge.textContent).toContain(reason);
   });
 
   it("says when a repository's merge settings could not load instead of loading forever", async () => {

@@ -19,13 +19,10 @@ const testACPIdleTimeout = 300 * time.Millisecond
 
 // idleACPChat launches a chat whose owner parks it after testACPIdleTimeout
 // and returns the manager, the chat, its fixture directory, and its exits.
-func idleACPChat(t *testing.T, noLoad bool) (*Manager, SessionInfo, string, chan SessionInfo) {
+func idleACPChat(t *testing.T) (*Manager, SessionInfo, string, chan SessionInfo) {
 	t.Helper()
 	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
 	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	if noLoad {
-		t.Setenv("KENN_FORGE_ACP_NO_LOAD", "1")
-	}
 	dir := t.TempDir()
 	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
@@ -61,19 +58,12 @@ func fixturePID(t *testing.T, dir, name string) int {
 // An idle chat nobody views parks itself: the agent stops, the chat is not an
 // exit, and restoring it loads the saved session with its transcript.
 func TestACPOwnerParksIdleUnviewedChat(t *testing.T) {
-	manager, info, dir, exits := idleACPChat(t, false)
+	manager, info, dir, exits := idleACPChat(t)
 	chat, err := manager.ACP("workspace", info.Key)
 	require.NoError(t, err)
-	// A browser viewing the chat keeps it running however long it idles.
-	_, unsubscribe := chat.Subscribe()
 	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "remember", ID: "kept"}))
 	require.Eventually(t, func() bool { state := publishedACPState(t, chat); return !state.Busy && len(state.Messages) == 2 }, 5*time.Second, 10*time.Millisecond)
 	pid := agentPID(t, dir)
-	time.Sleep(4 * testACPIdleTimeout) //nolint:kennlint // sleeptest: the owner must stay up for several idle timeouts while viewed
-	_, err = manager.ACP("workspace", info.Key)
-	require.NoError(t, err, "a viewed chat must keep running")
-	require.True(t, processAlive(pid))
-	unsubscribe()
 
 	var parked SessionInfo
 	require.Eventually(t, func() bool {
@@ -113,25 +103,32 @@ func TestACPOwnerParksIdleUnviewedChat(t *testing.T) {
 	assert.Equal("session/new\nsession/load\n", string(sessions))
 }
 
-// Chats that cannot be parked without losing something keep running: an
-// agent without session loading, and a turn waiting for a permission.
-func TestACPOwnerKeepsChatsThatCannotPark(t *testing.T) {
+// A chat parks only once parking it loses nothing and nobody views it.
+func TestACPParkIfIdleKeepsChatsInUse(t *testing.T) {
+	now := time.Now()
 	for _, tc := range []struct {
-		name   string
-		noLoad bool
-		prompt string
+		name string
+		use  func(*ACP)
 	}{
-		{name: "no session load", noLoad: true, prompt: "remember"},
-		{name: "pending permission", prompt: "permission"},
+		{name: "no session load", use: func(a *ACP) { a.loadSession = false }},
+		{name: "running turn", use: func(a *ACP) { a.state.Busy = true }},
+		{name: "queued prompt", use: func(a *ACP) { a.state.Queue = []ACPQueuedPrompt{{}} }},
+		{name: "pending permission", use: func(a *ACP) { a.state.Permissions = []ACPPermission{{}} }},
+		{name: "pending question", use: func(a *ACP) { a.state.Elicitations = []ACPElicitation{{}} }},
+		{name: "open in a browser", use: func(a *ACP) { a.viewing() }},
+		{name: "just closed in a browser", use: func(a *ACP) { a.viewedAt = now }},
+		{name: "just used", use: func(a *ACP) { a.usedAt = now }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			manager, info, dir, exits := idleACPChat(t, tc.noLoad)
-			chat, err := manager.ACP("workspace", info.Key)
-			require.NoError(t, err)
-			require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: tc.prompt}))
-			time.Sleep(4 * testACPIdleTimeout) //nolint:kennlint // sleeptest: the owner must stay up for several idle timeouts
-			assert.Empty(t, exits, "the chat must keep running")
-			require.True(t, processAlive(agentPID(t, dir)))
+			agent := &ACP{
+				state:       ACPState{Connected: true},
+				loadSession: true,
+				recordPath:  filepath.Join(t.TempDir(), "session.json"),
+				subscribers: make(map[chan struct{}]struct{}),
+			}
+			tc.use(agent)
+			assert.False(t, agent.parkIfIdle(now, time.Minute))
+			assert.True(t, agent.state.Connected)
 		})
 	}
 }
@@ -139,7 +136,7 @@ func TestACPOwnerKeepsChatsThatCannotPark(t *testing.T) {
 // An owner whose state directory was removed can never be reached again, so
 // it stops its agent even while a turn waits.
 func TestACPOwnerStopsWhenItsStateIsRemoved(t *testing.T) {
-	manager, info, dir, _ := idleACPChat(t, false)
+	manager, info, dir, _ := idleACPChat(t)
 	chat, err := manager.ACP("workspace", info.Key)
 	require.NoError(t, err)
 	_, unsubscribe := chat.Subscribe()

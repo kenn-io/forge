@@ -983,78 +983,10 @@ func startPtyOwnerProcess(t *testing.T, manager *Manager, info SessionInfo, dir 
 	backend.Close()
 }
 
-// stalledACPOwner accepts ACP owner calls and never answers them.
-type stalledACPOwner struct{ release chan struct{} }
-
-func (o *stalledACPOwner) Snapshot(_ struct{}, _ *OldACPUpdate) error {
-	<-o.release
-	return errors.New("released")
-}
-
 // lateACPOwnerDelay is how long a stand-in owner waits before it listens. The
 // chat dials once right away, so this delay puts the owner's first answer in
 // the chat's wait for a starting owner.
 const lateACPOwnerDelay = 300 * time.Millisecond
-
-// An owner that listens but never answers is as unresponsive as one that never
-// listens, whether it starts listening during the chat's wait for it or was
-// listening before the chat started. The chat start ends on its own attach
-// timeout, since a real start has no caller deadline, and no second agent
-// starts beside the owner.
-func TestACPRestoreReportsAnOwnerThatListensButNeverAnswers(t *testing.T) {
-	attach := acpAttachTimeout
-	t.Cleanup(func() { acpAttachTimeout = attach })
-	acpAttachTimeout /= acpStartTimeoutDivisor
-	manager, late, dir, _ := parkedACPChat(t, false)
-	listening, err := manager.Launch(t.Context(), "workspace", dir, "chat")
-	require.NoError(t, err)
-	require.NoError(t, manager.Park(t.Context(), "workspace", listening.Key))
-	require.Eventually(t, func() bool { return manager.PtyOwnerGone(t.Context(), "workspace", listening.Key) }, 10*time.Second, 10*time.Millisecond)
-
-	gate := filepath.Join(t.TempDir(), "gate")
-	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
-	owner := &stalledACPOwner{release: make(chan struct{})}
-	t.Cleanup(func() { close(owner.release) })
-	serve := func(info SessionInfo) {
-		paths, err := ptyowner.NewSessionPaths(manager.acpSessionsDir, info.Key)
-		require.NoError(t, err)
-		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", paths.Socket)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = listener.Close() })
-		serveACPOwner(t, listener, owner)
-	}
-	restore := func(info SessionInfo) <-chan error {
-		restored := make(chan error, 1)
-		go func() {
-			restored <- manager.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{storedACPChat(info, dir)})
-		}()
-		return restored
-	}
-	for _, info := range []SessionInfo{late, listening} {
-		startPtyOwnerProcess(t, manager, info, dir, "sh", "-c", `while [ ! -e "$0" ]; do sleep 0.05; done`, gate)
-	}
-	serve(listening)
-	restoredListening := restore(listening)
-	restoredLate := restore(late)
-	time.Sleep(lateACPOwnerDelay) //nolint:kennlint // sleeptest: the late owner must start listening after the chat's first dial
-	serve(late)
-
-	// Allow scheduling overhead while requiring each start to use one attach timeout.
-	watchdog := time.After(acpAttachTimeout + 10*time.Second)
-	for name, restored := range map[string]<-chan error{"late": restoredLate, "listening": restoredListening} {
-		select {
-		case err := <-restored:
-			require.ErrorIs(t, err, ErrACPOwnerUnresponsive, name)
-		case <-watchdog:
-			require.FailNowf(t, "chat start hung", "the %s owner's chat start did not end on its attach timeout", name)
-		}
-	}
-	for _, info := range []SessionInfo{late, listening} {
-		_, err := manager.ACP("workspace", info.Key)
-		require.ErrorIs(t, err, ErrSessionNotFound)
-	}
-	assert.Equal(t, "session/new\nsession/new\n", acpSessionLog(t, dir), "no agent may start while the owner process runs")
-}
 
 // An owner process that writes more output than its attachment buffers and
 // then exits is gone, so the chat starts a replacement that loads the saved

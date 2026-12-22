@@ -1869,7 +1869,7 @@ components:
       additionalProperties: false
       properties:
         branch:
-          description: Current local branch. Omitted for detached HEAD or unavailable observations.
+          description: Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
           type: string
         head:
           type: string

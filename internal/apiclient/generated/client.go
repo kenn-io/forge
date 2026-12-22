@@ -72208,7 +72208,7 @@ type Capabilities struct {
 }
 
 type ChangeObservation struct {
-	// Branch Current local branch. Omitted for detached HEAD or unavailable observations.
+	// Branch Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
 	Branch     *string   `json:"branch,omitempty"`
 	Head       *string   `json:"head,omitempty"`
 	ObservedAt time.Time `json:"observed_at"`

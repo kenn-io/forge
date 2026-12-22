@@ -183,7 +183,9 @@ describe("StatusBar Activity counts", () => {
 
   it.each(["parents", "events"])("marks activity totals as incomplete when %s are capped", (kind) => {
     activityState.viewMode = kind === "parents" ? "threaded" : "flat";
-    activityState.items = Array.from({ length: 200 }, (_, index) => activityItem(index < 100 ? "pr" : "issue", index + 1));
+    activityState.items = Array.from({ length: 200 }, (_, index) =>
+      activityItem(index < 100 ? "pr" : "issue", index + 1),
+    );
     activityState.itemActivity = Array.from({ length: 200 }, (_, index) =>
       parentSubject(index < 100 ? "pr" : "issue", index + 1),
     );

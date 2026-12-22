@@ -86,21 +86,17 @@ describe("reviewThreadContext", () => {
   });
 
   it.each([
-    ["shows the code for the reviewed head", "reviewed-head", "reviewed-head", undefined, false],
-    ["hides newer code from an older comment", "reviewed-head", "newer-head", undefined, true],
-    ["keeps the code when the comment has no head", undefined, "newer-head", undefined, false],
-    ["keeps the code when no diff head is known", "reviewed-head", undefined, undefined, false],
-    ["uses the pull request head when the diff has none", "reviewed-head", undefined, "newer-head", true],
-    ["prefers the head of the shown diff", "reviewed-head", "reviewed-head", "newer-head", false],
-  ] as const)("%s", (_name, threadHead, diffHead, currentHead, outdated) => {
-    const diff = makeDiff();
-    if (diffHead !== undefined) diff.diff_head_sha = diffHead;
+    ["shows the code for the reviewed head", "reviewed-head", "reviewed-head", false],
+    ["hides newer code from an older comment", "reviewed-head", "newer-head", true],
+    ["keeps the code when the comment has no head", undefined, "newer-head", false],
+  ] as const)("%s", (_name, threadHead, diffHead, outdated) => {
+    const diff = { ...makeDiff(), diff_head_sha: diffHead };
     const thread = makeThread({
       path: "src/new.ts",
       ...(threadHead !== undefined && { diff_head_sha: threadHead }),
     });
 
-    const context = reviewThreadContext(diff, thread, currentHead);
+    const context = reviewThreadContext(diff, thread);
 
     expect(context.outdated).toBe(outdated);
     expect(context.lines.map((line) => line.content)).toEqual(outdated ? [] : ["new line"]);

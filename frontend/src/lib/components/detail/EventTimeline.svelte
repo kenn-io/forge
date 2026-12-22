@@ -168,7 +168,12 @@
   );
   const diffStore = stores?.diff;
   const diffReviewDraft = stores?.diffReviewDraft;
-  const diff = $derived(diffStore?.getDiff() ?? null);
+  // A diff of selected commits has their lines but names the head of the whole
+  // pull request, so its line numbers cannot place a comment.
+  const diffScopeKind = $derived(
+    diffStore && "getScope" in diffStore ? diffStore.getScope().kind : "head",
+  );
+  const diff = $derived(diffScopeKind === "head" ? (diffStore?.getDiff() ?? null) : null);
   // The cached diff can predate the current PR head (the store skips
   // reloads for the same route). A preview built from that diff would
   // show stale surrounding code for a suggestion applied to the newer
@@ -1793,7 +1798,7 @@
       {#if !nested && reviewThread}
         <DiffReviewThreadSnippet
           thread={reviewThread.thread}
-          context={diff ? reviewThreadContext(diff, reviewThread.thread, currentHeadSHA) : null}
+          context={diff ? reviewThreadContext(diff, reviewThread.thread) : null}
           canResolve={reviewThread.thread.can_resolve && canResolveReviewThreads && diffReviewDraft != null}
           onchanged={refreshAfterThreadChange}
           jumpToDiff={jumpToReviewThread
@@ -1872,7 +1877,7 @@
                     {@const blockKey = suggestionKey(event, block)}
                     <ReviewSuggestionBlock
                       thread={reviewThread.thread}
-                      context={reviewThreadContext(suggestionDiff, reviewThread.thread, currentHeadSHA)}
+                      context={reviewThreadContext(suggestionDiff, reviewThread.thread)}
                       replacement={block.replacement}
                       {currentHeadSHA}
                       applying={applyingSuggestionKey === blockKey}

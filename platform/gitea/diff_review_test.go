@@ -54,7 +54,7 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 				w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/repos/acme/widgets/pulls/42/reviews?page=2&limit=100>; rel="next"`, server.URL))
 				assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
 					"id": 99, "state": "COMMENT", "submitted_at": created.Format(time.RFC3339),
-					"user": map[string]any{"login": "reviewer-one"},
+					"commit_id": "reviewed-head", "user": map[string]any{"login": "reviewer-one"},
 				}}))
 			case "2":
 				assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
@@ -70,7 +70,7 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 					"id": 101, "body": "first inline note",
 					"html_url": "https://gitea.test/acme/widgets/pulls/42#issuecomment-101",
 					"user":     map[string]any{"login": "reviewer-one"}, "pull_request_review_id": 99,
-					"path": "src/main.go", "commit_id": "head-sha", "position": 7,
+					"path": "src/main.go", "commit_id": "blamed-commit", "position": 7,
 					"created_at": created.Format(time.RFC3339), "updated_at": created.Add(time.Minute).Format(time.RFC3339),
 				},
 				{
@@ -115,8 +115,8 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 	assert.Equal(7, *threads[0].Range.NewLine)
 	assert.Nil(threads[0].Range.OldLine)
 	assert.Equal("add", threads[0].Range.LineType)
-	assert.Equal("head-sha", threads[0].Range.DiffHeadSHA)
-	assert.Equal("head-sha", threads[0].Range.CommitSHA)
+	assert.Equal("reviewed-head", threads[0].Range.DiffHeadSHA)
+	assert.Equal("blamed-commit", threads[0].Range.CommitSHA)
 	assert.Equal(created, threads[0].CreatedAt)
 	assert.Equal(created.Add(time.Minute), threads[0].UpdatedAt)
 	assert.Equal("102", threads[1].ProviderCommentID)

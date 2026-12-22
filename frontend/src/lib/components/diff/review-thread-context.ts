@@ -99,13 +99,7 @@ function oldPathMatches(thread: ReviewThread, oldPath: string): boolean {
   return thread.path === oldPath || (!!thread.old_path && !!oldPath && thread.old_path === oldPath);
 }
 
-// A diff of a single commit or a commit range carries no pull request head, so
-// callers pass the current one for it.
-export function reviewThreadContext(
-  diff: DiffResult | null | undefined,
-  thread: ReviewThread,
-  currentHeadSHA?: string,
-): ReviewThreadContext {
+export function reviewThreadContext(diff: DiffResult | null | undefined, thread: ReviewThread): ReviewThreadContext {
   const fallback: ReviewThreadContext = {
     path: thread.path,
     lineLabel: reviewThreadLineLabel(thread),
@@ -113,7 +107,7 @@ export function reviewThreadContext(
     outdated: true,
   };
   if (!diff) return fallback;
-  if (reviewThreadSnapshotState(thread, diff.diff_head_sha || currentHeadSHA) === "stale") return fallback;
+  if (reviewThreadSnapshotState(thread, diff.diff_head_sha) === "stale") return fallback;
 
   // Git reports the source of a copy as its old path, so an old path can also
   // match the copy.

@@ -155,13 +155,15 @@ func giteaReviewThread(
 		AuthorLogin:       convertUser(comment.Reviewer).UserName,
 		DirectURL:         comment.HTMLURL,
 		Range: platform.DiffReviewLineRange{
-			Path:        comment.Path,
-			Side:        side,
-			Line:        line,
-			OldLine:     oldLine,
-			NewLine:     newLine,
-			LineType:    lineType,
-			DiffHeadSHA: comment.CommitID,
+			Path:     comment.Path,
+			Side:     side,
+			Line:     line,
+			OldLine:  oldLine,
+			NewLine:  newLine,
+			LineType: lineType,
+			// The comment's own commit is often the one that last changed the
+			// line, found by blame. The review names the head it was made on.
+			DiffHeadSHA: review.CommitID,
 			CommitSHA:   comment.CommitID,
 		},
 		Resolved:   resolved,

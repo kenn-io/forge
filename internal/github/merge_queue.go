@@ -71,9 +71,11 @@ type gqlPullRequestMergeQueueQuery struct {
 						CreatedAt    time.Time
 						Reason       string
 						BeforeCommit *struct {
+							ID                string
 							StatusCheckRollup *struct {
 								Contexts struct {
-									Nodes []platformgithub.GraphQLCheckContext
+									Nodes    []platformgithub.GraphQLCheckContext
+									PageInfo platformgithub.GraphQLPageInfo
 								} `graphql:"contexts(first: 100)"`
 							}
 						}
@@ -82,6 +84,45 @@ type gqlPullRequestMergeQueueQuery struct {
 			} `graphql:"latestQueueEvent: timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, PULL_REQUEST_COMMIT])"`
 		} `graphql:"pullRequest(number: $number)"`
 	} `graphql:"repository(owner: $owner, name: $name)"`
+}
+
+// gqlMergeGroupCheckPageQuery reads one more page of the checks on a merge
+// group commit.
+type gqlMergeGroupCheckPageQuery struct {
+	Node *struct {
+		Commit struct {
+			StatusCheckRollup *struct {
+				Contexts struct {
+					Nodes    []platformgithub.GraphQLCheckContext
+					PageInfo platformgithub.GraphQLPageInfo
+				} `graphql:"contexts(first: 100, after: $cursor)"`
+			}
+		} `graphql:"... on Commit"`
+	} `graphql:"node(id: $id)"`
+}
+
+// fetchRemainingMergeGroupChecks reads the checks on a merge group commit
+// after startAfter, one request per 100 checks.
+func (g *GraphQLFetcher) fetchRemainingMergeGroupChecks(
+	ctx context.Context, commitID, startAfter string,
+) ([]platformgithub.GraphQLCheckContext, error) {
+	return fetchAllPages(ctx, func(
+		ctx context.Context, cursor *string,
+	) ([]platformgithub.GraphQLCheckContext, platformgithub.GraphQLPageInfo, error) {
+		var q gqlMergeGroupCheckPageQuery
+		if err := g.client.Query(ctx, &q, map[string]any{
+			"id":           githubv4.ID(commitID),
+			"cursor":       commentVisibilityCursor(nonEmptyCursor(startAfter), cursor),
+			"workflowRuns": githubv4.Boolean(false),
+		}); err != nil {
+			return nil, platformgithub.GraphQLPageInfo{}, err
+		}
+		if q.Node == nil || q.Node.Commit.StatusCheckRollup == nil {
+			return nil, platformgithub.GraphQLPageInfo{}, errors.New("merge group commit has no checks")
+		}
+		contexts := q.Node.Commit.StatusCheckRollup.Contexts
+		return contexts.Nodes, contexts.PageInfo, nil
+	})
 }
 
 // mergeGroupFailedChecks returns the checks and statuses that did not pass
@@ -176,7 +217,21 @@ func (g *GraphQLFetcher) FetchPullRequestMergeQueue(
 			state.RemovedAt = new(event.CreatedAt.UTC())
 			state.RemovalReason = event.Reason
 			if commit := event.BeforeCommit; commit != nil && commit.StatusCheckRollup != nil {
-				state.RemovalFailedChecks = mergeGroupFailedChecks(commit.StatusCheckRollup.Contexts.Nodes)
+				contexts := commit.StatusCheckRollup.Contexts
+				checks := contexts.Nodes
+				if contexts.PageInfo.HasNextPage {
+					rest, err := g.fetchRemainingMergeGroupChecks(ctx, commit.ID, contexts.PageInfo.EndCursor)
+					if err != nil {
+						// A failed check may have passed on a rerun that was not
+						// read, so the removal is kept without naming any check.
+						logSyncFailure(ctx, slog.LevelWarn, "merge group checks read failed", err,
+							"repo", owner+"/"+name, "number", number)
+						checks = nil
+					} else {
+						checks = append(checks, rest...)
+					}
+				}
+				state.RemovalFailedChecks = mergeGroupFailedChecks(checks)
 			}
 		}
 	}
@@ -361,14 +416,21 @@ func (s *Syncer) refreshMergeQueueAfterDetailSync(
 // every time would cost a request per pull request on a queued branch.
 const mergeQueueBulkRecheck = time.Hour
 
+// mergeQueueBulkCheck is the base branch a bulk queue read was tried for, and
+// when.
+type mergeQueueBulkCheck struct {
+	baseBranch string
+	triedAt    time.Time
+}
+
 // refreshMergeQueueAfterBulkDetail checks a pull request's queue state after
 // bulk hydration marked its detail fresh. That postpones the scheduled detail
 // refresh, which is where a pull request enqueued without a relay hint is
-// otherwise noticed. A pull request read, or tried, within
+// otherwise noticed. A pull request read, or tried, for baseBranch within
 // mergeQueueBulkRecheck is skipped, on top of the usual due rules, so reads
 // that keep failing do not cost a request per pull request on every pass.
 func (s *Syncer) refreshMergeQueueAfterBulkDetail(
-	ctx context.Context, repo RepoRef, repoID int64, number int,
+	ctx context.Context, repo RepoRef, repoID int64, number int, baseBranch string,
 ) {
 	if repo.Archived || IsArchiveSyncBudgetContext(ctx) {
 		return
@@ -378,16 +440,16 @@ func (s *Syncer) refreshMergeQueueAfterBulkDetail(
 		return
 	}
 	now := s.now()
-	if stored != nil && now.Sub(stored.ObservedAt) < mergeQueueBulkRecheck {
+	if stored != nil && stored.BaseBranch == baseBranch && now.Sub(stored.ObservedAt) < mergeQueueBulkRecheck {
 		return
 	}
 	key := mergeQueueRepoKey(repo) + "\x00" + strconv.Itoa(number)
-	if triedAt, ok := s.mergeQueueBulkChecked.Load(key); ok {
-		if when, _ := triedAt.(time.Time); now.Sub(when) < mergeQueueBulkRecheck {
+	if last, ok := s.mergeQueueBulkChecked.Load(key); ok {
+		if check, _ := last.(mergeQueueBulkCheck); check.baseBranch == baseBranch && now.Sub(check.triedAt) < mergeQueueBulkRecheck {
 			return
 		}
 	}
-	s.mergeQueueBulkChecked.Store(key, now)
+	s.mergeQueueBulkChecked.Store(key, mergeQueueBulkCheck{baseBranch: baseBranch, triedAt: now})
 	s.refreshPullRequestMergeQueueIfDue(ctx, repo, repoID, number)
 }
 

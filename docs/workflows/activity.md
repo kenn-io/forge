@@ -88,11 +88,6 @@ or share the link with another Forge user who has access to the same
 repositories. Refreshing the page preserves the selected time range and the
 **Open** state choice, even when they differ from the defaults in **Settings**.
 
-Filters a link doesn't name carry over from the tab's last Activity visit, so a
-label you excluded there can override the same label the link requires. Open the
-link in a new tab to use your **Settings** defaults for those filters instead,
-though your last Activity search still applies unless the link names one.
-
 ## Read an item without losing the queue
 
 Select a pull request or issue to open its detail beside Activity. You get the

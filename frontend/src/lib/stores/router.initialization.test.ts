@@ -106,11 +106,22 @@ describe("router initialization", () => {
     expect(new URLSearchParams(window.location.search).get("hide_merge_queued")).toBe(choice);
   });
 
+  it("opens an Activity link without the last visit's Starred filter or label exclusions", async () => {
+    window.sessionStorage.setItem("kenn-forge:last-activity-route", "/?starred=1&exclude_labels=docs");
+
+    await importRouterAt("/?labels=docs&labels=bug");
+
+    expect([...new URLSearchParams(window.location.search)]).toEqual([
+      ["labels", "docs"],
+      ["labels", "bug"],
+    ]);
+  });
+
   it("restores stored Activity filters when a base-path URL only sets the view", async () => {
     window.__BASE_PATH__ = "/kenn-forge/";
     window.sessionStorage.setItem(
       "kenn-forge:last-activity-route",
-      "/?view=flat&item_types=pr&event_types=comment,review,force_push&notif=0&hide_branch=1&author=Alice%20Smith&labels=docs&labels=bug",
+      "/?view=flat&item_types=pr&event_types=comment,review,force_push&notif=0&hide_branch=1&author=Alice%20Smith",
     );
 
     const router = await importRouterAt("/kenn-forge/?view=threaded");
@@ -123,7 +134,6 @@ describe("router initialization", () => {
     expect(restoredURL.searchParams.get("notif")).toBe("0");
     expect(restoredURL.searchParams.get("hide_branch")).toBe("1");
     expect(restoredURL.searchParams.get("author")).toBe("Alice Smith");
-    expect(restoredURL.searchParams.getAll("labels")).toEqual(["docs", "bug"]);
     expect(new URL(router.getLastActivityRoute(), "https://example.com").searchParams.get("view")).toBe("threaded");
   });
 

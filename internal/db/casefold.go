@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql/driver"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -56,15 +57,25 @@ type textContains func(exprs ...string) string
 
 // searchTermSQL returns how to look for term, ignoring case, and the value to bind. Its characters,
 // including % and _, match only themselves. LIKE ignores the case of ASCII letters only, but it is
-// much cheaper than calling Go for every row, so only a term with other characters folds the text.
+// much cheaper than calling Go, so only a term with other characters folds the text.
 func searchTermSQL(term string) (textContains, string) {
 	if isASCII(term) {
 		return func(exprs ...string) string {
 			return "(" + strings.Join(exprs, `) LIKE ? ESCAPE '\' OR (`) + `) LIKE ? ESCAPE '\'`
 		}, lowerLikePattern(likeEscaper.Replace(term))
 	}
+	folded := searchFold(term)
+	match := "instr(" + searchFoldSQLFunction + "(%[1]s), ?) > 0"
+	if !isASCII(folded) {
+		// ASCII text cannot contain such a term. It has as many bytes as characters, which SQLite
+		// can check without calling Go.
+		match = "CASE WHEN octet_length(%[1]s) = length(%[1]s) THEN 0 ELSE " + match + " END"
+	}
 	return func(exprs ...string) string {
-		fold := "instr(" + searchFoldSQLFunction + "("
-		return fold + strings.Join(exprs, "), ?) > 0 OR "+fold) + "), ?) > 0"
-	}, searchFold(term)
+		conds := make([]string, len(exprs))
+		for i, expr := range exprs {
+			conds[i] = fmt.Sprintf(match, expr)
+		}
+		return strings.Join(conds, " OR ")
+	}, folded
 }

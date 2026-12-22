@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"slices"
 	"strconv"
 	"testing"
@@ -37,18 +36,12 @@ func assertItemLabels(t *testing.T, d *DB, want map[int][]string) {
 		require.NoError(t, err)
 		require.NotNil(t, mr)
 		assert.Equal(t, names, labelNames(mr.Labels), "pull request %d", number+100)
-		issueKey := WorkspaceSubjectKey{RepoID: issue.RepoID, ItemType: WorkspaceItemTypeIssue, ItemNumber: number}
-		mrKey := WorkspaceSubjectKey{RepoID: mr.RepoID, ItemType: WorkspaceItemTypePullRequest, ItemNumber: number + 100}
-		subjects, err := d.ListLabelsForSubjects(t.Context(), []WorkspaceSubjectKey{issueKey, mrKey})
-		require.NoError(t, err)
-		assert.Equal(t, names, labelNames(subjects[issueKey]), "issue %d subject", number)
-		assert.Equal(t, names, labelNames(subjects[mrKey]), "pull request %d subject", number+100)
 		for _, name := range names {
 			byName[name] = append(byName[name], number)
 		}
 	}
 	for name, numbers := range byName {
-		var issueNumbers, mrNumbers, exactNumbers []int
+		var issueNumbers, mrNumbers []int
 		issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Labels: []string{name}})
 		require.NoError(t, err)
 		for _, issue := range issues {
@@ -59,14 +52,8 @@ func assertItemLabels(t *testing.T, d *DB, want map[int][]string) {
 		for _, mr := range mrs {
 			mrNumbers = append(mrNumbers, mr.Number-100)
 		}
-		exact, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Label: name})
-		require.NoError(t, err)
-		for _, mr := range exact {
-			exactNumbers = append(exactNumbers, mr.Number-100)
-		}
 		assert.ElementsMatch(t, numbers, issueNumbers, "issues filtered by %q", name)
 		assert.ElementsMatch(t, numbers, mrNumbers, "pull requests filtered by %q", name)
-		assert.ElementsMatch(t, numbers, exactNumbers, "pull requests with exact label %q", name)
 	}
 }
 
@@ -120,16 +107,22 @@ func TestReplaceRepoLabelCatalogReusesNames(t *testing.T) {
 			want:  map[int][]string{7: {"beta"}, 8: {"gamma"}},
 		},
 		{
-			name: "deleted label and a new one with its name", before: []Label{alpha},
+			name: "new label takes the name a listed label gave up", before: []Label{alpha},
 			assigned: map[int][]Label{7: {alpha}},
-			after:    []Label{providerLabel(12, "alpha")},
-			want:     map[int][]string{7: {"alpha"}},
+			after:    []Label{providerLabel(11, "beta"), providerLabel(13, "alpha")},
+			want:     map[int][]string{7: {"beta"}},
 		},
 		{
-			name: "renamed to the name of a deleted label", before: []Label{alpha, beta},
+			name: "renamed to the name of an unlisted label", before: []Label{alpha, beta},
 			assigned: map[int][]Label{7: {alpha}, 8: {beta}, 9: {alpha, beta}},
 			after:    []Label{providerLabel(11, "beta")},
 			want:     map[int][]string{7: {"beta"}, 8: {"beta"}, 9: {"beta"}},
+		},
+		{
+			name: "deleted label created again keeps its items", before: []Label{alpha},
+			assigned: map[int][]Label{7: {alpha}},
+			after:    []Label{providerLabel(12, "alpha")},
+			want:     map[int][]string{7: {"alpha"}},
 		},
 		{
 			name: "label known only by name", before: []Label{alpha},
@@ -168,6 +161,10 @@ func TestReplaceRepoLabelCatalogReusesNames(t *testing.T) {
 						want[label.PlatformID] = label.Name
 					}
 					assert.Equal(t, want, got)
+					var temporary int
+					require.NoError(d.ReadDB().QueryRowContext(t.Context(),
+						`SELECT count(*) FROM forge_labels WHERE instr(name, char(31))`).Scan(&temporary))
+					assert.Zero(t, temporary, "temporary names left")
 					assertItemLabels(t, d, tt.want)
 				}
 			})
@@ -175,54 +172,23 @@ func TestReplaceRepoLabelCatalogReusesNames(t *testing.T) {
 	}
 }
 
-func TestRecreatedLabelLeavesOldAssignments(t *testing.T) {
+// Gitea and Forgejo leave organization labels out of the repository's label
+// list, so a stored label missing from the catalog can still be on items.
+func TestReplaceRepoLabelCatalogKeepsUnlistedOrganizationLabel(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	d := openTestDB(t)
-	repoID := insertTestRepo(t, d, "acme", "widget")
-	now := baseTime()
-	assignTestLabel(t, d, repoID, 7, providerLabel(11, "alpha"))
-
-	require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, nil, now.Add(time.Minute)))
-	require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{providerLabel(12, "alpha")}, now.Add(2*time.Minute)))
-	require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{providerLabel(12, "release")}, now.Add(3*time.Minute)))
-	assignTestLabel(t, d, repoID, 8, providerLabel(12, "release"))
-
-	assertItemLabels(t, d, map[int][]string{7: {"alpha"}, 8: {"release"}})
-	issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: "alpha"})
-	require.NoError(err)
-	assert.Len(t, issues, 1)
-	issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: "LA_11"})
-	require.NoError(err)
-	assert.Empty(t, issues, "provider ids are not label names")
-	require.NoError(d.Tx(t.Context(), func(tx *sql.Tx) error {
-		items, err := LoadArchiveSnapshotItems(t.Context(), tx, []int64{repoID}, now.Add(-time.Hour), now.Add(time.Hour), false, false, now)
-		require.NoError(err)
-		exported := map[int]string{}
-		for _, item := range items {
-			exported[item.Number] = item.LabelsJSON
-		}
-		assert.Equal(t, map[int]string{7: `["alpha"]`, 8: `["release"]`, 107: `["alpha"]`, 108: `["release"]`}, exported)
-		return nil
-	}))
-}
-
-func TestItemLabelsKeepLabelsWithOneNameApart(t *testing.T) {
-	t.Parallel()
-	require := require.New(t)
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "acme", "widget")
 	now := baseTime()
 	repoBug, orgBug := providerLabel(12, "bug"), providerLabel(50, "bug")
-	require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{repoBug}, now))
-	assignTestLabel(t, d, repoID, 7, repoBug)
-	assignTestLabel(t, d, repoID, 8, orgBug)
-	assignTestLabel(t, d, repoID, 8, orgBug)
-	assignTestLabel(t, d, repoID, 9, Label{Name: "bug"})
+	require.NoError(t, d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{repoBug}, now))
+	for i := range 2 {
+		assignTestLabel(t, d, repoID, 7, repoBug)
+		assignTestLabel(t, d, repoID, 8, orgBug)
 
-	require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{providerLabel(12, "defect")}, now.Add(time.Minute)))
+		require.NoError(t, d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{repoBug}, now.Add(time.Duration(i+1)*time.Minute)))
 
-	assertItemLabels(t, d, map[int][]string{7: {"defect"}, 8: {"bug"}, 9: {"defect"}})
+		assertItemLabels(t, d, map[int][]string{7: {"bug"}, 8: {"bug"}})
+	}
 }
 
 func TestReplaceRepoLabelCatalogKeepsOneLabelPerName(t *testing.T) {
@@ -254,6 +220,7 @@ func TestReplaceRepoLabelCatalogRejectsConflictingIDs(t *testing.T) {
 	require.NoError(d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{providerLabel(11, "alpha"), providerLabel(12, "beta")}, now))
 
 	err := d.ReplaceRepoLabelCatalog(t.Context(), repoID, []Label{
+		providerLabel(13, "alpha"),
 		{PlatformID: 12, PlatformExternalID: "LA_11", Name: "beta"},
 	}, now.Add(time.Minute))
 

@@ -75,9 +75,9 @@ func listSearchCondition(alias, search string) (string, []any) {
 				SELECT 1
 				FROM forge_merge_request_labels mrl
 				JOIN forge_labels l ON l.id = mrl.label_id
-				WHERE mrl.merge_request_id = %s.id AND %s LIKE ?
+				WHERE mrl.merge_request_id = %s.id AND l.name LIKE ?
 			)`,
-			alias, labelNameSQL,
+			alias,
 		)
 	case "i":
 		labelCondition = fmt.Sprintf(
@@ -85,9 +85,9 @@ func listSearchCondition(alias, search string) (string, []any) {
 				SELECT 1
 				FROM forge_issue_labels il
 				JOIN forge_labels l ON l.id = il.label_id
-				WHERE il.issue_id = %s.id AND %s LIKE ?
+				WHERE il.issue_id = %s.id AND l.name LIKE ?
 			)`,
-			alias, labelNameSQL,
+			alias,
 		)
 	}
 	termCondition := fmt.Sprintf(
@@ -378,61 +378,16 @@ func lookupLabelIDByNameTx(ctx context.Context, tx *sql.Tx, repoID int64, name s
 	return id, true, nil
 }
 
-func labelIdentityTx(ctx context.Context, tx *sql.Tx, labelID int64) (Label, error) {
-	var label Label
+func labelPlatformIDTx(ctx context.Context, tx *sql.Tx, labelID int64) (sql.NullInt64, error) {
+	var platformID sql.NullInt64
 	err := tx.QueryRowContext(ctx,
-		`SELECT name, COALESCE(platform_id, 0), platform_external_id FROM forge_labels WHERE id = ?`,
+		`SELECT platform_id FROM forge_labels WHERE id = ?`,
 		labelID,
-	).Scan(&label.Name, &label.PlatformID, &label.PlatformExternalID)
-	return label, err
-}
-
-// supersededLabelMark ends the readable part of a stored label name. Storage
-// allows one row per name in a repository, but a deleted label can still be on
-// items after a new label took its name, and some providers let two labels share
-// a name. The row that does not own the name stores the mark and its provider id
-// behind it. Read item labels through labelNameSQL or appendItemLabel.
-const supersededLabelMark = "\x1f"
-
-// labelNameSQL is the readable name of the label aliased l.
-const labelNameSQL = `substr(l.name, 1, instr(l.name || char(31), char(31)) - 1)`
-
-func supersededLabelName(label Label) string {
-	id := label.PlatformExternalID
-	if id == "" {
-		id = strconv.FormatInt(label.PlatformID, 10)
+	).Scan(&platformID)
+	if err != nil {
+		return sql.NullInt64{}, err
 	}
-	return label.Name + supersededLabelMark + id
-}
-
-// appendItemLabel adds a label scanned in stored name order, with its readable
-// name, unless the item already shows that name.
-func appendItemLabel(labels []Label, label Label) []Label {
-	label.Name, _, _ = strings.Cut(label.Name, supersededLabelMark)
-	if len(labels) > 0 && labels[len(labels)-1].Name == label.Name {
-		return labels
-	}
-	return append(labels, label)
-}
-
-// differentLabels reports whether the provider ids known for both labels prove
-// that they are not the same label.
-func differentLabels(a, b Label) bool {
-	bothPlatform := a.PlatformID != 0 && b.PlatformID != 0
-	bothExternal := a.PlatformExternalID != "" && b.PlatformExternalID != ""
-	if bothPlatform && a.PlatformID == b.PlatformID || bothExternal && a.PlatformExternalID == b.PlatformExternalID {
-		return false
-	}
-	return bothPlatform || bothExternal
-}
-
-func supersedeLabelTx(ctx context.Context, tx *sql.Tx, labelID int64, label Label) error {
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE forge_labels SET name = ? WHERE id = ?`, supersededLabelName(label), labelID,
-	); err != nil {
-		return fmt.Errorf("release label name %s: %w", label.Name, err)
-	}
-	return nil
+	return platformID, nil
 }
 
 func mergeLabelRowAssociationsTx(ctx context.Context, tx *sql.Tx, fromLabelID, toLabelID int64) error {
@@ -582,59 +537,58 @@ func lookupLabelIDByPlatformExternalIDTx(
 	return id, true, nil
 }
 
-// labelIDForUpsertTx finds the row of label and the name to store for it.
-func labelIDForUpsertTx(ctx context.Context, tx *sql.Tx, repoID int64, label Label) (int64, string, bool, error) {
-	id, found, err := lookupLabelIDByPlatformExternalIDTx(ctx, tx, repoID, label.PlatformExternalID)
+func labelIDForUpsertTx(ctx context.Context, tx *sql.Tx, repoID int64, label Label) (int64, bool, error) {
+	externalID, foundByExternalID, err := lookupLabelIDByPlatformExternalIDTx(ctx, tx, repoID, label.PlatformExternalID)
 	if err != nil {
-		return 0, "", false, fmt.Errorf("lookup label %s by platform external id: %w", label.Name, err)
+		return 0, false, fmt.Errorf("lookup label %s by platform external id: %w", label.Name, err)
 	}
 	platformID, foundByPlatform, err := lookupLabelIDByPlatformIDTx(ctx, tx, repoID, label.PlatformID)
 	if err != nil {
-		return 0, "", false, fmt.Errorf("lookup label %s by platform id: %w", label.Name, err)
-	}
-	if found && foundByPlatform && id != platformID {
-		return 0, "", false, fmt.Errorf("label %s in repo %d matches different rows by external id and platform id", label.Name, repoID)
-	}
-	if !found {
-		id, found = platformID, foundByPlatform
+		return 0, false, fmt.Errorf("lookup label %s by platform id: %w", label.Name, err)
 	}
 	nameID, foundByName, err := lookupLabelIDByNameTx(ctx, tx, repoID, label.Name)
 	if err != nil {
-		return 0, "", false, fmt.Errorf("lookup label %s by name: %w", label.Name, err)
+		return 0, false, fmt.Errorf("lookup label %s by name: %w", label.Name, err)
 	}
-	if !foundByName || found && nameID == id {
-		return id, label.Name, found, nil
-	}
-	named, err := labelIdentityTx(ctx, tx, nameID)
-	if err != nil {
-		return 0, "", false, fmt.Errorf("lookup label %s identity: %w", label.Name, err)
-	}
-	different := differentLabels(named, label)
-	if !found {
-		if different {
-			return 0, supersededLabelName(label), false, nil
+	if foundByExternalID {
+		if foundByPlatform && externalID != platformID {
+			return 0, false, fmt.Errorf("label %s in repo %d matches different rows by external id and platform id", label.Name, repoID)
 		}
-		return nameID, label.Name, true, nil
-	}
-	current, err := labelIdentityTx(ctx, tx, id)
-	if err != nil {
-		return 0, "", false, fmt.Errorf("lookup label %s identity: %w", label.Name, err)
-	}
-	switch {
-	case different && strings.HasPrefix(current.Name, label.Name+supersededLabelMark):
-		return id, current.Name, true, nil
-	case named.PlatformID != 0:
-		return 0, "", false, fmt.Errorf("label %s in repo %d matches different rows by name and provider id", label.Name, repoID)
-	case different:
-		if err := supersedeLabelTx(ctx, tx, nameID, named); err != nil {
-			return 0, "", false, err
+		if foundByName && externalID != nameID {
+			namePlatformID, err := labelPlatformIDTx(ctx, tx, nameID)
+			if err != nil {
+				return 0, false, fmt.Errorf("lookup label %s platform id: %w", label.Name, err)
+			}
+			if !namePlatformID.Valid {
+				if err := mergeLabelRowAssociationsTx(ctx, tx, nameID, externalID); err != nil {
+					return 0, false, fmt.Errorf("merge stale label %s into external id row: %w", label.Name, err)
+				}
+			} else {
+				return 0, false, fmt.Errorf("label %s in repo %d matches different rows by name and external id", label.Name, repoID)
+			}
 		}
-	default:
-		if err := mergeLabelRowAssociationsTx(ctx, tx, nameID, id); err != nil {
-			return 0, "", false, fmt.Errorf("merge stale label %s into provider row: %w", label.Name, err)
-		}
+		return externalID, true, nil
 	}
-	return id, label.Name, true, nil
+	if foundByPlatform && foundByName && platformID != nameID {
+		namePlatformID, err := labelPlatformIDTx(ctx, tx, nameID)
+		if err != nil {
+			return 0, false, fmt.Errorf("lookup label %s platform id: %w", label.Name, err)
+		}
+		if !namePlatformID.Valid {
+			if err := mergeLabelRowAssociationsTx(ctx, tx, nameID, platformID); err != nil {
+				return 0, false, fmt.Errorf("merge stale label %s into platform row: %w", label.Name, err)
+			}
+			return platformID, true, nil
+		}
+		return 0, false, fmt.Errorf("label %s in repo %d matches different rows by name and platform id", label.Name, repoID)
+	}
+	if foundByPlatform {
+		return platformID, true, nil
+	}
+	if foundByName {
+		return nameID, true, nil
+	}
+	return 0, false, nil
 }
 
 func repoIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64) (int64, error) {
@@ -675,7 +629,7 @@ func upsertLabelsTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Labe
 			seenAt := label.UpdatedAt.UTC()
 			catalogSeenAt = &seenAt
 		}
-		id, name, found, err := labelIDForUpsertTx(ctx, tx, repoID, label)
+		id, found, err := labelIDForUpsertTx(ctx, tx, repoID, label)
 		if err != nil {
 			return nil, err
 		}
@@ -688,7 +642,7 @@ func upsertLabelsTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Labe
 				)
 				VALUES (?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?)`,
 				repoID, label.PlatformID, label.PlatformExternalID,
-				name, label.Description, label.Color, label.IsDefault, label.UpdatedAt,
+				label.Name, label.Description, label.Color, label.IsDefault, label.UpdatedAt,
 				label.CatalogPresent, catalogSeenAt,
 			)
 			if err != nil {
@@ -731,7 +685,7 @@ func upsertLabelsTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Labe
 				    END
 				WHERE id = ?`,
 				label.PlatformID, label.PlatformExternalID,
-				catalogSeenAt, catalogSeenAt, label.UpdatedAt, name,
+				catalogSeenAt, catalogSeenAt, label.UpdatedAt, label.Name,
 				catalogSeenAt, catalogSeenAt, label.UpdatedAt, label.Description,
 				catalogSeenAt, catalogSeenAt, label.UpdatedAt, label.Color,
 				catalogSeenAt, catalogSeenAt, label.UpdatedAt, label.IsDefault,
@@ -857,7 +811,7 @@ func (d *DB) ReplaceRepoLabelCatalog(ctx context.Context, repoID int64, labels [
 			}
 		}
 		labels = lastLabelPerName(labels)
-		if err := releaseReusedLabelNamesTx(ctx, tx, repoID, labels); err != nil {
+		if err := freeCatalogLabelNamesTx(ctx, tx, repoID, labels); err != nil {
 			return err
 		}
 		if _, err := upsertLabelsTx(ctx, tx, repoID, labels); err != nil {
@@ -867,8 +821,8 @@ func (d *DB) ReplaceRepoLabelCatalog(ctx context.Context, repoID int64, labels [
 	})
 }
 
-// lastLabelPerName drops all but the last of the labels that share a name. The
-// catalog has one selectable label per name.
+// lastLabelPerName drops all but the last of the labels that share a name,
+// because the table has one row per name.
 func lastLabelPerName(labels []Label) []Label {
 	last := make(map[string]int, len(labels))
 	for i, label := range labels {
@@ -883,24 +837,47 @@ func lastLabelPerName(labels []Label) []Label {
 	return kept
 }
 
-// releaseReusedLabelNamesTx takes each catalog name from a row of another label,
-// so renames apply in any order and no label takes over another label's row.
-func releaseReusedLabelNamesTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Label) error {
-	for _, label := range labels {
-		id, found, err := lookupLabelIDByNameTx(ctx, tx, repoID, label.Name)
+// freeCatalogLabelNamesTx frees each catalog name that another row holds, so the
+// upsert can apply renames in any order. A row that the catalog lists gets a
+// temporary name, which the upsert replaces. A row that the catalog does not
+// list is merged into the label that now has its name. It is never deleted with
+// its assignments: Gitea and Forgejo leave organization labels out of the list.
+func freeCatalogLabelNamesTx(ctx context.Context, tx *sql.Tx, repoID int64, labels []Label) error {
+	rows := make([]int64, len(labels))
+	listed := make(map[int64]bool, len(labels))
+	for i, label := range labels {
+		platformID, foundByPlatform, err := lookupLabelIDByPlatformIDTx(ctx, tx, repoID, label.PlatformID)
+		if err != nil {
+			return fmt.Errorf("lookup label %s by platform id: %w", label.Name, err)
+		}
+		if foundByPlatform {
+			rows[i], listed[platformID] = platformID, true
+		}
+		externalID, foundByExternalID, err := lookupLabelIDByPlatformExternalIDTx(ctx, tx, repoID, label.PlatformExternalID)
+		if err != nil {
+			return fmt.Errorf("lookup label %s by platform external id: %w", label.Name, err)
+		}
+		if foundByExternalID {
+			rows[i], listed[externalID] = externalID, true
+		}
+	}
+	for i, label := range labels {
+		nameID, found, err := lookupLabelIDByNameTx(ctx, tx, repoID, label.Name)
 		if err != nil {
 			return fmt.Errorf("lookup label %s by name: %w", label.Name, err)
 		}
-		if !found {
+		if !found || nameID == rows[i] {
 			continue
 		}
-		named, err := labelIdentityTx(ctx, tx, id)
-		if err != nil {
-			return fmt.Errorf("lookup label %s identity: %w", label.Name, err)
-		}
-		if differentLabels(named, label) {
-			if err := supersedeLabelTx(ctx, tx, id, named); err != nil {
-				return err
+		if listed[nameID] {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE forge_labels SET name = char(31) || id WHERE id = ?`, nameID,
+			); err != nil {
+				return fmt.Errorf("free label name %s: %w", label.Name, err)
+			}
+		} else if rows[i] != 0 {
+			if err := mergeLabelRowAssociationsTx(ctx, tx, nameID, rows[i]); err != nil {
+				return fmt.Errorf("merge unlisted label %s: %w", label.Name, err)
 			}
 		}
 	}
@@ -1195,7 +1172,7 @@ func (d *DB) scanSubjectLabels(
 		if err := rows.Scan(&key.RepoID, &key.ItemNumber, &label.Name, &label.Description, &label.Color, &label.IsDefault); err != nil {
 			return fmt.Errorf("scan %s label: %w", itemType, err)
 		}
-		out[key] = appendItemLabel(out[key], label)
+		out[key] = append(out[key], label)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate %s labels: %w", itemType, err)
@@ -1230,7 +1207,7 @@ func (d *DB) loadLabelsForMergeRequests(ctx context.Context, ids []int64) (map[i
 		if err := rows.Scan(&ownerID, &label.ID, &label.RepoID, &label.PlatformID, &label.PlatformExternalID, &label.Name, &label.Description, &label.Color, &label.IsDefault, &label.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan merge request label: %w", err)
 		}
-		out[ownerID] = appendItemLabel(out[ownerID], label)
+		out[ownerID] = append(out[ownerID], label)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate merge request labels: %w", err)
@@ -1265,7 +1242,7 @@ func (d *DB) loadLabelsForIssues(ctx context.Context, ids []int64) (map[int64][]
 		if err := rows.Scan(&ownerID, &label.ID, &label.RepoID, &label.PlatformID, &label.PlatformExternalID, &label.Name, &label.Description, &label.Color, &label.IsDefault, &label.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan issue label: %w", err)
 		}
-		out[ownerID] = appendItemLabel(out[ownerID], label)
+		out[ownerID] = append(out[ownerID], label)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate issue labels: %w", err)
@@ -2291,7 +2268,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		conds = append(conds, `EXISTS (
 			SELECT 1 FROM forge_merge_request_labels mrl
 			JOIN forge_labels l ON l.id = mrl.label_id
-			WHERE mrl.merge_request_id = p.id AND `+labelNameSQL+` = ?
+			WHERE mrl.merge_request_id = p.id AND l.name = ?
 		)`)
 		args = append(args, opts.Label)
 	}

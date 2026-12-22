@@ -38,7 +38,7 @@ func labelConditions(itemType, idExpr string, names []string, args *[]any) []str
 	for _, name := range names {
 		conditions = append(conditions, `EXISTS (
 			SELECT 1 FROM `+table+` il JOIN forge_labels l ON l.id = il.label_id
-			WHERE il.`+column+` = `+idExpr+` AND `+casefoldSQLFunction+`(`+labelNameSQL+`) = `+casefoldSQLFunction+`(?)
+			WHERE il.`+column+` = `+idExpr+` AND `+casefoldSQLFunction+`(l.name) = `+casefoldSQLFunction+`(?)
 		)`)
 		*args = append(*args, name)
 	}

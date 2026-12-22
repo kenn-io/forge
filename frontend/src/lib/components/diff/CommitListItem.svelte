@@ -38,7 +38,7 @@
   class:commit-item--active={active}
   class:commit-item--stats={showStats}
   onclick={handleClick}
-  title={`${commit.message}\nAuthor: ${commit.author_name}${commit.committer_name ? `\nCommitter: ${commit.committer_name}` : ""}`}
+  title={`${commit.message}\nAuthor: ${commit.author_name}${commit.author_email ? ` <${commit.author_email}>` : ""}${commit.committer_name ? `\nCommitter: ${commit.committer_name} <${commit.committer_email ?? ""}>` : ""}`}
 >
   <StatusDot
     animated

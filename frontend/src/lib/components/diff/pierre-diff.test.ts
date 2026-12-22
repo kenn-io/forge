@@ -321,6 +321,32 @@ describe("Pierre diff parsing", () => {
     expect(full?.isPartial).toBe(false);
   });
 
+  it.each([
+    { name: "patch only", enableDemandContextExpansion: false },
+    { name: "sparse context", enableDemandContextExpansion: true },
+  ])("keeps one row per line when a line ending changes ($name)", ({ enableDemandContextExpansion }) => {
+    const file = makeFile("src/foo.ts", "-fixed\r\n+fixed");
+    file.patch = file.patch.replace(" line 1\n", " line 1\r\n");
+    file.hunks[0]!.lines = [
+      { type: "context", content: "line 1\r", old_num: 1, new_num: 1 },
+      { type: "delete", content: "fixed\r", old_num: 2 },
+      { type: "add", content: "fixed", new_num: 2 },
+    ];
+
+    const parsed = parsePierreFileDiff(file, { enableDemandContextExpansion });
+
+    expect(parsed?.deletionLines).toEqual(["line 1\r\n", "fixed\r\n"]);
+    expect(parsed?.additionLines).toEqual(["line 1\r\n", "fixed\n"]);
+    expect(parsed?.unifiedLineCount).toBe(3);
+  });
+
+  it("reads Git's octal path escapes", () => {
+    const file = makeFile("src/a\u2028b.ts", "-old line\n+new line");
+    file.patch = file.patch.replace(/([ab])\/src\/a\u2028b\.ts/g, '"$1/src/a\\342\\200\\250b.ts"');
+
+    expect(parsePierreFileDiff(file)?.name).toBe("src/a\u2028b.ts");
+  });
+
   it("falls back to patch-only parsing for huge sparse line ranges", () => {
     const parsed = parsePierreFileDiff(makeLargeLineFile(), {
       enableDemandContextExpansion: true,

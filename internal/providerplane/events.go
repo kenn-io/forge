@@ -110,11 +110,11 @@ func NewEventClient(options EventClientOptions) (*EventClient, error) {
 	}
 	retryDelay := options.RetryDelay
 	if retryDelay == nil {
-		retryDelay = jitteredEventRetryDelay
+		retryDelay = EventRetryDelay
 	}
 	wait := options.Wait
 	if wait == nil {
-		wait = waitForEventRetry
+		wait = WaitForEventRetry
 	}
 	return &EventClient{
 		client: options.Client, onEvent: options.OnEvent,
@@ -372,7 +372,9 @@ func (c *EventClient) reportLocked(connected bool) {
 	}
 }
 
-func jitteredEventRetryDelay(failureCount int) time.Duration {
+// EventRetryDelay returns the jittered wait before reconnecting an event
+// stream that has failed failureCount times in a row. It never exceeds four seconds.
+func EventRetryDelay(failureCount int) time.Duration {
 	return eventRetryDelayWithJitter(failureCount, rand.Int64N)
 }
 
@@ -399,7 +401,8 @@ func eventRetryDelayWithJitter(failureCount int, int64N func(int64) int64) time.
 	return jittered
 }
 
-func waitForEventRetry(ctx context.Context, delay time.Duration) error {
+// WaitForEventRetry waits for delay, or returns ctx's error if that ends first.
+func WaitForEventRetry(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {

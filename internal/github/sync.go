@@ -157,8 +157,9 @@ type Syncer struct {
 	// credential until mergeQueueReadRecheck passes.
 	mergeQueueReadDenied sync.Map
 	// mergeQueueBulkChecked records, per repository and pull request, when
-	// bulk hydration last tried to read its queue state, so a read that
-	// keeps failing waits out mergeQueueBulkRecheck like a successful one.
+	// and for which base branch bulk hydration last tried to read its queue
+	// state, so a read that keeps failing waits out mergeQueueBulkRecheck
+	// like a successful one.
 	mergeQueueBulkChecked sync.Map
 	onStatusChange        func(status *SyncStatus)
 	// onNotificationSyncComplete fires after each notification sync run

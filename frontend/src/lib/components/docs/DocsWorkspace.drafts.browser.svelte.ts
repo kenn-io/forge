@@ -1,0 +1,435 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "vitest-browser-svelte";
+
+import "../../../app.css";
+import type { DocsAPI } from "../../api/docs/api";
+import type { DocsRoute } from "../../api/docs/route";
+import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
+import { createMockDocsBackend } from "./docsTestBackend";
+import { flattenTreePaths } from "./folderTreePaths";
+
+const unsavedNotice = "Unsaved changes — Save or Cancel before navigating.";
+
+// Both folders hold a README.md, so a draft shown under or saved to the wrong
+// folder cannot be told apart by file name alone.
+function createBackend(notesBody = "Notes body."): DocsAPI {
+  return createMockDocsBackend({
+    folders: [
+      {
+        meta: { id: "notes", name: "Notes", path: "/mock/notes" },
+        files: { "README.md": notesBody, "inbox.md": "Inbox body." },
+      },
+      {
+        meta: { id: "engineering", name: "Engineering", path: "/mock/engineering" },
+        files: { "README.md": "Engineering body." },
+      },
+    ],
+  });
+}
+
+// Holds every write until the test settles it.
+function holdWrites(backend: DocsAPI) {
+  const pending: PromiseWithResolvers<void>[] = [];
+  const api: DocsAPI = {
+    ...backend,
+    async writeFile(folderID, path, content, signal) {
+      const gate = Promise.withResolvers<void>();
+      pending.push(gate);
+      await gate.promise;
+      await backend.writeFile(folderID, path, content, signal);
+    },
+  };
+  return { api, pending };
+}
+
+// Held writes whose response, and the read that confirms it, can fail.
+function failableSaves(backend: DocsAPI) {
+  const { api: held, pending } = holdWrites(backend);
+  const network = { responsesLost: false, readsFail: false };
+  const api: DocsAPI = {
+    ...held,
+    async writeFile(...args) {
+      await held.writeFile(...args);
+      if (network.responsesLost) throw new Error("response lost after commit");
+    },
+    async readFile(folderID, path, signal) {
+      if (network.readsFail && path === "README.md") {
+        throw Object.assign(new Error("read failed"), { status: 500, code: "read_failed" });
+      }
+      return backend.readFile(folderID, path, signal);
+    },
+  };
+  return { api, pending, network };
+}
+
+async function openNotesReadme(api: DocsAPI) {
+  // The workspace also navigates from inside effects, where a re-render cannot start.
+  const onRouteChange = (route: DocsRoute): void => queueMicrotask(() => void screen.rerender({ route }));
+  const screen = await render(DocsWorkspace, {
+    props: { route: { mode: "docs", folder: "notes", doc: "README.md" }, onRouteChange, api },
+  });
+  await expect.element(page.getByText("Notes body.")).toBeVisible();
+  return { openDoc: (folder: string, doc: string) => onRouteChange({ mode: "docs", folder, doc }) };
+}
+
+async function editNotesReadme(api: DocsAPI) {
+  const workspace = await openNotesReadme(api);
+  await button("Edit").click();
+  await expect.poll(editorText).toBe("Notes body.");
+  return workspace;
+}
+
+function button(name: string) {
+  return page.getByRole("button", { name, exact: true });
+}
+
+function editorText(): string | null | undefined {
+  return document.querySelector(".cm-content")?.textContent;
+}
+
+function shownPath(): string | undefined {
+  return document.querySelector(".doc-path")?.textContent?.trim();
+}
+
+// A fresh editor starts with its cursor at the top, so text lands before the
+// existing body and later calls continue where the last one stopped.
+async function type(keys: string): Promise<void> {
+  document.querySelector<HTMLElement>(".cm-content")!.focus();
+  await userEvent.keyboard(keys);
+}
+
+async function markdownFiles(backend: DocsAPI, folderID: string): Promise<Record<string, string>> {
+  const paths = flattenTreePaths(await backend.tree(folderID));
+  return Object.fromEntries(
+    await Promise.all(paths.map(async (path) => [path, await backend.readFile(folderID, path)] as const)),
+  );
+}
+
+async function switchToEngineering(): Promise<void> {
+  await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
+  await page.getByRole("option", { name: "Engineering" }).click();
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("docs drafts (browser)", () => {
+  it("keeps text typed during a save and writes it with the next save", async () => {
+    const backend = createBackend();
+    const { api, pending } = holdWrites(backend);
+    await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    await type("Second. ");
+    pending[0]!.resolve();
+
+    await expect.element(button("Save")).toBeEnabled();
+    expect(editorText()).toBe("First. Second. Notes body.");
+    expect(shownPath()).toBe("README.md *");
+    expect(await backend.readFile("notes", "README.md")).toBe("First. Notes body.");
+
+    // The first save is the new clean baseline: undoing back to it leaves nothing to save.
+    await type("{Backspace}".repeat("Second. ".length));
+    await expect.element(button("Save")).toBeDisabled();
+    await type("Third. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(2);
+    pending[1]!.resolve();
+
+    await expect.element(page.getByText("First. Third. Notes body.")).toBeVisible();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await backend.readFile("notes", "README.md")).toBe("First. Third. Notes body.");
+  });
+
+  it("keeps text typed during a save that fails and lets it be saved again", async () => {
+    const backend = createBackend();
+    const { api, pending } = holdWrites(backend);
+    await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    await type("Second. ");
+    pending[0]!.reject(Object.assign(new Error("disk full"), { status: 500, code: "write_failed" }));
+
+    await expect.element(button("Save")).toBeEnabled();
+    expect(editorText()).toBe("First. Second. Notes body.");
+    expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
+
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(2);
+    pending[1]!.resolve();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await backend.readFile("notes", "README.md")).toBe("First. Second. Notes body.");
+  });
+
+  it("ignores Escape while a save is running", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { api, pending } = holdWrites(createBackend());
+    await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    await type("{Escape}{Escape}");
+    expect(editorText()).toBe("First. Notes body.");
+    pending[0]!.resolve();
+
+    await expect.element(button("Edit")).toBeEnabled();
+    await expect.element(page.getByText("First. Notes body.")).toBeVisible();
+  });
+
+  it("closes the editor after saving an untouched file with Windows line endings", async () => {
+    const backend = createBackend("Notes body.\r\n");
+    await editNotesReadme(backend);
+
+    await type("{ControlOrMeta>}s{/ControlOrMeta}");
+
+    await expect.element(button("Edit")).toBeEnabled();
+  });
+
+  it("holds a draft through a folder switch and saves it to its own file", async () => {
+    const backend = createBackend();
+    await editNotesReadme(backend);
+
+    await type("First. ");
+    await switchToEngineering();
+
+    await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+    await expect.poll(shownPath).toBe("Notes / README.md *");
+    expect(editorText()).toBe("First. Notes body.");
+
+    await type("Second. ");
+    await button("Save").click();
+
+    await expect.element(page.getByText("Engineering body.")).toBeVisible();
+    await expect.poll(shownPath).toBe("README.md");
+    expect(await backend.readFile("notes", "README.md")).toBe("First. Second. Notes body.");
+    expect(await backend.readFile("engineering", "README.md")).toBe("Engineering body.");
+  });
+
+  it("opens the other folder and writes nothing when the held draft is cancelled", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const backend = createBackend();
+    await editNotesReadme(backend);
+
+    await type("First. ");
+    await switchToEngineering();
+    await expect.poll(shownPath).toBe("Notes / README.md *");
+    await button("Cancel").click();
+
+    await expect.element(page.getByText("Engineering body.")).toBeVisible();
+    expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
+    expect(await backend.readFile("engineering", "README.md")).toBe("Engineering body.");
+  });
+
+  it("names the draft's own file while another document in the folder waits", async () => {
+    const { openDoc } = await editNotesReadme(createBackend());
+
+    await type("First. ");
+    openDoc("notes", "inbox.md");
+
+    await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+    expect(shownPath()).toBe("README.md *");
+    expect(editorText()).toBe("First. Notes body.");
+  });
+
+  it("finishes the waiting navigation when the draft is undone", async () => {
+    const { openDoc } = await editNotesReadme(createBackend());
+
+    await type("x");
+    openDoc("notes", "inbox.md");
+    await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+    await type("{Backspace}");
+
+    await expect.element(page.getByText("Inbox body.")).toBeVisible();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(page.getByText(unsavedNotice).elements()).toHaveLength(0);
+  });
+
+  it("finishes a navigation made during a save without an unsaved notice", async () => {
+    const { api, pending } = holdWrites(createBackend());
+    const { openDoc } = await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    openDoc("notes", "inbox.md");
+    await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+    pending[0]!.resolve();
+
+    await expect.element(page.getByText("Inbox body.")).toBeVisible();
+    expect(page.getByText(unsavedNotice).elements()).toHaveLength(0);
+  });
+
+  it.each([
+    { response: "arrives", responseLost: false },
+    { response: "is lost", responseLost: true },
+  ])(
+    "keeps text typed during a save when the response $response and reading the file back fails",
+    async ({ responseLost }) => {
+      const backend = createBackend();
+      const { api, pending, network } = failableSaves(backend);
+      const { openDoc } = await editNotesReadme(api);
+
+      // The text typed during the save returns to what was there before it, which
+      // still differs from the file once the write lands.
+      await type("First. ");
+      await button("Save").click();
+      await expect.poll(() => pending.length).toBe(1);
+      await type("{Backspace}".repeat("First. ".length));
+      openDoc("notes", "inbox.md");
+      network.responsesLost = responseLost;
+      network.readsFail = true;
+      pending[0]!.resolve();
+
+      await expect.element(button("Save")).toBeEnabled();
+      await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+      expect(editorText()).toBe("Notes body.");
+      expect(await backend.readFile("notes", "README.md")).toBe("First. Notes body.");
+
+      network.responsesLost = false;
+      network.readsFail = false;
+      await button("Save").click();
+      await expect.poll(() => pending.length).toBe(2);
+      pending[1]!.resolve();
+      await expect.element(page.getByText("Inbox body.")).toBeVisible();
+      expect(await backend.readFile("notes", "README.md")).toBe("Notes body.");
+    },
+  );
+
+  it("shows the file's real text when an edit with an unknown save outcome is cancelled", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { api, pending, network } = failableSaves(createBackend());
+    await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    network.responsesLost = true;
+    network.readsFail = true;
+    pending[0]!.resolve();
+    await expect.element(button("Cancel")).toBeEnabled();
+    network.readsFail = false;
+    await button("Cancel").click();
+
+    await expect.element(page.getByText("First. Notes body.")).toBeVisible();
+    await expect.element(button("Edit")).toBeEnabled();
+  });
+
+  it("shows the unsaved notice exactly while a navigation is held", async () => {
+    const { api, pending } = holdWrites(createBackend());
+    const { openDoc } = await editNotesReadme(api);
+
+    await type("First. ");
+    openDoc("notes", "inbox.md");
+    await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    pending[0]!.reject(Object.assign(new Error("disk full"), { status: 500, code: "write_failed" }));
+    await expect.element(button("Save")).toBeEnabled();
+    expect(page.getByText(unsavedNotice).elements()).toHaveLength(1);
+
+    openDoc("notes", "README.md");
+    await expect.element(page.getByText(unsavedNotice)).not.toBeInTheDocument();
+    expect(editorText()).toBe("First. Notes body.");
+  });
+
+  it.each([
+    { action: "Delete", dialogName: "Delete file", files: { "inbox.md": "Inbox body." } },
+    {
+      action: "Rename",
+      dialogName: "Rename file",
+      files: { "inbox.md": "Inbox body.", "guide.md": "First. Notes body." },
+    },
+  ])("$action keeps its file when the held navigation finishes behind the dialog", async (testCase) => {
+    const backend = createBackend();
+    const { api, pending } = holdWrites(backend);
+    await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    await switchToEngineering();
+    await expect.poll(shownPath).toBe("Notes / README.md *");
+    await button("File actions").click();
+    await page.getByRole("menuitem", { name: `${testCase.action}…` }).click();
+    const dialog = page.getByRole("dialog", { name: testCase.dialogName });
+    await expect.element(dialog).toBeVisible();
+    pending[0]!.resolve();
+    await expect.poll(shownPath).toBe("README.md");
+    const dialogText = dialog.element().textContent;
+
+    if (testCase.action === "Rename") await dialog.getByRole("textbox").fill("guide.md");
+    await dialog.getByRole("button", { name: testCase.action }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(await markdownFiles(backend, "notes")).toEqual(testCase.files);
+    expect(await markdownFiles(backend, "engineering")).toEqual({ "README.md": "Engineering body." });
+    if (testCase.action === "Delete") expect(dialogText).toContain("Delete Notes / README.md?");
+  });
+
+  it("closes the file menu when a held navigation changes the file beside it", async () => {
+    const { api, pending } = holdWrites(createBackend());
+    await editNotesReadme(api);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    await switchToEngineering();
+    await expect.poll(shownPath).toBe("Notes / README.md *");
+    await button("File actions").click();
+    await expect.element(page.getByRole("menu", { name: "File actions" })).toBeVisible();
+    pending[0]!.resolve();
+
+    await expect.element(page.getByText("Engineering body.")).toBeVisible();
+    expect(page.getByRole("menu", { name: "File actions" }).elements()).toHaveLength(0);
+  });
+
+  it("refuses an inline rename of the draft's file after going back to another document", async () => {
+    const backend = createBackend();
+    const { openDoc } = await openNotesReadme(backend);
+    // The tree keeps the row selected after Back, so renaming it does not reopen the file.
+    await page.getByRole("treeitem", { name: "inbox.md" }).click();
+    await expect.element(page.getByText("Inbox body.")).toBeVisible();
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("Inbox body.");
+    await type("First. ");
+    openDoc("notes", "README.md");
+    await expect.element(page.getByText(unsavedNotice)).toBeVisible();
+
+    await page.getByRole("treeitem", { name: "inbox.md" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: /Rename/ }).click();
+    const treeFocus = () => document.querySelector(".folder-tree")?.shadowRoot?.activeElement;
+    await expect.poll(() => treeFocus()?.tagName).toBe("INPUT");
+    (treeFocus() as HTMLInputElement).select();
+    await userEvent.keyboard("guide.md{Enter}");
+
+    await expect.element(page.getByText(/^Save or cancel the open edit before renaming\./)).toBeVisible();
+    await button("Save").click();
+    await expect.element(page.getByText("Notes body.")).toBeVisible();
+    expect(await markdownFiles(backend, "notes")).toEqual({
+      "README.md": "Notes body.",
+      "inbox.md": "First. Inbox body.",
+    });
+  });
+
+  it("allows removing the other folder while a draft is held, and keeps the draft", async () => {
+    const backend = createBackend();
+    await editNotesReadme(backend);
+
+    await type("First. ");
+    await switchToEngineering();
+    await expect.poll(shownPath).toBe("Notes / README.md *");
+    await button("Remove Engineering").click();
+    await page.getByRole("dialog", { name: "Remove folder" }).getByRole("button", { name: "Remove" }).click();
+
+    await expect.poll(shownPath).toBe("README.md *");
+    expect(editorText()).toBe("First. Notes body.");
+    expect((await backend.listFolders()).map((folder) => folder.id)).toEqual(["notes"]);
+  });
+});

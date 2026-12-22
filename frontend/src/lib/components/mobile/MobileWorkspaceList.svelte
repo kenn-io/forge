@@ -94,6 +94,8 @@
   let actionsWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteDetail = $state<string | null | undefined>(null);
   // The action running in each busy row, so one row's work never blocks another's.
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
@@ -424,6 +426,7 @@
           if (!force && problem?.code === ProblemCodes.worktreeDirty && deleteWorkspace === null) {
             deleteWorkspace = workspace;
             deleteForce = true;
+            deleteDetail = failureMessage(failure, "Delete failed.");
             return;
           }
           showFlash(
@@ -472,6 +475,7 @@
   function promptSheetDelete(force = false): void {
     deleteWorkspace = actionsWorkspace;
     deleteForce = force;
+    deleteDetail = actionsWorkspace?.error_message;
     actionsWorkspace = null;
   }
 
@@ -763,7 +767,7 @@
   workspaceIds={deleteWorkspace && !deleteWorkspace.fleet_host_key ? [deleteWorkspace.id] : []}
   open={deleteWorkspace !== null}
   title={deleteForce ? "Force delete workspace?" : deleteWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
-  message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?` : ""}
+  message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}` : ""}
   hint={deleteForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
     : deleteWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions."}

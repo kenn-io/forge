@@ -72,6 +72,7 @@ func convertPullRequest(pr *giteasdk.PullRequest, mergeable *bool) gitealike.Pul
 		Merged:         pr.HasMerged,
 		MergedAt:       timePtrValue(pr.Merged),
 		MergedBy:       convertUser(pr.MergedBy),
+		MergeCommitSHA: stringValue(pr.MergedCommitID),
 		Closed:         timePtrValue(pr.Closed),
 		// convertUsers never returns nil, so both fields read as
 		// provider-confirmed sets: the Gitea API always serializes

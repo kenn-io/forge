@@ -238,6 +238,148 @@ func TestPullWorktreeBranchFastForwardsBehindBranch(t *testing.T) {
 	assert.Equal(Divergence{}, div)
 }
 
+func TestWorktreeBranchSyncWithMainOnlyFetchMapping(t *testing.T) {
+	commit := func(t *testing.T, dir, message string) string {
+		t.Helper()
+		runWorkspaceTestGit(
+			t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+			"commit", "--allow-empty", "-m", message,
+		)
+		return gitfixture.SHA(t, dir, "HEAD")
+	}
+	// The remote's feature is one commit ahead of the worktree, whose
+	// remote-tracking ref is a different, stale commit.
+	setup := func(t *testing.T, remote, branch string) (work, remoteDir, remoteHead string) {
+		t.Helper()
+		work = gitfixture.DivergenceWorktree(t)
+		remoteDir = filepath.Join(filepath.Dir(work), "remote.git")
+		other := filepath.Join(filepath.Dir(work), "other")
+		runWorkspaceTestGit(t, filepath.Dir(work), "clone", "--branch", "feature", remoteDir, other)
+		remoteHead = commit(t, other, "remote change")
+		runWorkspaceTestGit(t, other, "push", "origin", "feature")
+		if remote != "origin" {
+			// origin keeps its own feature branch at another commit.
+			fork := filepath.Join(filepath.Dir(work), remote+".git")
+			runWorkspaceTestGit(t, filepath.Dir(work), "clone", "--bare", remoteDir, fork)
+			runWorkspaceTestGit(t, remoteDir, "update-ref", "refs/heads/feature", "refs/heads/main")
+			runWorkspaceTestGit(t, work, "remote", "add", remote, fork)
+			remoteDir = fork
+		}
+		if branch != "feature" {
+			// The remote also has a branch with the local branch's name.
+			runWorkspaceTestGit(t, remoteDir, "update-ref", "refs/heads/"+branch, "refs/heads/main")
+			runWorkspaceTestGit(t, work, "branch", "-m", branch)
+		}
+		runWorkspaceTestGit(t, work, "config", "branch."+branch+".remote", remote)
+		runWorkspaceTestGit(t, work, "config", "branch."+branch+".merge", "refs/heads/feature")
+		runWorkspaceTestGit(t, work, "config", "remote."+remote+".fetch", "+refs/heads/main:refs/remotes/"+remote+"/main")
+		runWorkspaceTestGit(t, work, "update-ref", "refs/remotes/"+remote+"/feature", "main")
+		return work, remoteDir, remoteHead
+	}
+	pull := func(t *testing.T, work string) error {
+		t.Helper()
+		return branchSyncTestManager(t).PullWorktreeBranch(t.Context(), "", "github", "", "", "", work)
+	}
+	push := func(t *testing.T, work string) error {
+		t.Helper()
+		return branchSyncTestManager(t).PushWorktreeBranch(t.Context(), "", "github", "", "", "", work)
+	}
+
+	for _, tt := range []struct{ name, remote, branch string }{
+		{"same branch name", "origin", "feature"},
+		{"upstream has another name", "origin", "local-name"},
+		{"fork remote", "fork", "feature"},
+	} {
+		t.Run("pull fast-forwards/"+tt.name, func(t *testing.T) {
+			require := require.New(t)
+			work, _, remoteHead := setup(t, tt.remote, tt.branch)
+			config := string(runWorkspaceTestGit(t, work, "config", "--local", "--list"))
+
+			require.NoError(pull(t, work))
+
+			require.Equal(remoteHead, gitfixture.SHA(t, work, "HEAD"))
+			require.Equal(config, string(runWorkspaceTestGit(t, work, "config", "--local", "--list")))
+			require.ErrorIs(pull(t, work), ErrWorktreeInSync)
+		})
+	}
+
+	t.Run("pull refuses diverged branch", func(t *testing.T) {
+		work, _, _ := setup(t, "origin", "feature")
+		local := commit(t, work, "local change")
+
+		require.ErrorIs(t, pull(t, work), ErrWorktreeDiverged)
+
+		require.Equal(t, local, gitfixture.SHA(t, work, "HEAD"))
+	})
+
+	t.Run("pull refuses branch deleted on the remote", func(t *testing.T) {
+		work, remoteDir, _ := setup(t, "origin", "feature")
+		runWorkspaceTestGit(t, remoteDir, "update-ref", "-d", "refs/heads/feature")
+		runWorkspaceTestGit(t, work, "reset", "--hard", "main")
+		stale := commit(t, work, "stale tracking commit")
+		runWorkspaceTestGit(t, work, "update-ref", "refs/remotes/origin/feature", stale)
+		runWorkspaceTestGit(t, work, "reset", "--hard", "main")
+
+		require.Error(t, pull(t, work))
+
+		require.Equal(t, gitfixture.SHA(t, work, "main"), gitfixture.SHA(t, work, "HEAD"))
+	})
+
+	t.Run("pull follows the branch checked out during the fetch", func(t *testing.T) {
+		require := require.New(t)
+		work, _, _ := setup(t, "origin", "feature")
+		run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
+			out, err := gitCombinedOutput(ctx, dir, args...)
+			runWorkspaceTestGit(t, work, "checkout", "main")
+			return out, err
+		}
+		mainHead := gitfixture.SHA(t, work, "main")
+
+		require.ErrorIs(pullWorktreeBranch(t.Context(), run, work), ErrWorktreeInSync)
+
+		require.Equal(mainHead, gitfixture.SHA(t, work, "main"))
+	})
+
+	t.Run("pull accepts a newer commit from an overlapping pull", func(t *testing.T) {
+		require := require.New(t)
+		work, _, _ := setup(t, "origin", "feature")
+		other := filepath.Join(filepath.Dir(work), "other")
+		var newest string
+		run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
+			out, err := gitCombinedOutput(ctx, dir, args...)
+			newest = commit(t, other, "newer remote change")
+			runWorkspaceTestGit(t, other, "push", "origin", "feature")
+			require.NoError(pull(t, work))
+			return out, err
+		}
+
+		require.ErrorIs(pullWorktreeBranch(t.Context(), run, work), ErrWorktreeInSync)
+
+		require.Equal(newest, gitfixture.SHA(t, work, "HEAD"))
+	})
+
+	t.Run("push sends ahead commits", func(t *testing.T) {
+		require := require.New(t)
+		work, remoteDir, remoteHead := setup(t, "origin", "feature")
+		runWorkspaceTestGit(t, work, "fetch", "origin", "feature")
+		runWorkspaceTestGit(t, work, "reset", "--hard", remoteHead)
+		local := commit(t, work, "local change")
+
+		require.NoError(push(t, work))
+
+		require.Equal(local, gitfixture.SHA(t, remoteDir, "refs/heads/feature"))
+		require.ErrorIs(push(t, work), ErrWorktreeInSync)
+	})
+
+	t.Run("push refuses branch behind the remote", func(t *testing.T) {
+		work, remoteDir, remoteHead := setup(t, "origin", "feature")
+
+		require.ErrorIs(t, push(t, work), ErrWorktreeDiverged)
+
+		require.Equal(t, remoteHead, gitfixture.SHA(t, remoteDir, "refs/heads/feature"))
+	})
+}
+
 func TestPushWorktreeBranchRejectsDivergedBranch(t *testing.T) {
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -602,7 +744,7 @@ func TestDirtyFilesKeepsFullPaths(t *testing.T) {
 	runWorkspaceTestGit(t, work, "mv", "base.txt", "renamed.txt")
 	require.NoError(os.WriteFile(filepath.Join(work, "with space.md"), []byte("x\n"), 0o644))
 
-	files, err := dirtyFiles(t.Context(), work)
+	files, err := dirtyFiles(t.Context(), work, false)
 
 	require.NoError(err)
 	assert.New(t).ElementsMatch(

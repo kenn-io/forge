@@ -77,6 +77,7 @@ func convertPullRequest(
 		Merged:         pr.HasMerged,
 		MergedAt:       timePtrValue(pr.Merged),
 		MergedBy:       convertUser(pr.MergedBy),
+		MergeCommitSHA: stringValue(pr.MergedCommitID),
 		Closed:         timePtrValue(pr.Closed),
 		// The Forgejo SDK pull request has no requested-reviewers
 		// field, so RequestedReviewers stays nil (unknown) and persistence

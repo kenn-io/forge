@@ -3857,20 +3857,22 @@ func (d *DB) ResolveItemNumberOfType(
 	return "", false, nil
 }
 
-// UpdateIssueState sets the state and closed_at for an issue.
+// UpdateIssueState sets the state and closed_at for an issue. updatedAt is the
+// provider's updated time for the change; it never moves the stored times back.
 func (d *DB) UpdateIssueState(
 	ctx context.Context,
 	repoID int64,
 	number int,
 	state string,
+	updatedAt time.Time,
 	closedAt *time.Time,
 ) error {
-	now := time.Now().UTC()
+	updatedAt = canonicalUTCTime(updatedAt)
 	_, err := d.execContext(ctx, `
 		UPDATE forge_issues SET state = ?, closed_at = ?,
-		    updated_at = ?, last_activity_at = ?
+		    updated_at = MAX(updated_at, ?), last_activity_at = MAX(last_activity_at, ?)
 		WHERE repo_id = ? AND number = ?`,
-		state, closedAt, now, now, repoID, number,
+		state, closedAt, updatedAt, updatedAt, repoID, number,
 	)
 	if err != nil {
 		return fmt.Errorf("update issue state: %w", err)

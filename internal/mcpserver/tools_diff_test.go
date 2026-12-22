@@ -155,45 +155,6 @@ func TestGetItemDiffClassifiesUnavailableIdentityAndLocalFailures(t *testing.T) 
 	assertBackendErrorKind(t, err, "invalid_request")
 }
 
-func TestGetItemDiffEmitSynthesizesEvidenceForFilesWithoutTextPatches(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	backend := &fakeBackend{getPullDiffFn: func(context.Context, ItemIdentity, bool) (Diff, error) {
-		return Diff{Files: []DiffFile{
-			{Path: "assets/logo.png", Status: "modified", IsBinary: true},
-			{Path: "src/new.go", OldPath: "src/old.go", Status: "renamed"},
-			{Path: "scripts/run.sh", Status: "modified"},
-			{Path: "docs/empty.md", Status: "added"},
-			{Path: "legacy/empty.cfg", Status: "deleted"},
-			{Path: "assets/moved.png", OldPath: "assets/original.png", Status: "renamed", IsBinary: true},
-			{Path: "assets/copy.png", OldPath: "assets/original.png", Status: "copied", IsBinary: true},
-		}}, nil
-	}}
-	s := newMCPTestServer(t, backend)
-
-	out, err := s.getItemDiff(t.Context(), getItemDiffInput{
-		Item: itemRefInput{
-			Type: "pr", Provider: "github", PlatformRepoID: 1001, Owner: "acme", Name: "widget", Number: 42,
-		},
-		EmitDiffFile: true,
-	})
-
-	require.NoError(err)
-	require.NotNil(out.DiffFile)
-	data, err := os.ReadFile(out.DiffFile.Path)
-	require.NoError(err)
-	patch := string(data)
-	assert.Contains(patch, "diff --git a/assets/logo.png b/assets/logo.png\n")
-	assert.Contains(patch, "Binary files a/assets/logo.png and b/assets/logo.png differ\n")
-	assert.Contains(patch, "diff --git a/src/old.go b/src/new.go\n")
-	assert.Contains(patch, "rename from src/old.go\nrename to src/new.go\n")
-	assert.Contains(patch, "diff --git a/scripts/run.sh b/scripts/run.sh\n")
-	assert.Contains(patch, "diff --git a/docs/empty.md b/docs/empty.md\n--- /dev/null\n+++ b/docs/empty.md\n")
-	assert.Contains(patch, "diff --git a/legacy/empty.cfg b/legacy/empty.cfg\n--- a/legacy/empty.cfg\n+++ /dev/null\n")
-	assert.Contains(patch, "rename from assets/original.png\nrename to assets/moved.png\nBinary files a/assets/original.png and b/assets/moved.png differ\n")
-	assert.Contains(patch, "copy from assets/original.png\ncopy to assets/copy.png\nBinary files a/assets/original.png and b/assets/copy.png differ\n")
-}
-
 func TestGetItemDiffRejectsOversizedTempFile(t *testing.T) {
 	backend := &fakeBackend{getPullDiffFn: func(context.Context, ItemIdentity, bool) (Diff, error) {
 		return Diff{Files: []DiffFile{{

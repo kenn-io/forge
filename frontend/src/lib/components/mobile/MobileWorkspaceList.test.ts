@@ -565,7 +565,8 @@ describe("MobileWorkspaceList", () => {
           type: "about:blank",
           title: "Conflict",
           status: 409,
-          detail: "worktree has uncommitted changes; retry with force",
+          detail:
+            "workspace has uncommitted changes: (HEAD moved to 1a2b3c4 while sessions were stopping; deleting may lose new commits)",
           code: "worktreeDirty",
         },
         response: new Response(null, { status: 409 }),
@@ -592,6 +593,7 @@ describe("MobileWorkspaceList", () => {
 
     const forceConfirmation = await screen.findByRole("dialog", { name: "Force delete workspace?" });
     await waitFor(() => expect(forceConfirmation.textContent).toContain("discards uncommitted changes"));
+    expect(forceConfirmation.textContent).toContain("HEAD moved to 1a2b3c4 while sessions were stopping");
     expect(mockDelete).toHaveBeenNthCalledWith(1, "/workspaces/{id}", {
       params: { path: { id: "ws-1" } },
       signal: expect.any(AbortSignal),
@@ -752,6 +754,7 @@ describe("MobileWorkspaceList", () => {
     const actions = await screen.findByRole("dialog", { name: "Workspace actions" });
     await fireEvent.click(within(actions).getByRole("button", { name: "Force delete workspace…" }));
     const confirmation = await screen.findByRole("dialog", { name: "Force delete workspace?" });
+    expect(confirmation.textContent).toContain("workspace has uncommitted changes: notes.txt");
     await fireEvent.click(within(confirmation).getByRole("button", { name: "Force delete workspace" }));
 
     await waitFor(() => {

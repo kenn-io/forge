@@ -203,6 +203,10 @@ type Handler struct {
 	workspaceRuntimeLocks httpapi.KeyedLocks
 	// t3Launches joins overlapping identical T3 Code launches into one thread.
 	t3Launches singleflight.Group
+	// stoppedT3Threads holds, by workspace ID, the threads that deletion
+	// attempts stopped and that still need moving once the worktree is gone.
+	stoppedT3ThreadsMu sync.Mutex
+	stoppedT3Threads   map[string][]stoppedT3CodeThread
 	// runtimeRecoveryPassMu serializes recovery passes with each other. It
 	// guards runtimeRecoveryCursor and keeps the base-terminal bookkeeping a
 	// pass reads and rewrites around its I/O from interleaving.
@@ -307,11 +311,22 @@ func New(deps Deps) *Handler {
 		workspaceWarmWake:              make(chan struct{}, 1),
 		baseRestoreBudget:              10 * time.Second,
 		workspaceDeleting:              make(map[string]*workspaceDeletion),
+		stoppedT3Threads:               make(map[string][]stoppedT3CodeThread),
 		initialMessages:                make(map[initialMessageKey]initialMessageAttempt),
 		tmuxActivity:                   newTmuxActivityTracker(now),
 		lifecycleCtx:                   lifecycleCtx,
 		lifecycleCancel:                lifecycleCancel,
 		lifecycleDone:                  make(chan struct{}),
+	}
+	if deps.AgentActivity != nil {
+		deps.AgentActivity.OnStateChange = func(agent string) {
+			// Session lists leave out what T3 Code's thread inventory reports, and
+			// one inventory pass can change enough threads to overrun slow clients.
+			if agent == string(localruntime.LaunchTargetT3Code) {
+				return
+			}
+			h.hub.Broadcast(Event{Type: "agent_activity_changed", Data: struct{}{}})
+		}
 	}
 	if deps.ExecutionWorker.Enabled {
 		h.workerBroker = devbox.NewBrokerClient(deps.ExecutionWorker.BrokerSocket)

@@ -2,7 +2,7 @@
 type: Guide
 title: "Commands"
 description: "Find command help and set up local embeddings, agent integration, and other CLI features."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T10:20:13Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:09:51Z" }
 ---
 
 # Commands
@@ -267,6 +267,41 @@ token file on its own, recovers after daemon restarts or token rotation, and
 accepts `--config` and `--timeout` without starting a daemon or opening SQLite.
 For client configuration and HTTP details, see
 [Kenn Forge MCP](kenn-forge-mcp.md).
+
+## Watch workspace agent sessions
+
+```sh
+kenn-forge agent events --workspace w1
+kenn-forge agent events --workspace w1 --once
+```
+
+This follows the agent sessions in one workspace and prints one JSON object per
+line. `--once` prints the current sessions and exits.
+
+```json
+{"version":1,"workspace_id":"w1","reason":"initial","observed_at":"2026-01-01T12:00:00Z","sessions":[{"agent":"codex","session_id":"s1","runtime_session_key":"r1","state":"approval","updated_at":"2026-01-01T11:59:59Z"}]}
+```
+
+Each line lists every current session and replaces the line before it.
+`reason` says why it was printed:
+
+- `initial`: the sessions when the command started.
+- `change`: a session started, ended, or reported a new state.
+- `disconnected`: Forge stopped answering. The line has no `sessions`, because
+  their state is unknown until the next line.
+- `resync`: the sessions after reconnecting, even if nothing changed.
+
+`state` is `idle`, `working`, `waiting`, `input`, `approval`, or `done`, and
+`updated_at` is when the agent reported it. `done` means the agent finished a
+turn. A session that is missing has ended or has not reported yet, which does
+not mean its work is complete. Changes that agent hooks report print right away.
+Others, such as an ACP agent's state or a session you stop, can wait for a
+recheck that runs every 30 seconds. A state that lasts only a moment can be
+missed.
+
+Forge must be running when you start the command. After the first line, the
+command keeps reconnecting through restarts and outages until you press Ctrl-C.
+It exits with an error if Forge denies access or the workspace no longer exists.
 
 ## Install agent activity hooks
 

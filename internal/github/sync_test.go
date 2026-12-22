@@ -20,6 +20,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"uuid"
 
 	"go.kenn.io/forge/internal/platformdb"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -23747,6 +23748,51 @@ func TestReconcileMergedActorEventsReadsUnnamedMergerOnce(t *testing.T) {
 			want = 2
 		}
 		require.Equal(want, calls[number], "MR #%d", number)
+	}
+}
+
+func TestReconcileMergedActorEventsSkipsBitbucketDataCenter(t *testing.T) {
+	for _, tt := range []struct {
+		host      string
+		key       platform.RepositoryKey
+		wantReads int32
+	}{
+		{platform.DefaultBitbucketHost, platform.RepositoryUUIDKey(uuid.MustParse("11111111-2222-3333-4444-555555555555")), 1},
+		{"bitbucket.example.test", platform.RepositoryIDKey(7), 0},
+	} {
+		t.Run(tt.host, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			d := openTestDB(t)
+			now := time.Date(2024, 6, 5, 12, 0, 0, 0, time.UTC)
+			repo := RepoRef{
+				Platform: platform.KindBitbucket, PlatformHost: tt.host, Key: tt.key,
+				Owner: "PROJECT", Name: "repo", RepoPath: "PROJECT/repo",
+			}
+			repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+			require.NoError(err)
+			_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
+				RepoID: repoID, PlatformID: 7, Number: 7, Title: "Merged", State: db.MergeRequestStateMerged,
+				CreatedAt: now, UpdatedAt: now, LastActivityAt: now, MergedAt: &now, ClosedAt: &now,
+			})
+			require.NoError(err)
+			provider := &syncTestReadProvider{
+				kind: platform.KindBitbucket, host: tt.host,
+				mergeRequests: []platform.MergeRequest{{
+					Repo: platformRepoRef(repo), PlatformID: 7, Number: 7, Title: "Merged", State: "merged",
+					CreatedAt: now, UpdatedAt: now, LastActivityAt: now, MergedAt: &now, ClosedAt: &now,
+				}},
+			}
+			registry, err := platform.NewRegistry(provider)
+			require.NoError(err)
+			syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			syncer.SetClock(func() time.Time { return now.Add(time.Hour) })
+
+			syncer.reconcileMergedActorEvents(ctx, repo, repoID)
+
+			require.Equal(tt.wantReads, provider.getMRCalls.Load())
+		})
 	}
 }
 

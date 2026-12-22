@@ -226,11 +226,11 @@ func TestEventRetryDelayIsJitteredAndBounded(t *testing.T) {
 	assert.Equal(3200*time.Millisecond, eventRetryDelayWithJitter(99, minDraw))
 	assert.Equal(maxEventRetryDelay, eventRetryDelayWithJitter(99, maxDraw))
 
-	first := jitteredEventRetryDelay(1)
+	first := EventRetryDelay(1)
 	assert.GreaterOrEqual(first, 800*time.Millisecond)
 	assert.LessOrEqual(first, 1200*time.Millisecond)
 
-	ceiling := jitteredEventRetryDelay(99)
+	ceiling := EventRetryDelay(99)
 	assert.GreaterOrEqual(ceiling, 3200*time.Millisecond)
 	assert.LessOrEqual(ceiling, maxEventRetryDelay)
 }
@@ -252,7 +252,7 @@ func TestEventClientShutdownInterruptsReconnectWait(t *testing.T) {
 		RetryDelay: func(int) time.Duration { return time.Hour },
 		Wait: func(ctx context.Context, delay time.Duration) error {
 			waitStarted <- struct{}{}
-			return waitForEventRetry(ctx, delay)
+			return WaitForEventRetry(ctx, delay)
 		},
 	})
 	require.NoError(err)

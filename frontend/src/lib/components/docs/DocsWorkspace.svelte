@@ -83,7 +83,7 @@
   const issueCompletionSource = buildIssueCompletionSource(
     buildDocsIssueCompletionOptions({
       folders: () => folders,
-      folderId: () => route.folder,
+      folderId: () => shown.folder,
       daemonRoster: () => kataDaemons.daemons().map((daemon) => daemon.id),
       searchReferences: (...args) => searchReferences(...args),
     }),
@@ -91,9 +91,10 @@
   );
   // Wikilink (`[[`) suggestions read the live folder index so docs
   // added or renamed during the session show up without remounting
-  // the editor.
+  // the editor. That index covers the sidebar's folder, so a draft held from
+  // another folder gets no suggestions rather than wrong ones.
   const wikilinkCompletionSource = buildWikilinkCompletionSource(
-    () => folderIndex,
+    () => (shown.folder === route.folder ? folderIndex : buildFolderIndex(null)),
   );
 
   let folders: Folder[] = $state([]);
@@ -189,7 +190,6 @@
   let editorLoading = $state(false);
   let editorLoadError: string | null = $state(null);
   let editorDraft = $state<string>("");
-  let editorDirty = $state(false);
   let saving = $state(false);
   let saveError: string | null = $state(null);
   // Captured at beginEdit; saveEdit writes the buffer to this (folder,
@@ -200,6 +200,24 @@
   // Structured rather than a delimited string so folder ids or paths
   // containing "::" can't corrupt the round-trip.
   let editTarget: { folder: string; doc: string } | null = $state(null);
+  // docContent stays on editTarget's saved text for the whole edit, or null
+  // when a write's outcome is unknown, which no draft matches. A buffer
+  // whose save is still running counts as unsaved.
+  let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
+  // An open edit stays on screen under its own file wherever the route goes.
+  let shown = $derived(editing && editTarget ? editTarget : route);
+
+  // Names a file, with its folder when the sidebar shows another one.
+  function fileLabel(file: { folder: string | null; doc: string | null }): string | null {
+    if (file.folder === route.folder) return file.doc;
+    return `${folders.find((folder) => folder.id === file.folder)?.name ?? file.folder} / ${file.doc}`;
+  }
+
+  // Renaming or removing a file or folder under an unsaved edit would let the
+  // next save recreate it, or overwrite whatever took its place.
+  function hasUnsavedEdit(folder: string, doc?: string): boolean {
+    return editorDirty && editTarget?.folder === folder && (doc === undefined || editTarget.doc === doc);
+  }
 
   function docKey(folder: string | null, doc: string | null): string {
     return JSON.stringify([folder ?? null, doc ?? null]);
@@ -214,6 +232,8 @@
   }
 
   let currentRouteKey = $derived(docKey(route.folder, route.doc));
+  // The route has moved on but the edit still holds the pane.
+  let editHeld = $derived(editing && docKey(shown.folder, shown.doc) !== currentRouteKey);
   let editReady = $derived(
     docContent !== null && docContentKey === currentRouteKey && !loadingDoc,
   );
@@ -412,13 +432,10 @@
     const docPath = route.doc;
     const key = docKey(folderID, docPath);
     if (key === lastDocLoaded) return;
-    // Hold the loaded doc in place while a dirty draft is open so the
-    // editor stays mounted on editTarget; otherwise loadDoc would unmount
-    // the doc-pane (clears docContent) and remount with the new file's
-    // body, letting a subsequent Save write the wrong file's content
-    // back to editTarget. Don't advance lastDocLoaded so the effect
-    // re-runs once Save or Cancel clears editing.
-    if (editing && editorDirty) return;
+    // Hold the loaded doc in place while an edit is open: docContent is
+    // what the draft is compared against. Don't advance lastDocLoaded so
+    // the effect re-runs once the edit closes.
+    if (editing) return;
     lastDocLoaded = key;
     // Clear the previous doc immediately so a slow load doesn't render
     // stale content under the new route, and so beginEdit can't capture
@@ -802,7 +819,6 @@
       if (!DocMarkdownEditor || pulling || !editReady || docContent === null) return;
       if (route.folder !== folderID || route.doc !== docPath) return;
       editorDraft = docContent;
-      editorDirty = false;
       saveError = null;
       editing = true;
       editTarget = { folder: folderID, doc: docPath };
@@ -810,19 +826,16 @@
   }
 
   function cancelEdit() {
+    // Escape reaches here even while the Cancel button is disabled.
+    if (saving) return;
     if (editorDirty) {
       const ok = confirm("Discard unsaved changes?");
       if (!ok) return;
     }
+    if (docContent === null && editTarget && !editHeld) loadDoc(editTarget.folder, editTarget.doc);
     editing = false;
-    editorDirty = false;
     saveError = null;
     editTarget = null;
-  }
-
-  function handleEditorChange(value: string, dirty: boolean) {
-    editorDraft = value;
-    editorDirty = dirty;
   }
 
   function saveEdit(value: string): void {
@@ -832,6 +845,7 @@
       return;
     }
     const target = editTarget;
+    const submittedDraft = editorDraft;
     // The route may have changed under us between opening the editor
     // and the user hitting Save. We persist against the doc the editor
     // was opened on (editTarget) — never the live route — so a
@@ -851,6 +865,9 @@
             "save Docs document",
             executeDocsRequest("save Docs document", (signal) =>
               requestedAPI.writeFile(target.folder, target.doc, value, signal),
+            ).pipe(
+              // The file holds this text now, even if reading it back fails.
+              Effect.tap(() => Effect.sync(() => (docContent = value))),
             ),
             readDoc(target.folder, target.doc, requestedAPI, docsMutationOwner),
             (content) => (content === value ? Option.some(undefined) : Option.none()),
@@ -862,20 +879,24 @@
         safeContext: { folderID: target.folder, docPath: target.doc },
         onFailure: (failure) => {
           if (editTarget?.folder !== target.folder || editTarget.doc !== target.doc) return;
+          // Neither the write's response nor the confirming read arrived, so
+          // the file may hold either text.
+          if (failure instanceof DocsMutationStateUncertainError && failure.requestFailure !== null) {
+            docContent = null;
+          }
           const message = describeFileError(failure, "Failed to save");
           if (isFileInputError(failure)) saveError = message;
           else showFlash(message, { tone: "danger" });
         },
         onSuccess: (outcome) => {
           if (editTarget?.folder !== target.folder || editTarget.doc !== target.doc) return;
-          const targetKey = docKey(target.folder, target.doc);
-          const currentKey = docKey(route.folder, route.doc);
-          if (currentKey === targetKey) {
-            docContent = outcome.snapshot;
-            docContentKey = currentKey;
+          if (editorDraft !== submittedDraft) {
+            // Text typed after Save is not in the file yet, so keep editing it.
+            docContent = value;
+            return;
           }
+          docContent = outcome.snapshot;
           editing = false;
-          editorDirty = false;
           editTarget = null;
         },
         onDone: () => {
@@ -885,28 +906,14 @@
     );
   }
 
-  // Exit edit mode whenever the route navigates to a different doc.
-  // If the draft is dirty we want the user to either confirm discard
-  // or stash the buffer with a save-error so it isn't silently dropped.
-  // `untrack` keeps this effect from re-firing when `editing` itself
-  // changes — only route changes should reset.
+  // Close the edit once the route points at a different doc. A dirty draft
+  // stays open and visible, with a notice, until the user saves, cancels or
+  // undoes it.
   $effect(() => {
-    void route.folder;
-    void route.doc;
-    untrack(() => {
-      if (!editing) return;
-      if (editorDirty) {
-        // Keep editing flag on so the dirty buffer stays visible; the
-        // user must explicitly Save or Cancel before navigating away
-        // takes the editor with it. Surface a save-error banner so the
-        // intent isn't silent.
-        saveError = "Unsaved changes — Save or Cancel before navigating.";
-        return;
-      }
-      editing = false;
-      saveError = null;
-      editTarget = null;
-    });
+    if (!editHeld || editorDirty) return;
+    editing = false;
+    saveError = null;
+    editTarget = null;
   });
 
   let activeFolder = $derived(folders.find((folder) => folder.id === route.folder));
@@ -948,12 +955,14 @@
   let newFileError: string | null = $state(null);
   let newFileSaving = $state(false);
 
-  let renameOpen = $state(false);
+  // Each dialog keeps the file it was opened for: the route can move on
+  // behind it when a held edit closes.
+  let renameTarget: { folder: string; doc: string } | null = $state(null);
   let renameName = $state("");
   let renameError: string | null = $state(null);
   let renameSaving = $state(false);
 
-  let deleteOpen = $state(false);
+  let deleteTarget: { folder: string; doc: string } | null = $state(null);
   let deleteError: string | null = $state(null);
   let deleting = $state(false);
 
@@ -977,18 +986,18 @@
   }
 
   function openRenameModal() {
-    if (!route.doc) return;
+    if (!shown.folder || !shown.doc) return;
     fileMenuOpen = false;
-    renameName = route.doc.split("/").pop() ?? route.doc;
+    renameName = shown.doc.split("/").pop() ?? shown.doc;
     renameError = null;
-    renameOpen = true;
+    renameTarget = { folder: shown.folder, doc: shown.doc };
   }
 
   function openDeleteModal() {
-    if (!route.doc) return;
+    if (!shown.folder || !shown.doc) return;
     fileMenuOpen = false;
     deleteError = null;
-    deleteOpen = true;
+    deleteTarget = { folder: shown.folder, doc: shown.doc };
   }
 
   function submitNewFile(): void {
@@ -1063,12 +1072,8 @@
     if (from === to) return;
     inlineFileError = null;
     const requestedAPI = api;
-    const dirtyEditorError =
-      editing && editorDirty && from === route.doc
-        ? new Error("Save or cancel the open edit before renaming.")
-        : null;
-    if (dirtyEditorError !== null) {
-      inlineFileError = dirtyEditorError.message;
+    if (hasUnsavedEdit(folderID, from)) {
+      inlineFileError = "Save or cancel the open edit before renaming.";
       return;
     }
     runPresentedCommand(
@@ -1110,10 +1115,9 @@
   }
 
   function submitRename(): void {
-    const folderID = route.folder;
-    const docPath = route.doc;
-    if (!folderID || !docPath || renameSaving) return;
-    if (editing && editorDirty) {
+    if (!renameTarget || renameSaving) return;
+    const { folder: folderID, doc: docPath } = renameTarget;
+    if (hasUnsavedEdit(folderID, docPath)) {
       renameError = "Save or cancel the open edit before renaming.";
       return;
     }
@@ -1131,7 +1135,7 @@
       : "";
     const newPath = `${parent}${target}`;
     if (newPath === docPath) {
-      renameOpen = false;
+      renameTarget = null;
       return;
     }
     renameSaving = true;
@@ -1169,7 +1173,7 @@
         },
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
-          renameOpen = false;
+          renameTarget = null;
           if (route.folder === folderID && route.doc === docPath) {
             onRouteChange({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });
           }
@@ -1182,10 +1186,9 @@
   }
 
   function submitDelete(): void {
-    const folderID = route.folder;
-    const docPath = route.doc;
-    if (!folderID || !docPath || deleting) return;
-    if (editing && editorDirty) {
+    if (!deleteTarget || deleting) return;
+    const { folder: folderID, doc: docPath } = deleteTarget;
+    if (hasUnsavedEdit(folderID, docPath)) {
       deleteError = "Save or cancel the open edit before deleting.";
       return;
     }
@@ -1222,7 +1225,7 @@
         },
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
-          deleteOpen = false;
+          deleteTarget = null;
           if (route.folder === folderID && route.doc === docPath) {
             onRouteChange({ mode: "docs", folder: folderID, doc: null }, { replace: true });
           }
@@ -1258,6 +1261,13 @@
   function toggleFileMenu() {
     fileMenuOpen = !fileMenuOpen;
   }
+
+  // The menu acts on the file named beside it, so it closes when that changes.
+  $effect(() => {
+    void shown.folder;
+    void shown.doc;
+    fileMenuOpen = false;
+  });
 
   $effect(() => {
     if (!fileMenuOpen) return;
@@ -1345,11 +1355,7 @@
   function submitRemoveFolder(): void {
     if (!removeFolderTarget || removingFolder) return;
     const target = removeFolderTarget;
-    // Block removal of the currently-viewed folder while a dirty
-    // edit is open. Letting the route switch away would unmount the
-    // editor and a later save would target the deleted folder,
-    // matching the guard the create/rename/delete-file flows already use.
-    if (target.id === route.folder && editing && editorDirty) {
+    if (hasUnsavedEdit(target.id)) {
       removeFolderError =
         "Save or cancel the open edit before removing this folder.";
       return;
@@ -1512,9 +1518,8 @@
             <FileText size={13} strokeWidth={1.75} />
           </IconButton>
           {#if activeFolderIsRepo}
-            <!-- Disabled while the editor is open: a pull that rewrites the
-                 open document would recreate the editor and silently discard
-                 an unsaved draft. -->
+            <!-- Disabled while the editor is open: a later save would
+                 overwrite whatever the pull changed in the open document. -->
             <IconButton
               size="sm"
               ariaLabel="Pull from git"
@@ -1598,7 +1603,7 @@
   </div>
 
   <section class="docs-detail" aria-label="Document">
-    {#if !route.folder}
+    {#if !shown.folder}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         {#if foldersError}
@@ -1609,7 +1614,7 @@
           <p>Pick a folder to get started.</p>
         {/if}
       </div>
-    {:else if !route.doc}
+    {:else if !shown.doc}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         <p>Select a document</p>
@@ -1622,13 +1627,16 @@
       <div class="empty">
         <p class="muted">Loading…</p>
       </div>
-    {:else if docContent !== null && route.folder && route.doc}
+    {:else if editing || docContent !== null}
       <article class="doc-pane" class:doc-pane--outline-collapsed={outlineCollapsed}>
         <header class="doc-toolbar">
-          <div class="doc-path" title={route.doc}>
-            {route.doc}{editorDirty ? " *" : ""}
+          <div class="doc-path" title={fileLabel(shown)}>
+            {fileLabel(shown)}{editorDirty ? " *" : ""}
           </div>
           <div class="doc-actions">
+            {#if editHeld && editorDirty}
+              <span class="save-error" role="status">Unsaved changes — Save or Cancel before navigating.</span>
+            {/if}
             {#if saveError}
               <span class="save-error" role="status">{saveError}</span>
             {/if}
@@ -1709,8 +1717,8 @@
           <div class="doc-edit">
             {#if DocMarkdownEditor}
               <DocMarkdownEditor
-                initialValue={docContent}
-                onChange={handleEditorChange}
+                initialValue={editorDraft}
+                onChange={(value) => (editorDraft = value)}
                 onSave={saveEdit}
                 onCancel={cancelEdit}
                 completionSources={[issueCompletionSource, wikilinkCompletionSource]}
@@ -1726,13 +1734,13 @@
               </div>
             {/if}
           </div>
-        {:else}
+        {:else if docContent !== null}
           <div class="doc-scroll" {@attach overlayScrollbars({ axis: "both" })}>
             <DocMarkdownView
               source={docContent}
               options={{
-                folderID: route.folder,
-                currentDocPath: route.doc,
+                folderID: shown.folder,
+                currentDocPath: shown.doc,
                 index: folderIndex,
                 buildDocURL,
                 buildBlobURL,
@@ -1789,10 +1797,10 @@
 </Modal>
 
 <Modal
-  open={renameOpen}
+  open={renameTarget !== null}
   title="Rename file"
   width={520}
-  onClose={() => (renameOpen = false)}
+  onClose={() => (renameTarget = null)}
 >
   <form
     class="modal-form"
@@ -1814,7 +1822,7 @@
       <p class="modal-error" role="alert">{renameError}</p>
     {/if}
     <div class="modal-actions">
-      <button type="button" class="toolbar-btn" onclick={() => (renameOpen = false)} disabled={renameSaving}>
+      <button type="button" class="toolbar-btn" onclick={() => (renameTarget = null)} disabled={renameSaving}>
         Cancel
       </button>
       <button type="submit" class="toolbar-btn primary" disabled={renameSaving}>
@@ -1825,19 +1833,19 @@
 </Modal>
 
 <Modal
-  open={deleteOpen}
+  open={deleteTarget !== null}
   title="Delete file"
   width={520}
-  onClose={() => (deleteOpen = false)}
+  onClose={() => (deleteTarget = null)}
 >
   <p class="modal-body-text">
-    Delete <code>{route.doc}</code>? This can't be undone from the app.
+    Delete <code>{deleteTarget && fileLabel(deleteTarget)}</code>? This can't be undone from the app.
   </p>
   {#if deleteError}
     <p class="modal-error" role="alert">{deleteError}</p>
   {/if}
   <div class="modal-actions">
-    <button type="button" class="toolbar-btn" onclick={() => (deleteOpen = false)} disabled={deleting}>
+    <button type="button" class="toolbar-btn" onclick={() => (deleteTarget = null)} disabled={deleting}>
       Cancel
     </button>
     <button

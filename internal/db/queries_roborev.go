@@ -52,7 +52,7 @@ func roborevHeadVerdictSQL(alias string) string {
 			ELSE '' END
 		FROM forge_mr_events e
 		WHERE e.merge_request_id = %[6]s.id
-		  AND e.event_type IN ('issue_comment', 'comment')
+		  AND e.event_type = 'issue_comment'
 		  AND %[12]s
 		  AND length(%[6]s.platform_head_sha) >= %[7]d
 		  AND substr(e.body, 1, %[8]d) = '%[9]s'

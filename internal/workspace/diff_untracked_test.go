@@ -53,6 +53,7 @@ func TestStagingUntrackedFileKeepsDiffAndTotals(t *testing.T) {
 			// Git itself describes the file once it is in the index.
 			repo.Stage(t, "added.dat")
 			staged, stagedTotal := measure()
+			staged.Raw = gitclone.RawEntry{} // only files Git lists have one
 			assert.Equal(staged, untracked)
 			assert.Equal(stagedTotal, untrackedTotal)
 		})

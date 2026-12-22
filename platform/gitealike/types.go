@@ -98,6 +98,10 @@ type PageOptions struct {
 type Page struct {
 	Next int
 	Last int
+	// Total is the item count across all pages, or 0 when it is not known.
+	Total int
+	// NewestFirst reports that every item here is older than those on earlier pages.
+	NewestFirst bool
 }
 
 type UserDTO struct {
@@ -171,7 +175,9 @@ type PullRequestDTO struct {
 	Merged       bool
 	MergedAt     *time.Time
 	MergedBy     UserDTO
-	Closed       *time.Time
+	// MergeCommitSHA is empty until the provider reports the merge.
+	MergeCommitSHA string
+	Closed         *time.Time
 	// Assignees and RequestedReviewers are nil when the transport's SDK
 	// does not expose the field (unknown) and an empty non-nil slice
 	// when the provider reported none. The Forgejo SDK has no

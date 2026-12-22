@@ -664,7 +664,7 @@ func (s *Syncer) syncOpenMRFromBulk(
 		}
 		// Bulk hydration marks the detail fresh, which postpones the
 		// scheduled detail refresh that would otherwise check queue state.
-		s.refreshMergeQueueAfterBulkDetail(ctx, repo, repoID, number)
+		s.refreshMergeQueueAfterBulkDetail(ctx, repo, repoID, number, normalized.BaseBranch)
 		// Refresh workflow approval state so the DB-only detail GET
 		// can render the Approve workflows button without a foreground
 		// sync. GraphQL doesn't return action_required runs, so this

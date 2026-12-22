@@ -279,7 +279,7 @@ func pullFieldValue(repo db.Repo, pr db.MergeRequest, field string) (any, bool) 
 		}
 		return pr.Deletions, true
 	case "changedFiles":
-		if pr.FilesChanged == nil || *pr.FilesChanged < 0 {
+		if !diffStatsMatchHead(pr) || pr.FilesChanged == nil || *pr.FilesChanged < 0 {
 			return nil, false
 		}
 		return *pr.FilesChanged, true
@@ -419,10 +419,18 @@ func encodeLabels(labels []db.Label) ([]ghLabel, bool) {
 }
 
 func diffStatsKnown(pr db.MergeRequest) bool {
-	if pr.Additions < 0 || pr.Deletions < 0 {
+	if !diffStatsMatchHead(pr) || pr.Additions < 0 || pr.Deletions < 0 {
 		return false
 	}
 	return pr.Additions > 0 || pr.Deletions > 0 || (pr.FilesChanged != nil && *pr.FilesChanged == 0)
+}
+
+// diffStatsMatchHead reports whether the stored counts were read with the stored
+// head. A sync that omits the counts keeps the previous ones, even when it moves
+// the head; the size history names the head they came with.
+func diffStatsMatchHead(pr db.MergeRequest) bool {
+	last := len(pr.DiffSizeHistory) - 1
+	return last >= 0 && pr.DiffSizeHistory[last].HeadSHA == pr.PlatformHeadSHA
 }
 
 func parsePositiveNumber(raw string) (int, bool) {

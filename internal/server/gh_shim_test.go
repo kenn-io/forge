@@ -29,6 +29,8 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	serverfake.SeedPR(t, hubDB, "acme", "widget", 8, func(pr *db.MergeRequest) {
 		pr.PlatformBaseSHA = "base8"
 		pr.HeadRepoCloneURL = "https://github.com/forker/widget.git"
+		pr.PlatformHeadSHA = "head8"
+		pr.AdditionsKnown, pr.DeletionsKnown = true, true
 	})
 	hubRepo, err := hubDB.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
 	require.NoError(err)
@@ -84,14 +86,16 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	for _, tc := range []struct {
 		command  string
 		number   int
+		field    string
 		output   string
 		hubReads int64
 	}{
-		{"view", 7, `{"number":7}`, 0},
-		{"list", 0, `[{"number":7}]`, 0},
-		{"view", 8, `{"number":8}`, 1},
+		{"view", 7, "number", `{"number":7}`, 0},
+		{"list", 0, "number", `[{"number":7}]`, 0},
+		{"view", 8, "number", `{"number":8}`, 1},
+		{"view", 8, "additions", `{"additions":5}`, 2},
 	} {
-		response := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: tc.command, Host: "github.com", Owner: "acme", Repo: "widget", Number: tc.number, State: "open", Limit: 30, Fields: []string{"number"}})
+		response := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: tc.command, Host: "github.com", Owner: "acme", Repo: "widget", Number: tc.number, State: "open", Limit: 30, Fields: []string{tc.field}})
 		require.Equal(http.StatusOK, response.Code, response.Body.String())
 		var result struct {
 			Handled bool
@@ -132,11 +136,11 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	require.NoError(err)
 	response := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 9, State: "open", Limit: 30, Fields: []string{"number"}})
 	assert.Contains(response.Body.String(), `"reason":"data_unavailable"`)
-	assert.Equal(int64(5), hubReads.Load())
+	assert.Equal(int64(6), hubReads.Load())
 	spoke.pullAPI.ApplyConfig(pullapi.ConfigSnapshot{Repositories: []config.Repo{{Owner: "acme", Name: "other"}}})
 	response = testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 7, State: "open", Limit: 30, Fields: []string{"number"}})
 	assert.Contains(response.Body.String(), `"reason":"untracked"`)
-	assert.Equal(int64(5), hubReads.Load())
+	assert.Equal(int64(6), hubReads.Load())
 }
 
 func TestGHShimHubRequiresConfiguredProviderIdentity(t *testing.T) {

@@ -616,7 +616,9 @@ func diffAttributes(ctx context.Context, dir string, paths []string) (map[string
 		return nil, nil
 	}
 	input := []byte(strings.Join(paths, "\x00") + "\x00")
-	out, err := worktreeGitOutputWithInput(ctx, dir, input, "check-attr", "-z", "--stdin", "diff")
+	out, err := worktreeGitOutputWithInput(
+		ctx, dir, input, "-c", "core.fsmonitor=false", "check-attr", "-z", "--stdin", "diff",
+	)
 	if err != nil {
 		return nil, err
 	}

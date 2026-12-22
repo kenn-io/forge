@@ -41,14 +41,14 @@ func (m *Manager) DiffFiles(
 		wg                 sync.WaitGroup
 	)
 	wg.Go(func() {
-		rawOut, rawErr = m.gitDiff(ctx, clonePath, headSHA,
+		rawOut, rawErr = m.git(ctx, clonePath,
 			DiffArgs("--raw", "-z", "-M", "-C",
 				"--end-of-options", mergeBase, headSHA,
 			)...,
 		)
 	})
 	wg.Go(func() {
-		numstatOut, numstatErr = m.gitDiff(ctx, clonePath, headSHA,
+		numstatOut, numstatErr = m.git(ctx, clonePath,
 			diffNumstatArgs(mergeBase, headSHA)...,
 		)
 	})
@@ -190,7 +190,7 @@ func (m *Manager) Diff(
 	})
 	// Step 2: Get file metadata from --raw -z (with rename/copy detection).
 	wg.Go(func() {
-		rawOut, rawErr = m.gitDiff(ctx, clonePath, headSHA, diffRawArgs(mergeBase, headSHA, hideWhitespace)...)
+		rawOut, rawErr = m.git(ctx, clonePath, diffRawArgs(mergeBase, headSHA, hideWhitespace)...)
 	})
 	// Step 3: Get patch content.
 	wg.Go(func() {
@@ -200,13 +200,13 @@ func (m *Manager) Diff(
 		)
 		patchArgs = AddDiffWhitespaceFlag(patchArgs, hideWhitespace)
 		patchArgs = append(patchArgs, "--end-of-options", mergeBase, headSHA)
-		patchOut, patchErr = m.gitDiff(ctx, clonePath, headSHA, patchArgs...)
+		patchOut, patchErr = m.git(ctx, clonePath, patchArgs...)
 	})
 	// Step 4: Get the binary flags DiffFiles reports. The patch has no binary
 	// marker for a pure rename or mode change, and go-diff drops the marker
 	// when the mode changes too.
 	wg.Go(func() {
-		numstatOut, numstatErr = m.gitDiff(ctx, clonePath, headSHA, diffNumstatArgs(mergeBase, headSHA)...)
+		numstatOut, numstatErr = m.git(ctx, clonePath, diffNumstatArgs(mergeBase, headSHA)...)
 	})
 	wg.Wait()
 	if wsErr != nil {
@@ -263,15 +263,6 @@ func (m *Manager) Diff(
 	}, nil
 }
 
-// gitDiff runs a diff with the attributes committed at headSHA. A bare clone
-// has no worktree to read .gitattributes from. Git before 2.43 ignores
-// attr.tree and decides from content alone, while --attr-source fails before 2.41.
-func (m *Manager) gitDiff(
-	ctx context.Context, clonePath, headSHA string, args ...string,
-) ([]byte, error) {
-	return m.git(ctx, clonePath, append([]string{"-c", "attr.tree=" + headSHA}, args...)...)
-}
-
 func (m *Manager) markGenerated(
 	ctx context.Context,
 	clonePath string,
@@ -312,10 +303,10 @@ func (m *Manager) whitespaceOnlyFiles(
 		wg                 sync.WaitGroup
 	)
 	wg.Go(func() {
-		rawOut, rawErr = m.gitDiff(ctx, clonePath, headSHA, diffRawNoRenameArgs(mergeBase, headSHA, false)...)
+		rawOut, rawErr = m.git(ctx, clonePath, diffRawNoRenameArgs(mergeBase, headSHA, false)...)
 	})
 	wg.Go(func() {
-		numstatOut, numstatErr = m.gitDiff(ctx, clonePath, headSHA,
+		numstatOut, numstatErr = m.git(ctx, clonePath,
 			DiffArgs("--numstat", "-z", "--no-renames", "-w",
 				"--end-of-options", mergeBase, headSHA,
 			)...,

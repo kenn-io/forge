@@ -119,3 +119,22 @@ func TestStagingUntrackedSymlinkKeepsPatch(t *testing.T) {
 	require.Len(staged.Files, 1)
 	assert.Equal(t, want, staged.Files[0].Patch)
 }
+
+func TestDiffAttributesDoesNotRunFsmonitor(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	repo := gitfixture.NewRepository(t, false)
+	repo.Write(t, ".gitattributes", "*.dat -diff\n")
+	repo.Stage(t, ".gitattributes")
+	hookDir := t.TempDir()
+	marker := filepath.Join(hookDir, "ran")
+	hook := filepath.Join(hookDir, "fsmonitor")
+	require.NoError(os.WriteFile(hook, []byte("#!/bin/sh\necho ran > \""+marker+"\"\nexit 1\n"), 0o755))
+	gitfixture.Run(t, repo.Dir, "config", "core.fsmonitor", hook)
+
+	attributes, err := diffAttributes(t.Context(), repo.Dir, []string{"added.dat"})
+
+	require.NoError(err)
+	assert.Equal(t, map[string]string{"added.dat": "unset"}, attributes)
+	assert.NoFileExists(t, marker)
+}

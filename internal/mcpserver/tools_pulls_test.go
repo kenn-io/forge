@@ -93,7 +93,7 @@ func TestListPullContextsIncludesRequestedReviewEvidence(t *testing.T) {
 		listPullsFn: func(context.Context, ItemListQuery) ([]Pull, error) { return []Pull{pull}, nil },
 		getPullFn: func(_ context.Context, item ItemIdentity) (PullDetail, error) {
 			assert.Equal(42, item.Number)
-			return PullDetail{Pull: &pull, Stack: &Stack{Health: "blocked"}, Events: []DetailEvent{
+			return PullDetail{Pull: &pull, PlatformExternalID: "item-42", Stack: &Stack{Health: "blocked"}, Events: []DetailEvent{
 				{EventType: "review", Body: "changes requested", CreatedAt: time.Unix(2, 0)},
 				{EventType: "comment", Body: "older comment", CreatedAt: time.Unix(1, 0)},
 			}}, nil
@@ -107,6 +107,7 @@ func TestListPullContextsIncludesRequestedReviewEvidence(t *testing.T) {
 	assert.Equal(1, backend.getPullsCalls)
 	require.Len(out.Items, 1)
 	assert.Equal("description", out.Items[0].Body)
+	assert.Empty(out.Items[0].PlatformExternalID)
 	require.Len(out.Items[0].Events, 1)
 	assert.Equal("changes requested", out.Items[0].Events[0].BodyPreview)
 	assert.Equal("blocked", out.Items[0].Stack.Health)

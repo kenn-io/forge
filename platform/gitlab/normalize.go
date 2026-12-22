@@ -155,7 +155,12 @@ func NormalizeDetailedMergeRequest(repo platform.RepoRef, mr *gitlab.MergeReques
 	if mr == nil {
 		return platform.MergeRequest{}
 	}
-	out := normalizeMergeRequest(repo, &mr.BasicMergeRequest, pipelineInfo(mr), detailedMRWorkInProgress(mr))
+	pipeline := pipelineInfo(mr)
+	if pipeline != nil && pipeline.SHA != mr.SHA {
+		// It can be for an older head; ListMergeRequestCIChecks finds out.
+		pipeline = nil
+	}
+	out := normalizeMergeRequest(repo, &mr.BasicMergeRequest, pipeline, detailedMRWorkInProgress(mr))
 	// Only the detail payload carries diff_refs. BaseSHA feeds the
 	// reviewed diff snapshot (merge-base + head pin); without it
 	// head-bound mutations stay disabled with 409 head_unknown.
@@ -325,6 +330,8 @@ func NormalizeMergeRequestDiscussions(
 		if discussion == nil {
 			continue
 		}
+		// Review-thread reads store the root; its replies are ordinary comments.
+		root := gitlabReviewThreadRoot(discussion)
 		for _, note := range discussion.Notes {
 			if note == nil {
 				continue
@@ -336,7 +343,7 @@ func NormalizeMergeRequestDiscussions(
 				}
 				continue
 			}
-			if note.Position != nil {
+			if note == root {
 				continue
 			}
 			events = append(events, platform.MergeRequestEvent{
@@ -704,7 +711,8 @@ func NormalizePipeline(repo platform.RepoRef, pipeline *gitlab.PipelineInfo) pla
 
 func NormalizePipelineStatus(status string) string {
 	switch normalizePipelineStatus(status) {
-	case "created", "waiting_for_resource", "preparing", "pending", "running", "manual", "scheduled":
+	case "created", "waiting_for_resource", "preparing", "waiting_for_callback",
+		"pending", "running", "canceling", "manual", "scheduled":
 		return "pending"
 	case "success", "skipped":
 		return "success"
@@ -719,7 +727,8 @@ func NormalizePipelineStatus(status string) string {
 
 func NormalizePipelineCheckState(status string) (string, string) {
 	switch normalizePipelineStatus(status) {
-	case "created", "waiting_for_resource", "preparing", "pending", "running":
+	case "created", "waiting_for_resource", "preparing", "waiting_for_callback",
+		"pending", "running", "canceling":
 		return "in_progress", ""
 	case "manual", "scheduled":
 		return "queued", ""

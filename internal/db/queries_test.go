@@ -2175,17 +2175,45 @@ func TestListPullRequestsTitleContainsCasefolds(t *testing.T) { //nolint:tparall
 	t.Parallel()
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "owner", "repo")
-	insertTestMR(t, d, repoID, 1, "Straße repair", baseTime())
+	insertTestMR(t, d, repoID, 1, "Straße parser repair", baseTime())
 	insertTestMR(t, d, repoID, 5, "ΟΔΟΣΑ repair", baseTime())
 	for _, tc := range []struct {
 		query string
 		want  []int
 	}{
 		{"strasse", []int{1}},
+		{"strasse repair", []int{1}},
 		{"ΟΔΟΣ", []int{5}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			rows, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{TitleContains: tc.query})
+			require.NoError(t, err)
+			var numbers []int
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			assert.ElementsMatch(t, tc.want, numbers)
+		})
+	}
+}
+
+func TestListIssuesTitleContainsCasefolds(t *testing.T) { //nolint:tparallel // subtests share the seeded database.
+	t.Parallel()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	insertTestIssue(t, d, repoID, 1, "Straße parser repair", baseTime())
+	insertTestIssue(t, d, repoID, 2, "ÉQUIPE dashboard", baseTime().Add(time.Minute))
+	insertTestIssue(t, d, repoID, 3, "Newer unrelated issue", baseTime().Add(2*time.Minute))
+	for _, tc := range []struct {
+		query string
+		want  []int
+	}{
+		{"strasse", []int{1}},
+		{"strasse repair", []int{1}},
+		{"équipe", []int{2}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rows, err := d.ListIssues(t.Context(), ListIssuesOpts{TitleContains: tc.query, State: "all", Limit: 1})
 			require.NoError(t, err)
 			var numbers []int
 			for _, row := range rows {

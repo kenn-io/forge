@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Workspace APIs"
+description: "Guidance for workspace creation, reuse, identity, routes, hooks, diff snapshots, branch upstreams, and item association."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-07T23:55:04Z" }
+---
+
 # Workspace APIs
 
 Use this document for workspace creation, reuse, identity, routes, hooks, diff

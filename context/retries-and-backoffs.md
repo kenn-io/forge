@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Retries, Backoff, and Single-Flight Dedup"
+description: "Guidance for transient upstream retries, rate-limit gates, scheduling cadence, or single-flight request deduplication."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-06T18:25:53Z" }
+---
+
 # Retries, Backoff, and Single-Flight Dedup
 
 Use this document for transient upstream retries, rate-limit gates, scheduling

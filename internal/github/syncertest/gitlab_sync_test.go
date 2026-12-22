@@ -318,6 +318,101 @@ func TestGitLabProviderSyncPersistsAndRetainsInaccessibleItems(t *testing.T) {
 		"the cached row must not be flipped by an inaccessible refresh")
 }
 
+// TestGitLabSyncStoresEachDiffDiscussionNoteOnce syncs one diff discussion.
+// GitLab copies the root's position onto replies and onto its own system notes.
+func TestGitLabSyncStoresEachDiffDiscussionNoteOnce(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	database := openTestDB(t)
+
+	const position = `"position": {"base_sha": "base", "start_sha": "base", "head_sha": "abc123", "position_type": "text", "old_path": "main.go", "new_path": "main.go", "new_line": 9}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42":
+			_, _ = w.Write([]byte(`{"id": 42, "path": "project", "path_with_namespace": "group/project", "name": "Project", "default_branch": "main", "web_url": "https://gitlab.example.com/group/project"}`))
+		case "/api/v4/projects/42/merge_requests/8":
+			_, _ = w.Write([]byte(`{
+				"id": 1001, "iid": 8, "project_id": 42,
+				"title": "open MR", "state": "opened",
+				"author": {"username": "author"},
+				"source_branch": "feature", "target_branch": "main", "sha": "abc123",
+				"web_url": "https://gitlab.example.com/group/project/-/merge_requests/8",
+				"created_at": "2026-06-01T00:00:00Z", "updated_at": "2026-06-02T00:00:00Z"
+			}`))
+		case "/api/v4/projects/42/merge_requests/8/discussions":
+			_, _ = w.Write([]byte(`[{"id": "discussion-1", "individual_note": false, "notes": [
+				{"id": 101, "type": "DiffNote", "body": "please rename this", "author": {"username": "reviewer"},
+					"system": false, "resolvable": true, "resolved": false,
+					"created_at": "2026-06-01T10:00:00Z", "updated_at": "2026-06-01T10:00:00Z", ` + position + `},
+				{"id": 102, "type": "DiffNote", "body": "done", "author": {"username": "author"},
+					"system": false, "resolvable": true, "resolved": false,
+					"created_at": "2026-06-01T11:00:00Z", "updated_at": "2026-06-01T11:00:00Z", ` + position + `},
+				{"id": 103, "type": "DiscussionNote", "body": "thanks", "author": {"username": "reviewer"},
+					"system": false, "resolvable": true, "resolved": false,
+					"created_at": "2026-06-01T12:00:00Z", "updated_at": "2026-06-01T12:00:00Z"},
+				{"id": 104, "type": "DiffNote", "body": "changed this line in version 2 of the diff", "author": {"username": "author"},
+					"system": true, "resolvable": false,
+					"created_at": "2026-06-01T13:00:00Z", "updated_at": "2026-06-01T13:00:00Z", ` + position + `}
+			]}]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer server.Close()
+
+	client, err := gitlab.NewClient(
+		"gitlab.example.com", staticGitLabToken("token"),
+		gitlab.WithBaseURLForTesting(server.URL+"/api/v4"),
+		gitlab.WithoutRetriesForTesting(), gitlab.WithTransport(http.DefaultTransport))
+	require.NoError(err)
+	registry, err := ghclient.NewProviderRegistry(nil, client)
+	require.NoError(err)
+	repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com",
+		Key: platform.RepositoryIDKey(42), Owner: "group", Name: "project",
+		RepoPath: "group/project",
+	})
+	require.NoError(err)
+	syncer := ghclient.NewSyncerWithRegistry(
+		registry, database, nil, []ghclient.RepoRef{{
+			Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com",
+			Key: platform.RepositoryIDKey(42), RepoID: repoID,
+			Owner: "group", Name: "project", RepoPath: "group/project",
+		}}, time.Minute, nil, nil,
+	)
+
+	require.NoError(syncer.SyncMROnProvider(
+		ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8,
+	))
+
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 8)
+	require.NoError(err)
+	require.NotNil(mr)
+	assert.Equal(2, mr.CommentCount)
+	threads, err := database.ListMRReviewThreads(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(threads, 1)
+	assert.Equal("discussion-1", threads[0].ProviderThreadID)
+	assert.Equal("101", threads[0].ProviderCommentID)
+	events, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	stored := make([]string, 0, len(events))
+	for _, event := range events {
+		require.NotNil(event.ThreadID)
+		assert.Equal("discussion-1", *event.ThreadID)
+		stored = append(stored, event.PlatformExternalID+" "+event.EventType+" "+event.Body)
+	}
+	assert.Equal([]string{
+		"103 issue_comment thanks",
+		"102 issue_comment done",
+		"101 review_comment please rename this",
+	}, stored)
+}
+
 func TestGitLabArchiveIssueLifecyclePersistsCloseActorInReport(t *testing.T) {
 	t.Parallel()
 

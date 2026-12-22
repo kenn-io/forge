@@ -2,7 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 )
 
@@ -18,11 +21,13 @@ func TestGetItemDiffSummaryUsesBackendWithoutReturningPatches(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ItemIdentity
+	calls := 0
 	var includePatches bool
 	backend := &fakeBackend{getPullDiffFn: func(_ context.Context, item ItemIdentity, patches bool) (Diff, error) {
 		got = item
+		calls++
 		includePatches = patches
-		return Diff{Stale: true, Files: []DiffFile{
+		return Diff{SHAs: db.DiffSHAs{DiffHeadSHA: "head", DiffBaseSHA: "base", MergeBaseSHA: "ancestor"}, Stale: true, Files: []DiffFile{
 			{
 				Path: "internal/db/queries.go", Status: "modified",
 				Additions: 8, Deletions: 3, Patch: "must not leak",
@@ -41,7 +46,11 @@ func TestGetItemDiffSummaryUsesBackendWithoutReturningPatches(t *testing.T) {
 
 	require.NoError(err)
 	assert.Equal(ItemIdentity{Type: "pr", Provider: "github", PlatformHost: "github.com", RepoKey: platform.RepositoryIDKey(1001), Owner: "acme", Name: "widget", Number: 42}, got)
+	assert.Equal(1, calls)
 	assert.False(includePatches)
+	assert.Equal("head", out.DiffHeadSHA)
+	assert.Equal("base", out.DiffBaseSHA)
+	assert.Equal("ancestor", out.MergeBaseSHA)
 	assert.True(out.Stale)
 	assert.Equal(8, out.TotalAdditions)
 	assert.Equal(3, out.TotalDeletions)
@@ -60,7 +69,7 @@ func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
 		assert.True(patches)
 		calls++
 		if calls == 1 {
-			return Diff{Stale: true, Files: []DiffFile{
+			return Diff{SHAs: db.DiffSHAs{DiffHeadSHA: "old"}, Stale: true, Files: []DiffFile{
 				{
 					Path: "src/renamed.go", Status: "renamed", Additions: 1, Deletions: 1,
 					Patch: "diff --git a/src/old.go b/src/renamed.go\nrename from src/old.go\nrename to src/renamed.go\n",
@@ -71,7 +80,7 @@ func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
 				},
 			}}, nil
 		}
-		return Diff{Files: []DiffFile{{
+		return Diff{SHAs: db.DiffSHAs{DiffHeadSHA: "new"}, Files: []DiffFile{{
 			Path: "src/new.go", Status: "added", Additions: 1,
 			Patch: "diff --git a/src/new.go b/src/new.go\nnew file mode 100644\n",
 		}}}, nil
@@ -98,9 +107,14 @@ func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
 	second, err := s.getItemDiff(t.Context(), input)
 	require.NoError(err)
 	require.NotNil(second.DiffFile)
+	assert.Equal(2, calls)
+	assert.Equal("old", first.DiffHeadSHA)
+	assert.Equal("new", second.DiffHeadSHA)
 	assert.Equal(first.DiffFile.Path, second.DiffFile.Path)
 	secondData, err := os.ReadFile(second.DiffFile.Path)
 	require.NoError(err)
+	assert.Equal(fmt.Sprintf("%x", sha256.Sum256(firstData)), first.DiffFile.SHA256)
+	assert.Equal(fmt.Sprintf("%x", sha256.Sum256(secondData)), second.DiffFile.SHA256)
 	assert.Equal("diff --git a/src/new.go b/src/new.go\nnew file mode 100644\n", string(secondData))
 }
 

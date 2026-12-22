@@ -21,9 +21,9 @@ type listPullContextsInput struct {
 }
 
 type listPullContextsOutput struct {
-	Hints      []resultHint           `json:"hints,omitempty"`
-	Items      []getItemContextOutput `json:"items"`
-	NextOffset *int                   `json:"next_offset,omitempty"`
+	Hints      []resultHint  `json:"hints,omitempty"`
+	Items      []itemContext `json:"items"`
+	NextOffset *int          `json:"next_offset,omitempty"`
 }
 
 func (s *Server) listPullContexts(ctx context.Context, in listPullContextsInput) (listPullContextsOutput, error) {
@@ -47,7 +47,7 @@ func (s *Server) listPullContexts(ctx context.Context, in listPullContextsInput)
 	if err != nil {
 		return listPullContextsOutput{}, err
 	}
-	out := listPullContextsOutput{Items: make([]getItemContextOutput, 0, min(len(pulls), limit)), Hints: hints}
+	out := listPullContextsOutput{Items: make([]itemContext, 0, min(len(pulls), limit)), Hints: hints}
 	if len(pulls) > limit {
 		out.NextOffset = new(in.Offset + limit)
 		pulls = pulls[:limit]

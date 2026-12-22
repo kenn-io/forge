@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Configuration"
+description: "Configure repositories, credentials, modes, and advanced Kenn Forge options."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
+---
+
 # Configuration
 
 Kenn Forge reads its configuration from `~/.kenn/forge/config.toml`. To move

@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -43,6 +45,8 @@ def parse_args() -> argparse.Namespace:
         ),
         epilog=(
             "Notes:\n"
+            "- Run with Python 3.10+ and the Go toolchain specified in go.mod.\n"
+            "- Reference links are parsed with the repo-pinned Goldmark via go run ./tools/svelterefs.\n"
             "- skills/ is checked-in source of truth.\n"
             "- .agents/skills/ and .claude/skills/ entries are managed as symlinks.\n"
             "- Existing non-symlink paths at target locations are preserved as local overrides.\n"
@@ -158,11 +162,82 @@ def normalize_markdown_code_examples(text: str) -> str:
     return text.replace("+++", "")
 
 
+def portable_reference_link(
+    href: str, page: Path, skill_dir: Path, headings: dict[Path, set[str]],
+) -> str:
+    url = urllib.parse.urlsplit(href)
+    if (url.scheme in ("http", "https") and url.netloc) or url.scheme == "mailto":
+        return href
+
+    path = urllib.parse.unquote(url.path)
+    if url.scheme or url.netloc or (path.startswith("/") and ".." in Path(path).parts):
+        raise RuntimeError(f"{page}: invalid reference link {href}")
+
+    # Preserve explicit files. Only short names like @render and $effect
+    # can be Svelte docs routes when the relative file doesn't exist.
+    fragment = urllib.parse.unquote(url.fragment).lower()
+    slug = path.removeprefix("/docs/svelte/")
+    is_slug = re.fullmatch(r"[$@\w-]+", slug) is not None
+    if path and not path.startswith("/"):
+        target = (page.parent / path).resolve()
+        if not target.is_relative_to(skill_dir):
+            raise RuntimeError(f"{page}: reference escapes the skill: {href}")
+        if target.is_file():
+            if fragment and fragment not in headings.get(target, ()):
+                raise RuntimeError(f"{page}: missing section: {href}")
+            return url._replace(fragment=fragment).geturl()
+        if not is_slug:
+            raise RuntimeError(f"{page}: missing reference: {href}")
+
+    # Bundled pages can be excerpts. Keep a section link local only if
+    # the heading is present, otherwise use the full page on svelte.dev.
+    if not path or is_slug:
+        target = page.with_name(f"{slug}.md") if path else page
+        sections = headings.get(target)
+        if sections is not None and (not fragment or fragment in sections):
+            return url._replace(path=target.name if path else "", fragment=fragment).geturl()
+
+    return urllib.parse.urljoin(f"https://svelte.dev/docs/svelte/{page.stem}", href)
+
+
+def normalize_reference_links(pages: dict[Path, str], skill_dir: Path) -> None:
+    # Parse the whole bundle once, including headings in partial pages.
+    result = subprocess.run(
+        ["go", "run", "./tools/svelterefs"],
+        cwd=repo_root(),
+        input=json.dumps({str(path): text for path, text in pages.items()}),
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    parsed = json.loads(result.stdout)
+    # Match the heading IDs emitted by the Docs renderer (markdown.ts::slugify).
+    headings = {
+        Path(path): {re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in info["headings"]}
+        for path, info in parsed.items()
+    }
+    for path, text in pages.items():
+        if not path.is_relative_to(skill_dir / "references"):
+            continue
+        # Goldmark offsets are UTF-8 byte positions. Work backwards so a
+        # replacement cannot move any of the remaining destinations.
+        data = bytearray(text, "utf-8")
+        for start, end in sorted(parsed[str(path)]["links"], reverse=True):
+            href = data[start:end].decode()
+            data[start:end] = portable_reference_link(href, path, skill_dir, headings).encode()
+        pages[path] = data.decode()
+
+
 def apply_repo_skill_overrides(skill_name: str, source_dir: Path) -> None:
-    for markdown_path in source_dir.rglob("*.md"):
-        markdown_path.write_text(
-            normalize_markdown_code_examples(markdown_path.read_text()),
-        )
+    source_dir = source_dir.resolve()
+    pages = {
+        path: normalize_markdown_code_examples(path.read_text())
+        for path in source_dir.rglob("*.md") if not path.is_symlink()
+    }
+    if skill_name == "svelte-core-bestpractices":
+        normalize_reference_links(pages, source_dir)
+    for path, text in pages.items():
+        path.write_text(text)
 
     if skill_name != "svelte-code-writer":
         return

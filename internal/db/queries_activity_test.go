@@ -3980,3 +3980,96 @@ func TestActivityPullFiltersLeaveIssuesAndOnlyDirectionsMirrorHide(t *testing.T)
 	}
 	assert.Equal([]string{"pr:1:dependabot[bot]"}, direct, "a bot event on a hidden human parent stays direct")
 }
+
+func TestActivitySearchQueryPlansAvoidRedundantEventScans(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	d := openTestDB(t)
+	ctx := t.Context()
+
+	repoID := insertTestRepo(t, d, "acme", "widget")
+	now := baseTime()
+	since := now.Add(-24 * time.Hour)
+
+	openPRID := insertTestMRWithOptions(t, d, testMR(repoID, 1234,
+		withMRTitle("fix(sync): restore deleted rows"),
+		withMRAuthor("alice"),
+		withMRState(MergeRequestStateOpen),
+		withMRActivity(now),
+	))
+	closedPRID := insertTestMRWithOptions(t, d, testMR(repoID, 100,
+		withMRTitle("closed PR"),
+		withMRAuthor("bob"),
+		withMRState(MergeRequestStateMerged),
+		withMRActivity(now),
+	))
+	openIssueID := insertTestIssueWithOptions(t, d, testIssue(repoID, 1234,
+		withIssueTitle("parser line breaks"),
+		withIssueAuthor("carol"),
+		withIssueActivity(now),
+	))
+	commentMatchPRID := insertTestMRWithOptions(t, d, testMR(repoID, 300,
+		withMRTitle("unrelated title"),
+		withMRAuthor("dave"),
+		withMRState(MergeRequestStateOpen),
+		withMRActivity(now),
+	))
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: openPRID, EventType: "issue_comment", Author: "alice", Body: "looks good", CreatedAt: now, DedupeKey: "c1"},
+		{MergeRequestID: closedPRID, EventType: "issue_comment", Author: "bob", Body: "mentions 1234", CreatedAt: now, DedupeKey: "c2"},
+		{MergeRequestID: commentMatchPRID, EventType: "issue_comment", Author: "eve", Body: "follow-up to #1234", CreatedAt: now, DedupeKey: "c3"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: openIssueID, EventType: "issue_comment", Author: "carol", Body: "repro steps", CreatedAt: now, DedupeKey: "ic1"},
+	}))
+	require.NoError(d.Optimize(ctx))
+
+	// 1. Open-only subject search must not duplicate a LIST SUBQUERY across
+	// both UNION ALL arms, must keep closed/merged PRs out, and must find
+	// subjects matched by number or by event body.
+	opts := ListActivityOpts{
+		Search:            "1234",
+		Since:             &since,
+		HideClosedMerged:  true,
+		HideDefaultBranch: true,
+		Limit:             50,
+	}
+	rec := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	subjects, err := listActivitySubjectsWithQueryer(ctx, rec, ActivitySubjectsOpts(opts, nil, 50))
+	require.NoError(err)
+	got := make([]string, 0, len(subjects))
+	for _, s := range subjects {
+		got = append(got, fmt.Sprintf("%s:%d", s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
+	}
+	assert.ElementsMatch([]string{"pr:1234", "pr:300", "issue:1234"}, got)
+	require.Len(rec.plans, 1)
+	subjectPlan := strings.Join(rec.plans[0], "\n")
+	assert.NotContains(subjectPlan, "LIST SUBQUERY", "subject search should use per-arm EXISTS instead of a duplicated UNION ALL LIST SUBQUERY")
+	assert.NotContains(subjectPlan, "forge_branch_commits", "subject search must not touch branch commits")
+
+	// 2. Open-only event search with HideDefaultBranch prunes branch commits
+	// and drives MR events from open parents rather than scanning all events.
+	recEvents := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	items, err := listActivityWithQueryer(ctx, recEvents, opts)
+	require.NoError(err)
+	assert.NotEmpty(items)
+	for _, plan := range recEvents.plans {
+		joined := strings.Join(plan, "\n")
+		assert.NotContains(joined, "bc", "HideDefaultBranch should prune forge_branch_commits")
+		assert.NotContains(joined, "bfp", "HideDefaultBranch should prune forge_branch_force_pushes")
+	}
+
+	// 3. Keyed subject search (used for workspace search subjects) must not
+	// force a full signal-index scan across all active repositories.
+	recKeys := &activityRecordingQueryer{queryer: d.roStmts, t: t, ro: d.ReadDB()}
+	keyOpts := ActivitySubjectsOpts(opts, nil, 1)
+	keyOpts.Keys = []WorkspaceSubjectKey{{RepoID: repoID, ItemType: "pr", ItemNumber: 300}}
+	keyed, err := listActivitySubjectsWithQueryer(ctx, recKeys, keyOpts)
+	require.NoError(err)
+	require.Len(keyed, 1)
+	assert.Equal(300, keyed[0].Subject.Key.ItemNumber)
+	require.Len(recKeys.plans, 1)
+	keyedPlan := strings.Join(recKeys.plans[0], "\n")
+	assert.NotContains(keyedPlan, "idx_mr_repo_signal", "keyed subject lookup should seek the requested keys directly")
+}

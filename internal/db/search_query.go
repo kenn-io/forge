@@ -244,18 +244,23 @@ func (q SearchQuery) Matches(fields ...string) bool {
 	return !slices.ContainsFunc(q.Exclude, containsTerm)
 }
 
+// likeEscaper keeps a term's own LIKE metacharacters literal under ESCAPE '\'.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 // sqlCondition ANDs termCondition once per term, wrapping excluded terms in
 // NOT COALESCE(..., 0) so NULL columns never hide rows from a negated search.
-// termCondition must contain argsPerTerm placeholders, each bound to the
-// term's LIKE pattern built by pattern.
+// termCondition must contain argsPerTerm "LIKE ?" comparisons, each bound to
+// the escaped term's LIKE pattern built by pattern. sqlCondition adds the
+// matching ESCAPE clause, so terms match literally as in Matches.
 func (q SearchQuery) sqlCondition(termCondition string, argsPerTerm int, pattern func(string) string) (string, []any) {
 	if q.Empty() {
 		return "", nil
 	}
+	termCondition = strings.ReplaceAll(termCondition, "LIKE ?", `LIKE ? ESCAPE '\'`)
 	conds := make([]string, 0, len(q.Include)+len(q.Exclude))
 	args := make([]any, 0, (len(q.Include)+len(q.Exclude))*argsPerTerm)
 	appendArgs := func(term string) {
-		like := pattern(term)
+		like := pattern(likeEscaper.Replace(term))
 		for range argsPerTerm {
 			args = append(args, like)
 		}

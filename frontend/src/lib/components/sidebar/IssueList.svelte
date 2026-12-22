@@ -38,7 +38,9 @@
     RENDER_BUDGET_STEP,
     applyGroupRenderBudget,
     effectiveRenderBudget,
+    observeElementHeight,
     revealWhenNear,
+    targetBudgetForScroll,
   } from "../../utils/render-budget.js";
   import {
     buildIssueRoute,
@@ -213,12 +215,49 @@
     displayGroups === null ? null : applyGroupRenderBudget(displayGroups, mountBudget),
   );
   const renderedFlatIssues = $derived(issues.getFilteredIssues().slice(0, mountBudget));
-  const hasUnmountedRows = $derived(
-    renderedGroups === null ? issues.getFilteredIssues().length > mountBudget : renderedGroups.truncated,
+  const unmountedCount = $derived(
+    renderedGroups === null
+      ? Math.max(0, issues.getFilteredIssues().length - renderedFlatIssues.length)
+      : renderedGroups.unmountedCount,
+  );
+  const unmountedGroupCount = $derived(renderedGroups === null ? 0 : renderedGroups.unmountedGroupCount);
+  const hasUnmountedRows = $derived(unmountedCount > 0);
+  const DEFAULT_ROW_HEIGHT_PX = 60;
+  const DEFAULT_HEADER_HEIGHT_PX = 30;
+  let measuredRowHeight = $state(DEFAULT_ROW_HEIGHT_PX);
+  let measuredHeaderHeight = $state(DEFAULT_HEADER_HEIGHT_PX);
+  const unmountedSpacerHeight = $derived(
+    Math.round(unmountedCount * measuredRowHeight + unmountedGroupCount * measuredHeaderHeight),
   );
 
+  $effect(() => {
+    void [renderedFlatIssues.length, renderedGroups?.groups.length];
+    if (!listViewport) return;
+    const stopRow = observeElementHeight(listViewport, ".issue-item", DEFAULT_ROW_HEIGHT_PX, (next) => {
+      if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    });
+    const stopHeader = observeElementHeight(
+      listViewport,
+      ".sidebar-group-heading",
+      DEFAULT_HEADER_HEIGHT_PX,
+      (next) => {
+        if (next !== untrack(() => measuredHeaderHeight)) measuredHeaderHeight = next;
+      },
+    );
+    return () => {
+      stopRow?.();
+      stopHeader?.();
+    };
+  });
+
   function revealMoreRows(): void {
-    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+    renderBudget = targetBudgetForScroll({
+      viewport: listViewport,
+      currentBudget: mountBudget,
+      unmountedRows: unmountedCount,
+      spacerHeightPx: unmountedSpacerHeight,
+      step: RENDER_BUDGET_STEP,
+    });
   }
 
   // On-screen order: issues in collapsed groups or not yet mounted are not
@@ -468,7 +507,12 @@
       {/if}
       {#if hasUnmountedRows}
         {#key mountBudget}
-          <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+          <div
+            class="render-sentinel"
+            style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+            aria-hidden="true"
+            {@attach revealWhenNear(revealMoreRows)}
+          ></div>
         {/key}
       {/if}
     {/if}
@@ -497,7 +541,8 @@
 
 <style>
   .render-sentinel {
-    height: 1px;
+    min-height: 1px;
+    overflow-anchor: none;
   }
 
   .issue-list {

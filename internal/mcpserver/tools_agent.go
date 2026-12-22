@@ -102,7 +102,7 @@ func (s *Server) registerAgentTools() {
 	addTool(s.mcp, &mcp.Tool{
 		Name: "kenn_forge_list_workspace_agent_sessions", OutputSchema: map[string]any{"type": "object"},
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
-		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for local reports. status tells a running agent from a parked or unavailable (error) one; missing state means no matching report unless incomplete.",
+		Description: "Pass workspace_id for live agents (hook_observed=false means no report yet) or all_workspaces=true for every local agent's status and last report. There, a chat nothing has opened since Forge started can read parked while it runs; check it with workspace_id. status error means unavailable; missing state means no matching report unless incomplete.",
 	}, wrapTool(s.listWorkspaceAgentSessions))
 	addTool(s.mcp, &mcp.Tool{
 		Name:        "kenn_forge_send_agent_message",

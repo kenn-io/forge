@@ -2,7 +2,7 @@
 type: Guide
 title: "Kenn Forge MCP"
 description: "Forge can expose cached maintainer workflows to local MCP clients from the running daemon."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:20:11Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:34:07Z" }
 ---
 
 # Kenn Forge MCP
@@ -296,18 +296,23 @@ one workspace's live runtimes and coding sessions. A runtime with
 Pass `{"all_workspaces":true}` instead to list local workspaces without opening
 chats, launching agents or contacting providers. Each entry in `workspaces`
 groups `agents` by `workspace_id`. Use `runtime_session_key` to identify an agent.
-`target_key` and `protocol` name the target it was launched from. `status` is:
+`target_key` and `protocol` name its launch target. `status` is:
 
-- `starting` or `running` for a live agent
+- `starting` or `running` for a live agent. A T3 Code thread always reads
+  `running`, even if T3 Code has exited.
 - `parked` for an agent stopped while idle, or a saved chat that Forge has not
-  opened since the daemon started
-- `error` for a saved agent that is unavailable
+  opened since the daemon started. Such a chat may still be running; read its
+  workspace with `workspace_id` to check.
+- `error` for a saved agent that is unavailable.
+
+A chat that follows an agent running outside Forge can read `parked` while that
+agent is busy. Its `target_key` names the target Forge would use to take it over.
 
 `agent`, `state` and `updated_at` describe its last matching report, which may
-predate the read time in `observed_at`. They are missing when no matching report
-was found, so a `running` agent without a `state` has not reported yet. If the
-workspace has `incomplete=true`, some runtime or report data was unavailable. In
-either case, do not assume the agent is idle.
+predate the read time in `observed_at`. A missing `state` means that no matching
+report remains, not that the agent never reported. If the workspace has
+`incomplete=true`, some reports could not be read or it has no recorded worktree
+path. In either case, do not assume the agent is idle.
 
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live

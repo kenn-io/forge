@@ -40,7 +40,10 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 	if err != nil {
 		return nil, httpapi.Internal("list local workspaces failed")
 	}
-	stored, storedErr := h.workspaces.AllRuntimeSessions(ctx)
+	stored, err := h.workspaces.AllRuntimeSessions(ctx)
+	if err != nil {
+		return nil, httpapi.Internal("list workspace runtime sessions failed")
+	}
 	reports, complete := h.agentActivity.ReportsByRuntime()
 	byWorkspace := make(map[string][]db.WorkspaceRuntimeSession)
 	for _, row := range stored {
@@ -64,7 +67,7 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 		}
 		w := WorkspaceAgentReports{
 			WorkspaceID: ws.ID,
-			Incomplete:  storedErr != nil || !complete || strings.TrimSpace(ws.WorktreePath) == "",
+			Incomplete:  !complete || strings.TrimSpace(ws.WorktreePath) == "",
 		}
 		sessions := h.withStoredRuntimeSessions(ctx, h.runtime.ListSessions(ws.ID), byWorkspace[ws.ID])
 		for _, info := range sessions {
@@ -76,13 +79,14 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 			if info.Kind == localruntime.LaunchTargetACP && len(reports[info.Key]) > 0 {
 				mirror, err = h.db.GetExternalAgentSessionByRuntimeKey(ctx, info.Key)
 				if err != nil {
-					w.Incomplete = true
+					return nil, httpapi.Internal("read mirrored chat: " + err.Error())
 				}
 			}
 			for _, report := range reports[info.Key] {
-				if !agentactivity.SameWorkspace(ws.WorktreePath, report.CWD) || !report.UpdatedAt.After(latest.UpdatedAt) {
+				if !agentactivity.SameWorkspace(ws.WorktreePath, report.CWD) {
 					continue
 				}
+				pending := false
 				if mirror != nil && mirror.HandedOffAt == nil {
 					if mirror.WorkspaceID != ws.ID || report.Agent != mirror.Agent || report.SessionID != mirror.SessionID {
 						continue
@@ -91,10 +95,19 @@ func (h *Handler) ListAllWorkspaceAgentSessions(ctx context.Context) ([]Workspac
 					if report.SessionID != info.T3CodeThreadID {
 						continue
 					}
+					// The thread's report stands until T3 Code clears the request.
+					// The native agent's hooks can report other work meanwhile.
+					pending = report.State == agentactivity.StateApproval || report.State == agentactivity.StateInput
 				} else if _, ok := reportedAgent(report, info); !ok {
 					continue
 				}
+				if !pending && !report.UpdatedAt.After(latest.UpdatedAt) {
+					continue
+				}
 				latest.Agent, latest.State, latest.UpdatedAt = report.Agent, report.State, report.UpdatedAt.UTC()
+				if pending {
+					break
+				}
 			}
 			w.Agents = append(w.Agents, latest)
 		}

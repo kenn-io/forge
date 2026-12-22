@@ -146,6 +146,7 @@ func TestAllWorkspaceAgentSessionsPassive(t *testing.T) {
 	require.NoError(store.Record("claude", "nested", "mirror", ws.WorktreePath, agentactivity.StateDone))
 	require.NoError(store.Record("codex", "external", "mirror", ws.WorktreePath, agentactivity.StateDone))
 	require.NoError(store.Record("codex", "nested", "thread", ws.WorktreePath, agentactivity.StateDone))
+	require.NoError(store.Record("codex", "native", "thread", ws.WorktreePath, agentactivity.StateDone))
 	type agentRow struct {
 		key, agent string
 		status     localruntime.SessionStatus
@@ -171,6 +172,14 @@ func TestAllWorkspaceAgentSessionsPassive(t *testing.T) {
 		{key: "parent", status: unavailable},
 		{key: "thread", agent: "t3code", status: running, state: agentactivity.StateApproval, updatedAt: approvalAt},
 	}, rows(got[0].Agents))
+	// Without a request of its own, the thread shows its native agent's newer report.
+	reported = approvalAt
+	require.NoError(store.Record("t3code", "private-thread", "thread", ws.WorktreePath, agentactivity.StateWorking))
+	reported = approvalAt.Add(time.Minute)
+	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
+	require.NoError(err)
+	assert.Contains(rows(got[0].Agents), agentRow{key: "thread", agent: "codex", status: running, state: agentactivity.StateDone, updatedAt: reported})
+	require.NoError(store.Remove("codex", "native", "thread"))
 	require.NoError(f.database.MarkExternalAgentSessionHandedOff(ctx, "claude", "external", reported))
 	require.NoError(store.Remove("t3code", "private-thread", "thread"))
 	require.NoError(store.Record("acp", "owner", chatKey, ws.WorktreePath, agentactivity.StateInput))
@@ -209,15 +218,10 @@ func TestAllWorkspaceAgentSessionsUnavailable(t *testing.T) {
 	require.NoError(f.handler.agentActivity.Record("claude", "external", chatKey, ws.WorktreePath, agentactivity.StateApproval))
 	_, err = f.database.WriteDB().ExecContext(ctx, "DROP TABLE forge_external_agent_sessions")
 	require.NoError(err)
-	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
-	require.NoError(err)
-	assert.True(got[0].Incomplete)
-	assert.Empty(got[0].Agents[0].State)
+	_, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
+	require.ErrorContains(err, "read mirrored chat")
 	_, err = f.database.WriteDB().ExecContext(ctx, "DROP TABLE forge_workspace_runtime_sessions")
 	require.NoError(err)
-	got, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
-	require.NoError(err)
-	require.Len(got, 1)
-	assert.True(got[0].Incomplete)
-	assert.Empty(got[0].Agents)
+	_, err = f.handler.ListAllWorkspaceAgentSessions(ctx)
+	require.ErrorContains(err, "list workspace runtime sessions failed")
 }

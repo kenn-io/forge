@@ -1503,10 +1503,12 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/4242/merge_requests/7/versions":
+			writeRawJSONForTest(w, `[{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`)
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "create-draft")
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 55, "note": "inline note"})
+			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 55, "note": "inline note", "line_code": "abc_0_41"})
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			order = append(order, "publish-draft")
@@ -1612,6 +1614,98 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	require.NotNil(freshMR)
 	assert.Equal(providerUpdatedAt, freshMR.UpdatedAt)
 	assert.Equal(providerUpdatedAt, freshMR.LastActivityAt)
+}
+
+func TestAPIGitLabPublishReviewDraftKeepsDraftWithoutReviewedLine(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	const reviewedVersion = `{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}`
+	tests := []struct {
+		name       string
+		versions   string
+		lineCode   any
+		wantStatus int
+		wantReason string
+		wantDraft  bool
+	}{
+		{"line found", "[" + reviewedVersion + "]", "abc_8_9", http.StatusOK, "", false},
+		{"line missing from the diff", "[" + reviewedVersion + "]", nil, http.StatusConflict, "conflict", true},
+		{
+			"reviewed version gone",
+			`[{"head_commit_sha": "newer-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`,
+			"abc_8_9", http.StatusConflict, "stale_state", true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+			var positions []map[string]any
+			gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/v4/projects/4242/merge_requests/7/versions":
+					writeRawJSONForTest(w, tt.versions)
+				case "POST /api/v4/projects/4242/merge_requests/7/draft_notes":
+					var body struct {
+						Position map[string]any `json:"position"`
+					}
+					if !assert.NoError(json.NewDecoder(r.Body).Decode(&body)) {
+						http.Error(w, "invalid request body", http.StatusBadRequest)
+						return
+					}
+					positions = append(positions, body.Position)
+					authapi.WriteJSON(w, http.StatusCreated, map[string]any{"id": 55, "line_code": tt.lineCode})
+				case "PUT /api/v4/projects/4242/merge_requests/7/draft_notes/55/publish",
+					"DELETE /api/v4/projects/4242/merge_requests/7/draft_notes/55":
+					w.WriteHeader(http.StatusNoContent)
+				case "GET /api/v4/projects/4242/merge_requests/7/discussions":
+					writeRawJSONForTest(w, `[]`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer gitlabServer.Close()
+			srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, time.Now().UTC())
+			require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "base"))
+
+			basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+			createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+				"body": "inline note",
+				"range": map[string]any{
+					"path": "src/new.go", "old_path": "src/old.go", "side": "right",
+					"line": 9, "old_line": 8, "new_line": 9,
+					"line_type": "context", "diff_head_sha": "gitlab-head",
+				},
+			})
+			require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+
+			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+
+			require.Equal(tt.wantStatus, publishRR.Code, publishRR.Body.String())
+			if tt.wantReason == "" {
+				assert.Equal([]map[string]any{{
+					"position_type": "text", "base_sha": "base", "start_sha": "target", "head_sha": "gitlab-head",
+					"old_path": "src/old.go", "new_path": "src/new.go", "old_line": float64(8), "new_line": float64(9),
+				}}, positions)
+			} else {
+				var problem serverfake.RawProblemDetail
+				require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+				assert.Equal(tt.wantReason, problem.Details["reason"])
+			}
+			mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+			require.NoError(err)
+			draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			if !tt.wantDraft {
+				assert.Nil(draft)
+				return
+			}
+			require.NotNil(draft)
+			require.Len(draft.Comments, 1)
+			assert.Equal("inline note", draft.Comments[0].Body)
+		})
+	}
 }
 
 func TestAPIReviewDraftKeepsSpacesAtTheEndsOfPaths(t *testing.T) {

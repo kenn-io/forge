@@ -18,8 +18,10 @@ func TestGitLabPublishDraftNoteDoesNotRetryServerError(t *testing.T) {
 	var publishAttempts, deleteAttempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v4/projects/42/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes":
-			writeJSON(w, `{"id":55}`)
+			writeJSON(w, `{"id":55,"line_code":"abc_0_5"}`)
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes/55/publish":
 			if publishAttempts.Add(1) == 1 {
 				http.Error(w, "bad gateway", http.StatusBadGateway)
@@ -46,7 +48,10 @@ func TestGitLabPublishDraftNoteDoesNotRetryServerError(t *testing.T) {
 	require.NoError(t, err)
 
 	result, err := client.PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{
-		Comments: []platform.LocalDiffReviewDraftComment{{ID: 123, Body: "comment"}},
+		Comments: []platform.LocalDiffReviewDraftComment{{
+			ID: 123, Body: "comment",
+			Range: platform.DiffReviewLineRange{Path: "src/main.go", Side: "right", Line: 5, DiffHeadSHA: "head-sha"},
+		}},
 	})
 	require.Error(t, err)
 	assert.Nil(t, result)
@@ -61,8 +66,10 @@ func TestGitLabPublishReviewSummaryServerErrorReturnsPartialTransient(t *testing
 	var published, summaryAttempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v4/projects/42/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes":
-			writeJSON(w, `{"id":55}`)
+			writeJSON(w, `{"id":55,"line_code":"abc_0_5"}`)
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v4/projects/42/merge_requests/7/draft_notes/55/publish":
 			published.Add(1)
 			writeJSON(w, `{}`)
@@ -84,8 +91,11 @@ func TestGitLabPublishReviewSummaryServerErrorReturnsPartialTransient(t *testing
 	require.NoError(t, err)
 
 	result, err := client.PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{
-		Body:     "summary",
-		Comments: []platform.LocalDiffReviewDraftComment{{ID: 123, Body: "comment"}},
+		Body: "summary",
+		Comments: []platform.LocalDiffReviewDraftComment{{
+			ID: 123, Body: "comment",
+			Range: platform.DiffReviewLineRange{Path: "src/main.go", Side: "right", Line: 5, DiffHeadSHA: "head-sha"},
+		}},
 	})
 	require.Error(t, err)
 	require.NotNil(t, result)
@@ -109,6 +119,8 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			createdDrafts++
@@ -136,7 +148,7 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 			assert.Equal("base-sha", body.Position.BaseSHA)
 			assert.Equal("merge-base-sha", body.Position.StartSHA)
 			assert.Equal("head-sha", body.Position.HeadSHA)
-			writeJSON(w, `{"id": 55, "note": "range note"}`)
+			writeJSON(w, `{"id": 55, "note": "range note", "line_code": "abc_0_5"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			published = true
@@ -208,9 +220,11 @@ func TestGitLabPublishDiffReviewDraftReturnsPartialErrorWhenApproveFails(t *test
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
-			writeJSON(w, `{"id": 55, "note": "range note"}`)
+			writeJSON(w, `{"id": 55, "note": "range note", "line_code": "abc_0_5"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			published = true
@@ -256,9 +270,11 @@ func TestGitLabPublishDiffReviewDraftReturnsPartialStaleErrorWhenApproveHeadMove
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"old-head","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
-			writeJSON(w, `{"id": 55, "note": "range note"}`)
+			writeJSON(w, `{"id": 55, "note": "range note", "line_code": "abc_0_5"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			published = true
@@ -461,9 +477,11 @@ func TestGitLabPublishDiffReviewDraftDoesNotApproveWhenPublishFails(t *testing.T
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
-			writeJSON(w, `{"id": 55, "note": "range note"}`)
+			writeJSON(w, `{"id": 55, "note": "range note", "line_code": "abc_0_5"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/approve":
 			assert.Equal(http.MethodPost, r.Method)
 			approved = true
@@ -510,9 +528,11 @@ func TestGitLabPublishDiffReviewDraftReturnsNormalErrorWhenFirstPublishCleanupFa
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
-			writeJSON(w, `{"id": 55, "note": "range note"}`)
+			writeJSON(w, `{"id": 55, "note": "range note", "line_code": "abc_0_5"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			// 422 keeps the failure non-retryable; the SDK retries 5xx with backoff.
@@ -558,10 +578,12 @@ func TestGitLabPublishDiffReviewDraftReturnsPartialErrorAfterSomeDraftsPublish(t
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			createdDrafts++
-			writeJSON(w, `{"id": `+strconv.Itoa(54+createdDrafts)+`, "note": "range note"}`)
+			writeJSON(w, `{"id": `+strconv.Itoa(54+createdDrafts)+`, "note": "range note", "line_code": "abc_0_5"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			writeJSON(w, `{}`)
@@ -625,10 +647,12 @@ func TestGitLabPublishDiffReviewDraftKeepsPartialErrorWhenRemainingCleanupFails(
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			createdDrafts++
-			writeJSON(w, `{"id": `+strconv.Itoa(54+createdDrafts)+`, "note": "range note"}`)
+			writeJSON(w, `{"id": `+strconv.Itoa(54+createdDrafts)+`, "note": "range note", "line_code": "abc_0_5"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			writeJSON(w, `{}`)
@@ -687,11 +711,13 @@ func TestGitLabPublishDiffReviewDraftDeletesCreatedDraftsWhenLaterCreateFails(t 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fproject/merge_requests/7/versions":
+			writeJSON(w, `[{"head_commit_sha":"head-sha","base_commit_sha":"base-sha","start_commit_sha":"merge-base-sha"}]`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			createAttempts++
 			if createAttempts == 1 {
-				writeJSON(w, `{"id": 55, "note": "first note"}`)
+				writeJSON(w, `{"id": 55, "note": "first note", "line_code": "abc_0_5"}`)
 				return
 			}
 			http.Error(w, `{"message": "create failed"}`, http.StatusBadRequest)

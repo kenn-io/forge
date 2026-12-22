@@ -2061,6 +2061,26 @@ describe("IssueDetail task body saves", () => {
     vi.useRealTimers();
   });
 
+  it.each([
+    { refreshed: undefined, saved: "- [ ] two\n- [ ] one" },
+    { refreshed: "- [ ] new\n- [ ] one\n- [ ] two", saved: undefined },
+  ])("moves a dragged task only in the body it was picked up from: $refreshed", async ({ refreshed, saved }) => {
+    const detail = issueDetail();
+    detail.issue.Body = "- [ ] one\n- [ ] two";
+    const { container, issuesStore } = renderIssueDetail(detail);
+    const handle = container.querySelector(".task-drag-handle[data-task-index='0']")!;
+    const target = container.querySelector(".task-list-item[data-task-index='1']")!;
+
+    await fireEvent.dragStart(handle);
+    if (refreshed !== undefined) detail.issue.Body = refreshed;
+    await fireEvent.dragOver(target);
+    await fireEvent.drop(target);
+
+    expect(issuesStore.setLocalIssueBody.mock.calls.map((call) => call.at(-1))).toEqual(
+      saved === undefined ? [] : [saved],
+    );
+  });
+
   it("flushes a pending task checkbox save when the detail unmounts", async () => {
     const detail = issueDetail();
     detail.issue.Body = "- [ ] ship the change";

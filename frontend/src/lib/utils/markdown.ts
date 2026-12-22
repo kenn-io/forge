@@ -210,11 +210,10 @@ let renderState: {
   shikiNonce: string;
   itemStack: ListItemFrame[];
   // Counts blockquote nesting depth so listitem can detect when it
-  // sits inside `> ...`. The source-side task helpers don't see
-  // blockquoted task lines (TASK_LINE matches column-0 bullets),
-  // so the renderer must skip interactivity inside blockquotes —
-  // otherwise data-task-index values would drift from the source
-  // and clicks would mutate the wrong line.
+  // sits inside `> ...`. The source-side task helpers (task-list.ts)
+  // don't enter blockquotes, so the renderer must skip interactivity
+  // there — otherwise data-task-index values would drift from the
+  // source and clicks would mutate the wrong line.
   blockquoteDepth: number;
   repo?: RepoContext | undefined;
   mediaOutcomes?: ReadonlyMap<string, MarkdownMediaOutcome> | undefined;
@@ -372,9 +371,9 @@ const taskListRenderer: RendererObject = {
   // index and writes it onto the top frame of itemStack so the
   // enclosing listitem can pick up THIS item's index — even if
   // nested children push and pop frames of their own first.
-  // Inside a blockquote, the source-side helpers can't see the
-  // task line (TASK_LINE doesn't match `> -` prefixes), so
-  // emit the default disabled checkbox to keep indices aligned.
+  // The source-side helpers (task-list.ts) don't enter
+  // blockquotes, so inside one emit the default disabled
+  // checkbox to keep indices aligned.
   checkbox({ checked }): string {
     const inBlockquote = renderState.blockquoteDepth > 0;
     const interactive = renderState.interactiveTasks && !inBlockquote;
@@ -432,6 +431,12 @@ function getMarked(repo?: RepoContext, opts: RenderMarkdownOpts = {}): Marked {
     markedCache.set(key, instance);
   }
   return instance;
+}
+
+// The block tokens every render starts from. Repository references and line
+// break handling only affect inline text, so they are not needed here.
+export function lexMarkdown(raw: string): Tokens.Generic[] {
+  return getMarked().lexer(raw) as Tokens.Generic[];
 }
 
 export interface RenderedMarkdownBlock {

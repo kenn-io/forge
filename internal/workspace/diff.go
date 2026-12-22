@@ -580,12 +580,16 @@ func worktreeUntrackedFilesFromPaths(
 		file gitclone.DiffFile
 		ok   bool
 	}
+	attributes, err := diffAttributes(ctx, dir, paths)
+	if err != nil {
+		return nil, fmt.Errorf("diff attributes: %w", err)
+	}
 	results := make([]result, len(paths))
-	err := untrackedFileReads.run(ctx, paths, func(
+	err = untrackedFileReads.run(ctx, paths, func(
 		readCtx context.Context, index int, path string,
 	) error {
 		file, ok, readErr := buildUntrackedDiffFile(
-			readCtx, dir, path, withHunks, hideWhitespace,
+			readCtx, dir, path, attributes[path], withHunks, hideWhitespace,
 		)
 		if readErr != nil {
 			return readErr
@@ -604,6 +608,27 @@ func worktreeUntrackedFilesFromPaths(
 		}
 	}
 	return files, nil
+}
+
+// diffAttributes returns each path's "diff" attribute as git check-attr prints it.
+func diffAttributes(ctx context.Context, dir string, paths []string) (map[string]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	input := []byte(strings.Join(paths, "\x00") + "\x00")
+	out, err := worktreeGitOutputWithInput(
+		ctx, dir, input, "-c", "core.fsmonitor=false", "check-attr", "-z", "--stdin", "diff",
+	)
+	if err != nil {
+		return nil, err
+	}
+	// Each record is a path, the attribute name and its value.
+	fields := strings.Split(string(out), "\x00")
+	attributes := make(map[string]string, len(paths))
+	for i := 0; i+2 < len(fields); i += 3 {
+		attributes[fields[i]] = fields[i+2]
+	}
+	return attributes, nil
 }
 
 func (p *untrackedReadPool) run(
@@ -663,6 +688,7 @@ func buildUntrackedDiffFile(
 	ctx context.Context,
 	dir string,
 	path string,
+	diffAttribute string,
 	withHunks bool,
 	hideWhitespace bool,
 ) (gitclone.DiffFile, bool, error) {
@@ -675,7 +701,7 @@ func buildUntrackedDiffFile(
 		Status:  "added",
 		Hunks:   []gitclone.Hunk{},
 	}
-	content, ok, err := readUntrackedFileContent(ctx, dir, path)
+	content, symlink, ok, err := readUntrackedFileContent(ctx, dir, path)
 	if errors.Is(err, gitclone.ErrTooLarge) {
 		file.IsBinary = true
 		return file, true, nil
@@ -683,12 +709,21 @@ func buildUntrackedDiffFile(
 	if err != nil || !ok {
 		return gitclone.DiffFile{}, false, err
 	}
-	if hideWhitespace && len(content) > 0 &&
+	binary := bytes.IndexByte(content[:min(len(content), gitBinaryCheckBytes)], 0) >= 0
+	switch {
+	case symlink:
+		file.Raw.NewMode = "120000"
+	case diffAttribute == "set":
+		binary = false
+	case diffAttribute == "unset":
+		binary = len(content) > 0
+	}
+	if hideWhitespace && len(content) > 0 && !binary &&
 		!bytes.Contains(content, []byte{0}) &&
 		len(bytes.TrimSpace(content)) == 0 {
 		return gitclone.DiffFile{}, false, nil
 	}
-	if bytes.IndexByte(content[:min(len(content), gitBinaryCheckBytes)], 0) >= 0 {
+	if binary {
 		file.IsBinary = true
 		return file, true, nil
 	}
@@ -706,39 +741,39 @@ func readUntrackedFileContent(
 	ctx context.Context,
 	root string,
 	relative string,
-) ([]byte, bool, error) {
+) (content []byte, symlink, ok bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	clean, err := cleanWorktreeDiffPath(relative)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	opened, err := openWorktreePath(root, clean)
 	if err != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	if opened.file == nil {
-		return []byte(opened.symlinkTarget), true, nil
+		return []byte(opened.symlinkTarget), true, true, nil
 	}
 	defer opened.file.Close()
 	if opened.info.Size() > maxUntrackedTextFileBytes {
-		return nil, false, gitclone.ErrTooLarge
+		return nil, false, false, gitclone.ErrTooLarge
 	}
-	content, err := readAllWithContext(ctx, opened.file, maxUntrackedTextFileBytes+1)
+	content, err = readAllWithContext(ctx, opened.file, maxUntrackedTextFileBytes+1)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, false, ctxErr
+			return nil, false, false, ctxErr
 		}
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	if len(content) > maxUntrackedTextFileBytes {
-		return nil, false, gitclone.ErrTooLarge
+		return nil, false, false, gitclone.ErrTooLarge
 	}
-	return content, true, nil
+	return content, false, true, nil
 }
 
 func readAllWithContext(ctx context.Context, reader io.Reader, limit int64) ([]byte, error) {

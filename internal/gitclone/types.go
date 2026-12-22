@@ -30,7 +30,8 @@ type DiffFile struct {
 }
 
 // RawEntry holds the file modes and blob IDs git diff --raw lists for a file,
-// which BuildPatch writes as patch headers. Untracked files have none.
+// which BuildPatch writes as patch headers. An untracked file has none, except
+// the mode of a symlink.
 type RawEntry struct {
 	OldMode, NewMode string
 	OldID, NewID     string

@@ -301,6 +301,16 @@ func TestLaunchSpecMonitorUsesHubCandidatesWithoutProviderItemRows(t *testing.T)
 }
 
 func TestPRMonitorRunOnceFallsBackToLocalBranchNameAndHeadSHA(t *testing.T) {
+	t.Run("no upstream", func(t *testing.T) {
+		testLocalBranchAssociation(t, "--no-track")
+	})
+	t.Run("local upstream", func(t *testing.T) {
+		testLocalBranchAssociation(t, "--track")
+	})
+}
+
+func testLocalBranchAssociation(t *testing.T, tracking string) {
+	t.Helper()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -309,7 +319,7 @@ func TestPRMonitorRunOnceFallsBackToLocalBranchNameAndHeadSHA(t *testing.T) {
 	repoID := seedRepo(t, d, "github.com", "acme", "widget")
 	seedIssue(t, d, repoID, 7, "Track workspace association")
 	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/local-only")
+	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/local-only", tracking, "main")
 	headSHA, err := gitHeadSHA(ctx, worktreePath)
 	require.NoError(err)
 	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)

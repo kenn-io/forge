@@ -528,10 +528,12 @@ install-hooks:
 	fi
 	prek install -f
 
-# Clean build artifacts
+# Clean build artifacts and worktree-local dependencies
 clean:
-	rm -f kenn-forge kenn-forge.exe
-	rm -rf internal/web/dist dist/
+	rm -f kenn-forge kenn-forge.exe custom-gcl
+	rm -rf target dist frontend/dist packages/github-app-ui/dist .golangci-cache
+	rm -rf node_modules frontend/node_modules packages/*/node_modules mobile/node_modules
+	git clean -fdX -- internal/web/dist internal/githubapp/ui/dist
 
 # Show help
 help:
@@ -585,7 +587,7 @@ help:
 	@echo "  svelte-skills-sync - Alias for svelte-skills"
 	@echo ""
 	@echo "  install-hooks  - Install pre-commit and pre-push hooks (prek)"
-	@echo "  clean          - Remove build artifacts"
+	@echo "  clean          - Remove build artifacts and worktree-local dependencies"
 
 # Enforce the shared API contract without rewriting files during verification.
 huma-check:

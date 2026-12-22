@@ -40,6 +40,8 @@ import (
 type chatOwner struct {
 	exited chan struct{}
 	once   sync.Once
+	// listenerClosed acknowledges that the socket can be reused by a new owner.
+	listenerClosed chan struct{}
 
 	mu          sync.Mutex
 	state       localruntime.ACPState
@@ -375,9 +377,11 @@ func (f *chatFixture) serveKey(key string, owner *chatOwner) {
 	require.NoError(f.t, err)
 	server := rpc.NewServer()
 	require.NoError(f.t, server.RegisterName("ACP", owner))
+	owner.listenerClosed = make(chan struct{})
 	go func() {
 		<-owner.exited
 		_ = listener.Close()
+		close(owner.listenerClosed)
 	}()
 	go func() {
 		for {
@@ -388,13 +392,23 @@ func (f *chatFixture) serveKey(key string, owner *chatOwner) {
 			go server.ServeConn(conn)
 		}
 	}()
-	f.t.Cleanup(owner.exit)
+	f.t.Cleanup(func() {
+		owner.exit()
+		<-owner.listenerClosed
+	})
 }
 
 // stop makes owner exit the way an agent exiting on its own does.
 func (f *chatFixture) stop(owner *chatOwner) {
 	f.t.Helper()
 	owner.exit()
+	// The runtime watcher and listener shutdown both wake on exit. Observing
+	// the runtime's exit alone does not mean the socket has been released.
+	select {
+	case <-owner.listenerClosed:
+	case <-f.t.Context().Done():
+		require.FailNow(f.t, "chat listener did not close")
+	}
 	require.Eventually(f.t, func() bool { return f.runtime.Exited(chatKey) }, 5*time.Second, 10*time.Millisecond)
 }
 

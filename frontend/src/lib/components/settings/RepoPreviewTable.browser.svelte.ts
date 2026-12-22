@@ -93,8 +93,12 @@ describe("RepoPreviewTable (browser)", () => {
     await render(RepoPreviewTable, { props: tableProps(previewRows) });
 
     await expect.element(page.getByRole("row", { name: /acme\/web/ }).getByText("Private")).toBeVisible();
-    await expect.element(page.getByRole("row", { name: /acme\/api/ }).getByText(/Public|Private/)).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("row", { name: /acme\/api/ }).getByText(/Public|Private/))
+      .not.toBeInTheDocument();
     await expect.element(page.getByRole("row", { name: /acme\/api/ }).getByText("Never pushed")).toBeVisible();
-    await expect.element(page.getByRole("row", { name: /acme\/web/ }).getByText("Never pushed")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("row", { name: /acme\/web/ }).getByText("Never pushed"))
+      .not.toBeInTheDocument();
   });
 });

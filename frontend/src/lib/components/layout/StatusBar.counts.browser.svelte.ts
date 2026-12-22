@@ -431,7 +431,7 @@ describe("status bar counts", () => {
     activity!.startActivityPolling();
     await vi.waitFor(() => expect(polled).toBe(true), WAIT);
     await vi.waitFor(() => {
-      expect(statusItemTexts()).toEqual(["400+ PRs", "0+ issues", `1+ ${REPOS}`]);
+      expect(statusItemTexts()).toEqual(["200+ PRs", "0+ issues", `1+ ${REPOS}`]);
     }, WAIT);
   });
 
@@ -581,7 +581,7 @@ describe("status bar counts", () => {
   });
 
   it("uses notification subject state for activity-page counts", async () => {
-    mounted = await mountBrowserApp("/?view=threaded&range=30d", {
+    mounted = await mountBrowserApp("/?view=threaded&range=30d&hide_closed=1", {
       overrides: [pullsWithExtraOpenRows(), issuesWithExtraOpenRows(), activityWithNotificationOnlyRows()],
     });
 

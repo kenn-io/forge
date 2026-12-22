@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
@@ -26,6 +27,19 @@ afterEach(() => {
   // can't leak into tests that assume a bare URL.
   if (typeof window !== "undefined") window.location.hash = "";
 });
+
+async function editAndSave(): Promise<void> {
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const save = await screen.findByRole("button", { name: "Save" });
+  const content = await waitFor(() => {
+    const element = document.querySelector<HTMLElement>(".cm-content");
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: "Edited.\n" } });
+  await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+  await fireEvent.click(save);
+}
 
 function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
   const route: DocsRoute = { ...defaultDocsRoute, ...overrides };
@@ -371,15 +385,14 @@ describe("DocsWorkspace", () => {
 
   test("keeps the draft open when a lost save response is followed by a read that isn't UTF-8", async () => {
     const backend = createMockDocsBackend();
-    let refused = false;
-    const writeFile = vi.fn(async () => {
-      refused = true;
+    let submitted: string | null = null;
+    const writeFile = vi.fn(async (_folderID: string, _path: string, content: string) => {
+      submitted = content;
       throw new Error("response lost");
     });
-    const readFile = vi.fn(async (folderID: string, path: string, signal?: AbortSignal) => ({
-      ...(await backend.readFile(folderID, path, signal)),
-      valid_utf8: !refused,
-    }));
+    const readFile = vi.fn(async (folderID: string, path: string, signal?: AbortSignal) =>
+      submitted === null ? backend.readFile(folderID, path, signal) : { content: submitted, valid_utf8: false },
+    );
     render(DocsWorkspace, {
       props: {
         route: { mode: "docs", folder: "notes", doc: "README.md" },
@@ -389,12 +402,12 @@ describe("DocsWorkspace", () => {
     });
     await screen.findByRole("heading", { name: /Welcome to Notes/ });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await editAndSave();
 
     // The button reads "Saving…" until the save settles.
     expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
-    expect(writeFile).toHaveBeenCalled();
+    expect(submitted).toContain("Edited.");
+    expect(document.querySelector(".cm-content")?.textContent).toContain("Edited.");
   });
 
   test("says why a save was refused for a file that stopped being UTF-8", async () => {
@@ -411,10 +424,11 @@ describe("DocsWorkspace", () => {
     });
     await screen.findByRole("heading", { name: /Welcome to Notes/ });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await editAndSave();
 
     expect(await screen.findByText("This file isn't UTF-8. Convert it to UTF-8 before editing.")).toBeTruthy();
+    expect(writeFile).toHaveBeenCalledOnce();
+    expect(document.querySelector(".cm-content")?.textContent).toContain("Edited.");
   });
 
   test("Add folder action opens the AddFolderDialog", async () => {

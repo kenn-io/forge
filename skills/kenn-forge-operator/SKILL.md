@@ -4,7 +4,7 @@ description: Use when setting up or operating kenn-forge to find and triage repo
 metadata:
   type: Skill
   status: stable
-  generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T09:18:11Z" }
+  generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T15:24:00Z" }
 ---
 
 # Kenn Forge Operator
@@ -37,4 +37,4 @@ Provider issue links and Forge workspace tracking do not authorize writes to Kat
 
 ## Development stack readiness
 
-Choose the worktree and use the [launcher](../kenn-forge-ephemeral-dev/SKILL.md) with its status file, `<work-dir>/dev-ephemeral.json`. Follow its [readiness check](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness) before reporting the stack as running. Do not replace a partially live stack or its data. Read the revision again after readiness; a running stack does not refresh its mirror.
+Choose the worktree and read `<work-dir>/dev-ephemeral.json` before using the [launcher](../kenn-forge-ephemeral-dev/SKILL.md). A recorded process is alive only if `ps -p PID -o lstart=` matches its recorded start time. If only some are alive, report that and do not run the launcher with that work directory: it stops the others and replaces the stack's data. Follow the [readiness check](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness) before reporting the stack as running. Read the revision again after readiness; a running stack does not refresh its mirror.

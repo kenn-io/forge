@@ -2,8 +2,12 @@
 // relative-link, and image-src rewriting need marked renderer overrides, and
 // external-image blocking needs an element-level DOMPurify hook — both beyond
 // kit-ui renderMarkdown's extensions/codeFence/data-* hook surface.
-// kit-ui-check-ignore: element-level sanitize hooks exceed kit markdown hooks
-import DOMPurify, { type UponSanitizeElementHook, type UponSanitizeElementHookEvent } from "dompurify";
+import DOMPurify, {
+  type UponSanitizeAttributeHookEvent,
+  type UponSanitizeElementHook,
+  type UponSanitizeElementHookEvent,
+} from "dompurify"; // kit-ui-check-ignore: element-level sanitize hooks exceed kit markdown hooks
+import GithubSlugger from "github-slugger";
 // kit-ui-check-ignore: link/image renderer overrides exceed kit markdown hooks
 import { Marked, type MarkedExtension, type Tokens } from "marked";
 // escapeHtml is attribute-safe: it escapes double quotes (and ampersands/
@@ -156,7 +160,7 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
   // bypass our renderer-side isUnsafeUri filter and be preserved by
   // DOMPurify's default data-URI image allowance.
   DOMPurify.addHook("uponSanitizeElement", dropUntrustedImages(imageToken));
-  DOMPurify.addHook("uponSanitizeAttribute", scrubUnsafeURIAttrs);
+  DOMPurify.addHook("uponSanitizeAttribute", sanitizeDocAttribute);
   try {
     const sanitized = DOMPurify.sanitize(rawHtml, {
       ALLOWED_TAGS,
@@ -169,12 +173,12 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
   }
 }
 
-function scrubUnsafeURIAttrs(
-  _node: Element,
-  data: { attrName: string; attrValue: string; keepAttr: boolean; forceKeepAttr?: boolean | undefined },
-): void {
+function sanitizeDocAttribute(node: Element, data: UponSanitizeAttributeHookEvent): void {
   if (data.attrName === "data-doc-link") data.forceKeepAttr = true;
-  if ((data.attrName === "src" || data.attrName === "href") && isUnsafeUri(data.attrValue)) data.keepAttr = false;
+  // Headings need IDs like "links" even when they name document properties.
+  if (data.attrName === "id" && /^H[1-6]$/.test(node.tagName)) data.forceKeepAttr = true;
+  if (data.attrName !== "src" && data.attrName !== "href") return;
+  if (isUnsafeUri(data.attrValue)) data.keepAttr = false;
 }
 
 function dropUntrustedImages(imageToken: string): UponSanitizeElementHook {
@@ -243,7 +247,8 @@ function wikilinkExtension(options: DocsMarkdownOptions, imageToken: string) {
       }
       const resolution = resolveWikilink(parsed.target, options.index);
       const display = escapeHtml(parsed.alias ?? parsed.target);
-      return wikilinkAnchor(resolution, parsed.anchor, display, options);
+      const anchor = parsed.anchor && decodeURIComponentSafe(parsed.anchor);
+      return wikilinkAnchor(resolution, anchor, display, options);
     },
   };
 }
@@ -409,6 +414,8 @@ function wikilinkAnchor(
 }
 
 function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
+  const headings = new GithubSlugger();
+  const heading = document.createElement("template");
   return {
     code(token: Tokens.Code): string | false {
       return mermaidCodeFence(token.text, codeFenceLanguage(token.lang)) ?? false;
@@ -444,8 +451,9 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       // Split off an optional fragment before checking for a .md target.
       // Without this, `other.md#heading` fails the `.md` suffix check in
       // resolveRelativeDocPath and falls through to the generic anchor.
-      const [rawPath, anchor] = splitAnchor(href);
+      const [rawPath, rawAnchor] = splitAnchor(href);
       const bare = decodePath(rawPath);
+      const anchor = rawAnchor && decodeURIComponentSafe(rawAnchor);
       const finalPath = resolveRelativeDocPath(options.currentDocPath, bare);
       if (finalPath) {
         const url = options.buildDocURL(options.folderID, finalPath, anchor);
@@ -483,7 +491,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
         const externalHref = cleanURIForScheme(href);
         if (options.allowExternalImages === false) {
           const label = token.text ? escapeHtml(token.text) : escapeHtml(href);
-          return `<a href="${escapeHtml(externalHref)}" target="_blank" rel="noreferrer"${title}>${label}</a>`;
+          return `<a href="${escapeHtml(externalHref)}" ${trustedImageAttr(imageToken)} target="_blank" rel="noreferrer"${title}>${label}</a>`;
         }
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(externalHref)}" alt="${alt}" ${imgAttrs}${title}>`;
       }
@@ -498,7 +506,9 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
     },
     heading(this: { parser: { parseInline: (tokens: Tokens.Generic[]) => string } }, token: Tokens.Heading) {
       const inner = this.parser.parseInline(token.tokens ?? []);
-      const id = slugify(token.text ?? "");
+      heading.innerHTML = inner;
+      for (const image of heading.content.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
+      const id = headings.slug(heading.content.textContent ?? "");
       const level = Math.min(Math.max(token.depth, 1), 6);
       return `<h${level} id="${escapeHtml(id)}">${inner}</h${level}>`;
     },
@@ -562,14 +572,4 @@ function splitAnchor(href: string): [string, string | undefined] {
   const idx = href.indexOf("#");
   if (idx === -1) return [href, undefined];
   return [href.slice(0, idx), href.slice(idx + 1)];
-}
-
-// Heading id slug. Lowercases, replaces non-alphanumerics with hyphens,
-// trims leading/trailing hyphens. Stable enough for in-page anchors and
-// scroll-spy without depending on the unicode slugifier.
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 }

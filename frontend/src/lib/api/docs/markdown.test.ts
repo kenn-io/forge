@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { renderDocsMarkdown, slugify, splitFrontmatter } from "./markdown";
+import { renderDocsMarkdown, splitFrontmatter } from "./markdown";
 import { buildFolderIndex } from "./folderLinks";
 import type { TreeNode } from "./types";
 
@@ -51,15 +51,40 @@ describe("splitFrontmatter", () => {
   });
 });
 
-describe("slugify", () => {
-  test("produces stable lowercase hyphenated ids", () => {
-    expect(slugify("Hello, World!")).toBe("hello-world");
-    expect(slugify("  Multiple   Spaces  ")).toBe("multiple-spaces");
-    expect(slugify("Already-Slugged")).toBe("already-slugged");
-  });
-});
-
 describe("renderDocsMarkdown", () => {
+  test("assigns GitHub anchors from visible heading text within each document", () => {
+    const html = renderDocsMarkdown(
+      "# Install\n## *Install*\n# Install-1\n# 安装\n# What's [new](guide.md)?",
+      baseOptions,
+    );
+    expect(html).toContain('<h1 id="install">');
+    expect(html).toContain('<h2 id="install-1">');
+    expect(html).toContain('<h1 id="install-1-1">');
+    expect(html).toContain('<h1 id="安装">');
+    expect(html).toContain('<h1 id="whats-new">');
+    expect(renderDocsMarkdown("# Install", baseOptions)).toContain('<h1 id="install">');
+  });
+
+  test.each([
+    "![badge](https://example.org/b)",
+    "[![badge](https://example.org/b)](guide.md)",
+    "![](https://example.org/b)",
+  ])("keeps blocked image links out of heading IDs: %s", (image) => {
+    const html = renderDocsMarkdown(`## Build ${image}`, { ...baseOptions, allowExternalImages: false });
+    expect(html).toContain('<h2 id="build-">');
+    expect(html).toContain('href="https://example.org/b"');
+  });
+
+  test("includes author text marked data-blocked-image in heading IDs", () => {
+    const html = renderDocsMarkdown("## Install <span data-blocked-image>Linux</span>", baseOptions);
+    expect(html).toContain('<h2 id="install-linux">');
+  });
+
+  test("preserves heading IDs that match document properties", () => {
+    const html = renderDocsMarkdown("## Links\n## Title\n## Images\n## Location", baseOptions);
+    for (const id of ["links", "title", "images", "location"]) expect(html).toContain(`<h2 id="${id}">`);
+  });
+
   test("strips frontmatter and renders heading with id anchor", () => {
     const html = renderDocsMarkdown("---\ntitle: x\n---\n# Hello World\n", baseOptions);
     expect(html).toContain('<h1 id="hello-world">Hello World</h1>');
@@ -102,6 +127,11 @@ describe("renderDocsMarkdown", () => {
   test("attaches anchor metadata when a heading is referenced", () => {
     const html = renderDocsMarkdown("[[obsidian#architecture]]", baseOptions);
     expect(html).toMatch(/data-anchor="architecture"/);
+  });
+
+  test("decodes wiki link fragments once", () => {
+    const html = renderDocsMarkdown("[[obsidian#%E5%AE%89%E8%A3%85%2520]]", baseOptions);
+    expect(html).toContain('data-anchor="安装%20"');
   });
 
   test("opens external links in a new tab", () => {

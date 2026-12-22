@@ -53,6 +53,29 @@ function renderMarkdownView(props: ComponentProps<typeof DocMarkdownView>) {
 }
 
 describe("DocMarkdownView", () => {
+  test("decodes heading links within and across documents and preserves malformed escapes", async () => {
+    const onSelectDoc = vi.fn();
+    const hash = "#%E5%AE%89%E8%A3%85";
+    renderMarkdownView({
+      source: `## 安装\n[Here](${hash}) [There](guide.md${hash}) [Raw](guide.md#bad%2)`,
+      options: {
+        ...options(),
+        buildDocURL: (_, path, anchor) => `/docs?doc=${path}#${encodeURIComponent(anchor ?? "")}`,
+      } satisfies DocsMarkdownOptions,
+      onSelectDoc,
+    });
+    const heading = screen.getByRole("heading", { name: "安装" });
+    heading.scrollIntoView = vi.fn();
+    await fireEvent.click(screen.getByText("Here"));
+    expect(heading.scrollIntoView).toHaveBeenCalled();
+    const there = screen.getByText("There");
+    expect(there.getAttribute("href")).toBe(`/docs?doc=guide.md${hash}`);
+    await fireEvent.click(there);
+    expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "安装");
+    await fireEvent.click(screen.getByText("Raw"));
+    expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "bad%2");
+  });
+
   test("renders safe links with noreferrer and neutralizes unsafe protocols", () => {
     const { container } = renderMarkdownView({
       source:

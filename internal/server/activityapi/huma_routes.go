@@ -1872,27 +1872,25 @@ func branchActivityURL(it db.ActivityItem) string {
 }
 
 // activityRepoURL is the repository page that commit links extend: the stored
-// web URL when it is a usable HTTP address, or an HTTPS address on the host.
+// web URL, or an HTTPS address on the host. A rename can leave the stored URL
+// at the old path, so it must still name the repository's current one.
 func activityRepoURL(kind platform.Kind, it db.ActivityItem) string {
 	host, ok := platform.HostOrDefault(kind, it.PlatformHost)
 	if !ok || host == "" {
 		return ""
 	}
-	dataCenter := kind == platform.KindBitbucket && host != platform.DefaultBitbucketHost
+	repoPath, browse := "/"+escapedRepoPath(it.RepoOwner, it.RepoName), ""
+	if kind == platform.KindBitbucket && host != platform.DefaultBitbucketHost {
+		// Data Center reports the repository's file browser.
+		repoPath, browse = "/projects/"+url.PathEscape(it.RepoOwner)+"/repos/"+url.PathEscape(it.RepoName), "/browse"
+	}
 	if web, err := url.Parse(it.RepoWebURL); err == nil && (web.Scheme == "http" || web.Scheme == "https") && web.Host != "" {
-		path := strings.TrimRight(web.EscapedPath(), "/")
-		if dataCenter {
-			// Data Center reports the repository's file browser.
-			path = strings.TrimSuffix(path, "/browse")
-		}
-		if path != "" {
+		path := strings.TrimSuffix(strings.TrimRight(web.EscapedPath(), "/"), browse)
+		if strings.HasSuffix(strings.ToLower(path), strings.ToLower(repoPath)) {
 			return web.Scheme + "://" + web.Host + path
 		}
 	}
-	if dataCenter {
-		return "https://" + host + "/projects/" + url.PathEscape(it.RepoOwner) + "/repos/" + url.PathEscape(it.RepoName)
-	}
-	return "https://" + host + "/" + escapedRepoPath(it.RepoOwner, it.RepoName)
+	return "https://" + host + repoPath
 }
 
 func escapedRepoPath(owner, name string) string {

@@ -160,3 +160,101 @@ func TestIssueReferenceResolvesItsSourceRepositoryByID(t *testing.T) {
 		})
 	}
 }
+
+func TestIssueReferenceTakesItsRepositoryFromTheCitedEvent(t *testing.T) {
+	t.Parallel()
+
+	// Repository 42 held demo/alpha first; repository 43 takes the path later.
+	type write struct {
+		key          string
+		hour         int
+		sourceRepoID int64
+	}
+	for _, tt := range []struct {
+		name            string
+		before, after   []write
+		misboundTo42    bool
+		want42, want43  []string
+		replayAfterward []write
+	}{
+		{
+			name:   "42 then 43",
+			after:  []write{{"from-42", 1, 42}, {"from-43", 2, 43}},
+			want43: []string{"from-43"},
+		},
+		{
+			name:   "43 then 42",
+			after:  []write{{"from-43", 2, 43}, {"from-42", 1, 42}},
+			want43: []string{"from-43"},
+		},
+		{
+			name:   "43 then 42, 42 is the latest",
+			after:  []write{{"from-43", 1, 43}, {"from-42", 2, 42}},
+			want42: []string{"from-42"},
+		},
+		{
+			name:            "stored under the wrong repository, latest replayed",
+			after:           []write{{"from-43", 2, 43}},
+			misboundTo42:    true,
+			replayAfterward: []write{{"from-43", 2, 43}},
+			want43:          []string{"from-43"},
+		},
+		{
+			name:  "latest event names an untracked repository",
+			after: []write{{"from-42", 1, 42}, {"from-77", 2, 77}},
+		},
+		{
+			name:   "no IDs, same event replayed after the path moved",
+			before: []write{{"from-42", 1, 0}},
+			after:  []write{{"from-42", 1, 0}},
+			want42: []string{"from-42"},
+		},
+		{
+			name:   "no IDs, new event after the path moved",
+			before: []write{{"from-42", 1, 0}},
+			after:  []write{{"from-43", 2, 0}},
+			want43: []string{"from-43"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			database := dbtest.Open(t)
+			repo42 := observeRenameTestRepo(t, database, renameTestRef(platform.KindGitHub, "alpha"))
+			mr42, _ := seedRenameTestMR(t, database, repo42, 7)
+			issueID := seedReferenceTestIssue(t, database, repo42)
+			save := func(writes []write) {
+				t.Helper()
+				for _, w := range writes {
+					require.NoError(database.UpsertIssueEvents(t.Context(), []db.IssueEvent{referenceTestEvent(
+						issueID, w.key, renameTestTime.Add(time.Duration(w.hour)*time.Hour), "alpha", w.sourceRepoID,
+					)}))
+				}
+			}
+
+			save(tt.before)
+			require.Equal(repo42, observeRenameTestRepo(t, database, renameTestRef(platform.KindGitHub, "zulu")))
+			occupant := renameTestRef(platform.KindGitHub, "alpha")
+			occupant.Key = platform.RepositoryIDKey(43)
+			repo43 := observeRenameTestRepo(t, database, occupant)
+			mr43, _ := seedRenameTestMR(t, database, repo43, 7)
+			save(tt.after)
+			if tt.misboundTo42 {
+				_, err := database.WriteDB().ExecContext(t.Context(),
+					`UPDATE forge_issue_pr_references SET source_repo_id = ? WHERE issue_id = ?`, repo42, issueID)
+				require.NoError(err)
+			}
+			save(tt.replayAfterward)
+
+			keys := func(mrID int64) []string {
+				var got []string
+				for _, link := range loadReferenceLinks(t, database, []int64{repo42, repo43}, mrID) {
+					got = append(got, link.EventKey)
+				}
+				return got
+			}
+			assert.Equal(t, tt.want42, keys(mr42), "links of repository 42")
+			assert.Equal(t, tt.want43, keys(mr43), "links of repository 43")
+		})
+	}
+}

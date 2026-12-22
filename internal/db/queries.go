@@ -4273,7 +4273,15 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 			source_url = excluded.source_url,
 			observed_event_key = excluded.observed_event_key,
 			observed_at = excluded.observed_at,
-			source_repo_id = COALESCE(source_repo_id, excluded.source_repo_id)
+			-- The repository comes from the cited event too. Without a provider ID
+			-- it is only the path's holder at write time, so replaying the same
+			-- event keeps the repository found first.
+			source_repo_id = CASE
+				WHEN ? > 0 THEN excluded.source_repo_id
+				WHEN observed_event_key <> excluded.observed_event_key
+				THEN COALESCE(excluded.source_repo_id, source_repo_id)
+				ELSE COALESCE(source_repo_id, excluded.source_repo_id)
+			END
 		-- The latest event wins, and the key breaks ties, so write order never
 		-- matters. The cited event's own time decides because older versions
 		-- could store another event's time beside its key.
@@ -4324,7 +4332,7 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		}
 		if _, err := refStmt.ExecContext(
 			ctx, ref.SourceNumber, ref.SourceURL, e.DedupeKey, e.CreatedAt,
-			ref.SourceOwner, ref.SourceRepo, ref.SourceRepoID, e.IssueID,
+			ref.SourceOwner, ref.SourceRepo, ref.SourceRepoID, e.IssueID, ref.SourceRepoID,
 		); err != nil {
 			return fmt.Errorf("materialize issue PR reference (dedupe_key=%s): %w", e.DedupeKey, err)
 		}

@@ -98,6 +98,10 @@ type PageOptions struct {
 type Page struct {
 	Next int
 	Last int
+	// Total is the item count across all pages, or 0 when it is not known.
+	Total int
+	// NewestFirst reports that every item here is older than those on earlier pages.
+	NewestFirst bool
 }
 
 type UserDTO struct {

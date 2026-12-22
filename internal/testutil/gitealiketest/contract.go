@@ -431,8 +431,8 @@ func Run(t *testing.T, adapter Adapter) {
 				want:   []string{"tests: completed success", "build: completed failure"},
 			},
 			{
-				// Gitea 1.26.3 and later keep workflows that share a name apart.
-				name: "separate checks with one name",
+				// Gitea 1.27.0 and later keep workflows that share a name apart.
+				name: "checks the server keeps apart under one name",
 				history: `[{"id":2,"context":"CI / test (push)","status":"success"},
 					{"id":1,"context":"CI / test (push)","status":"failure"}]`,
 				latest: []string{`[{"id":2,"context":"CI / test (push)","status":"success"},

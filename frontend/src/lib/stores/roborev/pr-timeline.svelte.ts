@@ -1,14 +1,13 @@
 import { Effect } from "effect";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
 import { createRoborevClient } from "../../api/roborev/client.js";
-import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import { configuredRoborevBasePath } from "../../api/runtime-base.js";
 import type { AppExecution, AppRuntime } from "../../app/runtime.js";
 import type { StoreInstances } from "../../types.js";
 import { createDaemonStore } from "./daemon.svelte.js";
 import { createJobsStore } from "./jobs.svelte.js";
 import { createLogStore } from "./log.svelte.js";
-import { resolveRoborevRepoRoot } from "./resolve-repo.js";
+import { loadReviewWorkspace, resolveRoborevRepoRoot } from "./resolve-repo.js";
 import { createReviewStore } from "./review.svelte.js";
 import { makeRoborevOwner, RoborevWorkflow } from "./roborev-workflow.js";
 
@@ -67,13 +66,11 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
     Effect.gen(function* () {
       yield* daemon.refreshEffect;
       if (!daemon.isAvailable()) return { kind: "unavailable", reason: "daemon-unreachable" } as const;
-      const workspace = yield* executeGeneratedApiRequest("load pull request workspace", (api, signal) =>
-        api.WorkspacesService.getWorkspace({ id: workspaceId }, undefined, { signal }),
-      );
+      const workspace = yield* loadReviewWorkspace(workspaceId);
       if (!workspace.worktree_path) return { kind: "unavailable", reason: "untracked" } as const;
       const rootPath = yield* resolveRoborevRepoRoot(client, workspace.worktree_path);
       if (!rootPath) return { kind: "unavailable", reason: "untracked" } as const;
-      yield* Effect.sync(() => jobs.setRepoBranchFilter(rootPath, workspace.git_head_ref));
+      yield* Effect.sync(() => jobs.setRepoBranchFilter(rootPath, workspace.changes?.branch));
       // The jobs store records a failed listing in its error state.
       yield* jobs.loadJobsEffect();
       return jobs.getError() === null ? ({ kind: "jobs" } as const) : ({ kind: "failed" } as const);

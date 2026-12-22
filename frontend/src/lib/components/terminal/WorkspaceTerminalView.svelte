@@ -5507,7 +5507,6 @@
                   onselectkata={() => setSidebarTab("kata")}
                   viewedPR={viewedItems.pr}
                   viewedIssue={viewedItems.issue}
-                  branch={workspace.git_head_ref}
                   roborevBaseUrl={basePath + "/api/roborev"}
                   refreshToken={sidebarRefreshToken}
                   {targetsRefreshToken}

@@ -80,6 +80,7 @@ function stubServer(options: { daemonAvailable: boolean }): URL[] {
           id: "ws-1",
           worktree_path: "/work/widgets",
           git_head_ref: "feature/widgets",
+          changes: { branch: "local/widgets" },
           status: "ready",
         });
       case "/api/roborev/api/repos/resolve":
@@ -150,7 +151,8 @@ describe("PRReviewTimeline", () => {
 
     const jobsQuery = calls.find((url) => url.pathname === "/api/roborev/api/jobs")?.searchParams;
     expect(jobsQuery?.get("repo")).toBe("/repos/widgets");
-    expect(jobsQuery?.get("branch")).toBe("feature/widgets");
+    expect(calls.find((url) => url.pathname === "/api/v1/workspaces/ws-1")?.searchParams.get("changes")).toBe("true");
+    expect(jobsQuery?.get("branch")).toBe("local/widgets");
     expect(jobsQuery?.get("include_findings")).toBe("true");
     expect(jobsQuery?.get("limit")).toBe("0");
     expect(jobsQuery?.has("closed")).toBe(false);

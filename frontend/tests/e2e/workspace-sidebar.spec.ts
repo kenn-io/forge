@@ -7572,8 +7572,12 @@ test.describe("sidebar Reviews tab", () => {
     await expect(page.locator(".right-sidebar .job-row")).toBeVisible();
   });
 
-  test("branch picker shows and clears branch filter", async ({ page }) => {
+  test("branch picker follows checkout changes and allows clearing the filter", async ({ page }) => {
     await setupTerminalMocks(page);
+    let branch = "local/auth";
+    await page.route("**/api/v1/workspaces/ws-123?changes=true", (route) =>
+      route.fulfill({ json: { ...testWorkspace, changes: { branch } } }),
+    );
     await page.goto("/terminal/ws-123");
 
     // Open Reviews tab
@@ -7582,7 +7586,10 @@ test.describe("sidebar Reviews tab", () => {
 
     // Branch filter should show workspace branch
     const picker = page.locator('.right-sidebar .picker-button[title="Filter by repository"]');
-    await expect(picker).toContainText("feature/auth");
+    await expect(picker).toContainText(branch);
+    branch = "local/next";
+    await page.getByRole("button", { name: "Refresh local reviews" }).click();
+    await expect(picker).toContainText(branch);
 
     // Selecting All Repos clears the branch filter
     await picker.click();

@@ -4200,9 +4200,7 @@ func TestActivitySearchFullComment(t *testing.T) {
 				assert.Equal(t, body[:200], item.BodyPreview)
 			}
 
-			subjects, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{
-				Search: tc.search, SearchEventOpts: &opts, Limit: 50,
-			})
+			subjects, err := d.ListActivitySubjects(ctx, ActivitySubjectsOpts(opts, nil, opts.Limit))
 			require.NoError(t, err)
 			assert.Len(t, subjects, tc.want)
 		})

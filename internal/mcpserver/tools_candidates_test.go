@@ -42,7 +42,7 @@ func TestFindReviewCandidatesGroupsActivityAndEnrichesItems(t *testing.T) {
 			assert.Equal(ItemListQuery{Repository: testRepository(), State: "all", Limit: 200, Numbers: []int64{42}}, query)
 			return []Pull{{
 				Number: 42, Title: "Retry budget", State: "open", Author: "alice",
-				Repository: testRepository(), Workspace: &WorkspaceRef{ID: "ws-pr", Status: "ready"},
+				Repository: testRepository(), Workspace: &WorkspaceRef{ID: "ws-pr", Status: "ready", AgentState: new("input")},
 				DetailLoaded: true, DetailFetchedAt: "2026-07-01T14:05:00Z",
 			}}, nil
 		},
@@ -74,6 +74,8 @@ func TestFindReviewCandidatesGroupsActivityAndEnrichesItems(t *testing.T) {
 	assert.Equal(2, pr.Activity.EventCount)
 	assert.Equal([]string{"bob", "alice"}, pr.Activity.Actors)
 	assert.True(pr.Workspace.Exists)
+	assert.Equal(new("input"), pr.Workspace.AgentState)
+	assert.Nil(issue.Workspace.AgentState)
 	assert.True(pr.Stack.Present)
 	assert.True(pr.Cache.DetailLoaded)
 	raw, err := json.Marshal(out)

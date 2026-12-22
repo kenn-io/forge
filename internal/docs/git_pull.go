@@ -50,13 +50,15 @@ type PullResponse struct {
 // neutralizes the surfaces that need no trust decision at all (hooks,
 // fsmonitor, transport allowlist, stripped env).
 //
-// Overwrite behavior is exactly a terminal pull's, no more and no less:
-// the fast-forward checkout is git's own, so it refuses to touch tracked
+// Overwrite behavior is that of a terminal pull without autostash: the
+// fast-forward checkout is git's own, so it refuses to touch tracked
 // files whose worktree content differs from HEAD (the same protection a
 // terminal pull gives against a concurrent editor save), and it applies
 // git's standard rule that a gitignored untracked file may be replaced
 // when an incoming commit starts tracking the same path. Guarding beyond
-// git's own semantics is deliberately out of scope.
+// git's own semantics is deliberately out of scope. Autostash stays off
+// whatever the user's config says, because reapplying the stash can leave
+// conflicts that the docs UI cannot resolve.
 func (r *Registry) GitPull(ctx context.Context, folderID string) (PullResponse, error) {
 	v, err := r.Lookup(folderID)
 	if err != nil {
@@ -114,11 +116,25 @@ func (r *Registry) GitPull(ctx context.Context, folderID string) (PullResponse, 
 	if !canFastForward {
 		return PullResponse{}, ErrDiverged
 	}
-	if _, err := r.runGit(ctx, v.Path, nil, "merge", "--ff-only", "FETCH_HEAD"); err != nil {
+	// The user's merge.* and branch.<name>.mergeOptions settings apply here too.
+	// With autostash or squash, --ff-only can exit 0 and leave conflicts or an
+	// unmoved HEAD. A configured strategy cannot be unset, so check the result.
+	if _, err := r.runGit(ctx, v.Path, nil,
+		"merge", "--ff-only", "--no-autostash", "--no-squash", "FETCH_HEAD",
+	); err != nil {
 		return PullResponse{}, &PullFailedError{Stderr: gitStderr(err)}
 	}
-	res.Commit = fetchHead
-	res.ShortCommit = fetchHead[:7]
+	pulled, err := r.revParse(ctx, v.Path, "HEAD")
+	if err != nil {
+		return PullResponse{}, err
+	}
+	if pulled != fetchHead {
+		return PullResponse{}, &PullFailedError{Stderr: fmt.Sprintf(
+			"git merge did not fast-forward %s to %s; check the merge options in your Git config", branch, fetchHead[:7],
+		)}
+	}
+	res.Commit = pulled
+	res.ShortCommit = pulled[:7]
 	return res, nil
 }
 

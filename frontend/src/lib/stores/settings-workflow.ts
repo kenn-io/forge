@@ -315,6 +315,7 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
         ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
       )) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
+    (request.pinned_filters === undefined || sameValue(settings.pinned_filters, request.pinned_filters)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&
     (request.roborev === undefined ||

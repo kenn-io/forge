@@ -60,13 +60,22 @@ func configureProcessGit(root string) error {
 // carries only SharedConfig.
 // The setup is shared by the test binary so Git-heavy suites do not create a
 // new config directory for every test or command, which is costly on Windows.
+//
+// A test that reruns its binary as a helper process runs this again in the
+// child. Such helpers often end with os.Exit inside a test, which skips the
+// child's cleanup, so the child nests its directory in its parent's, which the
+// parent removes.
 func RunIsolatedMain(m *testing.M) int {
-	root, err := os.MkdirTemp("", "kenn-forge-git-test-*")
+	root, err := os.MkdirTemp(os.Getenv(testRootEnv), "kenn-forge-git-test-*")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create isolated Git test directory: %v\n", err)
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(root) }()
+	if err := os.Setenv(testRootEnv, root); err != nil {
+		fmt.Fprintf(os.Stderr, "set %s: %v\n", testRootEnv, err)
+		return 1
+	}
 
 	if err := configureGitForTests(root); err != nil {
 		fmt.Fprintf(os.Stderr, "configure isolated Git test environment: %v\n", err)
@@ -74,6 +83,9 @@ func RunIsolatedMain(m *testing.M) int {
 	}
 	return m.Run()
 }
+
+// testRootEnv names the RunIsolatedMain directory to helper processes.
+const testRootEnv = "KENN_FORGE_GIT_TEST_ROOT"
 
 func configureGitForTests(root string) error {
 	unsetInheritedGitEnv()

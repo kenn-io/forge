@@ -90,7 +90,7 @@ function parseSearchTeam(text: string): SearchTeam | null {
 
 // Splits on unquoted whitespace. A quote opens a phrase only at the start of a
 // token (after an optional "!"), so apostrophes inside words stay literal.
-function searchTokens(search: string): SearchToken[] {
+export function tokenizeSearchQuery(search: string): { tokens: SearchToken[]; unclosedQuote: boolean } {
   const tokens: SearchToken[] = [];
   let text = "";
   let quoted = false;
@@ -124,8 +124,9 @@ function searchTokens(search: string): SearchToken[] {
     }
     offset += ch.length;
   }
+  const unclosedQuote = quote !== "";
   flush(offset);
-  return tokens;
+  return { tokens, unclosedQuote };
 }
 
 interface AnalyzedSearchQuery {
@@ -142,7 +143,7 @@ function analyzeSearchQuery(search: string): AnalyzedSearchQuery {
   const query: SearchQuery = { include: [], exclude: [], includeTeams: [], excludeTeams: [] };
   const highlights: SearchQueryHighlight[] = [];
   let negateNext = false;
-  for (const tok of searchTokens(search)) {
+  for (const tok of tokenizeSearchQuery(search).tokens) {
     if (!tok.quoted && tok.text === "NOT" && !tok.bang) {
       highlights.push({ start: tok.start, end: tok.end, kind: "operator" });
       negateNext = true;

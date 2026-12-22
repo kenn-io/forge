@@ -1,6 +1,7 @@
 <script lang="ts">
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "../terminal/workspace-author-filter.js";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
@@ -23,6 +24,7 @@
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
   import { eventSourceStream } from "../../browser/event-source.js";
@@ -75,7 +77,7 @@
 
   let { onOpen, onOpenItem }: Props = $props();
   const appRuntime = getAppRuntime();
-  const { detail } = getStores();
+  const { detail, settings, pinnedFilters } = getStores();
   const refreshOwner = $props.id();
   const loadTimeout = "10 seconds";
 
@@ -84,7 +86,7 @@
   let peerErrors = $state.raw<Record<string, string>>({});
   let fleetError = $state<string | null>(null);
   let listStatus = $state<"loading" | "retrying" | "loaded">("loading");
-  let searchQuery = $state("");
+  let searchQuery = $state(readSearchFilter("workspaces") ?? "");
   let author = $state("");
   let sortMode = $state<WorkspaceListSort>(loadWorkspaceListSort());
   let displayOptions = $state<WorkspaceListDisplayOptions>(loadWorkspaceListDisplayOptions());
@@ -96,14 +98,17 @@
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
-  const parsedSearch = $derived(parseSearchQuery(searchQuery));
+  const effectiveSearch = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings?.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
+  );
+  const parsedSearch = $derived(parseSearchQuery(effectiveSearch));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   $effect(() => syncSearchTeamMembers(appRuntime, searchTeams, { refreshTrigger: workspaces }));
   const filtered = $derived(
     workspaces.filter(
       (workspace) =>
         workspaceMatchesAuthor(workspace, author) &&
-        workspaceMatchesMobileSearch(workspace, searchQuery, getCachedGitHubTeamMembers),
+        workspaceMatchesMobileSearch(workspace, effectiveSearch, getCachedGitHubTeamMembers),
     ),
   );
   const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames));
@@ -539,7 +544,10 @@
       block
       placeholder="Filter workspaces"
       ariaLabel="Filter workspaces"
-      oninput={(value) => (searchQuery = value)}
+      oninput={(value) => {
+        searchQuery = value;
+        writeSearchFilter("workspaces", value);
+      }}
     />
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
   </div>
@@ -556,6 +564,15 @@
   {/if}
 
   <div class="mobile-workspace-list__scroll" {@attach overlayScrollbars({ axis: "y" })}>
+    <PinnedFilterStrip
+      surface="workspaces"
+      searchText={searchQuery}
+      phone
+      onclearsearch={() => {
+        searchQuery = "";
+        writeSearchFilter("workspaces", undefined);
+      }}
+    />
     {#if listStatus !== "loaded" && workspaces.length === 0}
       <div class="mobile-workspace-list__state">
         <Spinner size={18} />
@@ -563,7 +580,7 @@
       </div>
     {:else if filtered.length === 0}
       <div class="mobile-workspace-list__state">
-        <strong>{searchQuery.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
+        <strong>{effectiveSearch.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
       </div>
     {:else if sortMode === "repo"}
       {#each groups as group (group.key)}
@@ -698,6 +715,7 @@
         <button type="button" onclick={() => {
           author = "";
           searchQuery = "";
+          writeSearchFilter("workspaces", undefined);
           setSort(defaultWorkspaceListSort);
           displayOptions = { ...defaultWorkspaceListDisplayOptions };
           saveWorkspaceListDisplayOptions(displayOptions);

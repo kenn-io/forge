@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -395,24 +396,28 @@ func TestDeferMergeInNativeStackFailsWhenCIBelowDisappears(t *testing.T) {
 // A check pending below when the merge was queued must pass, as the target's
 // must; a refresh that drops it keeps the worker waiting.
 func TestDeferMergeInNativeStackWaitsForACheckBelowThatARefreshDrops(t *testing.T) {
-	f := newNativeStackDeferFixture(t, nativeStackDeferOptions{
-		// The stored copy says passed; the provider has two checks running
-		// when the merge is queued, and later reports only one, passed.
-		bottom: db.MergeRequest{CIStatus: "success", CIChecksJSON: passedChecksJSON(t)},
-		bottomChecks: []platform.CICheck{
-			{App: "GitLab", Name: "pipeline", Status: "in_progress"},
-			{App: "GitLab", Name: "lint", Status: "in_progress"},
-		},
-		bottomChecksLater: passedChecks,
+	synctest.Test(t, func(t *testing.T) {
+		f := newNativeStackDeferFixture(t, nativeStackDeferOptions{
+			// The stored copy says passed; the provider has two checks running
+			// when the merge is queued, and later reports only one, passed.
+			bottom: db.MergeRequest{CIStatus: "success", CIChecksJSON: passedChecksJSON(t)},
+			bottomChecks: []platform.CICheck{
+				{App: "GitLab", Name: "pipeline", Status: "in_progress"},
+				{App: "GitLab", Name: "lint", Status: "in_progress"},
+			},
+			bottomChecksLater: passedChecks,
+		})
+
+		// Advance polling time only after refresh work has finished, so real
+		// database work cannot consume the missing-check observation window.
+		f.deferTargetPolling(t, 300*time.Millisecond)
+
+		completed := f.completion(t)
+		assert.Equal(t, "failed", completed.Status)
+		assert.Contains(t, completed.Error, "no longer reported")
+		assert.Greater(t, f.staged.bottomReads.Load(), int32(2), "the worker read CI below more than once")
+		f.assertNoMerge(t)
 	})
-
-	f.deferTargetPolling(t, 300*time.Millisecond) //nolint:kennlint // deadlinetest: the dropped check must still be outstanding after several worker passes
-
-	completed := f.completion(t)
-	assert.Equal(t, "failed", completed.Status)
-	assert.Contains(t, completed.Error, "no longer reported")
-	assert.Greater(t, f.staged.bottomReads.Load(), int32(2), "the worker read CI below more than once")
-	f.assertNoMerge(t)
 }
 
 // Active CI running on a stack member below suppresses the vanished-check cap

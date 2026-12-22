@@ -32,6 +32,7 @@
     type RepoSummaryReadError,
   } from "../repositories/repo-summary-workflow.js";
   import { getGlobalRepo, parseRepoFilterValue } from "../../stores/filter.svelte.js";
+  import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
   import {
     actionsPaneBounds,
@@ -90,7 +91,7 @@
     { value: "activity", label: "Recent activity" },
   ];
   let railSort = $state<RailSort>("name");
-  let railSearch = $state("");
+  let railSearch = $state(readSearchFilter("actions") ?? "");
   let collapsedGroups = $state<Record<string, boolean>>({});
 
   const railSortLabel = $derived(railSortOptions.find((option) => option.value === railSort)?.label ?? "Name");
@@ -393,6 +394,7 @@
               block
               placeholder="Search repositories..."
               ariaLabel="Search Actions repositories"
+              oninput={(value) => writeSearchFilter("actions", value)}
             />
           </div>
           <ScrollBox label="Actions repositories">

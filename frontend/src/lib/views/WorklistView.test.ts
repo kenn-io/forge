@@ -17,6 +17,8 @@ import { dismissFlash, getFlashes } from "../stores/flash.svelte.js";
 import { navigate } from "../stores/router.svelte.js";
 import { setGlobalRepo } from "../stores/filter.svelte.js";
 import { createGroupingStore } from "../stores/grouping.svelte.js";
+import { createPinnedQueryFiltersStore } from "../stores/pinned-query-filters.svelte.js";
+import { readSearchFilter } from "../stores/search-filter.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
 import { createWorklistsStore } from "../stores/worklists.svelte.js";
 import { clearGitHubTeamMembersCache } from "../stores/github-team-members.svelte.js";
@@ -106,6 +108,7 @@ function renderView(path: string, server: WorklistServer, overrides: MockRouteOv
   const stores = {
     worklists: createWorklistsStore(),
     settings: createSettingsStore(),
+    pinnedFilters: createPinnedQueryFiltersStore(),
     grouping: createGroupingStore(),
     detail: {
       getDetail: () => null,
@@ -896,10 +899,18 @@ describe("WorklistView", () => {
   it("filters rows by a search over titles, numbers, and the agent's notes", async () => {
     renderView("/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
-    const search = screen.getByRole("searchbox", { name: "Filter worklist items" });
+    let search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
 
     await fireEvent.input(search, { target: { value: "theme" } });
     expect(rowTitles()).toEqual(["Theme toggle does not stick"]);
+
+    cleanup();
+    renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
+    expect(search.value).toBe("theme");
+    await fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
 
     await fireEvent.input(search, { target: { value: "#84" } });
     expect(rowTitles()).toEqual(["Mirror host stub PR"]);
@@ -916,6 +927,37 @@ describe("WorklistView", () => {
     expect(screen.getByText("No items match this search.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("radio", { name: "All" }));
     expect(rowTitles()).toEqual(["Retire the legacy exporter"]);
+  });
+
+  it("clears persisted worklist search after pinning the typed query so remount stays empty", async () => {
+    const settingsOverride: MockRouteOverride = ({ method, url, bodyText }) => {
+      if (method !== "PUT" || url.pathname !== "/api/v1/settings") return undefined;
+      const body = JSON.parse(bodyText || "{}") as { pinned_filters?: unknown[] };
+      return jsonResponse({
+        pinned_filters: body.pinned_filters ?? [],
+        provider_settings_loaded: true,
+      });
+    };
+    const stores = renderView("/worklists/5", server, [settingsOverride]);
+    stores.settings.setPinnedFilters([], true);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
+    await fireEvent.input(search, { target: { value: "theme" } });
+    expect(readSearchFilter("worklists")).toBe("theme");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+
+    await waitFor(() => expect(search.value).toBe(""));
+    expect(readSearchFilter("worklists")).toBeUndefined();
+
+    cleanup();
+    const remounted = renderView("/worklists/5", server, [settingsOverride]);
+    remounted.settings.setPinnedFilters([{ query: "theme" }], true);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" }).value).toBe("");
+    expect(readSearchFilter("worklists")).toBeUndefined();
   });
 
   it("narrows rows with the PR list's filters and hides org names", async () => {

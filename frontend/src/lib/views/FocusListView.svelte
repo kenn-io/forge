@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Effect } from "effect";
   import { pollWhileVisible } from "../effect/poll-while-visible.js";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import {
     Button,
@@ -12,7 +12,6 @@
     type MenuAnchorPoint,
   } from "@kenn-io/kit-ui";
   import { getAppRuntime } from "../app/runtime-context.js";
-  import type { AppExecution } from "../app/runtime.js";
   import { getStores, getNavigate } from "../context.js";
   import PullRows from "../components/sidebar/PullRows.svelte";
   import NoCodeHostRepos from "../components/sidebar/NoCodeHostRepos.svelte";
@@ -32,10 +31,12 @@
   import RepoTypeahead from "../components/RepoTypeahead.svelte";
   import MobileTriageSearchBar from "../components/mobile/MobileTriageSearchBar.svelte";
   import ListLoadErrorBanner from "../components/shared/ListLoadErrorBanner.svelte";
+  import PinnedFilterStrip from "../components/shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "../components/shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
   import { getGlobalRepo, setGlobalRepo } from "../stores/filter.svelte.js";
+  import { createDebouncedSearch, writeSearchFilter } from "../stores/search-filter.js";
   import {
     mobileListOriginState,
     rememberMobileListPosition,
@@ -83,7 +84,7 @@
   let pendingScrollTop = $state<number | null>(null);
   let paginationArmed = true;
   let paginationIntersecting = false;
-  let searchExecution: AppExecution<void, never> | null = null;
+  const searchDebounce = createDebouncedSearch(runtime, "debounce focus list search", applySearch);
 
   function loadList(): void {
     if (listType === "mrs") pulls.loadPulls(repoParams);
@@ -132,17 +133,13 @@
     const unsubscribeSync = sync.subscribeSyncCompleteWithoutLiveUpdates(loadList);
 
     return () => {
-      searchExecution?.interrupt();
+      searchDebounce.flush();
       execution.interrupt();
       unsubscribeSync();
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
-
-  function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
-    const q = value.trim() || undefined;
+  function applySearch(q: string | undefined, submitted = false): void {
     if (listType === "mrs") pulls.setSearchQuery(q);
     else issues.setIssueSearchQuery(q);
     if (!submitted || q === undefined) return resetPageAndLoad();
@@ -154,19 +151,11 @@
 
   function onSearchInput(value: string): void {
     searchInput = value;
-    if (listType === "mrs") pulls.searchTextChanged();
+    const target = listType;
+    writeSearchFilter(target === "mrs" ? "pulls" : "issues", value);
+    if (target === "mrs") pulls.searchTextChanged();
     else issues.searchTextChanged();
-    searchExecution?.interrupt();
-    searchExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => applySearch(value))),
-      ),
-      {
-        operation: "debounce focus list search",
-        safeContext: { listType },
-        onFailure: () => {},
-      },
-    );
+    searchDebounce.schedule(value, target === "mrs" ? pulls.setSearchQuery : issues.setIssueSearchQuery);
   }
 
   function routeRefForPull(pr: PullRequest): PullRequestRouteRef {
@@ -240,7 +229,11 @@
     listType === "mrs" ? pulls.getRefreshRevision() : issues.getRefreshRevision(),
   );
   const includedSearchTeams = $derived(
-    parseSearchQuery((listType === "mrs" ? pulls.getSearchQuery() : issues.getIssueSearchQuery()) ?? "").includeTeams,
+    parseSearchQuery(
+      (listType === "mrs"
+        ? (pulls.getEffectiveSearchQuery?.() ?? pulls.getSearchQuery())
+        : (issues.getEffectiveIssueSearchQuery?.() ?? issues.getIssueSearchQuery())) ?? "",
+    ).includeTeams,
   );
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activeRefreshRevision }));
 
@@ -418,10 +411,14 @@
       : issueListFilterMenu({ issues, grouping, labelMenu: labelFilterMenu, reload: resetPageAndLoad }),
   );
   const pullLabelChoices = rememberedLabelChoices(pulls.getPulls, pulls.getLabelFilters, () =>
-    JSON.stringify([pulls.getFilterState(), pulls.getSearchQuery(), selectedRepo]),
+    JSON.stringify([pulls.getFilterState(), pulls.getEffectiveSearchQuery?.() ?? pulls.getSearchQuery(), selectedRepo]),
   );
   const issueLabelChoices = rememberedLabelChoices(issues.getIssues, issues.getLabelFilters, () =>
-    JSON.stringify([issues.getIssueFilterState(), issues.getIssueSearchQuery(), selectedRepo]),
+    JSON.stringify([
+      issues.getIssueFilterState(),
+      issues.getEffectiveIssueSearchQuery?.() ?? issues.getIssueSearchQuery(),
+      selectedRepo,
+    ]),
   );
   const labelChoices = $derived(listType === "mrs" ? pullLabelChoices() : issueLabelChoices());
 
@@ -546,8 +543,20 @@
     {filtersExpanded}
     filtersActive={filtersExpanded || filterMenu.changed}
     oninput={onSearchInput}
-    onsubmit={(value) => applySearch(value, true)}
+    onsubmit={searchDebounce.submit}
     ontoggle={() => filtersExpanded = !filtersExpanded}
+  />
+  <PinnedFilterStrip
+    surface={listType === "mrs" ? "pulls" : "issues"}
+    searchText={searchInput}
+    phone={phonePresentation}
+    onchange={loadList}
+    onclearsearch={() => {
+      searchDebounce.cancel();
+      searchInput = "";
+      if (listType === "mrs") pulls.setSearchQuery(undefined);
+      else issues.setIssueSearchQuery(undefined);
+    }}
   />
 
   {#if (listType === "mrs" ? pulls.getFilterState() : issues.getIssueFilterState()) !== "open"}
@@ -761,9 +770,13 @@
     line-height: 1.25;
   }
 
+  :global(.mobile-main) .focus-list > :global(.pinned-strip) {
+    order: 2;
+  }
+
   .filter-bar {
     display: none;
-    order: 2;
+    order: 3;
     flex-wrap: wrap;
     align-items: stretch;
     gap: var(--focus-mobile-space-sm);
@@ -797,11 +810,11 @@
   :global(.mobile-main) .state-note,
   :global(.mobile-main) .focus-list > :global(.list-load-error-banner),
   :global(.mobile-main) .focus-list > :global(.search-team-status--banner) {
-    order: 3;
+    order: 4;
   }
 
   :global(.mobile-main) .focus-list > :global(.list-body) {
-    order: 4;
+    order: 5;
   }
 
   :global(.mobile-main) .state-note,

@@ -313,6 +313,73 @@ func TestWorktreeDiffIgnoresTextconvConfig(t *testing.T) {
 	assert.True(os.IsNotExist(statErr), "textconv must not run")
 }
 
+func TestWorktreeDiffIgnoresDisplayConfig(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ key, value string }{
+		{"diff.mnemonicPrefix", "true"},
+		{"diff.noprefix", "true"},
+		{"diff.srcPrefix", "old/"},
+		{"diff.dstPrefix", "new/"},
+		{"color.ui", "always"},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			work := gitfixture.DivergenceWorktree(t)
+			// Without prefixes, the "a" directory reads as the old-side prefix.
+			plan := filepath.Join(work, "a", "plan.md")
+			require.NoError(os.Mkdir(filepath.Dir(plan), 0o755))
+			require.NoError(os.WriteFile(plan, []byte("before\n"), 0o644))
+			runWorkspaceTestGit(t, work, "add", ".")
+			runWorkspaceTestGit(t, work, "commit", "-m", "add plan")
+			runWorkspaceTestGit(t, work, "config", "--local", tt.key, tt.value)
+			require.NoError(os.WriteFile(plan, []byte("after\n"), 0o644))
+
+			diff, ok, err := WorktreeDiff(
+				t.Context(), work, WorktreeDiffBaseHead, false,
+			)
+
+			require.NoError(err)
+			require.True(ok)
+			require.Len(diff.Files, 1)
+			assert.Equal(t, `diff --git a/a/plan.md b/a/plan.md
+--- a/a/plan.md
++++ b/a/plan.md
+@@ -1 +1 @@
+-before
++after
+`, diff.Files[0].Patch)
+		})
+	}
+}
+
+func TestWorktreeDiffIgnoresSubmoduleFormatConfig(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	source := gitfixture.NewRepository(t, false)
+	recorded := gitfixture.SHA(t, source.Dir, "HEAD")
+	source.Write(t, "next.txt", "next\n")
+	source.Stage(t, ".")
+	gitfixture.Run(t, source.Dir, "commit", "-m", "next")
+	work := gitfixture.DivergenceWorktree(t)
+	runWorkspaceTestGit(t, work, "clone", source.Dir, "lib")
+	lib := filepath.Join(work, "lib")
+	runWorkspaceTestGit(t, lib, "checkout", "--detach", recorded)
+	runWorkspaceTestGit(t, work, "add", "lib")
+	runWorkspaceTestGit(t, work, "commit", "-m", "add lib")
+	runWorkspaceTestGit(t, work, "config", "--local", "diff.submodule", "log")
+	next := gitfixture.SHA(t, source.Dir, "HEAD")
+	runWorkspaceTestGit(t, lib, "checkout", "--detach", next)
+
+	diff, ok, err := WorktreeDiff(t.Context(), work, WorktreeDiffBaseHead, false)
+
+	require.NoError(err)
+	require.True(ok)
+	require.Len(diff.Files, 1)
+	assert.Contains(t, diff.Files[0].Patch,
+		"-Subproject commit "+recorded+"\n+Subproject commit "+next+"\n")
+}
+
 func TestWorktreeFileDiffAgainstHeadScopesPatchToOnePath(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

@@ -117,7 +117,7 @@ func (payload ProviderStateReviewDraftPayload) Validate() error {
 	}
 	for index, comment := range payload.Comments {
 		if strings.TrimSpace(comment.Body) == "" ||
-			strings.TrimSpace(comment.Path) == "" ||
+			comment.Path == "" ||
 			comment.Line <= 0 || strings.TrimSpace(comment.DiffHeadSHA) == "" {
 			return fmt.Errorf("provider state review comment %d is incomplete", index)
 		}

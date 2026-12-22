@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Work in local sessions"
+description: "A Kenn Forge workspace ties a tracked or local repository and Git worktree to the shell and coding-agent sessions doing the work."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Work in local sessions
 
 A Kenn Forge workspace ties a tracked or local repository and Git worktree to

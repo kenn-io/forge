@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/testutil"
@@ -170,6 +171,12 @@ func setupWorkspaceServerFixtureWithTmuxInjection(
 	}
 	options.Clones = clones
 	options.WorktreeDir = worktreeDir
+	ptyOwnerDir := options.PtyOwnerDir
+	if ptyOwnerDir == "" {
+		ptyOwnerDir = filepath.Join(dir, "pty-owner")
+	}
+	// Registered before the server, so it runs after the server shuts down.
+	t.Cleanup(func() { ptyowner.RemoveSocketDirs(ptyOwnerDir) })
 	options.HostCheck = authapi.HostCheckOptions{
 		Bind:    config.HostKey{Host: "127.0.0.1", Port: "8091"},
 		Allowed: []config.HostKey{{Host: "forge.test", Port: ""}},

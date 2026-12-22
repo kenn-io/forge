@@ -315,7 +315,7 @@ export function activityFilterMenu({
     desktopSections: [...filterSections, ...desktopLayout, timeRange, view],
     filterCount: countFilters([...filterSections, view]),
     emptyText:
-      activity.getActivitySearch() || narrowed
+      (activity.getEffectiveActivitySearch?.() ?? activity.getActivitySearch()) || narrowed
         ? { title: "No activity matches", description: "Adjust the search or clear filters." }
         : { title: "No activity found" },
     reset: () => {

@@ -1099,6 +1099,11 @@
       return;
     }
 
+    if (shouldUseResponsiveMobileActivityPresentation()) {
+      navigate(buildRoutedItemRoute(item, { focus: true }), mobileListOriginState("activity"));
+      return;
+    }
+
     const activity = appComposition.stores.activity;
     const enabledTypes = activity.getEnabledItemTypes();
     if (!enabledTypes.has(item.itemType)) {
@@ -1783,6 +1788,7 @@
       <Palette
         docsSearch={docsAPI.searchAll}
         onOpenDoc={openDoc}
+        onOpenItem={handleItemReference}
       />
       <Cheatsheet />
       <NewWorkspaceDialog

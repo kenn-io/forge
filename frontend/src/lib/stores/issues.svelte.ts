@@ -48,6 +48,7 @@ import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js
 import type { TriFilter } from "../utils/tri-filter.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
+import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { readIssuePRReferenceFilter, writeIssuePRReferenceFilter } from "./issue-pr-reference-filter.js";
 import { readIssueWorkspaceFilter, writeIssueWorkspaceFilter } from "./issue-workspace-filter.js";
 import { createRecentDetails } from "./recent-details.js";
@@ -108,6 +109,7 @@ export interface IssuesStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   getPage?: () => string;
   supportsIssuePRReferences?: () => boolean;
   onDetailSynchronized?: () => void;
@@ -177,7 +179,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   let referencedByPR = $state(readIssuePRReferenceFilter());
   let workspace = $state(readIssueWorkspaceFilter());
   let filterState = $state<string>("open");
-  let searchQuery = $state<string | undefined>(undefined);
+  let searchQuery = $state<string | undefined>(readSearchFilter("issues"));
   let selectedIssue = $state<IssueSelection | null>(null);
   let activeListParams: IssuesParams | undefined;
 
@@ -302,6 +304,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   function getIssueSearchQuery(): string | undefined {
     return searchQuery;
   }
+
+  const getEffectiveIssueSearchQuery = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
 
   const visibleIssuesByRepo = $derived.by(() => {
     const map = new Map<string, Issue[]>();
@@ -433,6 +438,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   const emptySearch = searchEmptyReporter(runtime);
   function setIssueSearchQuery(q: string | undefined): void {
     searchQuery = q;
+    writeSearchFilter("issues", q);
   }
   function getIssueFilterState(): string {
     return filterState;
@@ -494,6 +500,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
 
   function listQuery(params?: IssuesParams): IssuesParams {
     const globalRepo = getGlobalRepo();
+    const effectiveSearch = getEffectiveIssueSearchQuery();
     const query: IssuesParams = {
       state: filterState,
       ...(globalRepo !== undefined && { repo: globalRepo }),
@@ -508,7 +515,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       ...(workspace === "require" && { has_workspace: true }),
       ...(workspace === "exclude" && { no_workspace: true }),
       ...labelFilterParams(labelFilters),
-      ...(searchQuery !== undefined && { q: searchQuery }),
+      ...(effectiveSearch !== undefined && { q: effectiveSearch }),
       ...params,
     };
     return paging.withLimit(query);
@@ -2298,6 +2305,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     setWorkspace,
     canFilterReferencedByPR,
     getIssueSearchQuery,
+    getEffectiveIssueSearchQuery,
     setIssueSearchQuery,
     searchTextChanged: emptySearch.textChanged,
     getIssueFilterState,

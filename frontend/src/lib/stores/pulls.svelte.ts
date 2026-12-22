@@ -42,6 +42,7 @@ import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js
 import type { TriFilter } from "../utils/tri-filter.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
+import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { repoIdentityKey } from "../utils/repo-label.js";
 
 import { groupPullStacks, type PullSidebarRow } from "../utils/pull-stack-tree.js";
@@ -64,6 +65,7 @@ export interface PullsStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   optimisticDetailStarUpdate?: (ref: ProviderRouteRef, number: number, starred: boolean, envelopeTick: number) => void;
 }
 
@@ -283,14 +285,13 @@ export function createPullsStore(opts: PullsStoreOptions) {
   let involvesMe = $state(readInvolvesMeFilter("pulls"));
   let unassigned = $state(readUnassignedFilter("pulls"));
   let filterState = $state<string>(persistedFilters.state);
-  let searchQuery = $state<string | undefined>(undefined);
+  let searchQuery = $state<string | undefined>(readSearchFilter("pulls"));
   let selectedPR = $state<PullSelection | null>(null);
   type NavigationPress = { step: 1 | -1; done: (() => void) | undefined };
   type PendingNavigation = { version: number; current: () => boolean; presses: NavigationPress[] };
   let pendingNavigation: PendingNavigation | undefined;
   let listedVersion: number | undefined; // The selection that a later page may have dropped.
   let activeListParams: PullsParams | undefined;
-  let titleSearchNeeded = $state(false);
   const paging = createListPaging(true);
 
   function persistFilters(): void {
@@ -692,9 +693,13 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return searchQuery;
   }
 
+  const getEffectiveSearchQuery = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
+
   const emptySearch = searchEmptyReporter(runtime);
   function setSearchQuery(q: string | undefined): void {
     searchQuery = q;
+    writeSearchFilter("pulls", q);
   }
 
   function selectPR(
@@ -923,6 +928,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function listQuery(params?: PullsParams): PullsParams {
     const globalRepo = getGlobalRepo();
+    const effectiveSearch = getEffectiveSearchQuery();
     const query: PullsParams = {
       state: filterState,
       ...(globalRepo !== undefined && { repo: globalRepo }),
@@ -933,7 +939,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       ...(unassigned === "exclude" && { assigned: true }),
       ...(attributeFilters.length > 0 && { attributes: attributeFilters.join(",") }),
       ...labelFilterParams(labelFilters),
-      ...(searchQuery !== undefined && { q: searchQuery }),
+      ...(effectiveSearch !== undefined && { q: effectiveSearch }),
       ...params,
     };
     return paging.withLimit(query);
@@ -948,13 +954,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
     if (listFilters !== filtersKey(query) || result.length !== query.limit) repoReads = new Map();
     listFilters = filtersKey(query);
     listCapped = query.limit !== undefined && result.length === query.limit;
-    titleSearchNeeded =
-      listCapped ||
-      (query.limit !== undefined &&
-        (query.attributes
-          ?.split(",")
-          .some((attribute) => attribute === "has_workspace" || attribute === "no_workspace") ??
-          false));
     storeError = null;
     refreshRevision += 1;
     paging.apply(query, params);
@@ -962,16 +961,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
 
   function isLoadingMore(): boolean {
     return paging.isLoadingMore();
-  }
-
-  function searchTitlesEffect(title: string) {
-    const { limit: _limit, offset: _offset, ...query } = listQuery(activeListParams);
-    return executeGeneratedApiRequest("GET /pulls title search", (client, signal) =>
-      client.PullRequestsService.listPulls({ ...query, title_contains: title, limit: 10 }, { signal }),
-    ).pipe(
-      retryIdempotentRead,
-      Effect.map((result) => result ?? []),
-    );
   }
 
   function loadPullsEffect(params: PullsParams | undefined = activeListParams, options?: { submitted?: boolean }) {
@@ -1057,7 +1046,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
     getFilteredPulls,
     isLoading,
     isListCapped,
-    needsTitleSearch: () => titleSearchNeeded,
     isLoadingMore,
     getMoreRows: () => paging,
     getError,
@@ -1092,6 +1080,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     clearAttributeFilters,
     setAttributeFilters,
     getSearchQuery,
+    getEffectiveSearchQuery,
     setSearchQuery,
     searchTextChanged: emptySearch.textChanged,
     selectPR,
@@ -1102,7 +1091,6 @@ export function createPullsStore(opts: PullsStoreOptions) {
     loadMorePulls,
     loadPullsEffect,
     reconcilePullsEffect,
-    searchTitlesEffect,
     fetchSinglePull,
     invalidatePullRefresh,
   };

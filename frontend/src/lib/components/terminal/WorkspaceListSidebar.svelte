@@ -5,6 +5,7 @@
   import { triChoice } from "../shared/list-filter-menus.js";
   import type { TriFilter } from "../../utils/tri-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import {
@@ -111,6 +112,7 @@
     type WorkspaceListItem,
   } from "./workspace-list-schema.js";
   import { parseRepoFilterValue } from "../../stores/filter.svelte.js";
+  import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import {
     isEmptySearchQuery,
     matchesSearchQuery,
@@ -189,7 +191,7 @@
   }: Props = $props();
 
   const runtime = getAppRuntime();
-  const { events: eventsStore, detail, settings } = getStores();
+  const { events: eventsStore, detail, settings, pinnedFilters } = getStores();
   const launchTargets = $derived(settings.getLaunchTargets());
   const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions(), launchTargets));
 
@@ -216,7 +218,7 @@
   let fleetError = $state<string | null>(null);
   let fleetPeerErrors = $state.raw<Record<string, string>>({});
   let collapsedGroups = $state<string[]>([]);
-  let searchQuery = $state("");
+  let searchQuery = $state(readSearchFilter("workspaces") ?? "");
   let author = $state("");
   let closedPullRequestsOnly = $state(false);
   // Required keeps workspaces started from a provider issue or Kata task;
@@ -289,7 +291,10 @@
   const pinnedReorderGroup = "pinned";
   const workspaceDragType = "application/x-kenn-forge-workspace";
 
-  const parsedSearchQuery = $derived(parseSearchQuery(searchQuery));
+  const effectiveSearchQuery = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
+  );
+  const parsedSearchQuery = $derived(parseSearchQuery(effectiveSearchQuery));
   const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));
   $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: workspaces }));
@@ -368,7 +373,7 @@
   );
 
   const viewBadgeCount = $derived(
-    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(hasSearchQuery) +
+    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(Boolean(searchQuery.trim())) +
     Number(createdFromIssue !== undefined) +
     Number(sortMode !== defaultWorkspaceListSort) +
       Number(
@@ -507,6 +512,7 @@
     closedPullRequestsOnly = false;
     createdFromIssue = undefined;
     searchQuery = "";
+    writeSearchFilter("workspaces", undefined);
     setSort(defaultWorkspaceListSort);
     displayOptions = { ...defaultWorkspaceListDisplayOptions };
     saveWorkspaceListDisplayOptions(displayOptions);
@@ -809,6 +815,7 @@
 
   function updateSearch(value: string): void {
     searchQuery = value;
+    writeSearchFilter("workspaces", value);
   }
 
   function workspaceMatchesSearch(
@@ -1860,6 +1867,11 @@
     />
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearchQuery.excludeTeams} />
   </div>
+  <PinnedFilterStrip
+    surface="workspaces"
+    searchText={searchQuery}
+    onclearsearch={() => updateSearch("")}
+  />
   {#if fleetDegraded}
     <section class="fleet-status" aria-label="Fleet hosts">
       <div class="fleet-status-heading">

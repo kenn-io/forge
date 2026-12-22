@@ -95,7 +95,17 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-afterEach(() => {
+const tempDirs: string[] = [];
+
+// afterEach removes each directory a test made, even when an assertion fails.
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { force: true, recursive: true })));
   vi.restoreAllMocks();
   // Restore in place: Node 26 resolves spawned commands against the real
   // environment, so a replaced process.env object hides later PATH changes.
@@ -126,7 +136,7 @@ describe("waitForServerInfo", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const infoFile = path.join(dir, "server-info.json");
     let requestCount = 0;
     const server = createServer((_req, res) => {
@@ -192,7 +202,7 @@ describe("ensureEmbeddedFrontend", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const frontendDist = path.join(dir, "frontend", "dist");
     const embeddedDist = path.join(dir, "internal", "web", "dist");
 
@@ -228,7 +238,7 @@ describe("ensureEmbeddedFrontend", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const frontendDist = path.join(dir, "frontend", "dist");
     const embeddedDist = path.join(dir, "internal", "web", "dist");
 
@@ -267,7 +277,7 @@ describe("ensureEmbeddedFrontend", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const frontendDir = path.join(dir, "frontend");
     const frontendSrc = path.join(frontendDir, "src");
     const frontendDist = path.join(frontendDir, "dist");
@@ -315,7 +325,7 @@ describe("ensureEmbeddedFrontend", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const frontendDir = path.join(dir, "frontend");
     const frontendSrc = path.join(frontendDir, "src");
     const frontendDist = path.join(frontendDir, "dist");
@@ -361,7 +371,7 @@ describe("ensureEmbeddedFrontend", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const frontendDir = path.join(dir, "frontend");
     const frontendSrc = path.join(frontendDir, "src");
     const frontendDist = path.join(frontendDir, "dist");
@@ -460,7 +470,7 @@ describe("ensureE2EServerBinary", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-build-test-"));
+    const dir = makeTempDir("e2e-server-build-test-");
     const frontendDist = path.join(dir, "frontend", "dist");
     const embeddedDist = path.join(dir, "internal", "web", "dist");
     const fakeBin = path.join(dir, "bin");
@@ -528,7 +538,7 @@ describe("getReusableServerInfo", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const infoFile = path.join(dir, "server-info.json");
     const server = createServer(async (_req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -592,7 +602,7 @@ describe("getReusableServerInfo", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const infoFile = path.join(dir, "server-info.json");
     const server = createServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/plain" });
@@ -652,7 +662,7 @@ describe("cleanupManagedServerProcess", () => {
       return;
     }
 
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const infoFile = path.join(dir, "server-info.json");
     writeFileSync(
       infoFile,
@@ -756,7 +766,7 @@ describe("private tmux ownership", () => {
       socketServer.listen(socket, () => resolve());
     });
 
-    const binDir = mkdtempSync(path.join(os.tmpdir(), "e2e-fake-bin-"));
+    const binDir = makeTempDir("e2e-fake-bin-");
     const fakeTmux = path.join(binDir, "tmux");
     writeFileSync(fakeTmux, "#!/bin/sh\nexit 1\n");
     chmodSync(fakeTmux, 0o755);
@@ -785,7 +795,7 @@ describe("private tmux ownership", () => {
       socketServer.listen(socket, () => resolve());
     });
 
-    const binDir = mkdtempSync(path.join(os.tmpdir(), "e2e-fake-bin-"));
+    const binDir = makeTempDir("e2e-fake-bin-");
     const fakeTmux = path.join(binDir, "tmux");
     writeFileSync(
       fakeTmux,
@@ -807,7 +817,7 @@ describe("private tmux ownership", () => {
 
 describe("owned server lifecycle", () => {
   it("serializes concurrent global shutdown while a child can still create tmux state", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     process.env.PLAYWRIGHT_E2E_SERVER_BINARY = writeFakeE2EServer(dir);
     process.env.FAKE_E2E_STARTED_FILE = path.join(dir, "started");
     process.env.FAKE_E2E_CREATE_LATE_TMUX = "1";
@@ -838,7 +848,7 @@ describe("owned server lifecycle", () => {
     if (process.platform === "win32" || spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0) {
       return;
     }
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const helperFile = path.join(dir, "worker-helper.ts");
     const workerReadyFile = path.join(dir, "worker-ready");
     const workerStartedFile = path.join(dir, "worker-started");
@@ -915,7 +925,7 @@ process.exit(0);
   }, 20_000);
 
   it("keeps the shared tmux root until concurrent fresh-server stops have exited", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     process.env.PLAYWRIGHT_E2E_SERVER_BINARY = writeFakeE2EServer(dir);
     process.env.FAKE_E2E_STARTED_FILE = path.join(dir, "started");
     process.env.FAKE_E2E_CREATE_LATE_TMUX = "1";
@@ -947,7 +957,7 @@ process.exit(0);
   });
 
   it("terminates a fresh server that has not published readiness", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const startedFile = path.join(dir, "started");
     process.env.PLAYWRIGHT_E2E_SERVER_BINARY = writeFakeE2EServer(dir);
     process.env.FAKE_E2E_STARTED_FILE = startedFile;
@@ -971,7 +981,7 @@ process.exit(0);
     if (process.platform === "win32" || spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0) {
       return;
     }
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     process.env.PLAYWRIGHT_E2E_SERVER_BINARY = writeFakeE2EServer(dir);
     process.env.FAKE_E2E_STARTED_FILE = path.join(dir, "started");
     process.env.FAKE_E2E_CREATE_LATE_TMUX = "1";
@@ -998,7 +1008,7 @@ process.exit(0);
     if (process.platform === "win32") {
       return;
     }
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const helperFile = path.join(dir, "owner-helper.ts");
     const readyFile = path.join(dir, "owner-ready.json");
     const startedFile = path.join(dir, "server-started");
@@ -1047,7 +1057,7 @@ setInterval(() => {}, 1000);
 
 describe("stopE2EServer", () => {
   it("does not kill or delete externally managed server resources", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const infoFile = path.join(dir, "server-info.json");
     const siblingFile = path.join(dir, "keep.txt");
     writeFileSync(
@@ -1075,7 +1085,7 @@ describe("stopE2EServer", () => {
   });
 
   it("only tears down resources created by this helper", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-server-test-"));
+    const dir = makeTempDir("e2e-server-test-");
     const infoFile = path.join(dir, "server-info.json");
     const siblingFile = path.join(dir, "keep.txt");
     writeFileSync(

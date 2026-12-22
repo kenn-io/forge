@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -363,6 +364,41 @@ repos = [{ provider = "github", platform_host = "github.com", platform_repo_id =
 	require.Equal([]config.RepoPreset{{Name: "Existing", Repos: []config.RepoPresetRepository{{
 		Provider: "github", PlatformHost: "github.com", PlatformRepoID: 1004, RepoPath: "acme/widget",
 	}}}}, srv.cfg.RepoPresets)
+}
+
+func TestHandleUpdateSettingsPersistsAndClearsPinnedFilters(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, cfgPath, _ := setupTestServerWithConfig(t)
+
+	initial := []config.PinnedFilter{{Query: " @acme "}, {Query: "!@dependabot[bot]", Label: " No bots "}}
+	want := []config.PinnedFilter{{Query: "@acme"}, {Query: "!@dependabot[bot]", Label: "No bots"}}
+	rr := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{PinnedFilters: &initial})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var resp spokeapi.SettingsResponse
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal(t, want, resp.PinnedFilters)
+	reloaded, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, want, reloaded.PinnedFilters)
+
+	// Invalid update must fail and keep previous pinned filters intact.
+	duplicate := []config.PinnedFilter{{Query: "@acme"}, {Query: "@ACME"}}
+	badRR := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{PinnedFilters: &duplicate})
+	require.Equal(t, http.StatusBadRequest, badRR.Code, badRR.Body.String())
+	srv.cfgMu.Lock()
+	gotAfterBad := slices.Clone(srv.cfg.PinnedFilters)
+	srv.cfgMu.Unlock()
+	assert.Equal(t, want, gotAfterBad)
+
+	// Clearing pinned filters persists empty list and serializes as [] rather than null.
+	empty := []config.PinnedFilter{}
+	clearRR := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{PinnedFilters: &empty})
+	require.Equal(t, http.StatusOK, clearRR.Code, clearRR.Body.String())
+	assert.Contains(t, clearRR.Body.String(), `"pinned_filters":[]`)
+	reloadedAfterClear, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.Empty(t, reloadedAfterClear.PinnedFilters)
 }
 
 func TestHandleUpdateSettingsPersistsModes(t *testing.T) {
@@ -1046,6 +1082,28 @@ base_url = %q
 		assert.Equal(activity.HideNotifications, persisted.Activity.HideNotifications)
 		assert.Equal(activity.HideDefaultBranch, persisted.Activity.HideDefaultBranch)
 		assert.Equal(activity.RollUpCommits, persisted.Activity.RollUpCommits)
+	}
+
+	for _, filters := range [][]config.PinnedFilter{
+		{{Query: "@acme"}, {Query: "!@dependabot[bot]", Label: "No bots"}},
+		{},
+	} {
+		pinnedUpdate := filters
+		response := testutil.DoJSON(t, spoke, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+			PinnedFilters: &pinnedUpdate,
+		})
+		require.Equal(http.StatusOK, response.Code, response.Body.String())
+		var settings spokeapi.SettingsResponse
+		require.NoError(json.NewDecoder(response.Body).Decode(&settings))
+		assert.Equal(filters, settings.PinnedFilters)
+
+		persisted, err := config.Load(hubConfigPath)
+		require.NoError(err)
+		if len(filters) == 0 {
+			assert.Empty(persisted.PinnedFilters)
+		} else {
+			assert.Equal(filters, persisted.PinnedFilters)
+		}
 	}
 
 	autoAssign := true

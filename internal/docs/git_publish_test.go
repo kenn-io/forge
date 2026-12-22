@@ -23,17 +23,20 @@ func TestParsePorcelainRecords(t *testing.T) {
 		in   []byte
 		want []PorcelainRecord
 	}{
-		{name: "modified in worktree", in: build(" M README.md"), want: []PorcelainRecord{{X: ' ', Y: 'M', Path: "README.md"}}},
-		{name: "added in index", in: build("A  add.md"), want: []PorcelainRecord{{X: 'A', Y: ' ', Path: "add.md"}}},
-		{name: "deleted in worktree", in: build(" D gone.md"), want: []PorcelainRecord{{X: ' ', Y: 'D', Path: "gone.md"}}},
-		{name: "untracked", in: build("?? new.md"), want: []PorcelainRecord{{X: '?', Y: '?', Path: "new.md"}}},
-		{name: "ignored", in: build("!! cache.tmp"), want: []PorcelainRecord{{X: '!', Y: '!', Path: "cache.tmp"}}},
-		{name: "rename keeps old path", in: build("R  newname.md", "oldname.md"), want: []PorcelainRecord{{X: 'R', Y: ' ', Path: "newname.md", OldPath: "oldname.md"}}},
-		{name: "copy keeps source path", in: build("C  dup.md", "orig.md"), want: []PorcelainRecord{{X: 'C', Y: ' ', Path: "dup.md", OldPath: "orig.md"}}},
-		{name: "unmerged UU", in: build("UU conflict.md"), want: []PorcelainRecord{{X: 'U', Y: 'U', Path: "conflict.md"}}},
-		{name: "partially staged MM", in: build("MM partial.md"), want: []PorcelainRecord{{X: 'M', Y: 'M', Path: "partial.md"}}},
-		{name: "worktree rename uses Y column", in: build(" R newname.md", "oldname.md"), want: []PorcelainRecord{{X: ' ', Y: 'R', Path: "newname.md", OldPath: "oldname.md"}}},
-		{name: "worktree copy uses Y column", in: build(" C dup.md", "orig.md"), want: []PorcelainRecord{{X: ' ', Y: 'C', Path: "dup.md", OldPath: "orig.md"}}},
+		{name: "modified in worktree", in: build("1 .M N... 100644 100644 100644 1111 1111 README.md"), want: []PorcelainRecord{{X: ' ', Y: 'M', Path: "README.md"}}},
+		{name: "added in index", in: build("1 A. N... 000000 100644 100644 0000 1111 add.md"), want: []PorcelainRecord{{X: 'A', Y: ' ', Path: "add.md"}}},
+		{name: "deleted in worktree", in: build("1 .D N... 100644 100644 000000 1111 1111 gone.md"), want: []PorcelainRecord{{X: ' ', Y: 'D', Path: "gone.md"}}},
+		{name: "path with spaces", in: build("1 .M N... 100644 100644 100644 1111 1111 my  notes.md"), want: []PorcelainRecord{{X: ' ', Y: 'M', Path: "my  notes.md"}}},
+		{name: "untracked", in: build("? new file.md"), want: []PorcelainRecord{{X: '?', Y: '?', Path: "new file.md"}}},
+		{name: "ignored", in: build("! cache.tmp"), want: []PorcelainRecord{{X: '!', Y: '!', Path: "cache.tmp"}}},
+		{name: "rename keeps old path", in: build("2 R. N... 100644 100644 100644 1111 1111 R100 newname.md", "oldname.md"), want: []PorcelainRecord{{X: 'R', Y: ' ', Path: "newname.md", OldPath: "oldname.md"}}},
+		{name: "copy keeps source path", in: build("2 C. N... 100644 100644 100644 1111 1111 C100 dup.md", "orig.md"), want: []PorcelainRecord{{X: 'C', Y: ' ', Path: "dup.md", OldPath: "orig.md"}}},
+		{name: "unmerged UU", in: build("u UU N... 100644 100644 100644 100644 1111 2222 3333 conflict.md"), want: []PorcelainRecord{{X: 'U', Y: 'U', Path: "conflict.md"}}},
+		{name: "partially staged MM", in: build("1 MM N... 100644 100644 100644 1111 2222 partial.md"), want: []PorcelainRecord{{X: 'M', Y: 'M', Path: "partial.md"}}},
+		{name: "worktree rename uses Y column", in: build("2 .R N... 100644 100644 100644 1111 1111 R100 newname.md", "oldname.md"), want: []PorcelainRecord{{X: ' ', Y: 'R', Path: "newname.md", OldPath: "oldname.md"}}},
+		{name: "worktree copy uses Y column", in: build("2 .C N... 100644 100644 100644 1111 1111 C100 dup.md", "orig.md"), want: []PorcelainRecord{{X: ' ', Y: 'C', Path: "dup.md", OldPath: "orig.md"}}},
+		{name: "nested repository", in: build("1 .M SC.. 160000 160000 160000 1111 1111 manual.md"), want: []PorcelainRecord{{X: ' ', Y: 'M', Path: "manual.md", Submodule: true}}},
+		{name: "skips header lines", in: build("# stash 1", "? new.md"), want: []PorcelainRecord{{X: '?', Y: '?', Path: "new.md"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -45,7 +48,7 @@ func TestParsePorcelainRecords(t *testing.T) {
 }
 
 func TestParsePorcelainRecordsRejectsMalformedRename(t *testing.T) {
-	_, err := parsePorcelainRecords([]byte("R  newname.md\x00"))
+	_, err := parsePorcelainRecords([]byte("2 R. N... 100644 100644 100644 1111 1111 R100 newname.md\x00"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "malformed rename")
 }
@@ -78,10 +81,10 @@ func TestComputePublishSet(t *testing.T) {
 			want:    PublishSet{Changes: []PublishChange{{Path: "new.md", Status: GitChangeUntracked}}},
 		},
 		{
-			name:    "rename includes old and new paths",
+			name:    "index rename is already staged",
 			records: []PorcelainRecord{{X: 'R', Y: ' ', Path: "new.md", OldPath: "old.md"}},
 			want: PublishSet{Changes: []PublishChange{{
-				Path: "new.md", OldPath: "old.md", Status: GitChangeRenamed,
+				Path: "new.md", OldPath: "old.md", Status: GitChangeRenamed, Staged: true,
 			}}},
 		},
 		{
@@ -118,13 +121,6 @@ func TestComputePublishSet(t *testing.T) {
 			records: []PorcelainRecord{{X: ' ', Y: 'R', Path: "new.md", OldPath: "old.md"}},
 			want: PublishSet{Changes: []PublishChange{{
 				Path: "new.md", OldPath: "old.md", Status: GitChangeRenamed, WorktreeRename: true,
-			}}},
-		},
-		{
-			name:    "index rename does not set WorktreeRename",
-			records: []PorcelainRecord{{X: 'R', Y: ' ', Path: "new.md", OldPath: "old.md"}},
-			want: PublishSet{Changes: []PublishChange{{
-				Path: "new.md", OldPath: "old.md", Status: GitChangeRenamed,
 			}}},
 		},
 		{

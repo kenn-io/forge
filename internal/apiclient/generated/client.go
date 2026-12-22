@@ -29995,6 +29995,7 @@ func (c *Client) ListIssuesWithResponse(ctx context.Context, options *ListIssues
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -49258,6 +49259,7 @@ func (c *Client) ListIssuesRaw(ctx context.Context, httpClient *http.Client, opt
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -57328,6 +57330,7 @@ func NewListIssuesRequest(ctx context.Context, baseURL string, options *ListIssu
 		"semantic":             {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":              {Style: "form", Explode: &[]bool{false}[0]},
 		"state":                {Style: "form", Explode: &[]bool{false}[0]},
+		"title_contains":       {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -64383,6 +64386,7 @@ type FederationUpdateProviderSettingsBody struct {
 	Detail        *Detail                      `json:"detail,omitempty"`
 	Issues        *Issues                      `json:"issues,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters *PinnedFiltersSettingsUpdate `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
 }
@@ -64656,6 +64660,7 @@ type UpdateSettingsBody struct {
 	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
 	Modes         *ModeVisibility              `json:"modes,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters []PinnedFilter               `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
 	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`
@@ -65282,6 +65287,9 @@ type ListIssuesQuery struct {
 	// ReferencedByPr Only include issues referenced by a pull request.
 	ReferencedByPr *bool   `json:"referenced_by_pr,omitempty"`
 	Q              *string `json:"q,omitempty"`
+
+	// TitleContains Only include issues whose titles contain this text, ignoring case.
+	TitleContains *string `json:"title_contains,omitempty"`
 
 	// Semantic Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
 	Semantic *bool   `json:"semantic,omitempty"`
@@ -72150,6 +72158,7 @@ type BulkAddReposResult struct {
 	Mobile        MobileConnectionResponse      `json:"mobile"`
 	Modes         *ModeVisibility               `json:"modes,omitempty"`
 	Notifications NotificationsSettingsResponse `json:"notifications"`
+	PinnedFilters []PinnedFilter                `json:"pinned_filters"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
 	ProviderSettingsLoaded bool                   `json:"provider_settings_loaded"`
@@ -74475,6 +74484,15 @@ type PRDiffSizePoint struct {
 	ObservedAt time.Time `json:"observed_at"`
 }
 
+type PinnedFilter struct {
+	Label *string `json:"label,omitempty"`
+	Query string  `json:"query"`
+}
+
+type PinnedFiltersSettingsUpdate struct {
+	Items []PinnedFilter `json:"items"`
+}
+
 type PlatformIdentityPayload struct {
 	Name         string `json:"name"`
 	Owner        string `json:"owner"`
@@ -74665,6 +74683,7 @@ type ProviderSettingsResponse struct {
 	Detail                 Detail                          `json:"detail"`
 	Issues                 Issues                          `json:"issues"`
 	Notifications          NotificationsSettingsResponse   `json:"notifications"`
+	PinnedFilters          []PinnedFilter                  `json:"pinned_filters"`
 	PullRequests           PullRequests                    `json:"pull_requests"`
 	RepoPresets            []RepoPreset                    `json:"repo_presets"`
 	Repos                  []ConfiguredRepoStatus          `json:"repos"`
@@ -74679,6 +74698,7 @@ type ProviderSettingsUpdate struct {
 	Detail        *Detail                      `json:"detail,omitempty"`
 	Issues        *Issues                      `json:"issues,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters *PinnedFiltersSettingsUpdate `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	Sync          *SyncSettingsUpdate          `json:"sync,omitempty"`
 }
@@ -75802,6 +75822,7 @@ type SettingsResponse struct {
 	Mobile        MobileConnectionResponse      `json:"mobile"`
 	Modes         *ModeVisibility               `json:"modes,omitempty"`
 	Notifications NotificationsSettingsResponse `json:"notifications"`
+	PinnedFilters []PinnedFilter                `json:"pinned_filters"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
 	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
@@ -76348,6 +76369,7 @@ type UpdateSettingsRequest struct {
 	Mcp           *McpSettingsUpdate           `json:"mcp,omitempty"`
 	Modes         *ModeVisibility              `json:"modes,omitempty"`
 	Notifications *NotificationsSettingsUpdate `json:"notifications,omitempty"`
+	PinnedFilters []PinnedFilter               `json:"pinned_filters,omitempty"`
 	PullRequests  *PullRequests                `json:"pull_requests,omitempty"`
 	QuickActions  []QuickAction                `json:"quick_actions,omitempty"`
 	Roborev       *RoborevSettingsUpdate       `json:"roborev,omitempty"`

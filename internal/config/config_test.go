@@ -2952,6 +2952,122 @@ prefer_github_native_stacks = false
 	assert.False(cfg2.PullRequests.GitHubNativeStacksEnabled())
 }
 
+func TestPinnedFiltersConfigRoundTrip(t *testing.T) {
+	path := writeConfig(t, `
+[[repos]]
+owner = "acme"
+name = "widget"
+
+[[pinned_filters]]
+query = "  @acme  "
+
+[[pinned_filters]]
+query = "!@dependabot[bot]"
+label = "  No bots  "
+
+[[pinned_filters]]
+query = '"needs review"'
+
+[[pinned_filters]]
+query = "it's"
+`)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	want := []PinnedFilter{
+		{Query: "@acme"},
+		{Query: "!@dependabot[bot]", Label: "No bots"},
+		{Query: `"needs review"`},
+		{Query: "it's"},
+	}
+	assert.Equal(t, want, cfg.PinnedFilters)
+
+	savePath := filepath.Join(t.TempDir(), "saved.toml")
+	require.NoError(t, cfg.Save(savePath))
+	reloaded, err := Load(savePath)
+	require.NoError(t, err)
+	assert.Equal(t, want, reloaded.PinnedFilters)
+}
+
+func TestPinnedFiltersValidation(t *testing.T) {
+	const base = `
+[[repos]]
+owner = "acme"
+name = "widget"
+`
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "blank query",
+			body: `
+[[pinned_filters]]
+query = "   "
+label = "Blank"
+`,
+			wantErr: "query is required",
+		},
+		{
+			name: "case-insensitive duplicate query",
+			body: `
+[[pinned_filters]]
+query = "@acme"
+
+[[pinned_filters]]
+query = "@ACME"
+`,
+			wantErr: "duplicate pinned filter query",
+		},
+		{
+			name: "trailing NOT negation",
+			body: `
+[[pinned_filters]]
+query = "fix NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing NOT after unicode whitespace",
+			body: `
+[[pinned_filters]]
+query = "fix` + "\u00a0" + `NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing NOT after BOM whitespace",
+			body: `
+[[pinned_filters]]
+query = "fix` + "\ufeff" + `NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing bang negation",
+			body: `
+[[pinned_filters]]
+query = "fix !"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "unclosed quote",
+			body: `
+[[pinned_filters]]
+query = '"needs review'
+`,
+			wantErr: "unclosed quote",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, base+tc.body))
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 func TestGitHubNativeStacksDefaultOn(t *testing.T) {
 	path := writeConfig(t, `
 [[repos]]

@@ -54,6 +54,7 @@ export function makeStartupSnapshot(overrides: Partial<StartupSnapshot> = {}): S
     pull_requests: { ...DEFAULT_PULL_REQUEST_SETTINGS },
     roborev: { init_managed_clones: false },
     repo_presets: [],
+    pinned_filters: [],
     repos: [],
     terminal: { ...DEFAULT_TERMINAL_SETTINGS },
     workspaces: {

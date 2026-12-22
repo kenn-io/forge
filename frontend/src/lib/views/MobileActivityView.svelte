@@ -19,9 +19,9 @@
   import { SvelteMap } from "svelte/reactivity";
   import { getAppRuntime } from "../app/runtime-context.js";
   import { observeIntersection } from "../browser/observers.js";
-  import type { AppExecution } from "../app/runtime.js";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { getNavigate, getStores } from "../context.js";
+  import { createDebouncedSearch } from "../stores/search-filter.js";
   import {
     Button,
     Card,
@@ -43,6 +43,7 @@
   import { parseAPITimestamp } from "../utils/time.js";
   import { latestActivityAt } from "../utils/effective-activity.js";
   import ItemKindChip from "../components/shared/ItemKindChip.svelte";
+  import PinnedFilterStrip from "../components/shared/PinnedFilterStrip.svelte";
   import ItemStateChip from "../components/shared/ItemStateChip.svelte";
   import RepoTypeahead from "../components/RepoTypeahead.svelte";
   import MobileTriageSearchBar from "../components/mobile/MobileTriageSearchBar.svelte";
@@ -92,7 +93,7 @@
   const filterMenu = $derived(
     activityFilterMenu({ activity, grouping, issues, labelMenu: labelFilterMenu, authorMenu: authorFilterMenu }),
   );
-  let searchInput = $state("");
+  let searchInput = $state(activity.getActivitySearch() ?? "");
   let activityPageLimit = $state(30);
   let filtersExpanded = $state(false);
   let inboxRoot = $state<HTMLElement | null>(null);
@@ -111,7 +112,7 @@
   });
   let paginationArmed = true;
   let paginationIntersecting = false;
-  let searchExecution: AppExecution<void, never> | null = null;
+  const searchDebounce = createDebouncedSearch(runtime, "debounce mobile activity search", applySearch, activity.setActivitySearch);
   let unsubSync: (() => void) | undefined;
 
   onMount(() => {
@@ -129,11 +130,13 @@
 
   onDestroy(() => {
     unsubSync?.();
-    searchExecution?.interrupt();
+    searchDebounce.flush();
   });
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
-  const includedSearchTeams = $derived(parseSearchQuery(activity.getActivitySearch() ?? "").includeTeams);
+  const includedSearchTeams = $derived(
+    parseSearchQuery(activity.getEffectiveActivitySearch?.() ?? activity.getActivitySearch() ?? "").includeTeams,
+  );
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activity.getActivityItems() }));
 
   const visibleWorkspaceActivity = $derived(
@@ -153,7 +156,13 @@
   const activityLabelChoices = rememberedLabelChoices(
     () => labelIndex.subjects,
     activity.getLabelFilters,
-    () => JSON.stringify([activity.getTimeRange(), activity.getActivityState(), activity.getActivitySearch(), getGlobalRepo()]),
+    () =>
+      JSON.stringify([
+        activity.getTimeRange(),
+        activity.getActivityState(),
+        activity.getEffectiveActivitySearch?.() ?? activity.getActivitySearch(),
+        getGlobalRepo(),
+      ]),
   );
   const labelChoices = $derived(activityLabelChoices());
 
@@ -343,23 +352,16 @@
     activity.loadActivity();
   }
 
+  function applySearch(q: string | undefined): void {
+    activity.setActivitySearch(q);
+    activity.syncToURL();
+    activity.loadActivity();
+  }
+
   function handleSearchInput(value: string): void {
     searchInput = value;
-    searchExecution?.interrupt();
-    searchExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => {
-          activity.setActivitySearch(value || undefined);
-          activity.syncToURL();
-          activity.loadActivity();
-        })),
-      ),
-      {
-        operation: "debounce mobile activity search",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    );
+    activity.setActivitySearchDraft(value);
+    searchDebounce.schedule(value);
   }
 
   // Every path that leaves the feed for a detail parks the feed position
@@ -670,12 +672,25 @@
         {filtersExpanded}
         filtersActive={filtersExpanded || activeFilterCount > 0}
         oninput={handleSearchInput}
+        onsubmit={searchDebounce.submit}
         ontoggle={() => {
           filtersExpanded = !filtersExpanded;
           if (filtersExpanded) activity.loadActivityAuthors();
         }}
       />
     </div>
+    <PinnedFilterStrip
+      surface="activity"
+      searchText={searchInput}
+      phone
+      onchange={() => activity.loadActivity()}
+      onclearsearch={() => {
+        searchDebounce.cancel();
+        searchInput = "";
+        activity.setActivitySearch(undefined);
+        activity.syncToURL();
+      }}
+    />
 
     <div
       id="mobile-activity-filters"
@@ -882,10 +897,17 @@
     margin:
       calc(-1 * var(--mobile-space-md))
       calc(-1 * var(--mobile-space-sm))
+      0;
+  }
+
+  .mobile-activity-scroll > :global(.pinned-strip) {
+    margin:
+      0
+      calc(-1 * var(--mobile-space-sm))
       var(--mobile-space-sm);
   }
 
-  .mobile-activity-search-strip--expanded {
+  .mobile-activity-search-strip--expanded + :global(.pinned-strip) {
     margin-bottom: 0;
   }
 

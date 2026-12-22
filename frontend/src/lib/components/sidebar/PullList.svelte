@@ -1,6 +1,7 @@
 <script lang="ts">
   import NoCodeHostRepos from "./NoCodeHostRepos.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import ListLoadErrorBanner from "../shared/ListLoadErrorBanner.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
@@ -9,7 +10,6 @@
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { onDestroy, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import type { AppExecution } from "../../app/runtime.js";
   import { getStores, getNavigate, getSidebar, getHostState } from "../../context.js";
   import {
     FilterDropdown,
@@ -37,12 +37,15 @@
   import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import { rememberedLabelChoices } from "../../utils/label-filter.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
+  import { createDebouncedSearch, writeSearchFilter } from "../../stores/search-filter.js";
   import {
     INITIAL_RENDER_BUDGET,
     RENDER_BUDGET_STEP,
     applyGroupRenderBudget,
     effectiveRenderBudget,
+    observeElementHeight,
     revealWhenNear,
+    targetBudgetForScroll,
   } from "../../utils/render-budget.js";
   import {
     buildPullRequestFilesRoute,
@@ -90,9 +93,10 @@
   }: Props = $props();
 
   let searchInput = $state(pulls.getSearchQuery() ?? "");
-  let searchExecution: AppExecution<void, never> | null = null;
+  const searchDebounce = createDebouncedSearch(runtime, "debounce pull request sidebar search", applySearch, pulls.setSearchQuery);
   const listError = $derived(pulls.getError());
-  const includedSearchTeams = $derived(parseSearchQuery(pulls.getSearchQuery() ?? "").includeTeams);
+  const effectiveSearch = $derived(pulls.getEffectiveSearchQuery?.() ?? pulls.getSearchQuery() ?? "");
+  const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: pulls.getRefreshRevision() }));
   const visiblePulls = $derived(pulls.getFilteredPulls());
   const tableLayout = $derived(pulls.getListLayout() === "table" && sidebarWidth >= TABLE_MIN_WIDTH);
@@ -111,6 +115,7 @@
   );
 
   $effect(() => {
+    searchInput = untrack(() => pulls.getSearchQuery() ?? "");
     const execution = untrack(() => runtime.runCommand(
       pollWhileVisible(Effect.sync(pulls.loadPulls), "15 seconds", { immediate: true }),
       { operation: "poll pull request sidebar", safeContext: {}, onFailure: () => {} },
@@ -123,30 +128,22 @@
     };
   });
 
-  onDestroy(() => searchExecution?.interrupt());
+  onDestroy(() => searchDebounce.flush());
 
-  function applySearch(value: string, submitted = false): void {
-    if (submitted) searchExecution?.interrupt();
-    pulls.setSearchQuery(value.trim() === "" ? undefined : value.trim());
-    pulls.loadPulls(undefined, { submitted: submitted && value.trim() !== "" });
+  function applySearch(q: string | undefined, submitted = false): void {
+    pulls.setSearchQuery(q);
+    pulls.loadPulls(undefined, { submitted: submitted && q !== undefined });
   }
 
   function onSearchInput(value: string): void {
     searchInput = value;
+    writeSearchFilter("pulls", value);
     pulls.searchTextChanged();
-    searchExecution?.interrupt();
-    searchExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(Effect.sync(() => {
-          applySearch(value);
-        })),
-      ),
-      { operation: "debounce pull request sidebar search", safeContext: {}, onFailure: () => {} },
-    );
+    searchDebounce.schedule(value);
   }
 
   const pullLabelChoices = rememberedLabelChoices(pulls.getPulls, pulls.getLabelFilters, () =>
-    JSON.stringify([pulls.getFilterState(), pulls.getSearchQuery(), getGlobalRepo()]),
+    JSON.stringify([pulls.getFilterState(), effectiveSearch, getGlobalRepo()]),
   );
   const labelChoices = $derived(pullLabelChoices());
   const filterMenu = $derived(pullListFilterMenu({
@@ -277,7 +274,7 @@
   const renderViewKey = $derived(JSON.stringify([
     getGlobalRepo(),
     pulls.getFilterState(),
-    pulls.getSearchQuery(),
+    effectiveSearch,
     pulls.getFilterStarred(),
     pulls.getInvolvesMe(),
     pulls.getUnassigned(),
@@ -333,12 +330,47 @@
     when: !narrowTable && pulls.isTablePartShown("when"),
   });
   const renderedFlatRows = $derived(flatRows.slice(0, mountBudget));
-  const hasUnmountedRows = $derived(
-    renderedGroups === null ? flatRows.length > mountBudget : renderedGroups.truncated,
+  const unmountedCount = $derived(
+    renderedGroups === null ? Math.max(0, flatRows.length - renderedFlatRows.length) : renderedGroups.unmountedCount,
+  );
+  const unmountedGroupCount = $derived(renderedGroups === null ? 0 : renderedGroups.unmountedGroupCount);
+  const hasUnmountedRows = $derived(unmountedCount > 0);
+  const fallbackRowHeight = $derived(tableLayout ? 34 : 68);
+  const DEFAULT_HEADER_HEIGHT_PX = 30;
+  let measuredRowHeight = $state(68);
+  let measuredHeaderHeight = $state(DEFAULT_HEADER_HEIGHT_PX);
+  const unmountedSpacerHeight = $derived(
+    Math.round(unmountedCount * measuredRowHeight + unmountedGroupCount * measuredHeaderHeight),
   );
 
+  $effect(() => {
+    void [tableLayout, renderedFlatRows.length, renderedGroups?.groups.length];
+    if (!listViewport) return;
+    const stopRow = observeElementHeight(listViewport, ".pull-item", fallbackRowHeight, (next) => {
+      if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    });
+    const stopHeader = observeElementHeight(
+      listViewport,
+      ".sidebar-group-heading",
+      DEFAULT_HEADER_HEIGHT_PX,
+      (next) => {
+        if (next !== untrack(() => measuredHeaderHeight)) measuredHeaderHeight = next;
+      },
+    );
+    return () => {
+      stopRow?.();
+      stopHeader?.();
+    };
+  });
+
   function revealMoreRows(): void {
-    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+    renderBudget = targetBudgetForScroll({
+      viewport: listViewport,
+      currentBudget: mountBudget,
+      unmountedRows: unmountedCount,
+      spacerHeightPx: unmountedSpacerHeight,
+      step: RENDER_BUDGET_STEP,
+    });
   }
 
   // On-screen order: rows in collapsed groups or not yet mounted are not
@@ -521,7 +553,7 @@
         placeholder="Search PRs..."
         ariaLabel="Search PRs"
         oninput={onSearchInput}
-        onsubmit={(value) => applySearch(value, true)}
+        onsubmit={searchDebounce.submit}
       />
     </div>
     <button
@@ -541,6 +573,16 @@
       {/if}
     </button>
   </div>
+  <PinnedFilterStrip
+    surface="pulls"
+    searchText={searchInput}
+    onchange={() => pulls.loadPulls()}
+    onclearsearch={() => {
+      searchDebounce.cancel();
+      searchInput = "";
+      pulls.setSearchQuery(undefined);
+    }}
+  />
 
   {#if pulls.getFilterState() !== "open"}
     <p class="state-note">Showing items closed after kenn-forge began tracking them</p>
@@ -599,7 +641,12 @@
       </div>
       {#if hasUnmountedRows}
         {#key mountBudget}
-          <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+          <div
+            class="render-sentinel"
+            style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+            aria-hidden="true"
+            {@attach revealWhenNear(revealMoreRows)}
+          ></div>
         {/key}
       {/if}
     {/if}
@@ -943,7 +990,8 @@
   }
 
   .render-sentinel {
-    height: 1px;
+    min-height: 1px;
+    overflow-anchor: none;
   }
 
   .diff-files-wrap {

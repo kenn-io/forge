@@ -593,7 +593,7 @@ func (s *Syncer) syncProviderMRDetailExtras(
 		return calls, false, fmt.Errorf("resolve CI reader for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	ciRequestedAt := s.nowUTC()
-	checks, err := ciReader.ListCIChecks(ctx, platformRepoRef(repo), headSHA)
+	checks, err := listMergeRequestCIChecks(ctx, ciReader, repo, number, headSHA)
 	calls++
 	if errors.Is(err, platform.ErrUnsupportedCapability) {
 		return calls, pending, nil

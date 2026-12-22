@@ -35,6 +35,7 @@ func (s *Server) buildLocalSettingsResponse(
 	if repoPresets == nil {
 		repoPresets = []config.RepoPreset{}
 	}
+	pinnedFilters := append([]config.PinnedFilter{}, s.cfg.PinnedFilters...)
 	activity := s.cfg.Activity
 	detail := s.cfg.Detail
 	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour(), Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
@@ -113,6 +114,7 @@ func (s *Server) buildLocalSettingsResponse(
 		AirplaneMode:  airplaneMode,
 		Repos:         configured,
 		RepoPresets:   repoPresets,
+		PinnedFilters: pinnedFilters,
 		Activity:      activity,
 		Detail:        detail,
 		Sync:          syncSettings,
@@ -429,6 +431,7 @@ func (s *Server) commitLocalSettings(
 		return httpapi.BadRequest(httpapi.CodeBadRequest, "change retention through sync.branch_retention_days", nil)
 	}
 	prevAirplaneMode := s.cfg.AirplaneMode
+	prevPinnedFilters := slices.Clone(s.cfg.PinnedFilters)
 	prevActivity := s.cfg.Activity
 	prevDetail := s.cfg.Detail
 	prevSyncBudgetPerHour := s.cfg.SyncBudgetPerHour
@@ -448,6 +451,9 @@ func (s *Server) commitLocalSettings(
 	prevRoborev := s.cfg.Roborev
 	if input.Body.AirplaneMode != nil {
 		s.cfg.AirplaneMode = *input.Body.AirplaneMode
+	}
+	if input.Body.PinnedFilters != nil {
+		s.cfg.PinnedFilters = slices.Clone(*input.Body.PinnedFilters)
 	}
 	if input.Body.Activity != nil {
 		s.cfg.Activity = activitySettings(*input.Body.Activity, s.cfg.Activity.DefaultBranchRetentionDays)
@@ -547,6 +553,7 @@ func (s *Server) commitLocalSettings(
 	}
 	if err := s.cfg.Validate(); err != nil {
 		s.cfg.AirplaneMode = prevAirplaneMode
+		s.cfg.PinnedFilters = prevPinnedFilters
 		s.cfg.Activity = prevActivity
 		s.cfg.Detail = prevDetail
 		s.cfg.SyncBudgetPerHour = prevSyncBudgetPerHour
@@ -569,6 +576,7 @@ func (s *Server) commitLocalSettings(
 	}
 	if err := s.cfg.Save(s.cfgPath); err != nil {
 		s.cfg.AirplaneMode = prevAirplaneMode
+		s.cfg.PinnedFilters = prevPinnedFilters
 		s.cfg.Activity = prevActivity
 		s.cfg.Detail = prevDetail
 		s.cfg.SyncBudgetPerHour = prevSyncBudgetPerHour

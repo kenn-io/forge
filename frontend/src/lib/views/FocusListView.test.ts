@@ -237,30 +237,39 @@ describe("FocusListView search", () => {
     },
   );
 
-  it("cancels a pending search when the retained view changes identity", async () => {
+  it("commits a pending search to the previous list without leaking or double-loading when identity changes", async () => {
     const view = render(FocusListView, { props: { listType: "mrs", repo: "acme/one" } });
+    loadPulls.mockClear();
+    loadIssues.mockClear();
     await fireEvent.input(screen.getByLabelText("Search PRs"), { target: { value: "stale" } });
 
     await view.rerender({ listType: "issues", repo: "acme/two" });
     await vi.advanceTimersByTimeAsync(300);
 
     expect(screen.getByLabelText<HTMLInputElement>("Search issues").value).toBe("");
-    expect(pullSearch).not.toHaveBeenCalled();
+    expect(pullSearch).toHaveBeenCalledWith("stale");
     expect(issueSearch).not.toHaveBeenCalled();
+    expect(loadPulls).not.toHaveBeenCalled();
+    expect(loadIssues).toHaveBeenCalledTimes(1);
     expect(unsubscribeSync).toHaveBeenCalledTimes(1);
 
     view.unmount();
     expect(unsubscribeSync).toHaveBeenCalledTimes(2);
   });
 
-  it("retains each list type's stored query when repository identity changes", async () => {
+  it("retains each list type's stored query and commits pending search when repository identity changes", async () => {
     setPullSearch("owned by me");
     const view = render(FocusListView, { props: { listType: "mrs", repo: "acme/one" } });
 
     expect(screen.getByLabelText<HTMLInputElement>("Search PRs").value).toBe("owned by me");
+    loadPulls.mockClear();
+    await fireEvent.input(screen.getByLabelText("Search PRs"), { target: { value: "@acme" } });
     await view.rerender({ listType: "mrs", repo: "acme/two" });
 
-    expect(screen.getByLabelText<HTMLInputElement>("Search PRs").value).toBe("owned by me");
+    expect(pullSearch).toHaveBeenCalledWith("@acme");
+    expect(pullSearch.mock.invocationCallOrder[0]).toBeLessThan(loadPulls.mock.invocationCallOrder[0]!);
+    expect(loadPulls).toHaveBeenCalledWith({ repo: "acme/two" });
+    expect(screen.getByLabelText<HTMLInputElement>("Search PRs").value).toBe("@acme");
   });
 
   it("stops polling while the document is hidden and refreshes at once when it is shown", async () => {

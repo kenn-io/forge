@@ -21,6 +21,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::ptr;
@@ -40,6 +42,8 @@ use windows_sys::Win32::Security::{
     DACL_SECURITY_INFORMATION, GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION,
     PSECURITY_DESCRIPTOR, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
+#[cfg(windows)]
+use windows_sys::Win32::System::IO::CancelIoEx;
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -155,6 +159,8 @@ struct Response<'a> {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_offset: Option<u64>,
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         serialize_with = "serialize_base64_bytes"
@@ -166,6 +172,7 @@ struct Response<'a> {
 
 #[derive(Default)]
 struct Shared {
+    output_bytes: u64,
     output: Vec<u8>,
     title: Option<String>,
     title_parser: TitleParserState,
@@ -184,6 +191,10 @@ struct Shared {
 }
 
 impl Shared {
+    fn replay_offset(&self) -> u64 {
+        self.output_bytes.saturating_sub(MAX_OUTPUT_REPLAY as u64)
+    }
+
     fn replay(&self) -> Vec<u8> {
         self.output[self.output.len().saturating_sub(MAX_OUTPUT_REPLAY)..].to_vec()
     }
@@ -464,6 +475,7 @@ fn handle_conn(
                 ok: false,
                 error: Some("invalid pty owner token".to_string()),
                 exit_code: None,
+                output_offset: None,
                 output: Vec::new(),
                 title: None,
             },
@@ -520,6 +532,7 @@ fn handle_conn(
                     ok: false,
                     error: Some("unknown pty owner request".to_string()),
                     exit_code: None,
+                    output_offset: None,
                     output: Vec::new(),
                     title: None,
                 },
@@ -547,49 +560,56 @@ fn handle_attach(
     };
 
     resize_pty(&runtime.master, first.pty_size());
-    write_response(&mut stream, ok())?;
-
     let (tx, rx) = new_subscriber_channel();
-    let subscription = {
+    let (subscription, offset) = {
         let mut shared = runtime.shared.lock().expect("shared poisoned");
-        subscribe(&mut shared, tx)
+        (subscribe(&mut shared, tx), shared.replay_offset())
     };
-    match subscription {
-        Subscription::Live { subscriber_id } => {
-            active_attachment.subscriber_id = Some(subscriber_id);
+    if let Subscription::Live { subscriber_id } = &subscription {
+        active_attachment.subscriber_id = Some(*subscriber_id);
+    }
+    let mut response = ok();
+    response.output_offset = Some(offset);
+    write_response(&mut stream, response)?;
+    if let Subscription::Complete { replay, exit_code } = subscription {
+        if !replay.is_empty() {
+            write_response(&mut stream, ok_with_output(replay))?;
         }
-        Subscription::Complete { replay, exit_code } => {
-            if !replay.is_empty() {
-                write_response(&mut stream, ok_with_output(replay))?;
-            }
-            write_response(&mut stream, exit(exit_code))?;
-            return Ok(());
-        }
+        write_response(&mut stream, exit(exit_code))?;
+        return Ok(());
     }
 
     let mut output_stream = stream.try_clone()?;
-    let shared_for_output = Arc::clone(&runtime.shared);
-    let output = thread::spawn(move || {
-        for chunk in rx {
-            if write_response(&mut output_stream, ok_with_output(chunk)).is_err() {
-                return;
+    thread::scope(|scope| {
+        let shared_for_output = &runtime.shared;
+        #[cfg(windows)]
+        let request_socket = reader.get_ref().as_raw_socket();
+        scope.spawn(move || {
+            let drained = rx
+                .into_iter()
+                .all(|chunk| write_response(&mut output_stream, ok_with_output(chunk)).is_ok());
+            if drained && let Some(code) = exit_code_after_output_close(shared_for_output) {
+                let _ = write_response(&mut output_stream, exit(code));
             }
-        }
-        let code = exit_code_after_output_close(&shared_for_output);
-        let _ = write_response(&mut output_stream, exit(code));
-        // Unblock the request loop so the attachment is released only after
-        // the exit frame has been written.
-        let _ = output_stream.shutdown(Shutdown::Both);
-    });
+            // Unblock the request loop even when a slow subscriber was dropped.
+            let _ = output_stream.shutdown(Shutdown::Both);
+            // Winsock shutdown prevents future reads but can leave a pending
+            // recv blocked. Cancel it on the reader's own socket handle.
+            #[cfg(windows)]
+            // SAFETY: reader owns this socket for the entire thread scope.
+            unsafe {
+                CancelIoEx(request_socket as _, ptr::null_mut());
+            }
+        });
 
-    let result = serve_attach_requests(&mut reader, token, &runtime, killer);
-    // Fail any write still blocked on this client and close the output
-    // channel, then wait for the output thread so the connection slot stays
-    // held until the thread is gone.
-    let _ = stream.shutdown(Shutdown::Both);
-    drop(active_attachment);
-    let _ = output.join();
-    result
+        let result = serve_attach_requests(&mut reader, token, &runtime, killer);
+        // Fail any write still blocked on this client and close the output
+        // channel, then wait for the output thread so the connection slot stays
+        // held until the thread is gone.
+        let _ = stream.shutdown(Shutdown::Both);
+        drop(active_attachment);
+        result
+    })
 }
 
 fn serve_attach_requests(
@@ -757,6 +777,7 @@ fn broadcast(shared: &Arc<Mutex<Shared>>, data: &[u8]) {
         if title.is_some() {
             shared.title = title;
         }
+        shared.output_bytes += data.len() as u64;
         shared.output.extend_from_slice(data);
         // Match the Go owner: compact in batches instead of shifting on every chunk.
         if shared.output.len() > 2 * MAX_OUTPUT_REPLAY {
@@ -989,20 +1010,24 @@ fn mark_reader_done(shared: &Arc<Mutex<Shared>>) {
 }
 
 // A subscriber's channel also closes when broadcast drops it for falling
-// behind, while the child may still be running. Give the child a short grace
-// period to exit so the exit frame carries its real code instead of the -1
-// placeholder, matching the Go owner's exitCodeAfterOutputClose.
-fn exit_code_after_output_close(shared: &Arc<Mutex<Shared>>) -> i32 {
+// behind. Only a confirmed exit warrants a frame, even for status -1.
+fn exit_code_after_output_close(shared: &Arc<Mutex<Shared>>) -> Option<i32> {
     exit_code_after_output_close_within(shared, OWNER_EXIT_CODE_GRACE_PERIOD)
 }
 
-fn exit_code_after_output_close_within(shared: &Arc<Mutex<Shared>>, grace: Duration) -> i32 {
+fn exit_code_after_output_close_within(
+    shared: &Arc<Mutex<Shared>>,
+    grace: Duration,
+) -> Option<i32> {
     let deadline = Instant::now() + grace;
     loop {
         {
             let shared = shared.lock().expect("shared poisoned");
-            if shared.exited || Instant::now() >= deadline {
-                return shared.exit_code;
+            if shared.exited {
+                return Some(shared.exit_code);
+            }
+            if Instant::now() >= deadline {
+                return None;
             }
         }
         thread::sleep(Duration::from_millis(10));
@@ -1099,6 +1124,7 @@ fn ok<'a>() -> Response<'a> {
         ok: true,
         error: None,
         exit_code: None,
+        output_offset: None,
         output: Vec::new(),
         title: None,
     }
@@ -1114,6 +1140,7 @@ fn ok_with_output_and_title<'a>(output: Vec<u8>, title: Option<String>) -> Respo
         ok: true,
         error: None,
         exit_code: None,
+        output_offset: None,
         output,
         title,
     }
@@ -1125,6 +1152,7 @@ fn exit<'a>(exit_code: i32) -> Response<'a> {
         ok: true,
         error: None,
         exit_code: Some(exit_code),
+        output_offset: None,
         output: Vec::new(),
         title: None,
     }
@@ -2632,6 +2660,10 @@ mod tests {
             let expected = &history[history.len().saturating_sub(MAX_OUTPUT_REPLAY)..];
             let shared = shared.lock().expect("shared poisoned");
             assert_eq!(shared.output.len(), stored_len);
+            assert_eq!(
+                shared.replay_offset(),
+                (history.len() - expected.len()) as u64
+            );
             assert_eq!(shared.replay(), expected);
         }
     }
@@ -2726,19 +2758,68 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         mark_child_exited(&shared, 7);
 
-        assert_eq!(waiter.join().unwrap(), 7);
+        assert_eq!(waiter.join().unwrap(), Some(7));
     }
 
     #[test]
-    fn exit_code_after_output_close_gives_up_after_grace_period() {
+    fn dropped_subscriber_distinguishes_live_child_from_confirmed_negative_exit() {
         let shared = Arc::new(Mutex::new(Shared {
             exit_code: -1,
             ..Shared::default()
         }));
 
-        let code = exit_code_after_output_close_within(&shared, Duration::ZERO);
+        assert_eq!(
+            exit_code_after_output_close_within(&shared, Duration::ZERO),
+            None
+        );
+        mark_child_exited(&shared, -1);
+        assert_eq!(
+            exit_code_after_output_close_within(&shared, Duration::ZERO),
+            Some(-1)
+        );
+    }
 
-        assert_eq!(code, -1);
+    #[test]
+    fn dropped_live_attachment_closes_without_exit_and_releases_request_loop() {
+        #[cfg(unix)]
+        let (server, mut client) = UnixStream::pair().unwrap();
+        #[cfg(windows)]
+        let (server, mut client) = {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            (listener.accept().unwrap().0, client)
+        };
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let conn_shared = Arc::clone(&shared);
+        let pair = native_pty_system().openpty(INITIAL_PTY_SIZE).unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let handler = thread::spawn(move || {
+            let mut killer: Box<dyn ChildKiller + Send + Sync> = Box::new(RecordingKiller {
+                calls: Arc::new(AtomicUsize::new(0)),
+            });
+            let writer: Arc<Mutex<Box<dyn Write + Send>>> =
+                Arc::new(Mutex::new(Box::new(io::sink())));
+            let master = Arc::new(Mutex::new(pair.master));
+            // Windows reports an interrupted read when the output worker
+            // cancels the pending recv. The handler must still return.
+            let _ = handle_conn(server, "t", conn_shared, writer, master, &mut killer);
+            done_tx.send(()).unwrap();
+        });
+        client
+            .write_all(b"{\"type\":\"attach\",\"token\":\"t\"}\n")
+            .unwrap();
+        let mut frames = BufReader::new(client).lines();
+        let ack: serde_json::Value =
+            serde_json::from_str(&frames.next().unwrap().unwrap()).unwrap();
+        assert_eq!(ack["ok"], true);
+        // Drop the sender just as broadcast does when the queue fills.
+        shared.lock().unwrap().subscribers.clear();
+        assert!(frames.next().is_none());
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        handler.join().unwrap();
     }
 
     #[test]

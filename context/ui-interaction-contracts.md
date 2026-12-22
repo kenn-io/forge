@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "UI Interaction Contracts"
+description: "Guidance for frontend behavior invariants covering identity, route state, persistence, keyboard/focus ownership, pane hosting, and list/activity semantics."
+generated: { by: human:rodboev, at: "2026-12-15T14:15:14Z" }
+---
+
 # UI Interaction Contracts
 
 Use this document for frontend behavior invariants covering identity, route
@@ -54,7 +61,15 @@ for backend runtime rules.
   filter, so Activity applies it to both. `Labels` is a three-state flyout whose
   choices stay anchored to the pre-label list scope. PR list filters (state,
   starred, attributes, labels, `Involves me`, and `Unassigned`) persist
-  browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`).
+  browser-locally (`pulls.svelte.ts::PULL_FILTERS_STORAGE_KEY`). List search
+  queries on Pulls, Issues, Activity, Worklists, Workspaces, and Actions also
+  persist browser-locally per surface (`stores/search-filter.ts`) so reloads
+  keep both the text and its filtering effect: all surfaces write on input
+  (Activity strips any stale `?search=` URL param on first edit and keeps the
+  pending draft authoritative across concurrent URL syncs), and debounced list
+  views commit pending search text into their store on cleanup/unmount. An
+  explicit Activity `?search=` URL param overrides stored search (empty
+  `?search=` clears saved storage; non-empty stays session-local to the link).
 - Repository pickers share the app's last successful catalog, honor
   server-authoritative `hidden_from_ui`, resolve selections by stable identity
   (never silently falling back to another repo on rename/missing), and preserve

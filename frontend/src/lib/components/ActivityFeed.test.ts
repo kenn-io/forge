@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
+import { createMockApiFetch } from "../../test/mockApiFetch.js";
 import { withoutWorkspace } from "../testing/api-fixtures.js";
 import { cycleLabelFilter as cycleLabel, type LabelFilters } from "../utils/label-filter.js";
 
@@ -34,10 +35,14 @@ beforeEach(() => {
   labelFilters.value = new Map();
   cycleLabelFilter.mockClear();
   setHideDrafts.mockClear();
+  setActivitySearchDraft.mockClear();
+  setActivitySearch.mockClear();
+  syncToURL.mockClear();
   useWorkspaceActivityForRecency.value = false;
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   if (runtimeCapture.current) await Effect.runPromise(runtimeCapture.current.disposeEffect);
   runtimeCapture.current = undefined;
@@ -168,6 +173,9 @@ const loadActivityAuthors = vi.hoisted(() => vi.fn());
 const threadLoadError = vi.hoisted(() => ({ value: null as string | null }));
 const activityError = vi.hoisted(() => ({ value: null as string | null }));
 const activitySearch = vi.hoisted(() => ({ value: "" }));
+const setActivitySearchDraft = vi.hoisted(() => vi.fn());
+const setActivitySearch = vi.hoisted(() => vi.fn());
+const syncToURL = vi.hoisted(() => vi.fn());
 const retryFailedThreadLoads = vi.hoisted(() => vi.fn());
 const selectedAuthor = vi.hoisted(() => ({ value: undefined as string | undefined }));
 const setActivityAuthor = vi.hoisted(() =>
@@ -299,17 +307,31 @@ vi.mock("../context.js", () => ({
       setHideDefaultBranchActivity: vi.fn((value: boolean) => {
         hideDefaultBranchActivity.value = value;
       }),
-      setActivitySearch: vi.fn(),
+      setActivitySearchDraft,
+      setActivitySearch,
       setActivityAuthor,
       setTimeRange: vi.fn(),
       setViewMode: vi.fn(),
-      syncToURL: vi.fn(),
+      syncToURL,
     },
     issues: { canFilterReferencedByPR: () => true },
     settings: {
       getWorkspaceSettings: () => ({ show_agent_status_in_lists: false }),
+      getPinnedFilters: () => [],
+      isPinnedFiltersReady: () => true,
+      setPinnedFilters: vi.fn(),
       isSettingsLoaded: () => true,
       hasConfiguredRepos: () => hasConfiguredRepos.value,
+    },
+    pinnedFilters: {
+      getState: () => undefined,
+      setState: vi.fn(),
+      cycle: vi.fn(),
+      migrateQuery: vi.fn(),
+      removeQuery: vi.fn(),
+      getActiveQueries: () => [],
+      isSaving: () => false,
+      setSaving: vi.fn(),
     },
     sync: {
       subscribeSyncCompleteWithoutLiveUpdates: vi.fn(() => () => undefined),
@@ -1397,5 +1419,68 @@ describe("ActivityFeed notification rows", () => {
     await fireEvent.click(btn);
     expect(markNotificationSeen).toHaveBeenCalledTimes(1);
     expect(markNotificationSeen.mock.calls[0]![0]).toMatchObject({ id: "ntf:42" });
+  });
+
+  it("persists drafts on input while debouncing fetch, commits pending search on unmount, and clears immediately", async () => {
+    activitySearch.value = "@acme";
+    const view = render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+
+    const search = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(search, { target: { value: "External" } });
+    expect(setActivitySearchDraft).toHaveBeenCalledWith("External");
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(setActivitySearch).toHaveBeenCalledWith("External");
+    expect(syncToURL).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    setActivitySearch.mockClear();
+    render(ActivityFeed, { props: {} });
+    loadActivity.mockClear();
+    await fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(setActivitySearch).toHaveBeenCalledWith(undefined);
+    expect(syncToURL).toHaveBeenCalledTimes(1);
+    expect(loadActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a pending debounced search when pinning the typed activity search", async () => {
+    vi.stubGlobal(
+      "fetch",
+      createMockApiFetch([
+        ({ method, url, bodyText }) => {
+          if (method !== "PUT" || url.pathname !== "/api/v1/settings") return undefined;
+          const body = JSON.parse(bodyText || "{}") as { pinned_filters?: unknown[] };
+          return Response.json({
+            pinned_filters: body.pinned_filters ?? [],
+            provider_settings_loaded: true,
+          });
+        },
+      ]).fetch,
+    );
+    activitySearch.value = "";
+    render(ActivityFeed, { props: {} });
+    setActivitySearch.mockClear();
+    loadActivity.mockClear();
+    vi.useFakeTimers();
+
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search activity" });
+    await fireEvent.input(search, { target: { value: "@acme" } });
+    expect(setActivitySearch).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(search.value).toBe("");
+    expect(setActivitySearch).toHaveBeenCalledWith(undefined);
+
+    setActivitySearch.mockClear();
+    loadActivity.mockClear();
+    await vi.advanceTimersByTimeAsync(350);
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
   });
 });

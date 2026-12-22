@@ -6,6 +6,7 @@ import type { ConfiguredRepoStatus } from "./configuredRepoStatus.ts";
 import type { Detail } from "./detail.ts";
 import type { Issues } from "./issues.ts";
 import type { NotificationsSettingsResponse } from "./notificationsSettingsResponse.ts";
+import type { PinnedFilter } from "./pinnedFilter.ts";
 import type { ProviderRepositoryObservation } from "./providerRepositoryObservation.ts";
 import type { PullRequests } from "./pullRequests.ts";
 import type { RepoPreset } from "./repoPreset.ts";
@@ -18,6 +19,7 @@ export interface ProviderSettingsResponse {
   detail: Detail;
   issues: Issues;
   notifications: NotificationsSettingsResponse;
+  pinned_filters: PinnedFilter[];
   pull_requests: PullRequests;
   repo_presets: RepoPreset[];
   repos: ConfiguredRepoStatus[];

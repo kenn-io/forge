@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 import type { LaunchTarget, ProblemError } from "../../src/lib/api/generated/models/index.js";
@@ -1200,6 +1201,119 @@ test("phone offers the durable workspace terminal when no runtime session is lau
 
   await page.getByRole("button", { name: "Terminal options" }).click();
   await expect(page.getByRole("button", { name: /Stop terminal/ })).toHaveCount(0);
+});
+
+const t3Embed = readFileSync(new URL("../../../internal/server/t3codeapi/embed.js", import.meta.url), "utf8");
+
+test("T3 Code routes only its own socket through the Kenn Desktop bridge", async ({ page }) => {
+  const sockets: string[] = [];
+  await page.routeWebSocket(/.*/, (socket) => {
+    sockets.push(socket.url());
+  });
+  await page.route("**/forge/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script>
+        window.__BASE_PATH__ = "/forge/";
+        window.__KENN_EMBEDDED_WEBSOCKET_BASE_URL__ = "ws://127.0.0.1:1234/bridge/";
+      </script><iframe src="/forge/api/t3code/env/one"></iframe>`,
+    }),
+  );
+  await page.route("**/forge/api/t3code/env/one", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script data-proxy-base="/forge/api/t3code">${t3Embed}</script>
+      <script>
+        new WebSocket("ws://" + location.host + "/ws?ticket=example");
+        new WebSocket("wss://example.org/ws");
+      </script>`,
+    }),
+  );
+
+  await page.goto("/forge/");
+  await expect
+    .poll(() => sockets.toSorted())
+    .toEqual(["ws://127.0.0.1:1234/bridge/api/t3code/ws?ticket=example", "wss://example.org/ws"]);
+});
+
+test("a T3 Code reload stays inside the proxy before the chat finishes booting", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/*", (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/") {
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="/forge/api/t3code/env/one?forge-embed"></iframe>',
+      });
+    }
+    if (route.request().resourceType() !== "document") return route.abort();
+    requests.push(pathname + search);
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<script data-forge-t3-embed="1" data-proxy-base="/forge/api/t3code">${t3Embed}</script>
+      <body><script>
+        if (location.pathname === "/env/one") {
+          history.replaceState(null, "", "/env/two");
+          location.reload();
+        } else {
+          document.body.textContent = location.pathname + location.search;
+        }
+      </script>`,
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.frameLocator("iframe").locator("body")).toHaveText("/env/two");
+  expect(requests).toEqual(["/forge/api/t3code/env/one?forge-embed", "/forge/api/t3code/env/two?forge-embed"]);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("a blocked T3 Code reload reconnects through the proxy and stops if the proxy is also blocked", async ({
+  page,
+}) => {
+  const session = {
+    key: "ws-123:chat",
+    workspace_id: "ws-123",
+    label: "Workspace Chat",
+    status: "running" as const,
+    created_at: "2026-04-10T12:00:00Z",
+    kind: "t3code",
+    target_key: "t3code",
+    t3code_environment_id: "env-local",
+    t3code_thread_id: "thread-1",
+  };
+  await setupTerminalMocks(page, { runtime: { ...workspaceRuntime, sessions: [session] } });
+  const blocked = {
+    contentType: "text/html",
+    headers: { "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" },
+    body: "<html>Forge</html>",
+  };
+  let loads = 0;
+  await page.route("**/env-local/thread-1", (route) => route.fulfill(blocked));
+  await page.route("**/api/t3code/env-local/thread-1?forge-embed", (route) => {
+    loads++;
+    if (loads === 3) return route.fulfill(blocked);
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<script data-forge-t3-embed="1">history.replaceState(null, "", "/env-local/thread-1")</script>
+        <button onclick="location.reload()">Reload chat ${loads}</button>`,
+    });
+  });
+
+  await page.goto("/terminal/ws-123");
+  await page.getByRole("tab", { name: "Workspace Chat" }).click();
+  const chat = page.frameLocator(".t3code-shared-frame");
+  await chat.getByText("Reload chat 1").click({ noWaitAfter: true });
+  await chat.getByText("Reload chat 2").click({ noWaitAfter: true });
+  const error = page.locator(".t3code-error");
+  await expect(error).toContainText("blocked");
+  await error.getByText("Diagnostics").click();
+  await expect(error).toContainText("ERR_BLOCKED_BY_RESPONSE");
+  await expect(error).not.toContainText("server-runtime.json");
+  expect(loads).toBe(3);
+  await error.getByRole("button", { name: "Retry" }).click();
+  await expect(chat.getByText("Reload chat 4")).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 const acpChatSession: RuntimeSession = {

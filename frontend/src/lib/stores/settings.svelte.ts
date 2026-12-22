@@ -9,6 +9,7 @@ import {
   type DetailSettings,
   type LaunchTarget,
   type ModeVisibility,
+  type PinnedFilter,
   type PullRequestSettings,
   type QuickAction,
   type Settings,
@@ -47,6 +48,8 @@ export function createSettingsStore() {
     init_managed_clones: false,
   });
   let repoPresets = $state.raw<RepoPreset[]>([]);
+  let pinnedFilters = $state.raw<PinnedFilter[]>([]);
+  let pinnedFiltersReady = $state(false);
   let loaded = $state(false);
   let airplaneMode = $state(false);
 
@@ -68,6 +71,15 @@ export function createSettingsStore() {
       ...preset,
       repos: [...preset.repos],
     }));
+  }
+
+  function getPinnedFilters(): PinnedFilter[] {
+    return pinnedFilters;
+  }
+
+  function setPinnedFilters(filters: PinnedFilter[] | null | undefined, ready = true): void {
+    pinnedFilters = filters ? [...filters] : [];
+    pinnedFiltersReady = ready;
   }
 
   function getTerminalSettings(): TerminalSettings {
@@ -222,6 +234,9 @@ export function createSettingsStore() {
     setConfiguredRepos,
     getRepoPresets,
     setRepoPresets,
+    getPinnedFilters,
+    setPinnedFilters,
+    isPinnedFiltersReady: () => pinnedFiltersReady,
     getTerminalSettings,
     setTerminalSettings,
     getModeVisibility,

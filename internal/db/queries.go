@@ -1524,7 +1524,7 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 	ctx context.Context,
 	mr *MergeRequest,
 ) (int64, int64, bool, error) {
-	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil)
+	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil, nil)
 }
 
 // MREventMetadataComputer derives metadata_json replacements (keyed by event
@@ -1541,11 +1541,13 @@ type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[st
 // transaction's view of the stored commit events and its returned metadata lands with
 // the terminal state — together or not at all, computed from data no
 // concurrent writer can change underneath it. Non-transition rounds and
-// rejected snapshots never invoke it.
+// rejected snapshots never invoke it. settleCI, when non-nil, sets the CI of the
+// incoming snapshot from the stored row, in the same transaction.
 func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	ctx context.Context,
 	mr *MergeRequest,
 	terminalEventMetadata MREventMetadataComputer,
+	settleCI func(stored, incoming *MergeRequest),
 ) (int64, int64, bool, error) {
 	release, err := d.lockMergeRequestSnapshot(
 		ctx, mr.RepoID, mr.Number,
@@ -1559,26 +1561,25 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	var revision int64
 	var accepted bool
 	err = d.Tx(ctx, func(tx *sql.Tx) error {
-		terminalTransition := false
-		if terminalEventMetadata != nil && mr.State != MergeRequestStateOpen {
-			var priorState string
-			err := tx.QueryRowContext(ctx,
-				`SELECT state FROM forge_merge_requests
-				 WHERE repo_id = ? AND number = ?`,
-				mr.RepoID, mr.Number,
-			).Scan(&priorState)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-			case err != nil:
-				return fmt.Errorf("read prior mr state: %w", err)
-			default:
-				terminalTransition = priorState == string(MergeRequestStateOpen)
+		stored, err := mergeRequestCITx(ctx, tx, mr.RepoID, mr.Number)
+		if err != nil {
+			return err
+		}
+		if settleCI != nil && stored != nil {
+			settleCI(stored, mr)
+		}
+		id, revision, accepted, err = commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels)
+		if err != nil || !accepted || stored == nil {
+			return err
+		}
+		if settleCI != nil {
+			// The upsert keeps the stored ci_had_pending.
+			if err := writeMergeRequestCITx(ctx, tx, id, mr); err != nil {
+				return err
 			}
 		}
-		var err error
-		id, revision, accepted, err = commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels)
-		if err != nil || !accepted || !terminalTransition {
-			return err
+		if terminalEventMetadata == nil || stored.State != MergeRequestStateOpen || mr.State == MergeRequestStateOpen {
+			return nil
 		}
 		events, err := listMREvents(ctx, tx, id, "commit")
 		if err != nil {
@@ -3174,9 +3175,7 @@ func (d *DB) UpdateMRCIStatus(
 // UpdateMRCIStatusForHead writes CI status and check runs JSON only when the
 // merge request still points at the head SHA that was refreshed. observedAt
 // is the time Forge captured ciStatus/ciChecksJSON from the provider; it is
-// stored alongside the values, not derived from ci_had_pending. When the result
-// depends on the branch rules that applied to readAs, the merge request as the
-// read began, the write also needs its base and whether it is open unchanged.
+// stored alongside the values, not derived from ci_had_pending.
 func (d *DB) UpdateMRCIStatusForHead(
 	ctx context.Context,
 	repoID int64,
@@ -3186,22 +3185,65 @@ func (d *DB) UpdateMRCIStatusForHead(
 	ciChecksJSON string,
 	ciHadPending bool,
 	observedAt *time.Time,
-	readAs *MergeRequest,
 ) error {
-	anyRules, open, baseBranch := readAs == nil, false, ""
-	if readAs != nil {
-		open, baseBranch = readAs.State == MergeRequestStateOpen, readAs.BaseBranch
-	}
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
 		SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ci_had_pending OR ?, ci_observed_at = ?
-		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?
-		  AND (? OR ((state = 'open') = ? AND base_branch = ?))`,
+		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?`,
 		ciStatus, ciChecksJSON, ciHadPending, canonicalUTCTimePtr(observedAt),
-		repoID, number, headSHA, anyRules, open, baseBranch,
+		repoID, number, headSHA,
 	)
 	if err != nil {
 		return fmt.Errorf("update mr ci status for head: %w", err)
+	}
+	return nil
+}
+
+// UpdateMergeRequestCI rewrites the CI of a merge request from the row stored
+// now, in one transaction. update receives the row's state, base, head, snapshot
+// revision, and CI, changes the CI, and reports whether to write it.
+func (d *DB) UpdateMergeRequestCI(
+	ctx context.Context, repoID int64, number int, update func(row *MergeRequest) bool,
+) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		row, err := mergeRequestCITx(ctx, tx, repoID, number)
+		if err != nil || row == nil || !update(row) {
+			return err
+		}
+		return writeMergeRequestCITx(ctx, tx, row.ID, row)
+	})
+}
+
+// mergeRequestCITx reads what decides a merge request's CI, or nil when the
+// merge request is not stored.
+func mergeRequestCITx(ctx context.Context, tx *sql.Tx, repoID int64, number int) (*MergeRequest, error) {
+	row := MergeRequest{RepoID: repoID, Number: number}
+	err := tx.QueryRowContext(ctx, `
+		SELECT id, snapshot_revision, state, base_branch, platform_head_sha,
+		       ci_status, ci_checks_json, ci_observed_at, ci_had_pending
+		FROM forge_merge_requests WHERE repo_id = ? AND number = ?`,
+		repoID, number,
+	).Scan(
+		&row.ID, &row.SnapshotRevision, &row.State, &row.BaseBranch, &row.PlatformHeadSHA,
+		&row.CIStatus, &row.CIChecksJSON, &row.CIObservedAt, &row.CIHadPending,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read merge request CI: %w", err)
+	}
+	return &row, nil
+}
+
+func writeMergeRequestCITx(ctx context.Context, tx *sql.Tx, id int64, mr *MergeRequest) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE forge_merge_requests
+		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = ?, ci_had_pending = ?
+		WHERE id = ?`,
+		mr.CIStatus, mr.CIChecksJSON, canonicalUTCTimePtr(mr.CIObservedAt), mr.CIHadPending, id,
+	); err != nil {
+		return fmt.Errorf("write merge request CI: %w", err)
 	}
 	return nil
 }

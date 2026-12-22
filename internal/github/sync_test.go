@@ -16192,7 +16192,7 @@ func TestRefreshCIStatusAlwaysFetchesCombined(t *testing.T) {
 	)
 
 	repoID, _ := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	err := syncer.refreshCIStatus(
+	_, err := syncer.RefreshMRCIStatusOnProvider(
 		t.Context(),
 		RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"},
 		repoID,
@@ -16239,7 +16239,7 @@ func TestRefreshCIStatusPreservesExistingStatusWhenChecksFail(t *testing.T) {
 		nil,
 	)
 
-	err = syncer.refreshCIStatus(
+	_, err = syncer.RefreshMRCIStatusOnProvider(
 		t.Context(),
 		RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"},
 		repoID,
@@ -16292,7 +16292,7 @@ func TestRefreshCIStatusForHeadRetainsMixedPendingChecks(t *testing.T) {
 		nil,
 	)
 
-	err = syncer.refreshCIStatus(
+	_, err = syncer.RefreshMRCIStatusOnProvider(
 		ctx,
 		RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"},
 		repoID,
@@ -16330,7 +16330,7 @@ func TestRefreshCIStatusFallsBackToCombinedWhenNoCheckRuns(t *testing.T) {
 	)
 
 	repoID, _ := reposeed.Seed(t.Context(), d, verifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	err := syncer.refreshCIStatus(
+	_, err := syncer.RefreshMRCIStatusOnProvider(
 		t.Context(),
 		RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"},
 		repoID,

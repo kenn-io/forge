@@ -145,7 +145,7 @@ func TestParentSnapshotComputesTerminalEventMetadataInTransaction(t *testing.T) 
 				State: state, PlatformHeadSHA: "head", PlatformBaseSHA: "base",
 				CreatedAt: now.Add(-time.Hour), UpdatedAt: updatedAt,
 				LastActivityAt: updatedAt,
-			}, computer,
+			}, computer, nil,
 		)
 		require.NoError(t, err)
 		return accepted

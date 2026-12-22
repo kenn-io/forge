@@ -2,7 +2,7 @@
 type: Reference
 title: "GitHub Sync Invariants"
 description: "Guidance for internal/github/, GitHub adapter code, sync handlers, and GitHub-derived freshness."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T12:40:27Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T19:55:15Z" }
 ---
 
 # GitHub Sync Invariants
@@ -80,7 +80,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   required workflows, and preserve them across GraphQL rollups on the same head
   and base. After a new base or a reopen, CI has no observation time and stays
   `pending`, or `failure` when a stored check failed, until a direct read applies
-  the rules (`ciRulesUnread`); no rollup replaces it.
+  the rules (`ciRulesUnread`); no rollup replaces it. Only `settleParentCI` and
+  `storeGitHubCI` write GitHub CI, each from the row in its own transaction;
+  carrying CI from an earlier read loses requirements stored in between.
   No check or status name satisfies a required workflow. GitHub fails a whole
   bulk query that asks for workflow runs without Actions read access, so a
   refusal drops them for that repository.

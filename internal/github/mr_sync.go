@@ -277,7 +277,7 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	}
 
 	syncMRHeadSHA := normalized.PlatformHeadSHA
-	ciApplied, err := s.refreshCIStatusSnapshot(ctx, repo, mrID, revision, normalized)
+	ciApplied, err := s.refreshCIStatusSnapshot(ctx, repo, revision, normalized)
 	if err != nil {
 		return false, errors.Join(timelineErr, err)
 	}
@@ -675,9 +675,9 @@ func (s *Syncer) syncMRForRepoResolved(
 	}
 	// UpsertMergeRequest preserves ci_had_pending across upserts. Clear
 	// it here when the head SHA changed so a stale pending flag from
-	// the previous head doesn't survive across the refresh. CI that waits
-	// for the base branch's rules stays pending.
-	if headChanged && !ciRulesUnread(normalized) {
+	// the previous head doesn't survive across the refresh. A GitHub parent
+	// snapshot settles its own CI (settleParentCI).
+	if headChanged && repoPlatform(repo) != platform.KindGitHub {
 		ciCleared, err := s.db.ClearMRCISnapshot(
 			ctx, mrID, revision, normalized.PlatformHeadSHA,
 		)

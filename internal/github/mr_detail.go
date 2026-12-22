@@ -204,9 +204,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 	if fullPR.GetHead() != nil {
 		ciHeadSHA = fullPR.GetHead().GetSHA()
 	}
-	ciApplied, err := s.refreshCIStatusSnapshot(
-		ctx, repo, mrID, revision, normalized,
-	)
+	ciApplied, err := s.refreshCIStatusSnapshot(ctx, repo, revision, normalized)
 	calls += ciRefreshCalls
 	if err != nil {
 		return calls, errors.Join(timelineErr, err)
@@ -375,7 +373,7 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 	if (existing.CIHadPending || ciRulesUnread(existing) || ciHasWorkflowRunEntry(existing.CIChecksJSON)) &&
 		existing.PlatformHeadSHA != "" {
 		ciApplied, err := s.refreshCIStatusSnapshot(
-			ctx, repo, existing.ID, existing.SnapshotRevision, existing,
+			ctx, repo, existing.SnapshotRevision, existing,
 		)
 		calls += ciRefreshCalls
 		if err != nil {

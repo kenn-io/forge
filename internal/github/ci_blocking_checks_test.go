@@ -431,15 +431,19 @@ func TestCIRefreshDropsJobsOfACancelledRunThatALaterRunReplaced(t *testing.T) {
 // observed. The build passes, gate never reports, and only the branches in gated
 // require it. Its detail was fetched well before any test runs.
 type retarget struct {
+	mock    *mockClient
 	syncer  *Syncer
 	repo    RepoRef
 	repoID  int64
 	reads   int   // direct CI reads
 	readErr error // fails the check-run request
+	ruleErr error // fails the rules request
+	runsErr error // fails the workflow run request
 	// extraRuns are check runs beside the passing build.
 	extraRuns []*gh.CheckRun
 	onRead    func() // runs during the check-run request
 	onRules   func() // runs during the rules request
+	onUser    func() // runs while a sync that has read the stored row resolves the author
 }
 
 var retargetDetailFetchedAt = time.Date(2026, 4, 28, 12, 30, 0, 0, time.UTC)
@@ -448,6 +452,15 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 	t.Helper()
 	f := &retarget{}
 	mock := &mockClient{
+		listAllWorkflowRunsFn: func(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
+			return nil, f.runsErr
+		},
+		getUserFn: func(_ context.Context, login string) (*gh.User, error) {
+			if f.onUser != nil {
+				f.onUser()
+			}
+			return &gh.User{Login: &login}, nil
+		},
 		listCheckRunsForRefFn: func(context.Context, string, string, string) ([]*gh.CheckRun, error) {
 			f.reads++
 			if f.onRead != nil {
@@ -459,12 +472,16 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 			if f.onRules != nil {
 				f.onRules()
 			}
+			if f.ruleErr != nil {
+				return platformgithub.RequiredChecks{}, f.ruleErr
+			}
 			if gated[branch] {
 				return platformgithub.RequiredChecks{Contexts: []string{"build", "gate"}}, nil
 			}
 			return platformgithub.RequiredChecks{Contexts: []string{"build"}}, nil
 		},
 	}
+	f.mock = mock
 	f.syncer, f.repo, f.repoID = seedBlockingChecksMR(t, mock, "")
 	_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
 	require.NoError(t, err)
@@ -502,7 +519,11 @@ func (f *retarget) bulkSync(t *testing.T, base string, hour int, edit func(*Bulk
 func (f *retarget) listSync(t *testing.T, hour int) {
 	t.Helper()
 	now := time.Date(2026, 4, 28, hour, 0, 0, 0, time.UTC)
-	listed, err := platformgithub.NormalizePullRequest(platformRepoRef(f.repo), buildOpenPRWithSHA(1, now, blockingChecksHead))
+	pr := buildOpenPRWithSHA(1, now, blockingChecksHead)
+	if f.onUser != nil {
+		pr.User = &gh.User{Login: new("alice")}
+	}
+	listed, err := platformgithub.NormalizePullRequest(platformRepoRef(f.repo), pr)
 	require.NoError(t, err)
 	require.NoError(t, f.syncer.indexUpsertMergeRequest(t.Context(), f.repo, f.repoID, listed, now, false))
 }
@@ -818,4 +839,155 @@ func TestACancelledRequiredWorkflowWithACancelledJobIsNotReread(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "failure", f.row(t).CIStatus)
 	assert.False(t, f.detailDue(t))
+}
+
+// The rules stay unknown while a request of the direct read fails, but the
+// reported checks do not: a failure among them must not wait for the rules.
+func TestAReportedFailureIsStoredWhileTheDirectReadFails(t *testing.T) {
+	bulk := func(t *testing.T, f *retarget, hour int, lint *gh.CheckRun) {
+		t.Helper()
+		f.bulkSync(t, "main", hour, func(bulk *BulkPR) { bulk.CheckRuns = append(bulk.CheckRuns, lint) })
+	}
+	unchangedDetail := func(t *testing.T, f *retarget, _ int, _ *gh.CheckRun) {
+		t.Helper()
+		f.unchangedDetail(t)
+	}
+	reset := errors.New("connection reset")
+	tests := []struct {
+		name string
+		sync func(*testing.T, *retarget, int, *gh.CheckRun)
+		fail func(*retarget, error)
+	}{
+		{"bulk, rules", bulk, func(f *retarget, err error) { f.ruleErr = err }},
+		{"bulk, workflow runs", bulk, func(f *retarget, err error) { f.runsErr = err }},
+		{"bulk, check runs", bulk, func(f *retarget, err error) { f.readErr = err }},
+		{"bulk, commit statuses", bulk, func(f *retarget, err error) { f.mock.ciStatusErr = err }},
+		{"unchanged detail, commit statuses", unchangedDetail, func(f *retarget, err error) { f.mock.ciStatusErr = err }},
+		{"unchanged detail, rules", unchangedDetail, func(f *retarget, err error) { f.ruleErr = err }},
+		{"unchanged detail, workflow runs", unchangedDetail, func(f *retarget, err error) { f.runsErr = err }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sync := tt.sync
+			assert := assert.New(t)
+			lint := &gh.CheckRun{
+				ID: new(int64(2)), Name: new("lint"), Status: new("completed"), Conclusion: new("failure"),
+				CheckSuite: &gh.CheckSuite{ID: new(int64(200))},
+			}
+			f := newRetarget(t, map[string]bool{"main": true})
+			f.listSync(t, 14)
+			f.extraRuns = []*gh.CheckRun{lint}
+			tt.fail(f, reset)
+
+			for _, hour := range []int{15, 16} {
+				sync(t, f, hour, lint)
+
+				mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+				assert.Equal("failure", mr.CIStatus)
+				assert.Equal("failure", checks["lint"].Conclusion)
+				assert.Contains(checks, "build")
+				assert.Nil(mr.CIObservedAt, "the rules are still outstanding")
+				assert.Equal(retargetDetailFetchedAt, *mr.DetailFetchedAt)
+				assert.True(f.detailDue(t))
+			}
+
+			lint.Conclusion = new("success")
+			sync(t, f, 17, lint)
+			assert.Equal("pending", f.row(t).CIStatus, "every reported check passed, but the rules are unknown")
+
+			tt.fail(f, nil)
+			sync(t, f, 18, lint)
+			mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+			assert.Equal("pending", mr.CIStatus)
+			assert.NotNil(mr.CIObservedAt)
+			assert.Contains(checks, "gate")
+		})
+	}
+}
+
+// A sync reads the stored pull request before it writes. Another sync that
+// records the new base's rules in between must not lose them.
+func TestAnOverlappingSyncKeepsTheNewBaseRules(t *testing.T) {
+	bulk := func(t *testing.T, f *retarget) { t.Helper(); f.bulkSync(t, "main", 14, nil) }
+	listAndDetail := func(t *testing.T, f *retarget) { t.Helper(); f.listSync(t, 14); f.unchangedDetail(t) }
+	tests := []struct {
+		name    string
+		overlap func(t *testing.T, f *retarget, during func(*testing.T, *retarget))
+		during  func(*testing.T, *retarget)
+	}{
+		{"list around bulk", listAround, bulk},
+		{"list around detail", listAround, listAndDetail},
+		{"mutation around bulk", mutationAround, bulk},
+		{"mutation around detail", mutationAround, listAndDetail},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRetarget(t, map[string]bool{"main": true})
+
+			tt.overlap(t, f, tt.during)
+			f.requireGated(t)
+
+			for _, hour := range []int{15, 16} {
+				f.bulkSync(t, "main", hour, nil)
+				f.requireGated(t)
+			}
+		})
+	}
+}
+
+func listAround(t *testing.T, f *retarget, during func(*testing.T, *retarget)) {
+	t.Helper()
+	ran := false
+	f.onUser = func() {
+		f.onUser = nil
+		ran = true
+		during(t, f)
+		f.requireGated(t)
+	}
+	f.listSync(t, 14)
+	require.True(t, ran)
+}
+
+// mutationAround commits what a provider mutation returned, built from the row
+// as it was before the mutation.
+func mutationAround(t *testing.T, f *retarget, during func(*testing.T, *retarget)) {
+	t.Helper()
+	before := f.row(t)
+	during(t, f)
+	f.requireGated(t)
+	normalized, err := NormalizePR(f.repoID, buildOpenPRWithSHA(1, time.Date(2026, 4, 28, 14, 0, 0, 0, time.UTC), blockingChecksHead))
+	require.NoError(t, err)
+	CarryMergeRequestDerivedFields(normalized, before)
+	_, _, accepted, err := f.syncer.CommitMergeRequestParentSnapshot(t.Context(), f.repo, normalized)
+	require.NoError(t, err)
+	require.True(t, accepted)
+}
+
+func (f *retarget) requireGated(t *testing.T) {
+	t.Helper()
+	mr, checks := storedCIChecks(t, f.syncer.db, f.repoID)
+	require.Equal(t, "main", mr.BaseBranch)
+	require.Equal(t, "pending", mr.CIStatus)
+	require.NotNil(t, mr.CIObservedAt)
+	require.Contains(t, checks, "gate")
+}
+
+// A CI read does not advance the parent, so a bulk read that started earlier
+// still writes its rollup. It must build on the requirements stored by then.
+func TestABulkRollupKeepsRequirementsReadDuringTheSync(t *testing.T) {
+	gated := map[string]bool{}
+	f := newRetarget(t, gated)
+	f.bulkSync(t, "main", 14, nil)
+	require.Equal(t, "success", f.row(t).CIStatus)
+	gated["main"] = true // the branch's rules change
+	f.syncer.afterMergeRequestParentSnapshotCommit = func() {
+		f.syncer.afterMergeRequestParentSnapshotCommit = nil
+		_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
+		require.NoError(t, err)
+		f.requireGated(t)
+	}
+
+	f.bulkSync(t, "main", 15, nil)
+
+	f.requireGated(t)
 }

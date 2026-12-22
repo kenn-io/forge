@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -389,16 +388,6 @@ func (s *Syncer) syncOpenMRFromBulk(
 		normalized.CommentCount = existing.CommentCount
 		normalized.ReviewDecision = existing.ReviewDecision
 		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
-		// CI is tied to the head SHA. If the head moved we must clear
-		// the previous values; otherwise an incomplete bulk CI fetch
-		// (CIComplete=false skips the UpdateMRCIStatus write below)
-		// would leave stale checks attached to the new commit.
-		if !headChanged {
-			normalized.CIStatus = existing.CIStatus
-			normalized.CIChecksJSON = existing.CIChecksJSON
-			normalized.CIObservedAt = existing.CIObservedAt
-			normalized.CIHadPending = existing.CIHadPending
-		}
 		normalized.DetailFetchedAt = existing.DetailFetchedAt
 		if normalized.AuthorDisplayName == "" {
 			normalized.AuthorDisplayName = existing.AuthorDisplayName
@@ -485,25 +474,6 @@ func (s *Syncer) syncOpenMRFromBulk(
 			return fmt.Errorf("clear detail fetch marker for MR #%d: %w", number, err)
 		}
 		if !detailCleared {
-			return nil
-		}
-	}
-
-	// UpsertMergeRequest preserves ci_had_pending across upserts, so
-	// the head-changed reset above doesn't actually persist that field
-	// without an explicit clear. Drop the stale CI state here so it
-	// doesn't outlive the old commit. CI that waits for the base branch's
-	// rules stays pending.
-	if headChanged && !ciRulesUnread(normalized) {
-		ciCleared, err := s.db.ClearMRCISnapshot(
-			ctx, mrID, revision, normalized.PlatformHeadSHA,
-		)
-		if err != nil {
-			return fmt.Errorf(
-				"clear stale CI for MR #%d: %w", number, err,
-			)
-		}
-		if !ciCleared {
 			return nil
 		}
 	}
@@ -615,53 +585,35 @@ func (s *Syncer) syncOpenMRFromBulk(
 
 	// CI status — only write if complete (don't write
 	// truncated CI data that could hide failures).
-	var ciJSON []byte
+	ciPending := false
 	if bulk.CIComplete {
-		// The rollup does not say what the base branch requires, so only a direct
-		// read settles outstanding rules.
-		var direct ciStatusFetchResult
+		read := ciRead{RequestedAt: requestedAt}
 		if ciRulesUnread(normalized) {
-			direct, err = s.fetchGitHubCIStatus(
+			// The rollup does not say what the base branch requires, so only a
+			// direct read settles outstanding rules.
+			read, err = s.fetchGitHubCIStatus(
 				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
 			)
 			if err != nil {
 				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
 			}
-			if !direct.Updated && !direct.Refused {
-				return nil
-			}
-		}
-		ciStatus, ciObservedAt := direct.Status, direct.RequestedAt
-		if direct.Updated {
-			ciJSON = []byte(direct.ChecksJSON)
 		} else {
 			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
-			ciChecks := normalizeBulkCI(bulk)
-			if existing != nil && !headChanged {
-				ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
-				if err != nil {
-					return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
-				}
-			}
-			if ciChecks == nil {
-				ciChecks = []db.CICheck{}
-			}
-			ciJSON, _ = json.Marshal(ciChecks)
-			ciStatus, ciObservedAt = deriveCIStatusFromChecks(ciChecks), requestedAt
 		}
-		ciApplied, err := s.db.UpdateMergeRequestCISnapshot(
-			ctx, mrID, revision, ciStatus, string(ciJSON),
-			&ciObservedAt,
-		)
+		if !read.Full {
+			read.Checks = append([]db.CICheck{}, normalizeBulkCI(bulk)...)
+		}
+		storedCI, err := s.storeGitHubCI(ctx, normalized, revision, read)
 		if err != nil {
 			slog.Warn("update CI status failed",
 				"repo", repo.Owner+"/"+repo.Name,
 				"number", number, "err", err,
 			)
 		}
-		if !ciApplied {
+		if storedCI == nil {
 			return nil
 		}
+		ciPending = ciHasPending(storedCI.CIChecksJSON)
 	}
 
 	// Mark detail as fetched only when
@@ -670,8 +622,7 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// full REST fetch. Derived fields are committed atomically with
 	// their complete mirrored datasets above.
 	if allComplete {
-		pending := ciHasPending(string(ciJSON))
-		detailApplied, err := s.db.MarkMergeRequestDetailFetchedSnapshot(ctx, mrID, revision, pending, nil)
+		detailApplied, err := s.db.MarkMergeRequestDetailFetchedSnapshot(ctx, mrID, revision, ciPending, nil)
 		if err != nil {
 			slog.Warn("mark GraphQL detail fetched failed",
 				"repo", repo.Owner+"/"+repo.Name,

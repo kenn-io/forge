@@ -882,7 +882,6 @@ func (s *Syncer) indexUpsertMR(
 	}
 
 	// Preserve fields the list endpoint doesn't return.
-	needsCIDetailRefresh := false
 	if existing != nil {
 		normalized.CommentCount = existing.CommentCount
 		normalized.Additions = existing.Additions
@@ -890,7 +889,6 @@ func (s *Syncer) indexUpsertMR(
 		preservePlatformBaseSHAIfOmitted(normalized, existing)
 		preserveReviewDecisionIfOmitted(normalized, existing)
 		preserveMergeableStateIfOmitted(normalized, existing)
-		needsCIDetailRefresh = preserveCIStateIfOmitted(normalized, existing)
 	}
 
 	if normalized.Author != "" &&
@@ -912,18 +910,6 @@ func (s *Syncer) indexUpsertMR(
 	}
 	if !accepted {
 		return nil
-	}
-	if needsCIDetailRefresh {
-		detailCleared, err := s.db.ClearMRDetailFetchedSnapshot(ctx, mrID, revision)
-		if err != nil {
-			return fmt.Errorf(
-				"clear detail fetch marker for MR #%d: %w",
-				ghPR.GetNumber(), err,
-			)
-		}
-		if !detailCleared {
-			return nil
-		}
 	}
 	if _, err := s.persistMergedTransitionEvent(ctx, mrID, revision, ghPR, normalized.MergedAt); err != nil {
 		return fmt.Errorf("persist merged lifecycle event for MR #%d: %w", ghPR.GetNumber(), err)

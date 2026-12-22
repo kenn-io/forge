@@ -553,7 +553,7 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 				CommitterName:  "Alice",
 				CommitterEmail: "alice@example.com",
 				CommittedAt:    base,
-				Subject:        "first branch commit",
+				Subject:        "newer branch commit",
 			},
 			{
 				RepoID:         repoID,
@@ -565,7 +565,7 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 				CommitterName:  "Bob",
 				CommitterEmail: "bob@example.com",
 				CommittedAt:    base,
-				Subject:        "second branch commit",
+				Subject:        "older branch commit",
 			},
 		}))
 		require.NoError(d.InsertBranchForcePush(ctx, BranchForcePush{
@@ -587,8 +587,7 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 			"default_branch_commit",
 			"new_pr",
 		}, activityTypes(items))
-		assert.Greater(items[2].SourceID, items[3].SourceID)
-		assert.Equal("second branch commit", items[2].BodyPreview)
+		assert.Equal("newer branch commit", items[2].BodyPreview)
 		assert.Equal("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", items[1].BodyPreview)
 
 		page1, err := d.ListActivity(ctx, ListActivityOpts{Limit: 2})
@@ -813,6 +812,123 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 	})
 
 	_ = prID2
+}
+
+func TestListActivityOrdersTiedBranchCommitsByRecency(t *testing.T) {
+	t.Parallel()
+	base := baseTime()
+	// tied returns branch commits that share one commit time, newest first as Git lists them.
+	tied := func(repoID, newestOrder int64, shas ...string) []BranchCommit {
+		commits := make([]BranchCommit, 0, len(shas))
+		for i, sha := range shas {
+			commit := testBranchCommit(repoID, "main", sha, sha, base)
+			commit.ObservedOrder = newestOrder - int64(i)
+			commits = append(commits, commit)
+		}
+		return commits
+	}
+
+	for _, tc := range []struct {
+		name string
+		// syncs are the batches stored before the first page, oldest sync first.
+		syncs [][]string
+		// reindex stores the last batch again after every page.
+		reindex bool
+		want    []string
+	}{
+		{name: "one sync", syncs: [][]string{{"v2", "v1", "v0"}}, want: []string{"v2", "v1", "v0"}},
+		{name: "several syncs", syncs: [][]string{{"v1", "v0"}, {"v4", "v3", "v2"}}, want: []string{"v4", "v3", "v2", "v1", "v0"}},
+		{name: "history indexed again between pages", syncs: [][]string{{"v2", "v1", "v0"}}, reindex: true, want: []string{"v2", "v1", "v0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			repoID := insertTestRepo(t, d, "alice", "alpha")
+			insertTestMR(t, d, repoID, 1, "Same second", base)
+			insertTestMR(t, d, repoID, 2, "Older", base.Add(-time.Minute))
+			for i, shas := range tc.syncs {
+				require.NoError(d.UpsertBranchCommits(ctx, tied(repoID, int64(i+1)*1000, shas...)))
+			}
+
+			page := ListActivityOpts{Limit: 1}
+			var visited []string
+			for i := range len(tc.want) + 2 {
+				items, err := d.ListActivity(ctx, page)
+				require.NoError(err)
+				require.Len(items, 1)
+				last := items[0]
+				if last.Source == "bc" {
+					visited = append(visited, last.CommitSHA)
+				} else {
+					visited = append(visited, last.ItemTitle)
+				}
+				if tc.reindex {
+					require.NoError(d.UpsertBranchCommits(ctx, tied(repoID, int64(i+10)*1000, tc.syncs[len(tc.syncs)-1]...)))
+				}
+				page.BeforeTime, page.BeforeSource, page.BeforeSourceID = &last.CreatedAt, last.Source, last.SourceID
+			}
+			// "pr" sorts after "bc", so the tied pull request leads.
+			assert.Equal(t, append(append([]string{"Same second"}, tc.want...), "Older"), visited)
+			items, err := d.ListActivity(ctx, page)
+			require.NoError(err)
+			assert.Empty(t, items)
+		})
+	}
+}
+
+func TestActivityCursorsBoundTiedBranchCommits(t *testing.T) {
+	t.Parallel()
+	base := baseTime()
+
+	for _, tc := range []struct {
+		name                      string
+		deleteCursor              bool
+		before, after, atOrBefore []string
+	}{
+		{name: "stored cursor row", before: []string{"v0"}, after: []string{"v3", "v2"}, atOrBefore: []string{"v1", "v0"}},
+		// Retention can delete the row a client holds a cursor for. Its place among
+		// tied commits is then unknown, so every tied commit is returned.
+		{
+			name: "deleted cursor row", deleteCursor: true,
+			before: []string{"v3", "v2", "v0"}, after: []string{"v3", "v2", "v0"}, atOrBefore: []string{"v3", "v2", "v0"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			repoID := insertTestRepo(t, d, "alice", "alpha")
+			var commits []BranchCommit
+			for _, sha := range []string{"v3", "v2", "v1", "v0"} {
+				commits = append(commits, testBranchCommit(repoID, "main", sha, sha, base))
+			}
+			require.NoError(d.UpsertBranchCommits(ctx, commits))
+			var cursorID int64
+			require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT id FROM forge_branch_commits WHERE commit_sha = 'v1'`).Scan(&cursorID))
+			if tc.deleteCursor {
+				_, err := d.WriteDB().ExecContext(ctx, `DELETE FROM forge_branch_commits WHERE id = ?`, cursorID)
+				require.NoError(err)
+			}
+			list := func(opts ListActivityOpts) []string {
+				opts.Limit = 10
+				items, err := d.ListActivity(ctx, opts)
+				require.NoError(err)
+				var shas []string
+				for _, item := range items {
+					shas = append(shas, item.CommitSHA)
+				}
+				return shas
+			}
+
+			assert := assert.New(t)
+			assert.Equal(tc.before, list(ListActivityOpts{BeforeTime: &base, BeforeSource: "bc", BeforeSourceID: cursorID}))
+			assert.Equal(tc.after, list(ListActivityOpts{AfterTime: &base, AfterSource: "bc", AfterSourceID: cursorID}))
+			assert.Equal(tc.atOrBefore, list(ListActivityOpts{AtOrBeforeTime: &base, AtOrBeforeSource: "bc", AtOrBeforeSourceID: cursorID}))
+		})
+	}
 }
 
 func TestListActivityAtOrBeforeCursorBeyondUnixNanoRange(t *testing.T) {

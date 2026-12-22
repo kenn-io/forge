@@ -335,6 +335,7 @@ func (s *Syncer) fetchProviderIssueDetail(
 		return calls, fmt.Errorf("list issue events for #%d: %w", number, eventsErr)
 	}
 	if eventsErr == nil {
+		events = withCurrentIssueCloser(issue, events)
 		comments := make([]db.IssueEvent, 0, len(events))
 		dbEvents := make([]db.IssueEvent, 0, len(events))
 		for _, event := range events {

@@ -9,11 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMigration115DeletesPendingGiteaAndForgejoReviews(t *testing.T) {
+func TestMigration116DeletesPendingGiteaAndForgejoReviews(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	path := filepath.Join(t.TempDir(), "pending-reviews-v114.db")
-	openAtVersionForTest(t, path, 114, func(raw *sql.DB) {
+	path := filepath.Join(t.TempDir(), "pending-reviews-v115.db")
+	openAtVersionForTest(t, path, 115, func(raw *sql.DB) {
 		_, err := raw.ExecContext(t.Context(), `
 			INSERT INTO forge_repos (id, platform, platform_host, platform_repo_id, owner, name, repo_path, owner_key, name_key, repo_path_key) VALUES
 			(1, 'gitea', 'gitea.com', 1001, 'acme', 'widgets', 'acme/widgets', 'acme', 'widgets', 'acme/widgets'),

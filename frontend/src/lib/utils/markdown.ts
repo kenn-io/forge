@@ -210,11 +210,10 @@ let renderState: {
   shikiNonce: string;
   itemStack: ListItemFrame[];
   // Counts blockquote nesting depth so listitem can detect when it
-  // sits inside `> ...`. The source-side task helpers don't see
-  // blockquoted task lines (TASK_LINE matches column-0 bullets),
-  // so the renderer must skip interactivity inside blockquotes —
-  // otherwise data-task-index values would drift from the source
-  // and clicks would mutate the wrong line.
+  // sits inside `> ...`. The source-side task helpers (task-list.ts)
+  // don't enter blockquotes, so the renderer must skip interactivity
+  // there — otherwise data-task-index values would drift from the
+  // source and clicks would mutate the wrong line.
   blockquoteDepth: number;
   repo?: RepoContext | undefined;
   mediaOutcomes?: ReadonlyMap<string, MarkdownMediaOutcome> | undefined;
@@ -372,9 +371,9 @@ const taskListRenderer: RendererObject = {
   // index and writes it onto the top frame of itemStack so the
   // enclosing listitem can pick up THIS item's index — even if
   // nested children push and pop frames of their own first.
-  // Inside a blockquote, the source-side helpers can't see the
-  // task line (TASK_LINE doesn't match `> -` prefixes), so
-  // emit the default disabled checkbox to keep indices aligned.
+  // The source-side helpers (task-list.ts) don't enter
+  // blockquotes, so inside one emit the default disabled
+  // checkbox to keep indices aligned.
   checkbox({ checked }): string {
     const inBlockquote = renderState.blockquoteDepth > 0;
     const interactive = renderState.interactiveTasks && !inBlockquote;
@@ -386,7 +385,7 @@ const taskListRenderer: RendererObject = {
         stack[stack.length - 1]!.checkboxIndex = index;
       }
       // kit-ui-check-ignore: generated sanitized HTML uses delegated task indices and cannot instantiate a Svelte Checkbox
-      return `<input${checkedAttr} type="checkbox" data-task-index="${index}">`;
+      return `<input${checkedAttr} type="checkbox" data-task-index="${renderState.shikiNonce}:${index}">`;
     }
     // kit-ui-check-ignore: generated sanitized HTML uses delegated task indices and cannot instantiate a Svelte Checkbox
     return `<input${checkedAttr} disabled="" type="checkbox">`;
@@ -404,7 +403,7 @@ const taskListRenderer: RendererObject = {
     const index = frame.checkboxIndex;
     const handle =
       `<span class="task-drag-handle" ` +
-      `data-task-index="${index}" ` +
+      `data-task-index="${renderState.shikiNonce}:${index}" ` +
       `draggable="true" ` +
       `role="button" ` +
       `tabindex="-1" ` +
@@ -413,7 +412,7 @@ const taskListRenderer: RendererObject = {
       `</span>`;
     return (
       `<li class="task-list-item task-list-item--interactive" ` +
-      `data-task-index="${index}">` +
+      `data-task-index="${renderState.shikiNonce}:${index}">` +
       `${handle}${inner}</li>\n`
     );
   },
@@ -432,6 +431,12 @@ function getMarked(repo?: RepoContext, opts: RenderMarkdownOpts = {}): Marked {
     markedCache.set(key, instance);
   }
   return instance;
+}
+
+// The block tokens every render starts from. Repository references and line
+// break handling only affect inline text, so they are not needed here.
+export function lexMarkdown(raw: string): Tokens.Generic[] {
+  return getMarked().lexer(raw) as Tokens.Generic[];
 }
 
 export interface RenderedMarkdownBlock {
@@ -659,6 +664,7 @@ function getMarkdownPurifier(): DOMPurifyInstance {
     markdownPurifier.setConfig({ ADD_ATTR: MARKDOWN_ALLOWED_ATTRS, RETURN_DOM: true });
     markdownPurifier.addHook("uponSanitizeAttribute", shikiStyleSanitizer);
     markdownPurifier.addHook("uponSanitizeAttribute", markdownImageSourceSanitizer);
+    markdownPurifier.addHook("uponSanitizeAttribute", taskIndexSanitizer);
   }
   return markdownPurifier;
 }
@@ -670,6 +676,15 @@ function sanitizeMarkdownHtml(html: string): string {
   normalizeMarkdownVideos(body);
   return body.innerHTML.replaceAll(new RegExp(`\\s${SHIKI_GENERATED_ATTR}="[^"]*"`, "g"), "");
 }
+
+// The renderer writes task positions behind this render's nonce. One written
+// in the source text would send a click to another task.
+const taskIndexSanitizer: UponSanitizeAttributeHook = (_node, data) => {
+  if (data.attrName !== "data-task-index") return;
+  const prefix = `${renderState.shikiNonce}:`;
+  if (data.attrValue.startsWith(prefix)) data.attrValue = data.attrValue.slice(prefix.length);
+  else data.keepAttr = false;
+};
 
 const markdownImageSourceSanitizer: UponSanitizeAttributeHook = (node, data) => {
   if (data.attrName !== "src" || node.tagName.toLowerCase() !== "img" || !renderState.repo) return;

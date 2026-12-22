@@ -310,6 +310,23 @@ describe("renderMarkdown task lists", () => {
     expect(html).not.toContain("draggable");
   });
 
+  it("gives task positions only to checkboxes the renderer generated", async () => {
+    const html = await renderMarkdown(
+      '<input type="checkbox" data-task-index="0"> <span data-task-index="0">note</span>\n\n- [ ] real',
+      undefined,
+      { interactiveTasks: true },
+    );
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    const positioned = [...root.querySelectorAll("[data-task-index]")];
+    expect(root.querySelectorAll("input")).toHaveLength(2);
+    expect(positioned.map((el) => [el.className || el.tagName, el.getAttribute("data-task-index")])).toEqual([
+      ["task-list-item task-list-item--interactive", "0"],
+      ["task-drag-handle", "0"],
+      ["INPUT", "0"],
+    ]);
+  });
+
   it("emits only one input per task item in interactive mode", async () => {
     const html = await renderMarkdown("- [ ] a", undefined, {
       interactiveTasks: true,

@@ -1,5 +1,92 @@
 import { describe, expect, it } from "vite-plus/test";
+import { renderMarkdownSync } from "./markdown.js";
 import { listTaskItems, moveTaskListItem, toggleTaskListItem } from "./task-list.js";
+
+interface RenderedTask {
+  index: number;
+  label: string;
+  checked: boolean;
+}
+
+// The checkboxes a reader can click, labelled by their own first line of text.
+function renderedTasks(source: string): RenderedTask[] {
+  const root = document.createElement("div");
+  root.innerHTML = renderMarkdownSync(source, undefined, { interactiveTasks: true, collapseSingleLineBreaks: true });
+  return [...root.querySelectorAll<HTMLInputElement>("input[data-task-index]")].map((box) => ({
+    index: Number(box.dataset["taskIndex"]),
+    label: (box.nextSibling?.textContent ?? "").trim().split("\n")[0]!,
+    checked: box.checked,
+  }));
+}
+
+function moveRendered(source: string, from: string, to: string): string {
+  const indexOf = (label: string) => {
+    const task = renderedTasks(source).find((candidate) => candidate.label === label);
+    if (!task) throw new Error(`no rendered task ${label}`);
+    return task.index;
+  };
+  return moveTaskListItem(source, indexOf(from), indexOf(to));
+}
+
+describe("rendered checkboxes and their source", () => {
+  const bodies: [name: string, source: string, labels: string[]][] = [
+    ["multi-line comment", "<!--\n- [ ] sample\n-->\n\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["single-line comment", "<!-- - [ ] sample -->\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["comment with blank lines", "<!--\n\n- [ ] sample\n\n-->\n- [ ] one\n- [x] two", ["one", "two"]],
+    ["comment between items", "- [ ] one\n<!--\n- [ ] sample\n-->\n- [ ] two", ["one", "two"]],
+    ["comment inside an item", "- [ ] one\n  <!--\n  - [ ] sample\n  -->\n- [ ] two", ["one", "two"]],
+    ["unclosed comment", "- [ ] one\n- [ ] two\n\n<!--\n- [ ] sample", ["one", "two"]],
+    ["tasks in and after a details block", "<details>\n\n- [ ] one\n\n</details>\n\n- [ ] two", ["one", "two"]],
+    ["sample in a raw HTML block", "<div>\n- [ ] sample\n</div>\n\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["fenced code", "```\n- [ ] sample\n```\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["fenced code in an item", "- [ ] one\n  ```\n  - [ ] sample\n  ```\n- [ ] two", ["one", "two"]],
+    ["indented code", "    - [ ] sample\n\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["indented code in an item", "- [ ] one\n\n      - [ ] sample\n\n- [ ] two", ["one", "two"]],
+    ["blockquote", "> - [ ] quoted\n\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["blockquote in an item", "- [ ] one\n  > - [ ] quoted\n- [ ] two", ["one", "two"]],
+    ["empty checkbox", "- [ ]\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["tab after the checkbox", "- [ ]\tsample\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["checkbox as indented code", "-      [ ] sample\n- [ ] one\n- [ ] two", ["one", "two"]],
+    ["nested items", "- [ ] one\n  - [x] two\n    - [ ] three\n- [ ] four", ["one", "two", "three", "four"]],
+    ["nested under a plain item", "- plain\n  - [ ] one\n  - [ ] two", ["one", "two"]],
+    [
+      "list markers sharing a line",
+      "- - [ ] one\n  - [ ] two\n- [ ] - [ ] three\n- [ ] four",
+      ["one", "two", "- [ ] three", "four"],
+    ],
+    ["tab indentation", "- [ ] one\n\t- [ ] two\n-\t[ ] three", ["one", "two", "three"]],
+    ["ordered items", "1. [ ] one\n2. [x] two\n10) [ ] three", ["one", "two", "three"]],
+    ["comment that swallows the next item", "- [ ] one\n- [ ] two\nmore\n  <!--\n- [ ] sample\n-->", ["one", "two"]],
+    [
+      "text after an item's comment",
+      "- [ ] one\n- [ ] two\n  <!-- note -->\n**Next**\n- [ ] three",
+      ["one", "two", "three"],
+    ],
+    ["blank lines between items", "- [ ] one\n\n  more\n\n\n- [ ] two", ["one", "two"]],
+    ["unindented continuation line", "- [ ] one\nmore\n- [ ] two", ["one", "two"]],
+    ["heading after an item", "- [ ] one\n## Next\n- [ ] two", ["one", "two"]],
+    ["CRLF", "<!--\r\n- [ ] sample\r\n-->\r\n- [ ] one\r\n  - [ ] two\r\n", ["one", "two"]],
+    [
+      "Unicode",
+      "\u{1F680} caf\u00e9\n\n- [ ] \u{1F680} \u65e5\u672c\n- [ ] e\u0301t\u00e9",
+      ["\u{1F680} \u65e5\u672c", "e\u0301t\u00e9"],
+    ],
+  ];
+
+  it.each(bodies)("toggles only the clicked item: %s", (_name, source, labels) => {
+    const before = renderedTasks(source);
+    expect(before.map((task) => task.label)).toEqual(labels);
+    for (const clicked of before) {
+      const saved = toggleTaskListItem(source, clicked.index);
+      expect(renderedTasks(saved)).toEqual(
+        before.map((task) => (task === clicked ? { ...task, checked: !task.checked } : task)),
+      );
+      // One checkbox character changes and nothing else.
+      expect(saved).toHaveLength(source.length);
+      expect(saved.split("").filter((char, i) => char !== source[i])).toEqual([clicked.checked ? " " : "x"]);
+    }
+  });
+});
 
 describe("listTaskItems", () => {
   it("returns an empty list for empty input", () => {
@@ -20,7 +107,7 @@ describe("listTaskItems", () => {
       "1. [ ] fourth (ordered)",
       "2) [x] fifth (ordered with paren)",
     ].join("\n");
-    expect(listTaskItems(src)).toEqual([
+    expect(listTaskItems(src)).toMatchObject([
       { index: 0, checked: false, line: 1 },
       { index: 1, checked: true, line: 3 },
       { index: 2, checked: true, line: 4 },
@@ -36,7 +123,7 @@ describe("listTaskItems", () => {
     // prematurely close the block and the second `[ ] inside` would
     // wrongly count as a task, shifting indices for the real task.
     const src = ["````", "```", "- [ ] inside fenced block", "```", "````", "- [ ] real task after fence"].join("\n");
-    expect(listTaskItems(src)).toEqual([{ index: 0, checked: false, line: 5 }]);
+    expect(listTaskItems(src)).toMatchObject([{ index: 0, checked: false, line: 5 }]);
   });
 
   it("does not treat 4-space-indented fence syntax as a real fence", () => {
@@ -48,7 +135,7 @@ describe("listTaskItems", () => {
     const src = ["    ```", "    - [ ] indented code line", "    ```", "- [ ] real task after indented code"].join(
       "\n",
     );
-    expect(listTaskItems(src)).toEqual([{ index: 0, checked: false, line: 3 }]);
+    expect(listTaskItems(src)).toMatchObject([{ index: 0, checked: false, line: 3 }]);
   });
 
   it("does not close a backtick fence with a tilde fence", () => {
@@ -60,12 +147,12 @@ describe("listTaskItems", () => {
       "```",
       "- [ ] real task after fence",
     ].join("\n");
-    expect(listTaskItems(src)).toEqual([{ index: 0, checked: false, line: 5 }]);
+    expect(listTaskItems(src)).toMatchObject([{ index: 0, checked: false, line: 5 }]);
   });
 
   it("ignores task-shaped lines inside fenced code blocks", () => {
     const src = ["- [ ] real one", "```", "- [ ] not a task", "- [x] also fenced", "```", "- [x] real two"].join("\n");
-    expect(listTaskItems(src)).toEqual([
+    expect(listTaskItems(src)).toMatchObject([
       { index: 0, checked: false, line: 0 },
       { index: 1, checked: true, line: 5 },
     ]);
@@ -73,7 +160,7 @@ describe("listTaskItems", () => {
 
   it("handles indented (nested) task list items", () => {
     const src = "- [ ] outer\n  - [x] inner";
-    expect(listTaskItems(src)).toEqual([
+    expect(listTaskItems(src)).toMatchObject([
       { index: 0, checked: false, line: 0 },
       { index: 1, checked: true, line: 1 },
     ]);
@@ -84,26 +171,26 @@ describe("listTaskItems", () => {
     // as a code block, so the inner `- [ ]` is plain text, not a
     // task. listTaskItems must agree.
     const src = ["    - [ ] in indented code block", "    - [x] still in code block", "", "- [ ] real task"].join("\n");
-    expect(listTaskItems(src)).toEqual([{ index: 0, checked: false, line: 3 }]);
+    expect(listTaskItems(src)).toMatchObject([{ index: 0, checked: false, line: 3 }]);
   });
 
   it("treats tab-indented task-shaped lines at top level as code", () => {
     const src = "\t- [ ] tab indented\n- [ ] real task";
-    expect(listTaskItems(src)).toEqual([{ index: 0, checked: false, line: 1 }]);
+    expect(listTaskItems(src)).toMatchObject([{ index: 0, checked: false, line: 1 }]);
   });
 
   it("rejects checkbox markers without a trailing space (matches marked)", () => {
     // Marked treats `- [ ]nospace` as plain text, not a task — the
     // source helper must agree or data-task-index would drift.
     const src = "- [ ]nospace\n- [ ] withspace";
-    expect(listTaskItems(src)).toEqual([{ index: 0, checked: false, line: 1 }]);
+    expect(listTaskItems(src)).toMatchObject([{ index: 0, checked: false, line: 1 }]);
   });
 
   it("keeps nested task items inside a list (not as code blocks)", () => {
     // The 4-space indent here is continuation of the list, NOT
     // a code block — list context preserves the nesting rules.
     const src = "- [ ] outer\n    - [ ] inner";
-    expect(listTaskItems(src)).toEqual([
+    expect(listTaskItems(src)).toMatchObject([
       { index: 0, checked: false, line: 0 },
       { index: 1, checked: false, line: 1 },
     ]);
@@ -205,8 +292,86 @@ describe("moveTaskListItem", () => {
   });
 
   it("preserves non-task content between task items", () => {
-    const src = "- [ ] A\nsome prose\n- [ ] B\n- [ ] C";
-    expect(moveTaskListItem(src, 0, 2)).toBe("some prose\n- [ ] B\n- [ ] C\n- [ ] A");
+    const src = "- [ ] A\n\nsome prose\n\n- [ ] B\n- [ ] C";
+    expect(moveTaskListItem(src, 0, 2)).toBe("\nsome prose\n\n- [ ] B\n- [ ] C\n- [ ] A");
+  });
+
+  it.each([
+    [
+      "unindented continuation, moving down",
+      "- [ ] Prepare staging\n- [ ] Delete old backups\nonly after sign-off\n- [ ] Publish release",
+      "Delete old backups",
+      "Publish release",
+      "- [ ] Prepare staging\n- [ ] Publish release\n- [ ] Delete old backups\nonly after sign-off",
+    ],
+    [
+      "unindented continuation of the target",
+      "- [ ] A\n- [ ] B\nmore B\n- [ ] C",
+      "A",
+      "B",
+      "- [ ] B\nmore B\n- [ ] A\n- [ ] C",
+    ],
+    [
+      "unindented continuation, moving up",
+      "- [ ] A\n- [ ] B\n- [ ] C\nmore C",
+      "C",
+      "A",
+      "- [ ] C\nmore C\n- [ ] A\n- [ ] B",
+    ],
+    [
+      "unindented continuation of a nested item",
+      "- [ ] A\n  - [ ] A1\nmore A1\n  - [ ] A2\n- [ ] B",
+      "A1",
+      "A2",
+      "- [ ] A\n  - [ ] A2\n  - [ ] A1\nmore A1\n- [ ] B",
+    ],
+    ["heading right after an item", "- [ ] A\n- [ ] B\n## Next", "A", "B", "- [ ] B\n- [ ] A\n## Next"],
+    [
+      "comment above",
+      "<!--\n- [ ] sample\n-->\n- [ ] A\n- [ ] B",
+      "A",
+      "B",
+      "<!--\n- [ ] sample\n-->\n- [ ] B\n- [ ] A",
+    ],
+    [
+      "comment between two lists",
+      "- [ ] A\n<!--\n- [ ] sample\n-->\n- [ ] B",
+      "A",
+      "B",
+      "<!--\n- [ ] sample\n-->\n- [ ] B\n- [ ] A",
+    ],
+    [
+      "comment in an item outside the move",
+      "- [ ] A\n  <!-- note -->\n- [ ] B\n- [ ] C",
+      "B",
+      "C",
+      "- [ ] A\n  <!-- note -->\n- [ ] C\n- [ ] B",
+    ],
+    ["CRLF without a final newline", "- [ ] A\r\nmore A\r\n- [ ] B", "B", "A", "- [ ] B\r\n- [ ] A\r\nmore A"],
+    ["ordered items", "1. [ ] A\nmore A\n2. [ ] B", "A", "B", "2. [ ] B\n1. [ ] A\nmore A"],
+  ])("moves whole rendered items: %s", (_name, source, from, to, want) => {
+    expect(moveRendered(source, from, to)).toBe(want);
+  });
+
+  it.each([
+    // Only "sample" is inside the comment, but its item ends before the "-->".
+    ["the target opens a comment", "- [ ] A\n- [ ] B\nonly after sign-off\n  <!--\n- [ ] sample\n-->", "A", "B"],
+    // GitHub ends B at the comment, so A would land under "Next".
+    ["the target holds a comment", "- [ ] A\n- [ ] B\n  <!-- note -->\n**Next**\n- [ ] C", "A", "B"],
+    ["the moved item holds a comment", "- [ ] A <!-- note -->\n- [ ] B", "A", "B"],
+    ["a plain item it crosses holds a comment", "- [ ] A\n- plain\n  <!-- note -->\n- [ ] B", "A", "B"],
+    ["the target holds an HTML block", "- [ ] A\n- [ ] B\n  <div>note</div>\n- [ ] C", "A", "B"],
+    ["the target quotes an HTML block", "- [ ] A\n- [ ] B\n  > <div>note</div>\n- [ ] C", "A", "B"],
+    // The heading ends B's text, so "note" is its own paragraph. Directly
+    // after A it would read as part of A.
+    ["a following paragraph would join the moved item", "- [ ] A\n- [ ] B\n  # Done\nnote", "A", "B"],
+    // Only an ordered item numbered 1 can directly follow a paragraph, so B
+    // would stop being a task.
+    ["the moved item would become prose", "Steps:\n1. [ ] A\n2. [ ] B", "B", "A"],
+    // The first line of A also opens the bullet that holds B.
+    ["the item shares its line with an outer bullet", "- - [ ] A\n  - [ ] B\n- - [ ] C", "A", "C"],
+  ])("leaves the body alone when %s", (_name, source, from, to) => {
+    expect(moveRendered(source, from, to)).toBe(source);
   });
 
   it("skips fenced task-shaped lines when counting", () => {

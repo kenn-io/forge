@@ -74,7 +74,7 @@
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
-  import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
+  import { initItemRefHandler, settleUntypedItemRoute } from "./lib/utils/itemRefHandler.js";
   import ItemReferencePopover from "./lib/components/shared/ItemReferencePopover.svelte";
   import AddRepositoryDialog, { offerAddRepository } from "./lib/components/detail/AddRepositoryDialog.svelte";
   import { initMarkdownVideoFallback } from "./lib/utils/markdown-video-fallback.js";
@@ -968,6 +968,13 @@
         stores.issues.clearIssueSelection();
       }
     }
+  });
+
+  $effect(() => {
+    const route = getRoute();
+    if (route.page !== "issues" || !route.lookup) return;
+    const execution = settleUntypedItemRoute(appRuntime, route.lookup);
+    return () => execution.interrupt();
   });
 
   // Keep the repo dropdown and sidebar list aligned with the item in

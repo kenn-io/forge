@@ -1,5 +1,5 @@
 import { canonicalProvider } from "../api/provider-routes.js";
-import { buildIssueRoute, buildRoutedItemRoute, type RepositoryRouteRef } from "../routes.js";
+import { buildRoutedItemRoute, buildUntypedItemRoute, type RepositoryRouteRef } from "../routes.js";
 import { withBasePath } from "../stores/router.svelte.js";
 import { isSafeExternalHTTPURL } from "./safe-external-url.js";
 
@@ -183,7 +183,7 @@ export function buildItemReferenceHref(ref: ResolvableItemReference): string {
   if (ref.itemType === "issue") {
     return withBasePath(buildRoutedItemRoute({ ...ref, itemType: "issue" }));
   }
-  return withBasePath(buildIssueRoute(ref));
+  return withBasePath(buildUntypedItemRoute(ref));
 }
 
 export function itemReferenceDataAttributes(ref: ResolvableItemReference): ItemReferenceDataAttributes {

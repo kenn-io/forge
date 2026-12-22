@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import { renderMarkdown } from "./lib/utils/markdown.js";
 import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
 import { jsonResponse, type MockRouteOverride } from "./test/mockApiFetch.js";
 
@@ -165,6 +166,7 @@ describe("item references through the timeline", () => {
   afterEach(async () => {
     mounted?.unmount();
     mounted = null;
+    delete window.__KENN_FORGE_FORCE_MOBILE_ROUTES__;
     vi.restoreAllMocks();
     localStorage.clear();
     await resetKeyboardModuleState();
@@ -179,6 +181,84 @@ describe("item references through the timeline", () => {
     await vi.waitFor(() => expect(window.location.pathname).toBe("/pulls/github/acme/tools/1"), WAIT);
     await vi.waitFor(() => expect(detailTitle()).toContain("Add CLI flag parser"), WAIT);
     expect(mounted.api.requests.some((r) => r.url.pathname === "/api/v1/repo/github/acme/tools/resolve/1")).toBe(true);
+  });
+
+  describe("a #number link opened from its address", () => {
+    const issue = { number: 7, item_type: "issue", repo_tracked: true };
+    const pull = { number: 7, item_type: "pr", repo_tracked: true };
+    const problem = (status: number, code: string) => jsonResponse({ status, code, title: code, detail: code }, status);
+
+    async function open(provider: string, host: string, resolve: () => Response): Promise<string> {
+      const html = await renderMarkdown("Fixed by #7", {
+        provider,
+        platformHost: host,
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+      });
+      const link = new DOMParser().parseFromString(html, "text/html").querySelector("a.item-ref")!;
+      const address = link.getAttribute("href")!;
+      mounted = await mountBrowserApp(address, {
+        overrides: [(req) => (/\/repo\/\w+\/acme\/widgets\/resolve\/7$/.test(req.url.pathname) ? resolve() : null)],
+      });
+      return address;
+    }
+
+    const currentAddress = () => window.location.pathname + window.location.search;
+    const issueReads = () =>
+      mounted!.api.requests.filter((r) => /\/issues\/\w+\/acme\/widgets\/7(\/|$)/.test(r.url.pathname));
+
+    it.each([
+      ["github", "github.com", "/pulls/github/acme/widgets/7"],
+      ["github", "ghe.example.com", "/host/ghe.example.com/pulls/github/acme/widgets/7"],
+      ["forgejo", "code.example.com", "/host/code.example.com/pulls/forgejo/acme/widgets/7"],
+      ["gitea", "git.example.com", "/host/git.example.com/pulls/gitea/acme/widgets/7"],
+      ["bitbucket", "bitbucket.org", "/pulls/bitbucket/acme/widgets/7"],
+    ])("opens a %s pull request on %s without reading it as an issue", async (provider, host, address) => {
+      const entries = window.history.length;
+      await open(provider, host, () => jsonResponse(pull));
+
+      await vi.waitFor(() => expect(currentAddress()).toBe(address), WAIT);
+      expect(window.history.length).toBe(entries);
+      expect(issueReads()).toEqual([]);
+    });
+
+    it("opens a pull request in the phone shell", async () => {
+      window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
+      await page.viewport(390, 844);
+      await open("github", "github.com", () => jsonResponse(pull));
+
+      await vi.waitFor(
+        () => expect(document.querySelector(".mobile-detail-header__badge")?.textContent?.trim()).toBe("PR #7"),
+        WAIT,
+      );
+      expect(currentAddress()).toBe("/pulls/github/acme/widgets/7");
+    });
+
+    it.each([
+      ["an issue", () => jsonResponse(issue)],
+      ["a number that does not exist", () => problem(404, "notFound")],
+      ["a repository Forge does not track", () => jsonResponse({ number: 7, repo_tracked: false })],
+    ])("shows the issue page for %s", async (_case, resolve) => {
+      await open("github", "github.com", resolve);
+
+      await vi.waitFor(() => expect(currentAddress()).toBe("/issues/github/acme/widgets/7"), WAIT);
+      await vi.waitFor(() => expect(issueReads()).not.toEqual([]), WAIT);
+    });
+
+    it("keeps the address when the lookup fails, so a reload tries again", async () => {
+      const address = await open("github", "github.com", () => problem(502, "upstreamError"));
+
+      await vi.waitFor(
+        () =>
+          expect(document.querySelector(".kit-flash-banner")?.textContent).toContain(
+            "Could not open acme/widgets#7. Try again.",
+          ),
+        WAIT,
+      );
+      expect(currentAddress()).toBe(address);
+      expect(issueReads()).toEqual([]);
+    });
   });
 
   it.each([

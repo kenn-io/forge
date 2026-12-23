@@ -817,9 +817,18 @@ describe("DiffView", () => {
 
     it("jumps to a draft comment on a file that is not drawn yet", async () => {
       const { store, file, jump } = renderDraftJump(2);
+      const viewport = document.querySelector<HTMLElement>(".kit-scrollbox__viewport")!;
+      // b.ts starts below the viewport, and its line is drawn only once it scrolls into view.
+      Element.prototype.getBoundingClientRect = function () {
+        const top = file.contains(this) ? 1000 - viewport.scrollTop : 100;
+        return new DOMRect(0, top, 500, 400);
+      };
+      const lineEl = file.querySelector<HTMLElement>('[data-diff-new-line="2"]')!;
+      lineEl.remove();
 
       await jump();
       expect(store.getScrollTarget()).toEqual({ path: "b.ts", line: 2, side: "right", draftCommentID: "draft-1" });
+      await waitFor(() => expect(file.getBoundingClientRect().top).toBe(100));
       await frames(5);
       expect(store.getScrollTarget()).not.toBeNull();
       expect(focused).toEqual([]);
@@ -827,7 +836,7 @@ describe("DiffView", () => {
       const commentEl = document.createElement("div");
       commentEl.dataset.draftCommentId = "draft-1";
       commentEl.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
-      file.append(commentEl);
+      file.append(lineEl, commentEl);
 
       await waitFor(() => expect(store.getScrollTarget()).toBeNull());
       expect(focused.at(-1)).toBe(commentEl);

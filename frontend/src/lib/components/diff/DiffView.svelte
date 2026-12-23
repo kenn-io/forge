@@ -95,6 +95,8 @@
   const maxScrollTargetAttempts = 240;
   const requiredFileTargetVisibleFrames = 20;
   const requiredLineTargetVisibleFrames = 2;
+  // Opening hidden lines fetches the whole file, which can take a while.
+  const maxHiddenLineAttempts = 1800;
 
   onMount(() => {
     if (loadOnMount) {
@@ -330,6 +332,28 @@
 
     scrollWithinDiffArea(lineEl, 72);
     lineEl.focus({ preventScroll: true });
+    lineEl.dispatchEvent(new CustomEvent("diff-line-reached", {
+      bubbles: true,
+      composed: true,
+      detail: { line: target.line, side: target.side ?? "right" },
+    }));
+    return true;
+  }
+
+  // Unchanged lines around the hunks sit under a bar; a shift-click on it opens them all.
+  function openHiddenLines(path: string, line: number, side: "left" | "right" = "right"): boolean {
+    const hunks = visibleFiles.find((file) => file.path === path)?.hunks ?? [];
+    const next = hunks.findIndex((hunk) => line < (side === "left" ? hunk.old_start : hunk.new_start));
+    const bar = next === -1 ? hunks.length : next;
+    // Until the diff has rendered, the bar's click handler is not attached.
+    const host = diffFileElement(path)?.querySelector<HTMLElement>(
+      '.kit-pierre-diff__shell[aria-busy="false"] .kit-pierre-diff__container',
+    );
+    const button = host?.shadowRoot?.querySelector<HTMLElement>(
+      `[data-separator][data-expand-index="${bar}"] [data-expand-button]`,
+    );
+    if (!button) return false;
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: true }));
     return true;
   }
 
@@ -440,7 +464,12 @@
       : requiredLineTargetVisibleFrames;
     let visibleFrames = 0;
     let targetReached = false;
-    for (let attempt = 0; attempt < maxScrollTargetAttempts; attempt += 1) {
+    let openedHiddenLines = false;
+    for (
+      let attempt = 0;
+      attempt < (openedHiddenLines ? maxHiddenLineAttempts : maxScrollTargetAttempts);
+      attempt += 1
+    ) {
       yield* nextAnimationFrame;
       if (
         scrollTargetRun !== run ||
@@ -451,6 +480,9 @@
       }
       if (!targetReached) {
         visibleFrames = 0;
+        if (target.line != null && !openedHiddenLines) {
+          openedHiddenLines = openHiddenLines(target.path, target.line, target.side);
+        }
         continue;
       }
       if (isScrollTargetVisible(target) && isScrollTargetReady(target)) {

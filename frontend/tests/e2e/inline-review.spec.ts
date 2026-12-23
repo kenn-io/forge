@@ -1648,3 +1648,97 @@ test("expands a collapsed file when jumping to one of its lines", async ({ page 
 
   await expect(diffLine(page, 400)).toBeInViewport();
 });
+
+// Two changes far apart, so the lines between them sit under a collapsed bar.
+const fileLines = Array.from({ length: 2000 }, (_, index) => `const value${index + 1} = ${index + 1};`);
+const hunkAt = (start: number) => ({
+  old_start: start,
+  old_count: 7,
+  new_start: start,
+  new_count: 7,
+  section: "",
+  lines: fileLines.slice(start - 1, start + 6).flatMap<Record<string, unknown>>((content, index) => {
+    const line = start + index;
+    if (index !== 3) return [{ type: "context", old_num: line, new_num: line, content }];
+    return [
+      { type: "delete", old_num: line, new_num: null, content: `${content} // old` },
+      { type: "add", old_num: null, new_num: line, content },
+    ];
+  }),
+});
+const gappedDiffResponse = {
+  stale: false,
+  whitespace_only_count: 0,
+  files: [
+    {
+      path: "src/main.ts",
+      old_path: "src/main.ts",
+      status: "modified",
+      additions: 2,
+      deletions: 2,
+      is_binary: false,
+      hunks: [hunkAt(1497), hunkAt(1597)],
+    },
+  ],
+};
+
+async function mockGappedFile(page: Page, options: MockInlineReviewOptions): Promise<void> {
+  await mockInlineReviewAPI(
+    page,
+    baseCapabilities,
+    "github",
+    "github.com",
+    gappedDiffResponse as unknown as typeof diffResponse,
+    undefined,
+    options,
+  );
+  await page.route("**/api/v1/pulls/github/acme/widgets/42/file-preview**", async (route) => {
+    await fulfillJson(route, {
+      path: "src/main.ts",
+      media_type: "text/plain",
+      encoding: "base64",
+      content: Buffer.from(`${fileLines.join("\n")}\n`).toString("base64"),
+    });
+  });
+}
+
+test("opens hidden lines when jumping to a timeline comment on one", async ({ page }) => {
+  const detailEvents = pullDetail().events.map((event) => ({
+    ...event,
+    diff_thread: {
+      ...(event.diff_thread as Record<string, unknown>),
+      line: 1550,
+      new_line: 1550,
+      old_line: 1550,
+      line_type: "context",
+    },
+  }));
+  await mockGappedFile(page, { detailEvents });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.getByRole("button", { name: "Jump to diff" }).click();
+
+  await expect(diffLine(page, 1550)).toBeInViewport();
+  await expect(page.locator(".diff-area").getByText("Existing inline comment")).toBeInViewport();
+  await expect(page.locator(".diff-area").getByText("Line unavailable")).toHaveCount(0);
+
+  // Collapsing the file closes the opened lines, so the card has to come back.
+  const fileToggle = page.locator(".diff-area .file-header [aria-expanded]");
+  await fileToggle.click();
+  await fileToggle.click();
+  await expect(page.locator(".diff-area").getByText("Line unavailable")).toHaveCount(1);
+});
+
+test("opens hidden lines when jumping to a draft comment on one", async ({ page }) => {
+  const [draft] = draftOnLine400.initialDraftComments!;
+  await mockGappedFile(page, {
+    detailEvents: [],
+    initialDraftComments: [{ ...draft!, line: 1550, new_line: 1550, old_line: 1550, line_type: "context" }],
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  await page.getByRole("region", { name: "Draft review comments" }).locator(".draft-jump").click();
+
+  await expect(diffLine(page, 1550)).toBeInViewport();
+  await expect(page.locator(".inline-draft-comment")).toBeInViewport();
+});

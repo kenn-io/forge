@@ -76,22 +76,22 @@ type fixture struct {
 	path     string
 }
 
-func newFixture(t *testing.T) *fixture {
-	t.Helper()
+func newFixture(tb testing.TB) *fixture {
+	tb.Helper()
 	return &fixture{
-		endpoint: embedfake.New(t, "cache", "login", "flaky", "docs"),
+		endpoint: embedfake.New(tb, "cache", "login", "flaky", "docs"),
 		sources:  &fakeSources{},
-		path:     filepath.Join(t.TempDir(), SidecarFile),
+		path:     filepath.Join(tb.TempDir(), SidecarFile),
 	}
 }
 
-func (f *fixture) open(t *testing.T, model string) *Indexer {
-	t.Helper()
+func (f *fixture) open(tb testing.TB, model string) *Indexer {
+	tb.Helper()
 	encoder, err := NewEncoder(f.endpoint.Embedder(model), nil)
-	require.NoError(t, err)
-	x, err := Open(t.Context(), f.path, encoder, f.sources, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = x.Close() })
+	require.NoError(tb, err)
+	x, err := Open(tb.Context(), f.path, encoder, f.sources, time.Hour)
+	require.NoError(tb, err)
+	tb.Cleanup(func() { _ = x.Close() })
 	return x
 }
 

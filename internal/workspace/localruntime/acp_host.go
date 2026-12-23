@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -685,12 +686,10 @@ func acpHostLine(message any) []byte {
 func (h *acpHost) agentExited(status string) {
 	line := acpHostLine(map[string]any{"jsonrpc": "2.0", "method": acpAgentExited, "params": map[string]string{"status": status}})
 	h.mu.Lock()
-	owners := make([]*acpHostOwner, 0, len(h.owners))
-	for owner := range h.owners {
-		owners = append(owners, owner)
-	}
+	owners := slices.Collect(maps.Keys(h.owners))
 	h.mu.Unlock()
 	for _, owner := range owners {
+		_ = owner.conn.SetWriteDeadline(time.Now().Add(time.Second))
 		owner.send(line)
 		_ = owner.conn.Close()
 	}

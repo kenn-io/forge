@@ -13,7 +13,7 @@ test("Closed issues load bounded pages and reach the end of the history", async 
     Title: `Closed issue ${index + 1}`,
     State: "closed",
   }));
-  await routeClosedPaging(page, "/api/v1/issues", rows);
+  await routeClosedPaging(page, "/api/v1/issues", rows, (row, params) => row.Title.includes(params.get("q") ?? ""));
   await page.goto("/issues");
   const trigger = page.locator(".compact-filter-menu .kit-filter-dropdown__btn");
   await trigger.click();
@@ -41,9 +41,11 @@ test("Closed issues load bounded pages and reach the end of the history", async 
   await scrollUntil("450 issues");
   await expect(page.locator(".sidebar-group-header__count")).toHaveText("450");
   const search = page.getByRole("searchbox", { name: "Search issues" });
-  await search.fill("300");
+  await search.fill("3");
+  await expect(count).toHaveText("171 issues");
   await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBe(0);
   await search.fill("");
+  await expect(count).toHaveText("200+ issues");
   await expect.poll(() => viewport.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
   await viewport.evaluate((node) => {
     node.scrollTop = node.scrollHeight / 2;

@@ -639,9 +639,7 @@ func (s *Syncer) syncIssueForRepo(
 		}
 		repo, repoID = resolvedRef, resolvedID
 	}
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) {
-		// Live detail syncing stops on an archived repo; only archive
-		// hydration, which runs under the archive budget, proceeds.
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (providerAttempted != nil || (len(options) > 0 && options[0].PagePoll)) {
 		slog.Debug("skipping issue detail sync for archived repo",
 			"repo", repo.Owner+"/"+repo.Name, "number", number,
 		)

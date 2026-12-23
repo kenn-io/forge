@@ -69,13 +69,7 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 		*resolved = repo
 	}
 	if repo.Archived {
-		// Identity resolution already published the archived flag, so
-		// the repo drops out of future passes; stop before any live
-		// clone, overview, or item syncing touches the archived repo.
-		slog.Info("repo archived upstream; skipping live sync",
-			"repo", repo.Owner+"/"+repo.Name,
-		)
-		return nil
+		return s.reconcileArchivedItems(ctx, repo, repoID)
 	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)
 
@@ -372,4 +366,54 @@ func (s *Syncer) SyncRepoOnProvider(
 	return s.syncRepo(withRepositoryFeatureCooldownBypass(
 		ctx, s.featureCooldowns.currentGeneration(),
 	), repo)
+}
+
+type archivedItems struct {
+	mrs, issues []int
+}
+
+// Keep an empty worklist after success: genuinely open items must not
+// become polling targets while another item is failing.
+func (s *Syncer) reconcileArchivedItems(ctx context.Context, repo RepoRef, repoID int64) error {
+	cached, ok := s.archivedItems.Load(repoID)
+	pending, _ := cached.(archivedItems)
+	if !ok {
+		var err error
+		pending.mrs, err = s.db.GetPreviouslyOpenMRNumbers(ctx, repoID, nil)
+		if err != nil {
+			return err
+		}
+		pending.issues, err = s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, nil)
+		if err != nil {
+			return err
+		}
+	}
+	ctx = WithSyncSpendKind(ctx, SyncSpendDetail)
+	if ok && len(pending.mrs)+len(pending.issues) == 0 {
+		return nil
+	}
+	var retry archivedItems
+	var firstErr error
+	if len(pending.mrs) > 0 {
+		reader, err := s.mergeRequestReaderFor(repo)
+		if err != nil {
+			firstErr = err
+			retry.mrs = pending.mrs
+		} else {
+			for _, number := range pending.mrs {
+				if err := s.refreshMergeRequestParent(ctx, reader, repo, repoID, number); err != nil {
+					firstErr = retainSyncFailureCause(firstErr, err)
+					retry.mrs = append(retry.mrs, number)
+				}
+			}
+		}
+	}
+	for _, number := range pending.issues {
+		if err := s.fetchAndUpdateClosedPlatformIssue(ctx, repo, repoID, number); err != nil {
+			firstErr = retainSyncFailureCause(firstErr, err)
+			retry.issues = append(retry.issues, number)
+		}
+	}
+	s.archivedItems.Store(repoID, retry)
+	return firstErr
 }

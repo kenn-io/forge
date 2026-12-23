@@ -12308,6 +12308,44 @@ func TestDetailDrainWarnsOncePerRepositoryResolutionFailure(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logs.String(), "detail drain: verify repo identity failed"))
 }
 
+func TestArchivedItemsRetryThenStopPolling(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	issue, err := NormalizeIssue(repoID, buildOpenIssue(2, now))
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	var reads atomic.Int32
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
+			if reads.Add(1) == 1 {
+				return nil, errors.New("temporary failure")
+			}
+			result := buildOpenIssue(2, now.Add(time.Hour))
+			if reads.Load() == 3 {
+				result.State = new("closed")
+			}
+			return result, nil
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	for range 3 {
+		syncer.runOnce(ctx, true, nil, nil)
+	}
+	require.Equal(t, int32(2), reads.Load())
+	require.NoError(t, syncer.SyncIssueOnProvider(ctx, platform.KindGitHub, "github.com", "owner", "repo", 2))
+	stored, err := d.GetIssueByRepoIDAndNumber(ctx, repoID, 2)
+	require.NoError(t, err)
+	require.Equal(t, "closed", stored.State)
+}
+
 func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -12338,6 +12376,7 @@ func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
 	require.NoError(err)
 
 	mc := &detailTrackingClient{}
+	mc.singlePR = buildOpenPR(1, seededAt.Add(time.Hour))
 	mc.openPRs = []*gh.PullRequest{}
 	mc.comments = []*gh.IssueComment{}
 	mc.reviews = []*gh.PullRequestReview{}
@@ -12363,8 +12402,8 @@ func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
 
 	syncer.RunOnce(ctx)
 
-	assert.Zero(int(mc.getPRCalls.Load()),
-		"detail drain must not fetch details for a repo that archived mid-pass")
+	assert.Equal(int32(1), mc.getPRCalls.Load(),
+		"only the final parent refresh should run, not the detail drain")
 	tracked := syncer.TrackedRepos()
 	require.Len(tracked, 1)
 	assert.True(tracked[0].Archived)
@@ -12545,7 +12584,7 @@ func TestSyncWatchedMRsSkipsRepoArchivedBetweenPRs(t *testing.T) {
 	syncer.syncWatchedMRs(t.Context())
 
 	assert.Equal(2, repoCalls, "one watched lookup and one full-sync observation")
-	assert.Equal([]int{7}, detailNumbers)
+	assert.Equal([]int{7, 7}, detailNumbers, "watched read and final archive refresh of the stored PR")
 	first, err := d.GetMergeRequest(t.Context(), "github", "github.com", "acme", "app", 7)
 	require.NoError(t, err)
 	require.NotNil(t, first)

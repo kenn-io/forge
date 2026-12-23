@@ -241,10 +241,10 @@ func (s *Syncer) fetchAndUpdateClosedMergeRequest(
 		return s.fetchAndUpdateClosed(ctx, repo, repoID, number, cloneFetchOK)
 	}
 
-	mrReader, err := s.mergeRequestReaderFor(repo)
-	if err != nil {
-		return fmt.Errorf("resolve merge request reader for %s/%s: %w", repo.Owner, repo.Name, err)
-	}
+	return s.refreshMergeRequestParent(ctx, reader, repo, repoID, number)
+}
+
+func (s *Syncer) refreshMergeRequestParent(ctx context.Context, mrReader platform.MergeRequestReader, repo RepoRef, repoID int64, number int) error {
 	requestedAt := s.nowUTC()
 	mr, err := mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
 	if err != nil {

@@ -77,7 +77,7 @@ func (s *Syncer) reconcileArchivedRepos(
 					)
 				}
 			}
-			s.recordRepoSync(resolved, nil)
+			s.recordRepoSync(resolved, s.reconcileArchivedItems(withDrainRepoTimeout(repoCtx, resolved), resolved, repoID))
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
@@ -156,6 +156,9 @@ func (s *Syncer) reconcileRepoIdentityObservation(
 		// over this snapshot's metadata; callers deciding whether to
 		// keep syncing must see the value that was actually published.
 		authoritative = published
+	}
+	if !authoritative.Archived {
+		s.archivedItems.Delete(entry.Repository.ID)
 	}
 	promoteDrainRepoTimeout(ctx, authoritative)
 	if err := s.reconcileArchiveRepositoryIfNeeded(

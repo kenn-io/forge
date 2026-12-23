@@ -4,7 +4,7 @@
 // and loaded chunk size here, keyed by list identity, so the remount after
 // Back lands on the same rows the reader left.
 
-export type MobileListOrigin = "activity" | "pulls" | "issues" | "worklists";
+export type MobileListOrigin = "activity" | "pulls" | "issues" | "worklists" | "docs";
 
 const originKey = "kennForgeMobileListOrigin";
 const backDepthKey = "kennForgeMobileListBackDepth";
@@ -25,7 +25,11 @@ export function readMobileListBackDepth(state: unknown): number {
 export function readMobileListOrigin(state: unknown): MobileListOrigin | undefined {
   if (typeof state !== "object" || state === null) return undefined;
   const origin: unknown = Reflect.get(state, originKey);
-  return origin === "activity" || origin === "pulls" || origin === "issues" || origin === "worklists"
+  return origin === "activity" ||
+    origin === "pulls" ||
+    origin === "issues" ||
+    origin === "worklists" ||
+    origin === "docs"
     ? origin
     : undefined;
 }
@@ -46,6 +50,7 @@ export function mobileListRoute(origin: MobileListOrigin): string {
   if (origin === "pulls") return "/m/pulls";
   if (origin === "issues") return "/m/issues";
   if (origin === "worklists") return "/m/worklists";
+  if (origin === "docs") return "/docs";
   return "/m";
 }
 
@@ -53,6 +58,7 @@ export function mobileListBackLabel(origin: MobileListOrigin): string {
   if (origin === "pulls") return "Pull requests";
   if (origin === "issues") return "Issues";
   if (origin === "worklists") return "Worklist";
+  if (origin === "docs") return "Files";
   return "Activity";
 }
 

@@ -197,12 +197,64 @@ test.describe("docs workspace", () => {
       await page.goto(`${server.info.base_url}/docs?folder=alpha&doc=README.md#architecture`);
       await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
       await expect(page.getByRole("heading", { name: "Architecture" })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole("button", { name: "Remove Alpha" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Back to files" })).toBeInViewport({ ratio: 1 });
       await new DocsPane(page).fileActionsTrigger().focus();
       await expect(new DocsPane(page).fileActionsTrigger()).toBeInViewport({ ratio: 1 });
       expect(await page.locator(".docs-workspace").evaluate((el) => el.scrollLeft)).toBe(0);
       await page.setViewportSize({ width: 641, height: 844 });
       await expect(page.getByRole("button", { name: "Remove Alpha" })).toBeInViewport({ ratio: 1 });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows one of the file list and the note at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const back = page.getByRole("button", { name: "Back to files" });
+      const folderButton = page.getByRole("combobox", { name: /^Switch folder:/ });
+      const inbox = page.getByRole("treeitem", { name: "inbox.md" });
+      const inboxHeading = page.getByRole("heading", { name: "Inbox" });
+      const roadmapHeading = page.getByRole("heading", { name: "Roadmap", level: 1 });
+
+      // Opened by its address: the note alone, and Back leads to the list, not the landing page.
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=Projects/roadmap.md`);
+      await expect(roadmapHeading).toBeVisible();
+      await expect(folderButton).toBeHidden();
+      expect((await page.locator(".docs-detail").boundingBox())?.width).toBe(390);
+      await back.click();
+      await expect(folderButton).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+      await expect(roadmapHeading).toBeHidden();
+
+      // Picked from the list: both Backs return there, and the same file opens again.
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await expect(inbox).toBeHidden();
+      await back.click();
+      await expect(page).not.toHaveURL(/doc=/);
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await page.goBack();
+      await expect(inbox).toBeVisible();
+
+      // A link inside a note: browser Back steps through notes, Back to files skips to the list.
+      await page.getByRole("treeitem", { name: "README.md" }).click();
+      await page.locator('a[data-wikilink="resolved"]').first().click();
+      await expect(roadmapHeading).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole("heading", { name: "Welcome to Notes" })).toBeVisible();
+      await page.goForward();
+      await back.click();
+      await expect(inbox).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+
+      await page.setViewportSize({ width: 900, height: 844 });
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await expect(inbox).toBeVisible();
+      await expect(back).toBeHidden();
     } finally {
       await server.stop();
     }

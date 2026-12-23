@@ -178,6 +178,13 @@
     }
   });
 
+  // With no file open, drop the selection: the tree only reports a change, so
+  // picking the file that was last open would otherwise do nothing.
+  $effect(() => {
+    if (!instance || activePath) return;
+    for (const path of instance.getSelectedPaths()) instance.getItem(path)?.deselect();
+  });
+
   // Renders the right-click menu as a detached DOM element. The
   // library handles positioning via its own portal — we just return
   // the menu node and call context.close() when an action runs. The

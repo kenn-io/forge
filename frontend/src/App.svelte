@@ -1728,8 +1728,12 @@
           <DocsFeature
             route={docsRoute}
             onRouteChange={(next, options) => {
-              if (options?.replace) replaceUrl(docsHref(next));
-              else navigate(docsHref(next));
+              // A note picked from the file list records that the list is one step back.
+              const state = !options?.replace && next.doc && !docsRoute.doc
+                ? mobileListOriginState("docs")
+                : carryMobileListOrigin(history.state, options?.replace ? "replace" : "push");
+              if (options?.replace) replaceUrl(docsHref(next), state);
+              else navigate(docsHref(next), state);
             }}
             searchReferences={searchKataReferences}
             onOpenKataReference={(reference, project, daemonId, kind) => {

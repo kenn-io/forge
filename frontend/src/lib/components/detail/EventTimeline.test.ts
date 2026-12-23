@@ -3373,9 +3373,13 @@ describe("EventTimeline", () => {
       });
 
       expect(screen.getByText("Transferred to")).toBeTruthy();
-      expect(screen.getByRole("link", { name: "acme/other#3" }).getAttribute("href")).toBe(
-        "/issues/github/acme/other/3",
-      );
+      const link = screen.getByRole("link", { name: "acme/other#3" });
+      expect(link.getAttribute("href")).toBe("/issues/github/acme/other/3");
+      if (activityViewMode === "compact") {
+        // The row is a fixed column grid; the fifth column is the flexible one.
+        const summaryCell = link.closest(".compact-event-summary")!;
+        expect([...summaryCell.parentElement!.children].indexOf(summaryCell)).toBe(4);
+      }
       expect(screen.queryByText("Unknown")).toBeNull();
     },
   );

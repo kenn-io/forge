@@ -2188,6 +2188,8 @@
                   </span>
                   {#if event.EventType !== "transferred"}
                     {@render eventAuthorByline(event, true)}
+                  {:else}
+                    <span aria-hidden="true"></span>
                   {/if}
                   <span class="compact-event-context" title={compactContext}>
                     {compactContext}

@@ -39,6 +39,32 @@ Use `make dev-ephemeral` when the user wants a local kenn-forge dev stack withou
    make dev-ephemeral ARGS="-fresh-db"
    ```
 
+## Check readiness
+
+The launcher writes the status file before either service has to accept
+connections. Start `make dev-ephemeral` in the background, wait for it to print the status path, then run the
+[instance inspector](../dev-ephemeral-running-instances/SKILL.md) from the
+same checkout. Use the exact path for your run, including
+any custom `-work-dir`. For the default stack, run
+
+```sh
+uv run --script skills/dev-ephemeral-running-instances/scripts/list_running_instances.py \
+  --wait-ready tmp/dev-ephemeral/dev-ephemeral.json
+```
+
+Report the stack as running only on exit 0 (`live`). The launcher (`pid`),
+`backend_pid`, and `frontend_pid` must all be alive. The inspector retries both URLs within a 180-second
+deadline. Both must return HTTP 2xx or 3xx in the same check. On timeout,
+report the degraded stack with the failing URL(s) and status file path.
+If the file is invalid or a process has exited, report the reason. Do not
+start a duplicate stack while waiting.
+
+For cross-worktree discovery, the inspector's `--format json` listing only
+matches `*/kenn-forge/tmp/**/dev-ephemeral.json` under `~/.codex/worktrees`
+or `--worktrees-root`. Match the worktree and run directory, then pass that
+row's `status_file` to `--wait-ready`. An empty listing says nothing about
+other work directories.
+
 ## Behavior Contract
 
 - The launcher starts both backend and frontend.
@@ -82,9 +108,8 @@ Treat this as the source of truth for selected ports and PIDs instead of scrapin
 For changes to the workflow or this skill, run:
 
 ```sh
+uv run python -m unittest discover -s scripts -p 'test_dev_ephemeral_readiness.py'
 go test ./tools/devephemeral -shuffle=on
 make lint-check
 make help
 ```
-
-Before claiming the stack is running, verify the status file exists and contains both child PIDs and both URLs.

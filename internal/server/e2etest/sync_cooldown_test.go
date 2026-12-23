@@ -624,13 +624,15 @@ func TestAddRepoE2EPrioritizesNewRepos(t *testing.T) {
 	api := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "api"}
 	worker := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "worker"}
 	for _, tc := range []struct {
-		path string
-		body any
-		want []string
+		initial string
+		path    string
+		body    any
+		want    []string
 	}{
-		{"/api/v1/repos", api, []string{"api", "existing"}},
-		{"/api/v1/repos", map[string]string{"provider": "github", "owner": "acme", "name": "*"}, []string{"worker", "existing"}},
-		{"/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{api, worker}}, []string{"api", "worker", "existing"}},
+		{"existing", "/api/v1/repos", api, []string{"api", "existing"}},
+		{"existing", "/api/v1/repos", map[string]string{"provider": "github", "owner": "acme", "name": "*"}, []string{"worker", "existing"}},
+		{"existing", "/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{api, worker}}, []string{"api", "worker", "existing"}},
+		{"*", "/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{worker, api}}, []string{"api", "existing", "worker"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			var mu sync.Mutex
@@ -652,11 +654,18 @@ func TestAddRepoE2EPrioritizesNewRepos(t *testing.T) {
 			baseURL, client, _, syncer := startSyncCooldownE2EServerWithSyncer(t, `
 [[repos]]
 owner = "acme"
-name = "existing"
+name = "`+tc.initial+`"
 `, mock)
 			syncer.SetParallelism(1)
 			status, body := postJSON(t, client, baseURL+tc.path, tc.body)
 			require.Equal(t, http.StatusCreated, status, body)
+			if tc.path == "/api/v1/repos/bulk" {
+				var result struct {
+					Added []json.RawMessage `json:"added"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(body), &result))
+				require.Len(t, result.Added, 2)
+			}
 			waitForSyncIdle(t, client, baseURL)
 			mu.Lock()
 			defer mu.Unlock()

@@ -66,7 +66,7 @@ func (s *Server) applyBulkExactRepos(
 		s.configReloadMu.Unlock()
 		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
 	}
-	s.settingsapi.MergeTrackedRepos(addRefs)
+	newlyTracked := s.settingsapi.MergeTrackedRepos(addRefs)
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
@@ -77,7 +77,7 @@ func (s *Server) applyBulkExactRepos(
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	s.syncer.TriggerRunWithPriority(context.WithoutCancel(ctx), addRefs)
+	s.syncer.TriggerRunWithPriority(context.WithoutCancel(ctx), newlyTracked)
 	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(addRefs)}, nil
 }
 

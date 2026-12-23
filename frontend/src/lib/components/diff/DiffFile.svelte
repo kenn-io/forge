@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DiffLineAnnotation, SelectedLineRange, Virtualizer } from "@pierre/diffs";
   import { Effect } from "effect";
-  import { getAllContexts, mount, onMount, unmount } from "svelte";
+  import { getAllContexts, mount, onMount, unmount, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { nextMicrotask } from "../../browser/microtask.js";
@@ -11,6 +11,7 @@
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import { STORES_KEY, getStores } from "../../context.js";
+  import { readPRLineDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
   import DiffInlineCommentComposer from "./DiffInlineCommentComposer.svelte";
   import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineComment.svelte";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
@@ -48,6 +49,7 @@
     reviewEnabled?: boolean;
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    lineDraftKey?: string | undefined;
     nativeMultilineRanges?: boolean;
     reviewThreads?: ReviewThread[];
     virtualizer?: Virtualizer | undefined;
@@ -69,6 +71,7 @@
     reviewEnabled = false,
     canReplyToThreads = false,
     diffHeadSHA = undefined,
+    lineDraftKey = undefined,
     nativeMultilineRanges = false,
     reviewThreads = [],
     virtualizer,
@@ -418,17 +421,16 @@
       return;
     }
     if (!selection) {
-      closeComposer();
+      hideComposer();
       return;
     }
     const normalized = normalizedSelection(selection);
     if (!normalized) {
-      closeComposer();
+      hideComposer();
       return;
     }
     if (composerRange && rangeKey(composerRange) !== rangeKey(normalized.range)) {
       composerRange = null;
-      composerBody = "";
     }
     selectedRange = normalized.selected;
   }
@@ -436,24 +438,24 @@
   function handlePierreGutterUtility(selection: SelectedLineRange): void {
     const normalized = normalizedSelection(selection);
     if (!normalized) {
-      closeComposer();
+      hideComposer();
       return;
     }
     if (composerRange && rangeKey(composerRange) === rangeKey(normalized.range)) {
-      closeComposer();
+      hideComposer();
       suppressNextPierreSelection = true;
       return;
     }
     selectedRange = normalized.selected;
-    composerBody = "";
     composerRange = normalized.range;
+    writePRLineDraft(lineDraftKey, { range: normalized.range, body: composerBody });
   }
 
-  function commentSide(comment: DiffReviewDraftComment): ReviewSide {
+  function commentSide(comment: DiffReviewLineRange): ReviewSide {
     return reviewSideFromValue(comment.side);
   }
 
-  function selectedRangeForDraftComment(comment: DiffReviewDraftComment): SelectedLineRange | null {
+  function selectedRangeForDraftComment(comment: DiffReviewLineRange): SelectedLineRange | null {
     if (comment.line_type === "file") return null;
     if (reviewThreadSnapshotState(comment, diffHeadSHA) === "stale") return null;
     const endSide = commentSide(comment);
@@ -525,21 +527,32 @@
           },
           context,
         })
-        : mount(DiffInlineCommentComposer, {
-          target,
-          props: {
-            runtime,
-            range: metadata.range,
-            body: composerBody,
-            onbodychange: (body) => {
-              if (composerRange && rangeKey(composerRange) === rangeKey(metadata.range)) {
-                composerBody = body;
-              }
-            },
-            onclose: closeComposer,
-          },
-          context,
-        });
+        : mountComposer(target, context, metadata.range);
+  }
+
+  function mountComposer(
+    target: HTMLElement,
+    context: Map<unknown, unknown>,
+    range: DiffReviewLineRange,
+  ): object {
+    // A save can finish after this file has unmounted, so keep the key it started with.
+    const draftKey = lineDraftKey;
+    return mount(DiffInlineCommentComposer, {
+      target,
+      props: {
+        runtime,
+        range,
+        body: composerBody,
+        onbodychange: (body: string) => {
+          if (composerRange && rangeKey(composerRange) === rangeKey(range)) {
+            composerBody = body;
+            writePRLineDraft(draftKey, { range, body });
+          }
+        },
+        onclose: () => discardComposer(draftKey, range),
+      },
+      context,
+    });
   }
 
   function renderUnknownAnnotation(annotation: DiffLineAnnotation<unknown>): HTMLElement {
@@ -572,22 +585,29 @@
     detailStore.replyToDiscussion(owner, name, number, thread.id, body, callbacks);
   }
 
-  function closeComposer(): void {
+  // Keeps the unsent text; only Cancel or a saved comment discards it.
+  function hideComposer(): void {
     composerRange = null;
-    composerBody = "";
     selectedRange = null;
+  }
+
+  function discardComposer(draftKey: string | undefined, range: DiffReviewLineRange): void {
+    writePRLineDraft(draftKey, { range, body: "" });
+    composerBody = "";
+    hideComposer();
   }
 
   let reviewContextKey = "";
   $effect(() => {
     const nextKey = reviewEnabled && diffHeadSHA
-      ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}`
+      ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}:${lineDraftKey ?? ""}`
       : "";
     if (nextKey !== reviewContextKey) {
       reviewContextKey = nextKey;
-      composerRange = null;
-      composerBody = "";
-      selectedRange = null;
+      const saved = nextKey ? readPRLineDraft(lineDraftKey) : undefined;
+      composerRange = saved?.range ?? null;
+      composerBody = saved?.body ?? "";
+      selectedRange = saved ? untrack(() => selectedRangeForDraftComment(saved.range)) : null;
     }
   });
 

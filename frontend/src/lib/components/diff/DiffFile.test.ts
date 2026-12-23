@@ -289,7 +289,8 @@ function renderDiffFile(
     owner?: string;
     draftComments?: DiffReviewDraftComment[];
     reviewThreads?: ReviewThread[];
-    createComment?: (body: string, range: DiffReviewLineRange) => Promise<boolean>;
+    createComment?: (body: string, range: DiffReviewLineRange, callbacks: MutationCallbacks) => void;
+    lineDraftKey?: string;
     canReplyToThreads?: boolean;
     viewMode?: "unified" | "split";
     loadFilePreview?: LoadFilePreview;
@@ -311,7 +312,7 @@ function renderDiffFile(
     getComments: () => options.draftComments ?? [],
     isSubmitting: () => false,
     getError: () => null,
-    createComment: options.createComment ?? (() => Promise.resolve(true)),
+    createComment: options.createComment ?? (() => {}),
     deleteComment: () => Promise.resolve(true),
     editComment: () => Promise.resolve(true),
     setCommentEditState: vi.fn(),
@@ -349,6 +350,9 @@ function renderDiffFile(
       }),
       ...(options.reviewThreads !== undefined && {
         reviewThreads: options.reviewThreads,
+      }),
+      ...(options.lineDraftKey !== undefined && {
+        lineDraftKey: options.lineDraftKey,
       }),
     },
     context: new Map([
@@ -888,6 +892,37 @@ describe("DiffFile", () => {
     expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
     expect(selectedPierreLines()).toHaveLength(0);
   });
+
+  it.each(["Cancel", "Add comment"])(
+    "keeps an unsent line comment and its range across remounts until %s",
+    async (action) => {
+      const options = {
+        reviewEnabled: true,
+        diffHeadSHA: "diff-head",
+        lineDraftKey: `line-draft-${action}`,
+        createComment: (_body: string, _range: DiffReviewLineRange, callbacks: MutationCallbacks) =>
+          callbacks.onSuccess?.(),
+      };
+      renderDiffFile(makeFile(), options);
+      await clickLineCommentButton(2, "right");
+      await fireEvent.input(screen.getByPlaceholderText("Leave a comment"), {
+        target: { value: "please guard this" },
+      });
+
+      cleanup();
+      renderDiffFile(makeFile(), options);
+
+      const restored = await screen.findByPlaceholderText<HTMLTextAreaElement>("Leave a comment");
+      expect(restored.value).toBe("please guard this");
+      await waitFor(() => expect(selectedPierreLines()).toHaveLength(4));
+
+      await fireEvent.click(screen.getByText(action));
+      cleanup();
+      renderDiffFile(makeFile(), options);
+      await expectPierreDiffText(/new line/);
+      expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+    },
+  );
 
   it("keeps the final line visible when opening an inline composer", async () => {
     renderDiffFile(makeAddedConfigFile(), {

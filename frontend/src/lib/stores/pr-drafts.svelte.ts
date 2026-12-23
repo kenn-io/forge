@@ -1,6 +1,7 @@
 import { Drafts, draftKey } from "@kenn-io/kit-ui";
 import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "../api/provider-routes.js";
 import { repositoryKeyString } from "../api/repository-key.js";
+import type { DiffReviewLineRange } from "./diff-review-draft.svelte.js";
 
 const drafts = new Drafts("forge-pull-request");
 
@@ -29,6 +30,23 @@ export function readPRDraft(key: string | undefined): string | undefined {
 
 export function writePRDraft(key: string | undefined, value: string): void {
   if (key) drafts.set(key, JSON.stringify(value));
+}
+
+export interface PRLineDraft {
+  range: DiffReviewLineRange;
+  body: string;
+}
+
+export function readPRLineDraft(key: string | undefined): PRLineDraft | undefined {
+  const value = readPRDraft(key);
+  return value === undefined ? undefined : (JSON.parse(value) as PRLineDraft);
+}
+
+// An empty body removes the draft, so a blank composer is never restored.
+export function writePRLineDraft(key: string | undefined, draft: PRLineDraft): void {
+  if (!key) return;
+  if (draft.body) writePRDraft(key, JSON.stringify(draft));
+  else drafts.discard(key);
 }
 
 export function takePRDraft(key: string | undefined): string | undefined {

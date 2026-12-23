@@ -73,7 +73,7 @@
     type ReviewThread,
   } from "../diff/review-thread-context.js";
   import { authorName } from "../../utils/author-name.js";
-  import { canonicalProvider } from "../../api/provider-routes.js";
+  import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
   interface Props {
@@ -1082,7 +1082,7 @@
   }
 
   function eventAuthor(event: PREvent | IssueEvent): string {
-    return authorName(event, provider ? { provider, platform_host: platformHost } : undefined);
+    return authorName(event, provider ? { provider, platform_host: resolvedPlatformHost(provider, platformHost) } : undefined);
   }
 
   function eventAttribution(event: PREvent | IssueEvent): string {

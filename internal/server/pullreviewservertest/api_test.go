@@ -2248,12 +2248,19 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 	mr.AuthorDisplayName = "Old name"
 	_, err = database.UpsertMergeRequest(ctx, mr)
 	require.NoError(err)
-	for _, target := range []string{"/api/v1/pulls", basePath} {
-		rr := testutil.DoJSON(t, srv, http.MethodGet, target, nil)
-		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-		assert.Contains(rr.Body.String(), `"AuthorDisplayName":"Cat Ruiz"`)
-		assert.Contains(rr.Body.String(), `"Author":"{22222222-2222-4222-8222-222222222222}"`)
+	listRR := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls", nil)
+	require.Equal(http.StatusOK, listRR.Code, listRR.Body.String())
+	assert.Contains(listRR.Body.String(), `"AuthorDisplayName":"Cat Ruiz"`)
+	assert.Contains(listRR.Body.String(), `"Author":"{22222222-2222-4222-8222-222222222222}"`)
+
+	detailRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
+	require.Equal(http.StatusOK, detailRR.Code, detailRR.Body.String())
+	var pull struct {
+		MergeRequest struct{ Author, AuthorDisplayName string } `json:"merge_request"`
 	}
+	require.NoError(json.Unmarshal(detailRR.Body.Bytes(), &pull))
+	assert.Equal("Cat Ruiz", pull.MergeRequest.AuthorDisplayName)
+	assert.Equal(sent[0].Author, pull.MergeRequest.Author)
 }
 
 func setupActualGitLabReviewServer(

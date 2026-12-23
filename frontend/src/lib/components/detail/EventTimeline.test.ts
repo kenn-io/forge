@@ -1794,6 +1794,21 @@ describe("EventTimeline", () => {
     expect(screen.getByText("Dismissed")).toBeTruthy();
   });
 
+  it("shows a dismissed review's verdict above its text", () => {
+    renderTimeline({
+      props: {
+        events: [
+          makeEvent({ ID: 2, EventType: "review", Author: "cat", Body: "Looks good to me.", Summary: "DISMISSED" }),
+          makeEvent({ ID: 1, EventType: "review", Author: "dana", Body: "One question.", Summary: "COMMENTED" }),
+        ],
+      },
+    });
+
+    expect(screen.getByText("Dismissed")).toBeTruthy();
+    expect(screen.getByText("Looks good to me.")).toBeTruthy();
+    expect(screen.queryByText("Commented")).toBeNull();
+  });
+
   it("renders compact review verdicts and review comment context", () => {
     const { container } = renderTimeline({
       props: {

@@ -2301,7 +2301,7 @@
             {/snippet}
             {#if event.Summary && (event.EventType === "commit" || event.EventType === "force_push")}
               <p class="event-summary">{event.Summary}</p>
-            {:else if event.EventType === "review" && !event.Body.trim() && reviewVerdictLabel(event.Summary)}
+            {:else if event.EventType === "review" && (!event.Body.trim() || event.Summary.toUpperCase() !== "COMMENTED") && reviewVerdictLabel(event.Summary)}
               <p class="event-summary">{reviewVerdictLabel(event.Summary)}</p>
             {/if}
             {#if hiddenState}

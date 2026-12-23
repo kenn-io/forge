@@ -949,6 +949,9 @@ func (a *ACP) wait() {
 	// A failed in-flight prompt may end the record first; a turn the agent
 	// started itself has no prompt response to end it.
 	a.endTurnRecordLocked("", errors.New(acpExitedDuringTurn))
+	if a.state.Busy || a.agentTurn {
+		a.turnCompleted = false
+	}
 	a.state.Busy = false
 	a.state.Stopping = false
 	a.clearPendingLocked()

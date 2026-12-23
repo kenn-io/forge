@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/agentactivity"
 )
 
 func readSavedSession(t *testing.T, path string) acpSavedSession {
@@ -353,6 +355,44 @@ func TestACPAgentExitEndsTheRunningTurnRecord(t *testing.T) {
 		require.Len(t, state.Turns, 1)
 		assert.Equal(t, "agent process exited during the turn", state.Turns[0].Error)
 		assert.NotEmpty(t, state.Turns[0].EndedAt)
+	}
+}
+
+// A turn that fails, or whose agent dies, must not report Done, even after an
+// earlier turn finished.
+func TestACPDeadTurnDoesNotReportDone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		die  func(*ACP)
+	}{
+		{"failed prompt", func(agent *ACP) {
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			agent.endTurnLocked("", errors.New("agent failed"))
+		}},
+		{"exit during a prompt turn", func(agent *ACP) {
+			agent.mu.Lock()
+			agent.state.Busy = true
+			agent.mu.Unlock()
+			assert.NoError(t, agent.cmd.Process.Kill())
+			<-agent.Done()
+		}},
+		{"exit during the agent's own turn", func(agent *ACP) {
+			agent.mu.Lock()
+			agent.agentTurn = true
+			agent.mu.Unlock()
+			assert.NoError(t, agent.cmd.Process.Kill())
+			<-agent.Done()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := newInProcessChat(t).start(nil)
+			agent.mu.Lock()
+			agent.turnCompleted = true
+			agent.mu.Unlock()
+			tc.die(agent)
+			assert.Equal(t, agentactivity.StateIdle, acpActivity(agent))
+		})
 	}
 }
 

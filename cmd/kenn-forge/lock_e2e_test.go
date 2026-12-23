@@ -14,7 +14,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -29,62 +28,6 @@ import (
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 )
-
-var (
-	forgeBuildDir   string // Owned and removed by TestMain.
-	forgeBuildMu    sync.Mutex
-	forgeBuildCache = make(map[string]struct {
-		path string
-		err  error
-	})
-)
-
-// buildForge uses buildForgeWithLDFlags to share the default test binary.
-func buildForge(t *testing.T) string {
-	t.Helper()
-	return buildForgeWithLDFlags(t, "")
-}
-
-func buildForgeVersion(t *testing.T, runtimeVersion string) string {
-	t.Helper()
-	ldflags := ""
-	if runtimeVersion != "" {
-		ldflags = "-X main.version=" + runtimeVersion
-	}
-	return buildForgeWithLDFlags(t, ldflags)
-}
-
-func buildForgeWithLDFlags(t *testing.T, ldflags string) string {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("test builds and launches a real kenn-forge daemon")
-	}
-	forgeBuildMu.Lock()
-	defer forgeBuildMu.Unlock()
-	build, ok := forgeBuildCache[ldflags]
-	if !ok {
-		binDir, err := os.MkdirTemp(forgeBuildDir, "forge-")
-		build.err = err
-		if err == nil {
-			build.path = filepath.Join(binDir, "kenn-forge")
-			if runtime.GOOS == "windows" {
-				build.path += ".exe"
-			}
-			args := []string{"build", "-o", build.path}
-			if ldflags != "" {
-				args = append(args, "-ldflags="+ldflags)
-			}
-			args = append(args, ".")
-			cmd := procutil.Command("go", args...)
-			cmd.Stdout = os.Stderr
-			cmd.Stderr = os.Stderr
-			build.err = cmd.Run()
-		}
-		forgeBuildCache[ldflags] = build
-	}
-	require.NoError(t, build.err, "go build ./cmd/kenn-forge")
-	return build.path
-}
 
 func runDaemonLifecycle(bin string, args ...string) (string, string, error) {
 	cmd := procutil.Command(bin, append([]string{"daemon"}, args...)...)
@@ -224,7 +167,7 @@ func (f *daemonLifecycleFixture) writeUnauthenticatedRuntime(
 // replace the verified runtime instead of reusing it.
 func TestStartBackgroundSerializesAndReusesCompatibleRuntime(t *testing.T) {
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
@@ -291,9 +234,7 @@ func TestDaemonStartSerializesConfigMoveBeforeRuntimePublicationE2E(t *testing.T
 	root := t.TempDir()
 	gatePath := filepath.Join(root, "runtime-publish-gate")
 	require.NoError(os.WriteFile(gatePath, []byte("hold\n"), 0o600))
-	bin := buildForgeWithLDFlags(
-		t, fmt.Sprintf(`-X "main.runtimePublishGatePath=%s"`, gatePath),
-	)
+	bin := forgeProgram(t, programSettings{PublishGatePath: gatePath})
 
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -360,10 +301,9 @@ func TestDaemonStartReusesForegroundDuringStartupE2E(t *testing.T) {
 	readinessGatePath := filepath.Join(gateDir, "background-readiness-gate")
 	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
 	require.NoError(os.WriteFile(readinessGatePath, []byte("hold\n"), 0o600))
-	bin := buildForgeWithLDFlags(t, fmt.Sprintf(
-		"-X main.runtimeServeGatePath=%s -X main.backgroundReadinessGatePath=%s",
-		serveGatePath, readinessGatePath,
-	))
+	bin := forgeProgram(t, programSettings{
+		ServeGatePath: serveGatePath, ReadinessGatePath: readinessGatePath,
+	})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
@@ -445,10 +385,9 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 	readinessGatePath := filepath.Join(gateDir, "background-readiness-gate")
 	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
 	require.NoError(os.WriteFile(readinessGatePath, []byte("hold\n"), 0o600))
-	bin := buildForgeWithLDFlags(t, fmt.Sprintf(
-		"-X main.runtimeServeGatePath=%s -X main.backgroundReadinessGatePath=%s",
-		serveGatePath, readinessGatePath,
-	))
+	bin := forgeProgram(t, programSettings{
+		ServeGatePath: serveGatePath, ReadinessGatePath: readinessGatePath,
+	})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
@@ -489,7 +428,7 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 func TestDaemonStartPreservesUnauthenticatedLiveRuntimeE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
 
@@ -520,7 +459,7 @@ func TestDaemonStartPreservesUnauthenticatedLiveRuntimeE2E(t *testing.T) {
 func TestForegroundAndBackgroundStartShareAuthToken(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	require.NoError(os.Chmod(root, 0o700))
 	dataDir := filepath.Join(root, "data")
@@ -585,7 +524,7 @@ func TestForegroundAndBackgroundStartShareAuthToken(t *testing.T) {
 func TestStartBackgroundReportsConfiguredBasePath(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	runtimeDir := filepath.Join(root, "config-home")
@@ -629,8 +568,8 @@ func TestStartBackgroundReportsConfiguredBasePath(t *testing.T) {
 func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	oldBin := buildForgeVersion(t, "v-old")
-	newBin := buildForgeVersion(t, "v-new")
+	oldBin := forgeProgram(t, programSettings{Version: "v-old"})
+	newBin := forgeProgram(t, programSettings{Version: "v-new"})
 	fixture := newDaemonLifecycleFixture(t, oldBin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
@@ -699,7 +638,7 @@ func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
 func TestDaemonStatusAndStopSurviveInvalidConfigE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
 
@@ -722,7 +661,7 @@ func TestDaemonStatusAndStopSurviveInvalidConfigE2E(t *testing.T) {
 }
 
 func TestDaemonStopWaitsForLongGracefulShutdownE2E(t *testing.T) {
-	bin := buildForgeWithLDFlags(t, "-X main.runtimeShutdownDelay=16s")
+	bin := forgeProgram(t, programSettings{ShutdownDelay: "16s"})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
@@ -739,7 +678,7 @@ func TestDaemonStopWaitsForLongGracefulShutdownE2E(t *testing.T) {
 func TestDaemonRestartReplacesRuntimeAfterConfiguredDataDirectoryChangesE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	firstDataDir := fixture.dataDir("first-data")
 	secondDataDir := fixture.dataDir("second-data")
 	fixture.writeConfig(firstDataDir)
@@ -761,7 +700,7 @@ func TestDaemonRestartReplacesRuntimeAfterConfiguredDataDirectoryChangesE2E(t *t
 }
 
 func TestDaemonRestartTreatsConfigAliasesAsSameIdentityE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	aliases := []struct {
 		name  string
 		build func(*testing.T, *daemonLifecycleFixture) string
@@ -834,7 +773,7 @@ func TestDaemonRestartTreatsConfigAliasesAsSameIdentityE2E(t *testing.T) {
 func TestDaemonLifecycleTreatsDataDirectoryCaseAliasesAsSameIdentityE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	dataDir := fixture.dataDir("DataDir")
 	caseAlias := filepath.Join(fixture.root, "datadir")
 	if _, err := os.Stat(caseAlias); os.IsNotExist(err) {
@@ -869,7 +808,7 @@ func TestDaemonLifecycleTreatsDataDirectoryCaseAliasesAsSameIdentityE2E(t *testi
 func TestDaemonStartRejectsRuntimeAfterConfiguredDataDirectoryChangesE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	firstDataDir := fixture.dataDir("first-data")
 	secondDataDir := fixture.dataDir("second-data")
 	fixture.writeConfig(firstDataDir)
@@ -890,7 +829,7 @@ func TestDaemonStartRejectsRuntimeAfterConfiguredDataDirectoryChangesE2E(t *test
 }
 
 func TestDaemonStartDiscardsUnauthenticatedRuntimeE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	tests := []struct {
 		name        string
 		sameDataDir bool
@@ -936,7 +875,7 @@ func TestDaemonStartDiscardsUnauthenticatedRuntimeE2E(t *testing.T) {
 func TestDaemonStatusDiscardsUnauthenticatedConfigRuntimeE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	configuredDataDir := fixture.dataDir("configured-data")
 	staleDataDir := fixture.dataDir("stale-data")
 	fixture.writeConfig(configuredDataDir)
@@ -951,7 +890,7 @@ func TestDaemonStatusDiscardsUnauthenticatedConfigRuntimeE2E(t *testing.T) {
 }
 
 func TestDaemonRestartDiscardsShadowedUnauthenticatedRuntimeE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	for _, deletedDataDir := range []bool{false, true} {
 		name := "same-data-dir"
 		if deletedDataDir {
@@ -1001,7 +940,7 @@ func TestDaemonRestartDiscardsShadowedUnauthenticatedRuntimeE2E(t *testing.T) {
 
 func TestDaemonLifecycleCreatesRuntimeStoreForExplicitConfigE2E(t *testing.T) {
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	homeDir := filepath.Join(root, "home")
 	runtimeDir := filepath.Join(homeDir, ".kenn", "forge")
@@ -1039,7 +978,7 @@ func TestDaemonLifecycleCreatesRuntimeStoreForExplicitConfigE2E(t *testing.T) {
 func TestDaemonStartMigratesLegacyDefaultThroughSymlinkedHomeE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	realHome := filepath.Join(root, "real-home")
 	homeAlias := filepath.Join(root, "home")
@@ -1085,7 +1024,7 @@ base_path = "/legacy/"
 func TestDaemonStatusAndStopFindRuntimeAfterConfiguredDataDirectoryChangesE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	firstDataDir := fixture.dataDir("first-data")
 	secondDataDir := fixture.dataDir("second-data")
 	fixture.writeConfig(firstDataDir)
@@ -1113,7 +1052,7 @@ func TestDaemonStatusAndStopFindRuntimeAfterConfiguredDataDirectoryChangesE2E(t 
 func TestDaemonRestartRejectsForgedConfigRedirectToAnotherRuntimeE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -1157,7 +1096,7 @@ func TestDaemonRestartRejectsForgedConfigRedirectToAnotherRuntimeE2E(t *testing.
 func TestDaemonRestartIgnoresUnrelatedLegacyRuntimeE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -1205,7 +1144,7 @@ func TestDaemonRestartIgnoresUnrelatedLegacyRuntimeE2E(t *testing.T) {
 func TestDaemonStartReportsChildStartupFailureE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(err)
 	t.Cleanup(func() { _ = occupied.Close() })
@@ -1222,7 +1161,7 @@ func TestDaemonStartReportsChildStartupFailureE2E(t *testing.T) {
 func TestDaemonRestartRejectsMovedLegacyRuntimeE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -1260,7 +1199,7 @@ func TestDaemonRestartRejectsMovedLegacyRuntimeE2E(t *testing.T) {
 func TestDetachedServeRejectsChangedDataDirectoryE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "configured-data")
 	expectedDataDir := filepath.Join(root, "locked-data")
@@ -1351,7 +1290,7 @@ func installFailingGitHubCLI(t *testing.T) {
 func TestStartupLockCollisionAndStatus(t *testing.T) {
 	require := require.New(t)
 
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))

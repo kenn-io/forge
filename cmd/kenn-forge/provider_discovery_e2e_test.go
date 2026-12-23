@@ -19,7 +19,7 @@ import (
 )
 
 func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	started := make(chan struct{})
 	var attempts atomic.Int32

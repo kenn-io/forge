@@ -298,8 +298,11 @@ func worklistHandledMarksTx(
 	return marks, nil
 }
 
+// Match strings.TrimSpace's Unicode White_Space set in SQLite.
+const worklistWhitespace = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
 const worklistPRReplySQL = `(e.event_type IN ('issue_comment', 'review_comment') OR
-    (e.event_type = 'review' AND trim(e.body, char(32, 9, 10, 13)) <> ''))`
+    (e.event_type = 'review' AND trim(e.body, '` + worklistWhitespace + `') <> ''))`
 
 func insertWorklistItemTx(
 	ctx context.Context, tx *sql.Tx, worklistID int64, position int,

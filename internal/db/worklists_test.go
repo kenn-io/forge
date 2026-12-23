@@ -1052,6 +1052,7 @@ func TestWorklistCountsReviewCommentsSinceSnapshot(t *testing.T) {
 				{MergeRequestID: id, EventType: "review_comment", Body: "For clarity", CreatedAt: later, DedupeKey: "reply"},
 				{MergeRequestID: id, EventType: "review", Body: "Looks good", CreatedAt: later, DedupeKey: "followup"},
 				{MergeRequestID: id, EventType: "review", Body: " \t\r\n", CreatedAt: later, DedupeKey: "blank"},
+				{MergeRequestID: id, EventType: "review", Body: "\u00a0", CreatedAt: later, DedupeKey: "nonbreaking-space"},
 			}))
 			detail, err := d.GetWorklist(ctx, put.ID, nil)
 			require.NoError(err)

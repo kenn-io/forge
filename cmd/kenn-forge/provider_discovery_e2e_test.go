@@ -31,7 +31,8 @@ func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
 			if attempt == 1 {
 				close(started)
 			}
-			if attempt <= 6 {
+			// Two rounds show that startup keeps retrying. Each waits a real second.
+			if attempt <= 2 {
 				w.Header().Set("Retry-After", "1")
 				w.WriteHeader(http.StatusTooManyRequests)
 				return

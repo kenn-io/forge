@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,7 +36,8 @@ const (
 	admissionPrefix       = "admission."
 	admissionLockName     = "lock"
 	admissionClosedName   = "closed"
-	wrapperExecutableName = "tmux-wrapper"
+	wrapperScriptName     = "tmux-wrapper"
+	wrapperExecutableName = "tmux-admission"
 	wrapperMetadataName   = "wrapper.json"
 )
 
@@ -289,9 +291,13 @@ func (o *Owner) register(tmuxPath string) ([]string, registeredServer, error) {
 	); err != nil {
 		return nil, registeredServer{}, fmt.Errorf("write tmux test wrapper metadata: %w", err)
 	}
-	wrapperPath := filepath.Join(serverDir, wrapperExecutableName)
-	if err := os.Symlink(executable, wrapperPath); err != nil {
+	admissionPath := filepath.Join(serverDir, wrapperExecutableName)
+	if err := os.Symlink(executable, admissionPath); err != nil {
 		return nil, registeredServer{}, fmt.Errorf("link tmux test wrapper: %w", err)
+	}
+	wrapperPath := filepath.Join(serverDir, wrapperScriptName)
+	if err := writeWrapperScript(wrapperPath, tmuxPath, admissionPath); err != nil {
+		return nil, registeredServer{}, fmt.Errorf("write tmux test wrapper: %w", err)
 	}
 	server := registeredServer{tmuxPath: tmuxPath, socket: socket}
 	o.servers[socket] = server
@@ -299,8 +305,30 @@ func (o *Owner) register(tmuxPath string) ([]string, registeredServer, error) {
 	return []string{wrapperPath, "-f", "/dev/null", "-S", socket}, server, nil
 }
 
-// CommandWrapperExitCode runs a private tmux command when the current test
-// binary was invoked through an Owner command wrapper.
+// writeWrapperScript writes the command that tests run as tmux. Only
+// new-session needs this test binary, which records the startup so cleanup can
+// wait for it. Starting the binary for every tmux call would cost about 100 ms
+// each under the race detector.
+func writeWrapperScript(path, tmuxPath, admissionPath string) error {
+	script := fmt.Sprintf(`#!/bin/sh
+for arg do
+	if [ "$arg" = new-session ]; then exec %s "$@"; fi
+done
+exec %s "$@"
+`, shellQuote(admissionPath), shellQuote(tmuxPath))
+	// A process forked while the script is open for writing would inherit it,
+	// and running the script would fail with "text file busy".
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, []byte(script), 0o700)
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// CommandWrapperExitCode runs a private tmux command when the wrapper script
+// handed it to the current test binary.
 func CommandWrapperExitCode() (int, bool) {
 	if code, ok := ownerReaperExitCode(); ok {
 		return code, true

@@ -333,11 +333,36 @@ func parseRepoBrowserTreeRecord(record []byte) (RepoBrowserTreeEntry, bool) {
 	if fields[3] != "-" {
 		size, _ = strconv.ParseInt(fields[3], 10, 64)
 	}
-	return RepoBrowserTreeEntry{
+	entry := RepoBrowserTreeEntry{
 		Path: string(pathBytes),
 		Type: fields[1],
 		Size: size,
-	}, true
+	}
+	if !utf8.Valid(pathBytes) {
+		entry.Path = unavailableRepoBrowserPath(pathBytes)
+		entry.Type = repoBrowserUnavailableEntry
+	}
+	return entry, true
+}
+
+// repoBrowserUnavailableEntry is the type of any entry whose name JSON cannot carry.
+const repoBrowserUnavailableEntry = "unavailable"
+
+// unavailableRepoBrowserPath spells each byte that is not UTF-8 as NUL and \xNN.
+// Git paths never contain NUL and cleanRepoBrowserPath refuses it, so the result
+// is unique to its raw name and cannot open another file at any ref.
+func unavailableRepoBrowserPath(raw []byte) string {
+	var out strings.Builder
+	for len(raw) > 0 {
+		r, size := utf8.DecodeRune(raw)
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&out, "\x00\\x%02X", raw[0])
+		} else {
+			out.Write(raw[:size])
+		}
+		raw = raw[size:]
+	}
+	return out.String()
 }
 
 func SortRepoBrowserTree(entries []RepoBrowserTreeEntry) {

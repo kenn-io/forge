@@ -27,6 +27,7 @@ export interface TaskItem {
   checkboxColumn: number;
   // Text before the item's own list marker.
   indent: string;
+  depth: number;
 }
 
 function lineBreakCount(raw: string): number {
@@ -50,22 +51,16 @@ function holdsHtmlBlock(token: Tokens.Generic): boolean {
 // item text per source line, so line numbers survive nesting even though the
 // indentation does not. Blockquotes are not entered: the renderer leaves
 // their checkboxes disabled and gives them no index.
-function collectTasks(
-  tokens: Tokens.Generic[],
-  startLine: number,
-  lines: string[],
-  { tasks, htmlLines }: TaskSource,
-  inItem = false,
-): void {
-  let line = startLine;
+function collectTasks(tokens: Tokens.Generic[], line: number, lines: string[], parsed: TaskSource, depth = 0): void {
   for (const token of tokens) {
     if (token.type === "list") {
       let itemLine = line;
       for (const item of (token as Tokens.List).items) {
         if (item.task) {
           const [, prefix, indent, mark] = lines[itemLine]!.match(TASK_LINE)!;
-          tasks.push({
-            index: tasks.length,
+          parsed.tasks.push({
+            index: parsed.tasks.length,
+            depth,
             checked: mark !== " ",
             line: itemLine,
             endLine: itemLine + lineBreakCount(item.raw.trimEnd()) + 1,
@@ -73,11 +68,11 @@ function collectTasks(
             indent: indent!,
           });
         }
-        collectTasks(item.tokens, itemLine, lines, { tasks, htmlLines }, true);
+        collectTasks(item.tokens, itemLine, lines, parsed, depth + 1);
         itemLine += lineBreakCount(item.raw);
       }
-    } else if (inItem && (COMMENT_MARKER.test(token.raw) || holdsHtmlBlock(token))) {
-      htmlLines.push(line);
+    } else if (depth > 0 && (COMMENT_MARKER.test(token.raw) || holdsHtmlBlock(token))) {
+      parsed.htmlLines.push(line);
     }
     line += lineBreakCount(token.raw);
   }
@@ -106,43 +101,41 @@ function taskLineOwners(tasks: TaskItem[], lineCount: number): (number | undefin
 }
 
 // Returns a new source string with the Nth task-list item moved to
-// the position currently occupied by the Mth task-list item. The
+// the position currently occupied by the Mth task-list item, or to
+// the specified side of that item for a drag and drop. The
 // moved item carries its continuation lines and nested sub-tasks
 // with it. The source is returned unchanged when either index is out
 // of range, when they're equal, when an item in the way holds HTML, or
 // when the move would change which task some other text belongs to.
-export function moveTaskListItem(source: string, fromIndex: number, toIndex: number): string {
+export function moveTaskListItem(
+  source: string,
+  fromIndex: number,
+  toIndex: number,
+  side?: "before" | "after",
+): string {
   const { tasks, htmlLines } = parseTasks(source);
   const from = tasks[fromIndex];
   const to = tasks[toIndex];
-  if (!from || !to) return source;
-  // Refuse cross-hierarchy moves: dropping a nested item onto a
-  // top-level sibling (or vice versa) would silently change the
-  // markdown structure — the moved block keeps its original indent
-  // and would reparent or orphan itself. Only same-indent moves
-  // (true siblings under the same parent list) are allowed. An item
-  // that shares its line with an outer bullet cannot move alone.
-  if (from.indent !== to.indent || from.indent.trim() !== "") return source;
-  // Refuse no-ops: dragging a task onto something inside its own
-  // block would either be a no-op or self-overlap, both of which we
-  // pass through unchanged.
-  if (to.line >= from.line && to.line < from.endLine) return source;
+  if (!from || !to || from === to) return source;
+  // Keep the nesting level and refuse tasks that share an outer bullet.
+  if (from.depth !== to.depth || from.indent !== to.indent || from.indent.trim() !== "") return source;
+  const insertAfter = side ? side === "after" : from.line < to.line;
+  const boundary = insertAfter ? to.endLine : to.line;
 
   // Marked and the providers disagree about where an item with a comment or
   // an HTML block ends, so a move past one could land inside the comment or
   // take text the provider shows outside the item.
-  const firstLine = Math.min(from.line, to.line);
-  const endLine = Math.max(from.endLine, to.endLine);
+  const firstLine = Math.min(from.line, boundary);
+  const endLine = Math.max(from.endLine, boundary);
   if (htmlLines.some((line) => line >= firstLine && line < endLine)) return source;
 
   const lines = source.split(LINE_BREAK);
+  const gap = boundary > from.line ? lines.slice(from.endLine, boundary) : lines.slice(boundary, from.line);
+  if (gap.every((line) => line.trim() === "")) return source;
   const original = lines.map((_, i) => i);
   const moved = original.slice(from.line, from.endLine);
   const rest = [...original.slice(0, from.line), ...original.slice(from.endLine)];
-  // Where to insert depends on direction: moving down lands the block
-  // where the target block ended (minus the removed block's length);
-  // moving up lands it where the target block started.
-  const insertAt = from.line < to.line ? to.endLine - moved.length : to.line;
+  const insertAt = boundary > from.line ? boundary - moved.length : boundary;
   const order = [...rest.slice(0, insertAt), ...moved, ...rest.slice(insertAt)];
   const result = joinLines(
     order.map((line) => lines[line]!),

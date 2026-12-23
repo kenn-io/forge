@@ -441,28 +441,53 @@ describe("DiffFile", () => {
     });
   });
 
-  it("shows a loading state before viewport-gated Pierre rendering starts", async () => {
+  function controlIntersections(): { report: (isIntersecting: boolean) => void; restore: () => void } {
     const visibleObserver = (globalThis as GlobalWithIO).IntersectionObserver;
-    class PendingIntersectionObserverStub {
-      root: Element | null = null;
-      rootMargin = "";
-      thresholds: readonly number[] = [];
-      observe(): void {}
+    let report = (_isIntersecting: boolean): void => {};
+    (globalThis as GlobalWithIO).IntersectionObserver = class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element): void {
+        report = (isIntersecting) =>
+          this.callback(
+            [{ isIntersecting, target } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+      }
       unobserve(): void {}
       disconnect(): void {}
       takeRecords(): IntersectionObserverEntry[] {
         return [];
       }
-    }
-    (globalThis as GlobalWithIO).IntersectionObserver = PendingIntersectionObserverStub;
+    };
+    return {
+      report: (isIntersecting) => report(isIntersecting),
+      restore: () => {
+        (globalThis as GlobalWithIO).IntersectionObserver = visibleObserver;
+      },
+    };
+  }
 
+  function reservedBody(): HTMLElement {
+    return document.querySelector<HTMLElement>(".text-diff")!;
+  }
+
+  it("reserves a far file's height and draws it only once it comes near", async () => {
+    const observer = controlIntersections();
     try {
       renderDiffFile(makeFile());
 
-      expect(screen.getByRole("status", { name: "Loading diff" })).toBeTruthy();
-      expect(document.querySelector(".kit-pierre-diff__container--pending")).toBeTruthy();
+      expect(document.querySelector(".kit-pierre-diff")).toBeNull();
+      expect(reservedBody().style.minHeight).toBe("76px");
+
+      observer.report(true);
+      await expectPierreDiffText(/old linenew line/);
+      const host = document.querySelector(".kit-pierre-diff__container");
+
+      observer.report(false);
+      await Promise.resolve();
+      expect(document.querySelector(".kit-pierre-diff__container")).toBe(host);
     } finally {
-      (globalThis as GlobalWithIO).IntersectionObserver = visibleObserver;
+      observer.restore();
     }
   });
 
@@ -888,6 +913,22 @@ describe("DiffFile", () => {
 
     expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
     expect(selectedPierreLines()).toHaveLength(0);
+  });
+
+  it("submits indented code from the inline composer as written", async () => {
+    const createComment = vi.fn(() => Promise.resolve(true));
+    renderDiffFile(makeFile(), { reviewEnabled: true, diffHeadSHA: "diff-head", createComment });
+
+    await clickLineCommentButton(2, "right");
+    const textarea = screen.getByPlaceholderText("Leave a comment");
+    await fireEvent.input(textarea, { target: { value: "    # Enable tracing\n    trace = true" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+
+    expect(createComment).toHaveBeenCalledWith(
+      "    # Enable tracing\n    trace = true",
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it("keeps the final line visible when opening an inline composer", async () => {

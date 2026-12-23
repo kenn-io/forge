@@ -2047,6 +2047,64 @@ func TestAPIReviewDraftKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
 	assert.Equal(want, published)
 }
 
+func TestAPIReviewDraftKeepsIndentedCodeAndDropsBlankText(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	caps := platform.Capabilities{
+		ReadRepositories:       true,
+		ReadMergeRequests:      true,
+		ReadIssues:             true,
+		ReviewDraftMutation:    true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+	}
+	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
+	repo, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com", RepoPath: "group/project",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	require.NoError(database.UpdateDiffSHAs(t.Context(), repo.ID, 7, "abc123", "def456", "merge-base"))
+
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	comment := func(body string) map[string]any {
+		return map[string]any{
+			"body": body,
+			"range": map[string]any{
+				"path": "main.go", "side": "right", "line": 1, "new_line": 1,
+				"line_type": "add", "diff_head_sha": "abc123",
+			},
+		}
+	}
+	const created, edited = "    # Enable tracing\n    trace = true", "    trace = false\n"
+	var ids []string
+	for range 2 {
+		createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment(created))
+		require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+		var saved struct {
+			ID string `json:"id"`
+		}
+		require.NoError(json.NewDecoder(createRR.Body).Decode(&saved))
+		ids = append(ids, saved.ID)
+	}
+	editRR := testutil.DoJSON(t, srv, http.MethodPatch, basePath+"/comments/"+ids[1], comment(edited))
+	require.Equal(http.StatusOK, editRR.Code, editRR.Body.String())
+	blankCreateRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment(" \n\t"))
+	assert.Equal(http.StatusBadRequest, blankCreateRR.Code, blankCreateRR.Body.String())
+	blankEditRR := testutil.DoJSON(t, srv, http.MethodPatch, basePath+"/comments/"+ids[0], comment(" \n\t"))
+	assert.Equal(http.StatusBadRequest, blankEditRR.Code, blankEditRR.Body.String())
+
+	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
+		"action": "comment", "body": " \n\t",
+	})
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+	require.Len(provider.PublishedReviews, 1)
+	published := provider.PublishedReviews[0]
+	assert.Empty(published.Body)
+	require.Len(published.Comments, 2)
+	assert.Equal([]string{created, edited}, []string{published.Comments[0].Body, published.Comments[1].Body})
+}
+
 func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -2082,12 +2140,12 @@ func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 	assert.Equal(http.StatusBadRequest, empty.Code, empty.Body.String())
 	assert.Empty(summaries)
 
-	response := testutil.DoJSON(t, srv, http.MethodPost, path, map[string]string{"action": "comment", "body": " unsent summary "})
+	response := testutil.DoJSON(t, srv, http.MethodPost, path, map[string]string{"action": "comment", "body": "    unsent summary"})
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
 	var status pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(response.Body).Decode(&status))
 	assert.Equal("published", status.Status)
-	assert.Equal([]string{"unsent summary"}, summaries)
+	assert.Equal([]string{"    unsent summary"}, summaries)
 }
 
 func TestAPIGitLabSentDiffReplySurvivesPublishAndSync(t *testing.T) {
@@ -2175,7 +2233,7 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 	assert := assert.New(t)
 	ctx := t.Context()
 	const (
-		user  = `"user":{"uuid":"{22222222-2222-4222-8222-222222222222}"}`
+		user  = `"user":{"display_name":"Cat Ruiz","uuid":"{22222222-2222-4222-8222-222222222222}"}`
 		root  = `{"id":10,"created_on":"2026-09-01T01:00:00Z","content":{"raw":"please rename this"},"inline":{"path":"main.go","to":2},` + user + `}`
 		reply = `{"id":11,"created_on":"2026-09-01T02:00:00Z","content":{"raw":"done"},"parent":{"id":10},` + user + `}`
 	)
@@ -2232,9 +2290,35 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 
 	syncRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/sync", nil)
 	require.Equal(http.StatusOK, syncRR.Code, syncRR.Body.String())
+	var detail struct {
+		Events []struct{ Author, AuthorDisplayName string } `json:"events"`
+	}
+	require.NoError(json.Unmarshal(syncRR.Body.Bytes(), &detail))
+	require.Len(detail.Events, 2)
+	assert.Equal(sent[0].Author, detail.Events[0].Author)
+	assert.Equal("Cat Ruiz", detail.Events[0].AuthorDisplayName)
+	assert.Equal("{22222222-2222-4222-8222-222222222222}", sent[0].Author)
 	synced, err := database.ListMREvents(ctx, mr.ID)
 	require.NoError(err)
 	assert.Equal(sent, synced, "sync must recognize the stored reply")
+
+	mr.Author = sent[0].Author
+	mr.AuthorDisplayName = "Old name"
+	_, err = database.UpsertMergeRequest(ctx, mr)
+	require.NoError(err)
+	listRR := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls", nil)
+	require.Equal(http.StatusOK, listRR.Code, listRR.Body.String())
+	assert.Contains(listRR.Body.String(), `"AuthorDisplayName":"Cat Ruiz"`)
+	assert.Contains(listRR.Body.String(), `"Author":"{22222222-2222-4222-8222-222222222222}"`)
+
+	detailRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
+	require.Equal(http.StatusOK, detailRR.Code, detailRR.Body.String())
+	var pull struct {
+		MergeRequest struct{ Author, AuthorDisplayName string } `json:"merge_request"`
+	}
+	require.NoError(json.Unmarshal(detailRR.Body.Bytes(), &pull))
+	assert.Equal("Cat Ruiz", pull.MergeRequest.AuthorDisplayName)
+	assert.Equal(sent[0].Author, pull.MergeRequest.Author)
 }
 
 func setupActualGitLabReviewServer(

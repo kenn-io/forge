@@ -562,7 +562,9 @@
     const byPath = new SvelteMap<string, string>();
     const byBasename = new SvelteMap<string, string[]>();
     for (const file of files) {
-      if (!isRepoBrowserMarkdownPath(file.path)) continue;
+      // HTML attributes turn the NUL of an unavailable path into U+FFFD, which can
+      // name another file, so no rendered link may carry one.
+      if (file.path.includes("\0") || !isRepoBrowserMarkdownPath(file.path)) continue;
       const lowerPath = file.path.toLowerCase();
       byPath.set(lowerPath, file.path);
       byPath.set(lowerPath.replace(/\.(md|mdx)$/i, ""), file.path);

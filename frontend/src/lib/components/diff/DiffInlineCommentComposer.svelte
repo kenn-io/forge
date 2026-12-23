@@ -73,9 +73,8 @@
   }
 
   function submit(): void {
-    const nextBody = body.trim();
-    if (!nextBody) return;
-    diffReviewDraft.createComment(nextBody, range, {
+    if (body.trim() === "") return;
+    diffReviewDraft.createComment(body, range, {
       onSuccess: () => {
         body = "";
         onbodychange?.("");

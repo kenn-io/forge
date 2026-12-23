@@ -2117,6 +2117,21 @@ describe("PullDetail approvals", () => {
     expect(checkbox?.dataset.taskIndex).toBe("0");
   });
 
+  it("moves a task above the sibling following a nested checklist", async () => {
+    const detail = pullDetail();
+    detail.merge_request.Body = "- [ ] Prepare\n- [ ] Verify\n  - [ ] Linux\n- [ ] Publish";
+    const setLocalPRBody = vi.fn();
+    const { container } = renderPullDetail(detail, undefined, undefined, { storeOverrides: { setLocalPRBody } });
+    const handle = container.querySelector(".task-drag-handle[data-task-index='0']")!;
+    const target = container.querySelector(".task-list-item[data-task-index='3']")!;
+
+    await fireEvent.dragStart(handle);
+    await fireEvent(target, new MouseEvent("dragover", { bubbles: true, clientY: -1 }));
+    await fireEvent.drop(target);
+
+    expect(setLocalPRBody.mock.calls[0]?.at(-1)).toBe("- [ ] Verify\n  - [ ] Linux\n- [ ] Prepare\n- [ ] Publish");
+  });
+
   it.each([
     { refreshed: undefined, saved: "- [ ] two\n- [ ] one" },
     { refreshed: "- [ ] new\n- [ ] one\n- [ ] two", saved: undefined },
@@ -4438,6 +4453,22 @@ describe("PullDetail approvals", () => {
     const link = screen.getByRole<HTMLAnchorElement>("link", { name: "unit tests" });
     expect(link.href).toBe("https://github.com/acme/widget/actions/runs/1/job/3");
     expect(screen.queryByRole("link", { name: "ci/external" })).toBeNull();
+  });
+
+  it("says why the last merge after CI failed", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.merge_mutation = true;
+    detail.deferred_merge_failure = {
+      head_sha: "0123456789abcdef",
+      message: "At least 1 approving review is required.",
+    };
+
+    renderPullDetail(detail);
+
+    const notice = await screen.findByText(/^Merge after CI failed /);
+    expect(notice.textContent?.trim()).toBe(
+      "Merge after CI failed for commit 0123456: At least 1 approving review is required.",
+    );
   });
 
   it("expands the merge queue list when clicking the queue position chip and navigates to another queued PR", async () => {

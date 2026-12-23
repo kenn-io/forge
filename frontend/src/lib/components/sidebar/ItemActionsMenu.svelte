@@ -23,6 +23,7 @@
   import type { Label, QuickAction } from "../../api/types.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { providerHostRouteParams, providerRouteParams, providerUsesHostRoute } from "../../api/provider-routes.js";
+  import { createRepoLabelFormatter, type RepoLabelIdentity } from "../../utils/repo-label.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -412,11 +413,15 @@
       membership = {
         ...membership,
         loading: refreshing.size > 0,
-        error: refreshFailed ? "Could not load repository labels, so labels can only be removed." : "",
+        error: refreshFailed ? "Could not load some repository labels, so those repositories only get removals." : "",
         options: [...byName.values()]
           .map(labelOption)
           .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" })),
-        catalogs: new Map([...loaded].map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))])),
+        catalogs: new Map(
+          [...loaded]
+            .filter(([repo]) => !refreshing.has(repo))
+            .map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))]),
+        ),
       };
     };
     membershipLoad?.interrupt();
@@ -449,6 +454,7 @@
                 // A failed refresh still reports the list as current, with
                 // the error set; its labels are not trusted for additions.
                 if (settled && catalog.syncError) {
+                  for (const label of loaded.get(repo) ?? []) current.set(label.name, label);
                   loaded.delete(repo);
                   refreshFailed = true;
                 } else {
@@ -468,7 +474,7 @@
             membership = {
               ...membership,
               loading: false,
-              error: "Could not load repository labels, so labels can only be removed.",
+              error: "Could not load some repository labels, so those repositories only get removals.",
             };
           }
         },
@@ -497,12 +503,23 @@
     searchUsers("");
   }
 
+  function labelIdentity({ item: { repo } }: ListItemTarget): RepoLabelIdentity {
+    return {
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+    };
+  }
+
   // Candidates come from each repository's mention autocomplete, the same
   // source the detail assignee editor uses.
   function searchUsers(query: string): void {
     const edit = membership;
     if (edit?.field !== "assignees") return;
     userSearch?.interrupt();
+    const repoLabels = createRepoLabelFormatter(distinctRepos(edit.targets).map(labelIdentity), { showOrgNames: true });
     userSearch = runtime.runCommand(
       Effect.sleep(query === "" ? "0 millis" : "250 millis").pipe(
         Effect.andThen(
@@ -515,7 +532,14 @@
                 route.onHost
                   ? client.RepositoriesService.getCommentAutocompleteOnHost(route.params, params, { signal })
                   : client.RepositoriesService.getCommentAutocomplete(route.params, params, { signal }),
-              ).pipe(Effect.map((response) => response.users ?? []));
+              ).pipe(
+                Effect.map((response) => ({ users: response.users ?? [], failedRepo: null as string | null })),
+                // One repository failing keeps the people the others returned.
+                Effect.orElseSucceed(() => ({
+                  users: [],
+                  failedRepo: repoLabels.format(labelIdentity(target)),
+                })),
+              );
             },
             { concurrency: 4 },
           ),
@@ -523,7 +547,19 @@
         Effect.flatMap((results) =>
           Effect.sync(() => {
             if (membership?.field !== "assignees") return;
-            membership = { ...membership, options: assigneeOptions(membership.targets, results.flat()) };
+            const failed = results.flatMap(({ failedRepo }) => failedRepo ?? []);
+            membership = {
+              ...membership,
+              // A search only adds people, so nobody the user saw or checked disappears.
+              options: assigneeOptions(membership.targets, [
+                ...membership.options.map((option) => option.key),
+                ...results.flatMap(({ users }) => users),
+              ]),
+              error:
+                failed.length > 0
+                  ? `Could not search for people in ${failed.join(", ")}, so some may be missing from this list.`
+                  : "",
+            };
           }),
         ),
       ),
@@ -731,7 +767,7 @@
     error={membership.error}
     emptyText={membership.field === "labels" ? "No labels found" : "No people found"}
     busy={running}
-    allowAdd={membership.field === "assignees" || membership.error === ""}
+    allowAdd={membership.field === "assignees" || membership.error === "" || membership.catalogs.size > 0}
     frameId="item-membership-edit"
     onfilter={membership.field === "assignees" ? searchUsers : undefined}
     onretry={membership.field === "labels" ? () => openLabels(membership!.targets) : undefined}

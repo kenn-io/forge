@@ -85,6 +85,10 @@ func newMCPStartupHandler() http.Handler {
 }
 
 func bindDaemonListeners(cfg *config.Config) (net.Listener, net.Listener, error) {
+	return bindDaemonListenersWith(cfg, (&net.ListenConfig{}).Listen)
+}
+
+func bindDaemonListenersWith(cfg *config.Config, listen func(context.Context, string, string) (net.Listener, error)) (net.Listener, net.Listener, error) {
 	primaryAddr := cfg.ListenAddr()
 	network := "tcp"
 	if ip := net.ParseIP(cfg.Host); ip != nil && ip.IsUnspecified() {
@@ -93,7 +97,7 @@ func bindDaemonListeners(cfg *config.Config) (net.Listener, net.Listener, error)
 			network = "tcp4"
 		}
 	}
-	primary, err := (&net.ListenConfig{}).Listen(context.Background(), network, primaryAddr)
+	primary, err := listen(context.Background(), network, primaryAddr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen on %s: %w", primaryAddr, err)
 	}
@@ -101,7 +105,7 @@ func bindDaemonListeners(cfg *config.Config) (net.Listener, net.Listener, error)
 		return primary, nil, nil
 	}
 	mcpAddr := cfg.MCPListenAddr()
-	mcpListener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", mcpAddr)
+	mcpListener, err := listen(context.Background(), "tcp", mcpAddr)
 	if err != nil {
 		_ = primary.Close()
 		return nil, nil, fmt.Errorf("listen for MCP on %s: %w", mcpAddr, err)

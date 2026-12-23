@@ -1,6 +1,8 @@
 package bitbucket
 
 import (
+	"cmp"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -26,6 +28,21 @@ type user struct {
 		Avatar link `json:"avatar"`
 	} `json:"links"`
 }
+
+func (u user) label() string {
+	return cmp.Or(strings.TrimSpace(u.DisplayName), strings.TrimSpace(u.Nickname), u.UUID)
+}
+
+func accountNames(users ...user) map[string]string {
+	names := make(map[string]string)
+	for _, u := range users {
+		if u.UUID != "" && u.label() != u.UUID {
+			names[u.UUID] = u.label()
+		}
+	}
+	return names
+}
+
 type content struct {
 	Raw string `json:"raw"`
 }
@@ -137,7 +154,7 @@ func (p pull) normalize(ref platform.RepoRef) (platform.MergeRequest, error) {
 			decision = "APPROVED"
 		}
 	}
-	return platform.MergeRequest{Repo: ref, PlatformID: int64(p.ID), PlatformExternalID: strconv.Itoa(p.ID), Number: p.ID, URL: p.Links.HTML.Href, Title: p.Title, Body: p.Description, State: state, IsDraft: p.Draft, Author: p.Author.UUID, AuthorDisplayName: p.Author.DisplayName, HeadBranch: p.Source.Branch.Name, BaseBranch: p.Destination.Branch.Name, HeadSHA: p.Source.Commit.Hash, BaseSHA: p.Destination.Commit.Hash, HeadRepoCloneURL: p.Source.Repository.cloneURL(), HeadRepoCloneURLUnknown: p.Source.Repository.UUID != "" && p.Source.Repository.cloneURL() == "", MergeCommitSHA: p.MergeCommit.Hash, MergedBy: mergedBy, CommentCount: p.CommentCount, CreatedAt: p.Created.UTC(), UpdatedAt: p.Updated.UTC(), LastActivityAt: p.Updated.UTC(), RequestedReviewers: reviewers, ReviewDecision: decision}, nil
+	return platform.MergeRequest{Repo: ref, PlatformID: int64(p.ID), PlatformExternalID: strconv.Itoa(p.ID), Number: p.ID, URL: p.Links.HTML.Href, Title: p.Title, Body: p.Description, State: state, IsDraft: p.Draft, BitbucketNames: accountNames(p.Author, p.ClosedBy), Author: p.Author.UUID, AuthorDisplayName: p.Author.label(), HeadBranch: p.Source.Branch.Name, BaseBranch: p.Destination.Branch.Name, HeadSHA: p.Source.Commit.Hash, BaseSHA: p.Destination.Commit.Hash, HeadRepoCloneURL: p.Source.Repository.cloneURL(), HeadRepoCloneURLUnknown: p.Source.Repository.UUID != "" && p.Source.Repository.cloneURL() == "", MergeCommitSHA: p.MergeCommit.Hash, MergedBy: mergedBy, CommentCount: p.CommentCount, CreatedAt: p.Created.UTC(), UpdatedAt: p.Updated.UTC(), LastActivityAt: p.Updated.UTC(), RequestedReviewers: reviewers, ReviewDecision: decision}, nil
 }
 
 type issue struct {
@@ -164,11 +181,13 @@ func (i issue) normalize(ref platform.RepoRef) (platform.Issue, error) {
 	default:
 		return platform.Issue{}, missing("known issue state")
 	}
+	names := accountNames(i.Reporter)
 	assignees := []string{}
 	if i.Assignee != nil {
 		assignees = append(assignees, i.Assignee.UUID)
+		maps.Copy(names, accountNames(*i.Assignee))
 	}
-	return platform.Issue{Repo: ref, PlatformID: int64(i.ID), PlatformExternalID: strconv.Itoa(i.ID), Number: i.ID, URL: i.Links.HTML.Href, Title: i.Title, Body: i.Content.Raw, State: state, Author: i.Reporter.UUID, Assignees: assignees, CreatedAt: i.Created.UTC(), UpdatedAt: i.Updated.UTC(), LastActivityAt: i.Updated.UTC()}, nil
+	return platform.Issue{Repo: ref, PlatformID: int64(i.ID), PlatformExternalID: strconv.Itoa(i.ID), Number: i.ID, URL: i.Links.HTML.Href, Title: i.Title, Body: i.Content.Raw, State: state, BitbucketNames: names, Author: i.Reporter.UUID, Assignees: assignees, CreatedAt: i.Created.UTC(), UpdatedAt: i.Updated.UTC(), LastActivityAt: i.Updated.UTC()}, nil
 }
 
 type comment struct {
@@ -200,10 +219,10 @@ func (c comment) pullEvent(ref platform.RepoRef, number int) platform.MergeReque
 	if c.Parent != nil {
 		thread = strconv.FormatInt(c.Parent.ID, 10)
 	}
-	return platform.MergeRequestEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, MergeRequestNumber: number, EventType: "issue_comment", Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, ThreadID: thread, DedupeKey: "comment:" + id}
+	return platform.MergeRequestEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, MergeRequestNumber: number, EventType: "issue_comment", BitbucketNames: accountNames(c.User), Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, ThreadID: thread, DedupeKey: "comment:" + id}
 }
 
 func (c comment) issueEvent(ref platform.RepoRef, number int) platform.IssueEvent {
 	id := strconv.FormatInt(c.ID, 10)
-	return platform.IssueEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, IssueNumber: number, EventType: "issue_comment", Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, DedupeKey: "comment:" + id}
+	return platform.IssueEvent{Repo: ref, PlatformID: c.ID, PlatformExternalID: id, IssueNumber: number, EventType: "issue_comment", BitbucketNames: accountNames(c.User), Author: c.User.UUID, Body: c.Content.Raw, CreatedAt: c.Created.UTC(), DirectURL: c.Links.HTML.Href, DedupeKey: "comment:" + id}
 }

@@ -27,6 +27,7 @@
     type ReviewThreadCardPlacement,
   } from "./review-thread-context.js";
   import PierreFileDiff from "./PierreFileDiff.svelte";
+  import { estimatedDiffHeight } from "./pierre-diff.js";
 
   const stores = getStores();
   const diffStore = stores.diff;
@@ -105,6 +106,9 @@
   // fires synchronously for on-screen files.
   let fileEl: HTMLDivElement | undefined = $state();
   let inViewport = $state(false);
+  // A far file is an empty box until it first comes near. Once built it stays,
+  // so expanded context and open composers survive scrolling away.
+  let nearOnce = $state(false);
   type MountedAnnotation = {
     component?: object;
     execution?: AppExecution<void, never>;
@@ -191,13 +195,17 @@
     // is not provided — treat the file as visible so rendering still runs.
     if (typeof IntersectionObserver === "undefined") {
       inViewport = true;
+      nearOnce = true;
     } else if (fileEl) {
       const root = fileEl.closest(".kit-scrollbox__viewport");
       visibilityExecution = runtime.runCommand(
         Effect.scoped(
           observeIntersection(
             fileEl,
-            (entries) => { inViewport = entries[0]!.isIntersecting; },
+            (entries) => {
+              inViewport = entries[0]!.isIntersecting;
+              if (inViewport) nearOnce = true;
+            },
             { root, rootMargin: "600px 0px" },
           ).pipe(Effect.andThen(Effect.never)),
         ),
@@ -679,7 +687,8 @@
     </span>
   </div>
   {#if !collapsed}
-    <div class="file-content" {@attach overlayScrollbars({ axis: "x" })}>
+    <!-- A far file is off screen, so it skips scrollbar setup. -->
+    <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
       {#if showRichPreview}
         {#key richPreviewKey}
           <DiffRichPreview
@@ -706,26 +715,30 @@
         {#if file.is_binary}
           <div class="binary-notice">Binary file changed</div>
         {:else}
-          {#key textDiffKey}
-            <PierreFileDiff
-              {file}
-              active={inViewport}
-              {contextPrefetchIdentity}
-              {viewMode}
-              {wordWrap}
-              {tabWidth}
-              loadFileContext={contextExpansionEnabled ? loadDiffContext : undefined}
-              lineAnnotations={pierreLineAnnotations}
-              transientLineAnnotation={pierreComposerAnnotation}
-              selectedRange={selectedRange}
-              selectedRanges={draftSelectedRanges}
-              enableLineSelection={reviewEnabled && !!diffHeadSHA}
-              onLineSelected={handlePierreSelection}
-              onGutterUtilityClick={handlePierreGutterUtility}
-              renderAnnotation={renderUnknownAnnotation}
-              {virtualizer}
-            />
-          {/key}
+          <div class="text-diff" style:min-height={`${estimatedDiffHeight(file, viewMode)}px`}>
+            {#if nearOnce}
+              {#key textDiffKey}
+                <PierreFileDiff
+                  {file}
+                  active={inViewport}
+                  {contextPrefetchIdentity}
+                  {viewMode}
+                  {wordWrap}
+                  {tabWidth}
+                  loadFileContext={contextExpansionEnabled ? loadDiffContext : undefined}
+                  lineAnnotations={pierreLineAnnotations}
+                  transientLineAnnotation={pierreComposerAnnotation}
+                  selectedRange={selectedRange}
+                  selectedRanges={draftSelectedRanges}
+                  enableLineSelection={reviewEnabled && !!diffHeadSHA}
+                  onLineSelected={handlePierreSelection}
+                  onGutterUtilityClick={handlePierreGutterUtility}
+                  renderAnnotation={renderUnknownAnnotation}
+                  {virtualizer}
+                />
+              {/key}
+            {/if}
+          </div>
         {/if}
         {#each detachedReviewThreads as thread (thread.id)}
           <DiffReviewThreadInlineComment

@@ -9,6 +9,7 @@ import (
 )
 
 func TestGetStackContextTreatsTypedNotStackedAsAbsent(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{getPullStackFn: func(context.Context, ItemIdentity) (Stack, error) {
 		return Stack{}, &Error{Kind: "not_found", Code: "notFound", Message: "PR is not part of a stack"}
 	}}
@@ -28,6 +29,7 @@ func TestGetStackContextTreatsTypedNotStackedAsAbsent(t *testing.T) {
 }
 
 func TestGetStackContextPropagatesMissingPull(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{getPullStackFn: func(context.Context, ItemIdentity) (Stack, error) {
 		return Stack{}, &Error{Kind: "not_found", Code: "pullNotFound", Message: "pull request not found"}
 	}}
@@ -43,6 +45,7 @@ func TestGetStackContextPropagatesMissingPull(t *testing.T) {
 }
 
 func TestGetStackContextSortsMembers(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{

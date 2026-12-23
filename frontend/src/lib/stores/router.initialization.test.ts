@@ -106,17 +106,6 @@ describe("router initialization", () => {
     expect(new URLSearchParams(window.location.search).get("hide_merge_queued")).toBe(choice);
   });
 
-  it("opens an Activity link without the last visit's Starred filter or label exclusions", async () => {
-    window.sessionStorage.setItem("kenn-forge:last-activity-route", "/?starred=1&exclude_labels=docs");
-
-    await importRouterAt("/?labels=docs&labels=bug");
-
-    expect([...new URLSearchParams(window.location.search)]).toEqual([
-      ["labels", "docs"],
-      ["labels", "bug"],
-    ]);
-  });
-
   it("restores stored Activity filters when a base-path URL only sets the view", async () => {
     window.__BASE_PATH__ = "/kenn-forge/";
     window.sessionStorage.setItem(

@@ -5,9 +5,6 @@ import type { Snippet } from "svelte";
 
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
 import {
-  ACTIVITY_OWN_FIELD_ATTRIBUTES,
-  DRAFT,
-  MERGE_QUEUED,
   buildActivityFilterTypes,
   DEFAULT_EVENT_TYPES,
   isActivityItemTypeEnabled,
@@ -58,6 +55,18 @@ const TIME_RANGES: TimeRange[] = ["24h", "7d", "30d", "90d"];
 const ITEM_TYPES: { value: ActivityItemType; label: string }[] = [
   { value: "pr", label: "PRs" },
   { value: "issue", label: "Issues" },
+];
+
+// Activity's store keeps Draft and Merge queued in their own saved fields; every
+// other PR attribute lives in one list. These names map between the two.
+const DRAFT = { require: "draft", exclude: "not_draft" } as const;
+const MERGE_QUEUED = { require: "merge_queued", exclude: "not_merge_queued" } as const;
+const OWN_FIELD_ATTRIBUTES: readonly PullAttributeFilter[] = [
+  DRAFT.require,
+  DRAFT.exclude,
+  "ready",
+  MERGE_QUEUED.require,
+  MERGE_QUEUED.exclude,
 ];
 
 export interface ActivityFilterMenu {
@@ -132,7 +141,7 @@ export function activityFilterMenu({
     if (draft !== activity.getDraft()) activity.setDraft(draft);
     const queued = tri(MERGE_QUEUED);
     if (queued !== activity.getMergeQueued()) activity.setMergeQueued(queued);
-    activity.setPullAttributeFilters(next.filter((filter) => !ACTIVITY_OWN_FIELD_ATTRIBUTES.includes(filter)));
+    activity.setPullAttributeFilters(next.filter((filter) => !OWN_FIELD_ATTRIBUTES.includes(filter)));
     if ([...before, ...next].some((filter) => before.includes(filter) !== next.includes(filter))) reload();
   };
 

@@ -130,7 +130,7 @@ describe("configured Activity filters", () => {
     expect(store.getRollUpCommits()).toBe(true);
     expect(store.getHideDrafts()).toBe(true);
     store.syncToURL();
-    expect(window.location.search).toBe("?involves_me=off&unassigned=off");
+    expect(window.location.search).toBe("");
   });
 
   it.each([false, true])("keeps explicit all/on/off URL overrides (late settings: %s)", (late) => {
@@ -1895,7 +1895,7 @@ describe("activity store workspace activity", () => {
     window.history.replaceState(
       null,
       "",
-      "/?hide_bots=only&labels=docs&attributes=approved,draft,merge_queued&starred=1",
+      "/?hide_bots=only&labels=docs&attributes=approved&starred=1",
     );
     store.syncFromURL();
     window.history.replaceState(null, "", "/?hide_drafts=1");
@@ -1905,19 +1905,6 @@ describe("activity store workspace activity", () => {
     expect(store.getStarred()).toBe(true);
     expect(store.getLabelFilters().get("docs")?.mode).toBe("require");
     expect(store.getPullAttributeFilters()).toEqual(["approved"]);
-  });
-
-  it("shares disabled assignment filters even when the reader has saved choices", async () => {
-    makeStore().syncToURL();
-    const link = window.location.href;
-    await Effect.runPromise(runtime!.disposeEffect);
-    const reader = makeStore();
-    reader.setInvolvesMe("require");
-    reader.setUnassigned("exclude");
-    window.history.replaceState(null, "", link);
-    reader.syncFromURL();
-    expect(reader.getInvolvesMe()).toBeUndefined();
-    expect(reader.getUnassigned()).toBeUndefined();
   });
 
   it("reopens a bookmarked Activity queue with the same filters", async () => {
@@ -5635,7 +5622,7 @@ describe("activity polling recovery", () => {
 
     const reloaded = mountAt("/");
     expect(reloaded.getActivitySearch()).toBe("@acme");
-    expect(new URLSearchParams(window.location.search).get("search")).toBe("@acme");
+    expect(window.location.search).toBe("?search=%40acme");
     reloaded.loadActivity();
     await vi.waitFor(() => expect(reloaded.isActivityLoading()).toBe(false));
     expect(queries).toContainEqual(expect.objectContaining({ search: "@acme" }));
@@ -5646,7 +5633,7 @@ describe("activity polling recovery", () => {
 
     // An explicit empty ?search= clears saved search so reloading the resulting URL stays unfiltered.
     expect(mountAt("/?search=").getActivitySearch()).toBeUndefined();
-    expect(new URLSearchParams(window.location.search).has("search")).toBe(false);
+    expect(window.location.search).toBe("");
     expect(mountAt().getActivitySearch()).toBeUndefined();
 
     reloaded.setActivitySearch("@acme");
@@ -5666,20 +5653,20 @@ describe("activity polling recovery", () => {
 
     // Stale ?search= is stripped at most once across sustained keystrokes, preserving range=30d.
     expect(replaceSpy).toHaveBeenCalledTimes(1);
-    expect(window.location.search).toBe("?range=30d&involves_me=off&unassigned=off");
+    expect(window.location.search).toBe("?range=30d");
     expect(store.getActivitySearch()).toBe("@acme");
 
     // Toggling another filter before debounce settles writes the pending draft, not stale "@acme", into ?search=.
     store.setHideDefaultBranchActivity(true);
     store.syncToURL();
-    expect(window.location.search).toBe("?range=30d&involves_me=off&unassigned=off&search=External&hide_branch=1");
+    expect(window.location.search).toBe("?range=30d&search=External&hide_branch=1");
     expect(mountAt().getActivitySearch()).toBe("External");
 
     // Clearing via draft and toggling another filter keeps both URL and saved storage empty on reload.
     store.setActivitySearchDraft("");
     store.setHideDefaultBranchActivity(false);
     store.syncToURL();
-    expect(window.location.search).toBe("?range=30d&involves_me=off&unassigned=off&hide_branch=0");
+    expect(window.location.search).toBe("?range=30d&hide_branch=0");
     expect(mountAt().getActivitySearch()).toBeUndefined();
 
     // WebKit SecurityError on history.replaceState never aborts draft input, Enter, Clear, or loadActivity.

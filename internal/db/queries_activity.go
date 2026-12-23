@@ -222,7 +222,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	}
 	if cond, condArgs := searchText.sqlCondition(
 		"(item_type IN ('pr', 'issue') AND ('#' || item_number || ' ' || item_title) LIKE ?) OR "+
-			"item_title LIKE ? OR body_text LIKE ? OR branch_name LIKE ? OR "+
+			"item_title LIKE ? OR body_preview LIKE ? OR branch_name LIKE ? OR "+
 			"commit_sha LIKE ? OR before_sha LIKE ? OR after_sha LIKE ? OR "+
 			"author LIKE ? OR item_author LIKE ? OR "+
 			"author_name LIKE ? OR author_email LIKE ? OR "+
@@ -634,7 +634,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       '' AS item_url, '' AS item_state,
 			       '' AS author, '' AS item_author, '' AS created_at,
 			       NULL AS parent_id,
-			       '' AS body_text,
+			       '' AS body_preview,
 			       '' AS branch_name, '' AS commit_sha, '' AS before_sha, '' AS after_sha,
 			       '' AS author_name, '' AS author_email,
 			       '' AS committer_name, '' AS committer_email,
@@ -663,7 +663,7 @@ var activityEventColumnAliases = []string{
 	"repo_owner", "repo_name", "repo_path_key",
 	"item_type", "item_number", "item_title",
 	"item_url", "item_state", "author", "item_author", "created_at",
-	"parent_id", "body_text",
+	"parent_id", "body_preview",
 	"branch_name", "commit_sha", "before_sha", "after_sha",
 	"author_name", "author_email", "committer_name", "committer_email",
 	"authored_at", "committed_at", "activity_url", "subject_state",
@@ -841,7 +841,7 @@ func queryActivityWithQueryer(
 		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
-		       created_at, parent_id, substr(body_text, 1, 200) AS body_preview,
+		       created_at, parent_id, substr(body_preview, 1, 200) AS body_preview,
 		       branch_name, commit_sha, before_sha, after_sha,
 		       author_name, author_email, committer_name, committer_email,
 		       authored_at, committed_at, activity_url,

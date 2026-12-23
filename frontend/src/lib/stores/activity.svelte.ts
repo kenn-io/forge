@@ -41,18 +41,6 @@ import {
   type LabelFilters,
 } from "../utils/label-filter.js";
 
-// Activity's store keeps Draft and Merge queued in their own saved fields; every
-// other PR attribute lives in one list. These names map between the two.
-export const DRAFT = { require: "draft", exclude: "not_draft" } as const;
-export const MERGE_QUEUED = { require: "merge_queued", exclude: "not_merge_queued" } as const;
-export const ACTIVITY_OWN_FIELD_ATTRIBUTES: readonly PullAttributeFilter[] = [
-  DRAFT.require,
-  DRAFT.exclude,
-  "ready",
-  MERGE_QUEUED.require,
-  MERGE_QUEUED.exclude,
-];
-
 export type TimeRange = "24h" | "7d" | "30d" | "90d";
 export type ViewMode = "flat" | "threaded";
 export type ActivityItemType = "pr" | "issue";
@@ -2096,8 +2084,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     if (sp.has("attributes")) {
       const attributes = sp.get("attributes")?.split(",") ?? [];
       pullAttributeFilters = PULL_ATTRIBUTE_SECTIONS.flatMap((section) => {
-        const match = section.find((attribute) => attributes.includes(attribute));
-        return match && !ACTIVITY_OWN_FIELD_ATTRIBUTES.includes(match) ? [match] : [];
+        return section.find((attribute) => attributes.includes(attribute)) ?? [];
       });
     }
     applyCollapsedFromURL();
@@ -2145,8 +2132,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       ["starred", starred && "1"],
       ["hide_bot_authored_issues", hideBotAuthoredIssues && "1"],
       ["referenced_by_pr", referencedByPR],
-      ["involves_me", involvesMe ?? "off"],
-      ["unassigned", unassigned ?? "off"],
+      ["involves_me", involvesMe],
+      ["unassigned", unassigned],
       ["attributes", pullAttributeFilters.join(",")],
     ] as const) {
       if (value) sp.set(name, value);

@@ -2317,7 +2317,13 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to update pull request");
-        showFlash(message, { tone: "danger" });
+        // The open description editor explains this refusal itself.
+        const editorExplains =
+          failure._tag === "MutationNeedsReview" &&
+          fields.expected_body !== undefined &&
+          isDetailShowingRef(update.ref) &&
+          detail?.merge_request.Body !== fields.expected_body;
+        if (!editorExplains) showFlash(message, { tone: "danger" });
         invokeMutationFailure(callbacks.onFailure, message);
       },
     });

@@ -2502,6 +2502,39 @@ describe("createDetailStore", () => {
     expect(getFlash()).toMatchObject({ tone: "danger" });
   });
 
+  it.each([
+    ["leaves a refused editor save to the editor's notice", true, 0],
+    ["flashes a refused editor save when the latest description cannot be loaded", false, 1],
+  ])("%s", async (_name, refreshes, flashes) => {
+    for (const item of getFlashes()) dismissFlash(item.id);
+    const initial = pullDetail("head");
+    initial.merge_request.Body = "initial";
+    const theirs = pullDetail("head");
+    theirs.merge_request.Body = "their edit";
+    const patch = vi.fn<RouteMethod>().mockResolvedValue({ error: conflictProblem("stale_state") });
+    const post = vi
+      .fn()
+      .mockResolvedValue(refreshes ? { data: theirs, error: undefined } : { error: conflictProblem("conflict") });
+    const store = createDetailStore({
+      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch, POST: post }),
+    });
+    const routeRef = {
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widget",
+      repoPath: "acme/widget",
+    };
+    await loadDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
+
+    const onSettled = vi.fn();
+    const onFailure = vi.fn();
+    store.updatePRContent(routeRef, 7, { body: "my edit", expected_body: "initial" }, { onFailure, onSettled });
+
+    await vi.waitFor(() => expect(onFailure).toHaveBeenCalledTimes(1));
+    expect(getFlashes()).toHaveLength(flashes);
+  });
+
   it("restores an explicit body draft when a task-list update replaces its queued save", async () => {
     const initial = pullDetail("head");
     initial.merge_request.Body = "- [ ] first task\n- [ ] second task";

@@ -97,17 +97,6 @@ func (s *Syncer) reconcileArchivedRepos(
 	return live, archived
 }
 
-func (s *Syncer) finishPassRepos(ctx context.Context, archived []repoObservation, state *runState, overdue []OverdueDetail) *SyncStatus {
-	if len(archived) == 0 || ctx.Err() != nil {
-		return state.completedStatus(overdue)
-	}
-	s.publishStatus(state.completedStatus(overdue))
-	for _, repo := range archived {
-		s.finishArchivedRepo(ctx, repo, state)
-	}
-	return state.completedStatus(overdue)
-}
-
 func (s *Syncer) finishArchivedRepo(ctx context.Context, repo repoObservation, state *runState) {
 	if ctx.Err() != nil || s.backgroundReserveExhausted(repo.resolved, QuotaResourceREST, false) {
 		return
@@ -128,7 +117,7 @@ func (s *Syncer) recordArchivedResult(ctx context.Context, state *runState, repo
 		result.setError(err)
 	}
 	if readPRs {
-		s.startRepoSyncedHook(state, result)
+		state.results = append(state.results, result)
 	}
 }
 

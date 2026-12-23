@@ -370,7 +370,7 @@ func (s *Syncer) runWorker(
 		if err == nil {
 			s.saveListETags(ctx, resolved, observed)
 		}
-		s.startRepoSyncedHook(state, state.results[item.index])
+		s.startRepoSyncedHook(state, item.index)
 		done := state.completed.Add(1)
 		s.publishMonotonicProgress(state, done)
 	}
@@ -381,11 +381,11 @@ func (s *Syncer) runWorker(
 // repository's sync wrote, so holding it behind every other repository and the
 // detail and comment drains delayed new stacks by minutes. The hook gets a copy
 // of the result so it never shares a slot with the end-of-pass hook.
-func (s *Syncer) startRepoSyncedHook(state *runState, synced RepoSyncResult) {
+func (s *Syncer) startRepoSyncedHook(state *runState, index int) {
 	if s.onRepoSynced == nil || state.repoHooks == nil {
 		return
 	}
-	result := []RepoSyncResult{synced}
+	result := []RepoSyncResult{state.results[index]}
 	state.repoHooks.Go(func() {
 		s.RunUnderStackProjection(func() {
 			s.dropStaleNativeStackResults(result)
@@ -849,7 +849,12 @@ dispatch:
 		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		s.recordDrainTimeouts(ctx, state, state.results)
+		s.recordDrainTimeouts(ctx, state, results)
+		for _, repo := range append(archived, state.archived...) {
+			s.finishArchivedRepo(ctx, repo, state)
+		}
+		results = state.results
+		s.finishSyncPass(pass)
 	}
 
 	// Use a latched flag (set by the dispatch loop and workers at
@@ -906,21 +911,14 @@ dispatch:
 		})
 	}
 
-	terminalStatus = s.finishPassRepos(ctx, append(archived, state.archived...), state, s.overdueDetails(ctx, failedDetails))
-	if ctx.Err() == nil {
-		s.finishSyncPass(pass)
-	} else if len(archived)+len(state.archived) > 0 {
-		terminalStatus.LastError = ctx.Err().Error()
-	}
-}
-
-func (state *runState) completedStatus(overdue []OverdueDetail) *SyncStatus {
-	return &SyncStatus{
+	overdue := s.overdueDetails(ctx, failedDetails)
+	terminalStatus = &SyncStatus{
+		Running:                 false,
 		LastRunAt:               time.Now().UTC(),
-		LastError:               *state.lastErr,
-		LastErrorCode:           *state.lastErrorCode,
-		LastErrorCeilingKey:     *state.lastErrorCeilingKey,
-		LastErrorCeilingResetAt: *state.lastErrorCeilingResetAt,
+		LastError:               lastErr,
+		LastErrorCode:           lastErrorCode,
+		LastErrorCeilingKey:     lastErrorCeilingKey,
+		LastErrorCeilingResetAt: lastErrorCeilingResetAt,
 		DetailRefreshOverdue:    len(overdue),
 		overdueSnapshot:         overdue,
 	}

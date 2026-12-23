@@ -12470,7 +12470,6 @@ func checkArchivedReadOrder(t *testing.T, mode string) {
 			return nil, nil
 		},
 		getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
-			assert.False(t, syncer.Status().Running)
 			record("archived read")
 			result := buildOpenPR(number, now.Add(time.Hour))
 			result.State = new("closed")
@@ -12483,15 +12482,14 @@ func checkArchivedReadOrder(t *testing.T, mode string) {
 	}, time.Minute, map[string]*RateTracker{"github.com": tracker}, nil)
 	syncer.SetQuotaRegistry(NewQuotaRegistry())
 	syncer.SetParallelism(1)
-	syncer.SetOnSyncCompleted(func([]RepoSyncResult) { record("live complete") })
-	syncer.SetOnRepoSynced(func(results []RepoSyncResult) {
-		if results[0].Name == "frozen" {
+	syncer.SetOnSyncCompleted(func([]RepoSyncResult) {
+		if mode != "reserve" {
 			stored, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 			require.NoError(t, err)
-			if stored != nil && stored.State == "closed" {
-				record("closed projection")
-			}
+			require.NotNil(t, stored)
+			assert.Equal(t, db.MergeRequestState("closed"), stored.State)
 		}
+		record("complete")
 	})
 	if mode == "workspace" {
 		require.NoError(t, syncer.SyncRepoOnProvider(ctx, platform.KindGitHub, "github.com", "owner", "frozen"))
@@ -12500,11 +12498,11 @@ func checkArchivedReadOrder(t *testing.T, mode string) {
 
 	syncer.runOnce(ctx, true, nil, nil)
 
-	want := []string{"live list", "live complete"}
+	want := []string{"live list"}
 	if mode != "reserve" {
-		want = append(want, "archived read", "closed projection")
+		want = append(want, "archived read")
 	}
-	require.Equal(t, want, calls)
+	require.Equal(t, append(want, "complete"), calls)
 }
 
 func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
@@ -12745,7 +12743,7 @@ func TestSyncWatchedMRsSkipsRepoArchivedBetweenPRs(t *testing.T) {
 	syncer.syncWatchedMRs(t.Context())
 
 	assert.Equal(2, repoCalls, "one watched lookup and one full-sync observation")
-	assert.Equal([]int{7, 7}, detailNumbers, "watched read and final archive refresh of the stored PR")
+	assert.Equal([]int{7}, detailNumbers)
 	first, err := d.GetMergeRequest(t.Context(), "github", "github.com", "acme", "app", 7)
 	require.NoError(t, err)
 	require.NotNil(t, first)

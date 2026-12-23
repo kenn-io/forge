@@ -313,20 +313,17 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		args = append(args, opts.createdBefore.UTC(), opts.createdBefore.UTC())
 	}
 
-	cursorCondition := func(op string) string {
-		return "(" + activityInstantSQL("created_at") + ", source, source_id) " + op + " (?, ?, ?)"
-	}
 	if opts.BeforeTime != nil {
-		whereClauses = append(whereClauses, activityUntilSQL, cursorCondition("<"))
-		args = append(args, opts.BeforeTime.UTC(), opts.BeforeTime.UTC(), opts.BeforeSource, opts.BeforeSourceID)
+		whereClauses = append(whereClauses, activityCursorCondition(
+			"<", "<", *opts.BeforeTime, opts.BeforeSource, opts.BeforeSourceID, &args))
 	}
 	if opts.AfterTime != nil {
-		whereClauses = append(whereClauses, activityFromSQL, cursorCondition(">"))
-		args = append(args, opts.AfterTime.UTC(), opts.AfterTime.UTC(), opts.AfterSource, opts.AfterSourceID)
+		whereClauses = append(whereClauses, activityCursorCondition(
+			">", ">", *opts.AfterTime, opts.AfterSource, opts.AfterSourceID, &args))
 	}
 	if opts.AtOrBeforeTime != nil {
-		whereClauses = append(whereClauses, activityUntilSQL, cursorCondition("<="))
-		args = append(args, opts.AtOrBeforeTime.UTC(), opts.AtOrBeforeTime.UTC(), opts.AtOrBeforeSource, opts.AtOrBeforeSourceID)
+		whereClauses = append(whereClauses, activityCursorCondition(
+			"<", "<=", *opts.AtOrBeforeTime, opts.AtOrBeforeSource, opts.AtOrBeforeSourceID, &args))
 	}
 
 	where := ""
@@ -362,7 +359,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			openCond = "p.state IN ('open', 'locked') AND "
 		}
 		arms = append(arms, `
-			SELECT 'new_pr', 'pr', p.id, r.id,
+			SELECT 'new_pr', 'pr', p.id, 0, r.id,
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'pr', p.number, p.title, p.url, p.state,
@@ -392,7 +389,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			openCond = "i.state IN ('open', 'locked') AND "
 		}
 		arms = append(arms, `
-			SELECT 'new_issue', 'issue', i.id, r.id,
+			SELECT 'new_issue', 'issue', i.id, 0, r.id,
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'issue', i.number, i.title, i.url, i.state,
@@ -451,7 +448,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			           WHEN 'review_comment' THEN 'comment'
 			           ELSE e.event_type
 			       END,
-			       'pre', e.id, r.id,
+			       'pre', e.id, 0, r.id,
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'pr', p.number, p.title, p.url, p.state,
@@ -492,7 +489,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			` + parentJoin + ` forge_issues i ON e.issue_id = i.id AND i.repo_id = e.repo_id`
 		}
 		arms = append(arms, `
-			SELECT 'comment', 'ise', e.id, r.id,
+			SELECT 'comment', 'ise', e.id, 0, r.id,
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'issue', i.number, i.title, i.url, i.state,
@@ -517,7 +514,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 
 	if includeDefaultBranch && typeAllowed("default_branch_commit") {
 		arms = append(arms, fmt.Sprintf(`
-			SELECT 'default_branch_commit', 'bc', bc.id, r.id,
+			SELECT 'default_branch_commit', 'bc', bc.id, bc.observed_order, r.id,
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       '', 0, '',
@@ -540,7 +537,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 
 	if includeDefaultBranch && typeAllowed("default_branch_force_push") {
 		arms = append(arms, `
-			SELECT 'default_branch_force_push', 'bfp', bfp.id, r.id,
+			SELECT 'default_branch_force_push', 'bfp', bfp.id, 0, r.id,
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       '', 0, '',
@@ -576,7 +573,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			notificationScope = " AND " + notificationScope
 		}
 		arms = append(arms, `
-			SELECT 'notification', 'ntf', n.id, r.id,
+			SELECT 'notification', 'ntf', n.id, 0, r.id,
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       n.item_type, COALESCE(n.item_number, 0),
@@ -626,7 +623,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		// Keep canonical column names when every source arm is pruned by filters (e.g. types=none).
 		unionArms = []string{`
 			SELECT '' AS activity_type,
-			       '' AS source, 0 AS source_id,
+			       '' AS source, 0 AS source_id, 0 AS source_order,
 			       0 AS repo_id,
 			       '' AS platform, '' AS platform_host, 0 AS platform_repo_id, '' AS bitbucket_repository_uuid, '' AS repo_path,
 			       '' AS repo_owner, '' AS repo_name, '' AS repo_path_key,
@@ -659,7 +656,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 }
 
 var activityEventColumnAliases = []string{
-	"activity_type", "source", "source_id", "repo_id",
+	"activity_type", "source", "source_id", "source_order", "repo_id",
 	"platform", "platform_host", "platform_repo_id", "bitbucket_repository_uuid", "repo_path",
 	"repo_owner", "repo_name", "repo_path_key",
 	"item_type", "item_number", "item_title",
@@ -744,9 +741,40 @@ func aliasActivitySelect(arm string, includeSearchCommitAuthor bool) string {
 	return arm[:exprStart] + strings.Join(aliased, ", ") + arm[fromIdx:]
 }
 
+// activityEventOrder is the feed order. Tied branch commits sort by repository
+// and branch, which indexing a branch again does not change, and then by the
+// first-parent order that sync stored. source_order is zero for other sources.
+var activityEventOrder = activityInstantSQL("created_at") + " DESC, source DESC, " +
+	"CASE source WHEN 'bc' THEN repo_id END DESC, CASE source WHEN 'bc' THEN branch_name END DESC, " +
+	"source_order DESC, source_id DESC"
+
+// activityCursorCondition bounds rows by a cursor in activityEventOrder. idOp
+// compares the row the cursor names. A branch commit's place is read from its row
+// because indexing the branch again rewrites its order. When retention has deleted
+// that row, every tied branch commit matches, so none is lost.
+func activityCursorCondition(
+	op, idOp string, at time.Time, source string, sourceID int64, args *[]any,
+) string {
+	bound := activityUntilSQL
+	if op == ">" {
+		bound = activityFromSQL
+	}
+	*args = append(*args, at.UTC(), at.UTC(), at.UTC(), source, source, sourceID)
+	tied := "source_id " + idOp + " ?"
+	if source == "bc" {
+		*args = append(*args, sourceID)
+		tied = "((repo_id, branch_name, source_order, source_id) " + idOp +
+			" (SELECT repo_id, branch_name, observed_order, id FROM forge_branch_commits WHERE id = ?)" +
+			" OR NOT EXISTS (SELECT 1 FROM forge_branch_commits WHERE id = ?))"
+	}
+	return fmt.Sprintf(
+		"(%[3]s AND (%[4]s %[1]s ? OR (%[4]s = ? AND (source %[1]s ? OR (source = ? AND %[2]s)))))",
+		op, tied, bound, activityInstantSQL("created_at"))
+}
+
 func activityEventsQuery(opts ListActivityOpts) (string, []any) {
 	from, args := activityEventsFrom(opts)
-	return from + " ORDER BY " + activityInstantSQL("created_at") + " DESC, source DESC, source_id DESC LIMIT ?", append(args, activityLimit(opts.Limit))
+	return from + " ORDER BY " + activityEventOrder + " LIMIT ?", append(args, activityLimit(opts.Limit))
 }
 
 // activityEventCursorWithQueryer returns the cursor of the newest event the
@@ -838,7 +866,7 @@ func queryActivityWithQueryer(
 	// so those lookups run once per returned row rather than per candidate row.
 	query := fmt.Sprintf(`
 		WITH page AS MATERIALIZED (
-		SELECT activity_type, source, source_id, repo_id, platform, platform_host,
+		SELECT activity_type, source, source_id, source_order, repo_id, platform, platform_host,
 		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
@@ -871,11 +899,11 @@ func queryActivityWithQueryer(
 		           ), '')
 		           WHEN page.source = 'bc' AND page.platform = 'github' THEN %[5]s ELSE '' END AS commit_author
 		FROM page
-		ORDER BY %[6]s DESC, source DESC, source_id DESC`,
+		ORDER BY %[6]s`,
 		fromSQL, prActivityAtExpr("p"), issueActivityAtExpr("i"),
 		activityPRCommitIdentitySQL(),
 		activityBranchCommitIdentitySQL("page.repo_id", "page.commit_sha", "CASE WHEN page.author_name != '' THEN NULLIF(ce.author, '') END", "''"),
-		activityInstantSQL("created_at"))
+		activityEventOrder)
 
 	rows, err := queryer.QueryContext(ctx, query, queryArgs...)
 	if err != nil {

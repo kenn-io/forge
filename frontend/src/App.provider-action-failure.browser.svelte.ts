@@ -61,6 +61,12 @@ describe("refused provider action", () => {
     expect(stack.textContent).not.toContain("https://");
     expect(stack.textContent).not.toContain("403");
 
+    // On a phone the button sits under the message instead of squeezing it.
+    await page.viewport(390, 844);
+    const text = stack.querySelector(".kit-flash-banner__text")!.getBoundingClientRect();
+    const action = stack.querySelector(".kit-flash-banner__action")!.getBoundingClientRect();
+    expect(action.top).toBeGreaterThanOrEqual(text.bottom);
+
     await page.getByRole("button", { name: "Copy details" }).click();
     await vi.waitFor(() => expect(copied).toHaveBeenCalledWith(`${sentence}\nError code: 403\n${providerError}`), WAIT);
   });

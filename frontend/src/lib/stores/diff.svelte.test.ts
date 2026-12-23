@@ -247,6 +247,27 @@ describe("createDiffStore loadDiff", () => {
     expect(calls.some((url) => url.includes("/diff"))).toBe(true);
   });
 
+  it("retries a failed commit list with the failed pull request diff", async () => {
+    let cloning = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (cloning) return Response.json({ code: "notFound", detail: "not available yet" }, { status: 404 });
+      if (url.includes("/commits")) return Response.json({ commits: [] });
+      if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
+      return Response.json(makeDiffResult(["src/app.ts"]));
+    });
+    const store = createDiffStore({ client: testClient() });
+
+    await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
+    await loadCommits(store);
+    expect(store.getCommitsError()).toBe("not available yet");
+    cloning = false;
+    store.retryDiff();
+
+    await vi.waitFor(() => expect(store.getCommits()).toEqual([]));
+    expect(store.getCommitsError()).toBeNull();
+  });
+
   it("shares individual and bulk collapse state within each repository commit", async () => {
     const diff = makeDiffResult(["src/app.go", "src/app_test.go"]);
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(diff));

@@ -354,6 +354,25 @@ func TestThreadResolutionUsesRootComment(t *testing.T) {
 	assert.Equal(t, []string{"POST", "DELETE"}, methods)
 }
 
+func TestListTagsReadsNewestTagsOnce(t *testing.T) {
+	assert := assert.New(t)
+	requests := 0
+	c := client(t, "token", func(r *http.Request) (int, string) {
+		requests++
+		assert.Equal("/2.0/repositories/team/{11111111-1111-4111-8111-111111111111}/refs/tags", r.URL.Path)
+		assert.Equal("-target.date", r.URL.Query().Get("sort"))
+		assert.Equal("3", r.URL.Query().Get("pagelen"))
+		return 200, `{"values":[{"name":"v10","target":{"hash":"bbb"},"links":{"html":{"href":"https://bitbucket.org/team/widgets/commits/tag/v10"}}}],"next":"https://api.bitbucket.org/2.0/next"}`
+	})
+	tags, err := c.ListTags(t.Context(), ref)
+	require.NoError(t, err)
+	require.Len(t, tags, 1)
+	assert.Equal("v10", tags[0].Name)
+	assert.Equal("bbb", tags[0].SHA)
+	assert.Equal("https://bitbucket.org/team/widgets/commits/tag/v10", tags[0].URL)
+	assert.Equal(1, requests)
+}
+
 func TestRepositoryReportsPrivacy(t *testing.T) {
 	tests := []struct {
 		name    string

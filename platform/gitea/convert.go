@@ -168,6 +168,7 @@ func convertRelease(release *giteasdk.Release) gitealike.ReleaseDTO {
 		Title:       release.Title,
 		HTMLURL:     release.HTMLURL,
 		Target:      release.Target,
+		Draft:       release.IsDraft,
 		Prerelease:  release.IsPrerelease,
 		PublishedAt: nonZeroTimePtr(release.PublishedAt),
 		CreatedAt:   release.CreatedAt,

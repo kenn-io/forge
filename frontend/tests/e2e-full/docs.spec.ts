@@ -260,6 +260,43 @@ test.describe("docs workspace", () => {
     }
   });
 
+  test("shows the file list, not a landing page, on entering or switching folders at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "beta", name: "Beta", path: await createTallAnchorDocsFixture("Beta Home") },
+      });
+      expect(res.status()).toBe(201);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const readme = page.getByRole("treeitem", { name: "README.md" });
+      const inbox = page.getByRole("treeitem", { name: "inbox.md" });
+      const back = page.getByRole("button", { name: "Back to files" });
+
+      await page.goto(`${server.info.base_url}/docs`);
+      await expect(inbox).toBeVisible();
+      await expect(readme).toBeVisible();
+      await expect(back).toHaveCount(0);
+
+      await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
+      await page.getByRole("option", { name: /Beta/ }).click();
+      await expect(page).toHaveURL(/folder=beta/);
+      await expect(readme).toBeVisible();
+      await expect(inbox).toHaveCount(0);
+      await expect(back).toHaveCount(0);
+
+      // Widening doesn't open the landing page after the fact.
+      await page.setViewportSize({ width: 900, height: 844 });
+      await expect(page.getByText("Select a document")).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await readme.click();
+      await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeVisible();
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("creates, rejects duplicate, renames, and deletes markdown files", async ({ page }) => {
     const server = await startDocsServer(page);
     try {

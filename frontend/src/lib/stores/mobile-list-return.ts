@@ -50,7 +50,6 @@ export function mobileListRoute(origin: MobileListOrigin): string {
   if (origin === "pulls") return "/m/pulls";
   if (origin === "issues") return "/m/issues";
   if (origin === "worklists") return "/m/worklists";
-  if (origin === "docs") return "/docs";
   return "/m";
 }
 
@@ -58,7 +57,6 @@ export function mobileListBackLabel(origin: MobileListOrigin): string {
   if (origin === "pulls") return "Pull requests";
   if (origin === "issues") return "Issues";
   if (origin === "worklists") return "Worklist";
-  if (origin === "docs") return "Files";
   return "Activity";
 }
 

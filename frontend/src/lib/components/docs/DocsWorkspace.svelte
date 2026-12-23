@@ -412,14 +412,23 @@
     loadGitStatus(folderID);
   });
 
+  // The width the styles below switch at. A hidden workspace measures 0 and
+  // isn't narrow.
+  function isNarrow(): boolean {
+    const width = workspaceRoot?.getBoundingClientRect().width ?? 0;
+    return width > 0 && width < 640;
+  }
+
   // When the tree finishes loading and no doc is selected, look for a
   // root-level landing page (README.md / index.md / either casing) and
   // auto-open it with replaceState so the URL doesn't accumulate dead
-  // history entries from folder visits.
+  // history entries from folder visits. A narrow workspace shows the file
+  // list instead, and widening it later doesn't open the page.
   $effect(() => {
     if (!tree || route.doc !== null || !route.folder) return;
     if (autoOpenedFor === route.folder) return;
     autoOpenedFor = route.folder;
+    if (isNarrow()) return;
     const landing = findLandingDoc(tree);
     if (!landing) return;
     onRouteChange(
@@ -769,9 +778,6 @@
   // A narrow workspace shows the note or the file list, never both. This is the
   // note's way back to the list.
   function showFileList(): void {
-    // A note opened by its address has not used up the landing page, which
-    // would otherwise open over the list.
-    autoOpenedFor = route.folder;
     if (readMobileListOrigin(history.state)) history.go(-readMobileListBackDepth(history.state));
     else onRouteChange({ mode: "docs", folder: route.folder, doc: null }, { replace: true });
   }
@@ -1616,7 +1622,7 @@
       <div class="doc-back">
         <button type="button" class="doc-back__button" aria-label="Back to files" onclick={showFileList}>
           <ArrowLeft size={20} strokeWidth={2} aria-hidden="true" />
-          Files
+          <strong>Files</strong>
         </button>
       </div>
     {/if}
@@ -2369,7 +2375,7 @@
 
   /* Too narrow to read a note beside the list: show one of them at full width.
      The other is only made invisible, so the file tree keeps its scroll. */
-  @container (max-width: 639px) {
+  @container (width < 640px) {
     .docs-list,
     .docs-detail {
       grid-area: 1 / 1 / -1 / -1;
@@ -2385,23 +2391,33 @@
     .docs-detail {
       flex-direction: column;
     }
+    /* Matches the back bar on the phone PR and issue pages. */
     .doc-back {
+      flex: 0 0 auto;
+      min-height: 3.5rem;
       display: flex;
-      padding: 4px 8px;
-      border-bottom: 1px solid var(--border-hairline);
+      align-items: center;
+      padding: 0.375rem 0.625rem;
+      border-bottom: thin solid var(--border-default);
+      background: var(--bg-surface);
     }
     .doc-back__button {
       display: inline-flex;
       align-items: center;
-      gap: var(--space-4);
-      min-height: 40px;
-      padding: 0 8px;
+      gap: 0.5rem;
+      min-height: 2.75rem;
+      /* Puts the arrow's tip on the left edge of the file name below. */
+      padding: 0 0.1875rem;
       border: 0;
-      border-radius: var(--radius-sm);
+      border-radius: var(--radius-md);
       background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      cursor: pointer;
+    }
+    .doc-back__button strong {
       color: var(--text-primary);
       font-size: var(--font-size-md);
-      cursor: pointer;
     }
   }
 

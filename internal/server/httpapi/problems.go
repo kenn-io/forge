@@ -582,7 +582,7 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 }
 
 func actionFailure(err error, label, action string) string {
-	subject := "The " + strings.TrimPrefix(action, "the ")
+	subject := strings.ToUpper(action[:1]) + action[1:]
 	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, platform.ErrMissingToken) {
 		return subject + " wasn't sent: Forge has no " + label + " token."
 	}

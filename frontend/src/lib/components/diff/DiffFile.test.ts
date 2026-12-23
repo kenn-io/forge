@@ -1041,7 +1041,9 @@ describe("DiffFile", () => {
     renderDiffFile(makeFile(), { ...options, diffHeadSHA: "diff-head-2" });
     await expectPierreDiffText(/new line/);
     await clickLineCommentButton(2, "right");
-    expect(note()).not.toBeNull();
+    expect(note()?.id).toBeTruthy();
+    // A screen reader reads the note when the editor takes focus.
+    expect(commentBox().getAttribute("aria-describedby")).toBe(note()?.id);
 
     // Editing the old text does not make it new.
     await typeComment("about the old line 2, edited");

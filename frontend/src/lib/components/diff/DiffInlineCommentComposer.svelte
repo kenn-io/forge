@@ -33,6 +33,7 @@
     onsaved,
   }: Props = $props();
   const { diffReviewDraft } = getStores();
+  const noteId = $props.id();
 
   let textareaEl: HTMLTextAreaElement | undefined = $state();
   let focusExecution: AppExecution<void, never> | undefined;
@@ -120,12 +121,13 @@
     bind:this={textareaEl}
     bind:value={body}
     placeholder="Leave a comment"
+    aria-describedby={writtenBeforePush ? noteId : undefined}
     disabled={submitting || sending}
     rows="3"
     oninput={handleInput}
   ></textarea>
   {#if writtenBeforePush}
-    <p class="composer-note">Written before the latest push.</p>
+    <p id={noteId} class="composer-note">Written before the latest push.</p>
   {/if}
   {#if error}
     <p class="composer-error">{error}</p>

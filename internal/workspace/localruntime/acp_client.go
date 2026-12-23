@@ -2,6 +2,7 @@ package localruntime
 
 import (
 	"context"
+	jsonv1 "encoding/json"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -10,6 +11,25 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
+
+const acpAgentExited = "_forge/agent_exited"
+
+func (a *ACP) HandleExtensionMethod(_ context.Context, method string, params jsonv1.RawMessage) (any, error) {
+	if method != acpAgentExited || a.hostExit == nil {
+		return nil, acpsdk.NewMethodNotFound(method)
+	}
+	var exit struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(params, &exit); err != nil {
+		return nil, err
+	}
+	select {
+	case a.hostExit <- exit.Status:
+	default:
+	}
+	return nil, nil
+}
 
 var _ acpsdk.Client = (*ACP)(nil)
 

@@ -325,6 +325,9 @@ func TestACPChatsShareOneAgentHost(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(SessionStatusParked, parked.Status, "losing the shared agent parks its chats")
 	assert.False(manager.Exited(chats["bravo"].Key))
+	saved := savedACPSession(t, manager, parked.Key)
+	assert.Contains(saved.State.AgentExit, "signal: killed")
+	assert.Empty(saved.State.AgentExitOutput)
 
 	bravo := chats["bravo"]
 	require.Eventually(t, func() bool {

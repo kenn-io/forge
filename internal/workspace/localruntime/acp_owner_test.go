@@ -605,49 +605,39 @@ func TestACPReattachesAfterDaemonProcessExits(t *testing.T) {
 	assert.NotContains(string(data), "restored answer")
 }
 
-// An agent this daemon saw exit on its own is finished: a workspace open that
-// lands before the stored record is forgotten must not relaunch it. (An agent
-// that dies while no daemon is attached is still restored; see
-// TestACPReloadsSavedSessionOnlyAfterOwnerExit.)
-func TestACPDoesNotRestoreAnAgentThatExited(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_EXIT_ON_PROMPT", "7")
-	dir := t.TempDir()
-	executable, err := os.Executable()
-	require.NoError(t, err)
-	exits := make(chan SessionInfo, 1)
-	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
-	options := Options{
-		ACPSessionsDir:  filepath.Join(dir, "acp"),
-		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
-		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
-		OnSessionExit:   func(info SessionInfo) { exits <- info },
+func TestACPKeepsChatAfterAgentExit(t *testing.T) {
+	for _, noLoad := range []bool{false, true} {
+		t.Run(fmt.Sprintf("noLoad=%t", noLoad), func(t *testing.T) {
+			if noLoad {
+				t.Setenv("KENN_FORGE_ACP_NO_LOAD", "1")
+			}
+			manager, info, _, dir := exitedACPChat(t, false)
+			manager.Shutdown()
+			second := newACPTestManager(t, Options{ACPSessionsDir: manager.acpSessionsDir, Targets: manager.LaunchTargets(), PtyOwnerRuntime: ptyownerruntime.New(&ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}, nil)})
+			chat, err := second.DormantACP("workspace", info.Key, func() (ACPChat, error) {
+				if err := restoreACPChat(second, info, dir); err != nil {
+					return nil, err
+				}
+				return second.ACP("workspace", info.Key)
+			})
+			require.NoError(t, err)
+			state := dormantState(t, chat)
+			assert.Equal(t, "The agent exited unexpectedly (exit status 7).", state.AgentExit)
+			assert.Equal(t, "fixture crashed", state.AgentExitOutput)
+			assert.False(t, state.AgentNoRestart)
+			require.NotEmpty(t, state.Messages)
+			assert.Equal(t, "exit", state.Messages[0].Text)
+			require.NoError(t, chat.Command(ACPCommand{Type: "start"}))
+			data, err := chat.Live().Snapshot()
+			require.NoError(t, err)
+			var live ACPState
+			require.NoError(t, json.Unmarshal(data, &live))
+			assert.True(t, live.Connected)
+			assert.Empty(t, live.AgentExit)
+			assert.Empty(t, live.AgentExitOutput)
+			assert.Len(t, live.Messages, len(state.Messages))
+		})
 	}
-	manager := newACPTestManager(t, options)
-	info, err := manager.Launch(t.Context(), "workspace", dir, "chat")
-	require.NoError(t, err)
-	agent, err := manager.ACP("workspace", info.Key)
-	require.NoError(t, err)
-	// Keep the attachment open until the exit-triggering command is acknowledged.
-	_, unsubscribe := agent.Subscribe()
-	defer unsubscribe()
-	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "exit"}))
-	unsubscribe()
-	select {
-	case <-exits:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "ACP exit was not reported")
-	}
-	assert.Equal(t, 7, agent.ExitCode())
-	assert.True(t, manager.Exited(info.Key))
-	// The owner is fully gone, as when the reopen comes a moment later.
-	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
-
-	err = manager.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{{WorkspaceID: "workspace", SessionKey: info.Key, TargetKey: "chat", Kind: LaunchTargetACP, TmuxSession: info.TmuxSession, CWD: dir, CreatedAt: info.CreatedAt}})
-	require.ErrorIs(t, err, ErrSessionUnavailable)
-	_, err = manager.ACP("workspace", info.Key)
-	assert.Error(t, err, "the exited chat was relaunched")
 }
 
 // exitedACPChat launches a chat whose agent exits on its first prompt while
@@ -689,10 +679,12 @@ func exitedACPChat(t *testing.T, supervised bool) (*Manager, SessionInfo, ACPSta
 	require.NoError(t, agent.Command(prompt))
 	unsubscribe()
 	select {
-	case <-exits:
+	case exit := <-exits:
+		require.Equal(t, SessionStatusParked, exit.Status)
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "ACP exit was not reported")
 	}
+	require.False(t, manager.Exited(info.Key))
 	require.Equal(t, 7, agent.ExitCode())
 	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
 	return manager, info, state, dir
@@ -725,12 +717,8 @@ func savedACPSession(t *testing.T, manager *Manager, key string) acpSavedSession
 	return saved
 }
 
-// A supervised chat is the exception to the exited-session rule: its
-// coordinator may restore it after its agent exits on its own, and it resumes
-// the same native session in a new agent process.
 func TestACPRestoresSupervisedChatAfterItsAgentExits(t *testing.T) {
 	manager, info, before, dir := exitedACPChat(t, true)
-	require.ErrorIs(t, restoreACPChat(manager, info, dir), ErrSessionUnavailable, "ordinary restoration still skips exited chats")
 
 	require.NoError(t, manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir)))
 	agent, err := manager.ACP("workspace", info.Key)
@@ -770,11 +758,20 @@ func TestACPSupervisedChatRefusesAgentThatCannotReload(t *testing.T) {
 	t.Setenv("KENN_FORGE_ACP_NO_LOAD", "1")
 	manager, info, _, dir := exitedACPChat(t, true)
 
-	err := manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir))
+	chat, err := manager.DormantACP("workspace", info.Key, func() (ACPChat, error) {
+		return nil, manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir))
+	})
+	require.NoError(t, err)
+	before := dormantState(t, chat)
+	assert.True(t, before.AgentNoRestart)
+	assert.Contains(t, before.AgentExit, "exit status 7")
+	require.NotEmpty(t, before.Messages)
+	err = chat.Command(ACPCommand{Type: "start"})
+	assert.Equal(t, before, dormantState(t, chat))
 	require.ErrorIs(t, err, ErrACPCannotReload)
 	_, err = manager.ACP("workspace", info.Key)
 	require.ErrorIs(t, err, ErrSessionNotFound)
-	assert.True(t, manager.Exited(info.Key))
+	assert.False(t, manager.Exited(info.Key))
 	saved := savedACPSession(t, manager, info.Key)
 	assert.Equal(t, "fixture-session", saved.SessionID)
 	require.NotNil(t, saved.State.Supervision)
@@ -797,7 +794,7 @@ func TestACPRestoreSupervisedRefusesUnsupervisedChat(t *testing.T) {
 	require.ErrorIs(t, manager.RestoreSupervisedACP(t.Context(), other), ErrSessionNotFound)
 	_, err := manager.ACP("workspace", info.Key)
 	require.ErrorIs(t, err, ErrSessionNotFound)
-	assert.True(t, manager.Exited(info.Key))
+	assert.False(t, manager.Exited(info.Key))
 	log, err := os.ReadFile(filepath.Join(dir, "sessions"))
 	require.NoError(t, err)
 	assert.Equal(t, "session/new\n", string(log))

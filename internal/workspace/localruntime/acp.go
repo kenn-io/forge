@@ -63,6 +63,7 @@ type ACP struct {
 	stdin           io.WriteCloser
 	stdout          io.ReadCloser
 	stderr          *acpStderrTail
+	hostExit        chan string
 	done            chan struct{}
 	client          *acpsdk.ClientSideConnection
 	promptWritten   chan error
@@ -327,7 +328,10 @@ type ACPState struct {
 	ExternalReadOnly bool `json:"externalReadOnly,omitempty"`
 	// ExternalAwaitingInput marks a chat mirroring an agent whose turn waits
 	// for an approval or an answer given where that agent runs.
-	ExternalAwaitingInput bool `json:"externalAwaitingInput,omitempty"`
+	ExternalAwaitingInput bool   `json:"externalAwaitingInput,omitempty"`
+	AgentExit             string `json:"agentExit,omitempty"`
+	AgentExitOutput       string `json:"agentExitOutput,omitempty"`
+	AgentNoRestart        bool   `json:"agentNoRestart,omitempty"`
 	// Notices explain a degraded but usable session start. They are not
 	// errors: the chat works, and they last for the life of the session.
 	Notices []string `json:"notices,omitempty"`
@@ -520,6 +524,7 @@ func startACPHostSession(ctx context.Context, conn io.ReadWriteCloser, cwd strin
 	stderr := &acpStderrTail{out: io.Discard, done: make(chan struct{})}
 	close(stderr.done)
 	a := newACP(conn, conn, stderr)
+	a.hostExit = make(chan string, 1)
 	return a.connect(ctx, cwd, mcpServers, saved, onInitialized)
 }
 
@@ -914,12 +919,30 @@ func acpRequestMethod(data []byte) string {
 func (a *ACP) wait() {
 	<-a.client.Done()
 	_ = a.stdout.Close()
+	var status string
 	exitCode := 0
 	if a.cmd != nil {
 		_ = killSessionProcess(a.cmd.Process)
 		exitCode = waitExitCode(a.cmd.Wait())
+		status = a.cmd.ProcessState.String()
 	}
 	a.mu.Lock()
+	if !a.closing && a.recordPath != "" {
+		a.mu.Unlock()
+		if a.cmd != nil {
+			select {
+			case <-a.stderr.done:
+			case <-time.After(acpStderrDrainGrace):
+			}
+		} else {
+			// The SDK may dispatch the host notification after reporting EOF.
+			select {
+			case status = <-a.hostExit:
+			case <-time.After(time.Second):
+			}
+		}
+		a.mu.Lock()
+	}
 	a.stopped = true
 	a.exitCode = exitCode
 	a.state.Connected = false
@@ -936,13 +959,19 @@ func (a *ACP) wait() {
 	a.agentTurn = false
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.releaseHeldTextLocked()
-	a.changedLocked()
-	// Keep the saved session and its activity report on shared-host loss
-	// or when a question still needs a person's answer.
-	park := !a.closing && a.loadSession && a.recordPath != "" && (a.cmd == nil || len(a.state.Elicitations) > 0)
+	park := !a.closing && a.recordPath != ""
 	if park {
 		a.parked = true
+		a.state.AgentExit = "The agent exited unexpectedly."
+		if status != "" {
+			a.state.AgentExit = fmt.Sprintf("The agent exited unexpectedly (%s).", status)
+		}
+		if a.cmd != nil {
+			a.state.AgentExitOutput = a.stderr.String()
+		}
+		a.state.AgentNoRestart = a.state.Supervision.held() && !a.loadSession
 	}
+	a.changedLocked()
 	a.mu.Unlock()
 	if park {
 		a.saveTakenEffect("losing the agent connection")
@@ -995,6 +1024,8 @@ func (a *ACP) Command(command ACPCommand) error {
 		return a.unqueue(command.ID, command.Generation)
 	case "move":
 		return a.move(command.ID, command.Index, command.Generation)
+	case "start":
+		return nil
 	case "resume":
 		return a.resumeQueue(command.Generation)
 	case "dismiss_error":

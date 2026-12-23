@@ -451,19 +451,20 @@ func NormalizeIssueRelatedMergeRequests(
 			observedAt = timeValue(mr.CreatedAt)
 		}
 		externalID := strconv.FormatInt(mr.ID, 10)
+		reference := fmt.Sprintf("%s!%d", sourcePath, mr.IID)
 		events = append(events, platform.IssueEvent{
 			Repo:               repo,
 			PlatformID:         mr.ID,
 			PlatformExternalID: externalID,
 			IssueNumber:        issueNumber,
 			EventType:          "cross_referenced",
-			Summary:            fmt.Sprintf("Referenced from %s#%d", sourcePath, mr.IID),
+			Summary:            "Referenced from " + reference,
 			MetadataJSON:       string(metadata),
 			CreatedAt:          observedAt,
 			DirectURL:          mr.WebURL,
 			DedupeKey: noteDedupeKey(
 				repo, "issue", issueNumber, "cross_reference",
-				fmt.Sprintf("%s!%d", sourcePath, mr.IID),
+				reference,
 			),
 		})
 	}

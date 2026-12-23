@@ -72,6 +72,7 @@
     reviewThreadLineLabel,
     type ReviewThread,
   } from "../diff/review-thread-context.js";
+  import { canonicalProvider } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
   interface Props {
@@ -1100,7 +1101,8 @@
     const owner = metadataString(metadata, "source_owner");
     const name = metadataString(metadata, "source_repo");
     const number = metadataNumber(metadata, "source_number");
-    const reference = owner && name && number !== null ? `${owner}/${name}#${number}` : null;
+    const prefix = canonicalProvider(provider ?? "") === "gitlab" && metadataString(metadata, "source_type") === "PullRequest" ? "!" : "#";
+    const reference = owner && name && number !== null ? `${owner}/${name}${prefix}${number}` : null;
 
     if (title && reference) return `${title} ${reference}`;
     return title ?? fallback;
@@ -2305,7 +2307,7 @@
             {/snippet}
             {#if event.Summary && (event.EventType === "commit" || event.EventType === "force_push")}
               <p class="event-summary">{event.Summary}</p>
-            {:else if event.EventType === "review" && !event.Body.trim() && reviewVerdictLabel(event.Summary)}
+            {:else if event.EventType === "review" && (!event.Body.trim() || event.Summary.toUpperCase() !== "COMMENTED") && reviewVerdictLabel(event.Summary)}
               <p class="event-summary">{reviewVerdictLabel(event.Summary)}</p>
             {/if}
             {#if hiddenState}

@@ -138,6 +138,7 @@ func convertReview(review *forgejosdk.PullReview) gitealike.ReviewDTO {
 		ID:        review.ID,
 		User:      convertUser(review.Reviewer),
 		State:     string(review.State),
+		Dismissed: review.Dismissed,
 		Body:      review.Body,
 		Submitted: review.Submitted,
 	}

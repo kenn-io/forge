@@ -169,14 +169,45 @@ func parseIgnoreLines(lines []string, depth int) []gitignore.Pattern {
 // which Git hides. This one matches only the entry a rule names, and
 // folderIgnore stops at a hidden directory. go-git still matches each segment.
 //
-// Known differences from Git, all in how a rule splits into segments: a slash
-// inside brackets ("a[b/]c"), an escaped slash ("a\/b"), and an unescaped space
-// at the end of a segment before the last ("a /b").
+// Unlike Git, go-git drops an unescaped trailing space from a nonfinal
+// segment ("a /b").
 type entryPattern struct {
 	depth    int                 // directories between the folder and the ignore file
 	segments []gitignore.Pattern // nil stands for "**"
 	dirOnly  bool
 	result   gitignore.MatchResult
+}
+
+// go-git splits at every slash. Inside a character class, substitute NUL:
+// like a slash, it can never occur in a filename. Keep escaped separators
+// outside classes as ordinary separators without a trailing backslash.
+func normalizeSlashes(body string) string {
+	if !strings.ContainsAny(body, "[\\") {
+		return body
+	}
+	var out strings.Builder
+	inClass := false
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '\\':
+			if i+1 < len(body) {
+				i++
+				if body[i] != '/' {
+					out.WriteByte('\\')
+				}
+			}
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		}
+		if inClass && body[i] == '/' {
+			out.WriteByte(0)
+		} else {
+			out.WriteByte(body[i])
+		}
+	}
+	return out.String()
 }
 
 func newEntryPattern(line string, depth int) entryPattern {
@@ -189,7 +220,7 @@ func newEntryPattern(line string, depth int) entryPattern {
 	if !strings.Contains(body, "/") {
 		body = "**/" + body
 	}
-	for segment := range strings.SplitSeq(strings.TrimPrefix(body, "/"), "/") {
+	for segment := range strings.SplitSeq(strings.TrimPrefix(normalizeSlashes(body), "/"), "/") {
 		var match gitignore.Pattern
 		if segment != "**" {
 			match = gitignore.ParsePattern("/"+segment, nil)

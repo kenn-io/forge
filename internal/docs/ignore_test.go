@@ -255,6 +255,12 @@ func TestIgnoreRulesAgreeWithGit(t *testing.T) {
 		{name: "directory rule and a file of that name", rules: map[string]string{".gitignore": "manual.md/\n"}},
 		{name: "UTF-8 byte order mark", rules: map[string]string{".gitignore": "\ufeffmanual.md\n"}, hidden: []string{"manual.md"}},
 		{name: "file rule", rules: map[string]string{".gitignore": "manual.md\n"}, hidden: []string{"manual.md"}},
+		{name: "slash in brackets", rules: map[string]string{".gitignore": "guide/drafts/[p/]lan.md\n"}, hidden: []string{"guide/drafts/plan.md"}},
+		{name: "escaped slash", rules: map[string]string{".gitignore": "guide/drafts\\/plan.md\n"}, hidden: []string{"guide/drafts/plan.md"}},
+		{
+			name: "slash in brackets in an exception", rules: map[string]string{".gitignore": "*.md\n!guide/drafts/[p/]lan.md\n"},
+			hidden: slices.DeleteFunc(slices.Clone(notes), func(note string) bool { return note == "guide/drafts/plan.md" }),
+		},
 		{name: "inner slash anchors", rules: map[string]string{".gitignore": "drafts/plan.md\n"}, hidden: []string{"drafts/plan.md"}},
 		{name: "leading slash anchors", rules: map[string]string{".gitignore": "/plan.md\n"}, hidden: []string{"plan.md"}},
 		{

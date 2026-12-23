@@ -142,8 +142,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   budget/cooldown); never advance normal list ETags or fan unassociated check
   events across PRs. Batch Actions hints in the relay, reserve workflow-list
   capacity, and keep relay status from triggering data reloads. Checks and
-  repository work refresh in their own lanes (`relayLane`), and one PR or issue
-  refreshes at a time. A PR refresh that another write overtakes runs again.
+  repository work refresh in their own lanes (`relayLane`). A refresh that
+  rewrites every open PR of a repository never overlaps item refreshes there.
 - **GitHub CLI shim (`kenn-forge gh`):** filter/order in SQL, delegate
   incomplete archives or missing commands verbatim to upstream `gh` preserving
   stdout bytes, log argv via debug `slog`, and prevent wrapper loops with hop

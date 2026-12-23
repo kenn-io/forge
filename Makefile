@@ -24,7 +24,7 @@ HUMA_CHECK_VERSION := 532a5501741e6210c8d811a090771c1e77c1a691
 # fastgcl builds ./custom-gcl: golangci-lint with the kit analyzers and a faster
 # engine. .custom-gcl.yml pins the golangci-lint version, and each fastgcl
 # release supports exactly one, so update both together.
-FASTGCL_VERSION := v0.0.2
+FASTGCL_VERSION := v0.0.3
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
 CUSTOM_GCL := ./custom-gcl

@@ -3881,6 +3881,8 @@ components:
           type: string
         item_author:
           type: string
+        item_author_display_name:
+          type: string
         item_last_activity_at:
           type: string
         mr_additions:

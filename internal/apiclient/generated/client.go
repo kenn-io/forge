@@ -73040,6 +73040,7 @@ type FederationWorklistPutItem struct {
 type FederationWorkspaceProviderState struct {
 	ID                     string        `json:"id"`
 	ItemAuthor             *string       `json:"item_author,omitempty"`
+	ItemAuthorDisplayName  *string       `json:"item_author_display_name,omitempty"`
 	ItemLastActivityAt     *string       `json:"item_last_activity_at,omitempty"`
 	MrAdditions            *int64        `json:"mr_additions,omitempty"`
 	MrAutoMergeEnabled     *bool         `json:"mr_auto_merge_enabled,omitempty"`

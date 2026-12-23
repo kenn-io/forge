@@ -683,7 +683,8 @@ export function createDiffStore(opts: DiffStoreOptions) {
     clearFilePreviewCache();
     loading = true;
     fileListLoading = includeFiles;
-    storeError = null;
+    // A retry keeps saying the repository is downloading until it has a result.
+    if (storeError !== repositoryDownloadingMessage) storeError = null;
   }
 
   function reloadDiffOnly(): void {
@@ -1094,6 +1095,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
 
   function applyDiffResult(data: DiffResponse): void {
     diff = normalizeDiffResult(data);
+    storeError = null;
     setActiveIfNeeded(getVisibleDiffFiles());
   }
 
@@ -1131,6 +1133,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     currentRepoPath = identity.repoPath;
     if (prChanged) {
       resetDiffScopeState();
+      storeError = null;
     }
 
     startProviderDiffRead(currentRouteRef(), number, generation, { invalidate: false, loadFiles: true });
@@ -1512,7 +1515,6 @@ export function createDiffStore(opts: DiffStoreOptions) {
         commitsGeneration += 1;
         commits = null;
         commitsLoading = false;
-        commitsError = null;
       } else if (commits || commitsLoading) {
         return Effect.succeed(false);
       }
@@ -1521,7 +1523,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
       }
 
       commitsLoading = true;
-      commitsError = null;
+      if (commitsError !== repositoryDownloadingMessage) commitsError = null;
       const generation = commitsGeneration;
       const owner = currentOwner;
       const name = currentName;
@@ -1568,7 +1570,9 @@ export function createDiffStore(opts: DiffStoreOptions) {
         retryIdempotentRead,
         Effect.tap((data) =>
           Effect.sync(() => {
-            if (isCurrent()) commits = data.commits ?? [];
+            if (!isCurrent()) return;
+            commits = data.commits ?? [];
+            commitsError = null;
           }),
         ),
         Effect.as(true),
@@ -1631,7 +1635,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   }
 
   function isCommitsLoading(): boolean {
-    return commitsLoading;
+    return commitsLoading && commitsError !== repositoryDownloadingMessage;
   }
 
   function getCommitsError(): string | null {

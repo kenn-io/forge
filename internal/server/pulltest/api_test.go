@@ -3024,9 +3024,7 @@ func TestAPIGetDiffReportsRepositoryDownloadDuringFirstSync(t *testing.T) {
 		resp, err := client.HTTP.GetPullDiffWithResponse(t.Context(), &generated.GetPullDiffRequestOptions{PathParams: &generated.GetPullDiffPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(2)}, Query: &generated.GetPullDiffQuery{}})
 		require.Error(err)
 		require.Equal(http.StatusNotFound, resp.StatusCode)
-		var problem struct {
-			Details map[string]any `json:"details"`
-		}
+		var problem httpapi.ProblemError
 		require.NoError(json.Unmarshal(resp.Body, &problem))
 		return problem.Details["reason"]
 	}

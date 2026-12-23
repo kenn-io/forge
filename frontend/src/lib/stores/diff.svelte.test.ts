@@ -285,6 +285,39 @@ describe("createDiffStore loadDiff", () => {
     expect(store.getCommitsError()).toBe(repositoryDownloadingMessage);
   });
 
+  it("keeps the download message while a retry is in flight", async () => {
+    const retry = Promise.withResolvers<void>();
+    let retrying = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!retrying) {
+        return Response.json(
+          { code: "notFound", detail: "not available", details: { reason: "repositoryDownloading" } },
+          { status: 404 },
+        );
+      }
+      await retry.promise;
+      if (url.includes("/commits")) return Response.json({ commits: [] });
+      if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
+      return Response.json(makeDiffResult(["src/app.ts"]));
+    });
+    const store = createDiffStore({ client: testClient() });
+    await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
+    await loadCommits(store);
+
+    retrying = true;
+    store.retryDiff();
+
+    expect(store.getDiffError()).toBe(repositoryDownloadingMessage);
+    expect(store.getCommitsError()).toBe(repositoryDownloadingMessage);
+    expect(store.isCommitsLoading()).toBe(false);
+    retry.resolve();
+    await vi.waitFor(() => expect(store.getCommits()).toEqual([]));
+    await vi.waitFor(() => expect(store.getDiff()).not.toBeNull());
+    expect(store.getDiffError()).toBeNull();
+    expect(store.getCommitsError()).toBeNull();
+  });
+
   it("shares individual and bulk collapse state within each repository commit", async () => {
     const diff = makeDiffResult(["src/app.go", "src/app_test.go"]);
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(diff));

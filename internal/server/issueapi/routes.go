@@ -345,6 +345,9 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 	if err != nil || issue == nil {
 		return nil, httpapi.Internal("re-read issue failed")
 	}
+	if input.Body.Body != nil {
+		issue.Body = newBody // a sync may have stored newer text, which a queued edit must not build on
+	}
 	response, err := s.BuildDetail(ctx, repo.Row(), issue)
 	if err != nil {
 		return nil, err

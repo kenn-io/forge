@@ -1416,6 +1416,36 @@ describe("createIssuesStore", () => {
     expect(store.getIssueDetail()?.issue.Body).toBe("third");
   });
 
+  it("drops a refused tick even when the follow-up sync fails", async () => {
+    for (const item of getFlashes()) dismissFlash(item.id);
+    const initial = issueDetail();
+    initial.issue.Body = "initial";
+    const failed = { error: { code: "upstreamError", title: "Sync failed" } };
+    const patch = vi.fn().mockResolvedValue({
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+    const post = vi.fn().mockResolvedValue(failed);
+    const store = createIssuesStore({
+      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch, POST: post }),
+    });
+    const routeRef = {
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widget",
+      repoPath: "acme/widget",
+    };
+    await loadIssueDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
+
+    const base = store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "ticked");
+    store.saveIssueBodyInBackground("acme", "widget", 7, "ticked", routeRef, base);
+
+    await vi.waitFor(() => expect(getFlash()).toMatchObject({ tone: "danger" }));
+    expect(post).toHaveBeenCalled();
+    expect(store.getIssueDetail()?.issue.Body).toBe("initial");
+    expect(store.hasUnsavedLocalBody()).toBe(false);
+  });
+
   it("shows the provider's description when a task-list save is refused", async () => {
     for (const item of getFlashes()) dismissFlash(item.id);
     const initial = issueDetail();

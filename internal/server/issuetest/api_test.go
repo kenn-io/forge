@@ -1859,6 +1859,38 @@ func TestAPIEditIssueBodyExpectedBody(t *testing.T) {
 	}
 }
 
+// A queued edit starts from the response, so the response must not carry text
+// a sync stored during the write.
+func TestAPIEditIssueBodyRespondsWithWrittenBody(t *testing.T) {
+	require := require.New(t)
+	var database *db.DB
+	mock := &serverfake.MockGH{
+		EditIssueContentFn: func(ctx context.Context, _, _ string, number int, _, body *string) (*gh.Issue, error) {
+			issue, err := database.GetIssue(ctx, "github", "github.com", "acme", "widget", number)
+			if err != nil {
+				return nil, err
+			}
+			now := time.Now().UTC()
+			if err := database.UpdateIssueTitleBody(ctx, issue.ID, issue.Title, "teammate added a line", now.Add(time.Hour)); err != nil {
+				return nil, err
+			}
+			return &gh.Issue{Number: new(number), Body: body, UpdatedAt: &gh.Timestamp{Time: now}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedIssue(t, database, "acme", "widget", 5, "open")
+
+	rr := testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/issues/gh/acme/widget/5",
+		map[string]string{"body": "- [x] write notes"})
+
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var response struct {
+		Issue struct{ Body string } `json:"issue"`
+	}
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &response))
+	require.Equal("- [x] write notes", response.Issue.Body)
+}
+
 func TestAPIEditIssueTitleAndBody(t *testing.T) {
 	require := require.New(t)
 	srv, database := servertest.SetupTestServer(t)

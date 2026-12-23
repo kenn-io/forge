@@ -3932,6 +3932,40 @@ func TestAPIEditPRBodyExpectedBody(t *testing.T) {
 	}
 }
 
+// A queued edit starts from the response, so the response must not carry text
+// a sync stored during the write.
+func TestAPIEditPRBodyRespondsWithWrittenBody(t *testing.T) {
+	require := require.New(t)
+	var database *db.DB
+	mock := &serverfake.MockGH{
+		EditPullRequestFn: func(
+			ctx context.Context, _, _ string, number int, opts platformgithub.EditPullRequestOpts,
+		) (*gh.PullRequest, error) {
+			mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", number)
+			if err != nil {
+				return nil, err
+			}
+			now := time.Now().UTC()
+			if err := database.UpdateMRTitleBody(ctx, mr.ID, mr.Title, "teammate added a line", now.Add(time.Hour)); err != nil {
+				return nil, err
+			}
+			return &gh.PullRequest{Body: opts.Body, UpdatedAt: &gh.Timestamp{Time: now}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+
+	rr := testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/pulls/gh/acme/widget/1",
+		map[string]string{"body": "new body"})
+
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var response struct {
+		MergeRequest struct{ Body string } `json:"merge_request"`
+	}
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &response))
+	require.Equal("new body", response.MergeRequest.Body)
+}
+
 func TestAPIEditPRClearBody(t *testing.T) {
 	require := require.New(t)
 	srv, database := servertest.SetupTestServer(t)

@@ -1110,6 +1110,9 @@ func (s *Handler) editPRContent(
 	if err != nil || mr == nil {
 		return nil, httpapi.Internal("re-read pull request failed")
 	}
+	if input.Body.Body != nil {
+		mr.Body = newBody // a sync may have stored newer text, which a queued edit must not build on
+	}
 
 	body, err := s.buildPullDetailResponse(ctx, mr, false)
 	if err != nil {

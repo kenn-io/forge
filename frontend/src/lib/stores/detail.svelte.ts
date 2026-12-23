@@ -2214,8 +2214,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
             : client.PullRequestsService.syncPull({ ...providerRouteParams(ref), number: number }, { signal }),
         ).pipe(
           Effect.map((response): PullDetail => ({ ...response, events: response.events ?? [] })),
-          // The refused edit must not stay on screen over the latest text.
-          Effect.tap(() =>
+          // The refused edit must not stay on screen, even if this sync fails.
+          Effect.ensuring(
             Effect.sync(() => {
               if (sentBase !== undefined && unsavedLocalBody?.base === sentBase) unsavedLocalBody = null;
             }),
@@ -2237,7 +2237,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       }).pipe(Effect.provideService(ProviderMutations, mutations));
       yield* submitDetailMutation(mutations, ref, {
         key: pullMutationKey(ref, "content"),
-        baseline,
+        // A failed save shows the last confirmed text, not the ticked text.
+        baseline: { ...baseline, ...(sentBase !== undefined && { body: sentBase.body }) },
         optimistic,
         apply,
         commit,

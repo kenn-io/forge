@@ -2464,6 +2464,36 @@ describe("createDetailStore", () => {
     expect(store.getDetail()?.merge_request.Body).toBe("third");
   });
 
+  it("drops a refused tick even when the follow-up sync fails", async () => {
+    for (const item of getFlashes()) dismissFlash(item.id);
+    const initial = pullDetail("head");
+    initial.merge_request.Body = "initial";
+    const failed = { error: { code: "upstreamError", title: "Sync failed" } };
+    const patch = vi.fn().mockResolvedValue({
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+    const post = vi.fn().mockResolvedValue(failed);
+    const store = createDetailStore({
+      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch, POST: post }),
+    });
+    const routeRef = {
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widget",
+      repoPath: "acme/widget",
+    };
+    await loadDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
+
+    const base = store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "ticked");
+    store.savePRBodyInBackground(routeRef, 7, "ticked", base);
+
+    await vi.waitFor(() => expect(getFlash()).toMatchObject({ tone: "danger" }));
+    expect(post).toHaveBeenCalled();
+    expect(store.getDetail()?.merge_request.Body).toBe("initial");
+    expect(store.hasUnsavedLocalBody()).toBe(false);
+  });
+
   it("shows the provider's description and settles a queued save when a task-list save is refused", async () => {
     for (const item of getFlashes()) dismissFlash(item.id);
     const initial = pullDetail("head");

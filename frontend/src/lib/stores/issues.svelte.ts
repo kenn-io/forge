@@ -1969,8 +1969,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
             : client.IssuesService.syncIssue({ ...providerRouteParams(ref), number: number }, undefined, { signal }),
         ).pipe(
           Effect.map((detail): IssueDetail => ({ ...detail, events: detail.events ?? [] })),
-          // The refused edit must not stay on screen over the latest text.
-          Effect.tap(() =>
+          // The refused edit must not stay on screen, even if this sync fails.
+          Effect.ensuring(
             Effect.sync(() => {
               if (base !== undefined && unsavedLocalBody?.base === base) unsavedLocalBody = null;
             }),
@@ -1992,7 +1992,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       }).pipe(Effect.provideService(ProviderMutations, mutations));
       yield* submitDetailMutation(mutations, ref, {
         key: issueMutationKey(ref, "body"),
-        baseline,
+        baseline: base?.body ?? baseline, // a failed save shows the last confirmed text
         optimistic: body,
         apply: (nextBody) => applyIssueBody(ref, nextBody),
         commit,

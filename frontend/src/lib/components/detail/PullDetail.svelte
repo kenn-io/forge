@@ -1044,13 +1044,13 @@
       cancelEditBody();
       return;
     }
-    const expectedBody = bodyBase;
-    if (expectedBody === undefined) return;
+    const expectedBody = bodyBase!; // Save is disabled without one
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
     const baseKey = prDraftKey(mutationRef, number, "body-base");
     savingBody = true;
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+      flushBodySave(); // a tick still waiting to send would otherwise overwrite this save
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft, expected_body: expectedBody }, {
         onSuccess: () => {
           resolve();
@@ -4139,7 +4139,7 @@
               <button
                 class="title-edit-save"
                 onclick={saveBody}
-                disabled={savingBody || contentGate.unavailable}
+                disabled={savingBody || contentGate.unavailable || bodyBase === undefined}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
                 {savingBody ? "Saving..." : "Save"}

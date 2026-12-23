@@ -1513,6 +1513,27 @@ describe("PullDetail pending mutations across selections", () => {
     { name: "enhancement", color: "00ff00", description: "", is_default: false },
   ];
 
+  it("sends a pending tick before the editor's save, so the tick cannot overwrite it", async () => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(await screen.findByRole("checkbox"));
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    const editor = view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await fireEvent.input(editor, { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "My edit";
+    await view.finishMutation(1);
+
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(2));
+    expect(view.mutation.mock.calls.map(([, options]) => (options?.body as { body: string }).body)).toEqual([
+      "- [x] write notes",
+      "My edit",
+    ]);
+  });
+
   function renderPendingMutations(configure?: (detail: PullDetail) => void, initialNumber = 1) {
     const pulls: [PullDetail, PullDetail] = [pullDetail(), pullDetail()];
     const pullNumbered = (number: number): PullDetail => {
@@ -2086,8 +2107,12 @@ describe("PullDetail pending mutations across selections", () => {
     await view.rerender({ number: 1 });
     await screen.findByRole("heading", { name: "Pull request 1" });
     await waitFor(() => expect(editor()?.value).toBe("My edit"));
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(false));
-    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    // The button's title names why the pull request is not ready for edits yet.
+    await waitFor(() => {
+      const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+      expect(save.getAttribute("title")).toBeNull();
+      expect(save.disabled).toBe(forget);
+    });
 
     if (forget) {
       expect(screen.getByText(/from an earlier version of Forge/)).toBeTruthy();
@@ -2095,6 +2120,7 @@ describe("PullDetail pending mutations across selections", () => {
       expect(editor()!.value).toBe("My edit");
       return;
     }
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(view.mutation).toHaveBeenCalledWith(
         "/pulls/{provider}/{owner}/{name}/{number}",

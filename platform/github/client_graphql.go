@@ -230,6 +230,7 @@ mutation($pullRequestId: ID!) {
       closedAt
       additions
       deletions
+      changedFiles
       mergeable
       mergeStateStatus
       reviewDecision

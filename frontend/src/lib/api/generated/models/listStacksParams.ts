@@ -3,5 +3,6 @@
  */
 
 export type ListStacksParams = {
+  /** Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host. */
   repo?: string;
 };

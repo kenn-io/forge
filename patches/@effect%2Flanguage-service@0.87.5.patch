@@ -1,0 +1,14 @@
+diff --git a/cli.js b/cli.js
+index 056cb9d..80784ea 100755
+--- a/cli.js
++++ b/cli.js
+@@ -36601,8 +36601,8 @@ var diagnostics2 = Command_exports.make(
+         state.languageService = languageService;
+       }
+     };
++    const { service: service4 } = (0, import_project_service2.createProjectService)({ options: { loadTypeScriptPlugins: false } });
+     for (const batch of chunksOf(filesToCheck, BATCH_SIZE2)) {
+-      const { service: service4 } = (0, import_project_service2.createProjectService)({ options: { loadTypeScriptPlugins: false } });
+       for (const filePath of batch) {
+         state.currentFileIndex++;
+         yield* reporter.onFile(state, filePath);

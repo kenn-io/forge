@@ -23,6 +23,8 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/ptyowner"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
+	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/stacktest"
 )
 
 // ACPExitDuringCommand lets the owner report exit before its command reply.
@@ -196,8 +198,25 @@ func TestACPAttachmentReadsFinalTranscriptUntilSubscribersDetach(t *testing.T) {
 	assert.Equal(before.Messages[:1], state.Messages)
 	assert.True(c.owner.HasState(c.info.Key), "the owner still serves the attached viewer")
 	unsubscribe()
-	require.Eventually(func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond,
-		"the owner exits once its final viewer detaches")
+	// The owner exits once its final viewer detaches.
+	awaitOwnerExit(t, c.owner, c.info.Key)
+}
+
+// awaitOwnerExit waits until the chat's terminal owner is gone. After its
+// process exits, an owner stays up until a client collects the exit code, so
+// this attaches as that client.
+func awaitOwnerExit(t *testing.T, owner *ptyowner.Client, session string) {
+	t.Helper()
+	if attach, err := owner.Attach(t.Context(), session, ptysize.Geometry{Cols: 80, Rows: 24}); err == nil {
+		select {
+		case <-attach.Done:
+		case <-time.After(10 * time.Second):
+			stacktest.Dump(t)
+			require.FailNow(t, "the owner's process did not exit")
+		}
+		attach.Close()
+	}
+	require.Eventually(t, func() bool { return !owner.HasState(session) }, 10*time.Second, time.Millisecond)
 }
 
 func TestACPStopDuringFinalDrainRemovesSavedSession(t *testing.T) {
@@ -231,7 +250,7 @@ func TestACPStopDuringFinalDrainRemovesSavedSession(t *testing.T) {
 	default:
 		require.FailNow("stop left the attachment alive")
 	}
-	require.Eventually(func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, c.owner, c.info.Key)
 }
 
 func TestACPOwnerSurvivesDaemonShutdown(t *testing.T) {
@@ -379,7 +398,7 @@ func TestACPReloadOfSessionTheAgentNeverStored(t *testing.T) {
 			process, err := os.FindProcess(pid)
 			require.NoError(t, err)
 			require.NoError(t, process.Kill())
-			require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+			awaitOwnerExit(t, owner, info.Key)
 			if !prompted {
 				// The agent gives the new session its own ID.
 				saved := savedACPSession(t, first, info.Key)
@@ -470,7 +489,7 @@ func testACPReloadsSavedSession(t *testing.T, sessions, noticeText string, park 
 		require.NoError(t, err)
 		require.NoError(t, process.Kill())
 	}
-	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, owner, info.Key)
 	second := newACPTestManager(t, options)
 	assert.Equal(t, park, second.Parked(t.Context(), "workspace", info.Key))
 	require.NoError(t, second.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{{WorkspaceID: "workspace", SessionKey: info.Key, TargetKey: "chat", Kind: LaunchTargetACP, CWD: dir, CreatedAt: info.CreatedAt}}))
@@ -642,7 +661,7 @@ func TestACPDoesNotRestoreAnAgentThatExited(t *testing.T) {
 	assert.Equal(t, 7, agent.ExitCode())
 	assert.True(t, manager.Exited(info.Key))
 	// The owner is fully gone, as when the reopen comes a moment later.
-	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, owner, info.Key)
 
 	err = manager.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{{WorkspaceID: "workspace", SessionKey: info.Key, TargetKey: "chat", Kind: LaunchTargetACP, TmuxSession: info.TmuxSession, CWD: dir, CreatedAt: info.CreatedAt}})
 	require.ErrorIs(t, err, ErrSessionUnavailable)
@@ -694,7 +713,7 @@ func exitedACPChat(t *testing.T, supervised bool) (*Manager, SessionInfo, ACPSta
 		require.FailNow(t, "ACP exit was not reported")
 	}
 	require.Equal(t, 7, agent.ExitCode())
-	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, owner, info.Key)
 	return manager, info, state, dir
 }
 

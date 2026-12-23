@@ -98,7 +98,7 @@ func (c *requestChat) disconnect(pidFile string, signal os.Signal) {
 	process, err := os.FindProcess(fixturePID(c.t, c.dir, pidFile))
 	require.NoError(c.t, err)
 	require.NoError(c.t, process.Signal(signal))
-	require.Eventually(c.t, func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(c.t, c.owner, c.info.Key)
 }
 
 func (c *requestChat) restore() {

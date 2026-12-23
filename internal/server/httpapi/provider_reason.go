@@ -157,9 +157,6 @@ func githubReason(e *gh.ErrorResponse) string {
 			details = append(details, detail)
 		}
 	}
-	if len(details) > 0 && (strings.EqualFold(message, "GitHub server error") || strings.EqualFold(message, "server error")) {
-		message = ""
-	}
 	if message != "" {
 		details = append([]string{message}, details...)
 	}

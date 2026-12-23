@@ -35,6 +35,7 @@ import (
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
@@ -2453,6 +2454,7 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 			PlatformHost: "gitlab.example.com",
 			Capability:   "approve_merge_request",
 			Hint:         "summary note already posted before stale approval",
+			Err:          &gitlab.ErrorResponse{StatusCode: 409, Message: "Head SHA changed", Body: []byte(`{"message":"Head SHA changed"}`)},
 		},
 	}
 	provider.MergeRequests[0].HeadSHA = "fresh-head"
@@ -2504,6 +2506,8 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 	assert.Equal(true, details["partialPublish"])
 	assert.EqualValues(0, details["publishedCommentCount"])
 	assert.Equal("summary note already posted before stale approval", details["context"])
+	assert.Contains(problem.Detail, "GitLab refused the review: Head SHA changed")
+	assert.Contains(details["providerError"], "Head SHA changed")
 	select {
 	case <-provider.MrFetchStarted:
 	case <-time.After(10 * time.Second):

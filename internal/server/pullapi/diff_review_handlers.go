@@ -767,13 +767,10 @@ func diffReviewPartialPublishProblem(
 		return nil
 	}
 	platformErr, ok := errors.AsType[*platform.Error](err.Err)
-	if !ok {
+	if !ok || platformErr.Code != platform.ErrCodeStaleState {
 		return nil
 	}
-	if platformErr.Code != platform.ErrCodeStaleState {
-		return nil
-	}
-	mapped := httpapi.ProviderCallProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo))
+	mapped := httpapi.ProviderActionProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo), "the review")
 	if problem, ok := mapped.(*httpapi.ProblemError); ok {
 		if problem.Details == nil {
 			problem.Details = map[string]any{}

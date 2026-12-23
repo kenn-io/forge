@@ -23,7 +23,7 @@ type (
 	repoResponseTimeoutKey               struct{}
 )
 
-var backgroundResponseTimeout = 2 * time.Minute
+const backgroundResponseTimeout = 2 * time.Minute
 
 func withBackgroundResponseTimeout(ctx context.Context) context.Context {
 	return context.WithValue(ctx, backgroundResponseTimeoutKey{}, true)

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { Effect } from "effect";
+  import { slug } from "github-slugger";
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
+  import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
   import { renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeIntersections } from "../../browser/observers.js";
@@ -123,7 +125,11 @@
 
   function scrollHeadingIntoView(id: string) {
     if (!container) return;
-    const el = container.querySelector<HTMLElement>(`#${escapeCssIdent(id)}`);
+    // An ID written in HTML matches as written; link text such as
+    // "Getting Started" matches the ID generated for that heading.
+    const el =
+      container.querySelector<HTMLElement>(`#${escapeCssIdent(id)}`) ??
+      container.querySelector<HTMLElement>(`#${escapeCssIdent(slug(id) || id)}`);
     // Instant scroll — smooth scrolling stalls perceived response on
     // long documents and the heading is already visually targeted, so
     // there's nothing for the animation to communicate.
@@ -158,7 +164,7 @@
         : { candidates: docLink.split("|") };
       return;
     }
-    if (docLink) {
+    if (docLink !== null) {
       event.preventDefault();
       onSelectDoc?.(docLink, linkAnchor);
       return;
@@ -180,7 +186,10 @@
     if (anchorLink) {
       event.preventDefault();
       const id = (anchor.getAttribute("href") ?? "").slice(1);
-      if (id) scrollHeadingIntoView(id);
+      if (!id) return;
+      const heading = decodeURIComponentSafe(id);
+      if (onSelectDoc) onSelectDoc(options.currentDocPath, heading);
+      else scrollHeadingIntoView(heading);
       return;
     }
   }

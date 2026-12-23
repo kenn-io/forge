@@ -894,6 +894,7 @@
       eventType === "base_ref_changed" ||
       eventType === "assigned" ||
       eventType === "unassigned" ||
+      eventType === "approval_reset" ||
       eventType === "added_to_merge_queue" ||
       eventType === "merged" ||
       eventType === "closed" ||
@@ -936,6 +937,8 @@
         return "Assigned";
       case "unassigned":
         return "Unassigned";
+      case "approval_reset":
+        return "Approval reset";
       case "added_to_merge_queue":
         return "Added to merge queue";
       case "merged":
@@ -2298,6 +2301,8 @@
             {/snippet}
             {#if event.Summary && (event.EventType === "commit" || event.EventType === "force_push")}
               <p class="event-summary">{event.Summary}</p>
+            {:else if event.EventType === "review" && !event.Body.trim() && reviewVerdictLabel(event.Summary)}
+              <p class="event-summary">{reviewVerdictLabel(event.Summary)}</p>
             {/if}
             {#if hiddenState}
               {@render providerHiddenNotice(event, hiddenState)}

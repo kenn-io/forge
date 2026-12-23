@@ -54,7 +54,7 @@ func prActivityAtExpr(pr string) string {
 	return fmt.Sprintf(
 		"MAX(%[1]s.created_at, COALESCE((SELECT e.created_at FROM forge_mr_events e "+
 			"WHERE e.merge_request_id = %[1]s.id "+
-			"AND e.event_type IN ('issue_comment', 'review', 'commit', 'force_push', 'reopened') "+
+			"AND e.event_type IN ('issue_comment', 'review_comment', 'review', 'commit', 'force_push', 'reopened') "+
 			"ORDER BY e.created_at DESC LIMIT 1), %[1]s.created_at), "+
 			"COALESCE(%[1]s.merged_at, %[1]s.created_at), COALESCE(%[1]s.closed_at, %[1]s.created_at))",
 		pr)
@@ -448,6 +448,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		arms = append(arms, `
 			SELECT CASE e.event_type
 			           WHEN 'issue_comment' THEN 'comment'
+			           WHEN 'review_comment' THEN 'comment'
 			           ELSE e.event_type
 			       END,
 			       'pre', e.id, r.id,
@@ -463,7 +464,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       NULL, NULL,
 			       '',
 			       ''`+searchPRColumn+fromClause+`
-			WHERE `+preFilter+`e.event_type IN ('issue_comment', 'review', 'commit', 'force_push')
+			WHERE `+preFilter+`e.event_type IN ('issue_comment', 'review_comment', 'review', 'commit', 'force_push')
 			  AND NOT EXISTS (
 			      SELECT 1 FROM forge_archive_items ai
 			      WHERE ai.repo_id = p.repo_id
@@ -1235,13 +1236,13 @@ func queryActivitySubjects(
 // activityPREventRawTypes returns the forge_mr_events event_type values allowed
 // by the caller's activity-type filter.
 func activityPREventRawTypes(types []string) []string {
-	all := []string{"issue_comment", "review", "commit", "force_push"}
+	all := []string{"issue_comment", "review_comment", "review", "commit", "force_push"}
 	if len(types) == 0 {
 		return all
 	}
 	out := make([]string, 0, len(all))
 	if slices.Contains(types, "comment") {
-		out = append(out, "issue_comment")
+		out = append(out, "issue_comment", "review_comment")
 	}
 	for _, raw := range []string{"review", "commit", "force_push"} {
 		if slices.Contains(types, raw) {

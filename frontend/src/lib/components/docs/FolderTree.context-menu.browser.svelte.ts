@@ -73,3 +73,29 @@ describe("folder tree context menu (browser)", () => {
     await expect.poll(() => onFileRename.mock.calls).toEqual([["README.md", "guide.md"]]);
   });
 });
+
+describe("folder tree selection (browser)", () => {
+  it("opens no file while clearing a multi-selection for the parent", async () => {
+    const onSelect = vi.fn();
+    const file = (name: string): TreeNode => ({ name, rel_path: name, is_dir: false, size: 1 });
+    const flat: TreeNode = {
+      name: "Notes",
+      rel_path: "",
+      is_dir: true,
+      children: [file("README.md"), file("setup.md")],
+    };
+    const props = { tree: flat, gitEntries: [], onSelect };
+    const { container, rerender } = await render(FolderTree, { props: { ...props, activePath: null } });
+    container.style.cssText = "display: flex; flex-direction: column; height: 400px;";
+    await page.getByRole("treeitem", { name: "README.md" }).click();
+    await page.getByRole("treeitem", { name: "setup.md" }).click({ modifiers: ["Control"] });
+    await rerender({ ...props, activePath: "README.md" });
+    onSelect.mockClear();
+
+    await rerender({ ...props, activePath: null });
+
+    await expect.element(page.getByRole("treeitem", { name: "README.md" })).toHaveAttribute("aria-selected", "false");
+    await expect.element(page.getByRole("treeitem", { name: "setup.md" })).toHaveAttribute("aria-selected", "false");
+    expect(onSelect.mock.calls.filter(([path]) => path !== null)).toEqual([]);
+  });
+});

@@ -198,7 +198,7 @@ State machine (`internal/server/pullapi/deferred_merge.go::deferredMergeNextStep
   responses expose pending state as `deferred_merge_pending`.
 - Keep failed rows, but don't restore them or count them as pending. Show the reason and queued
   revision as `deferred_merge_failure` in detail only while the pull request is open and no merge
-  is pending. Clear the failure on retry, cancellation, merge, or close.
+  is pending. Clear the failure on retry, merge, or close. A late cancellation keeps the failure.
 - Queueing a second worker returns 409 `already_pending`, so the UI must not offer
   deferred actions while `deferred_merge_pending` is true.
 - Merge and close controls follow GitHub's semantics on every provider: Close stays enabled

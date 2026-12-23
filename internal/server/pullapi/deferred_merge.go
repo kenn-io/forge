@@ -530,9 +530,11 @@ func (s *Handler) cancelDeferredMergePR(ctx context.Context, input *repoNumberIn
 	if queued, err := s.mergeQueueHolds(ctx, repo.ID, input.Number); err != nil || queued {
 		return nil, mergeQueuedConflict(err)
 	}
-	s.supersedeDeferredMerge(deferredMergeKey(repo.Repo, input.Number))
+	if handle := s.stopDeferredMergeWorker(deferredMergeKey(repo.Repo, input.Number)); handle != nil {
+		defer handle.finish()
+	}
 	ctx = context.WithoutCancel(ctx)
-	if err := s.db.DeleteDeferredMergeByItem(ctx, repo.ID, input.Number); err != nil {
+	if err := s.db.CancelPendingDeferredMerge(ctx, repo.ID, input.Number); err != nil {
 		slog.Warn("delete persisted deferred merge on cancel failed", "repo_id", repo.ID, "number", input.Number, "err", err)
 	}
 	if err := s.db.SetMergeRequestAutoMergeEnabled(ctx, repo.ID, input.Number, false, ""); err != nil {
@@ -1556,18 +1558,24 @@ func (s *Handler) clearDeferredMergeInFlight(key string, handle *deferredMergeHa
 // never reports a queued merge that no longer exists.
 // It reports whether a queued merge was stood down.
 func (s *Handler) supersedeDeferredMerge(key string) bool {
-	s.deferredMergeMu.Lock()
-	handle, ok := s.deferredMergeInFlight[key]
-	if !ok {
-		s.deferredMergeMu.Unlock()
+	handle := s.stopDeferredMergeWorker(key)
+	if handle == nil {
 		return false
 	}
-	handle.supersede()
-	delete(s.deferredMergeInFlight, key)
-	s.deferredMergeMu.Unlock()
 	s.deletePersistedDeferredMerge(context.Background(), handle)
 	handle.finish()
 	return true
+}
+
+func (s *Handler) stopDeferredMergeWorker(key string) *deferredMergeHandle {
+	s.deferredMergeMu.Lock()
+	defer s.deferredMergeMu.Unlock()
+	handle := s.deferredMergeInFlight[key]
+	if handle != nil {
+		handle.supersede()
+		delete(s.deferredMergeInFlight, key)
+	}
+	return handle
 }
 
 func (s *Handler) deletePersistedDeferredMerge(ctx context.Context, handle *deferredMergeHandle) {

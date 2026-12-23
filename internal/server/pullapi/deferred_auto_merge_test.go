@@ -737,14 +737,9 @@ func TestDeferredMergeFailureWithProviderAutoMerge(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
-			f := newAutoMergeFixture(t, autoMergeFixtureOptions{})
-			f.provider.ciChecks["head-sha"] = []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "completed", Conclusion: "failure"}}
-			body := generated.MergePRInputBody{Method: "squash"}
-			require.Equal(202, f.deferMerge(t, body).StatusCode)
-			require.Eventually(func() bool { return !f.workerQueued(t) }, 3*time.Second, 10*time.Millisecond)
+			f := newFailedDeferredMergeFixture(t)
 			failure := f.detail(t).DeferredMergeFailure
-			require.NotNil(failure)
-
+			body := generated.MergePRInputBody{Method: "squash"}
 			syncPull := func() {
 				t.Helper()
 				require.NoError(f.srv.handler.syncer.SyncMROnProvider(t.Context(), f.ref.Platform, f.ref.Host, f.ref.Owner, f.ref.Name, 7))
@@ -775,4 +770,31 @@ func TestDeferredMergeFailureWithProviderAutoMerge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newFailedDeferredMergeFixture(t *testing.T) *autoMergeFixture {
+	t.Helper()
+	require := require.New(t)
+	f := newAutoMergeFixture(t, autoMergeFixtureOptions{})
+	f.provider.ciChecks["head-sha"] = []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "completed", Conclusion: "failure"}}
+	body := generated.MergePRInputBody{Method: "squash"}
+	require.Equal(202, f.deferMerge(t, body).StatusCode)
+	require.Eventually(func() bool { return !f.workerQueued(t) }, 3*time.Second, 10*time.Millisecond)
+	failure := f.detail(t).DeferredMergeFailure
+	require.NotNil(failure)
+	return f
+}
+
+func TestCancelDeferredMergeAfterWorkerFailure(t *testing.T) {
+	require := require.New(t)
+	f := newFailedDeferredMergeFixture(t)
+	failure := f.detail(t).DeferredMergeFailure
+	resp, err := f.client.HTTP.CancelDeferredMergePullOnHostWithResponse(t.Context(), &generated.CancelDeferredMergePullOnHostRequestOptions{
+		PathParams: &generated.CancelDeferredMergePullOnHostPath{
+			PlatformHost: f.ref.Host, Provider: "gitlab", Owner: f.ref.Owner, Name: f.ref.Name, Number: 7,
+		},
+	})
+	require.NoError(err)
+	require.Equal(200, resp.StatusCode, string(resp.Body))
+	require.Equal(failure, f.detail(t).DeferredMergeFailure)
 }

@@ -174,7 +174,7 @@ func (d *DB) DeleteDeferredMerge(ctx context.Context, repoID int64, number int, 
 
 // DeleteDeferredMergeByItem removes any persisted deferred merge for a pull
 // request regardless of token, used by callers holding the pull request's merge
-// lock (such as cancel or dequeue).
+// lock (such as dequeue).
 func (d *DB) DeleteDeferredMergeByItem(ctx context.Context, repoID int64, number int) error {
 	if _, err := d.rwExecContext(ctx, `
 		DELETE FROM forge_deferred_merges
@@ -182,6 +182,18 @@ func (d *DB) DeleteDeferredMergeByItem(ctx context.Context, repoID int64, number
 		repoID, number,
 	); err != nil {
 		return fmt.Errorf("delete deferred merge by item: %w", err)
+	}
+	return nil
+}
+
+// CancelPendingDeferredMerge preserves a failure recorded before a stale cancellation arrived.
+func (d *DB) CancelPendingDeferredMerge(ctx context.Context, repoID int64, number int) error {
+	if _, err := d.rwExecContext(ctx, `
+		DELETE FROM forge_deferred_merges
+		WHERE repo_id = ? AND number = ? AND failure_message IS NULL`,
+		repoID, number,
+	); err != nil {
+		return fmt.Errorf("cancel pending deferred merge: %w", err)
 	}
 	return nil
 }

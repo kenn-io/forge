@@ -66,3 +66,19 @@ func TestProviderActionProblem(t *testing.T) {
 	stale := &platform.Error{Code: platform.ErrCodeStaleState, Hint: "Approval already posted"}
 	assert.Equal(t, MapPlatformError(stale), ProviderActionProblem(stale, "github", "github.com", "the approval"))
 }
+
+func TestProviderRejection(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
+	denied := &gh.ErrorResponse{Response: &http.Response{Request: req, StatusCode: http.StatusForbidden}, Message: "SAML enforcement"}
+	p := ProviderMutationProblem(denied, "github", "github.com", "the new issue").(*ProblemError)
+	assert.NotEqual(t, CodeMutationOutcomeUnknown, p.Code)
+	assert.Equal(t, "GitHub refused the new issue: SAML enforcement", p.Detail)
+	assert.Equal(t, denied.Error(), p.Details["providerError"])
+
+	stale := &platform.Error{Code: platform.ErrCodeStaleState, Provider: platform.KindGitHub, Err: &gh.ErrorResponse{Message: "Head SHA changed"}}
+	p = ProviderActionProblem(stale, "github", "github.com", "the suggestion").(*ProblemError)
+	assert.Equal(t, "stale_state", p.Details["reason"])
+	assert.Contains(t, p.Detail, "GitHub refused the suggestion: Head SHA changed")
+	assert.Contains(t, p.Detail, "refresh and retry")
+	assert.Equal(t, stale.Error(), p.Details["providerError"])
+}

@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/github"
 )
 
 // ProblemCode is the machine-readable error code carried on the wire.
@@ -559,25 +560,36 @@ func providerLabel(provider string) string {
 // WithProviderAction preserves operation-specific status and recovery details.
 func WithProviderAction(mapped huma.StatusError, err error, provider, action string) huma.StatusError {
 	problem, ok := mapped.(*ProblemError)
-	if !ok || problem.Code == CodeUnsupportedCapability || problem.Details["reason"] == "stale_state" || errors.Is(err, platform.ErrSyncDisabled) {
+	if !ok || problem.Code == CodeUnsupportedCapability || errors.Is(err, platform.ErrSyncDisabled) {
 		return mapped
 	}
-	label := providerLabel(provider)
-	subject := "The " + strings.TrimPrefix(action, "the ")
-	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, platform.ErrMissingToken) {
-		problem.Detail = subject + " wasn't sent: Forge has no " + label + " token."
-	} else if reason := ProviderReason(err); reason != "" {
-		problem.Detail = label + " refused " + action + ": " + reason
-	} else if action == "the merge" {
-		problem.Detail = label + " didn't confirm the merge."
+	if reason := ProviderReason(err); reason != "" {
+		detail := providerLabel(provider) + " refused " + action + ": " + reason
+		if problem.Details["reason"] == "stale_state" {
+			detail += "; " + problem.Detail
+		}
+		problem.Detail = detail
+	} else if problem.Details["reason"] == "stale_state" {
+		return mapped
 	} else {
-		problem.Detail = subject + " failed on " + label + "."
+		problem.Detail = actionFailure(err, providerLabel(provider), action)
 	}
 	if problem.Details == nil {
 		problem.Details = map[string]any{}
 	}
 	problem.Details["providerError"] = tokenauth.RedactKnownSecrets(err.Error())
 	return problem
+}
+
+func actionFailure(err error, label, action string) string {
+	subject := "The " + strings.TrimPrefix(action, "the ")
+	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, platform.ErrMissingToken) {
+		return subject + " wasn't sent: Forge has no " + label + " token."
+	}
+	if action == "the merge" {
+		return label + " didn't confirm the merge."
+	}
+	return subject + " failed on " + label + "."
 }
 
 // ProviderMutationProblem preserves provider responses that prove a mutation
@@ -596,20 +608,20 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 			platform.ErrCodeRepositoryFeatureDisabled,
 			platform.ErrCodeProviderNotConfigured,
 			platform.ErrCodeMissingToken,
-			platform.ErrCodeInvalidRepoRef,
-			platform.ErrCodeInvalidArgument,
+			platform.ErrCodeInvalidRepoRef, platform.ErrCodeInvalidArgument,
 			platform.ErrCodePermissionDenied,
 			platform.ErrCodeNotFound,
 			platform.ErrCodeRateLimited,
-			platform.ErrCodeStaleState,
-			platform.ErrCodeConflict,
+			platform.ErrCodeStaleState, platform.ErrCodeConflict,
 			platform.ErrCodeMergeQueueRequired,
 			platform.ErrCodeUnsupportedMediaType,
 			platform.ErrCodeRangeNotSatisfiable:
 			return ProviderActionProblem(err, provider, host, action)
 		case platform.ErrCodeProviderContract, platform.ErrCodePageLimit, platform.ErrCodeTransient:
-			// Contract, page-limit, and transient failures are ambiguous after dispatch.
+			// These failures are ambiguous after dispatch.
 		}
+	} else if status := github.StatusCode(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+		return ProviderActionProblem(err, provider, host, action)
 	}
 	return MutationOutcomeUnknown(
 		providerLabel(provider)+" didn't confirm whether it applied "+action+".",

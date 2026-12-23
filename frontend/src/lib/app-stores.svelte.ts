@@ -358,6 +358,10 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
             issuesStore.refreshActiveIssueDetailEffect(),
             refreshWorkspaceItemSearch(),
             refreshWorklistSummaries(),
+            // A diff that failed, say mid-clone, has no poll of its own.
+            Effect.sync(() => {
+              if (diffStore.getDiffError() !== null) diffStore.retryDiff();
+            }),
           ],
           {
             concurrency: "unbounded",

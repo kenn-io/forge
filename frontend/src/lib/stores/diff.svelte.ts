@@ -710,9 +710,11 @@ export function createDiffStore(opts: DiffStoreOptions) {
     }
   }
 
-  // Loads the shown diff again, a pull request's file list included, after a failed load.
+  // Loads the shown diff again after a failed load, with a pull request's file
+  // list and a commit list that failed too.
   function retryDiff(): void {
     reloadShownDiff(() => loadDiff(currentOwner, currentName, currentNumber, currentRouteRef()));
+    if (commitsError !== null) loadCommits({ force: true });
   }
 
   function toggleFileCollapsed(owner: string, name: string, number: number, filePath: string): void {

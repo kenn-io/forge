@@ -291,6 +291,39 @@ describe("app store composition", () => {
     },
   );
 
+  it("loads a failed diff on the next data_changed", async () => {
+    let cloning = true;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (method !== "GET" || !/\/pulls\/github\/acme\/widgets\/42\/(diff|files)$/.test(url.pathname))
+          return undefined;
+        return cloning
+          ? Response.json({ code: "notFound", detail: "diff not available" }, { status: 404 })
+          : Response.json({ stale: false, whitespace_only_count: 0, files: [] });
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.diff.loadDiff("acme", "widgets", 42, {
+      owner: "acme",
+      name: "widgets",
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widgets",
+    });
+    await vi.waitFor(() => expect(stores.diff.getDiffError()).toBe("diff not available"));
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test diff retry events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    cloning = false;
+    emit(eventSources[0]!, "data_changed", {});
+    await vi.waitFor(() => expect(stores.diff.getDiff()?.files).toEqual([]));
+    expect(stores.diff.getDiffError()).toBeNull();
+  });
+
   it.each(["issues", "activity", "focus", "workspaces"])(
     "refreshes an open issue after data_changed on %s without waiting for the detail poll",
     async (page) => {

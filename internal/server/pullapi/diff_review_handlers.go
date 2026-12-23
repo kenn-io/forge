@@ -861,7 +861,10 @@ func (s *Handler) setDiffReviewThreadResolved(
 		)
 	}
 	if err != nil {
-		return nil, huma.Error502BadGateway("update review thread on provider failed")
+		return nil, httpapi.ProviderCallProblemWithDetail(
+			err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+			"update review thread on provider failed",
+		)
 	}
 	var resolvedAt *time.Time
 	if resolved {

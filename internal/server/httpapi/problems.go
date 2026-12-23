@@ -492,7 +492,7 @@ func UnsupportedCapability(repo db.Repo, capability string) huma.StatusError {
 // problemRateLimited returns a 429 with code CodeRateLimited. retryAfter
 // is rendered as an RFC 3339 string when non-nil; provider/host go into
 // details when non-empty.
-func RateLimited(provider, host string, retryAfter *time.Time) huma.StatusError {
+func RateLimited(provider, host string, retryAfter *time.Time) *ProblemError {
 	d := map[string]any{}
 	if retryAfter != nil {
 		d["retryAfter"] = retryAfter.UTC().Format(time.RFC3339)
@@ -589,10 +589,12 @@ func ProviderCallProblemWithDetail(
 	if err == nil {
 		return nil
 	}
+	if detail == "" {
+		detail = err.Error()
+	} else if reason := err.Error(); reason != "" && !strings.Contains(detail, reason) {
+		detail += ": " + reason
+	}
 	if errors.Is(err, tokenauth.ErrMissingToken) {
-		if detail == "" {
-			detail = err.Error()
-		}
 		if config.AccountConnectable(provider, host) {
 			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
 		}
@@ -605,9 +607,6 @@ func ProviderCallProblemWithDetail(
 		if mapped := MapPlatformError(err); mapped != nil {
 			return mapped
 		}
-	}
-	if detail == "" {
-		detail = err.Error()
 	}
 	return Upstream(detail, provider, host)
 }
@@ -663,7 +662,11 @@ func MapPlatformError(err error) huma.StatusError {
 			details,
 		)
 	case platform.ErrCodeRateLimited:
-		return RateLimited(provider, host, pe.ResetAt)
+		problem := RateLimited(provider, host, pe.ResetAt)
+		if pe.Err != nil {
+			problem.Detail += ": " + pe.Err.Error()
+		}
+		return problem
 	case platform.ErrCodePermissionDenied:
 		d := platformErrorDetails(provider, host)
 		if len(d) == 0 {

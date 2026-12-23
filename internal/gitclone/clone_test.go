@@ -688,6 +688,55 @@ func TestIntegrationEnsureCloneValidatedRejectsStaleCallerWhileCurrentCallerVali
 	require.NoError(t, <-currentDone)
 }
 
+func TestIntegrationEnsureCloneWithCommitsRefetchesAfterStaleFetch(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	remote, work := setupTestRepo(t)
+	mgr := New(t.TempDir(), nil)
+	ctx := t.Context()
+
+	fetched, release := make(chan struct{}), make(chan struct{})
+	var validations atomic.Int64
+	starterDone := make(chan error, 1)
+	go func() {
+		starterDone <- mgr.EnsureCloneValidated(
+			ctx, "github", "github.com", "acme", "widget", remote,
+			func(context.Context) error {
+				// The second validation runs after the fetch, inside the shared slot.
+				if validations.Add(1) == 2 {
+					close(fetched)
+					<-release
+				}
+				return nil
+			},
+		)
+	}()
+	select {
+	case <-fetched:
+	case err := <-starterDone:
+		require.FailNow("starter returned before its fetch was held", "%v", err)
+	}
+	pushed := commitAndPush(t, work, "late.go", "package example\n", "pushed after the fetch")
+
+	followerDone := make(chan error, 1)
+	go func() {
+		followerDone <- mgr.EnsureCloneWithCommits(ctx, "github", "github.com", "acme", "widget", remote, pushed)
+	}()
+	key := ensureCloneKey(cloneNamespaceForContext(ctx, "github"), "github.com", "acme", "widget")
+	require.Eventually(func() bool {
+		mgr.ensureMu.Lock()
+		defer mgr.ensureMu.Unlock()
+		flight := mgr.ensureFlights[key]
+		return flight != nil && flight.waiters == 2
+	}, 5*time.Second, time.Millisecond)
+	close(release)
+	require.NoError(<-starterDone)
+	require.NoError(<-followerDone)
+	resolved, err := mgr.ResolveCommit(ctx, "github", "github.com", "acme", "widget", pushed)
+	require.NoError(err)
+	require.Equal(pushed, resolved)
+}
+
 func TestIntegrationEnsureCloneValidatedFollowerRetriesAfterStarterInvalidation(t *testing.T) {
 	remote, _ := setupTestRepo(t)
 	mgr := New(t.TempDir(), nil)

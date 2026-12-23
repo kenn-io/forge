@@ -316,6 +316,109 @@ func TestRelayChecksRefreshImmediatelyAndKeepEventsDuringRefresh(t *testing.T) {
 	})
 }
 
+func TestRelayPullRequestUpdatesDoNotWaitForOtherWork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		database := openTestDB(t)
+		providerID := testRepoID("team", "project")
+		repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(providerID), Owner: "team", Name: "project"}
+		repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+		require.NoError(err)
+		now := time.Now().UTC()
+		for _, number := range []int{1, 2, 3, 7} {
+			_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
+				RepoID: repoID, Number: number, PlatformID: int64(number) * 1000, Title: "Old title", State: "open",
+				PlatformHeadSHA: "head-" + strconv.Itoa(number), CreatedAt: now, UpdatedAt: now,
+			})
+			require.NoError(err)
+		}
+		block := func(ctx context.Context, release <-chan struct{}) error {
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		pullChecks := make(chan struct{})
+		provider := &mockClient{
+			ciStatus: &gh.CombinedStatus{State: new("success")},
+			getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+				pr := buildOpenPRWithSHA(number, now.Add(time.Minute), "head-"+strconv.Itoa(number))
+				pr.Title = new("New title")
+				return pr, nil
+			},
+			// Only pull request 7's checks can finish; the others stay busy.
+			listCheckRunsForRefFn: func(ctx context.Context, _, _, sha string) ([]*gh.CheckRun, error) {
+				if sha == "head-7" {
+					return nil, block(ctx, pullChecks)
+				}
+				return nil, block(ctx, nil)
+			},
+			listOpenPRsFn: func(ctx context.Context, _, _ string) ([]*gh.PullRequest, error) {
+				return nil, block(ctx, nil)
+			},
+		}
+		syncer := NewSyncer(map[string]Client{"github.com": provider}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+		refreshed := make(chan int, 4)
+		syncer.SetOnRelayRefresh(func(_ context.Context, _ int64, _ string, number int) { refreshed <- number })
+		queue := &relayQueue{signal: make(chan struct{}, 1)}
+		drained := make(chan struct{})
+		go func() { defer close(drained); syncer.drainRelayQueue(ctx, queue) }()
+		t.Cleanup(func() { cancel(); <-drained })
+
+		hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: providerID}
+		for number := 1; number <= 3; number++ {
+			hint.Target, hint.Number = activityrelay.PullRequestChecks, number
+			queue.push(hint)
+		}
+		hint.Target, hint.Number = activityrelay.RepositoryRefs, 0
+		queue.push(hint)
+		hint.Target, hint.Number = activityrelay.PullRequest, 7
+		queue.push(hint)
+
+		synctest.Wait()
+		require.Len(refreshed, 1, "the stored pull request is announced while its checks and other work are unfinished")
+		assert.Equal(7, <-refreshed)
+		stored, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+		require.NoError(err)
+		assert.Equal("New title", stored.Title)
+
+		close(pullChecks)
+		synctest.Wait()
+		require.Len(refreshed, 1, "the finished refresh is announced too")
+		assert.Equal(7, <-refreshed)
+	})
+}
+
+func TestRelayQueueRunsOneRefreshPerPullRequest(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	queue := &relayQueue{signal: make(chan struct{}, 1)}
+	checks := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: 1001, Target: activityrelay.PullRequestChecks, Number: 7}
+	details, other := checks, checks
+	details.Target = activityrelay.PullRequest
+	other.Target, other.Number = activityrelay.PullRequest, 8
+	for _, hint := range []activityrelay.Hint{checks, details, other} {
+		queue.push(hint)
+	}
+	first, ok := queue.pop()
+	require.True(ok)
+	require.Equal(checks, first)
+	second, ok := queue.pop()
+	require.True(ok)
+	require.Equal(other, second, "another pull request must not wait behind a busy one")
+	_, ok = queue.pop()
+	require.False(ok, "details wait while the same pull request's checks refresh")
+	queue.done(checks)
+	third, ok := queue.pop()
+	require.True(ok)
+	require.Equal(details, third)
+}
+
 func TestRelayQueueCoalescesAndSkipsDisabledSync(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -372,6 +475,7 @@ func TestRelayQueueReservesRoomForWorkflowUpdates(t *testing.T) {
 		} else {
 			checks++
 		}
+		queue.done(hint)
 	}
 	require.Equal(expected, workflows, "workflow updates have bounded, coalesced space beyond a full check queue")
 	require.Equal(8, checks)

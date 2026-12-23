@@ -300,15 +300,17 @@ func withCloneRepositoryIdentity(ctx context.Context, repo RepoRef) context.Cont
 	return gitclone.WithRepositoryIdentity(ctx, repo.Identity())
 }
 
-func (s *Syncer) ensureClone(ctx context.Context, repo RepoRef) error {
-	err := s.clones.EnsureCloneValidated(
+// ensureClone fetches the repository clone. Name the commits the caller needs,
+// so a shared fetch that started before they were pushed does not satisfy it.
+func (s *Syncer) ensureClone(ctx context.Context, repo RepoRef, shas ...string) error {
+	err := s.clones.EnsureCloneWithCommits(
 		ctx,
 		string(repoPlatform(repo)),
 		repoHost(repo),
 		repo.Owner,
 		repo.Name,
 		cloneRemoteURL(repo),
-		nil,
+		shas...,
 	)
 	return s.recordGitAccess(repo, err)
 }
@@ -321,12 +323,12 @@ func (s *Syncer) ensureClone(ctx context.Context, repo RepoRef) error {
 func (s *Syncer) ensureCloneHasCommits(ctx context.Context, repo RepoRef, shas ...string) error {
 	for _, sha := range shas {
 		if sha == "" {
-			return s.ensureClone(ctx, repo)
+			return s.ensureClone(ctx, repo, shas...)
 		}
 		if _, err := s.clones.ResolveCommit(
 			ctx, string(repoPlatform(repo)), repoHost(repo), repo.Owner, repo.Name, sha,
 		); err != nil {
-			return s.ensureClone(ctx, repo)
+			return s.ensureClone(ctx, repo, shas...)
 		}
 	}
 	return nil

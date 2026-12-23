@@ -235,7 +235,8 @@ func TestActivityRelayEndToEnd(t *testing.T) {
 	}
 	pull := `{"repository":{"id":12345,"node_id":"R_test_project"},"pull_request":{"number":7,"title":"private-payload-marker"}}`
 	deliver("pull_request", pull)
-	awaitRefresh(7)
+	awaitRefresh(7) // The pull request is stored.
+	awaitRefresh(7) // Its comments, reviews, and checks are too.
 	first, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(first)
@@ -278,6 +279,7 @@ func TestActivityRelayEndToEnd(t *testing.T) {
 	defer stopRelay()
 	awaitConnection(true)
 	deliver("issue_comment", `{"repository":{"id":12345,"node_id":"R_test_project"},"issue":{"number":7,"pull_request":{}}}`)
+	awaitRefresh(7)
 	awaitRefresh(7)
 	assert.Equal(int32(2), detailReads.Load(), "PR comments must refresh details after a relay restart")
 	assert.Equal(int32(2), checkReads.Load())

@@ -505,7 +505,32 @@ func (m *Manager) EnsureCloneValidated(
 ) error {
 	return m.ensureCloneInNamespaceValidated(
 		ctx, cloneNamespaceForContext(ctx, platform),
-		platform, host, owner, name, remoteURL, validate, true,
+		platform, host, owner, name, remoteURL, validate, true, nil,
+	)
+}
+
+// EnsureCloneWithCommits is EnsureClone for a caller that needs the given
+// commits. Callers share a fetch that is already running, and that fetch may
+// have started before a commit was pushed, so a caller that joined one fetches
+// again when a commit is missing. Blank commits are ignored, and a commit that
+// the caller's own fetch does not bring is not an error here.
+func (m *Manager) EnsureCloneWithCommits(
+	ctx context.Context,
+	platform, host, owner, name, remoteURL string,
+	shas ...string,
+) error {
+	return m.ensureCloneInNamespaceValidated(
+		ctx, cloneNamespaceForContext(ctx, platform),
+		platform, host, owner, name, remoteURL, nil, true,
+		func() bool {
+			return slices.ContainsFunc(shas, func(sha string) bool {
+				if sha == "" {
+					return false
+				}
+				_, err := m.ResolveCommit(ctx, platform, host, owner, name, sha)
+				return err != nil
+			})
+		},
 	)
 }
 
@@ -519,7 +544,7 @@ func (m *Manager) EnsureCloneForInspection(
 ) error {
 	return m.ensureCloneInNamespaceValidated(
 		ctx, cloneNamespaceForContext(ctx, platform),
-		platform, host, owner, name, remoteURL, validate, false,
+		platform, host, owner, name, remoteURL, validate, false, nil,
 	)
 }
 
@@ -529,7 +554,7 @@ func (m *Manager) EnsureCloneInNamespace(
 	ctx context.Context, namespace, platform, host, owner, name, remoteURL string,
 ) error {
 	return m.ensureCloneInNamespaceValidated(
-		ctx, namespace, platform, host, owner, name, remoteURL, nil, true,
+		ctx, namespace, platform, host, owner, name, remoteURL, nil, true, nil,
 	)
 }
 
@@ -538,6 +563,7 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 	namespace, platform, host, owner, name, remoteURL string,
 	validate func(context.Context) error,
 	refresh bool,
+	stale func() bool,
 ) error {
 	namespace = strings.TrimSpace(namespace)
 	if err := ctx.Err(); err != nil {
@@ -624,8 +650,9 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 	for {
 		started, flight, err := m.awaitEnsureCloneFlight(ctx, key, run, validate, false)
 		if err == nil {
-			if !started && refresh && flight.branchesOnly {
-				// This caller joined a cold browser clone that skipped refs/pull/*.
+			if !started && refresh && (flight.branchesOnly || stale != nil && stale()) {
+				// This caller joined a cold browser clone that skipped refs/pull/*,
+				// or a fetch that started before a commit it needs was pushed.
 				// Wait for that flight to release, then retry until a full fetch runs.
 				if err := waitEnsureCloneFlightReleased(ctx, flight); err != nil {
 					return err

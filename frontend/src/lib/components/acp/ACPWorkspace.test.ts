@@ -1499,6 +1499,17 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("clears the last restart failure when restarting again", async () => {
+    await openChat({ connected: false, dormant: true, agentExit: "The agent exited unexpectedly." });
+    await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
+    socket.options!.onMessage(JSON.stringify({ commandError: "agent binary not found", command: "start", id: "" }));
+    await waitFor(() => expect(screen.queryByText("agent binary not found")).not.toBeNull());
+
+    await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
+
+    expect(screen.queryByText("agent binary not found")).toBeNull();
+  });
+
   it("offers no restart for a supervised chat that cannot reload", async () => {
     await openChat({
       connected: false,

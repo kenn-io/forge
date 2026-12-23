@@ -673,7 +673,7 @@
     <div class="error agent-exit" role="alert">
       <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}This supervised chat can't be restarted: its agent can't reload the conversation.{/if}</p>
       {#if chatState.agentExitOutput}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.agentExitOutput}</pre>{/if}
-      {#if !chatState.agentNoRestart}<Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => connection?.send({ type: "start" })}>Restart agent</Button>{/if}
+      {#if !chatState.agentNoRestart}<Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => { error = ""; connection?.send({ type: "start" }); }}>Restart agent</Button>{/if}
     </div>
   {/if}
   {#if chatState?.error}

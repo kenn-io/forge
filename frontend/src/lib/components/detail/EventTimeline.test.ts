@@ -3949,6 +3949,78 @@ describe("EventTimeline", () => {
     expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
   });
 
+  it("does not show newer code under a comment on an older head", () => {
+    const loaded = { ...(makeDiffStore().getDiff() as DiffResult), diff_head_sha: "newer-head" };
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({
+            diff_thread: { ...makeReviewThreadEvent().diff_thread!, diff_head_sha: "reviewed-head" },
+          }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            diff: makeDiffStore({ getDiff: () => loaded }),
+            diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+          },
+        ],
+      ]),
+    });
+
+    expect(screen.getByText("Outdated")).toBeTruthy();
+    expect(container.querySelector(".thread-code")).toBeNull();
+  });
+
+  it.each([
+    ["the full diff", { kind: "head" }, true],
+    ["one commit", { kind: "commit", sha: "earlier-commit" }, false],
+    ["a commit range", { kind: "range", fromSha: "earlier-commit", toSha: "later-commit" }, false],
+  ] as const)("uses the shown lines for a current comment only from %s", (_name, scope, shown) => {
+    // A commit or range response has that scope's lines, but the pull request's head.
+    const loaded = { ...(makeDiffStore().getDiff() as DiffResult), diff_head_sha: "current-head" };
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({
+            Body: "```suggestion\nreturn client.publishThreads();\n```",
+            diff_thread: { ...makeReviewThreadEvent().diff_thread!, diff_head_sha: "current-head" },
+          }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        currentHeadSHA: "current-head",
+        onApplySuggestion: vi.fn(),
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            diff: makeDiffStore({ getDiff: () => loaded, getScope: () => scope }),
+            diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+          },
+        ],
+      ]),
+    });
+
+    expect(container.querySelectorAll(".thread-code")).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryByText("Outdated")).toBeNull();
+    const commit = screen.getByRole("button", { name: "Commit suggestion" }) as HTMLButtonElement;
+    expect(commit.disabled).toBe(!shown);
+  });
+
   it("marks review thread context outdated when the line is absent from the loaded diff", () => {
     const diff = makeDiffStore({
       getDiff: () => ({

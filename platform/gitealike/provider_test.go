@@ -664,25 +664,22 @@ func TestProviderRequestChangesSubmitsReviewAndMapsErrors(t *testing.T) {
 	assert.ErrorIs(err, platform.ErrPermissionDenied)
 }
 
-type pagedReviewTransport struct {
-	fakeTransport
-	pageTwoErr error
-}
-
-func (tr *pagedReviewTransport) ListPullRequestReviews(_ context.Context, _ platform.RepoRef, _ int, opts PageOptions) ([]ReviewDTO, Page, error) {
-	if opts.Page == 1 {
-		return []ReviewDTO{{State: "COMMENT"}}, Page{Next: 2}, nil
-	}
-	return []ReviewDTO{{State: "APPROVED", User: UserDTO{UserName: "sam"}}}, Page{}, tr.pageTwoErr
-}
-
 func TestGetMergeRequestReviewPages(t *testing.T) {
-	transport := &pagedReviewTransport{}
+	transport := &reviewRequestFakeTransport{
+		fakeTransport: &fakeTransport{},
+		currentPR:     PullRequestDTO{Index: 1},
+		reviews: [][]ReviewDTO{
+			{{State: "REQUEST_CHANGES", User: UserDTO{UserName: "sam"}}},
+			{{State: "APPROVED", User: UserDTO{UserName: "sam"}}},
+		},
+	}
 	provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
 	mr, err := provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
 	require.NoError(t, err)
 	assert.Equal(t, "approved", mr.ReviewDecision)
-	transport.pageTwoErr = context.DeadlineExceeded
-	_, err = provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
-	require.Error(t, err)
+	transport.reviewErrors = map[int]error{2: context.DeadlineExceeded}
+	mr, err = provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, mr.Number)
+	assert.Empty(t, mr.ReviewDecision)
 }

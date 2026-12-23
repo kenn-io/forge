@@ -18,6 +18,7 @@ type reviewRequestFakeTransport struct {
 	*fakeTransport
 	currentPR      PullRequestDTO
 	reviews        [][]ReviewDTO
+	reviewErrors   map[int]error
 	reviewRequests []string
 }
 
@@ -26,6 +27,9 @@ func (t *reviewRequestFakeTransport) GetPullRequest(context.Context, platform.Re
 }
 
 func (t *reviewRequestFakeTransport) ListPullRequestReviews(_ context.Context, _ platform.RepoRef, _ int, opts PageOptions) ([]ReviewDTO, Page, error) {
+	if err := t.reviewErrors[opts.Page]; err != nil {
+		return nil, Page{}, err
+	}
 	return pageFor(t.reviews, opts.Page)
 }
 

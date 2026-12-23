@@ -28,7 +28,7 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				step := cycle.Load()
 				state := "open"
-				if step == 4 {
+				if step == 6 {
 					state = "closed"
 				}
 				pull := func(number int, state string, day int32) string {
@@ -51,6 +51,10 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 				case "/pulls/2":
 					_, _ = fmt.Fprint(w, second)
 				case "/pulls/1/reviews":
+					if step == 4 || step == 6 {
+						_, _ = fmt.Fprint(w, `[`)
+						return
+					}
 					_, _ = fmt.Fprintf(w, `[{"id":31,"state":"APPROVED","user":{"login":"cat"},"dismissed":%t}]`, step%2 == 0)
 				case "/pulls/2/reviews":
 					_, _ = fmt.Fprint(w, `[{"id":32,"state":"REQUEST_CHANGES","user":{"login":"cat"}}]`)
@@ -85,13 +89,13 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 					require.Equal("changes_requested", rows[0].ReviewDecision)
 				}
 			}
-			for _, want := range []string{"", "approved", ""} {
+			for _, want := range []string{"", "approved", "", "approved", ""} {
 				syncOnce()
 				mr, err := d.GetMergeRequest(ctx, string(tt.kind), tt.host, "group", "project", 1)
 				require.NoError(err)
 				require.NotNil(mr)
 				require.Equal(want, mr.ReviewDecision)
-				if cycle.Load() == 4 {
+				if cycle.Load() == 6 {
 					require.Equal(db.MergeRequestStateClosed, mr.State)
 				}
 			}

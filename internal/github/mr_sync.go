@@ -573,7 +573,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		normalized.CommentCount = existing.CommentCount
 		// GitHub's REST pull request carries no review decision; the detail
 		// refresh below re-observes it. Any other stored decision came from
-		// this same response, so an empty one means the review was withdrawn.
+		// this same response, so clear it if reviews are withdrawn or unavailable.
 		if ghPR != nil {
 			normalized.ReviewDecision = existing.ReviewDecision
 			normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt

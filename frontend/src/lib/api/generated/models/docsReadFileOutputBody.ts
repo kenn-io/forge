@@ -6,5 +6,6 @@ export interface DocsReadFileOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   content: string;
+  digest: string;
   rel_path: string;
 }

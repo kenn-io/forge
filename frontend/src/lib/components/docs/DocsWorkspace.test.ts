@@ -181,7 +181,7 @@ describe("DocsWorkspace", () => {
     const readFile = vi.fn((folderID: string, relPath: string, signal?: AbortSignal) => {
       if (folderID === "notes") {
         obsoleteSignal = signal;
-        return new Promise<string>(() => {});
+        return new Promise<Awaited<ReturnType<typeof backend.readFile>>>(() => {});
       }
       return backend.readFile(folderID, relPath);
     });
@@ -482,8 +482,8 @@ describe("DocsWorkspace", () => {
 
   test("finishes saving when the write response is lost but the document read confirms the content", async () => {
     const backend = createMockDocsBackend();
-    const writeFile = vi.fn(async (folderID: string, path: string, content: string, signal?: AbortSignal) => {
-      await backend.writeFile(folderID, path, content, signal);
+    const writeFile = vi.fn(async (...args: Parameters<typeof backend.writeFile>) => {
+      await backend.writeFile(...args);
       throw new Error("response lost after commit");
     });
     const api = { ...backend, writeFile };

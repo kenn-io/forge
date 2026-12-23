@@ -5,6 +5,7 @@
 package docs
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -101,7 +102,7 @@ var imageExts = map[string]string{
 // The `mu` RWMutex protects the folder list itself (folders + byID) so
 // readers like Folders / Lookup are wait-free against each other but
 // see consistent snapshots when a writer is mid-mutation. The
-// `writeMu` mutex serializes file mutations (Create/Rename/Write) across
+// `writeMu` mutex serializes file mutations (Create/Rename/Write/Delete) across
 // all folders. No-overwrite itself is enforced by the kernel: CreateFile
 // and RenameFile publish with no-replace primitives.
 type Registry struct {
@@ -457,6 +458,10 @@ func (r *Registry) ReadFile(folderID, relPath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readMarkdown(resolved)
+}
+
+func readMarkdown(resolved string) ([]byte, error) {
 	if err := ensureMarkdown(resolved); err != nil {
 		return nil, err
 	}
@@ -522,12 +527,18 @@ func (r *Registry) ReadBlob(folderID, relPath string) (Blob, error) {
 	return Blob{ContentType: mime, Body: body}, nil
 }
 
-// WriteFile writes content atomically: write to a sibling tempfile then
-// rename. Refuses paths outside the folder root and refuses to create
-// files outside an existing directory (so we don't materialize whole
-// trees by accident from a typo'd path). An existing file keeps its
-// permission bits; a new file gets 0644.
-func (r *Registry) WriteFile(folderID, relPath string, content []byte) error {
+// ErrFileChanged indicates that the edited file changed or disappeared.
+var ErrFileChanged = errors.New("file changed on disk")
+
+// FileDigest identifies the exact bytes read or written by the editor.
+func FileDigest(content []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(content))
+}
+
+// WriteFile atomically replaces an existing note if its contents still match.
+func (r *Registry) WriteFile(folderID, relPath string, content []byte, baseDigest string) error {
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	if err := r.checkIgnored(folderID, relPath); err != nil {
 		return err
 	}
@@ -535,17 +546,16 @@ func (r *Registry) WriteFile(folderID, relPath string, content []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := ensureMarkdown(resolved); err != nil {
+	current, err := readMarkdown(resolved)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrFileChanged
+	}
+	if err != nil {
 		return err
 	}
-	if err := ensureRegularFileIfExists(resolved); err != nil {
-		return err
+	if FileDigest(current) != baseDigest {
+		return ErrFileChanged
 	}
-	if err := ensureParentDir(resolved); err != nil {
-		return err
-	}
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
 	return ignorePublished(atomicfile.WriteFile(resolved, content,
 		atomicfile.WithPerm(0o644), atomicfile.WithPreserveMode()))
 }
@@ -604,6 +614,8 @@ func (r *Registry) DeleteFile(folderID, relPath string) error {
 	if err := ensureRegularFile(resolved); err != nil {
 		return err
 	}
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	return os.Remove(lexical)
 }
 
@@ -724,7 +736,7 @@ func (r *Registry) resolve(folderID, relPath string) (string, error) {
 	if !errors.Is(parentErr, fs.ErrNotExist) {
 		return "", parentErr
 	}
-	// Parent missing too - WriteFile will fail on the parent stat;
+	// Parent missing too - the file operation will fail;
 	// fall back to the lexical bound so the caller still sees a
 	// reasonable error rather than a misleading symlink message.
 	if !pathWithin(v.Path, full) {

@@ -168,7 +168,22 @@ func NormalizeDetailedMergeRequest(repo platform.RepoRef, mr *gitlab.MergeReques
 		out.HeadSHA = mr.DiffRefs.HeadSha
 	}
 	out.BaseSHA = mr.DiffRefs.BaseSha
+	// Storage keeps the last known count when a response has none, so only the
+	// final count is safe to record: a push could make an earlier one unknown.
+	if out.State == "merged" {
+		out.FilesChanged = exactChangesCount(mr.ChangesCount)
+	}
 	return out
+}
+
+// exactChangesCount returns nil for a count GitLab has not computed yet ("")
+// or has capped ("1000+").
+func exactChangesCount(raw string) *int {
+	count, err := strconv.ParseUint(raw, 10, 31)
+	if err != nil {
+		return nil
+	}
+	return new(int(count))
 }
 
 func detailedMRWorkInProgress(mr *gitlab.MergeRequest) bool {
@@ -291,6 +306,9 @@ func NormalizeIssue(repo platform.RepoRef, issue *gitlab.Issue) platform.Issue {
 	if issue.ClosedAt != nil {
 		t := issue.ClosedAt.UTC()
 		out.ClosedAt = &t
+	}
+	if issue.ClosedBy != nil {
+		out.ClosedBy = issue.ClosedBy.Username
 	}
 	return out
 }

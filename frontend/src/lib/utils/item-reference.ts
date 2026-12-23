@@ -96,10 +96,11 @@ export function parseProviderItemURL(
   let url: URL;
   try {
     url = new URL(raw);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (url.host !== new URL(`${url.protocol}//${host}`).host) return null;
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.host.toLowerCase() !== host.toLowerCase()) return null;
   const provider = canonicalProvider(repo.provider);
   const segments = url.pathname
     .split("/")

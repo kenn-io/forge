@@ -549,7 +549,12 @@ func acpInitializeRequest() acpsdk.InitializeRequest {
 // open starts the protocol connection over the agent's pipes and the waiter
 // that notices its exit.
 func (a *ACP) open() {
+	a.openWithQueueLimit(acpNotificationLimit)
+}
+
+func (a *ACP) openWithQueueLimit(limit int) {
 	a.input = newACPLineLimitReader(a.stdout)
+	a.input.queueLimit = limit
 	a.input.marker = "_forge/drain/" + rand.Text()
 	a.input.drained = make(chan struct{}, 1)
 	a.input.stop = make(chan struct{})

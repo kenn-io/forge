@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -36,25 +35,26 @@ const acpOversizedRequestMethod = "kenn-forge/oversized_request"
 // such as the output of a command that printed a binary, costs that message
 // and not the chat.
 type acpLineLimitReader struct {
-	src     *bufio.Reader
-	limit   int
-	pending []byte
-	err     error
-	lines   int
-	marker  string
-	drained chan struct{}
-	stop    chan struct{}
+	src        *bufio.Reader
+	limit      int
+	pending    []byte
+	err        error
+	lines      int
+	queueLimit int
+	marker     string
+	drained    chan struct{}
+	stop       chan struct{}
 }
 
 func newACPLineLimitReader(src io.Reader) *acpLineLimitReader {
-	return &acpLineLimitReader{src: bufio.NewReaderSize(src, acpLineReadSize), limit: acpMaxMessage}
+	return &acpLineLimitReader{src: bufio.NewReaderSize(src, acpLineReadSize), limit: acpMaxMessage, queueLimit: acpNotificationLimit}
 }
 
 // The SDK closes the connection if its notification queue overflows.
 // Reserve the last slot for a local marker. The SDK handles notifications
 // in order, so reaching it frees the whole batch, even for unknown methods
 // or malformed updates that never reach SessionUpdate.
-func (a *ACP) HandleExtensionMethod(_ context.Context, method string, _ stdjson.RawMessage) (any, error) {
+func (a *ACP) HandleExtensionMethod(_ context.Context, method string, _ jsontext.Value) (any, error) {
 	if method != a.input.marker {
 		return nil, acpsdk.NewMethodNotFound(method)
 	}
@@ -68,10 +68,10 @@ func (r *acpLineLimitReader) Read(p []byte) (int, error) {
 			return 0, r.err
 		}
 		switch {
-		case r.marker != "" && r.lines == acpNotificationLimit-1:
+		case r.marker != "" && r.lines == r.queueLimit-1:
 			r.pending = []byte(`{"jsonrpc":"2.0","method":"` + r.marker + `","params":{}}` + "\n")
 			r.lines++
-		case r.lines == acpNotificationLimit && r.marker != "":
+		case r.lines == r.queueLimit && r.marker != "":
 			select {
 			case <-r.stop:
 				return 0, io.EOF

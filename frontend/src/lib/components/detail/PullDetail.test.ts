@@ -2117,6 +2117,25 @@ describe("PullDetail approvals", () => {
     expect(checkbox?.dataset.taskIndex).toBe("0");
   });
 
+  it.each([
+    { refreshed: undefined, saved: "- [ ] two\n- [ ] one" },
+    { refreshed: "- [ ] new\n- [ ] one\n- [ ] two", saved: undefined },
+  ])("moves a dragged task only in the body it was picked up from: $refreshed", async ({ refreshed, saved }) => {
+    const detail = pullDetail();
+    detail.merge_request.Body = "- [ ] one\n- [ ] two";
+    const setLocalPRBody = vi.fn();
+    const { container } = renderPullDetail(detail, undefined, undefined, { storeOverrides: { setLocalPRBody } });
+    const handle = container.querySelector(".task-drag-handle[data-task-index='0']")!;
+    const target = container.querySelector(".task-list-item[data-task-index='1']")!;
+
+    await fireEvent.dragStart(handle);
+    if (refreshed !== undefined) detail.merge_request.Body = refreshed;
+    await fireEvent.dragOver(target);
+    await fireEvent.drop(target);
+
+    expect(setLocalPRBody.mock.calls.map((call) => call.at(-1))).toEqual(saved === undefined ? [] : [saved]);
+  });
+
   it("explains that creating a workspace enables agent sessions", async () => {
     renderPullDetail(pullDetail(), undefined, undefined, { hideWorkspaceAction: false });
     await waitForWorkspaceLookup();

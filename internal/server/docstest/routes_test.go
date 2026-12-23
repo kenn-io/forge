@@ -576,6 +576,21 @@ func TestDocsSearchEndpointOmitsLineForFilenameOnlyHits(t *testing.T) {
 	}
 }
 
+func TestDocsSearchEndpointReplacesInvalidUTF8InSnippet(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, root := setupDocsRouteServer(t)
+	require.NoError(os.WriteFile(filepath.Join(root, "legacy.md"), []byte("caf\xe9 ledger\n"), 0o644))
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/search?q=ledger", nil)
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var body generated.DocsSearchAllOutputBody
+	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+	require.Len(body.Hits, 1)
+	require.NotNil(body.Hits[0].Snippet)
+	assert.Equal(t, "caf\uFFFD ledger", body.Hits[0].Snippet.Text)
+	assert.Equal(t, []generated.SnippetRange{{Start: 5, End: 11}}, body.Hits[0].Snippet.Matches)
+}
+
 func TestDocsSearchEndpointEmptyQueryReturnsEmptyArray(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

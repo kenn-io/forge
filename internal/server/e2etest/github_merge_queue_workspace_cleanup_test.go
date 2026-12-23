@@ -3,6 +3,9 @@ package e2etest
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,4 +180,35 @@ func TestGitHubMergeQueueMergeRecordedWhileStoppedDeletesWorkspaceAtStartup(t *t
 
 	fixture.startServer(t, fixture.options)
 	fixture.requireWorkspaceDeleted(t)
+}
+
+// The workspace is deleted long after the merge dialog counted its commits, so
+// an agent can have added one meanwhile.
+func TestGitHubMergeQueueKeepsBranchWithCommitMadeWhileQueued(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	fixture := setupMergeQueueWorkspaceE2E(t)
+	fixture.workspaceID = "ws-linked"
+	ws, err := fixture.database.GetWorkspace(t.Context(), "ws-queued")
+	require.NoError(err)
+	repo := ws.WorktreePath
+	require.NoError(fixture.database.DeleteWorkspace(t.Context(), ws.ID))
+	ws.ID, ws.WorkspaceBranch = fixture.workspaceID, "kenn-forge/pr-7"
+	ws.WorktreePath = filepath.Join(t.TempDir(), "pr-7")
+	gitfixture.Run(t, repo, "worktree", "add", "-b", ws.WorkspaceBranch, ws.WorktreePath)
+	marker := strings.TrimSpace(string(gitfixture.Run(t, ws.WorktreePath, "rev-parse", "--git-path", "kenn-forge-workspace-id")))
+	require.NoError(os.WriteFile(marker, []byte(ws.ID+"\n"), 0o600))
+	require.NoError(fixture.database.InsertWorkspace(t.Context(), ws))
+	srv, syncer := fixture.startServer(t, fixture.options)
+
+	fixture.enqueue(t, srv, false)
+	gitfixture.Run(t, ws.WorktreePath, "-c", "user.name=Agent", "-c", "user.email=agent@example.com",
+		"commit", "--allow-empty", "-m", "follow-up")
+	late := gitfixture.SHA(t, ws.WorktreePath, "HEAD")
+	fixture.queueMerges()
+	fixture.syncPullRequest(t, syncer)
+
+	fixture.requireWorkspaceDeleted(t)
+	require.NoDirExists(ws.WorktreePath)
+	require.Equal(late, gitfixture.SHA(t, repo, "refs/heads/kenn-forge/pr-7"))
 }

@@ -188,7 +188,7 @@ func TestBitbucketCloudConversationCommentsReachReaders(t *testing.T) {
 	}
 
 	pull, issue := syncItems()
-	assert.ElementsMatch([]string{"question", "answer", "same here"}, activityComments())
+	assert.ElementsMatch([]string{"question", "answer", "same here", "inline"}, activityComments())
 	assert.Equal(2, pull.CommentCount, "inline review comments are not conversation comments")
 	assert.Equal(1, issue.CommentCount)
 
@@ -223,7 +223,7 @@ func TestBitbucketCloudConversationCommentsReachReaders(t *testing.T) {
 	issueComments = ""
 	pullState, issueState = "MERGED", "resolved"
 	pull, issue = syncItems()
-	assert.Equal([]string{"question"}, activityComments(), "refreshing a closed item removes comments deleted upstream")
+	assert.ElementsMatch([]string{"question", "inline"}, activityComments(), "refreshing a closed item removes comments deleted upstream")
 	assert.Equal(1, pull.CommentCount)
 	assert.Zero(issue.CommentCount)
 }

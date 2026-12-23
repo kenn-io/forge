@@ -2264,6 +2264,7 @@ func TestAPIPublishReviewDraftRejectsStoredCommentWithoutDiffHeadSHA(t *testing.
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 	draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	line := 42
@@ -2378,6 +2379,7 @@ func TestAPIPublishReviewDraftMapsStaleProviderErrorToConflict(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "base", "merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "base"))
 	draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	line := 42
@@ -2462,6 +2464,7 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "base", "merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "base"))
 	draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	line := 42
@@ -2529,6 +2532,7 @@ func TestAPIPublishReviewDraftRejectsMultilineRangeWithoutCapability(t *testing.
 	require.NoError(err)
 	require.NotNil(repo)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2585,6 +2589,7 @@ func TestAPIGitLabPublishReviewDraftApprovesWithDiffPositionSHAs(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(repo)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	getRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
@@ -2671,6 +2676,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2742,6 +2748,7 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(mr)
 			require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+			require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 			basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 			createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2847,6 +2854,7 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2922,6 +2930,7 @@ func TestAPIPublishReviewDraftPersistsProviderReviewThreads(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 	staleLine := 41
 	require.NoError(database.UpsertMRReviewThreads(ctx, mr.ID, []db.MRReviewThread{{
 		ProviderThreadID:  "stale-thread",
@@ -3326,6 +3335,7 @@ func TestAPIPublishReviewDraftReconcilesAfterTransientThreadIngestFailure(t *tes
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 	now := time.Now().UTC().Truncate(time.Second)
 	line := 42
 	hiddenMetadata := `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`
@@ -7386,6 +7396,40 @@ func TestMergeWorkspaceCleanupDeletesWorkspaceAfterConfirmedMerge(t *testing.T) 
 	}, 5*time.Second, 10*time.Millisecond)
 	_, err := os.Stat(ws.WorktreePath)
 	assert.ErrorIs(err, os.ErrNotExist)
+}
+
+// An agent can commit after the merge dialog counted the workspace's commits.
+// The workspace goes as asked, but its branch stays, and a later workspace for
+// the same pull request leaves that branch alone.
+func TestMergeKeepsBranchWithCommitMadeAfterDialogCount(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	client, database, bare, _, srv := setupTestServerWithWorkspacesServer(t, nil)
+	ctx := t.Context()
+	// Forge deletes only a branch it created, so none may exist beforehand.
+	gitOutput(t, bare, "update-ref", "-d", "refs/heads/feature")
+	ws := createReadyWorkspace(t, ctx, client)
+	headSHA := pinWorkspaceMergeRequestForReview(t, ctx, database, ws)
+	gitOutput(t, ws.WorktreePath, "-c", "user.name=Agent", "-c", "user.email=agent@example.com",
+		"commit", "--allow-empty", "-m", "follow-up")
+	lateSHA := gitOutput(t, ws.WorktreePath, "rev-parse", "HEAD")
+
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/github/acme/widget/1/merge", map[string]any{
+		"commit_title": "merge title", "commit_message": "merge body", "method": "squash",
+		"expected_head_sha": headSHA, "delete_workspace_id": ws.ID,
+	})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	require.Eventually(func() bool {
+		stored, err := database.GetWorkspace(ctx, ws.ID)
+		return err == nil && stored == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoDirExists(ws.WorktreePath)
+	require.Equal(lateSHA, gitOutput(t, bare, "rev-parse", "refs/heads/feature"))
+
+	again := createReadyWorkspace(t, ctx, client)
+	require.Equal(headSHA, gitOutput(t, again.WorktreePath, "rev-parse", "HEAD"))
+	require.Equal("kenn-forge/pr-1", gitOutput(t, again.WorktreePath, "branch", "--show-current"))
+	require.Equal(lateSHA, gitOutput(t, bare, "rev-parse", "refs/heads/feature"))
 }
 
 func TestWorkspaceListPrunesMissingTmuxSessionsE2E(t *testing.T) {

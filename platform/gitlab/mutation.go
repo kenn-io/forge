@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 	"go.kenn.io/forge/platform"
@@ -432,9 +431,8 @@ func (c *Client) EditIssueContent(
 // race window remains between the check and the note).
 //
 // GitLab approvals carry no body, so a non-empty body is posted as a
-// regular MR note before approving; the synthesized approval event keeps
-// an empty body because the note is synced into the timeline as its own
-// comment. If approval fails after the note was posted, the error says so
+// regular MR note before approving. Sync imports both notes from GitLab.
+// If approval fails after the note was posted, the error says so
 // explicitly — a retry repeats the comment, which is preferable to
 // re-approving first since GitLab rejects duplicate approvals by the same
 // user. GitLab has no native "request changes" review state, so only
@@ -446,7 +444,7 @@ func (c *Client) ApproveMergeRequest(
 	body string,
 	expectedHeadSHA string,
 ) (platform.MergeRequestEvent, error) {
-	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
+	pid, _, err := c.projectScopedArg(ctx, ref)
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
@@ -480,7 +478,7 @@ func (c *Client) ApproveMergeRequest(
 		notePosted = true
 	}
 
-	approvals, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
+	_, _, err = c.api.MergeRequestApprovals.ApproveMergeRequest(
 		pid,
 		int64(number),
 		&gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(expectedHeadSHA)},
@@ -502,32 +500,7 @@ func (c *Client) ApproveMergeRequest(
 		return platform.MergeRequestEvent{}, mapped
 	}
 
-	author := c.currentUsername(ctx)
-	createdAt := time.Now().UTC()
-	if approvals != nil && approvals.UpdatedAt != nil {
-		createdAt = approvals.UpdatedAt.UTC()
-	}
-	return platform.MergeRequestEvent{
-		Repo:               normalizedRef,
-		MergeRequestNumber: number,
-		EventType:          "review",
-		Author:             author,
-		Summary:            "approved",
-		CreatedAt:          createdAt,
-		DedupeKey:          noteDedupeKey(normalizedRef, "mr", number, "approval", author),
-	}, nil
-}
-
-// currentUsername resolves the token's user for attribution of synthesized
-// approval events. Attribution is best effort: the approval itself has
-// already succeeded, so lookup failures degrade to an empty author rather
-// than failing the mutation.
-func (c *Client) currentUsername(ctx context.Context) string {
-	user, _, err := c.api.Users.CurrentUser(gitlab.WithContext(ctx))
-	if err != nil || user == nil {
-		return ""
-	}
-	return user.Username
+	return platform.MergeRequestEvent{}, nil
 }
 
 func gitlabStateEvent(state string) (string, error) {

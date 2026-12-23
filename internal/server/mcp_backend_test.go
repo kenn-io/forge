@@ -23,11 +23,48 @@ import (
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
 )
+
+func TestMCPRepositoryListingOnHubAndSpoke(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	hub, database, _ := setupTestServer(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 7)
+	hidden, err := reposeed.Seed(t.Context(), database, serverfake.VerifiedGitHubRepoIdentity("git.example.test", "acme", "widget"))
+	require.NoError(err)
+	require.NoError(database.SetRepoHiddenFromUI(t.Context(), hidden, true))
+
+	var paths []string
+	spoke := &Server{providerSource: &spokeapi.HubProviderSource{Client: providerPlaneClientFunc(func(
+		_ context.Context, scope federationauth.Scope, req *http.Request,
+	) (*http.Response, error) {
+		require.Equal(federationauth.ScopeProviderRead, scope)
+		paths = append(paths, req.URL.Path)
+		return testutil.DoJSON(t, hub, req.Method, req.URL.RequestURI(), nil).Result(), nil
+	})}}
+	want := mcpserver.RepositoryIdentity{
+		Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget")),
+		Owner: "acme", Name: "widget", RepoPath: "acme/widget",
+	}
+	for _, srv := range []*Server{hub, spoke} {
+		backend := srv.MCPBackend()
+		rows, err := backend.ListRepositories(t.Context(), mcpserver.RepositoryListOptions{})
+		require.NoError(err)
+		assert.Equal([]mcpserver.RepositorySummary{{Repository: want}}, rows)
+		rows, err = backend.ListRepositories(t.Context(), mcpserver.RepositoryListOptions{IncludeSummaries: true})
+		require.NoError(err)
+		require.Len(rows, 1)
+		assert.Equal(want, rows[0].Repository)
+		assert.Equal(1, rows[0].OpenPRCount)
+	}
+	assert.Equal([]string{"/api/v1/repos", "/api/v1/repos/summary"}, paths)
+}
 
 func TestExecutionWorkerMCPOperationsReportUnavailable(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
@@ -51,7 +88,7 @@ func TestExecutionWorkerMCPOperationsReportUnavailable(t *testing.T) {
 	issue.Type = "issue"
 	operations := map[string]func() error{
 		"list repositories": func() error {
-			_, err := backend.ListRepositories(t.Context())
+			_, err := backend.ListRepositories(t.Context(), mcpserver.RepositoryListOptions{})
 			return err
 		},
 		"list pulls": func() error {

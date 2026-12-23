@@ -13,7 +13,7 @@ import (
 type itemRefInput struct {
 	Type                    string           `json:"type" jsonschema:"pr or issue"`
 	Provider                string           `json:"provider,omitempty"`
-	PlatformHost            string           `json:"platform_host,omitempty" jsonschema:"required for self-hosted hosts; omit for the public host"`
+	PlatformHost            string           `json:"platform_host,omitempty" jsonschema:"with provider, defaults to public host"`
 	PlatformRepoID          int64            `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID string           `json:"bitbucket_repository_uuid,omitempty"`
 	Owner                   string           `json:"owner,omitempty"`
@@ -83,7 +83,7 @@ type contextPullStatus struct {
 }
 
 // itemIdentityHint tells agents how single-item tools identify an item.
-const itemIdentityHint = ` Pass item: {"type":"pr","number":7,"provider":"github","platform_host":"github.com","owner":"o","name":"r"}, or a listing's repository object as item.repository; URLs and undeclared fields fail.`
+const itemIdentityHint = ` For a unique path use item={"type":"pr","number":7,"owner":"o","name":"r"}. Reuse a listed repository as item.repository. URLs and extra item fields fail.`
 
 func (s *Server) registerItemTools() {
 	addTool(s.mcp, &mcp.Tool{
@@ -309,7 +309,13 @@ func (s *Server) resolveRepositoryKey(ctx context.Context, repo RepositoryIdenti
 	if !repo.Key.IsZero() {
 		return repo, nil
 	}
-	resolved, err := s.backend.ResolveRepositoryRoute(ctx, repo)
+	var resolved RepositoryIdentity
+	var err error
+	if repo.Provider == "" {
+		resolved, err = s.resolveUnqualifiedRoute(ctx, repo)
+	} else {
+		resolved, err = s.backend.ResolveRepositoryRoute(ctx, repo)
+	}
 	if err != nil {
 		return RepositoryIdentity{}, err
 	}
@@ -317,6 +323,40 @@ func (s *Server) resolveRepositoryKey(ctx context.Context, repo RepositoryIdenti
 		return RepositoryIdentity{}, errors.New("repository route resolved without a provider ID")
 	}
 	return resolved, nil
+}
+
+// Use the same tracked repositories as kenn_forge_list_repos, including
+// when the catalog belongs to a remote hub.
+func (s *Server) resolveUnqualifiedRoute(ctx context.Context, route RepositoryIdentity) (RepositoryIdentity, error) {
+	rows, err := s.backend.ListRepositories(ctx, RepositoryListOptions{})
+	if err != nil {
+		return RepositoryIdentity{}, err
+	}
+	var matches []RepositoryIdentity
+	for _, row := range rows {
+		repo := row.Repository
+		if route.PlatformHost != "" && repo.PlatformHost != route.PlatformHost {
+			continue
+		}
+		if strings.EqualFold(repositoryPath(repo), route.RepoPath) {
+			matches = append(matches, repo)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return RepositoryIdentity{}, &Error{
+			Kind: "not_found", Code: "repoNotFound",
+			Message: "No tracked repository matches " + route.RepoPath + ". Call kenn_forge_list_repos for tracked repositories.",
+		}
+	case 1:
+		return matches[0], nil
+	default:
+		return RepositoryIdentity{}, &Error{
+			Kind: "invalid_request", Code: ErrorCodeValidation,
+			Message: "Multiple tracked repositories match " + route.RepoPath + ". Specify provider and platform_host.",
+			Details: map[string]any{"candidates": matches},
+		}
+	}
 }
 
 func contextEvents(events []DetailEvent, limit int) []contextEvent {

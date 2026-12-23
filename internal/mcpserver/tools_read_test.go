@@ -94,10 +94,41 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 }
 
+func TestRepositoryFilterWithoutProvider(t *testing.T) {
+	assert := assert.New(t)
+	github := testRepository()
+	gitlab := RepositoryIdentity{
+		Provider: "gitlab", PlatformHost: "git.example.test", Key: platform.RepositoryIDKey(2001),
+		Owner: "Acme", Name: "Widget", RepoPath: "Acme/Widget",
+	}
+	backend := &fakeBackend{listRepositoriesFn: func(_ context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
+		assert.False(opts.IncludeSummaries)
+		return []RepositorySummary{{Repository: github}, {Repository: gitlab}}, nil
+	}}
+	s := newMCPTestServer(t, backend)
+	filter := repoFilterInput{RepoPath: "acme/widget"}
+	_, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	var failure *Error
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("invalid_request", failure.Kind)
+	assert.ElementsMatch([]RepositoryIdentity{github, gitlab}, failure.Details["candidates"])
+
+	filter.PlatformHost = "GIT.EXAMPLE.TEST"
+	got, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	require.NoError(t, err)
+	assert.Equal(gitlab, got)
+
+	filter.PlatformHost = "other.example.test"
+	_, err = s.repositoryFilter(t.Context(), filter, "repo.")
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("repoNotFound", failure.Code)
+}
+
 func TestListReposUsesBackendSummaries(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(_ context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
+		assert.True(opts.IncludeSummaries)
 		return []RepositorySummary{
 			{Repository: testRepository(), OpenPRCount: 3, OpenIssueCount: 2, LastSyncCompletedAt: "2026-07-01T10:00:00Z"},
 			{Repository: RepositoryIdentity{Provider: "gitlab", Key: platform.RepositoryIDKey(2001), PlatformHost: "git.example.test", RepoPath: "group/project", Owner: "group", Name: "project"}},
@@ -314,7 +345,7 @@ func TestListActivityForwardsTypedFiltersAndAppliesOutputLimit(t *testing.T) {
 
 func TestListReposEncodesBitbucketCloudUUIDBesideIntegerIDs(t *testing.T) {
 	require := require.New(t)
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return []RepositorySummary{
 			{Repository: testRepository(), OpenPRCount: 3},
 			{Repository: RepositoryIdentity{

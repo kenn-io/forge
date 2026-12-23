@@ -280,17 +280,14 @@ func startRealMirror(t *testing.T, agent, transcriptText string) (*DormantACP, s
 
 func startRealMirrorWithStatus(t *testing.T, agent, transcriptText string, status ACPMirrorStatus) (*DormantACP, string) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
 	targetKey := agent + "-chat"
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir: filepath.Join(dir, "acp"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
-		Targets: ResolveLaunchTargets([]config.Agent{{Key: targetKey, Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
+		Targets: ResolveLaunchTargets([]config.Agent{{Key: targetKey, Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
 	})
 	key, err := NewSessionKey("workspace")
 	require.NoError(t, err)
@@ -333,6 +330,7 @@ func awaitIdleMessages(t *testing.T, chat *DormantACP, count int) ACPState {
 // A mirrored chat never launched an agent, so the handoff runs on a real owner
 // and agent: nothing else proves the owner finds what it needs to load the session.
 func TestExitedMirrorLoadsItsSessionInARealAgent(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	chat, dir := startRealMirror(t, "claude", claudeTranscriptFixture)
 	mirrored := dormantState(t, chat).Messages
@@ -352,11 +350,13 @@ func TestExitedMirrorLoadsItsSessionInARealAgent(t *testing.T) {
 // When the chat read no transcript, the history the agent replays on load is the
 // only record of the earlier conversation.
 func TestExitedMirrorWithoutATranscriptShowsTheAgentsHistory(t *testing.T) {
+	t.Parallel()
 	for name, agent := range map[string]string{
 		"an agent Forge reads no transcript of": "gemini",
 		"a transcript with nothing in it":       "claude",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			chat, _ := startRealMirror(t, agent, "")
 			require.Empty(t, dormantState(t, chat).Messages)
 

@@ -87,6 +87,10 @@ func RunIsolatedMain(m *testing.M) int {
 // testRootEnv names the RunIsolatedMain directory to helper processes.
 const testRootEnv = "KENN_FORGE_GIT_TEST_ROOT"
 
+// TestRoot returns the RunIsolatedMain directory, which outlives every test in
+// the process. It is empty outside RunIsolatedMain.
+func TestRoot() string { return os.Getenv(testRootEnv) }
+
 func configureGitForTests(root string) error {
 	unsetInheritedGitEnv()
 	if err := PinGoDirectories(); err != nil {
@@ -100,6 +104,10 @@ func configureGitForTests(root string) error {
 	if err := setEnv(map[string]string{
 		"HOME":            root,
 		"XDG_CONFIG_HOME": xdgConfigHome,
+		// A mise shim looks for its tools under HOME. Without these it installs
+		// them again into the empty one and runs the developer's install hooks.
+		"MISE_AUTO_INSTALL": "false",
+		"MISE_NO_HOOKS":     "1",
 	}); err != nil {
 		return err
 	}

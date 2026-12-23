@@ -846,6 +846,69 @@ func TestReplaceGlobReposPreservesExactEntryProvenance(t *testing.T) {
 	assert.Equal("acme/tools", tracked[0].ConfiguredRepoPath)
 }
 
+func TestSettingsMatchGitLabSubgroupsForWildcardEntries(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, _, syncer := setupTestServerWithConfig(t)
+	track := func(kind platform.Kind, routes ...[2]string) []ghclient.RepoRef {
+		var refs []ghclient.RepoRef
+		for i, route := range routes {
+			refs = append(refs, ghclient.RepoRef{
+				Platform: kind, PlatformHost: "code.example.com", Owner: route[0], Name: route[1],
+				RepoPath: route[0] + "/" + route[1], Key: platform.RepositoryIDKey(int64(i + 1)),
+			})
+		}
+		return refs
+	}
+	entry := func(kind platform.Kind, owner, name string) config.Repo {
+		return config.Repo{Platform: string(kind), PlatformHost: "code.example.com", Owner: owner, Name: name}
+	}
+	routes := [][2]string{{"demo", "lib-a"}, {"Demo/Sub", "lib-b"}, {"demo/sub", "app"}, {"demo-other", "lib-c"}}
+	for _, tc := range []struct {
+		name  string
+		kind  platform.Kind
+		entry [2]string
+		other *[2]string
+		count int
+		// kept lists what stays tracked after a refresh that finds nothing.
+		kept []string
+	}{
+		{
+			name: "group", kind: platform.KindGitLab, entry: [2]string{"demo", "lib-*"},
+			count: 2, kept: []string{"demo/sub/app", "demo-other/lib-c"},
+		},
+		{
+			name: "subgroup held by another entry", kind: platform.KindGitLab, entry: [2]string{"demo", "lib-*"},
+			other: &[2]string{"demo/sub", "*"},
+			count: 2, kept: []string{"Demo/Sub/lib-b", "demo/sub/app", "demo-other/lib-c"},
+		},
+		{
+			name: "provider without subgroups", kind: platform.KindGitea, entry: [2]string{"demo", "lib-*"},
+			count: 1, kept: []string{"Demo/Sub/lib-b", "demo/sub/app", "demo-other/lib-c"},
+		},
+		{
+			name: "named repository stays exact", kind: platform.KindGitLab, entry: [2]string{"demo", "lib-b"},
+			count: 0, kept: []string{"demo/lib-a", "Demo/Sub/lib-b", "demo/sub/app", "demo-other/lib-c"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := entry(tc.kind, tc.entry[0], tc.entry[1])
+			configured := []config.Repo{target}
+			if tc.other != nil {
+				configured = append(configured, entry(tc.kind, tc.other[0], tc.other[1]))
+			}
+			syncer.SetRepos(track(tc.kind, routes...))
+			assert.Equal(t, tc.count, settingsapi.MatchedRepoCount(target, syncer.TrackedRepos()))
+
+			srv.settingsapi.ReplaceGlobRepos(target, nil, configured)
+			var kept []string
+			for _, repo := range syncer.TrackedRepos() {
+				kept = append(kept, repo.RepoPath)
+			}
+			assert.ElementsMatch(t, tc.kept, kept)
+		})
+	}
+}
+
 func trackedRepoArchived(syncer *ghclient.Syncer, owner, name string) bool {
 	for _, repo := range syncer.TrackedRepos() {
 		if strings.EqualFold(repo.Owner, owner) && strings.EqualFold(repo.Name, name) {

@@ -67,7 +67,7 @@
       // changes scrollTop without moving it.
       if (selected && Math.abs(offsetIn(scroller, selected.element) - selected.offset) <= 1) return;
       selected = undefined;
-      // Headings inside a closed <details> are not on screen.
+      // Headings inside a closed details block are not on screen.
       const visible = elements.filter((el) => el.checkVisibility?.() ?? true);
       // The first heading in the top quarter, else the one whose section fills it.
       const { top } = scroller.getBoundingClientRect();

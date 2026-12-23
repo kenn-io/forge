@@ -78,7 +78,7 @@ describe("DocMarkdownView outline highlight (browser)", () => {
   it("skips a heading hidden inside a closed details block", async () => {
     const { scroller, active } = await renderScrolling([
       "# Top",
-      "<details>\n<summary>More</summary>",
+      "<details>\n<summary>More</summary>", // kit-ui-check-ignore: Markdown fixture
       "## Hidden",
       "</details>",
       ...filler,

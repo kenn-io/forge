@@ -365,18 +365,19 @@ func TestACPAgentExitEndsTheRunningTurnRecord(t *testing.T) {
 func TestACPDeadTurnDoesNotReportDone(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		die  func(*ACP)
+		die  func(*testing.T, *ACP)
 	}{
-		{"failed prompt", func(agent *ACP) {
+		{"failed prompt", func(_ *testing.T, agent *ACP) {
 			agent.mu.Lock()
 			defer agent.mu.Unlock()
 			agent.endTurnLocked("", errors.New("agent failed"))
 		}},
-		{"exit during the agent's own turn", func(agent *ACP) {
+		{"exit during the agent's own turn", func(t *testing.T, agent *ACP) {
+			t.Helper()
 			agent.mu.Lock()
 			agent.agentTurn = true
 			agent.mu.Unlock()
-			assert.NoError(t, agent.cmd.Process.Kill())
+			require.NoError(t, agent.cmd.Process.Kill())
 			<-agent.Done()
 		}},
 	} {
@@ -385,7 +386,7 @@ func TestACPDeadTurnDoesNotReportDone(t *testing.T) {
 			agent.mu.Lock()
 			agent.turnCompleted = true
 			agent.mu.Unlock()
-			tc.die(agent)
+			tc.die(t, agent)
 			assert.Equal(t, agentactivity.StateIdle, acpActivity(agent))
 		})
 	}

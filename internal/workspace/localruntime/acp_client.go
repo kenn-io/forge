@@ -2,7 +2,7 @@ package localruntime
 
 import (
 	"context"
-	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,7 +14,7 @@ import (
 
 const acpAgentExited = "_forge/agent_exited"
 
-func (a *ACP) HandleExtensionMethod(_ context.Context, method string, params jsonv1.RawMessage) (any, error) {
+func (a *ACP) HandleExtensionMethod(_ context.Context, method string, params jsontext.Value) (any, error) {
 	if method != acpAgentExited || a.hostExit == nil {
 		return nil, acpsdk.NewMethodNotFound(method)
 	}

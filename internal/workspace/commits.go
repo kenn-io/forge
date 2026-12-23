@@ -1,12 +1,9 @@
 package workspace
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"go.kenn.io/forge/internal/gitclone"
 )
@@ -34,41 +31,18 @@ func worktreeCommits(
 	baseRef string,
 	headRef string,
 ) ([]gitclone.Commit, error) {
-	args := []string{
+	out, err := worktreeGitOutput(ctx, dir,
 		"log",
 		"--first-parent",
-		"--format=%H%x00%an%x00%aI%x00%s",
-		baseRef + ".." + headRef,
-	}
-	out, err := worktreeGitOutput(ctx, dir, args...)
+		// The worktree's own configuration can name another output encoding.
+		"--encoding=UTF-8",
+		"--format="+gitclone.CommitLogFormat,
+		baseRef+".."+headRef,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list commits: %w", err)
 	}
-
-	var commits []gitclone.Commit
-	scanner := bufio.NewScanner(bytes.NewReader(out))
-	scanner.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), 1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
-		}
-		parts := strings.SplitN(line, "\x00", 4)
-		if len(parts) != 4 {
-			return nil, fmt.Errorf("unexpected git log line: %q", line)
-		}
-		t, err := time.Parse(time.RFC3339, parts[2])
-		if err != nil {
-			return nil, fmt.Errorf("parse commit date %q: %w", parts[2], err)
-		}
-		commits = append(commits, gitclone.Commit{
-			SHA:        parts[0],
-			AuthorName: parts[1],
-			AuthoredAt: t,
-			Message:    parts[3],
-		})
-	}
-	return commits, scanner.Err()
+	return gitclone.ParseCommitLog(out)
 }
 
 func WorktreeParentOf(

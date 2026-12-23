@@ -2589,6 +2589,7 @@ func TestAPIGitealikeMutationsPersistThroughServer(t *testing.T) {
 	require.NoError(err)
 	require.Equal(http.StatusCreated, issueCommentResp.StatusCode)
 	issueEight := requireIssue(t, database, repo.ID, 8)
+	assert.Equal(1, issueEight.CommentCount)
 	issueEvents, err := database.ListIssueEvents(ctx, issueEight.ID)
 	require.NoError(err)
 	require.Len(issueEvents, 1)

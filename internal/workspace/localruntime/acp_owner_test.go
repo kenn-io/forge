@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/rpc"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +25,8 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/ptyowner"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
+	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/stacktest"
 )
 
 // ACPExitDuringCommand lets the owner report exit before its command reply.
@@ -196,8 +200,25 @@ func TestACPAttachmentReadsFinalTranscriptUntilSubscribersDetach(t *testing.T) {
 	assert.Equal(before.Messages[:1], state.Messages)
 	assert.True(c.owner.HasState(c.info.Key), "the owner still serves the attached viewer")
 	unsubscribe()
-	require.Eventually(func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond,
-		"the owner exits once its final viewer detaches")
+	// The owner exits once its final viewer detaches.
+	awaitOwnerExit(t, c.owner, c.info.Key)
+}
+
+// awaitOwnerExit waits until the chat's terminal owner is gone. After its
+// process exits, an owner stays up until a client collects the exit code, so
+// this attaches as that client.
+func awaitOwnerExit(t *testing.T, owner *ptyowner.Client, session string) {
+	t.Helper()
+	if attach, err := owner.Attach(t.Context(), session, ptysize.Geometry{Cols: 80, Rows: 24}); err == nil {
+		select {
+		case <-attach.Done:
+		case <-time.After(10 * time.Second):
+			stacktest.Dump(t)
+			require.FailNow(t, "the owner's process did not exit")
+		}
+		attach.Close()
+	}
+	require.Eventually(t, func() bool { return !owner.HasState(session) }, 10*time.Second, time.Millisecond)
 }
 
 func TestACPStopDuringFinalDrainRemovesSavedSession(t *testing.T) {
@@ -231,7 +252,7 @@ func TestACPStopDuringFinalDrainRemovesSavedSession(t *testing.T) {
 	default:
 		require.FailNow("stop left the attachment alive")
 	}
-	require.Eventually(func() bool { return !c.owner.HasState(c.info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, c.owner, c.info.Key)
 }
 
 func TestACPOwnerSurvivesDaemonShutdown(t *testing.T) {
@@ -379,7 +400,7 @@ func TestACPReloadOfSessionTheAgentNeverStored(t *testing.T) {
 			process, err := os.FindProcess(pid)
 			require.NoError(t, err)
 			require.NoError(t, process.Kill())
-			require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+			awaitOwnerExit(t, owner, info.Key)
 			if !prompted {
 				// The agent gives the new session its own ID.
 				saved := savedACPSession(t, first, info.Key)
@@ -470,7 +491,7 @@ func testACPReloadsSavedSession(t *testing.T, sessions, noticeText string, park 
 		require.NoError(t, err)
 		require.NoError(t, process.Kill())
 	}
-	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, owner, info.Key)
 	second := newACPTestManager(t, options)
 	assert.Equal(t, park, second.Parked(t.Context(), "workspace", info.Key))
 	require.NoError(t, second.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{{WorkspaceID: "workspace", SessionKey: info.Key, TargetKey: "chat", Kind: LaunchTargetACP, CWD: dir, CreatedAt: info.CreatedAt}}))
@@ -642,7 +663,7 @@ func TestACPDoesNotRestoreAnAgentThatExited(t *testing.T) {
 	assert.Equal(t, 7, agent.ExitCode())
 	assert.True(t, manager.Exited(info.Key))
 	// The owner is fully gone, as when the reopen comes a moment later.
-	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, owner, info.Key)
 
 	err = manager.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{{WorkspaceID: "workspace", SessionKey: info.Key, TargetKey: "chat", Kind: LaunchTargetACP, TmuxSession: info.TmuxSession, CWD: dir, CreatedAt: info.CreatedAt}})
 	require.ErrorIs(t, err, ErrSessionUnavailable)
@@ -694,7 +715,7 @@ func exitedACPChat(t *testing.T, supervised bool) (*Manager, SessionInfo, ACPSta
 		require.FailNow(t, "ACP exit was not reported")
 	}
 	require.Equal(t, 7, agent.ExitCode())
-	require.Eventually(t, func() bool { return !owner.HasState(info.Key) }, 10*time.Second, 10*time.Millisecond)
+	awaitOwnerExit(t, owner, info.Key)
 	return manager, info, state, dir
 }
 
@@ -983,77 +1004,24 @@ func startPtyOwnerProcess(t *testing.T, manager *Manager, info SessionInfo, dir 
 	backend.Close()
 }
 
-// stalledACPOwner accepts ACP owner calls and never answers them.
-type stalledACPOwner struct{ release chan struct{} }
-
-func (o *stalledACPOwner) Snapshot(_ struct{}, _ *OldACPUpdate) error {
-	<-o.release
-	return errors.New("released")
-}
-
 // lateACPOwnerDelay is how long a stand-in owner waits before it listens. The
 // chat dials once right away, so this delay puts the owner's first answer in
 // the chat's wait for a starting owner.
 const lateACPOwnerDelay = 300 * time.Millisecond
 
-// An owner that listens but never answers is as unresponsive as one that never
-// listens, whether it starts listening during the chat's wait for it or was
-// listening before the chat started. The chat start ends on its own attach
-// timeout, since a real start has no caller deadline, and no second agent
-// starts beside the owner.
-func TestACPRestoreReportsAnOwnerThatListensButNeverAnswers(t *testing.T) {
-	attach := acpAttachTimeout
-	t.Cleanup(func() { acpAttachTimeout = attach })
-	acpAttachTimeout /= acpStartTimeoutDivisor
-	manager, late, dir, _ := parkedACPChat(t, false)
-	listening, err := manager.Launch(t.Context(), "workspace", dir, "chat")
-	require.NoError(t, err)
-	require.NoError(t, manager.Park(t.Context(), "workspace", listening.Key))
-	require.Eventually(t, func() bool { return manager.PtyOwnerGone(t.Context(), "workspace", listening.Key) }, 10*time.Second, 10*time.Millisecond)
-
-	gate := filepath.Join(t.TempDir(), "gate")
-	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
-	owner := &stalledACPOwner{release: make(chan struct{})}
-	t.Cleanup(func() { close(owner.release) })
-	serve := func(info SessionInfo) {
-		paths, err := ptyowner.NewSessionPaths(manager.acpSessionsDir, info.Key)
-		require.NoError(t, err)
-		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", paths.Socket)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = listener.Close() })
-		serveACPOwner(t, listener, owner)
-	}
-	restore := func(info SessionInfo) <-chan error {
-		restored := make(chan error, 1)
-		go func() {
-			restored <- manager.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{storedACPChat(info, dir)})
-		}()
-		return restored
-	}
-	for _, info := range []SessionInfo{late, listening} {
-		startPtyOwnerProcess(t, manager, info, dir, "sh", "-c", `while [ ! -e "$0" ]; do sleep 0.05; done`, gate)
-	}
-	serve(listening)
-	restoredListening := restore(listening)
-	restoredLate := restore(late)
-	time.Sleep(lateACPOwnerDelay) //nolint:kennlint // sleeptest: the late owner must start listening after the chat's first dial
-	serve(late)
-
-	// Allow scheduling overhead while requiring each start to use one attach timeout.
-	watchdog := time.After(acpAttachTimeout + 10*time.Second)
-	for name, restored := range map[string]<-chan error{"late": restoredLate, "listening": restoredListening} {
-		select {
-		case err := <-restored:
-			require.ErrorIs(t, err, ErrACPOwnerUnresponsive, name)
-		case <-watchdog:
-			require.FailNowf(t, "chat start hung", "the %s owner's chat start did not end on its attach timeout", name)
-		}
-	}
-	for _, info := range []SessionInfo{late, listening} {
-		_, err := manager.ACP("workspace", info.Key)
-		require.ErrorIs(t, err, ErrSessionNotFound)
-	}
-	assert.Equal(t, "session/new\nsession/new\n", acpSessionLog(t, dir), "no agent may start while the owner process runs")
+// An owner that accepts the connection but never answers must not hold the
+// workspace's runtime lock for good.
+func TestACPAttachmentGivesUpOnASilentOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, silent := net.Pipe()
+		defer silent.Close()
+		go func() { _, _ = io.Copy(io.Discard, silent) }()
+		start := time.Now()
+		_, err := NewManager(Options{}).boundedACPAttachment(t.Context(), SessionInfo{WorkspaceID: "workspace", Key: "chat"}, conn)
+		require.ErrorIs(t, err, ErrACPOwnerUnresponsive)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, acpAttachTimeout, time.Since(start))
+	})
 }
 
 // An owner process that writes more output than its attachment buffers and

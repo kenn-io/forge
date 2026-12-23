@@ -553,7 +553,7 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 	repoPulls := callTool[struct {
 		Items []pullContext `json:"items"`
 	}](t, session, "kenn_forge_list_pull_contexts", map[string]any{
-		"repo": map[string]any{"provider": "github", "owner": "acme", "name": "widgets"},
+		"repo": map[string]any{"owner": "acme", "name": "widgets"},
 	})
 	assert.Len(repoPulls.Items, 3)
 	for _, item := range repoPulls.Items {
@@ -561,7 +561,7 @@ func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
 	}
 
 	detail := callTool[pullContext](t, session, "kenn_forge_get_item_context", map[string]any{
-		"item": map[string]any{"type": "pr", "provider": "github", "owner": "acme", "name": "widgets", "number": 1},
+		"item": map[string]any{"type": "pr", "owner": "acme", "name": "widgets", "number": 1},
 	})
 	assert.Nil(detail.ReviewEvidence)
 	assert.Zero(providerCalls.Load())

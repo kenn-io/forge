@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +76,8 @@ type PartialError struct {
 	Code      string
 	Namespace string
 	Page      int64
+	// err is the failure of the page, nil when only one project was unusable.
+	err error
 }
 
 func WithBaseURLForTesting(baseURL string) ClientOption {
@@ -365,6 +368,13 @@ func (c *Client) ListRepositories(
 	})
 	if err != nil {
 		return nil, err
+	}
+	// Callers replace what they know with this list, so a page that failed must
+	// not look like the end of it.
+	for _, partial := range preview.PartialErrors {
+		if partial.err != nil {
+			return nil, partial.err
+		}
 	}
 	return preview.Repositories, nil
 }
@@ -847,7 +857,7 @@ func (c *Client) previewGroup(
 	opt := &gitlab.ListGroupProjectsOptions{
 		IncludeSubGroups: &includeSubGroups,
 		Page:             1,
-		PerPage:          pageSizeForRemaining(result.Limit),
+		PerPage:          defaultPageSize,
 	}
 	if !includeArchived {
 		archived := false
@@ -867,7 +877,6 @@ func (c *Client) previewGroup(
 			return result, nil
 		}
 		opt.Page = resp.NextPage
-		opt.PerPage = pageSizeForRemaining(result.Limit - result.ReturnedCount)
 	}
 }
 
@@ -879,7 +888,7 @@ func (c *Client) previewUser(
 ) (PreviewResult, error) {
 	opt := &gitlab.ListProjectsOptions{
 		Page:    1,
-		PerPage: pageSizeForRemaining(result.Limit),
+		PerPage: defaultPageSize,
 	}
 	if !includeArchived {
 		archived := false
@@ -899,7 +908,6 @@ func (c *Client) previewUser(
 			return result, nil
 		}
 		opt.Page = resp.NextPage
-		opt.PerPage = pageSizeForRemaining(result.Limit - result.ReturnedCount)
 	}
 }
 
@@ -943,6 +951,12 @@ func appendPreviewProjects(
 			})
 			continue
 		}
+		// A project created while paging moves the last one onto the next page.
+		if slices.ContainsFunc(result.Repositories, func(seen platform.Repository) bool {
+			return seen.Ref.Key == repo.Ref.Key
+		}) {
+			continue
+		}
 		result.Repositories = append(result.Repositories, repo)
 		result.ReturnedCount++
 	}
@@ -962,16 +976,6 @@ func normalizePreviewLimit(limit int) (int, bool) {
 		return maxPreviewLimit, true
 	}
 	return limit, false
-}
-
-func pageSizeForRemaining(remaining int) int64 {
-	if remaining <= 0 {
-		return 1
-	}
-	if remaining < defaultPageSize {
-		return int64(remaining)
-	}
-	return defaultPageSize
 }
 
 func namespaceMatches(namespace, repoPath string) bool {
@@ -1157,13 +1161,14 @@ func isUnavailableSourceProjectError(err error) bool {
 
 func partialError(namespace string, page int64, err error) PartialError {
 	code := "upstream_error"
-	if platformErr, ok := errors.AsType[*platform.Error](mapGitLabError("preview_page", err)); ok {
+	mapped := mapGitLabError("preview_page", err)
+	if platformErr, ok := errors.AsType[*platform.Error](mapped); ok {
 		code = string(platformErr.Code)
 		if code == string(platform.ErrCodeProviderContract) || code == string(platform.ErrCodeTransient) {
 			code = "upstream_error"
 		}
 	}
-	return PartialError{Code: code, Namespace: namespace, Page: page}
+	return PartialError{Code: code, Namespace: namespace, Page: page, err: mapped}
 }
 
 func pipelineInfo(mr *gitlab.MergeRequest) *gitlab.PipelineInfo {

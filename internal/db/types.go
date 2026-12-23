@@ -1272,11 +1272,10 @@ type StackMember struct {
 	Position       int
 }
 
-// StackWithRepo extends Stack with resolved repo owner/name.
+// StackWithRepo extends Stack with its repository's identity, default branch, and privacy.
 type StackWithRepo struct {
 	Stack
-	RepoOwner string
-	RepoName  string
+	Repo Repo
 }
 
 // StackMemberWithPR combines stack membership with PR fields needed for display.

@@ -7388,6 +7388,40 @@ func TestMergeWorkspaceCleanupDeletesWorkspaceAfterConfirmedMerge(t *testing.T) 
 	assert.ErrorIs(err, os.ErrNotExist)
 }
 
+// An agent can commit after the merge dialog counted the workspace's commits.
+// The workspace goes as asked, but its branch stays, and a later workspace for
+// the same pull request leaves that branch alone.
+func TestMergeKeepsBranchWithCommitMadeAfterDialogCount(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	client, database, bare, _, srv := setupTestServerWithWorkspacesServer(t, nil)
+	ctx := t.Context()
+	// Forge deletes only a branch it created, so none may exist beforehand.
+	gitOutput(t, bare, "update-ref", "-d", "refs/heads/feature")
+	ws := createReadyWorkspace(t, ctx, client)
+	headSHA := pinWorkspaceMergeRequestForReview(t, ctx, database, ws)
+	gitOutput(t, ws.WorktreePath, "-c", "user.name=Agent", "-c", "user.email=agent@example.com",
+		"commit", "--allow-empty", "-m", "follow-up")
+	lateSHA := gitOutput(t, ws.WorktreePath, "rev-parse", "HEAD")
+
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/github/acme/widget/1/merge", map[string]any{
+		"commit_title": "merge title", "commit_message": "merge body", "method": "squash",
+		"expected_head_sha": headSHA, "delete_workspace_id": ws.ID,
+	})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	require.Eventually(func() bool {
+		stored, err := database.GetWorkspace(ctx, ws.ID)
+		return err == nil && stored == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoDirExists(ws.WorktreePath)
+	require.Equal(lateSHA, gitOutput(t, bare, "rev-parse", "refs/heads/feature"))
+
+	again := createReadyWorkspace(t, ctx, client)
+	require.Equal(headSHA, gitOutput(t, again.WorktreePath, "rev-parse", "HEAD"))
+	require.Equal("kenn-forge/pr-1", gitOutput(t, again.WorktreePath, "branch", "--show-current"))
+	require.Equal(lateSHA, gitOutput(t, bare, "rev-parse", "refs/heads/feature"))
+}
+
 func TestWorkspaceListPrunesMissingTmuxSessionsE2E(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

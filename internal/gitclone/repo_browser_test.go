@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/tokenauth"
 	providerplatform "go.kenn.io/forge/platform"
 )
@@ -1218,6 +1221,144 @@ func TestRepoBrowserLastChangedFallsBackPastBatchLogLimit(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(readmeSHA, changed["README.md"].SHA)
 	assert.Equal(gitSHA(t, work, "HEAD"), changed["churn.txt"].SHA)
+}
+
+func TestRepoBrowserLastChangedFindsMergesThatEditFiles(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	write := func(name, body string) {
+		require.NoError(os.WriteFile(filepath.Join(work, name), []byte(body), 0o644))
+	}
+	commit := func(message string) string {
+		commitTestRun(t, work, "git", "add", "--all")
+		commitTestRun(t, work, "git", "commit", "-m", message)
+		return gitSHA(t, work, "HEAD")
+	}
+	// Each line is far enough from the other for both sides to merge cleanly.
+	body := func(first, last string) string {
+		return first + strings.Repeat("\nsame", 10) + "\n" + last + "\n"
+	}
+
+	write("both-sides.txt", body("one", "one"))
+	write("deleted.txt", "deleted\n")
+	write("edited-in-merge.txt", "one\n")
+	write("edited-in-octopus.txt", "one\n")
+	write("old-name.txt", "renamed in the merge\n")
+	write("untouched.txt", "one\n")
+	base := commit("base")
+	commitTestRun(t, work, "git", "checkout", "-b", "topic")
+	write("both-sides.txt", body("one", "topic"))
+	write("topic.txt", "topic\n")
+	topic := commit("topic")
+	commitTestRun(t, work, "git", "checkout", "main")
+	write("both-sides.txt", body("main", "one"))
+	write("main.txt", "main\n")
+	main := commit("main")
+	commitTestRun(t, work, "git", "merge", "--no-ff", "--no-commit", "topic")
+	write("added-in-merge.txt", "added\n")
+	write("edited-in-merge.txt", "two\n")
+	require.NoError(os.Remove(filepath.Join(work, "deleted.txt")))
+	require.NoError(os.Rename(filepath.Join(work, "old-name.txt"), filepath.Join(work, "new-name.txt")))
+	merge := commit("merge with edits")
+
+	commitTestRun(t, work, "git", "checkout", "-b", "left")
+	write("left.txt", "left\n")
+	left := commit("left")
+	commitTestRun(t, work, "git", "checkout", "-b", "right", "main")
+	write("right.txt", "right\n")
+	right := commit("right")
+	commitTestRun(t, work, "git", "checkout", "main")
+	commitTestRun(t, work, "git", "merge", "--no-ff", "--no-commit", "left", "right")
+	write("edited-in-octopus.txt", "two\n")
+	octopus := commit("octopus with an edit")
+	require.Len(strings.Fields(string(gitfixture.Run(t, work, "rev-list", "--parents", "-1", "HEAD"))), 4)
+
+	commitTestRun(t, work, "git", "checkout", "-b", "clean")
+	write("clean.txt", "clean\n")
+	clean := commit("clean")
+	commitTestRun(t, work, "git", "checkout", "main")
+	commitTestRun(t, work, "git", "merge", "--no-ff", "-m", "clean merge", "clean")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+
+	want := map[string]string{
+		"added-in-merge.txt":    merge,
+		"both-sides.txt":        merge,
+		"clean.txt":             clean,
+		"deleted.txt":           merge,
+		"edited-in-merge.txt":   merge,
+		"edited-in-octopus.txt": octopus,
+		"left.txt":              left,
+		"main.txt":              main,
+		"new-name.txt":          merge,
+		"old-name.txt":          merge,
+		"right.txt":             right,
+		"topic.txt":             topic,
+		"untouched.txt":         base,
+	}
+	changed, err := mgr.RepoBrowserLastChanged(
+		t.Context(), repo, repoBrowserMainRef(t, mgr, repo), slices.Collect(maps.Keys(want)),
+	)
+	require.NoError(err)
+	for name, sha := range want {
+		assert.Equal(sha, changed[name].SHA, name)
+		gitLog := gitfixture.Run(t, work, "log", "-1", "--format=%H", "main", "--", name)
+		assert.Equal(sha, strings.TrimSpace(string(gitLog)), "git log %s", name)
+	}
+}
+
+func TestRepoBrowserLastChangedIgnoresMergeEditThatALaterMergeDropped(t *testing.T) {
+	require := require.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	run := func(at string, args ...string) {
+		runner := gitsafe.Runner()
+		_, stderr, err := runner.
+			WithEnv(append(runner.Env, "GIT_COMMITTER_DATE="+at)).
+			Run(t.Context(), work, nil, args...)
+		require.NoError(err, string(stderr))
+	}
+	write := func(name, body string) {
+		require.NoError(os.WriteFile(filepath.Join(work, name), []byte(body), 0o644))
+	}
+
+	write("kept.txt", "base\n")
+	write("combined.txt", "base\n")
+	run("2026-01-01T00:00:00Z", "add", "--all")
+	run("2026-01-01T00:00:00Z", "commit", "-m", "base")
+	run("2026-01-02T00:00:00Z", "checkout", "-b", "nested")
+	run("2026-01-02T00:00:00Z", "commit", "--allow-empty", "-m", "nested")
+	run("2026-01-02T00:00:00Z", "checkout", "-b", "side", "main")
+	run("2026-01-02T00:00:00Z", "commit", "--allow-empty", "-m", "side")
+
+	run("2026-01-03T00:00:00Z", "checkout", "main")
+	write("kept.txt", "main\n")
+	run("2026-01-03T00:00:00Z", "commit", "--all", "-m", "main")
+	want := gitSHA(t, work, "HEAD")
+
+	// The side branch edits both files in a merge that is newer than main's edit.
+	run("2026-01-04T00:00:00Z", "checkout", "side")
+	run("2026-01-04T00:00:00Z", "merge", "--no-ff", "--no-commit", "nested")
+	write("kept.txt", "side\n")
+	write("combined.txt", "side\n")
+	run("2026-01-04T00:00:00Z", "commit", "--all", "-m", "merge with edits")
+
+	// The last merge keeps main's kept.txt, so the side branch's edit is not in it.
+	run("2026-01-05T00:00:00Z", "checkout", "main")
+	run("2026-01-05T00:00:00Z", "merge", "--no-ff", "--no-commit", "-s", "ours", "side")
+	write("combined.txt", "both\n")
+	run("2026-01-05T00:00:00Z", "commit", "--all", "-m", "keep main")
+	merge := gitSHA(t, work, "HEAD")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+
+	changed, err := mgr.RepoBrowserLastChanged(
+		t.Context(), repo, repoBrowserMainRef(t, mgr, repo), []string{"combined.txt", "kept.txt"},
+	)
+	require.NoError(err)
+	assert.Equal(t, merge, changed["combined.txt"].SHA)
+	assert.Equal(t, want, changed["kept.txt"].SHA)
+	assert.Equal(t, want, strings.TrimSpace(string(gitfixture.Run(t, work, "log", "-1", "--format=%H", "main", "--", "kept.txt"))))
 }
 
 func TestRepoBrowserLastChangedHandlesCommitPrefixedPathsAndUTCTimes(t *testing.T) {

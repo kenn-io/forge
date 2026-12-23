@@ -396,3 +396,21 @@ func TestRepositoryReportsPrivacy(t *testing.T) {
 		})
 	}
 }
+
+func TestCIChecksUseBuildKeyWithoutDisplayName(t *testing.T) {
+	c := client(t, "secret", func(*http.Request) (int, string) {
+		return 200, `{"values":[
+			{"key":"lint","state":"FAILED","url":"https://ci.example/run"},
+			{"key":"unit","name":null,"state":"SUCCESSFUL","url":"https://ci.example/run"},
+			{"key":"e2e","name":"","state":"INPROGRESS","url":"https://ci.example/run"},
+			{"key":"docs","name":"Documentation","state":"SUCCESSFUL","url":"https://ci.example/run"}
+		]}`
+	})
+	checks, err := c.ListCIChecks(t.Context(), ref, "abc123")
+	require.NoError(t, err)
+	got := make([]string, 0, len(checks))
+	for _, check := range checks {
+		got = append(got, check.Name+" "+check.Status+" "+check.Conclusion)
+	}
+	assert.Equal(t, []string{"lint completed failure", "unit completed success", "e2e in_progress ", "Documentation completed success"}, got)
+}

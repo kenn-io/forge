@@ -1,6 +1,7 @@
 package bitbucket
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -362,7 +363,7 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 	}
 	result := make([]platform.CICheck, 0, len(rows))
 	for _, row := range rows {
-		check := platform.CICheck{Repo: ref, PlatformExternalID: row.Key, Name: row.Name, URL: row.URL, Status: "queued", App: "Bitbucket", StartedAt: new(row.Created.UTC())}
+		check := platform.CICheck{Repo: ref, PlatformExternalID: row.Key, Name: cmp.Or(row.Name, row.Key), URL: row.URL, Status: "queued", App: "Bitbucket", StartedAt: new(row.Created.UTC())}
 		switch row.State {
 		case "INPROGRESS":
 			check.Status = "in_progress"

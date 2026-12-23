@@ -100,7 +100,12 @@ export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
   timelineFilterSetting.set(filter);
 }
 
-export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState, provider?: string, host?: string): PREvent[] {
+export function filterPREvents(
+  events: PREvent[],
+  filter: PRTimelineFilterState,
+  provider?: string,
+  host?: string,
+): PREvent[] {
   const threadRoots = new Map<string, PREvent>();
   for (const event of events) {
     const threadID = timelineThreadID(event);

@@ -357,7 +357,11 @@ function activityRowVisible(activity: ActivityStore, row: ActivityRowFacts): boo
   const state = activity.getActivityState();
   if (state !== "all" && row.closedOrMerged !== (state === "closed")) return false;
   const bots = activity.getBots();
-  if (bots !== undefined && (!isBitbucketCloud(row.repo?.provider, row.repo?.platform_host) && isBotAuthor(row.author)) !== (bots === "require")) return false;
+  if (
+    bots !== undefined &&
+    (!isBitbucketCloud(row.repo?.provider, row.repo?.platform_host) && isBotAuthor(row.author)) !== (bots === "require")
+  )
+    return false;
   if (row.itemType !== "pr" && row.itemType !== "issue") return true;
   const filters = activity.getPullAttributeFilters();
   const workspace = triFilterInSelection(filters, "has_workspace", "no_workspace");

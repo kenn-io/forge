@@ -771,7 +771,7 @@ describe("DiffView", () => {
       Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
     });
 
-    function renderDraftJump(line: number, collapsed = false) {
+    function renderDraftJump(line: number, textDiff = true) {
       const files = [makeFile("a.ts"), makeFileWithLine("b.ts", 2)];
       const result: DiffResult = { stale: false, whitespace_only_count: 0, files };
       runtime = makeAppRuntime();
@@ -785,7 +785,6 @@ describe("DiffView", () => {
         consumeScrollTarget: store.consumeScrollTarget,
         clearScrolling: store.clearScrolling,
         isScrolling: store.isScrolling,
-        isFileCollapsed: () => collapsed,
       });
       const comment = { id: "draft-1", body: "Draft note", path: "b.ts", side: "right", line, line_type: "context" };
       const diffReviewDraft = {
@@ -805,6 +804,8 @@ describe("DiffView", () => {
         { diffReviewDraft },
       );
       const file = container.querySelector<HTMLElement>('[data-file-path="b.ts"]')!;
+      // The box a file's text diff draws into; a rich preview or collapsed file has none.
+      if (textDiff) file.append(Object.assign(document.createElement("div"), { className: "text-diff" }));
       const jump = () => fireEvent.click(screen.getByRole("button", { name: `b.ts:${line}` }));
       return { store, file, jump };
     }
@@ -852,9 +853,7 @@ describe("DiffView", () => {
 
     it("keeps a file jump pending until the file's viewer is built", async () => {
       const { store, file } = renderDraftJump(2);
-      const box = document.createElement("div");
-      box.className = "text-diff";
-      file.append(box);
+      const box = file.querySelector(".text-diff")!;
 
       store.requestScrollToFile("b.ts");
       await frames(40);
@@ -869,10 +868,13 @@ describe("DiffView", () => {
     });
 
     it.each([
-      ["a line outside the file's hunks", 99, false],
-      ["a collapsed file", 2, true],
-    ])("ends a draft jump to %s once the file is in place", async (_name, line, collapsed) => {
-      const { store, jump } = renderDraftJump(line, collapsed);
+      ["a line outside the file's hunks", 99, true],
+      ["a file that draws no text diff, like a rich preview", 2, false],
+    ])("ends a draft jump to %s once the file is in place", async (_name, line, textDiff) => {
+      const { store, file, jump } = renderDraftJump(line, textDiff);
+      const host = Object.assign(document.createElement("div"), { className: "kit-pierre-diff__container" });
+      host.attachShadow({ mode: "open" }).innerHTML = "<pre data-diff></pre>";
+      file.querySelector(".text-diff")?.append(host);
 
       await jump();
       expect(store.getScrollTarget()).toEqual({ path: "b.ts" });

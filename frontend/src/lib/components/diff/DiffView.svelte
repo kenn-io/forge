@@ -368,7 +368,7 @@
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
     const side = comment.side.toLowerCase() === "left" ? "left" : "right";
     const drawable = draftCommentElement(comment.id) !== null || (
-      !diffStore.isFileCollapsed(owner, name, number, comment.path) &&
+      diffFileElement(comment.path)?.querySelector(".text-diff") != null &&
       visibleFiles.some((file) => file.path === comment.path && file.hunks?.some((hunk) =>
         hunk.lines.some((line) => line[side === "left" ? "old_num" : "new_num"] === comment.line))));
     if (drawable) diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);

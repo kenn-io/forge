@@ -328,7 +328,7 @@ func TestRelayPullRequestUpdatesDoNotWaitForOtherWork(t *testing.T) {
 		repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
 		require.NoError(err)
 		now := time.Now().UTC()
-		for _, number := range []int{1, 2, 3, 7} {
+		for _, number := range []int{1, 2, 3, 4, 7} {
 			_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
 				RepoID: repoID, Number: number, PlatformID: int64(number) * 1000, Title: "Old title", State: "open",
 				PlatformHeadSHA: "head-" + strconv.Itoa(number), CreatedAt: now, UpdatedAt: now,
@@ -371,7 +371,7 @@ func TestRelayPullRequestUpdatesDoNotWaitForOtherWork(t *testing.T) {
 		t.Cleanup(func() { cancel(); <-drained })
 
 		hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: providerID}
-		for number := 1; number <= 3; number++ {
+		for number := 1; number <= 4; number++ {
 			hint.Target, hint.Number = activityrelay.PullRequestChecks, number
 			queue.push(hint)
 		}
@@ -391,6 +391,102 @@ func TestRelayPullRequestUpdatesDoNotWaitForOtherWork(t *testing.T) {
 		synctest.Wait()
 		require.Len(refreshed, 1, "the finished refresh is announced too")
 		assert.Equal(7, <-refreshed)
+	})
+}
+
+func TestRelayPushAnnouncesPullRequestOnlyWithItsChecks(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := WithSyncBudget(t.Context())
+	database := openTestDB(t)
+	providerID := testRepoID("team", "project")
+	repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(providerID), Owner: "team", Name: "project"}
+	repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+	require.NoError(err)
+	now := time.Now().UTC()
+	_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, Number: 7, PlatformID: 7000, State: "open", PlatformHeadSHA: "old-head",
+		CIStatus: "success", ReviewDecision: "approved", CreatedAt: now, UpdatedAt: now,
+	})
+	require.NoError(err)
+	var announced []string
+	provider := &mockClient{
+		ciStatus: &gh.CombinedStatus{State: new("success")},
+		getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+			return buildOpenPRWithSHA(7, now.Add(time.Minute), "new-head"), nil
+		},
+		checkRuns: []*gh.CheckRun{{Name: new("ci"), Status: new("completed"), Conclusion: new("failure")}},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": provider}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	syncer.SetOnRelayRefresh(func(ctx context.Context, _ int64, _ string, _ int) {
+		stored, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+		require.NoError(err)
+		announced = append(announced, stored.PlatformHeadSHA+" "+stored.CIStatus)
+	})
+	require.NoError(syncer.refreshRelayHint(ctx, activityrelay.Hint{
+		Provider: "github", Host: "github.com", RepositoryID: providerID, Target: activityrelay.PullRequest, Number: 7,
+	}))
+	assert.Equal([]string{"new-head failure"}, announced, "a new commit must not be shown with cleared checks")
+}
+
+func TestRelayPullRequestRefreshRunsAgainAfterPushOvertakesIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		database := openTestDB(t)
+		providerID := testRepoID("team", "project")
+		repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(providerID), Owner: "team", Name: "project"}
+		repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+		require.NoError(err)
+		now := time.Now().UTC()
+		_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
+			RepoID: repoID, Number: 7, PlatformID: 7000, State: "open", PlatformHeadSHA: "head",
+			CIStatus: "success", CreatedAt: now, UpdatedAt: now,
+		})
+		require.NoError(err)
+		pushed := make(chan struct{})
+		var checkReads atomic.Int32
+		pull := func() *gh.PullRequest { return buildOpenPRWithSHA(7, now.Add(time.Minute), "head") }
+		provider := &mockClient{
+			ciStatus: &gh.CombinedStatus{State: new("success")},
+			getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+				return pull(), nil
+			},
+			listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+				return []*gh.PullRequest{pull()}, nil
+			},
+			listCheckRunsForRefFn: func(ctx context.Context, _, _, _ string) ([]*gh.CheckRun, error) {
+				checkReads.Add(1)
+				select {
+				case <-pushed:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return []*gh.CheckRun{{Name: new("ci"), Status: new("completed"), Conclusion: new("failure")}}, nil
+			},
+		}
+		syncer := NewSyncer(map[string]Client{"github.com": provider}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+		queue := &relayQueue{signal: make(chan struct{}, 1)}
+		drained := make(chan struct{})
+		go func() { defer close(drained); syncer.drainRelayQueue(ctx, queue) }()
+		t.Cleanup(func() { cancel(); <-drained })
+
+		hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: providerID, Target: activityrelay.PullRequest, Number: 7}
+		queue.push(hint)
+		synctest.Wait()
+		require.Equal(int32(1), checkReads.Load())
+		hint.Target, hint.Number = activityrelay.RepositoryRefs, 0
+		queue.push(hint)
+		synctest.Wait()
+		close(pushed)
+		synctest.Wait()
+		stored, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+		require.NoError(err)
+		assert.Equal("failure", stored.CIStatus)
+		assert.Equal(int32(2), checkReads.Load(), "one push reruns the refresh once")
 	})
 }
 

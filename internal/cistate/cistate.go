@@ -161,6 +161,13 @@ func RulesUnread(mr *db.MergeRequest) bool {
 	return mr.State == db.MergeRequestStateOpen && mr.CIStatus != "" && mr.CIObservedAt == nil
 }
 
+// Unread reports an open pull request whose checks no read has observed on its
+// current head, base, and open state. Views offer to merge it after CI, so it
+// must stay due until a read settles it.
+func Unread(mr *db.MergeRequest) bool {
+	return mr.State == db.MergeRequestStateOpen && mr.PlatformHeadSHA != "" && mr.CIObservedAt == nil
+}
+
 // Status is the overall result of checks: a failure first, then anything that has
 // not finished. It is empty without checks.
 func Status(checks []db.CICheck) string {

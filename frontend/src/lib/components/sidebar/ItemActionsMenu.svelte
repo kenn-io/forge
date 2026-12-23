@@ -327,7 +327,7 @@
 
   function deferredMergeCount(items: readonly ListItemTarget[]): number {
     return items.filter(
-      (target) => target.kind === "pull" && shouldDeferMergeForCI(target.item.CIStatus, target.item.CIChecksJSON),
+      (target) => target.kind === "pull" && shouldDeferMergeForCI(target.item, target.item.repo.provider),
     ).length;
   }
 

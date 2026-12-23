@@ -2,9 +2,11 @@ package gitfixture
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -24,6 +26,7 @@ var templates = struct {
 func Copy(t *testing.T, root, name string, build func(root string)) {
 	t.Helper()
 	require := require.New(t)
+	require.NoError(outsideRepositories(t.Context(), root))
 	template := templateDir(t, name, build)
 	var worktrees []string
 	require.NoError(filepath.WalkDir(template, func(path string, entry fs.DirEntry, err error) error {
@@ -48,8 +51,14 @@ func Copy(t *testing.T, root, name string, build func(root string)) {
 		}
 		switch entry.Name() {
 		case "config":
-			// Remotes name the directory the template was built in.
-			data = bytes.ReplaceAll(data, []byte(template), []byte(root))
+			// Remotes name the directory the template was built in. A copy that
+			// kept one would push into the repository every test shares.
+			for _, spelling := range []string{template, filepath.ToSlash(template), configValue(template)} {
+				data = bytes.ReplaceAll(data, []byte(spelling), []byte(configValue(filepath.ToSlash(root))))
+			}
+			if bytes.Contains(data, []byte(filepath.Base(template))) {
+				return fmt.Errorf("copied Git config %s still names its template", target)
+			}
 		case "index":
 			worktrees = append(worktrees, filepath.Dir(filepath.Dir(target)))
 		}
@@ -61,6 +70,11 @@ func Copy(t *testing.T, root, name string, build func(root string)) {
 	}
 }
 
+// configValue escapes a path the way Git writes it in a config file.
+func configValue(path string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path)
+}
+
 func templateDir(t *testing.T, name string, build func(root string)) string {
 	t.Helper()
 	templates.Lock()
@@ -70,6 +84,7 @@ func templateDir(t *testing.T, name string, build func(root string)) string {
 	}
 	dir, err := os.MkdirTemp(gitsafe.TestRoot(), "git-template-*")
 	require.NoError(t, err)
+	require.NoError(t, outsideRepositories(t.Context(), dir))
 	// A failed build ends this test here and leaves the name unset, so the
 	// next test reports its own failure.
 	build(dir)

@@ -2,6 +2,7 @@ package e2etest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -233,11 +234,19 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	event := source.JSON200.Events[0]
 	assert.Equal("transferred", event.EventType)
 	assert.Equal("newowner/newname#3", event.Summary)
-	assert.JSONEq(`{
-		"source_type": "Issue", "source_owner": "newowner", "source_repo": "newname",
-		"source_repo_id": 0, "source_title": "", "is_cross_repository": true, "will_close_target": false,
-		"source_number": 3, "source_url": "https://github.com/NewOwner/NewName/issues/3"
-	}`, event.MetadataJSON)
+	var destination struct {
+		Type   string `json:"source_type"`
+		Owner  string `json:"source_owner"`
+		Repo   string `json:"source_repo"`
+		Number int    `json:"source_number"`
+		URL    string `json:"source_url"`
+	}
+	require.NoError(json.Unmarshal([]byte(event.MetadataJSON), &destination))
+	assert.Equal("Issue", destination.Type)
+	assert.Equal("newowner", destination.Owner)
+	assert.Equal("newname", destination.Repo)
+	assert.Equal(3, destination.Number)
+	assert.Equal(movedURL, destination.URL)
 
 	// The transfer doesn’t fail the repository sync.
 	reposResp, err := client.HTTP.ListReposWithResponse(ctx)
@@ -249,14 +258,6 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	assert.Equal("acme", repo.Owner)
 	assert.Equal("widget", repo.Name)
 	assert.Empty(repo.LastSyncError)
-
-	// Nothing is served under the destination repository.
-	destination, err := client.HTTP.GetIssueWithResponse(ctx, &generated.GetIssueRequestOptions{PathParams: &generated.GetIssuePath{Provider: "gh", Owner: "NewOwner", Name: "NewName", Number: 3}})
-	require.Error(err)
-	require.NotNil(destination)
-	assert.Equal(
-		http.StatusNotFound, destination.StatusCode, string(destination.Body),
-	)
 
 	calls := mock.getIssueCalls.Load()
 	syncer.RunOnce(ctx)

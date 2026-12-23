@@ -17824,6 +17824,11 @@ func TestClosedIssueLookupDuringRepositoryRename(t *testing.T) {
 	identity := verifiedGitHubRepoIdentity("github.com", "acme", "widget")
 	id, err := reposeed.Seed(ctx, d, identity)
 	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, &db.Issue{
+		RepoID: id, PlatformID: 777, Number: 7, State: "open",
+		URL: "https://github.com/acme/widget/issues/7", Title: "before rename",
+	})
+	require.NoError(t, err)
 	repo := RepoRef{Owner: identity.Owner, Name: identity.Name, PlatformHost: identity.PlatformHost, Key: identity.Key, RepoID: id}
 	mc := &mockClient{}
 	mc.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) {

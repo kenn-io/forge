@@ -2668,6 +2668,17 @@ components:
         - status
         - pending_checks
       type: object
+    DeferredMergeFailure:
+      additionalProperties: false
+      properties:
+        head_sha:
+          type: string
+        message:
+          type: string
+      required:
+        - head_sha
+        - message
+      type: object
     DependencyCapabilities:
       additionalProperties: false
       properties:
@@ -6557,6 +6568,8 @@ components:
           items:
             $ref: "#/components/schemas/CICheck"
           type: array
+        deferred_merge_failure:
+          $ref: "#/components/schemas/DeferredMergeFailure"
         deferred_merge_pending:
           type: boolean
         detail_fetched_at:

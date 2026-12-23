@@ -72572,6 +72572,11 @@ type DeferMergePRBody struct {
 	Status        string  `json:"status"`
 }
 
+type DeferredMergeFailure struct {
+	HeadSha string `json:"head_sha"`
+	Message string `json:"message"`
+}
+
 type DependencyCapabilities struct {
 	Gh   bool `json:"gh"`
 	Git  bool `json:"git"`
@@ -74245,6 +74250,7 @@ type MergeRequestDetailResponse struct {
 	AutoMergeEnabled     *bool                                  `json:"auto_merge_enabled,omitempty"`
 	AutoMergeEnabledBy   *string                                `json:"auto_merge_enabled_by,omitempty"`
 	Checks               []CICheck                              `json:"checks,omitempty"`
+	DeferredMergeFailure *DeferredMergeFailure                  `json:"deferred_merge_failure,omitempty"`
 	DeferredMergePending bool                                   `json:"deferred_merge_pending"`
 	DetailFetchedAt      *string                                `json:"detail_fetched_at,omitempty"`
 	DetailLoaded         bool                                   `json:"detail_loaded"`

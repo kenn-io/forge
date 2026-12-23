@@ -752,6 +752,12 @@ func (s *Handler) buildPullDetailResponse(
 	if mergeQueueState != nil {
 		resp.MergeQueue, resp.MergeQueueRemoval = mergeQueueStateResponses(*mergeQueueState)
 	}
+	if !resp.DeferredMergePending && resp.MergeQueue == nil {
+		resp.DeferredMergeFailure, err = s.db.GetDeferredMergeFailure(ctx, mr.RepoID, mr.Number)
+		if err != nil {
+			return MergeRequestDetailResponse{}, httpapi.Internal("load deferred merge failure failed")
+		}
+	}
 	queueTarget, err := s.mergeQueueTarget(ctx, *repo, mr, stack, members)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err

@@ -4455,6 +4455,22 @@ describe("PullDetail approvals", () => {
     expect(screen.queryByRole("link", { name: "ci/external" })).toBeNull();
   });
 
+  it("says why the last merge after CI failed", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.merge_mutation = true;
+    detail.deferred_merge_failure = {
+      head_sha: "0123456789abcdef",
+      message: "At least 1 approving review is required.",
+    };
+
+    renderPullDetail(detail);
+
+    const notice = await screen.findByText(/^Merge after CI failed /);
+    expect(notice.textContent?.trim()).toBe(
+      "Merge after CI failed for commit 0123456: At least 1 approving review is required.",
+    );
+  });
+
   it("expands the merge queue list when clicking the queue position chip and navigates to another queued PR", async () => {
     const detail = pullDetail();
     detail.merge_request.BaseBranch = "main";

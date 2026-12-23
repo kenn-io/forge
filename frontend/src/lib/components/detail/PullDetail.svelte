@@ -4144,7 +4144,7 @@
                 {bodyBase === undefined
                   ? "This unsent draft is from an earlier version of Forge and can't be saved."
                   : "The description changed since you started editing."}
-                Copy your text, then Cancel to see the latest version.
+                Copy your text, then Cancel.
               </span>
             {/if}
             <div class="body-edit-actions">

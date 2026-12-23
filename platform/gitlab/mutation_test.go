@@ -531,11 +531,11 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
-		userID     int
+		approved   bool
 	}{
-		{"already approved", "", 5},
-		{"already approved with comment", "ship it", 5},
-		{"only another user approved", "", 6},
+		{"already approved", "", true},
+		{"already approved with comment", "ship it", true},
+		{"only another user approved", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -544,10 +544,8 @@ func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 					writeJSON(w, `{"id":9002}`)
 				case "/api/v4/projects/42/merge_requests/7/approve":
 					http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
-				case "/api/v4/user":
-					writeJSON(w, fmt.Sprintf(`{"id":%d}`, tc.userID))
 				case "/api/v4/projects/42/merge_requests/7/approvals":
-					writeJSON(w, `{"approved_by":[{"user":{"id":4}},{"user":{"id":5}}]}`)
+					writeJSON(w, fmt.Sprintf(`{"user_has_approved":%t}`, tc.approved))
 				default:
 					http.NotFound(w, r)
 				}
@@ -556,7 +554,7 @@ func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 
 			_, err := newTestClient(t, server.URL).ApproveMergeRequest(t.Context(), projectRef(), 7, tc.body, "")
 			require.Error(t, err)
-			if tc.userID != 5 {
+			if !tc.approved {
 				assert.ErrorIs(t, err, platform.ErrPermissionDenied)
 				return
 			}
@@ -565,7 +563,7 @@ func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 			assert.Equal(t, platform.ErrCodeConflict, platformErr.Code)
 			want := "conflict for gitlab/gitlab.example.com: you already approved this merge request"
 			if tc.body != "" {
-				want = "review comment was posted but the approval failed; retrying will repeat the comment: " + want
+				want = "review comment was posted, then the approve request returned an error; retrying will repeat the comment: " + want
 			}
 			assert.Equal(t, want, err.Error())
 		})
@@ -594,7 +592,7 @@ func TestGitLabApproveMergeRequestReportsNotePostedWhenApprovalFails(t *testing.
 	)
 	require.Error(err)
 	assert.True(noteSeen)
-	assert.Contains(err.Error(), "review comment was posted but the approval failed")
+	assert.Contains(err.Error(), "review comment was posted, then the approve request returned an error")
 	var platformErr *platform.Error
 	require.ErrorAs(err, &platformErr)
 	assert.Equal(platform.ErrCodePermissionDenied, platformErr.Code)

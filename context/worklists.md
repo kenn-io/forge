@@ -222,8 +222,8 @@ internal/server/spokeapi                 spoke-to-hub forwarding (`HubProviderSo
 - An open list dismissed elsewhere is treated as missing, except while this
   view's undo for that list is showing.
 - When an agent rewrite drops the open item, selection moves (replacing the
-  URL) to the row now in its place, else the row before; with no rows left the
-  detail closes.
+  URL) to a row the rail shows afterward: the one now in its place, else the one
+  before, else the first; with no rows shown the detail closes.
 - The context strip's collapsed state applies to every item and is
   browser-local.
 - A list with no items left keeps its title, recipe, and Dismiss. Long notes,

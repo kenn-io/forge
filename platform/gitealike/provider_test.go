@@ -678,3 +678,26 @@ func TestProviderRequestChangesSubmitsReviewAndMapsErrors(t *testing.T) {
 	require.Error(err)
 	assert.ErrorIs(err, platform.ErrPermissionDenied)
 }
+
+func TestGetMergeRequestReviewPages(t *testing.T) {
+	transport := &reviewRequestFakeTransport{
+		fakeTransport: &fakeTransport{},
+		currentPR:     PullRequestDTO{Index: 1},
+		reviews: [][]ReviewDTO{
+			{{State: "REQUEST_CHANGES", User: UserDTO{UserName: "sam"}}},
+			{{State: "APPROVED", User: UserDTO{UserName: "sam"}}},
+		},
+	}
+	provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
+	mr, _, err := provider.GetMergeRequestWithEvents(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "approved", mr.ReviewDecision)
+	mr, err = provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.True(t, mr.ReviewDecisionUnknown, "a plain read doesn't fetch reviews")
+	transport.reviewErrors = map[int]error{2: context.DeadlineExceeded}
+	mr, _, err = provider.GetMergeRequestWithEvents(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, mr.Number)
+	assert.Empty(t, mr.ReviewDecision)
+}

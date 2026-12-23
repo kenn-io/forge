@@ -382,14 +382,14 @@ describe("DiffReviewDraftTray", () => {
     expect(editor.value).toBe("Draft note");
 
     await fireEvent.input(editor, {
-      target: { value: "Updated draft note" },
+      target: { value: "    # Enable tracing\n    trace = true" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Save draft comment" }));
 
     await waitFor(() =>
       expect(editComment).toHaveBeenCalledWith(
         expect.objectContaining({ id: "1", body: "Draft note" }),
-        "Updated draft note",
+        "    # Enable tracing\n    trace = true",
       ),
     );
     await waitFor(() => {
@@ -421,6 +421,25 @@ describe("DiffReviewDraftTray", () => {
 
     expect(publishButton.disabled).toBe(false);
     expect(discardButton.disabled).toBe(false);
+  });
+
+  it("keeps indented code when an inline draft comment is edited", async () => {
+    const { context, diffReviewDraft, editComment } = await renderTray(true);
+    render(DiffReviewDraftInlineComment, {
+      props: { comment: itemAt(diffReviewDraft.getComments(), 0) },
+      context,
+    });
+    const inlineComment = within(document.querySelector<HTMLElement>("[data-draft-comment-id='1']")!);
+
+    await fireEvent.click(inlineComment.getByRole("button", { name: "Edit draft comment" }));
+    await fireEvent.input(inlineComment.getByLabelText("Draft comment body"), {
+      target: { value: "    # Enable tracing\n    trace = true" },
+    });
+    await fireEvent.click(inlineComment.getByRole("button", { name: "Save draft comment" }));
+
+    await waitFor(() =>
+      expect(editComment).toHaveBeenCalledWith(expect.anything(), "    # Enable tracing\n    trace = true"),
+    );
   });
 
   it("keeps publish and discard unavailable while an inline draft comment edit is open", async () => {

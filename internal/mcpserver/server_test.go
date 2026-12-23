@@ -45,6 +45,7 @@ func toolCatalogSize(t *testing.T, cs *mcp.ClientSession) (*mcp.ListToolsResult,
 }
 
 func TestRegisteredToolsResourcesAndPromptsAreCurated(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	s := newMCPTestServer(t, &fakeBackend{})
@@ -107,6 +108,7 @@ func TestRegisteredToolsResourcesAndPromptsAreCurated(t *testing.T) {
 }
 
 func TestToolSchemasAreValid(t *testing.T) {
+	t.Parallel()
 	s := newMCPTestServer(t, &fakeBackend{
 		kataTargetsAvailableFn: func() bool { return true },
 	})
@@ -115,6 +117,7 @@ func TestToolSchemasAreValid(t *testing.T) {
 }
 
 func TestToolCatalogBudgetFailsOneByteOver(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	s := &Server{mcp: mcp.NewServer(&mcp.Implementation{Name: "budget-fixture", Version: "test"}, nil)}
 	cs := connectMCPTestSession(t, s)
@@ -140,6 +143,7 @@ func TestToolCatalogBudgetFailsOneByteOver(t *testing.T) {
 }
 
 func TestServerUses20260728ProtocolCapabilities(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	s := newMCPTestServer(t, &fakeBackend{})
@@ -164,6 +168,7 @@ func TestServerUses20260728ProtocolCapabilities(t *testing.T) {
 
 // Instructions reach every client session, so a tool they name must exist.
 func TestServerInstructionsNameOnlyRegisteredTools(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	cs := connectMCPTestSession(t, newMCPTestServer(t, &fakeBackend{}))
 	instructions := cs.InitializeResult().Instructions
@@ -181,6 +186,7 @@ func TestServerInstructionsNameOnlyRegisteredTools(t *testing.T) {
 }
 
 func TestToolErrorsPreserveStructuredEvidenceThroughClientSession(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
@@ -235,6 +241,7 @@ func TestToolErrorsPreserveStructuredEvidenceThroughClientSession(t *testing.T) 
 }
 
 func TestSpawnToolFailurePreservesPartialHandoffEvidenceThroughClientSession(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-1", "runtime-1", "coding-1")
@@ -289,6 +296,7 @@ func TestSpawnToolFailurePreservesPartialHandoffEvidenceThroughClientSession(t *
 }
 
 func TestHTTPHandlerServesOnlyStatelessMCPPath(t *testing.T) {
+	t.Parallel()
 	s := newMCPTestServer(t, &fakeBackend{})
 	handler := s.HTTPHandler()
 

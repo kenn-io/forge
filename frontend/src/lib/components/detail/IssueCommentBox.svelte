@@ -59,7 +59,7 @@
     const submittedOwner = owner;
     const submittedName = name;
     const submittedNumber = number;
-    const submittedBody = body.trim();
+    const submittedBody = body;
     const submittedDraftKey = currentDraftKey;
     beginCommentSubmit(submittedDraftKey);
     issues.submitIssueComment(submittedOwner, submittedName, submittedNumber, submittedBody, {

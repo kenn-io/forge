@@ -16,7 +16,7 @@ import (
 )
 
 func TestVanillaContainerStartupE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("KENN_FORGE_HOME", filepath.Join(home, ".kenn", "forge"))

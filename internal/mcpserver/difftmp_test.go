@@ -12,6 +12,7 @@ import (
 )
 
 func TestDiffFileStoreWriteAtomicallyReplacesExistingFile(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(defaultDiffCacheBytes)
@@ -39,6 +40,7 @@ func TestDiffFileStoreWriteAtomicallyReplacesExistingFile(t *testing.T) {
 }
 
 func TestDiffFileStoreFailedReplacementPreservesExistingEntries(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(1024)
@@ -74,6 +76,7 @@ func TestDiffFileStoreFailedReplacementPreservesExistingEntries(t *testing.T) {
 }
 
 func TestDiffFileStoreReplacementAccountsForReplacedEntrySize(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(64)
@@ -98,6 +101,7 @@ func TestDiffFileStoreReplacementAccountsForReplacedEntrySize(t *testing.T) {
 }
 
 func TestDiffFileStoreReplacementEvictsOthersButNeverItself(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(64)
@@ -123,6 +127,7 @@ func TestDiffFileStoreReplacementEvictsOthersButNeverItself(t *testing.T) {
 }
 
 func TestDiffFileStoreFailedCommitKeepsEntriesItWouldEvict(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(64)
@@ -156,6 +161,7 @@ func TestDiffFileStoreFailedCommitKeepsEntriesItWouldEvict(t *testing.T) {
 }
 
 func TestDiffFileStoreFailedEvictionKeepsEntryCounted(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(64)
@@ -193,6 +199,7 @@ func TestDiffFileStoreFailedEvictionKeepsEntryCounted(t *testing.T) {
 }
 
 func TestDiffFileStoreStuckEvictionDoesNotBlockNewerEvictions(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(64)

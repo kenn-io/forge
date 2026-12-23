@@ -154,6 +154,7 @@ func replaceMonitorRepoRoute(t *testing.T, d *db.DB) int64 {
 }
 
 func TestPRMonitorRunOnceSkipsWorkspaceForInactiveRepository(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	seedRepo(t, d, "github.com", "acme", "widget")
@@ -176,6 +177,7 @@ func TestPRMonitorRunOnceSkipsWorkspaceForInactiveRepository(t *testing.T) {
 }
 
 func TestPRMonitorRetiresWorkspaceWithoutRepositoryIdentity(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -207,6 +209,7 @@ func TestPRMonitorRetiresWorkspaceWithoutRepositoryIdentity(t *testing.T) {
 }
 
 func TestPRMonitorRunOnceUsesUpstreamBranchMatch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -248,6 +251,7 @@ func TestPRMonitorRunOnceUsesUpstreamBranchMatch(t *testing.T) {
 }
 
 func TestLaunchSpecMonitorUsesHubCandidatesWithoutProviderItemRows(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -302,6 +306,7 @@ func TestLaunchSpecMonitorUsesHubCandidatesWithoutProviderItemRows(t *testing.T)
 }
 
 func TestPRMonitorRunOnceFallsBackToLocalBranchNameAndHeadSHA(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -346,6 +351,7 @@ func TestPRMonitorRunOnceFallsBackToLocalBranchNameAndHeadSHA(t *testing.T) {
 }
 
 func TestPRMonitorRefreshWorkspaceAssociationAssociatesKataTask(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -396,6 +402,7 @@ func TestPRMonitorRefreshWorkspaceAssociationAssociatesKataTask(t *testing.T) {
 }
 
 func TestPRMonitorRunOnceFallsBackToLocalHeadSHAWhenUpstreamRepoMetadataMissing(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -448,6 +455,7 @@ func TestPRMonitorRunOnceFallsBackToLocalHeadSHAWhenUpstreamRepoMetadataMissing(
 }
 
 func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedHeadSHA(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -488,6 +496,7 @@ func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedHeadSHA(t *testing.T) {
 }
 
 func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedUpstreamRemote(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -547,6 +556,7 @@ func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedUpstreamRemote(t *testi
 }
 
 func TestPRMonitorRunOnceSkipsSyntheticIssueBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -572,6 +582,7 @@ func TestPRMonitorRunOnceSkipsSyntheticIssueBranch(t *testing.T) {
 }
 
 func TestPRMonitorRunOnceAssociatesPRFromManagedIssueBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -613,6 +624,7 @@ func TestPRMonitorRunOnceAssociatesPRFromManagedIssueBranch(t *testing.T) {
 }
 
 func TestPRMonitorRunOnceAssociatesPRWhenSlugWorkspaceCheckedOutToBareBranch(t *testing.T) {
+	t.Parallel()
 	// Regression: a slug-style workspace (GitHeadRef = the slugged
 	// branch) checked out to the legacy bare-form branch
 	// `kenn-forge/issue-<n>` is NOT on its managed branch and should
@@ -681,6 +693,7 @@ func TestPRMonitorRunOnceAssociatesPRWhenSlugWorkspaceCheckedOutToBareBranch(t *
 }
 
 func TestPRMonitorRunOnceUsesUpstreamRemoteIdentity(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -722,6 +735,7 @@ func TestPRMonitorRunOnceUsesUpstreamRemoteIdentity(t *testing.T) {
 }
 
 func TestPRMonitorRunOnceScopesCandidatesByWorkspaceProvider(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -774,6 +788,7 @@ func TestPRMonitorRunOnceScopesCandidatesByWorkspaceProvider(t *testing.T) {
 }
 
 func TestPRMonitorRefreshWorkspaceAssociationReturnsInspectionError(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -798,6 +813,7 @@ func TestPRMonitorRefreshWorkspaceAssociationReturnsInspectionError(t *testing.T
 }
 
 func TestSelectPRByUpstream(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	candidates := []db.MergeRequest{
 		{
@@ -847,6 +863,7 @@ func TestSelectPRByUpstream(t *testing.T) {
 }
 
 func TestSelectPRByBranchRejectsAmbiguousMatches(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	candidates := []db.MergeRequest{
 		{Number: 41, HeadBranch: "shared-local", PlatformHeadSHA: "abc123"},
@@ -934,6 +951,7 @@ func TestWorkspacePRMonitorEligible(t *testing.T) {
 }
 
 func TestBitbucketDataCenterHeadAndUpstreamIdentity(t *testing.T) {
+	t.Parallel()
 	require.Nil(t, platform.HeadRepo("bitbucket", "code.example.test:8443", "PROJECT", "repo", "https://code.example.test:8443/scm/PROJECT/repo.git"))
 	require.Nil(t, platform.HeadRepo("bitbucket", "code.example.test:8443", "PROJECT", "repo", "ssh://git@code.example.test:7999/PROJECT/repo.git"))
 	number, ok := selectPRByUpstream("bitbucket", "code.example.test:8443", []db.MergeRequest{{Number: 7, HeadBranch: "topic", HeadRepoCloneURL: "https://code.example.test:8443/scm/PROJECT/repo.git"}}, upstreamState{branchName: "topic", remoteURL: "ssh://git@code.example.test:7999/PROJECT/repo.git"})
@@ -942,8 +960,10 @@ func TestBitbucketDataCenterHeadAndUpstreamIdentity(t *testing.T) {
 }
 
 func TestPRMonitorOpenPullCandidateFollowsOpenListFilter(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"closed", "locked", "removed"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			d := openTestDB(t)

@@ -41,7 +41,7 @@ type RepoBrowserHistoryResponse = GeneratedRepoBrowserHistoryResponse;
 type RepoBrowserLastChangedResponse = GeneratedRepoBrowserLastChangedResponse;
 type RepoBrowserCommitResponse = GeneratedRepoBrowserCommitResponse;
 type MissingRequestedPathBehavior = "fallback" | "retain";
-type RepoBrowserPathKind = "file" | "directory" | "missing";
+type RepoBrowserPathKind = "file" | "directory" | "unavailable" | "missing";
 type RepoBrowserPathSnapshot = {
   selectedPath: string | null;
   blob: RepoBrowserBlob | null;
@@ -137,7 +137,8 @@ export function createRepoBrowserStore() {
 
   function setTreeEntries(entries: RepoBrowserTreeEntry[]): void {
     tree = entries;
-    treePathSet = new Set(entries.map((entry) => entry.path));
+    // The server rejects a whole last-changed batch that names an unavailable file.
+    treePathSet = new Set(entries.filter((entry) => entry.type !== "unavailable").map((entry) => entry.path));
     loadedLastChangedPaths = new Set();
     inFlightLastChangedPaths = new Set();
     lastChangedTreeVersion += 1;
@@ -338,7 +339,7 @@ export function createRepoBrowserStore() {
               setTreeEntries(payload.entries ?? []);
               treeTruncated = payload.truncated;
               const requestedPathKind = requestedPath ? repoBrowserPathKind(requestedPath) : "missing";
-              const requestedPathExists = requestedPathKind === "file" || requestedPathKind === "directory";
+              const requestedPathExists = requestedPathKind !== "missing";
               return requestedPathExists || !requestedPath || missingPathBehavior === "fallback"
                 ? requestedPathExists
                   ? requestedPath
@@ -556,13 +557,17 @@ export function createRepoBrowserStore() {
           if (!ref || !requestedRef) return Effect.void;
           selectedPath = path;
           const pathKind = repoBrowserPathKind(path);
-          blobLoading = pathKind !== "directory";
+          blobLoading = pathKind !== "directory" && pathKind !== "unavailable";
           error = null;
           blob = null;
           fileHistory = [];
           selectedCommit = null;
           if (pathKind === "directory") {
             rememberUsablePathState();
+            return Effect.void;
+          }
+          if (pathKind === "unavailable") {
+            error = "File name is not valid UTF-8, so this file cannot be opened";
             return Effect.void;
           }
           const query = {
@@ -617,6 +622,7 @@ export function createRepoBrowserStore() {
     const normalized = normalizeRepoBrowserTreePath(path);
     if (!normalized) return "missing";
     const entry = tree.find((candidate) => normalizeRepoBrowserTreePath(candidate.path) === normalized);
+    if (entry?.type === "unavailable") return "unavailable";
     if (entry) return isRepoBrowserFileEntry(entry) ? "file" : "directory";
     if (tree.some((candidate) => normalizeRepoBrowserTreePath(candidate.path).startsWith(`${normalized}/`))) {
       return "directory";

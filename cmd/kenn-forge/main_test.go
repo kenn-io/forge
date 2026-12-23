@@ -48,6 +48,10 @@ import (
 const testRuntimeDirEnv = "KENN_FORGE_TEST_RUNTIME_DIR"
 
 func TestMain(m *testing.M) {
+	if applyProgramSettings() {
+		main()
+		os.Exit(0)
+	}
 	if code, ok := testtmux.CommandWrapperExitCode(); ok {
 		os.Exit(code)
 	}
@@ -82,8 +86,8 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
-	forgeBuildDir = filepath.Join(runtimeDir, "binaries")
-	if err := os.Mkdir(forgeBuildDir, 0o700); err != nil {
+	forgeProgramsDir = filepath.Join(runtimeDir, "programs")
+	if err := os.Mkdir(forgeProgramsDir, 0o700); err != nil {
 		panic(err)
 	}
 	code := gitsafe.RunIsolatedMain(m)
@@ -323,70 +327,77 @@ func TestMCPStartupHandlerStaysUnavailableUntilFullServerSwap(t *testing.T) {
 }
 
 func TestBindDaemonListenersOwnsOptionalMCPPortAndClosesPrimaryOnFailure(t *testing.T) {
-	primaryPort := reserveFreePort(t)
-	explicitMCPPort := reserveFreePort(t)
-	for explicitMCPPort == primaryPort {
-		explicitMCPPort = reserveFreePort(t)
-	}
-
 	tests := []struct {
 		name        string
 		mcp         config.MCP
+		sharedPort  bool
+		separateMCP bool
 		occupiedMCP bool
-		wantMCPPort int
-		wantErr     string
 	}{
 		{name: "disabled", mcp: config.MCP{Enabled: new(false)}},
-		// A blank port shares the main listener rather than binding another.
 		{name: "default port", mcp: config.MCP{Enabled: new(true)}},
-		{
-			name: "explicit port", mcp: config.MCP{Enabled: new(true), Port: explicitMCPPort},
-			wantMCPPort: explicitMCPPort,
-		},
-		{
-			name: "occupied port", mcp: config.MCP{Enabled: new(true), Port: explicitMCPPort},
-			occupiedMCP: true, wantErr: "MCP",
-		},
-		// The main listener serves /mcp itself instead of a colliding bind.
-		{name: "backend port", mcp: config.MCP{Enabled: new(true), Port: primaryPort}},
+		{name: "explicit port", mcp: config.MCP{Enabled: new(true)}, separateMCP: true},
+		{name: "occupied port", mcp: config.MCP{Enabled: new(true)}, separateMCP: true, occupiedMCP: true},
+		{name: "backend port", mcp: config.MCP{Enabled: new(true)}, sharedPort: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			var occupied net.Listener
-			if tt.occupiedMCP {
-				var err error
-				occupied, err = (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(explicitMCPPort)))
-				require.NoError(err)
-				defer occupied.Close()
-			}
-			cfg := &config.Config{Host: "127.0.0.1", Port: primaryPort, MCP: tt.mcp}
+			listenConfig := &net.ListenConfig{}
+			primary, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(err)
+			t.Cleanup(func() { _ = primary.Close() })
+			mcp, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(err)
+			t.Cleanup(func() { _ = mcp.Close() })
 
-			primary, mcpListener, err := bindDaemonListeners(cfg)
-			if tt.wantErr != "" {
-				require.ErrorContains(err, tt.wantErr)
-				probe, listenErr := (&net.ListenConfig{}).Listen(t.Context(), "tcp", cfg.ListenAddr())
-				require.NoError(listenErr, "primary listener must close after MCP bind failure")
-				require.NoError(probe.Close())
+			cfg := &config.Config{Host: "127.0.0.1", Port: primary.Addr().(*net.TCPAddr).Port, MCP: tt.mcp}
+			if tt.sharedPort {
+				cfg.MCP.Port = cfg.Port
+			} else if tt.separateMCP {
+				cfg.MCP.Port = mcp.Addr().(*net.TCPAddr).Port
+			}
+
+			// Hand the already bound sockets to the code under test, so another
+			// process cannot claim either port between allocation and use.
+			calls := 0
+			listen := func(ctx context.Context, network, address string) (net.Listener, error) {
+				calls++
+				require.Equal("tcp", network)
+				if calls == 1 {
+					require.Equal(primary.Addr().String(), address)
+					return primary, nil
+				}
+				require.Equal(2, calls)
+				require.Equal(mcp.Addr().String(), address)
+				if tt.occupiedMCP {
+					return listenConfig.Listen(ctx, network, address)
+				}
+				return mcp, nil
+			}
+
+			if tt.occupiedMCP {
+				require.NoError(primary.(*net.TCPListener).SetDeadline(time.Now()))
+			}
+			primaryListener, mcpListener, err := bindDaemonListenersWith(cfg, listen)
+			if tt.occupiedMCP {
+				require.ErrorContains(err, "MCP")
+				_, acceptErr := primary.Accept()
+				require.ErrorIs(acceptErr, net.ErrClosed, "primary listener must close after MCP bind failure")
+				assert.Equal(2, calls)
 				return
 			}
 			require.NoError(err)
-			t.Cleanup(func() {
-				require.NoError(primary.Close())
-				if mcpListener != nil {
-					require.NoError(mcpListener.Close())
-				}
-			})
-			if tt.wantMCPPort == 0 {
+			assert.Same(primary, primaryListener)
+			if tt.separateMCP {
+				assert.Same(mcp, mcpListener)
+				assert.Equal(2, calls)
+			} else {
 				assert.Nil(mcpListener)
-				return
+				assert.Equal(1, calls)
 			}
-			require.NotNil(mcpListener)
-			_, portText, splitErr := net.SplitHostPort(mcpListener.Addr().String())
-			require.NoError(splitErr)
-			assert.Equal(strconv.Itoa(tt.wantMCPPort), portText)
 		})
 	}
 }

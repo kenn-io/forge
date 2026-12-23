@@ -282,6 +282,7 @@ func TestIntegrationFetchRecoversFromStalledHTTP(t *testing.T) {
 	require := require.New(t)
 	remote, work := setupTestRepo(t)
 	mgr := New(t.TempDir(), nil)
+	mgr.stalledTransferSeconds = 1
 	require.NoError(mgr.EnsureClone(t.Context(), "github", "github.com", "acme", "widgets", remote))
 	clone, err := mgr.ClonePathForContext(t.Context(), "github", "github.com", "acme", "widgets")
 	require.NoError(err)

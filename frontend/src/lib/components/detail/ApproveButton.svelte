@@ -247,7 +247,7 @@
       ref,
       number,
       {
-        body: submitted.trim(),
+        body: submitted,
         ...(pinAtOpen !== "" && { expected_head_sha: pinAtOpen }),
       },
       {

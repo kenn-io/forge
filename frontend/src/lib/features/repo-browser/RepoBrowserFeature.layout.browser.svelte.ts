@@ -64,6 +64,34 @@ describe("repository browser responsive rails", () => {
     await expect.element(page.getByRole("separator", { name: "Resize file history" })).toBeVisible();
   });
 
+  it("lists a file whose name is not UTF-8 and explains why it cannot be opened", async () => {
+    await page.viewport(1100, 420);
+    const unavailable = "caf\u0000\\xE9.md";
+    const repo = { name: "widgets", owner: "acme", platform: "github", platform_host: "github.com" };
+    const ref = { type: "branch", name: "main", sha: "main-sha", stale: false };
+    const base = testClient();
+    const client = {
+      GET: vi.fn(async (path: string) => {
+        if (!path.endsWith("/browser/tree")) return (base as unknown as { GET: (path: string) => unknown }).GET(path);
+        const entries = [{ path: unavailable, type: "unavailable", size: 4 }];
+        return { data: { repo, ref, entries, truncated: false }, response: new Response(null, { status: 200 }) };
+      }),
+    } as unknown as GeneratedClient;
+    const container = document.createElement("div");
+    container.style.display = "flex";
+    container.style.flexDirection = "column";
+    container.style.height = "420px";
+    document.body.append(container);
+
+    try {
+      await render(RepoBrowserFeature, { target: container, props: { client, route, onRouteChange: vi.fn() } });
+      await page.getByRole("treeitem", { name: /caf.*xE9\.md/ }).click();
+      await expect.element(page.getByText("File name is not valid UTF-8, so this file cannot be opened")).toBeVisible();
+    } finally {
+      container.remove();
+    }
+  });
+
   it("fetches last-changed commits only for visible rows and updates decorations in place while scrolling", async () => {
     await page.viewport(1100, 420);
     const repo = {

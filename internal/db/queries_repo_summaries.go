@@ -517,8 +517,8 @@ func (d *DB) loadRepoSummaryAuthors(
 	return rows.Err()
 }
 
-const repoSummaryIssuesQuery = `
-		SELECT i.repo_id, i.number, i.title, i.author, i.state, i.url, i.last_activity_at
+var repoSummaryIssuesQuery = `
+		SELECT i.repo_id, i.number, i.title, ` + displayAccount("r", "i.author") + `, i.state, i.url, i.last_activity_at
 		FROM forge_repos r
 		JOIN forge_issues i ON i.id IN (
 			SELECT recent.id

@@ -53,7 +53,7 @@ func (c *Client) ListMergeRequestReviewThreads(ctx context.Context, ref platform
 			rangeInfo.Line = *root.Inline.From
 			rangeInfo.StartLine = root.Inline.StartFrom
 		}
-		result = append(result, platform.MergeRequestReviewThread{Repo: ref, MergeRequestNumber: number, ProviderThreadID: strconv.FormatInt(root.ID, 10), ProviderCommentID: strconv.FormatInt(row.ID, 10), Body: row.Content.Raw, AuthorLogin: row.User.UUID, DirectURL: row.Links.HTML.Href, Range: rangeInfo, CreatedAt: row.Created.UTC(), UpdatedAt: row.Updated.UTC(), Resolved: root.Resolution != nil})
+		result = append(result, platform.MergeRequestReviewThread{Repo: ref, MergeRequestNumber: number, ProviderThreadID: strconv.FormatInt(root.ID, 10), ProviderCommentID: strconv.FormatInt(row.ID, 10), Body: row.Content.Raw, BitbucketNames: accountNames(row.User), AuthorLogin: row.User.UUID, DirectURL: row.Links.HTML.Href, Range: rangeInfo, CreatedAt: row.Created.UTC(), UpdatedAt: row.Updated.UTC(), Resolved: root.Resolution != nil})
 	}
 	return result, nil
 }

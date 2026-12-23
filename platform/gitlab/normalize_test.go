@@ -782,6 +782,7 @@ func TestNormalizeIssueRelatedMergeRequestsKeepsProviderHostBoundary(t *testing.
 	assert.Equal("cross_referenced", events[0].EventType)
 	assert.Contains(events[0].MetadataJSON, `"source_owner":"acme"`)
 	assert.Contains(events[0].MetadataJSON, `"source_number":11`)
+	assert.Equal("Referenced from acme/tools!11", events[0].Summary)
 }
 
 func testGitLabRepoRef() platform.RepoRef {
@@ -812,6 +813,31 @@ func TestNormalizeProjectReportsPrivacy(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, repo.Private)
+		})
+	}
+}
+
+func TestNormalizeDetailedMergeRequestKeepsOnlyAnExactFinalFileCount(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, state, count string
+		want               *int
+	}{
+		{"merged", "merged", "2", new(2)},
+		{"merged without changes", "merged", "0", new(0)},
+		{"capped", "merged", "1000+", nil},
+		{"not computed yet", "merged", "", nil},
+		// A later push can cap the count, and the stored one would then be stale.
+		{"open", "opened", "2", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			mr := NormalizeDetailedMergeRequest(testGitLabRepoRef(), &gitlab.MergeRequest{
+				IID: 7, State: tt.state, ChangesCount: tt.count,
+			})
+
+			assert.Equal(t, tt.want, mr.FilesChanged)
 		})
 	}
 }

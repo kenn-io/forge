@@ -756,6 +756,87 @@ func TestSyncRepoResumesDefaultBranchActivityAfterCloneReplacement(t *testing.T)
 	assert.Empty(syncActivityForcePushes(t, fixture.DB))
 }
 
+type delayedCloneRoutes struct {
+	recordingCloneRoutes
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *delayedCloneRoutes) ReadSourceForRepo(_, _, _, _ string) tokenauth.Source {
+	r.once.Do(func() {
+		close(r.started)
+		<-r.release
+	})
+	return nil
+}
+
+func TestSyncRepoListsDuringInitialClone(t *testing.T) {
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	base := syncActivityCommitAndPush(t, f.Work, "file", "old\n", "base", "main")
+	head := syncActivityCommitAndPush(t, f.Work, "file", "new\n", "change", "topic")
+	f.Provider.mergeRequests = []platform.MergeRequest{{
+		PlatformID: 12, Number: 1, Title: "change", State: "open",
+		BaseSHA: base, HeadSHA: head, UpdatedAt: time.Now().UTC(),
+		Additions: 1, AdditionsKnown: true, Deletions: 1, DeletionsKnown: true,
+	}}
+	routes := &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
+	f.Syncer.clones = gitclone.New(t.TempDir(), routes)
+	refresh := make(chan struct{}, 2)
+	f.Syncer.SetOnInitialMRList(func() { refresh <- struct{}{} })
+	done := make(chan error, 1)
+	go func() { done <- f.Syncer.syncRepo(t.Context(), f.Repo) }()
+	finish := sync.OnceFunc(func() { close(routes.release); require.NoError(t, <-done) })
+	defer finish()
+	select {
+	case <-routes.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("clone did not start")
+	}
+	select {
+	case <-refresh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("list was not published during clone")
+	}
+	id := requireSyncActivityRepoRow(t, f.DB).ID
+	get := func() *db.MergeRequest {
+		row, err := f.DB.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 1)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		return row
+	}
+	row := get()
+	require.Equal(t, "change", row.Title)
+	require.Empty(t, row.MergeBaseSHA)
+	finish()
+	row = get()
+	require.Equal(t, base, row.MergeBaseSHA)
+	require.Equal(t, head, row.DiffHeadSHA)
+	require.Equal(t, 1, row.Additions)
+	require.Equal(t, 1, row.Deletions)
+	require.NotEmpty(t, syncActivityBranchCommits(t, f.DB))
+	require.EqualValues(t, 1, f.Provider.listMRCalls.Load())
+
+	require.NoError(t, f.Syncer.syncRepo(t.Context(), f.Repo))
+	require.Empty(t, refresh, "an existing clone needs no early refresh")
+	require.EqualValues(t, 2, f.Provider.listMRCalls.Load())
+}
+
+func TestSyncRepoListsWhenInitialCloneFails(t *testing.T) {
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	require.NoError(t, os.Rename(f.Remote, f.Remote+".offline"))
+	f.Provider.mergeRequests = []platform.MergeRequest{{PlatformID: 12, Number: 1, Title: "change", State: "open", UpdatedAt: time.Now().UTC()}}
+	require.NoError(t, f.Syncer.syncRepo(t.Context(), f.Repo))
+	id := requireSyncActivityRepoRow(t, f.DB).ID
+	row, err := f.DB.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 1)
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	require.Empty(t, row.MergeBaseSHA)
+	require.Empty(t, syncActivityBranchCommits(t, f.DB))
+}
+
 func TestSyncRepoSkipsBranchActivityWhenCloneFetchFails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

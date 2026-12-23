@@ -29,7 +29,7 @@ done
 	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
 	// Read the script through sh so a parallel fork holding its write descriptor
 	// cannot make the kernel reject it as a busy executable.
-	mgr.SetTmuxCommand([]string{"/bin/sh", script})
+	mgr.SetTmuxCommand([]string{"sh", script})
 
 	server, err := mgr.TmuxServerIDWithSession(t.Context(), "forge-bbbbbbbbbbbbbbbb")
 	require.NoError(err)

@@ -137,6 +137,16 @@ type observingGitHubClient struct {
 	clock       *observationClock
 	notModified bool
 	reviewsErr  error
+	// overlap, when set, holds the review and check requests until both are
+	// sent, so neither answer moves the clock before the other request.
+	overlap *sync.WaitGroup
+}
+
+func (c *observingGitHubClient) awaitOverlap() {
+	if c.overlap != nil {
+		c.overlap.Done()
+		c.overlap.Wait()
+	}
 }
 
 func (c *observingGitHubClient) ListOpenPullRequests(
@@ -168,6 +178,7 @@ func (c *observingGitHubClient) ListReviews(
 	ctx context.Context, owner, repo string, number int,
 ) ([]*gh.PullRequestReview, error) {
 	defer c.clock.advance()
+	c.awaitOverlap()
 	if c.reviewsErr != nil {
 		return nil, c.reviewsErr
 	}
@@ -178,6 +189,7 @@ func (c *observingGitHubClient) ListCheckRunsForRef(
 	ctx context.Context, owner, repo, ref string,
 ) ([]*gh.CheckRun, error) {
 	defer c.clock.advance()
+	c.awaitOverlap()
 	return c.mockClient.ListCheckRunsForRef(ctx, owner, repo, ref)
 }
 
@@ -544,7 +556,7 @@ func TestGraphQLBulkSyncStampsMergeStatusAtBulkRequest(t *testing.T) {
 }
 
 func TestOnDemandGitHubSyncStampsEachFieldAtItsRequest(t *testing.T) {
-	// PR fetch at 10:00, reviews at 10:01, check runs at 10:02.
+	// PR fetch at 10:00, then reviews and check runs together at 10:01.
 	tests := []struct {
 		name       string
 		noReviews  bool
@@ -555,21 +567,21 @@ func TestOnDemandGitHubSyncStampsEachFieldAtItsRequest(t *testing.T) {
 		{
 			name: "every fetch succeeds",
 			want: mergeStatus{
-				Review: "approved", ReviewAt: sentAt1001, CI: "success", CIAt: sentAt1002,
+				Review: "approved", ReviewAt: sentAt1001, CI: "success", CIAt: sentAt1001,
 				Mergeable: "clean", MergeableAt: sentAt1000,
 			},
 		},
 		{
 			name: "no reviews observes no decision", noReviews: true,
 			want: mergeStatus{
-				Review: "", ReviewAt: sentAt1001, CI: "success", CIAt: sentAt1002,
+				Review: "", ReviewAt: sentAt1001, CI: "success", CIAt: sentAt1001,
 				Mergeable: "clean", MergeableAt: sentAt1000,
 			},
 		},
 		{
 			name: "failed review fetch keeps stored review", reviewsErr: errors.New("reviews unavailable"),
 			want: mergeStatus{
-				Review: "changes_requested", ReviewAt: seededAt, CI: "success", CIAt: sentAt1002,
+				Review: "changes_requested", ReviewAt: seededAt, CI: "success", CIAt: sentAt1001,
 				Mergeable: "clean", MergeableAt: sentAt1000,
 			},
 		},
@@ -586,6 +598,8 @@ func TestOnDemandGitHubSyncStampsEachFieldAtItsRequest(t *testing.T) {
 			syncer, client, d, repoID := newObservedGitHubSyncer(t, observedPR(seededHead, "clean"))
 			client.reviewsErr = tt.reviewsErr
 			client.checkRunsErr = tt.checksErr
+			client.overlap = &sync.WaitGroup{}
+			client.overlap.Add(2)
 			if tt.noReviews {
 				client.reviews = nil
 			}

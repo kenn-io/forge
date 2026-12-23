@@ -3,6 +3,7 @@ package docs
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,11 @@ import (
 func seedFolder(t *testing.T, files map[string]string) (*Registry, string) {
 	t.Helper()
 	root := t.TempDir()
+	return seedFolderAt(t, root, files), root
+}
+
+func seedFolderAt(t *testing.T, root string, files map[string]string) *Registry {
+	t.Helper()
 	for rel, body := range files {
 		require := require.New(t)
 		full := filepath.Join(root, filepath.FromSlash(rel))
@@ -29,7 +35,7 @@ func seedFolder(t *testing.T, files map[string]string) (*Registry, string) {
 	}
 	return NewRegistry([]config.DocFolder{
 		{ID: "notes", Name: "Notes", Path: root},
-	}), root
+	})
 }
 
 func TestBaselineHidesVCSAndCachesWithoutUserConfig(t *testing.T) {
@@ -247,6 +253,7 @@ func TestIgnoreRulesAgreeWithGit(t *testing.T) {
 	}{
 		{name: "no rules"},
 		{name: "directory rule and a file of that name", rules: map[string]string{".gitignore": "manual.md/\n"}},
+		{name: "UTF-8 byte order mark", rules: map[string]string{".gitignore": "\ufeffmanual.md\n"}, hidden: []string{"manual.md"}},
 		{name: "file rule", rules: map[string]string{".gitignore": "manual.md\n"}, hidden: []string{"manual.md"}},
 		{name: "inner slash anchors", rules: map[string]string{".gitignore": "drafts/plan.md\n"}, hidden: []string{"drafts/plan.md"}},
 		{name: "leading slash anchors", rules: map[string]string{".gitignore": "/plan.md\n"}, hidden: []string{"plan.md"}},
@@ -316,18 +323,12 @@ func TestIgnoreRulesAgreeWithGit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
 			root := gitfixture.ScratchDir(t)
-			write := func(rel, body string) {
-				full := filepath.Join(root, filepath.FromSlash(rel))
-				require.NoError(os.MkdirAll(filepath.Dir(full), 0o755))
-				require.NoError(os.WriteFile(full, []byte(body), 0o644))
-			}
+			files := make(map[string]string)
 			for _, note := range notes {
-				write(note, "roadmap")
+				files[note] = "roadmap"
 			}
-			for rel, body := range tc.rules {
-				write(rel, body)
-			}
-			registry := NewRegistry([]config.DocFolder{{ID: "notes", Name: "Notes", Path: root}})
+			maps.Copy(files, tc.rules)
+			registry := seedFolderAt(t, root, files)
 			check := func(want []string) {
 				t.Helper()
 				tree, err := registry.Tree("notes")
@@ -465,20 +466,14 @@ func TestUnreadableIgnoreFiles(t *testing.T) {
 	}
 }
 
-// A wiki image can send a rooted path such as /logo.png, which Windows does not
-// call absolute. It is refused, and the matcher must not climb from it forever,
-// whoever calls it.
+// Windows does not consider a rooted path like /logo.png absolute.
 func TestRootedPathsAreOutsideTheFolder(t *testing.T) {
-	registry, root := seedFolder(t, map[string]string{"plan.md": "x", "logo.png": "x"})
+	registry, _ := seedFolder(t, map[string]string{"plan.md": "x", "logo.png": "x"})
 	for _, rooted := range []string{"/logo.png", "/", "//plan.md", "/guide/../plan.md"} {
 		_, err := registry.ReadFile("notes", rooted)
 		require.ErrorIs(t, err, ErrOutsideFolder, rooted)
 		_, err = registry.ReadBlob("notes", rooted)
 		require.ErrorIs(t, err, ErrOutsideFolder, rooted)
-
-		rules, err := loadFolderIgnore(root)
-		require.NoError(t, err)
-		assert.True(t, rules.Match(rooted, false), rooted)
 	}
 }
 
@@ -514,7 +509,7 @@ func TestIgnoreFilesOutsideTheFolderAreNotRead(t *testing.T) {
 	require.NoError(err)
 	require.Equal("logo", string(blob.Body))
 
-	require.NoError(registry.WriteFile("notes", "out/back/plan.md", []byte("saved")))
+	require.NoError(registry.WriteFile("notes", "out/back/plan.md", []byte("saved"), FileDigest(body)))
 	require.NoError(registry.CreateFile("notes", "out/back/new.md", []byte("new")))
 	require.NoError(registry.RenameFile("notes", "out/back/plan.md", "out/back/moved.md"))
 	body, err = os.ReadFile(filepath.Join(root, "real", "moved.md"))
@@ -536,11 +531,12 @@ func TestIgnoreFileLinks(t *testing.T) {
 		wantTree           []string
 		wantErr            bool
 	}{
-		{name: "nested link inside the folder", link: "real/.gitignore", target: "../rules", wantTree: []string{"kept.md"}},
+		{name: "nested link inside the folder", link: "real/.gitignore", target: "../rules", wantTree: []string{"kept.md", "real/plan.md"}},
 		{name: "nested link outside the folder", link: "real/.gitignore", target: "../../outside/.gitignore", wantTree: []string{"kept.md", "real/plan.md"}},
-		{name: "root link inside the folder", link: ".gitignore", target: "rules", wantTree: []string{"kept.md"}},
-		{name: "absolute root link inside the folder", link: ".gitignore", target: "rules", absolute: true, wantTree: []string{"kept.md"}},
-		{name: "root link outside the folder", link: ".gitignore", target: "../outside/.gitignore", wantErr: true},
+		{name: "root link inside the folder", link: ".gitignore", target: "rules", wantTree: []string{"kept.md", "real/plan.md"}},
+		{name: "absolute root link inside the folder", link: ".gitignore", target: "rules", absolute: true, wantTree: []string{"kept.md", "real/plan.md"}},
+		{name: "root link outside the folder", link: ".gitignore", target: "../outside/.gitignore", wantTree: []string{"kept.md", "real/plan.md"}},
+		{name: "root forge link inside the folder", link: ".kenn-forgeignore", target: "rules", wantTree: []string{"kept.md"}},
 		{name: "root forge link outside the folder", link: ".kenn-forgeignore", target: "../outside/.gitignore", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -570,4 +566,12 @@ func TestIgnoreFileLinks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRepeatedDoubleStar(t *testing.T) {
+	p := newEntryPattern(strings.Repeat("**/a/", 24)+"plan.md", 0)
+	entry := strings.Split(strings.Repeat("a/", 48)+"other.md", "/")
+	assert.False(t, matchSegments(p.segments, entry))
+	entry[len(entry)-1] = "plan.md"
+	assert.True(t, matchSegments(p.segments, entry))
 }

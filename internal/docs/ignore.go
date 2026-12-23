@@ -84,27 +84,30 @@ func (fi *folderIgnore) Match(relPath string, isDir bool) bool {
 	return fi.inside(path.Dir(relPath)).hide(strings.Split(relPath, "/"), isDir)
 }
 
-// inside returns the rules for the entries of the directory dir. A rooted dir is
-// not in the folder, so it is hidden.
+// inside returns the rules for the entries of the directory dir.
 func (fi *folderIgnore) inside(dir string) ignoreScopes {
 	if scopes, ok := fi.dirs[dir]; ok {
 		return scopes
 	}
-	parent := path.Dir(dir)
-	if parent == dir {
+	scopes := fi.inside(path.Dir(dir))
+	parts := strings.Split(dir, "/")
+	if scopes == nil {
 		return nil
 	}
-	scopes := fi.inside(parent)
-	parts := strings.Split(dir, "/")
-	if scopes.hide(parts, true) {
+	last := len(scopes) - 1
+	if scopes[:last].hide(parts, true) {
 		scopes = nil
 	} else {
-		// One unreadable nested file must not hide every note, so skip it.
-		own, _ := readIgnoreFile(fi.root, dir, gitIgnoreFilename)
-		if len(own) > 0 {
-			last := len(scopes) - 1
+		child, _ := scopes[last].Descend(parts, func() ([]gitignore.Pattern, error) {
+			// Skip unreadable nested files so other notes stay visible.
+			own, _ := readIgnoreFile(fi.root, dir, gitIgnoreFilename)
+			return own, nil
+		})
+		if child.Excluded() {
+			scopes = nil
+		} else if child != scopes[last] {
 			scopes = slices.Clone(scopes)
-			scopes[last] = gitignore.NewScope(slices.Concat(scopes[last].Patterns(), own))
+			scopes[last] = child
 		}
 	}
 	fi.dirs[dir] = scopes
@@ -117,7 +120,20 @@ func (fi *folderIgnore) inside(dir string) ignoreScopes {
 // read. os.Root would also refuse cloud placeholders on Windows.
 func readIgnoreFile(root, dir, name string) ([]gitignore.Pattern, error) {
 	rel := path.Join(dir, name)
-	resolved, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if name == gitIgnoreFilename {
+		info, err := os.Lstat(full)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, nil
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(full)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -131,7 +147,7 @@ func readIgnoreFile(root, dir, name string) ([]gitignore.Pattern, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseIgnoreLines(strings.Split(string(body), "\n"), strings.Count(rel, "/")), nil
+	return parseIgnoreLines(strings.Split(strings.TrimPrefix(string(body), "\ufeff"), "\n"), strings.Count(rel, "/")), nil
 }
 
 func parseIgnoreLines(lines []string, depth int) []gitignore.Pattern {
@@ -191,12 +207,27 @@ func (p entryPattern) Match(entry []string, isDir bool) gitignore.MatchResult {
 }
 
 func matchSegments(segments []gitignore.Pattern, entry []string) bool {
-	if len(segments) == 0 || len(entry) == 0 {
-		return len(segments) == len(entry)
+	// Only the latest ** needs another try: it can absorb any extra parts
+	// that an earlier ** could have consumed.
+	i, j := 0, 0
+	star, retry := -1, 0
+	for j < len(entry) {
+		switch {
+		case i < len(segments) && segments[i] == nil:
+			if i == len(segments)-1 {
+				return true // A trailing ** needs at least one remaining part.
+			}
+			star, retry = i, j
+			i++
+		case i < len(segments) && segments[i].Match(entry[j:j+1], true) != gitignore.NoMatch:
+			i++
+			j++
+		case star >= 0:
+			retry++
+			i, j = star+1, retry
+		default:
+			return false
+		}
 	}
-	rest := segments[1:]
-	if segments[0] == nil {
-		return len(rest) == 0 || matchSegments(rest, entry) || matchSegments(segments, entry[1:])
-	}
-	return segments[0].Match(entry[:1], true) != gitignore.NoMatch && matchSegments(rest, entry[1:])
+	return i == len(segments)
 }

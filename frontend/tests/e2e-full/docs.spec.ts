@@ -64,7 +64,9 @@ test.describe("docs workspace", () => {
 
       const outline = page.getByRole("complementary", { name: "Document outline" });
       await expect(outline.getByRole("button", { name: "Roadmap" })).toBeVisible();
-      await expect(outline.getByRole("button", { name: "Architecture" })).toBeVisible();
+      const architecture = outline.getByRole("button", { name: "Architecture" });
+      await architecture.click();
+      await expect(architecture).toHaveClass(/active/);
 
       await page.goto(`${server.info.base_url}/docs?folder=notes&doc=README.md`);
       const wikilink = page.locator('a[data-wikilink="resolved"][data-doc-link="Projects/roadmap.md"]').first();
@@ -179,6 +181,26 @@ test.describe("docs workspace", () => {
       await page.waitForTimeout(300);
       expect(await docScrollTop(page)).toBe(0);
       await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeInViewport();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("outline follows scrolling again after selecting the last heading", async ({ page }) => {
+    const root = await createTallAnchorDocsFixture("Alpha Home");
+    const server = await startIsolatedE2EServer();
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "alpha", name: "Alpha", path: root },
+      });
+      expect(res.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=alpha&doc=README.md`);
+      const outline = page.getByRole("complementary", { name: "Document outline" });
+      await outline.getByRole("button", { name: "Architecture" }).click();
+      await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
+      await expect(outline.locator(".active")).toHaveText("Architecture");
+      await page.locator(".doc-scroll").evaluate((el) => el.scrollTo(0, 0));
+      await expect(outline.locator(".active")).toHaveText("Alpha Home");
     } finally {
       await server.stop();
     }

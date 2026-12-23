@@ -47,7 +47,7 @@
   }: Props = $props();
 
   let container: HTMLDivElement | null = $state(null);
-  let activeId: string | null = $state(null);
+  let anchorScrollTop: number | undefined;
   let ambiguous: { candidates: string[]; anchor?: string } | null = $state(null);
 
   let html = $derived(renderDocsMarkdown(source, options));
@@ -60,8 +60,8 @@
   $effect(() => {
     void html;
     if (!container) return;
-    activeId = headings[0]?.id ?? null;
-    onState?.({ headings, activeId });
+    anchorScrollTop = undefined;
+    onState?.({ headings, activeId: headings[0]?.id ?? null });
     if (typeof IntersectionObserver === "undefined") return;
     const headingElements = container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6");
     const execution = untrack(() =>
@@ -70,10 +70,13 @@
           observeIntersections(
             headingElements,
             (entries) => {
+              // A jump near the end can put an earlier heading in the observer band.
+              // Keep the selected heading until the document moves again.
+              if (anchorScrollTop !== undefined && container?.parentElement?.scrollTop === anchorScrollTop) return;
+              anchorScrollTop = undefined;
               for (const entry of entries) {
                 if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
-                activeId = entry.target.id;
-                onState?.({ headings, activeId });
+                onState?.({ headings, activeId: entry.target.id });
                 return;
               }
             },
@@ -133,7 +136,12 @@
     // Instant scroll — smooth scrolling stalls perceived response on
     // long documents and the heading is already visually targeted, so
     // there's nothing for the animation to communicate.
-    el?.scrollIntoView({ behavior: "auto", block: "start" });
+    if (!el) return;
+    el.scrollIntoView({ behavior: "auto", block: "start" });
+    if (headings.some((heading) => heading.id === el.id)) {
+      anchorScrollTop = container.parentElement?.scrollTop;
+      onState?.({ headings, activeId: el.id });
+    }
   }
 
   function escapeCssIdent(value: string): string {

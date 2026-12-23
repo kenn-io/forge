@@ -1518,6 +1518,9 @@ func (p *Provider) ListMergeRequestReviewThreads(
 			continue
 		}
 		for _, comment := range thread.Comments {
+			if comment.State == "PENDING" {
+				continue
+			}
 			normalized := GithubReviewThreadComment(thread, comment)
 			if normalized.ProviderThreadID == "" || normalized.ProviderCommentID == "" {
 				continue
@@ -1532,7 +1535,10 @@ func GithubReviewThreadComment(
 	thread PullRequestReviewThread,
 	comment PullRequestReviewThreadComment,
 ) platform.MergeRequestReviewThread {
-	createdAt := comment.CreatedAt.UTC()
+	createdAt := comment.PublishedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = comment.CreatedAt.UTC()
+	}
 	updatedAt := comment.UpdatedAt.UTC()
 	if updatedAt.IsZero() {
 		updatedAt = createdAt

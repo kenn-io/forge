@@ -172,18 +172,7 @@ func FingerprintDiffSnapshot(
 	}
 
 	h := sha256.New()
-	writeDiffFingerprintField(h, []byte("kenn-forge-workspace-diff-v1"))
-	writeDiffFingerprintField(h, []byte(current.WorktreePath))
-	writeDiffFingerprintField(h, []byte(current.BaseOID))
-	writeDiffFingerprintField(h, []byte(current.HeadOID))
-	writeDiffFingerprintField(h, []byte(current.Base))
-	writeDiffFingerprintField(h, []byte(current.MergeTargetBranch))
-	if current.HideWhitespace {
-		writeDiffFingerprintField(h, []byte{1})
-	} else {
-		writeDiffFingerprintField(h, []byte{0})
-	}
-	if err := fingerprintRepositoryAttributes(ctx, h, current.WorktreePath); err != nil {
+	if err := fingerprintDiffSpec(ctx, h, current); err != nil {
 		span.RecordError(err)
 		return "", err
 	}
@@ -284,6 +273,26 @@ func FingerprintDiffSnapshot(
 		attribute.Int64("workspace.diff.fingerprint_bytes_read", bytesRead),
 	)
 	return DiffFingerprint(hex.EncodeToString(h.Sum(nil))), nil
+}
+
+func fingerprintDiffSpec(ctx context.Context, h hash.Hash, current ResolvedDiffSnapshotSpec) error {
+	head, err := worktreeGitOutput(ctx, current.WorktreePath, "rev-parse", "--symbolic-full-name", "HEAD")
+	if err != nil {
+		return fmt.Errorf("resolve symbolic HEAD: %w", err)
+	}
+	writeDiffFingerprintField(h, []byte("kenn-forge-workspace-diff-v1"))
+	writeDiffFingerprintField(h, []byte(current.WorktreePath))
+	writeDiffFingerprintField(h, []byte(current.BaseOID))
+	writeDiffFingerprintField(h, []byte(current.HeadOID))
+	writeDiffFingerprintField(h, head)
+	writeDiffFingerprintField(h, []byte(current.Base))
+	writeDiffFingerprintField(h, []byte(current.MergeTargetBranch))
+	if current.HideWhitespace {
+		writeDiffFingerprintField(h, []byte{1})
+	} else {
+		writeDiffFingerprintField(h, []byte{0})
+	}
+	return fingerprintRepositoryAttributes(ctx, h, current.WorktreePath)
 }
 
 func fingerprintRepositoryAttributes(

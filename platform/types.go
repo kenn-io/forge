@@ -95,6 +95,7 @@ type RepositoryMergeSettings struct {
 }
 
 type MergeRequest struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -159,6 +160,7 @@ type MergeRequest struct {
 }
 
 type Issue struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -192,6 +194,7 @@ type Label struct {
 }
 
 type MergeRequestEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -214,6 +217,7 @@ type MergeRequestEvent struct {
 }
 
 type IssueEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -389,6 +393,7 @@ func (e *DiffReviewPublishPartialError) Unwrap() error {
 }
 
 type MergeRequestReviewThread struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	MergeRequestNumber int
 	ProviderThreadID   string

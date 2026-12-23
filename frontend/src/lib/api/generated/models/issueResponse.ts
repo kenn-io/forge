@@ -9,6 +9,7 @@ export interface IssueResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   Author: string;
+  AuthorAccountID?: string;
   Body: string;
   /** @nullable */
   ClosedAt: string | null;

@@ -470,6 +470,10 @@ components:
           items:
             type: string
           type: array
+        display_names:
+          additionalProperties:
+            type: string
+          type: object
         use_workspace_activity_for_recency:
           type: boolean
       required:
@@ -1869,7 +1873,7 @@ components:
       additionalProperties: false
       properties:
         branch:
-          description: Current local branch. Omitted for detached HEAD or unavailable observations.
+          description: Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
           type: string
         head:
           type: string
@@ -2664,6 +2668,17 @@ components:
         - status
         - pending_checks
       type: object
+    DeferredMergeFailure:
+      additionalProperties: false
+      properties:
+        head_sha:
+          type: string
+        message:
+          type: string
+      required:
+        - head_sha
+        - message
+      type: object
     DependencyCapabilities:
       additionalProperties: false
       properties:
@@ -3152,9 +3167,12 @@ components:
           type: string
         rel_path:
           type: string
+        valid_utf8:
+          type: boolean
       required:
         - rel_path
         - content
+        - valid_utf8
         - digest
       type: object
     DocsRenameFileInputBody:
@@ -3886,6 +3904,8 @@ components:
         id:
           type: string
         item_author:
+          type: string
+        item_author_display_name:
           type: string
         item_last_activity_at:
           type: string
@@ -4983,6 +5003,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorAccountID:
           type: string
         Body:
           type: string
@@ -6546,6 +6568,8 @@ components:
           items:
             $ref: "#/components/schemas/CICheck"
           type: array
+        deferred_merge_failure:
+          $ref: "#/components/schemas/DeferredMergeFailure"
         deferred_merge_pending:
           type: boolean
         detail_fetched_at:
@@ -6631,6 +6655,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorDisplayName:
           type: string
         Body:
           type: string
@@ -14255,6 +14281,9 @@ components:
           type: string
         tmux_working:
           type: boolean
+        workspace_branch:
+          description: Branch Forge checked out when it created the workspace, when recorded.
+          type: string
         worktree_dirty:
           description: True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes.
           type: boolean

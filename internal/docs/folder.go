@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/kit/atomicfile"
@@ -451,10 +452,7 @@ func relPath(root, target string) string {
 // rules, so `?path=.git/...` and binary blobs aren't readable through
 // this API.
 func (r *Registry) ReadFile(folderID, relPath string) ([]byte, error) {
-	if err := r.checkIgnored(folderID, relPath); err != nil {
-		return nil, err
-	}
-	resolved, err := r.resolve(folderID, relPath)
+	resolved, err := r.resolveVisible(folderID, relPath)
 	if err != nil {
 		return nil, err
 	}
@@ -471,25 +469,34 @@ func readMarkdown(resolved string) ([]byte, error) {
 	return os.ReadFile(resolved)
 }
 
-// checkIgnored looks up the folder, compiles its ignore matcher, and
-// returns ErrOutsideFolder if relPath matches. Used by every read /
-// write / rename / delete entry point so a stale URL to an ignored
-// file gets the same 404 as the tree's hidden state - and so a
-// future write can't resurrect content under an ignored path.
-func (r *Registry) checkIgnored(folderID, rel string) error {
+// resolveVisible returns ErrOutsideFolder when the folder hides rel. Used by
+// every read / write / rename / delete entry point so a stale URL to an ignored
+// file gets the same 404 as the tree's hidden state - and so a future write
+// can't resurrect content under an ignored path. Containment comes first:
+// no ignore file is read along a path that leaves the folder.
+func (r *Registry) resolveVisible(folderID, rel string) (string, error) {
+	resolved, err := r.resolve(folderID, rel)
+	if err != nil {
+		return "", err
+	}
 	v, err := r.Lookup(folderID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	ig, err := loadFolderIgnore(v.Path)
 	if err != nil {
-		return err
+		return "", err
 	}
-	clean := filepath.ToSlash(filepath.Clean(rel))
-	if ig.Match(clean, false) || ig.Match(clean, true) {
-		return ErrOutsideFolder
+	clean := filepath.Clean(rel)
+	// The tree lists a link to a directory as a file, so this does not follow it.
+	isDir := false
+	if info, err := os.Lstat(filepath.Join(v.Path, clean)); err == nil {
+		isDir = info.IsDir()
 	}
-	return nil
+	if ig.Match(filepath.ToSlash(clean), isDir) {
+		return "", ErrOutsideFolder
+	}
+	return resolved, nil
 }
 
 // Blob is the content + content-type for an image served through the
@@ -505,10 +512,7 @@ type Blob struct {
 // The extension check runs on the resolved path so an in-folder symlink
 // pointing at a non-image (e.g. a script) is also refused.
 func (r *Registry) ReadBlob(folderID, relPath string) (Blob, error) {
-	if err := r.checkIgnored(folderID, relPath); err != nil {
-		return Blob{}, err
-	}
-	resolved, err := r.resolve(folderID, relPath)
+	resolved, err := r.resolveVisible(folderID, relPath)
 	if err != nil {
 		return Blob{}, err
 	}
@@ -527,6 +531,9 @@ func (r *Registry) ReadBlob(folderID, relPath string) (Blob, error) {
 	return Blob{ContentType: mime, Body: body}, nil
 }
 
+// ErrInvalidUTF8 prevents saving a lossy preview over the original file.
+var ErrInvalidUTF8 = errors.New("file contains invalid UTF-8")
+
 // ErrFileChanged indicates that the edited file changed or disappeared.
 var ErrFileChanged = errors.New("file changed on disk")
 
@@ -539,10 +546,7 @@ func FileDigest(content []byte) string {
 func (r *Registry) WriteFile(folderID, relPath string, content []byte, baseDigest string) error {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
-	if err := r.checkIgnored(folderID, relPath); err != nil {
-		return err
-	}
-	resolved, err := r.resolve(folderID, relPath)
+	resolved, err := r.resolveVisible(folderID, relPath)
 	if err != nil {
 		return err
 	}
@@ -556,6 +560,10 @@ func (r *Registry) WriteFile(folderID, relPath string, content []byte, baseDiges
 	if FileDigest(current) != baseDigest {
 		return ErrFileChanged
 	}
+	// The editor received replacement characters for any invalid bytes.
+	if !utf8.Valid(current) {
+		return ErrInvalidUTF8
+	}
 	return ignorePublished(atomicfile.WriteFile(resolved, content,
 		atomicfile.WithPerm(0o644), atomicfile.WithPreserveMode()))
 }
@@ -568,10 +576,7 @@ func (r *Registry) WriteFile(folderID, relPath string, content []byte, baseDiges
 // so the kernel enforces no-overwrite and readers never see a partially
 // written file.
 func (r *Registry) CreateFile(folderID, relPath string, content []byte) error {
-	if err := r.checkIgnored(folderID, relPath); err != nil {
-		return err
-	}
-	resolved, err := r.resolve(folderID, relPath)
+	resolved, err := r.resolveVisible(folderID, relPath)
 	if err != nil {
 		return err
 	}
@@ -597,7 +602,8 @@ func (r *Registry) CreateFile(folderID, relPath string, content []byte) error {
 // outside-folder, and ignored-dir paths so the API can't be used to
 // drop arbitrary files in the user's home directory.
 func (r *Registry) DeleteFile(folderID, relPath string) error {
-	if err := r.checkIgnored(folderID, relPath); err != nil {
+	resolved, err := r.resolveVisible(folderID, relPath)
+	if err != nil {
 		return err
 	}
 	lexical, err := r.lexicalPath(folderID, relPath)
@@ -605,10 +611,6 @@ func (r *Registry) DeleteFile(folderID, relPath string) error {
 		return err
 	}
 	if err := ensureMarkdown(lexical); err != nil {
-		return err
-	}
-	resolved, err := r.resolve(folderID, relPath)
-	if err != nil {
 		return err
 	}
 	if err := ensureRegularFile(resolved); err != nil {
@@ -627,10 +629,12 @@ func (r *Registry) DeleteFile(folderID, relPath string) error {
 // The rename itself refuses an existing destination atomically, so a
 // file created concurrently by another process is never replaced.
 func (r *Registry) RenameFile(folderID, from, to string) error {
-	if err := r.checkIgnored(folderID, from); err != nil {
+	srcResolved, err := r.resolveVisible(folderID, from)
+	if err != nil {
 		return err
 	}
-	if err := r.checkIgnored(folderID, to); err != nil {
+	dstResolved, err := r.resolveVisible(folderID, to)
+	if err != nil {
 		return err
 	}
 	srcLexical, err := r.lexicalPath(folderID, from)
@@ -638,10 +642,6 @@ func (r *Registry) RenameFile(folderID, from, to string) error {
 		return err
 	}
 	if err := ensureMarkdown(srcLexical); err != nil {
-		return err
-	}
-	srcResolved, err := r.resolve(folderID, from)
-	if err != nil {
 		return err
 	}
 	if err := ensureRegularFile(srcResolved); err != nil {
@@ -652,10 +652,6 @@ func (r *Registry) RenameFile(folderID, from, to string) error {
 		return err
 	}
 	if err := ensureMarkdown(dstLexical); err != nil {
-		return err
-	}
-	dstResolved, err := r.resolve(folderID, to)
-	if err != nil {
 		return err
 	}
 	if srcLexical == dstLexical {
@@ -766,7 +762,8 @@ func cleanRelativePath(relPath string) (string, error) {
 	if clean == "." || clean == "" {
 		return "", errors.New("empty path")
 	}
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	// IsLocal, unlike IsAbs, also refuses a rooted path without a drive on Windows.
+	if !filepath.IsLocal(clean) {
 		return "", ErrOutsideFolder
 	}
 	return clean, nil

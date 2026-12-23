@@ -8,4 +8,5 @@ export interface DocsReadFileOutputBody {
   content: string;
   digest: string;
   rel_path: string;
+  valid_utf8: boolean;
 }

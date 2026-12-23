@@ -3,6 +3,7 @@ package accesstest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -32,6 +33,20 @@ func setupHostCheckServer(t *testing.T, opts authapi.HostCheckOptions) *server.S
 	t.Helper()
 
 	return setupHostCheckServerWithToken(t, opts, "")
+}
+
+// hostCheckServers builds one server for each distinct set of options. The host
+// check depends only on those options and the request, so cases can share.
+func hostCheckServers(t *testing.T) func(authapi.HostCheckOptions) *server.Server {
+	t.Helper()
+	servers := make(map[string]*server.Server)
+	return func(opts authapi.HostCheckOptions) *server.Server {
+		key := fmt.Sprintf("%+v", opts)
+		if servers[key] == nil {
+			servers[key] = setupHostCheckServer(t, opts)
+		}
+		return servers[key]
+	}
 }
 
 func setupHostCheckServerWithToken(
@@ -192,9 +207,10 @@ func TestHostCheckBackendHost(t *testing.T) {
 			host:    "attacker.example:8091", status: http.StatusForbidden,
 		},
 	}
+	serverFor := hostCheckServers(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := setupHostCheckServer(t, authapi.HostCheckOptions{
+			srv := serverFor(authapi.HostCheckOptions{
 				Bind:    serverfake.BindLoopback8091(),
 				Allowed: tc.allowed,
 			})
@@ -355,9 +371,10 @@ func TestHostCheckForwardedHost(t *testing.T) {
 			status:            http.StatusForbidden,
 		},
 	}
+	serverFor := hostCheckServers(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := setupHostCheckServer(t, authapi.HostCheckOptions{
+			srv := serverFor(authapi.HostCheckOptions{
 				Bind:              serverfake.BindLoopback8091(),
 				Allowed:           tc.allowed,
 				TrustReverseProxy: tc.trustReverseProxy,

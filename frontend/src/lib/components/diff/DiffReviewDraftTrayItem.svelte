@@ -77,7 +77,7 @@
   }
 
   function draftDirty(body: string): boolean {
-    return body.trim() !== comment.body;
+    return body !== comment.body;
   }
 
   function reportEditState(active: boolean, body = draftBody): void {
@@ -113,15 +113,14 @@
   }
 
   function saveEdit(): void {
-    const nextBody = draftBody.trim();
-    if (!nextBody || saveDisabled) return;
-    if (nextBody === comment.body) {
+    if (saveDisabled) return;
+    if (draftBody === comment.body) {
       editing = false;
       reportEditState(false);
       return;
     }
     saving = true;
-    onsave(comment, nextBody, {
+    onsave(comment, draftBody, {
       onSuccess: () => {
         editing = false;
         reportEditState(false);

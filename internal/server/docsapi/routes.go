@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
@@ -130,7 +131,9 @@ type docsReadFileOutput struct {
 	Body struct {
 		RelPath string `json:"rel_path"`
 		Content string `json:"content"`
-		Digest  string `json:"digest"`
+		// ValidUTF8 is false when Content lost bytes to replacement characters.
+		ValidUTF8 bool   `json:"valid_utf8"`
+		Digest    string `json:"digest"`
 	}
 }
 
@@ -607,7 +610,7 @@ func (s *Handler) readDocsFile(_ context.Context, in *docsFolderPathInput) (*doc
 	}
 	out := &docsReadFileOutput{}
 	out.Body.RelPath = in.Path
-	out.Body.Content = string(body)
+	out.Body.Content, out.Body.ValidUTF8 = string(body), utf8.Valid(body)
 	out.Body.Digest = docs.FileDigest(body)
 	return out, nil
 }
@@ -760,6 +763,8 @@ func docsRegistryProblem(err error) huma.StatusError {
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "conflict"})
 	case errors.Is(err, docs.ErrAlreadyExists):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "alreadyExists"})
+	case errors.Is(err, docs.ErrInvalidUTF8):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "invalidUTF8"})
 	case errors.Is(err, os.ErrNotExist):
 		return httpapi.NotFound(httpapi.CodeNotFound, err.Error(), map[string]any{"reason": "notFound"})
 	default:

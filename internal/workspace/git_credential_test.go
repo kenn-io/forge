@@ -115,6 +115,7 @@ func TestGitCredentialServesOnlyItsOwnRepository(t *testing.T) {
 }
 
 func TestAgentLaunchAddsGitCredentialHelperToExistingWorkspace(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	mgr, ws, bare := gitCredentialFixture(t, false, nil)
@@ -135,6 +136,7 @@ func TestAgentLaunchAddsGitCredentialHelperToExistingWorkspace(t *testing.T) {
 // Forge's setting in the user's checkout would fail the checks that retry and
 // PR refresh run on it, so such a workspace gets neither setting nor token.
 func TestLocalCheckoutWorkspaceGetsNoGitCredential(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	mgr, ws, base := gitCredentialFixture(t, true, nil)
@@ -156,6 +158,7 @@ func TestLocalCheckoutWorkspaceGetsNoGitCredential(t *testing.T) {
 }
 
 func TestAgentLaunchLeavesForkWorkspaceGitSettingsAlone(t *testing.T) {
+	t.Parallel()
 	fork := "https://github.com/forker/widget.git"
 	mgr, ws, _ := gitCredentialFixture(t, false, func(ws *db.Workspace) { ws.MRHeadRepo = &fork })
 

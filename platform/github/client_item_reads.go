@@ -213,6 +213,8 @@ func githubReviewThreadCommentFromGraphQL(
 		URL:               comment.URL,
 		IsMinimized:       comment.IsMinimized,
 		MinimizedReason:   comment.MinimizedReason,
+		State:             comment.State,
+		PublishedAt:       comment.PublishedAt,
 		CreatedAt:         comment.CreatedAt,
 		UpdatedAt:         comment.UpdatedAt,
 	}

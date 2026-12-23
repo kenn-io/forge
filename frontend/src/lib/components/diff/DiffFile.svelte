@@ -11,6 +11,7 @@
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import { STORES_KEY, getStores } from "../../context.js";
+  import { readPRDraft, readPRLineDraft, takePRDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
   import DiffInlineCommentComposer from "./DiffInlineCommentComposer.svelte";
   import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineComment.svelte";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
@@ -27,6 +28,7 @@
     type ReviewThreadCardPlacement,
   } from "./review-thread-context.js";
   import PierreFileDiff from "./PierreFileDiff.svelte";
+  import { estimatedDiffHeight } from "./pierre-diff.js";
 
   const stores = getStores();
   const diffStore = stores.diff;
@@ -49,6 +51,7 @@
     reviewEnabled?: boolean;
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    lineDraftKey?: string | undefined;
     nativeMultilineRanges?: boolean;
     reviewThreads?: ReviewThread[];
     virtualizer?: Virtualizer | undefined;
@@ -70,6 +73,7 @@
     reviewEnabled = false,
     canReplyToThreads = false,
     diffHeadSHA = undefined,
+    lineDraftKey = undefined,
     nativeMultilineRanges = false,
     reviewThreads = [],
     virtualizer,
@@ -105,6 +109,9 @@
   // fires synchronously for on-screen files.
   let fileEl: HTMLDivElement | undefined = $state();
   let inViewport = $state(false);
+  // A far file is an empty box until it first comes near. Once built it stays,
+  // so expanded context and open composers survive scrolling away.
+  let nearOnce = $state(false);
   type MountedAnnotation = {
     component?: object;
     execution?: AppExecution<void, never>;
@@ -133,6 +140,8 @@
   let composerRange = $state<DiffReviewLineRange | null>(null);
   let composerBody = $state("");
   let suppressNextPierreSelection = false;
+  // Only a composer opened by "+" takes focus, not a restored one.
+  let composerTakesFocus = false;
   const selectableLineRefs = $derived.by(() => ({
     left: selectableLines("left"),
     right: selectableLines("right"),
@@ -191,13 +200,17 @@
     // is not provided — treat the file as visible so rendering still runs.
     if (typeof IntersectionObserver === "undefined") {
       inViewport = true;
+      nearOnce = true;
     } else if (fileEl) {
       const root = fileEl.closest(".kit-scrollbox__viewport");
       visibilityExecution = runtime.runCommand(
         Effect.scoped(
           observeIntersection(
             fileEl,
-            (entries) => { inViewport = entries[0]!.isIntersecting; },
+            (entries) => {
+              inViewport = entries[0]!.isIntersecting;
+              if (inViewport) nearOnce = true;
+            },
             { root, rootMargin: "600px 0px" },
           ).pipe(Effect.andThen(Effect.never)),
         ),
@@ -400,6 +413,10 @@
     ].join(":");
   }
 
+  function lineTextKey(range: DiffReviewLineRange): string | undefined {
+    return lineDraftKey && `${lineDraftKey}:${rangeKey(range)}`;
+  }
+
   function selectedLinesFor(start: ReviewLineRef, end: ReviewLineRef): SelectedLineRange {
     return {
       start: start.line,
@@ -440,17 +457,16 @@
       return;
     }
     if (!selection) {
-      closeComposer();
+      hideComposer();
       return;
     }
     const normalized = normalizedSelection(selection);
     if (!normalized) {
-      closeComposer();
+      hideComposer();
       return;
     }
     if (composerRange && rangeKey(composerRange) !== rangeKey(normalized.range)) {
       composerRange = null;
-      composerBody = "";
     }
     selectedRange = normalized.selected;
   }
@@ -458,24 +474,25 @@
   function handlePierreGutterUtility(selection: SelectedLineRange): void {
     const normalized = normalizedSelection(selection);
     if (!normalized) {
-      closeComposer();
+      hideComposer();
       return;
     }
     if (composerRange && rangeKey(composerRange) === rangeKey(normalized.range)) {
-      closeComposer();
+      hideComposer();
       suppressNextPierreSelection = true;
       return;
     }
     selectedRange = normalized.selected;
-    composerBody = "";
+    composerBody = readPRDraft(lineTextKey(normalized.range)) ?? "";
+    composerTakesFocus = true;
     composerRange = normalized.range;
   }
 
-  function commentSide(comment: DiffReviewDraftComment): ReviewSide {
+  function commentSide(comment: DiffReviewLineRange): ReviewSide {
     return reviewSideFromValue(comment.side);
   }
 
-  function selectedRangeForDraftComment(comment: DiffReviewDraftComment): SelectedLineRange | null {
+  function selectedRangeForDraftComment(comment: DiffReviewLineRange): SelectedLineRange | null {
     if (comment.line_type === "file") return null;
     if (reviewThreadSnapshotState(comment, diffHeadSHA) === "stale") return null;
     const endSide = commentSide(comment);
@@ -543,21 +560,39 @@
           },
           context,
         })
-        : mount(DiffInlineCommentComposer, {
-          target,
-          props: {
-            runtime,
-            range: metadata.range,
-            body: composerBody,
-            onbodychange: (body) => {
-              if (composerRange && rangeKey(composerRange) === rangeKey(metadata.range)) {
-                composerBody = body;
-              }
-            },
-            onclose: closeComposer,
-          },
-          context,
-        });
+        : mountComposer(target, context, metadata.range);
+  }
+
+  function mountComposer(
+    target: HTMLElement,
+    context: Map<unknown, unknown>,
+    range: DiffReviewLineRange,
+  ): object {
+    // A save can finish after this file has unmounted, so keep the keys it started with.
+    const fileKey = lineDraftKey;
+    const draftKey = lineTextKey(range);
+    return mount(DiffInlineCommentComposer, {
+      target,
+      props: {
+        runtime,
+        range,
+        body: composerBody,
+        draftKey,
+        takeFocus: composerTakesFocus,
+        onbodychange: (body: string) => {
+          if (composerRange && rangeKey(composerRange) === rangeKey(range)) {
+            composerBody = body;
+            writePRLineDraft(fileKey, draftKey, { range, body });
+          }
+        },
+        onclose: () => discardComposer(draftKey),
+        onsaved: () => {
+          // The reader may have opened another line while this one was saving.
+          if (composerRange && rangeKey(composerRange) === rangeKey(range)) closeSavedComposer();
+        },
+      },
+      context,
+    });
   }
 
   function renderUnknownAnnotation(annotation: DiffLineAnnotation<unknown>): HTMLElement {
@@ -590,10 +625,20 @@
     detailStore.replyToDiscussion(owner, name, number, thread.id, body, callbacks);
   }
 
-  function closeComposer(): void {
+  // Keeps the unsent text; only Cancel or a saved comment discards it.
+  function hideComposer(): void {
     composerRange = null;
-    composerBody = "";
     selectedRange = null;
+  }
+
+  function closeSavedComposer(): void {
+    composerBody = "";
+    hideComposer();
+  }
+
+  function discardComposer(draftKey: string | undefined): void {
+    takePRDraft(draftKey);
+    closeSavedComposer();
   }
 
   // Tracked here and not in the composer, which unmounts while its text is kept,
@@ -604,13 +649,17 @@
   let reviewContextKey = "";
   $effect(() => {
     const nextKey = reviewEnabled && diffHeadSHA
-      ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}`
+      ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}:${lineDraftKey ?? ""}`
       : "";
     if (nextKey !== reviewContextKey) {
       reviewContextKey = nextKey;
-      composerRange = null;
-      composerBody = "";
-      selectedRange = null;
+      const saved = nextKey ? readPRLineDraft(lineDraftKey, lineTextKey) : undefined;
+      // Text from an earlier commit waits for the next "+".
+      const current = saved && reviewThreadSnapshotState(saved.range, diffHeadSHA) !== "stale" ? saved : undefined;
+      composerTakesFocus = false;
+      composerRange = current?.range ?? null;
+      composerBody = current?.body ?? "";
+      selectedRange = current ? selectedRangeForDraftComment(current.range) : null;
     }
   });
 
@@ -679,7 +728,8 @@
     </span>
   </div>
   {#if !collapsed}
-    <div class="file-content" {@attach overlayScrollbars({ axis: "x" })}>
+    <!-- A far file is off screen, so it skips scrollbar setup. -->
+    <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
       {#if showRichPreview}
         {#key richPreviewKey}
           <DiffRichPreview
@@ -706,26 +756,30 @@
         {#if file.is_binary}
           <div class="binary-notice">Binary file changed</div>
         {:else}
-          {#key textDiffKey}
-            <PierreFileDiff
-              {file}
-              active={inViewport}
-              {contextPrefetchIdentity}
-              {viewMode}
-              {wordWrap}
-              {tabWidth}
-              loadFileContext={contextExpansionEnabled ? loadDiffContext : undefined}
-              lineAnnotations={pierreLineAnnotations}
-              transientLineAnnotation={pierreComposerAnnotation}
-              selectedRange={selectedRange}
-              selectedRanges={draftSelectedRanges}
-              enableLineSelection={reviewEnabled && !!diffHeadSHA}
-              onLineSelected={handlePierreSelection}
-              onGutterUtilityClick={handlePierreGutterUtility}
-              renderAnnotation={renderUnknownAnnotation}
-              {virtualizer}
-            />
-          {/key}
+          <div class="text-diff" style:min-height={`${estimatedDiffHeight(file, viewMode)}px`}>
+            {#if nearOnce}
+              {#key textDiffKey}
+                <PierreFileDiff
+                  {file}
+                  active={inViewport}
+                  {contextPrefetchIdentity}
+                  {viewMode}
+                  {wordWrap}
+                  {tabWidth}
+                  loadFileContext={contextExpansionEnabled ? loadDiffContext : undefined}
+                  lineAnnotations={pierreLineAnnotations}
+                  transientLineAnnotation={pierreComposerAnnotation}
+                  selectedRange={selectedRange}
+                  selectedRanges={draftSelectedRanges}
+                  enableLineSelection={reviewEnabled && !!diffHeadSHA}
+                  onLineSelected={handlePierreSelection}
+                  onGutterUtilityClick={handlePierreGutterUtility}
+                  renderAnnotation={renderUnknownAnnotation}
+                  {virtualizer}
+                />
+              {/key}
+            {/if}
+          </div>
         {/if}
         {#each detachedReviewThreads as thread (thread.id)}
           <DiffReviewThreadInlineComment

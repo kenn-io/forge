@@ -31,6 +31,7 @@ func touchGitFile(t *testing.T, path string) {
 }
 
 func TestWorktreeGitFingerprintTracksHeadIndexAndRefs(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	dir := t.TempDir()
@@ -65,6 +66,7 @@ func TestWorktreeGitFingerprintTracksHeadIndexAndRefs(t *testing.T) {
 }
 
 func TestWorktreeGitFingerprintFollowsLinkedWorktreeCommonDir(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	primary := filepath.Join(t.TempDir(), "primary")

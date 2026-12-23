@@ -1342,11 +1342,7 @@
     if (staleIssue || !currentCapabilities().state_mutation || contentGate.unavailable) return;
     const detail = issues.getIssueDetail();
     if (!detail || detail.issue.Body !== dragSourceBody) return;
-    let target = to;
-    if (from < to && side === "before") target = to - 1;
-    else if (from > to && side === "after") target = to + 1;
-    if (target === from) return;
-    const newBody = moveTaskListItem(detail.issue.Body, from, target);
+    const newBody = moveTaskListItem(detail.issue.Body, from, to, side);
     if (newBody === detail.issue.Body) return;
     issues.setLocalIssueBody(
       provider, platformHost, owner, name, number, newBody,

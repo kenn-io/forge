@@ -184,7 +184,7 @@ export function createMockDocsBackend(options: MockDocsBackendOptions = {}): Doc
       if (typeof content !== "string") {
         throw makeError(415, "unsupported_extension", `not text: ${relPath}`);
       }
-      return { content, digest: mockDigest(content) };
+      return { content, digest: mockDigest(content), valid_utf8: true };
     },
     async writeFile(folderID, relPath, content, baseDigest) {
       const folder = findFolder(folderID);

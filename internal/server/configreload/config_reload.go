@@ -1065,6 +1065,17 @@ func (s *Handlers) scheduleReloadPauseRetry(until time.Time) {
 	s.RunBackground(s.retryReposAfterPause)
 }
 
+// RunPauseRetryNowForTesting fires the scheduled retry and returns the time it
+// was due. The time is zero when no retry is scheduled.
+func (s *Handlers) RunPauseRetryNowForTesting() time.Time {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if !s.retryAt.IsZero() {
+		s.retryTimer.Reset(0)
+	}
+	return s.retryAt
+}
+
 func (s *Handlers) retryReposAfterPause(ctx context.Context) {
 	s.retryMu.Lock()
 	timer := s.retryTimer

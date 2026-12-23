@@ -67,43 +67,28 @@ func listSearchCondition(alias, search string) (string, []any) {
 	if query.Empty() {
 		return "", nil
 	}
-	labelCondition := ""
+	itemLabels := ""
 	switch alias {
 	case "p":
-		labelCondition = fmt.Sprintf(
-			` OR EXISTS (
-				SELECT 1
-				FROM forge_merge_request_labels mrl
-				JOIN forge_labels l ON l.id = mrl.label_id
-				WHERE mrl.merge_request_id = %s.id AND l.name LIKE ?
-			)`,
-			alias,
-		)
+		itemLabels = "forge_merge_request_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.merge_request_id"
 	case "i":
-		labelCondition = fmt.Sprintf(
-			` OR EXISTS (
-				SELECT 1
-				FROM forge_issue_labels il
-				JOIN forge_labels l ON l.id = il.label_id
-				WHERE il.issue_id = %s.id AND l.name LIKE ?
-			)`,
-			alias,
-		)
+		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
-	termCondition := fmt.Sprintf(
-		"('#' || %s.number || ' ' || %s.title) LIKE ? OR %s.author LIKE ? OR r.repo_path LIKE ? OR r.owner LIKE ? OR r.name LIKE ?%s",
-		alias, alias, alias, labelCondition,
-	)
 	argsPerTerm := 5
-	if labelCondition != "" {
+	if itemLabels != "" {
 		argsPerTerm++
+	}
+	termCondition := func(contains textContains) string {
+		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".author", "r.repo_path", "r.owner", "r.name")
+		if itemLabels != "" {
+			cond += " OR EXISTS (SELECT 1 FROM " + itemLabels + " = " + alias + ".id AND " + contains("l.name") + ")"
+		}
+		return cond
 	}
 	var conds []string
 	var args []any
 	textQuery := SearchQuery{Include: query.Include, Exclude: query.Exclude}
-	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm, func(term string) string {
-		return "%" + term + "%"
-	}); textCond != "" {
+	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm); textCond != "" {
 		conds = append(conds, textCond)
 		args = append(args, textArgs...)
 	}

@@ -260,6 +260,43 @@ func BenchmarkHotReads(b *testing.B) {
 	}
 }
 
+// BenchmarkTextSearch measures searches that read every row. An accented term
+// needs Unicode case folding, which SQLite cannot do by itself. "plain" is a
+// store where 1% of the titles have accents; "accented" has them in every title
+// and comment.
+func BenchmarkTextSearch(b *testing.B) {
+	path := seedHotReadDatabase(b, 1, 5000, 4)
+	d, err := Open(path)
+	require.NoError(b, err)
+	b.Cleanup(func() { require.NoError(b, d.Close()) })
+	ctx := b.Context()
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, text := range []struct{ name, update string }{
+		{name: "plain", update: `UPDATE forge_merge_requests SET title = 'Repair CAFÉ export' WHERE number % 100 = 0`},
+		{name: "accented", update: `UPDATE forge_merge_requests SET title = 'Réparer ' || title;
+			UPDATE forge_mr_events SET body = 'Réparé: ' || body`},
+	} {
+		_, err := d.WriteDB().ExecContext(ctx, text.update)
+		require.NoError(b, err)
+		for _, term := range []string{"zzzz", "café"} {
+			b.Run(text.name+"/pulls/"+term, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "all", Search: term, Limit: 50})
+					require.NoError(b, err)
+				}
+			})
+			b.Run(text.name+"/activity/"+term, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := d.ListActivity(ctx, ListActivityOpts{Search: term, Since: &since, Limit: 50})
+					require.NoError(b, err)
+				}
+			})
+		}
+	}
+}
+
 // BenchmarkActivityInvolvesMeHotPullRequest compares the same event count on
 // one busy pull request and across many pull requests for an uninvolved viewer.
 func BenchmarkActivityInvolvesMeHotPullRequest(b *testing.B) {

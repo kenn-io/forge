@@ -370,7 +370,7 @@ func TestGitdirReaderOverlaysWorktreeConfig(t *testing.T) {
 // outer acquisition around guarded commands, which stalls until the git
 // timeout whenever the limiter is at capacity.
 func TestGitdirReaderRepairsUpstreamWithOneLimiterSlot(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it replaces the subprocess limit of the whole process.
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
 	runWorkspaceTestGit(t, fixture.clone, "checkout", "-b", "scratch")

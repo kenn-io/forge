@@ -43,18 +43,14 @@ func TestBitbucketNames(t *testing.T) {
 	require.Equal(t, "Bob Stone", summary.RecentIssues[0].Author)
 	require.NoError(t, d.UpsertNotifications(ctx, []Notification{closeoutNotification("123", "issue", 1, &id, baseTime())}))
 	for _, term := range []string{"{one}", "{cat}"} {
-		t.Run(term, func(t *testing.T) {
-			events, err := d.ListActivity(ctx, ListActivityOpts{Search: term, Limit: 10})
-			require.NoError(t, err)
-			require.NotEmpty(t, events)
-		})
+		events, err := d.ListActivity(ctx, ListActivityOpts{Search: term, Limit: 10})
+		require.NoError(t, err, term)
+		require.NotEmpty(t, events, term)
 	}
 	for _, term := range []string{"Ann Cat", "Ann mention", "{one}", "Ann {cat}"} {
-		t.Run("subject "+term, func(t *testing.T) {
-			rows, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Search: term, SearchEventOpts: &ListActivityOpts{}, Limit: 10})
-			require.NoError(t, err, term)
-			require.Len(t, rows, 1, term)
-		})
+		rows, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Search: term, SearchEventOpts: &ListActivityOpts{}, Limit: 10})
+		require.NoError(t, err, term)
+		require.Len(t, rows, 1, term)
 	}
 	assigned, err := d.ListActivity(ctx, ListActivityOpts{Search: "Ann", Limit: 10})
 	require.NoError(t, err)

@@ -1164,10 +1164,9 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 			writeJSON(w, `[{"id":3001,"iid":11,"project_id":77,"title":"Fix issue one","web_url":"https://gitlab.example.com/acme/tools/-/merge_requests/11","references":{"full":"acme/tools!11"},"updated_at":"2026-04-02T11:00:00Z"}]`)
 		case "/api/v4/projects/42/releases":
 			assert.Equal("3", r.URL.Query().Get("per_page"))
-			if releaseRequests.Add(1) == 1 {
-				w.Header().Set("X-Next-Page", "2")
-			}
-			writeJSON(w, `[{"tag_name": "v1.0.0", "name": "One", "released_at": "2026-04-03T10:00:00Z", "created_at": "2026-04-03T09:00:00Z", "commit": {"id": "abc"}}]`)
+			releaseRequests.Add(1)
+			w.Header().Set("X-Next-Page", "2")
+			writeJSON(w, `[{"tag_name": "v1.2.0"}, {"tag_name": "v1.1.0"}, {"tag_name": "v1.0.0", "name": "One", "released_at": "2026-04-03T10:00:00Z", "created_at": "2026-04-03T09:00:00Z", "commit": {"id": "abc"}}]`)
 		case "/api/v4/projects/42/repository/tags":
 			writeJSON(w, `[{"name": "v1.0.0", "target": "abc", "commit": {"web_url": "https://gitlab.example.com/project/-/commit/abc"}}]`)
 		case "/api/v4/projects/42/pipelines":
@@ -1228,8 +1227,8 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 	releases, err := client.ListReleases(t.Context(), ref)
 	require.NoError(err)
 	assert.Equal(int32(1), releaseRequests.Load())
-	require.Len(releases, 1)
-	assert.Equal("v1.0.0", releases[0].TagName)
+	require.Len(releases, 3)
+	assert.Equal("v1.2.0", releases[0].TagName)
 
 	tags, err := client.ListTags(t.Context(), ref)
 	require.NoError(err)
@@ -1241,6 +1240,79 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 	require.Len(checks, 1)
 	assert.Equal("in_progress", checks[0].Status)
 	assert.Empty(checks[0].Conclusion)
+}
+
+func TestListTagsReadsOnePage(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("X-Next-Page", strconv.Itoa(requests+1))
+		if requests == 3 {
+			w.Header().Del("X-Next-Page")
+		}
+		writeJSON(w, `[{"name": "v`+strconv.Itoa(4-requests)+`"}]`)
+	}))
+	t.Cleanup(server.Close)
+
+	tags, err := newTestClient(t, server.URL).ListTags(t.Context(), platform.RepoRef{
+		Platform: platform.KindGitLab, Host: "gitlab.example.com", RepoPath: "team/widgets", Key: platform.RepositoryIDKey(42),
+	})
+
+	require.NoError(err)
+	require.Len(tags, 1)
+	assert.Equal(t, "v3", tags[0].Name)
+	assert.Equal(t, 1, requests)
+}
+
+func TestListReleasesLooksPastScheduledReleases(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		scheduled int
+		want      []string
+		wantErr   error
+		wantSizes []string
+	}{
+		{name: "scheduled release hides one", scheduled: 1, want: []string{"v3", "v2", "v1"}, wantSizes: []string{"3", "100"}},
+		{name: "scheduled releases fill the first page", scheduled: 3, want: []string{"v3", "v2", "v1"}, wantSizes: []string{"3", "100"}},
+		{name: "some releases at the limit", scheduled: 99, want: []string{"v3"}, wantSizes: []string{"3", "100"}},
+		{name: "no release within the limit", scheduled: 100, wantErr: platform.ErrPageLimit, wantSizes: []string{"3", "100"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			var rows []string
+			for range tt.scheduled {
+				rows = append(rows, `{"tag_name":"later","upcoming_release":true}`)
+			}
+			rows = append(rows, `{"tag_name":"v3"}`, `{"tag_name":"v2"}`, `{"tag_name":"v1"}`)
+			var sizes []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sizes = append(sizes, r.URL.Query().Get("per_page"))
+				size, err := strconv.Atoi(r.URL.Query().Get("per_page"))
+				assert.NoError(t, err)
+				if size < len(rows) {
+					w.Header().Set("X-Next-Page", "2")
+				}
+				writeJSON(w, "["+strings.Join(rows[:min(size, len(rows))], ",")+"]")
+			}))
+			t.Cleanup(server.Close)
+
+			releases, err := newTestClient(t, server.URL).ListReleases(t.Context(), platform.RepoRef{
+				Platform: platform.KindGitLab, Host: "gitlab.example.com", RepoPath: "team/widgets", Key: platform.RepositoryIDKey(42),
+			})
+
+			require.ErrorIs(err, tt.wantErr)
+			var tags []string
+			for _, release := range releases {
+				tags = append(tags, release.TagName)
+			}
+			assert.Equal(t, tt.want, tags)
+			assert.Equal(t, tt.wantSizes, sizes)
+		})
+	}
 }
 
 func TestReadClientSeparatesDiscussionEventsFromReviewThreads(t *testing.T) {

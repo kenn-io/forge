@@ -683,6 +683,7 @@ func NormalizeRelease(repo platform.RepoRef, release *gitlab.Release) platform.R
 		PlatformExternalID: release.TagName,
 		TagName:            release.TagName,
 		Name:               release.Name,
+		URL:                release.Links.Self,
 		TargetCommitish:    release.Commit.ID,
 		CreatedAt:          timeValue(release.CreatedAt),
 	}

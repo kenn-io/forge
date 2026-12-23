@@ -696,46 +696,59 @@ func (c *Client) listIssueDiscussions(
 	})
 }
 
-// ListReleases returns up to the newest three releases for the repo overview.
+// ListReleases returns up to the newest three published releases for the repo
+// overview. GitLab lists scheduled releases first. When they leave too few in
+// the first three entries, it reads the first hundred once and returns what
+// those hold.
 func (c *Client) ListReleases(ctx context.Context, ref platform.RepoRef) ([]platform.Release, error) {
 	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	opt := &gitlab.ListReleasesOptions{Page: 1, PerPage: 3}
-
-	releases, _, err := c.api.Releases.ListReleases(pid, opt, gitlab.WithContext(ctx))
-	if err != nil {
-		return nil, mapGitLabError("list_releases", err)
-	}
+	const limit = 3
 	var out []platform.Release
-	for _, release := range releases {
-		out = append(out, NormalizeRelease(normalizedRef, release))
+	for _, perPage := range []int64{limit, defaultPageSize} {
+		opt := &gitlab.ListReleasesOptions{Page: 1, PerPage: perPage}
+		releases, resp, err := c.api.Releases.ListReleases(pid, opt, gitlab.WithContext(ctx))
+		if err != nil {
+			return nil, mapGitLabError("list_releases", err)
+		}
+		out = nil
+		for _, release := range releases {
+			if release == nil || release.UpcomingRelease {
+				continue
+			}
+			out = append(out, NormalizeRelease(normalizedRef, release))
+			if len(out) == limit {
+				return out, nil
+			}
+		}
+		if resp.NextPage == 0 {
+			return out, nil
+		}
+	}
+	if len(out) == 0 {
+		return nil, &platform.Error{Code: platform.ErrCodePageLimit, Provider: platform.KindGitLab, PlatformHost: c.host}
 	}
 	return out, nil
 }
 
+// ListTags returns the first page of tags, which GitLab lists newest first.
 func (c *Client) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform.Tag, error) {
 	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
 	opt := &gitlab.ListTagsOptions{Page: 1, PerPage: defaultPageSize}
-
-	var out []platform.Tag
-	for {
-		tags, resp, err := c.api.Tags.ListTags(pid, opt, gitlab.WithContext(ctx))
-		if err != nil {
-			return nil, mapGitLabError("list_tags", err)
-		}
-		for _, tag := range tags {
-			out = append(out, NormalizeTag(normalizedRef, tag))
-		}
-		if resp == nil || resp.NextPage == 0 {
-			return out, nil
-		}
-		opt.Page = resp.NextPage
+	tags, _, err := c.api.Tags.ListTags(pid, opt, gitlab.WithContext(ctx))
+	if err != nil {
+		return nil, mapGitLabError("list_tags", err)
 	}
+	out := make([]platform.Tag, 0, len(tags))
+	for _, tag := range tags {
+		out = append(out, NormalizeTag(normalizedRef, tag))
+	}
+	return out, nil
 }
 
 func gitLabMergeRequestURL(ref platform.RepoRef, number int) string {

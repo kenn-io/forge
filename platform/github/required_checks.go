@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/platform"
@@ -34,20 +33,22 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		path         string
 	}
 	workflows := make(map[workflowFile]bool)
-	var protection *gh.RequiredStatusChecks
-	var protectionErr error
-	var reads sync.WaitGroup
-	reads.Go(func() {
+	var (
+		pages              []*gh.BranchRules
+		protection         *gh.RequiredStatusChecks
+		err, protectionErr error
+	)
+	ReadTogether(ctx, func(ctx context.Context) {
+		pages, err = collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
+			page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
+			if err != nil {
+				return nil, resp, fmt.Errorf("listing rules for %s/%s branch %s: %w", owner, repo, branch, err)
+			}
+			return []*gh.BranchRules{page}, resp, nil
+		}, c.trackRate)
+	}, func(ctx context.Context) {
 		protection, protectionErr = c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
 	})
-	pages, err := collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
-		page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
-		if err != nil {
-			return nil, resp, fmt.Errorf("listing rules for %s/%s branch %s: %w", owner, repo, branch, err)
-		}
-		return []*gh.BranchRules{page}, resp, nil
-	}, c.trackRate)
-	reads.Wait()
 	if err != nil && !IsAccessRefusal(err) {
 		return RequiredChecks{}, err
 	}

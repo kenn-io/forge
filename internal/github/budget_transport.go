@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 type (
@@ -244,6 +245,7 @@ func IsEssentialSyncBudgetContext(ctx context.Context) bool {
 }
 
 func WithArchiveSyncBudget(ctx context.Context) context.Context {
+	ctx = platformgithub.WithSequentialReads(ctx)
 	return context.WithValue(WithSyncBudget(ctx), archiveSyncBudgetKey{}, true)
 }
 

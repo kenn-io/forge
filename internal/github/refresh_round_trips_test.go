@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
@@ -18,7 +20,7 @@ type roundTripClient struct {
 	*mockClient
 }
 
-func (roundTripClient) wait() { time.Sleep(time.Second) }
+func (roundTripClient) wait() { <-time.After(time.Second) }
 
 func (c roundTripClient) ListIssueComments(ctx context.Context, owner, repo string, number int) ([]*gh.IssueComment, error) {
 	c.wait()
@@ -101,4 +103,43 @@ func TestPullRequestRefreshReadsDetailInOneRoundTrip(t *testing.T) {
 		assert.Equal(1, stored.CommentCount)
 		assert.NotNil(stored.DetailFetchedAt)
 	})
+}
+
+// The approval answer can arrive after a newer refresh has stored a new head.
+func TestSupersededRefreshKeepsNewerWorkflowApproval(t *testing.T) {
+	require := require.New(t)
+	database := openTestDB(t)
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(err)
+	now := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	newerStored := make(chan struct{})
+	mock := &mockClient{
+		singlePR: buildOpenPRWithSHA(7, now, "old-head"),
+		listIssueCommentsFn: func(ctx context.Context, _, _ string, _ int) ([]*gh.IssueComment, error) {
+			defer close(newerStored)
+			newer, err := NormalizePR(repoID, buildOpenPRWithSHA(7, now.Add(time.Minute), "new-head"))
+			if err != nil {
+				return nil, err
+			}
+			if _, err := database.UpsertMergeRequest(ctx, newer); err != nil {
+				return nil, err
+			}
+			return nil, database.UpdateMRWorkflowApproval(ctx, repoID, 7, now, "new-head", true, 1)
+		},
+		listWorkflowRunsFn: func(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
+			<-newerStored
+			return nil, nil
+		},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": mock}, database, nil,
+		[]RepoRef{{Owner: "owner", Name: "repo", PlatformHost: "github.com"}}, time.Minute, nil, nil)
+	defer syncer.Stop()
+
+	require.NoError(syncer.SyncMR(t.Context(), "owner", "repo", 7))
+
+	stored, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
+	require.NoError(err)
+	require.Equal("new-head", stored.WorkflowApprovalHeadSHA)
+	require.Equal(db.MergeRequestStateOpen, stored.State)
+	require.True(stored.WorkflowApprovalRequired)
 }

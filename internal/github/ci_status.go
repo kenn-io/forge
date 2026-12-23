@@ -145,7 +145,7 @@ func (s *Syncer) refreshCIStatus(
 // refreshCIStatusSnapshot is the detail-sync variant of refreshCIStatus for mr,
 // the parent stored at expectedRevision. It reports false, so the detail stays
 // due, when another parent snapshot won while CI was in flight or when the read
-// failed while the base branch's rules are outstanding.
+// failed and no earlier one has observed this head.
 func (s *Syncer) refreshCIStatusSnapshot(
 	ctx context.Context,
 	repo RepoRef,
@@ -158,13 +158,13 @@ func (s *Syncer) refreshCIStatusSnapshot(
 		return false, err
 	}
 	if !result.Updated {
-		if !ciRulesUnread(mr) {
+		if !ciUnread(mr) {
 			return true, nil
 		}
 		if !result.Refused {
 			return false, nil
 		}
-		// This credential may not read the checks, so stop waiting for the rules.
+		// This credential may not read the checks, so stop waiting for them.
 		// The observation time ends the wait even if the stored checks are pending.
 		return s.db.UpdateMergeRequestCISnapshot(
 			ctx, mrID, expectedRevision, ciStatusOfStoredChecks(mr.CIChecksJSON), mr.CIChecksJSON,
@@ -213,6 +213,13 @@ func ciRulesBranch(mr *db.MergeRequest) string {
 // CI read may replace it.
 func ciRulesUnread(mr *db.MergeRequest) bool {
 	return mr.State == db.MergeRequestStateOpen && mr.CIStatus != "" && mr.CIObservedAt == nil
+}
+
+// ciUnread reports an open pull request whose checks no read has observed on
+// its current head, base, and open state. Views offer to merge it after CI, so
+// it must stay due until a read settles it.
+func ciUnread(mr *db.MergeRequest) bool {
+	return mr.State == db.MergeRequestStateOpen && mr.PlatformHeadSHA != "" && mr.CIObservedAt == nil
 }
 
 // ciStatusOfStoredChecks is the CI status the stored checks give on their own.

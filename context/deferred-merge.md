@@ -67,6 +67,8 @@ Immediate merge, not a queue target
 | passed | blocked_bypassable | enabled | n/a | needs the tick |
 | passed | blocked | disabled, with a blocked-by-rules reason | n/a | unavailable |
 
+- On GitHub, blank CI that no read has observed (`ci_observed_at` unset, as right after a push)
+  counts as pending. Blank CI that was read means the commit has no checks and counts as passed.
 - Show the bypass checkbox only for `blocked_bypassable`.
 - The list menu follows the same table but has no checkbox, so for `blocked_bypassable` with CI
   passed it says the PR needs a bypass and to merge it from the PR page.

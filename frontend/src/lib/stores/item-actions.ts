@@ -128,7 +128,7 @@ export function actionEligibility(
       if (pr.merge_queue) return blocked("Already in the merge queue");
       // Forge ignores another deferred merge while its own waits, workspace
       // choice included. Provider auto-merge takes the new choice instead.
-      if (pr.deferred_merge_pending && !pr.auto_merge_enabled && shouldDeferMergeForCI(pr.CIStatus, pr.CIChecksJSON)) {
+      if (pr.deferred_merge_pending && !pr.auto_merge_enabled && shouldDeferMergeForCI(pr, pr.repo.provider)) {
         return blocked("Merges after CI");
       }
       if (pr.MergeableState === "dirty") return blocked("Has conflicts");
@@ -136,7 +136,7 @@ export function actionEligibility(
       if (ciStatusHasFailed(pr.CIStatus)) return blocked("CI failed");
       // Pending CI still queues a merge that checks the rules once CI passes.
       const rulesReason = mergeActionState(
-        mergeCI(pr),
+        mergeCI(pr, pr.repo.provider),
         mergeRules(pr, caps.merge_credential_rules),
         false,
       ).menuDisabledReason;
@@ -303,7 +303,7 @@ function actionRequest(target: ListItemTarget, action: ListItemAction, onMerge: 
       const params = mergeParams(target.item, action);
       // Pending CI queues a merge that runs once the checks pass, as the
       // detail view's "Merge after CI" does.
-      if (shouldDeferMergeForCI(target.item.CIStatus, target.item.CIChecksJSON)) {
+      if (shouldDeferMergeForCI(target.item, target.item.repo.provider)) {
         return executeGeneratedApiRequest(operation, (client, signal) =>
           route.onHost
             ? client.PullRequestsService.deferMergePullOnHost(route.params, params, { signal })

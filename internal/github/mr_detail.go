@@ -372,7 +372,7 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 		}
 	}
 	pending := existing.CIHadPending
-	if (existing.CIHadPending || ciRulesUnread(existing) || ciHasWorkflowRunEntry(existing.CIChecksJSON)) &&
+	if (existing.CIHadPending || ciUnread(existing) || ciHasWorkflowRunEntry(existing.CIChecksJSON)) &&
 		existing.PlatformHeadSHA != "" {
 		ciApplied, err := s.refreshCIStatusSnapshot(
 			ctx, repo, existing.ID, existing.SnapshotRevision, existing,

@@ -11493,7 +11493,7 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 	}{
 		{"rest_author", SyncSpendDetail, 1},
 		{"open_issue", SyncSpendDetail, 2},
-		{"watched", SyncSpendWatchedPRRefresh, 9},
+		{"watched", SyncSpendWatchedPRRefresh, 8}, // The failed check read ends the refresh, which stays due.
 		{"archived", SyncSpendDiscovery, 1},
 		{"regular", SyncSpendDiscovery, 7}, // Includes Dependabot security alert discovery.
 		{"bulk", SyncSpendDetail, 1},       // The empty issue list needs no GraphQL read.

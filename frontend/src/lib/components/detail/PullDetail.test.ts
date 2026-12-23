@@ -204,6 +204,7 @@ function pullDetail(): PullDetail {
       CommentCount: 0,
       ReviewDecision: "APPROVED",
       CIStatus: "",
+      ci_observed_at: "2026-05-01T11:30:00Z",
       CIChecksJSON: "",
       CIHadPending: false,
       CreatedAt: "2026-05-01T11:00:00Z",

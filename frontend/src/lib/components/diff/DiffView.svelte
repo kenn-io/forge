@@ -131,7 +131,6 @@
   );
   const loading = $derived(diffStore.isDiffLoading());
   const error = $derived(diffStore.getDiffError());
-  const downloading = $derived(diffStore.isDiffDownloading());
   const reviewWarning = $derived(diffReviewDraft?.getWarning() ?? null);
   const tabWidth = $derived(diffStore.getTabWidth());
   const wordWrap = $derived(diffStore.getWordWrap());
@@ -744,8 +743,8 @@
   {/if}
 
   <div class="diff-body">
-    {#if (loading && !diff) || downloading}
-      {@const loadingLabel = downloading ? repositoryDownloadingMessage : "Loading diff"}
+    {#if (loading && !diff) || error === repositoryDownloadingMessage}
+      {@const loadingLabel = error ?? "Loading diff"}
       <div class="diff-state">
         <Spinner size={20} label={loadingLabel} />
         <p class="diff-state-msg">{loadingLabel}</p>

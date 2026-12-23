@@ -97,7 +97,6 @@ function makeDiffStore(overrides: Partial<DiffStore> = {}): DiffStore {
     getVisibleFileList: () => fileList,
     isDiffLoading: () => false,
     getDiffError: () => null,
-    isDiffDownloading: () => false,
     getTabWidth: () => 4,
     getWordWrap: () => false,
     getRichPreview: () => false,
@@ -169,7 +168,6 @@ describe("DiffView", () => {
     const diff = makeDiffStore({
       getDiff: () => null,
       getDiffError: () => repositoryDownloadingMessage,
-      isDiffDownloading: () => true,
     });
 
     renderDiffView(diff);

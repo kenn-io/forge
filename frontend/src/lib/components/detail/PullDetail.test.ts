@@ -2117,6 +2117,21 @@ describe("PullDetail approvals", () => {
     expect(checkbox?.dataset.taskIndex).toBe("0");
   });
 
+  it("moves a task above the sibling following a nested checklist", async () => {
+    const detail = pullDetail();
+    detail.merge_request.Body = "- [ ] Prepare\n- [ ] Verify\n  - [ ] Linux\n- [ ] Publish";
+    const setLocalPRBody = vi.fn();
+    const { container } = renderPullDetail(detail, undefined, undefined, { storeOverrides: { setLocalPRBody } });
+    const handle = container.querySelector(".task-drag-handle[data-task-index='0']")!;
+    const target = container.querySelector(".task-list-item[data-task-index='3']")!;
+
+    await fireEvent.dragStart(handle);
+    await fireEvent(target, new MouseEvent("dragover", { bubbles: true, clientY: -1 }));
+    await fireEvent.drop(target);
+
+    expect(setLocalPRBody.mock.calls[0]?.at(-1)).toBe("- [ ] Verify\n  - [ ] Linux\n- [ ] Prepare\n- [ ] Publish");
+  });
+
   it.each([
     { refreshed: undefined, saved: "- [ ] two\n- [ ] one" },
     { refreshed: "- [ ] new\n- [ ] one\n- [ ] two", saved: undefined },

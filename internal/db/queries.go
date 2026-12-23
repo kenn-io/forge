@@ -74,20 +74,21 @@ func listSearchCondition(alias, search string) (string, []any) {
 	case "i":
 		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
-	argsPerTerm := 5
+	argsPerTerm := 7
 	events, parent := "forge_mr_events", "merge_request_id"
 	if alias == "i" {
 		events, parent = "forge_issue_events", "issue_id"
-		termCondition += " OR " + issueAssigneeMatch
 		argsPerTerm++
 	}
-	termCondition += " OR " + displayAccountMatch("r", alias+".author") + " OR (" + cloudRepo + " AND EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND " + storedNameMatch + "))"
-	argsPerTerm += 2
-	if labelCondition != "" {
+	if itemLabels != "" {
 		argsPerTerm++
 	}
 	termCondition := func(contains textContains) string {
 		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".author", "r.repo_path", "r.owner", "r.name")
+		if alias == "i" {
+			cond += " OR " + issueAssigneeMatch(contains)
+		}
+		cond += " OR " + contains(displayAccount("r", alias+".author")) + " OR (" + cloudRepo + " AND EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND " + contains("n.name") + "))"
 		if itemLabels != "" {
 			cond += " OR EXISTS (SELECT 1 FROM " + itemLabels + " = " + alias + ".id AND " + contains("l.name") + ")"
 		}

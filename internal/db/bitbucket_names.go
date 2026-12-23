@@ -63,19 +63,14 @@ func displayAccount(repo, field string) string {
 	return "CASE WHEN " + repo + ".platform = 'bitbucket' AND " + repo + ".platform_host = 'bitbucket.org' THEN COALESCE((SELECT name FROM forge_bitbucket_names WHERE uuid = " + field + "), " + field + ") ELSE " + field + " END"
 }
 
-const (
-	nameLike        = ` LIKE forge_casefold(?) ESCAPE '\'`
-	storedNameMatch = "forge_casefold(n.name)" + nameLike
-)
-
-func displayAccountMatch(repo, field string) string {
-	return "forge_casefold(" + displayAccount(repo, field) + ")" + nameLike
+func issueAssigneeMatch(contains textContains) string {
+	return "(" + cloudRepo + ` AND EXISTS (
+ SELECT 1 FROM json_each(i.assignees_json) a JOIN forge_bitbucket_names n ON n.uuid=a.value WHERE ` + contains("n.name") + `
+))`
 }
 
-const issueAssigneeMatch = "(" + cloudRepo + ` AND EXISTS (
- SELECT 1 FROM json_each(i.assignees_json) a JOIN forge_bitbucket_names n ON n.uuid=a.value WHERE ` + storedNameMatch + `
-))`
-
-const activityAssigneeMatch = `(unified.platform='bitbucket' AND unified.platform_host='bitbucket.org' AND unified.item_type='issue'
+func activityAssigneeMatch(contains textContains) string {
+	return `(unified.platform='bitbucket' AND unified.platform_host='bitbucket.org' AND unified.item_type='issue'
  AND EXISTS (SELECT 1 FROM forge_issues i, json_each(i.assignees_json) a JOIN forge_bitbucket_names n ON n.uuid=a.value
- WHERE i.repo_id=unified.repo_id AND i.number=unified.item_number AND ` + storedNameMatch + `))`
+ WHERE i.repo_id=unified.repo_id AND i.number=unified.item_number AND ` + contains("n.name") + `))`
+}

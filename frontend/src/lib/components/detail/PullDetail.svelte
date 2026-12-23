@@ -3052,6 +3052,7 @@
         />
         {#if pr.ReviewDecision && (pr.State === "open" || !reviewIsRequired(pr))}
           <ReviewDecisionChip
+            repo={detail.repo}
             decision={pr.ReviewDecision}
             events={detail.events}
           />

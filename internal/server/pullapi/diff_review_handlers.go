@@ -1144,20 +1144,25 @@ func (s *Handler) mergeRequestEventResponses(
 	if err != nil {
 		return nil, err
 	}
+	var names map[string]string
 	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
-		fields := make([]*string, 0, len(events)+len(threads))
-		for i := range events {
-			fields = append(fields, &events[i].Author)
+		ids := make([]string, 0, len(events)+len(threads))
+		for _, event := range events {
+			ids = append(ids, event.Author)
 		}
-		for i := range threads {
-			fields = append(fields, &threads[i].AuthorLogin)
+		for _, thread := range threads {
+			ids = append(ids, thread.AuthorLogin)
 		}
-		if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+		names, err = s.db.BitbucketDisplayNames(ctx, ids)
+		if err != nil {
 			return nil, err
 		}
 	}
 	threadsByProviderID := make(map[string]diffReviewThreadResponse, len(threads)*2)
 	for _, thread := range threads {
+		if name := names[thread.AuthorLogin]; name != "" {
+			thread.AuthorLogin = name
+		}
 		resp := diffReviewThreadResponseFromDB(thread)
 		if thread.ProviderThreadID != "" {
 			threadsByProviderID[thread.ProviderThreadID] = resp
@@ -1169,6 +1174,7 @@ func (s *Handler) mergeRequestEventResponses(
 	out := make([]mergeRequestEventResponse, 0, len(events))
 	for _, event := range events {
 		resp := mergeRequestEventResponseFromDB(event)
+		resp.AuthorDisplayName = names[event.Author]
 		if event.EventType == "review_comment" {
 			if thread, ok := threadsByProviderID[event.PlatformExternalID]; event.PlatformExternalID != "" && ok {
 				resp.DiffThread = &thread

@@ -74269,6 +74269,7 @@ type MergeRequestEventResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema             *string                   `json:"$schema,omitempty"`
 	Author             string                    `json:"Author"`
+	AuthorDisplayName  *string                   `json:"AuthorDisplayName,omitempty"`
 	Body               string                    `json:"Body"`
 	CreatedAt          time.Time                 `json:"CreatedAt"`
 	DedupeKey          string                    `json:"DedupeKey"`

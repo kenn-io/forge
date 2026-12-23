@@ -6628,6 +6628,8 @@ components:
           type: string
         Author:
           type: string
+        AuthorDisplayName:
+          type: string
         Body:
           type: string
         CreatedAt:

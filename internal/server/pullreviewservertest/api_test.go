@@ -2232,7 +2232,13 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 
 	syncRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/sync", nil)
 	require.Equal(http.StatusOK, syncRR.Code, syncRR.Body.String())
-	assert.Contains(syncRR.Body.String(), `"Author":"Cat Ruiz"`)
+	var detail struct {
+		Events []struct{ Author, AuthorDisplayName string } `json:"events"`
+	}
+	require.NoError(json.Unmarshal(syncRR.Body.Bytes(), &detail))
+	require.Len(detail.Events, 2)
+	assert.Equal(sent[0].Author, detail.Events[0].Author)
+	assert.Equal("Cat Ruiz", detail.Events[0].AuthorDisplayName)
 	assert.Equal("{22222222-2222-4222-8222-222222222222}", sent[0].Author)
 	synced, err := database.ListMREvents(ctx, mr.ID)
 	require.NoError(err)

@@ -157,7 +157,13 @@ func TestACPSteerTheAgentTookLeavesTheSteers(t *testing.T) {
 	assert.False(t, state.Steering)
 	assert.Empty(t, state.Steers)
 
-	saved := readSavedSession(t, c.manager.acpSessionPath(c.info.Key))
+	// The chat publishes the update before it saves it.
+	var saved acpSavedSession
+	require.Eventually(t, func() bool {
+		var err error
+		saved, err = readACPSaved(c.manager.acpSessionPath(c.info.Key))
+		return err == nil && slices.Contains(userSubmissions(saved.State), "steer")
+	}, 5*time.Second, 10*time.Millisecond)
 	assert.Nil(t, saved.State.Sending)
 	assert.Empty(t, saved.State.Steers)
 	assert.Empty(t, saved.State.Queue)

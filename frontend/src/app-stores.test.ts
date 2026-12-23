@@ -163,11 +163,13 @@ vi.mock("./lib/stores/detail.svelte.js", () => ({
   },
 }));
 
-vi.mock("./lib/stores/diff.svelte.js", () => ({
+vi.mock("./lib/stores/diff.svelte.js", async (original) => ({
+  ...(await original<typeof import("./lib/stores/diff.svelte.js")>()),
   createDiffStore: () => ({
     loadDiff: vi.fn(),
     getDiff: () => null,
     getDiffError: () => null,
+    getCommitsError: () => null,
   }),
 }));
 

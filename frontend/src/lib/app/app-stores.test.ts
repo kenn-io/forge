@@ -291,6 +291,99 @@ describe("app store composition", () => {
     },
   );
 
+  // A pull request detail with no diff head, loaded and left in the store.
+  async function loadDetailAwaitingDiff(page: string, onRead?: () => Response | undefined) {
+    const path = "/api/v1/pulls/github/acme/widgets/42";
+    const awaiting = { ...(await (await createMockApiFetch().fetch(path)).json()), diff_head_sha: "" };
+    let reads = 0;
+    let watching = false;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (method !== "GET" || url.pathname !== path) return undefined;
+        if (watching) reads += 1;
+        return (watching ? onRead?.() : undefined) ?? Response.json(awaiting);
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => page });
+    stores.settings.setAirplaneMode(true);
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
+    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
+    const dataChanged = async () => {
+      watching = true;
+      runtime.runCommand(stores.events.streamEffect, {
+        operation: "test diff head events",
+        safeContext: {},
+        onFailure: () => {},
+      });
+      await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+      emit(eventSources[0]!, "data_changed", {});
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    };
+    return {
+      stores,
+      dataChanged,
+      reads: () => reads,
+      startPolling: () => stores.detail.startDetailPolling("acme", "widgets", 42, ref),
+    };
+  }
+
+  it.each(["terminal", "mobile-workspace-item"])(
+    "reads a polled pull request with no diff head once per data_changed on %s",
+    async (page) => {
+      const view = await loadDetailAwaitingDiff(page);
+      view.startPolling();
+      await view.dataChanged();
+      expect(view.reads()).toBe(1);
+      view.stores.detail.stopDetailPolling();
+    },
+  );
+
+  it.each(["pulls", "focus", "queues", "worklists", "mobile-workspace-item"])(
+    "reads an unpolled pull request with no diff head once per data_changed on %s",
+    async (page) => {
+      const view = await loadDetailAwaitingDiff(page);
+      await view.dataChanged();
+      expect(view.reads()).toBe(1);
+    },
+  );
+
+  it.each(["issues", "repos", "settings", "mobile-pulls", "terminal"])(
+    "does not read a pull request that %s does not show",
+    async (page) => {
+      const view = await loadDetailAwaitingDiff(page);
+      await view.dataChanged();
+      expect(view.reads()).toBe(0);
+    },
+  );
+
+  it("refreshes the workspace item search when the diff head read beside it fails", async () => {
+    const releasePulls = Promise.withResolvers<void>();
+    const view = await loadDetailAwaitingDiff("mobile-workspace-item", () =>
+      Response.json(
+        {
+          type: "about:blank",
+          title: "Hub unavailable",
+          status: 503,
+          detail: "provider data is unavailable because the federation hub cannot be reached",
+          code: "hubUnavailable",
+        },
+        { status: 503, headers: { "content-type": "application/problem+json" } },
+      ),
+    );
+    const fixtureFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+      if (url.pathname === "/api/v1/pulls") await releasePulls.promise;
+      return fixtureFetch(input, init);
+    });
+    await view.dataChanged();
+    expect(view.stores.sync.getProviderAvailable()).toBe(false);
+    releasePulls.resolve();
+    await vi.waitFor(() => expect(view.stores.workspaceItemSearch.getPulls().length).toBeGreaterThan(0));
+  });
+
   it.each(["issues", "activity", "focus", "workspaces"])(
     "refreshes an open issue after data_changed on %s without waiting for the detail poll",
     async (page) => {

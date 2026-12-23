@@ -144,6 +144,59 @@ func testRepoSyncPublishesDataWhileAnotherRepoIsSyncing(t *testing.T, result str
 	require.NotNil(t, stack)
 }
 
+// blockedCloneRoutes holds the initial clone until release is closed.
+type blockedCloneRoutes struct {
+	gitclone.HostSources
+	release chan struct{}
+}
+
+func (r blockedCloneRoutes) ReadSourceForRepo(_, _, _, _ string) tokenauth.Source {
+	<-r.release
+	return nil
+}
+
+func TestWireRepoSyncedPublishesDataDuringInitialClone(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	database := dbtest.Open(t)
+	_, err := reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "first")), Owner: "acme", Name: "first",
+	})
+	require.NoError(err)
+	client := &serverfake.MockGH{ListOpenPullRequestsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+		now := time.Now().UTC()
+		return []*gh.PullRequest{{
+			ID: new(int64(1)), Number: new(1), State: new("open"), Title: new("Example"),
+			User: &gh.User{Login: new("user-a")}, CreatedAt: &gh.Timestamp{Time: now}, UpdatedAt: &gh.Timestamp{Time: now},
+			Head: &gh.PullRequestBranch{Ref: new("feature"), SHA: new("head")},
+			Base: &gh.PullRequestBranch{Ref: new("main"), SHA: new("base")},
+		}}, nil
+	}}
+	routes := blockedCloneRoutes{release: make(chan struct{})}
+	repos := []github.RepoRef{{Owner: "acme", Name: "first", PlatformHost: "github.com", CloneURL: "https://github.com/acme/first.git"}}
+	syncer := github.NewSyncer(map[string]github.Client{"github.com": client}, database, gitclone.New(t.TempDir(), routes), repos, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	hub := syncevents.NewEventHub()
+	t.Cleanup(hub.Close)
+	events, _ := hub.Subscribe(ctx, false)
+	wireRepoSynced(ctx, syncer, database, hub)
+	finished := make(chan struct{})
+	go func() { defer close(finished); syncer.RunOnce(ctx) }()
+	// Cancel before releasing so the clone never reaches the network.
+	t.Cleanup(func() { cancel(); close(routes.release); <-finished })
+
+	select {
+	case event := <-events:
+		require.Equal("data_changed", event.Event.Type)
+	case <-time.After(10 * time.Second):
+		require.FailNow("no data_changed event while the initial clone was running")
+	}
+	prs, err := database.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{})
+	require.NoError(err)
+	require.Len(prs, 1)
+}
+
 func TestWireSyncStatusDoesNotReloadDataForRelayConnectionChanges(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

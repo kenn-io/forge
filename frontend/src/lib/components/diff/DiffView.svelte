@@ -172,14 +172,13 @@
   );
 
   // A diff requested while the repository is still cloning fails. The detail
-  // names a diff head once the diff can load, so load it then.
-  let hadDiffHead = untrack(() => !!diffHeadSHA);
+  // names a diff head once the diff can load, so load it once more then,
+  // whether the head or the failure arrives first.
+  let retriedForDiffHead = untrack(() => !!diffHeadSHA);
   $effect(() => {
-    const hasDiffHead = !!diffHeadSHA;
-    untrack(() => {
-      if (hasDiffHead && !hadDiffHead && diffStore.getDiffError()) diffStore.retryDiff();
-      hadDiffHead = hasDiffHead;
-    });
+    if (!diffHeadSHA || !error || retriedForDiffHead) return;
+    retriedForDiffHead = true;
+    untrack(() => diffStore.retryDiff());
   });
 
   $effect(() => {

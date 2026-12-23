@@ -455,11 +455,11 @@ jobs:
         timeout-minutes: 2
         with:
           path: custom-gcl
-          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'Makefile', 'mise.toml', 'go.mod') }}
+          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'Makefile', 'go.mod') }}
 
       - name: Build custom Go linter
         if: matrix.lane != 'frontend'
-        # Make rebuilds a binary older than .custom-gcl.yml, which checkout just wrote.
+        # Make rebuilds a binary older than .custom-gcl.yml or Makefile, which checkout just wrote.
         run: |
           if [ -x custom-gcl ]; then touch custom-gcl; fi
           make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"

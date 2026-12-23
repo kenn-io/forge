@@ -139,7 +139,9 @@ func run(ctx context.Context, path string, ready io.Writer) error {
 		}
 	}
 	for completed < 2 {
-		<-finished
+		if err := <-finished; !errors.Is(err, http.ErrServerClosed) {
+			serveErr = errors.Join(serveErr, errors.New("relay HTTP server failed"))
+		}
 		completed++
 	}
 	return serveErr

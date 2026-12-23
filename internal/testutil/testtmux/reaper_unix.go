@@ -106,8 +106,7 @@ func (w *ownerReaper) stop() error {
 		return nil
 	case <-time.After(cleanupTimeout):
 		_ = w.command.Process.Kill()
-		<-done
-		return errors.New("wait for private tmux owner reaper: timed out")
+		return errors.Join(errors.New("wait for private tmux owner reaper: timed out"), <-done)
 	}
 }
 

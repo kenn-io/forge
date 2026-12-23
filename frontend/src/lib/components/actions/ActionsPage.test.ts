@@ -479,6 +479,41 @@ describe("ActionsPage", () => {
     expect(screen.getByRole("button", { name: /Verify/ })).toBeTruthy();
   });
 
+  it("reads an open run's jobs again when the run finishes", async () => {
+    let finished = false;
+    const jobs: MockRouteOverride = (request) => {
+      const { pathname } = request.url;
+      if (pathname === "/api/v1/actions/github/acme/alpha/runs") {
+        const item = workflowRun("alpha", {
+          status: finished ? "completed" : "in_progress",
+          conclusion: finished ? "failure" : "",
+        });
+        return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+      }
+      if (!pathname.endsWith("/alpha-run-1/jobs")) return null;
+      const job = {
+        id: "job-1",
+        name: "Verify",
+        status: finished ? "completed" : "in_progress",
+        conclusion: finished ? "failure" : "",
+        steps: [],
+      };
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [job] });
+    };
+    api = createMockApiFetch([jobs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: /Run 7 alpha deploy/ }));
+    await screen.findByRole("button", { name: /Verify.*in progress/ });
+    finished = true;
+    const payload = { provider: "github", platform_host: "github.com", platform_repo_id: 1003 };
+    for (const listener of listeners) listener({ type: "workflow_runs_changed", payload });
+
+    expect(await screen.findByRole("button", { name: /Verify.*failure/ })).toBeTruthy();
+  });
+
   it("changes visible runs when switching workflows without refetching cached jobs", async () => {
     const twoWorkflows: MockRouteOverride = (request) => {
       if (request.method !== "GET" || request.url.pathname !== "/api/v1/actions/github/acme/alpha/workflows")

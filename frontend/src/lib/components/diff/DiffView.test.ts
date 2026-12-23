@@ -1,7 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
-import { tick } from "svelte";
-import { SvelteMap } from "svelte/reactivity";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
@@ -164,38 +162,6 @@ describe("DiffView", () => {
 
     expect(retryDiff).toHaveBeenCalledTimes(1);
   });
-
-  it.each(["the diff head", "the diff error"])(
-    "loads a failed diff again once when %s arrives first",
-    async (first) => {
-      const state = new SvelteMap<string, string>();
-      const retryDiff = vi.fn();
-      const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => state.get("error") ?? null, retryDiff });
-      const view = renderDiffView(diff);
-      const fail = async () => {
-        state.set("error", "diff not available");
-        await tick();
-      };
-      const nameHead = () => view.rerender({ diffHeadSHA: "head-a" });
-
-      if (first === "the diff head") {
-        await nameHead();
-        expect(retryDiff).not.toHaveBeenCalled();
-        await fail();
-      } else {
-        await fail();
-        expect(retryDiff).not.toHaveBeenCalled();
-        await nameHead();
-      }
-      await waitFor(() => expect(retryDiff).toHaveBeenCalledTimes(1));
-
-      // The retry fails too; it is left to the Retry button.
-      state.delete("error");
-      await tick();
-      await fail();
-      expect(retryDiff).toHaveBeenCalledTimes(1);
-    },
-  );
 
   it.each([
     ["the shown head is current", "head-a", "head-a", "head-a", "head-a", false],

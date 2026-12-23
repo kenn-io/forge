@@ -171,16 +171,6 @@
     `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${filePreviewGeneration}`,
   );
 
-  // A diff requested while the repository is still cloning fails. The detail
-  // names a diff head once the diff can load, so load it once more then,
-  // whether the head or the failure arrives first.
-  let retriedForDiffHead = untrack(() => !!diffHeadSHA);
-  $effect(() => {
-    if (!diffHeadSHA || !error || retriedForDiffHead) return;
-    retriedForDiffHead = true;
-    untrack(() => diffStore.retryDiff());
-  });
-
   $effect(() => {
     const identity = nextContextPrefetchIdentity;
     contextGenerationExecution?.interrupt();

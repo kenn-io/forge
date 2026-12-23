@@ -267,50 +267,14 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     return worklistsStore.refreshSummariesEffect().pipe(Effect.ignore);
   }
 
-  // A detail with no diff head is waiting on Git, and the Files tab has no
-  // poll of its own. Unset when the loaded detail is not waiting.
-  function readDetailAwaitingDiff() {
-    const detail = detailStore.getDetail();
-    if (!detail?.repo || detail.diff_head_sha) return undefined;
-    return detailStore.refreshDetailOnlyEffect(detail.repo_owner, detail.repo_name, detail.merge_request.Number, {
-      provider: detail.repo.provider,
-      platformHost: detail.repo.platform_host,
-      repoPath: detail.repo.repo_path,
-    });
-  }
-
-  // For pages that can show a pull request beside what they otherwise refresh.
-  // A failed detail read is reported like other reads but leaves that refresh running.
-  function withDetailAwaitingDiff<E, R>(
-    refresh: Effect.Effect<void, E, R>,
-    refreshDetail: boolean,
-  ): Effect.Effect<void, E, R | AppServices> {
-    const detail = Effect.suspend(() => (refreshDetail && readDetailAwaitingDiff()) || Effect.void).pipe(
-      observeHubFailure,
-      Effect.ignore,
-    );
-    return Effect.all([refresh, detail], { concurrency: "unbounded", discard: true });
-  }
-
   function refreshVisibleData(refreshDetail = true): Effect.Effect<void, ProviderEventsError, AppServices> {
     switch (gp()) {
       case "terminal":
-        return refreshDetail ? observeHubFailure(detailStore.refreshActiveDetailEffect()) : Effect.void;
       case "mobile-workspace-item":
-        // Its Files tab is not polled, so there may be no active detail to read.
-        return Effect.suspend(() => {
-          if (!refreshDetail) return Effect.void;
-          const awaiting = readDetailAwaitingDiff();
-          return awaiting
-            ? awaiting.pipe(observeHubFailure, Effect.ignore)
-            : observeHubFailure(detailStore.refreshActiveDetailEffect());
-        });
+        return refreshDetail ? observeHubFailure(detailStore.refreshActiveDetailEffect()) : Effect.void;
       case "pulls":
-        return withDetailAwaitingDiff(observeHubFailure(pullsStore.reconcilePullsEffect()), refreshDetail);
       case "mobile-pulls":
         return observeHubFailure(pullsStore.reconcilePullsEffect());
-      case "queues":
-        return withDetailAwaitingDiff(Effect.void, refreshDetail);
       case "issues":
       case "mobile-issues":
         return observeHubFailure(issuesStore.reconcileIssuesEffect());
@@ -327,16 +291,13 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
         );
       case "worklists":
       case "mobile-worklists":
-        return withDetailAwaitingDiff(worklistsStore.refreshOpenDetailEffect(), refreshDetail);
+        return worklistsStore.refreshOpenDetailEffect();
       case "focus":
-        return withDetailAwaitingDiff(
-          observeHubFailure(
-            Effect.all([pullsStore.reconcilePullsEffect(), issuesStore.reconcileIssuesEffect()], {
-              concurrency: "unbounded",
-              discard: true,
-            }),
-          ),
-          refreshDetail,
+        return observeHubFailure(
+          Effect.all([pullsStore.reconcilePullsEffect(), issuesStore.reconcileIssuesEffect()], {
+            concurrency: "unbounded",
+            discard: true,
+          }),
         );
       default:
         return Effect.void;
@@ -397,6 +358,10 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
             issuesStore.refreshActiveIssueDetailEffect(),
             refreshWorkspaceItemSearch(),
             refreshWorklistSummaries(),
+            // A diff that failed, say mid-clone, has no poll of its own.
+            Effect.sync(() => {
+              if (diffStore.getDiffError() !== null) diffStore.retryDiff();
+            }),
           ],
           {
             concurrency: "unbounded",

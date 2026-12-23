@@ -33,13 +33,12 @@ type inProcessChat struct {
 	manager *Manager
 	info    SessionInfo
 	command []string
+	env     map[string]string
 	cwd     string
 }
 
-func newInProcessChat(t *testing.T) *inProcessChat {
+func newInProcessChat(t *testing.T, env map[string]string) *inProcessChat {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	cwd, err := filepath.EvalSymlinks(t.TempDir())
@@ -50,6 +49,7 @@ func newInProcessChat(t *testing.T) *inProcessChat {
 		info:    SessionInfo{Key: "chat", WorkspaceID: "workspace", TargetKey: "chat", Kind: LaunchTargetACP},
 		command: []string{executable, "-test.run=^TestACPStdioHelper$"},
 		cwd:     cwd,
+		env:     acpFixtureEnv("", env),
 	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(c.recordPath()), 0o700))
 	return c
@@ -59,7 +59,7 @@ func (c *inProcessChat) recordPath() string { return c.manager.acpSessionPath(c.
 
 func (c *inProcessChat) start(saved *acpSavedSession) *ACP {
 	c.t.Helper()
-	agent, err := c.manager.startACP(c.t.Context(), c.info, c.command, c.cwd, nil, nil, saved, nil)
+	agent, err := c.manager.startACP(c.t.Context(), c.info, c.command, c.cwd, nil, c.env, saved, nil)
 	require.NoError(c.t, err)
 	c.t.Cleanup(func() { _ = agent.Stop(context.Background()) })
 	return agent
@@ -69,7 +69,8 @@ func (c *inProcessChat) start(saved *acpSavedSession) *ACP {
 // prompt as sending, but before recording its message, leaves it for the
 // replacement owner to queue again.
 func TestACPPromptSendingAtCrashRunsAfterRestore(t *testing.T) {
-	c := newInProcessChat(t)
+	t.Parallel()
+	c := newInProcessChat(t, nil)
 	recordPath := c.recordPath()
 	first := c.start(nil)
 	var saved acpSavedSession
@@ -109,8 +110,8 @@ func TestACPPromptSendingAtCrashRunsAfterRestore(t *testing.T) {
 // that crashes before the agent took it leaves it at the head of the
 // replacement's queue.
 func TestACPSteerAcceptedBeforeACrashRunsAfterRestore(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_STEERING", "1")
-	c := newInProcessChat(t)
+	t.Parallel()
+	c := newInProcessChat(t, map[string]string{"KENN_FORGE_ACP_STEERING": "1"})
 	recordPath := c.recordPath()
 	first := c.start(nil)
 	require.NoError(t, first.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))
@@ -337,7 +338,8 @@ func TestACPRestoreQueuesThePromptThatWasSending(t *testing.T) {
 // An agent that exits during a turn no prompt response will end, such as one
 // it started after a steer, still ends that turn's record.
 func TestACPAgentExitEndsTheRunningTurnRecord(t *testing.T) {
-	c := newInProcessChat(t)
+	t.Parallel()
+	c := newInProcessChat(t, nil)
 	agent := c.start(nil)
 	agent.mu.Lock()
 	agent.state.Busy = true

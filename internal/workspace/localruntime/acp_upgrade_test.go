@@ -110,18 +110,15 @@ type oldACPOwnerChat struct {
 
 func startOldACPOwner(t *testing.T, protocol int, state, saved string) *oldACPOwnerChat {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	command := []string{executable, "-test.run=^TestACPStdioHelper$"}
-	manager := newACPTestManager(t, Options{ACPSessionsDir: filepath.Join(dir, "acp"), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: command}}, nil, nil)})
+	manager := newACPTestManager(t, Options{ACPSessionsDir: filepath.Join(dir, "acp"), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: command}}, nil, nil)})
 	paths, err := ptyowner.NewSessionPaths(manager.acpSessionsDir, oldOwnerKey)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(paths.Dir, 0o700))
-	cfg, err := json.Marshal(acpOwnerConfig{Info: SessionInfo{WorkspaceID: oldOwnerWorkspace, Key: oldOwnerKey}, Command: command, CWD: dir})
+	cfg, err := json.Marshal(acpOwnerConfig{Info: SessionInfo{WorkspaceID: oldOwnerWorkspace, Key: oldOwnerKey}, Command: command, CWD: dir, Env: acpFixtureEnv(dir, nil)})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(paths.Dir, "config.json"), cfg, 0o600))
 	require.NoError(t, os.WriteFile(manager.acpSessionPath(oldOwnerKey), []byte(saved), 0o600))
@@ -158,6 +155,7 @@ func sentSubmissions(state ACPState) []string {
 }
 
 func TestRestoreIncompatibleACPOwner(t *testing.T) {
+	t.Parallel()
 	const idle = `{"messages":[{"role":"user","text":"remember"}],"busy":false,"connected":true}`
 	for _, tc := range []struct {
 		name      string
@@ -204,6 +202,7 @@ func TestRestoreIncompatibleACPOwner(t *testing.T) {
 // could ever answer them through this daemon. The reload keeps the conversation
 // and leaves one notice naming them.
 func TestOpeningReplacesAnOwnerWaitingOnAPerson(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		state      string
@@ -255,6 +254,7 @@ func TestOpeningReplacesAnOwnerWaitingOnAPerson(t *testing.T) {
 // The fixture agent ends a "delegate" turn at once, so the queue drains one
 // prompt per turn. Other text starts a turn that keeps running.
 func TestOpeningDeliversQueuedPromptsInOrderWithoutDuplicates(t *testing.T) {
+	t.Parallel()
 	const saved = `{"SessionID":"fixture-session","LoadSession":true,"State":{` +
 		`"messages":[{"role":"user","text":"delegate","submissionId":"ran"}],` +
 		`"queue":[{"id":"q-1","text":"delegate","sender":{"kind":"user"}},{"id":"q-2","text":"delegate","sender":{"kind":"user"}}],` +
@@ -281,6 +281,7 @@ func TestOpeningDeliversQueuedPromptsInOrderWithoutDuplicates(t *testing.T) {
 // a saved queue that missed later changes. Its prompts carry no sender, as an
 // owner from before senders were recorded publishes them.
 func TestOpeningFollowsTheQueueTheOldOwnerPublished(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		saved    string
@@ -336,6 +337,7 @@ func TestOpeningFollowsTheQueueTheOldOwnerPublished(t *testing.T) {
 // A prompt the new agent cannot take stays visible with its reason, and later
 // prompts wait behind it rather than running out of order.
 func TestOpeningMarksAnUndeliverableQueuedPromptNotSent(t *testing.T) {
+	t.Parallel()
 	const saved = `{"SessionID":"fixture-session","LoadSession":true,"State":{"queue":[` +
 		`{"id":"image","text":"see this","images":[{"type":"image","mimeType":"image/png","data":"AAAA"}],"sender":{"kind":"user"}},` +
 		`{"id":"after","text":"delegate","sender":{"kind":"user"}}]}}`
@@ -389,6 +391,7 @@ func TestOpeningRetriesAfterAReloadFails(t *testing.T) {
 }
 
 func TestOpeningReportsAnOwnerThatWillNotPark(t *testing.T) {
+	t.Parallel()
 	chat := startOldACPOwner(t, 1, `{"permissions":[{"title":"Edit file"}]}`, idleSession)
 	chat.owner.parkErr = errors.New("agent would not stop")
 
@@ -400,6 +403,7 @@ func TestOpeningReportsAnOwnerThatWillNotPark(t *testing.T) {
 
 // Each open retries, so a running turn recovers on the first open after it ends.
 func TestOpeningReplacesABusyOwnerOnceItFinishes(t *testing.T) {
+	t.Parallel()
 	chat := startOldACPOwner(t, 1, `{"busy":true,"queue":[{"id":"q-1","text":"delegate"}]}`, idleSession)
 	require.ErrorContains(t, chat.open(t), "still working")
 	require.Zero(t, chat.owner.parks.Load())

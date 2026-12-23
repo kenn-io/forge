@@ -46,7 +46,7 @@ func TestMain(m *testing.M) {
 	if code, ok := testtmux.CommandWrapperExitCode(); ok {
 		os.Exit(code)
 	}
-	if helperInvocation("TestHelperProcess") || helperInvocation("^TestACPOwnerHelper$") || os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") == "1" {
+	if helperInvocation("^TestACPHostHelper$") || helperInvocation("TestHelperProcess") || helperInvocation("^TestACPOwnerHelper$") || os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") == "1" {
 		os.Exit(m.Run())
 	}
 	if err := processjob.ContainCurrentProcessTree(); err != nil {

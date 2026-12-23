@@ -21,10 +21,7 @@ const testACPIdleTimeout = 300 * time.Millisecond
 // and returns the manager, the chat, its fixture directory, and its exits.
 func idleACPChat(t *testing.T) (*Manager, SessionInfo, string, chan SessionInfo) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	exits := make(chan SessionInfo, 4)
@@ -33,7 +30,7 @@ func idleACPChat(t *testing.T) (*Manager, SessionInfo, string, chan SessionInfo)
 		AgentActivityDir: filepath.Join(dir, "activity"),
 		ACPIdleTimeout:   testACPIdleTimeout, //nolint:kennlint // deadlinetest: idle chat expiry is the result under test; activity must postpone it
 		OnSessionExit:    func(info SessionInfo) { exits <- info },
-		Targets:          ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
+		Targets:          ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
 	})
 	info, err := manager.Launch(t.Context(), "workspace", dir, "chat")
 	require.NoError(t, err)
@@ -58,6 +55,7 @@ func fixturePID(t *testing.T, dir, name string) int {
 // An idle chat nobody views parks itself: the agent stops, the chat is not an
 // exit, and restoring it loads the saved session with its transcript.
 func TestACPOwnerParksIdleUnviewedChat(t *testing.T) {
+	t.Parallel()
 	manager, info, dir, exits := idleACPChat(t)
 	chat, err := manager.ACP("workspace", info.Key)
 	require.NoError(t, err)
@@ -140,6 +138,7 @@ func TestACPParkIfIdleKeepsChatsInUse(t *testing.T) {
 // An owner whose state directory was removed can never be reached again, so
 // it stops its agent even while a turn waits.
 func TestACPOwnerStopsWhenItsStateIsRemoved(t *testing.T) {
+	t.Parallel()
 	manager, info, dir, _ := idleACPChat(t)
 	chat, err := manager.ACP("workspace", info.Key)
 	require.NoError(t, err)

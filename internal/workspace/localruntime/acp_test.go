@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -54,6 +55,7 @@ func TestACPStdioHelper(t *testing.T) {
 	}
 	fixtureDir := os.Getenv("KENN_FORGE_ACP_CONTINUE_DIR")
 	if fixtureDir != "" {
+		_ = os.WriteFile(filepath.Join(fixtureDir, "owner-pid"), []byte(strconv.Itoa(os.Getppid())), 0o600)
 		_ = os.WriteFile(filepath.Join(fixtureDir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
 	// Codex reports thread status; other steering agents may not.
@@ -590,7 +592,8 @@ func TestACPReportsActivityCommandsAndElicitation(t *testing.T) {
 }
 
 func TestACPSteersAndDrainsQueuedPrompts(t *testing.T) {
-	agent, snapshot := setupACPSteerTakeover(t)
+	t.Parallel()
+	agent, snapshot := setupACPSteerTakeover(t, map[string]string{})
 	userTexts := func(state ACPState) []string {
 		var texts []string
 		for _, message := range state.Messages {
@@ -640,11 +643,10 @@ func TestACPSteersAndDrainsQueuedPrompts(t *testing.T) {
 // Steers accepted while the agent holds an earlier one wait behind it, and a
 // refused head takes every steer behind it to the front of the queue in order.
 func TestACPSteersWaitBehindTheOneTheAgentHolds(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gate := filepath.Join(dir, "steer-release")
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
-	t.Setenv("KENN_FORGE_ACP_STEER_GATE", gate)
-	agent, snapshot := setupACPSteerTakeover(t)
+	agent, snapshot := setupACPSteerTakeover(t, map[string]string{"KENN_FORGE_ACP_CONTINUE_DIR": dir, "KENN_FORGE_ACP_STEER_GATE": gate})
 	user := ACPSender{Kind: ACPSenderUser}
 
 	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))
@@ -685,6 +687,7 @@ func TestACPSteersWaitBehindTheOneTheAgentHolds(t *testing.T) {
 }
 
 func TestACPSteerTakeover(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		statusEnv  string
@@ -696,21 +699,21 @@ func TestACPSteerTakeover(t *testing.T) {
 		{name: "no thread status", statusEnv: "KENN_FORGE_ACP_NO_THREAD_STATUS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(tc.statusEnv, "1")
+			env := map[string]string{tc.statusEnv: "1"}
 			idleGate, promptGate, statusGate := "", "", ""
 			if tc.idleOnly || tc.lateStatus {
 				idleGate = filepath.Join(t.TempDir(), "idle-release")
-				t.Setenv("KENN_FORGE_ACP_TAKEOVER_IDLE_GATE", idleGate)
+				env["KENN_FORGE_ACP_TAKEOVER_IDLE_GATE"] = idleGate
 			}
 			if tc.idleOnly {
 				promptGate = filepath.Join(t.TempDir(), "prompt-release")
-				t.Setenv("KENN_FORGE_ACP_PROMPT_COMPLETION_GATE", promptGate)
+				env["KENN_FORGE_ACP_PROMPT_COMPLETION_GATE"] = promptGate
 			}
 			if tc.lateStatus {
 				statusGate = filepath.Join(t.TempDir(), "status-release")
-				t.Setenv("KENN_FORGE_ACP_THREAD_STATUS_GATE", statusGate)
+				env["KENN_FORGE_ACP_THREAD_STATUS_GATE"] = statusGate
 			}
-			agent, snapshot := setupACPSteerTakeover(t)
+			agent, snapshot := setupACPSteerTakeover(t, env)
 			if tc.idleOnly {
 				// An earlier turn establishes status support before an idle-only takeover.
 				require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "hello", ID: "first"}))
@@ -737,10 +740,10 @@ func TestACPSteerTakeover(t *testing.T) {
 	}
 }
 
-func setupACPSteerTakeover(t *testing.T) (*ACP, func() ACPState) {
+func setupACPSteerTakeover(t *testing.T, env map[string]string) (*ACP, func() ACPState) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_ACP_STEERING", "1")
-	agent := newInProcessChat(t).start(nil)
+	env["KENN_FORGE_ACP_STEERING"] = "1"
+	agent := newInProcessChat(t, env).start(nil)
 	return agent, func() ACPState { return publishedACPState(t, agent) }
 }
 
@@ -1308,13 +1311,6 @@ func TestACPOwnerHelper(t *testing.T) {
 	if !helperInvocation("^TestACPOwnerHelper$") {
 		return
 	}
-	fixtureDir := os.Getenv("KENN_FORGE_ACP_CONTINUE_DIR")
-	if len(os.Args) == 5 {
-		fixtureDir = os.Args[3]
-	}
-	if fixtureDir != "" {
-		_ = os.WriteFile(filepath.Join(fixtureDir, "owner-pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
-	}
 	ctx, cancel := signal.NotifyContext(t.Context(), syscall.SIGTERM)
 	err := RunACPOwner(ctx, os.Args[len(os.Args)-1])
 	cancel()
@@ -1325,13 +1321,13 @@ func TestACPOwnerHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-func acpFixtureEnv(dir string, env map[string]string) map[string]string {
-	if env == nil {
-		env = make(map[string]string)
+func acpFixtureEnv(dir string, switches map[string]string) map[string]string {
+	env := map[string]string{
+		"KENN_FORGE_LOCALRUNTIME_HELPER": "1",
+		"KENN_FORGE_ACP_FIXTURE":         "1",
+		"KENN_FORGE_ACP_CONTINUE_DIR":    dir,
 	}
-	env["KENN_FORGE_LOCALRUNTIME_HELPER"] = "1"
-	env["KENN_FORGE_ACP_FIXTURE"] = "1"
-	env["KENN_FORGE_ACP_CONTINUE_DIR"] = dir
+	maps.Copy(env, switches)
 	return env
 }
 
@@ -1355,9 +1351,6 @@ func newACPTestManager(t *testing.T, options Options, fixtures ...*TmuxRuntimeFi
 	// server. ACP tests must select a private server explicitly or use ptyowner.
 	options.Targets = slices.Clone(options.Targets)
 	for i := range options.Targets {
-		if dir := options.Targets[i].Env["KENN_FORGE_ACP_CONTINUE_DIR"]; dir != "" {
-			options.ACPOwnerCommand = append(options.ACPOwnerCommand, dir)
-		}
 		if options.Targets[i].Kind == LaunchTargetShell && len(command) == 0 {
 			options.Targets[i].Available = false
 		}

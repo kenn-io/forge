@@ -177,7 +177,7 @@ describe("StatusBar Activity counts", () => {
     render(StatusBar);
 
     expect(screen.getByText("2 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
     expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
@@ -200,8 +200,8 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
     expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
@@ -212,7 +212,7 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("0 issues")).toBeTruthy();
   });
 
@@ -223,7 +223,7 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
@@ -237,7 +237,7 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("0 issues")).toBeTruthy();
     expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
@@ -256,15 +256,15 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("2 issues")).toBeTruthy();
 
     cleanup();
     activityState.pullAttributeFilters = ["has_workspace"];
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
   });
 
   it("shows hub outage separately from the local event stream", () => {

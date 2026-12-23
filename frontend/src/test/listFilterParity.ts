@@ -1,3 +1,5 @@
+// Shared fixtures and drivers for the App.list-filter-parity.*.browser specs. The
+// specs are separate files so their long waits for the list to settle overlap.
 // Every list shape must offer the same filters and apply them the same way.
 // The PR and issue lists are compared desktop against phone; Activity is
 // compared desktop against phone and must contain every PR and issue list
@@ -5,12 +7,12 @@
 // through its own UI against one fixture (src/test/filterSurfaces.ts). A filter
 // added to one shape only, one a shape offers but ignores, one Reset leaves
 // on, or one the fixture does not exercise fails here.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import type { ActivityItem, ActivitySubject, Issue, PullRequest } from "./lib/api/types.js";
-import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./test/browserAppHarness.js";
-import { desktopSurface, exercise, phoneSurface, type ExerciseOptions, type Surface } from "./test/filterSurfaces.js";
+import type { ActivityItem, ActivitySubject, Issue, PullRequest } from "../lib/api/types.js";
+import { mountBrowserApp, resetKeyboardModuleState, type MountedBrowserApp } from "./browserAppHarness.js";
+import { desktopSurface, exercise, phoneSurface, type ExerciseOptions, type Surface } from "./filterSurfaces.js";
 import {
   jsonResponse,
   mockIssueFixture,
@@ -18,14 +20,14 @@ import {
   mockSettings,
   type MockRequest,
   type MockRouteOverride,
-} from "./test/mockApiFetch.js";
+} from "./mockApiFetch.js";
 
-const WAIT = 10_000;
+export const WAIT = 10_000;
 const DAY = 24 * 60 * 60 * 1000;
-const PHONE_FILTERS = ".mobile-triage-search-bar__filter button";
+export const PHONE_FILTERS = ".mobile-triage-search-bar__filter button";
 
 /** Repo group headings, item numbers, titles, and row repo names in on-screen order. */
-function listRows(list: HTMLElement): string[] {
+export function listRows(list: HTMLElement): string[] {
   const selector = [".sidebar-group-header__name", ".item-number", ".title-text", ".repo-name"].map(
     (name) => `.list-body ${name}`,
   );
@@ -36,7 +38,7 @@ function listRows(list: HTMLElement): string[] {
  * The PRs and issues an Activity shape shows. Desktop lists events and the
  * phone shows one card per item, so the comparison is the set of items.
  */
-function activityItems(list: HTMLElement): string[] {
+export function activityItems(list: HTMLElement): string[] {
   const read = (selector: string) =>
     [...new Set([...list.querySelectorAll(selector)].map((node) => node.textContent!.trim()))].sort();
   // Repo labels show Hide org name; desktop puts them on group headers or rows, the phone on each card.
@@ -48,7 +50,7 @@ function label(name: string) {
   return { name, color: "d73a4a", is_default: false };
 }
 
-function pullFixtures(): PullRequest[] {
+export function pullFixtures(): PullRequest[] {
   const base = mockPullFixture(42);
   const gadgets = { ...base.repo, name: "gadgets", repo_path: "acme/gadgets" };
   const pull = (number: number, overrides: Partial<PullRequest>): PullRequest => ({
@@ -82,7 +84,7 @@ function pullFixtures(): PullRequest[] {
   ];
 }
 
-function issueFixtures(): Issue[] {
+export function issueFixtures(): Issue[] {
   const base = mockIssueFixture(7);
   const gadgets = { ...base.repo, name: "gadgets", repo_path: "acme/gadgets" };
   const issue = (number: number, overrides: Partial<Issue>): Issue => ({
@@ -114,7 +116,7 @@ function answerFor<T extends { Title: string }>(req: MockRequest, rows: T[]): T[
 }
 
 /** Echoes saved settings, so a filter stored as a setting (Hide bots) stays on. */
-function savedSettings(): MockRouteOverride {
+export function savedSettings(): MockRouteOverride {
   let hideBots: boolean = mockSettings.issues.hide_bots;
   return (req) => {
     if (req.url.pathname !== "/api/v1/settings" || (req.method !== "GET" && req.method !== "PUT")) return null;
@@ -194,7 +196,7 @@ function sinceOf(req: MockRequest): number {
 const STARRED_ITEMS = new Set([12]);
 const ISSUES_REFERENCED_BY_PR = new Set([21]);
 
-function answerActivity(): MockRouteOverride {
+export function answerActivity(): MockRouteOverride {
   const fixture = activityFixture();
   type Row = Pick<ActivitySubject, "item_number" | "item_type" | "labels"> & {
     activity_at?: string;
@@ -233,73 +235,88 @@ function answerActivity(): MockRouteOverride {
         : null;
 }
 
-describe("list filters across desktop, phone, and Activity", () => {
-  vi.setConfig({ testTimeout: 240_000 });
+export interface ParityHarness {
+  /** The app a test mounted itself; the harness unmounts it after the test. */
+  mounted: MountedBrowserApp | null;
+}
 
-  let mounted: MountedBrowserApp | null = null;
+/** Registers the shared setup and cleanup for one parity spec file. */
+export function installParityHarness(): ParityHarness {
+  vi.setConfig({ testTimeout: 240_000 });
+  const harness: ParityHarness = { mounted: null };
 
   beforeEach(() => {
     localStorage.clear();
   });
 
   afterEach(async () => {
-    mounted?.unmount();
-    mounted = null;
+    harness.mounted?.unmount();
+    harness.mounted = null;
     window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = false;
     localStorage.clear();
     await resetKeyboardModuleState();
   });
+  return harness;
+}
 
-  async function run(
-    path: string,
-    overrides: MockRouteOverride[],
-    surface: Surface,
-    phoneRoute: boolean,
-    options: ExerciseOptions,
-  ) {
-    localStorage.clear();
-    window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = phoneRoute;
-    await page.viewport(phoneRoute ? 390 : 1280, phoneRoute ? 844 : 900);
-    mounted = await mountBrowserApp(path, { overrides: [...overrides, savedSettings()] });
-    const result = await exercise(mounted, surface, options);
-    mounted.unmount();
-    mounted = null;
-    return result;
-  }
+export async function run(
+  harness: ParityHarness,
+  path: string,
+  overrides: MockRouteOverride[],
+  surface: Surface,
+  phoneRoute: boolean,
+  options: ExerciseOptions,
+) {
+  localStorage.clear();
+  window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = phoneRoute;
+  await page.viewport(phoneRoute ? 390 : 1280, phoneRoute ? 844 : 900);
+  harness.mounted = await mountBrowserApp(path, { overrides: [...overrides, savedSettings()] });
+  const result = await exercise(harness.mounted, surface, options);
+  harness.mounted.unmount();
+  harness.mounted = null;
+  return result;
+}
 
-  const listOptions = (pathname: string): ExerciseOptions => ({
-    pathname,
-    visibleRows: listRows,
-    // Grouping picks the list's render path, so every item runs under each Group choice.
-    bases: (menu) => menu.find((section) => section.title === "Group")!.items,
-  });
-  const answerList =
-    (pathname: string, body: () => { Title: string }[]): MockRouteOverride =>
-    (req) =>
-      req.method === "GET" && req.url.pathname === pathname ? jsonResponse(answerFor(req, body())) : null;
+const listOptions = (pathname: string): ExerciseOptions => ({
+  pathname,
+  visibleRows: listRows,
+  // Grouping picks the list's render path, so every item runs under each Group choice.
+  bases: (menu) => menu.find((section) => section.title === "Group")!.items,
+});
 
-  const lists = [
-    {
-      kind: "PR",
-      desktopPath: "/pulls",
-      phonePath: "/m/pulls",
-      pathname: "/api/v1/pulls",
-      container: ".pull-list",
-      body: pullFixtures,
-    },
-    {
-      kind: "issue",
-      desktopPath: "/issues",
-      phonePath: "/m/issues",
-      pathname: "/api/v1/issues",
-      container: ".issue-list",
-      body: issueFixtures,
-    },
-  ];
+export const answerList =
+  (pathname: string, body: () => { Title: string }[]): MockRouteOverride =>
+  (req) =>
+    req.method === "GET" && req.url.pathname === pathname ? jsonResponse(answerFor(req, body())) : null;
 
-  it.each(lists)("offers the desktop $kind filters on the phone and applies each one the same way", async (list) => {
+const lists = {
+  pulls: {
+    kind: "PR",
+    desktopPath: "/pulls",
+    phonePath: "/m/pulls",
+    pathname: "/api/v1/pulls",
+    container: ".pull-list",
+    body: pullFixtures,
+  },
+  issues: {
+    kind: "issue",
+    desktopPath: "/issues",
+    phonePath: "/m/issues",
+    pathname: "/api/v1/issues",
+    container: ".issue-list",
+    body: issueFixtures,
+  },
+};
+
+/** Tests that one item list offers and applies the same filters on desktop and phone. */
+export function testListParity(name: keyof typeof lists): void {
+  const harness = installParityHarness();
+  const list = lists[name];
+
+  it(`offers the desktop ${list.kind} filters on the phone and applies each one the same way`, async () => {
     const answer = answerList(list.pathname, list.body);
     const onDesktop = await run(
+      harness,
       list.desktopPath,
       [answer],
       desktopSurface(list.container, ".compact-filter-menu button"),
@@ -307,6 +324,7 @@ describe("list filters across desktop, phone, and Activity", () => {
       listOptions(list.pathname),
     );
     const onPhone = await run(
+      harness,
       list.phonePath,
       [answer],
       phoneSurface(".mobile-main .focus-list", PHONE_FILTERS),
@@ -318,98 +336,4 @@ describe("list filters across desktop, phone, and Activity", () => {
     expect(onPhone.submenus).toEqual(onDesktop.submenus);
     expect(onPhone.outcomes).toEqual(onDesktop.outcomes);
   });
-
-  it("offers the same Activity filters on the phone and applies each one the same way", async () => {
-    const options: ExerciseOptions = {
-      pathname: "/api/v1/activity",
-      visibleRows: activityItems,
-      bases: () => [null],
-      // The phone inbox always shows one card per PR or issue with its newest
-      // events, so View, Group, and commit roll-up are desktop feed layouts.
-      // Desktop shows the item types (Items) as toolbar toggles, not in its menu.
-      skipSections: ["Layout", "Group", "Commits", "Items"],
-      // Reset clears filters but keeps the time range.
-      keptByReset: ["Time range"],
-    };
-    const onDesktop = await run(
-      "/",
-      [answerActivity()],
-      desktopSurface(".activity-feed", ".filters-wrap .kit-filter-dropdown__btn"),
-      false,
-      options,
-    );
-    const onPhone = await run(
-      "/m",
-      [answerActivity()],
-      phoneSurface(".mobile-activity-inbox", PHONE_FILTERS),
-      true,
-      options,
-    );
-
-    expect(onPhone.menu).toEqual(onDesktop.menu);
-    expect(onPhone.submenus).toEqual(onDesktop.submenus);
-    expect(onPhone.outcomes).toEqual(onDesktop.outcomes);
-  });
-
-  it("gives Activity every PR list and issue list filter", async () => {
-    await page.viewport(1280, 900);
-    const labelsOf = async (path: string, overrides: MockRouteOverride[], surface: Surface) => {
-      mounted = await mountBrowserApp(path, { overrides: [...overrides, savedSettings()] });
-      await vi.waitFor(() => expect(surface.list()).not.toBeNull(), WAIT);
-      const labels = (await surface.menu()).flatMap((section) => section.items);
-      mounted.unmount();
-      mounted = null;
-      return labels;
-    };
-    const activity = await labelsOf(
-      "/",
-      [answerActivity()],
-      desktopSurface(".activity-feed", ".filters-wrap .kit-filter-dropdown__btn"),
-    );
-    const pulls = await labelsOf(
-      "/pulls",
-      [answerList("/api/v1/pulls", pullFixtures)],
-      desktopSurface(".pull-list", ".compact-filter-menu button"),
-    );
-    const issues = await labelsOf(
-      "/issues",
-      [answerList("/api/v1/issues", issueFixtures)],
-      desktopSurface(".issue-list", ".compact-filter-menu button"),
-    );
-
-    // Stack tree arranges PR list rows; Activity rows are events, so it has no stack layout.
-    const listOnly = ["Stack tree"];
-    const missing = [...new Set([...pulls, ...issues])].filter(
-      (label) => !listOnly.includes(label) && !activity.includes(label),
-    );
-    expect(missing, "PR or issue list filters Activity lacks").toEqual([]);
-  });
-
-  it("keeps every phone filter reachable and touch-sized in a short landscape viewport", async () => {
-    window.__KENN_FORGE_FORCE_MOBILE_ROUTES__ = true;
-    await page.viewport(740, 360);
-    mounted = await mountBrowserApp("/m/pulls", {
-      overrides: [
-        (req) => (req.method === "GET" && req.url.pathname === "/api/v1/pulls" ? jsonResponse(pullFixtures()) : null),
-      ],
-    });
-    const surface = phoneSurface(".mobile-main .focus-list", PHONE_FILTERS);
-    await vi.waitFor(() => expect(listRows(surface.list()).length).toBeGreaterThan(0), WAIT);
-    await surface.open();
-    await surface.submenu("Labels");
-
-    const reset = surface.list().querySelector<HTMLElement>(".filter-sections-panel__reset")!;
-    reset.scrollIntoView({ block: "end" });
-    const resetRect = reset.getBoundingClientRect();
-    expect(resetRect.bottom).toBeLessThanOrEqual(window.innerHeight);
-    expect(resetRect.top).toBeGreaterThanOrEqual(0);
-
-    const targets = surface
-      .list()
-      .querySelectorAll(".label-filter__row, .sidebar-group-header, .filter-sections-panel__item");
-    expect(targets.length).toBeGreaterThan(0);
-    for (const target of targets) {
-      expect(target.getBoundingClientRect().height, target.textContent!.trim()).toBeGreaterThanOrEqual(40);
-    }
-  });
-});
+}

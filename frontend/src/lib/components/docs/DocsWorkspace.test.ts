@@ -267,6 +267,32 @@ describe("DocsWorkspace", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  test("opens a task link clicked before the daemon roster has resolved", async () => {
+    kataRoster.fetch.mockReturnValueOnce(new Promise(() => {}));
+    const onOpenKataReference = vi.fn();
+    const api = createMockDocsBackend({
+      folders: [
+        {
+          meta: { id: "notes", name: "Notes", path: "/notes", daemon: "work" },
+          files: { "README.md": "Open #rent\n" },
+        },
+      ],
+    });
+
+    render(DocsWorkspace, {
+      props: {
+        route: { mode: "docs", folder: "notes", doc: "README.md" },
+        onRouteChange: vi.fn(),
+        onOpenKataReference,
+        api,
+      },
+    });
+
+    await fireEvent.click(await screen.findByRole("link", { name: "#rent" }));
+
+    expect(onOpenKataReference).toHaveBeenCalledExactlyOnceWith("rent", undefined, "work", "reference");
+  });
+
   test("strips YAML frontmatter from the rendered output", async () => {
     renderWorkspace({ folder: "notes", doc: "README.md" });
     await waitFor(() => screen.getByRole("heading", { name: /Welcome to Notes/ }));

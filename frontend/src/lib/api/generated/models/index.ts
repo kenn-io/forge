@@ -30,6 +30,7 @@ export * from "./activateEnrollmentInputBody.ts";
 export * from "./activateFederationEnrollmentPathParameters.ts";
 export * from "./activity.ts";
 export * from "./activityAuthorsResponse.ts";
+export * from "./activityAuthorsResponseDisplayNames.ts";
 export * from "./activityItemResponse.ts";
 export * from "./activityItemResponseHeadRepoKind.ts";
 export * from "./activityRepoRefResponse.ts";

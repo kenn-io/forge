@@ -1164,7 +1164,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	if projection == "" {
 		projection = "full"
 	}
-	pageLimit := itemapi.ActivitySafetyCap
+	pageLimit := s.safetyCap()
 	if projection == "events" || input.Limit > 0 {
 		pageLimit = input.Limit
 		if pageLimit == 0 {
@@ -1271,7 +1271,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	// Included terms can surface parents through events beyond the returned page.
 	searchHasIncludes := len(db.ParseSearchQuery(opts.Search).Include) > 0
 	if projection == "full" && searchHasIncludes && opts.AfterTime == nil {
-		opts.Limit = itemapi.ActivitySafetyCap + 1
+		opts.Limit = s.safetyCap() + 1
 	}
 	var items []db.ActivityItem
 	var itemActivity []db.ActivitySubject
@@ -1772,10 +1772,7 @@ func (s *Handlers) ListActivityAuthors(
 				slog.Warn("apply hub state to workspace authors failed", "err", err)
 			}
 		}
-		response.Authors = s.ActivityAuthorsWithWorkspace(
-			response.Authors, workspaceSnapshot, opts,
-			response.UseWorkspaceActivityForRecency,
-		)
+		s.addWorkspaceAuthors(&response, workspaceSnapshot, opts)
 		return &listActivityAuthorsOutput{Body: response}, nil
 	}
 	var err error
@@ -1790,8 +1787,13 @@ func (s *Handlers) ListActivityAuthors(
 		return nil, httpapi.Internal("list activity authors failed")
 	}
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
+		displayNames, err := s.Db.BitbucketDisplayNames(ctx, authors)
+		if err != nil {
+			return nil, httpapi.Internal("load activity author names failed")
+		}
 		return &listActivityAuthorsOutput{
 			Body: itemapi.ActivityAuthorsResponse{
+				DisplayNames:                   displayNames,
 				Authors:                        authors,
 				UseWorkspaceActivityForRecency: s.useWorkspaceActivityForRecency(),
 			},
@@ -1806,12 +1808,39 @@ func (s *Handlers) ListActivityAuthors(
 	authors = s.ActivityAuthorsWithWorkspace(
 		authors, workspaceSnapshot, opts, useWorkspaceActivityForRecency,
 	)
+	displayNames, err := s.Db.BitbucketDisplayNames(ctx, authors)
+	if err != nil {
+		return nil, httpapi.Internal("load activity author names failed")
+	}
 	return &listActivityAuthorsOutput{
 		Body: itemapi.ActivityAuthorsResponse{
+			DisplayNames:                   displayNames,
 			Authors:                        authors,
 			UseWorkspaceActivityForRecency: useWorkspaceActivityForRecency,
 		},
 	}, nil
+}
+
+// addWorkspaceAuthors adds workspace authors to the hub's picker response,
+// with the names of accounts the hub did not list as provider authors.
+func (s *Handlers) addWorkspaceAuthors(
+	response *itemapi.ActivityAuthorsResponse,
+	snapshot workspaceapi.WorkspaceSubjectSnapshot,
+	opts db.ListActivityAuthorsOpts,
+) {
+	response.Authors = s.ActivityAuthorsWithWorkspace(
+		response.Authors, snapshot, opts, response.UseWorkspaceActivityForRecency,
+	)
+	for _, activity := range snapshot.Subjects {
+		id, name := activity.Subject.AuthorID, activity.Subject.Author
+		if id == "" || id == name || response.DisplayNames[id] != "" || !slices.Contains(response.Authors, id) {
+			continue
+		}
+		if response.DisplayNames == nil {
+			response.DisplayNames = make(map[string]string)
+		}
+		response.DisplayNames[id] = name
+	}
 }
 
 func (s *Handlers) ActivityAuthorsWithWorkspace(

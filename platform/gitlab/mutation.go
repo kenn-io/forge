@@ -449,8 +449,8 @@ func (c *Client) ApproveMergeRequest(
 		return platform.MergeRequestEvent{}, err
 	}
 
-	comment := strings.TrimSpace(body)
-	if expectedHeadSHA != "" && comment != "" {
+	hasComment := strings.TrimSpace(body) != ""
+	if expectedHeadSHA != "" && hasComment {
 		current, _, err := c.api.MergeRequests.GetMergeRequest(pid, int64(number), nil, gitlab.WithContext(ctx))
 		if err != nil {
 			return platform.MergeRequestEvent{}, c.mapGitLabError("approve_merge_request", err)
@@ -466,11 +466,11 @@ func (c *Client) ApproveMergeRequest(
 	}
 
 	notePosted := false
-	if comment != "" {
+	if hasComment {
 		if _, _, err := c.api.Notes.CreateMergeRequestNote(
 			pid,
 			int64(number),
-			&gitlab.CreateMergeRequestNoteOptions{Body: &comment},
+			&gitlab.CreateMergeRequestNoteOptions{Body: &body},
 			gitlab.WithContext(ctx),
 		); err != nil {
 			return platform.MergeRequestEvent{}, c.mapGitLabError("approve_merge_request_comment", err)

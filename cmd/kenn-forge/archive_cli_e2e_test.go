@@ -27,7 +27,7 @@ import (
 func TestArchiveCommandE2E(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))

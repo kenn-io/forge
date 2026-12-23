@@ -5,6 +5,7 @@ import type {
   DocsBrowseEntry,
   DocsBrowseOutputBody,
   DocsFolderResponse,
+  DocsReadFileOutputBody,
   DocsSearchAllOutputBody,
   DocsSearchOutputBody,
   GitChangesResponse as GeneratedGitChangesResponse,
@@ -27,6 +28,8 @@ export type Folder = DocsFolderResponse;
 export type AddFolderInput = Omit<CreateDocsFolderInputBody, "path"> & {
   path: string;
 };
+
+export type DocsFile = Pick<DocsReadFileOutputBody, "content" | "digest" | "valid_utf8">;
 
 export type BrowseEntry = DocsBrowseEntry;
 

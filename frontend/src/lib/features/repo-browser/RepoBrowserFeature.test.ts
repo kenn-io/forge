@@ -204,7 +204,7 @@ describe("RepoBrowserFeature", () => {
     const issueLink = await screen.findByRole("link", { name: "#12" });
 
     expect(issueLink.classList.contains("item-ref")).toBe(true);
-    expect(issueLink.getAttribute("href")).toBe("/issues/github/acme/widgets/12");
+    expect(issueLink.getAttribute("href")).toBe("/issues/github/acme/widgets/12?type=unknown");
     expect(issueLink.getAttribute("data-provider")).toBe("github");
     expect(issueLink.getAttribute("data-repo-path")).toBe("acme/widgets");
     expect(issueLink.getAttribute("data-external-url")).toBe("https://github.com/acme/widgets/issues/12");

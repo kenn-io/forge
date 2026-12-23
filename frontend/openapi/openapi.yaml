@@ -470,6 +470,10 @@ components:
           items:
             type: string
           type: array
+        display_names:
+          additionalProperties:
+            type: string
+          type: object
         use_workspace_activity_for_recency:
           type: boolean
       required:
@@ -3091,12 +3095,15 @@ components:
           format: uri
           readOnly: true
           type: string
+        digest:
+          type: string
         rel_path:
           type: string
         size:
           format: int64
           type: integer
       required:
+        - digest
         - rel_path
         - size
       type: object
@@ -3156,11 +3163,17 @@ components:
           type: string
         content:
           type: string
+        digest:
+          type: string
         rel_path:
           type: string
+        valid_utf8:
+          type: boolean
       required:
         - rel_path
         - content
+        - valid_utf8
+        - digest
       type: object
     DocsRenameFileInputBody:
       additionalProperties: false
@@ -3252,8 +3265,12 @@ components:
           format: uri
           readOnly: true
           type: string
+        base_digest:
+          type: string
         content:
           type: string
+      required:
+        - base_digest
       type: object
     EditCommentHostInputBody:
       additionalProperties: false
@@ -3887,6 +3904,8 @@ components:
         id:
           type: string
         item_author:
+          type: string
+        item_author_display_name:
           type: string
         item_last_activity_at:
           type: string
@@ -4984,6 +5003,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorAccountID:
           type: string
         Body:
           type: string
@@ -6634,6 +6655,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorDisplayName:
           type: string
         Body:
           type: string

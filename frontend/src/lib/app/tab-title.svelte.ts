@@ -14,6 +14,7 @@ const pageLabel: Record<Exclude<Page, "focus">, string> = {
   "mobile-pulls": "Pulls",
   issues: "Issues",
   "mobile-issues": "Issues",
+  "item-lookup": "Issues",
   docs: "Docs",
   workspaces: "Workspaces",
   "mobile-workspaces": "Workspaces",

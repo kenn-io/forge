@@ -29,6 +29,7 @@ func branchSyncTestManager(t *testing.T) *Manager {
 }
 
 func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
+	t.Parallel()
 	base := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(base), "remote.git")
 	clones := gitclone.New(t.TempDir(), nil)
@@ -70,6 +71,7 @@ func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
 }
 
 func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
+	t.Parallel()
 	work := gitfixture.DivergenceWorktree(t)
 	clones := gitclone.New(t.TempDir(), nil)
 	t.Cleanup(clones.Wait)
@@ -93,6 +95,7 @@ func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
 }
 
 func TestPushWorktreeBranchPushesAheadCommitsAndRunsHooks(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -157,6 +160,7 @@ exec "${KENN_FORGE_TEST_REAL_GIT:?}" "$@"
 }
 
 func TestPushWorktreeBranchRecreatesRemoteBranchWithStaleTrackingRef(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
@@ -179,6 +183,7 @@ func TestPushWorktreeBranchRecreatesRemoteBranchWithStaleTrackingRef(t *testing.
 }
 
 func TestPushWorktreeBranchDoesNotOverwriteUntrackedRemoteBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("local\n"), 0o644))
@@ -211,6 +216,7 @@ func TestPushWorktreeBranchDoesNotOverwriteUntrackedRemoteBranch(t *testing.T) {
 }
 
 func TestPullWorktreeBranchFastForwardsBehindBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -553,6 +559,7 @@ fi
 }
 
 func TestPushWorktreeBranchRejectsDivergedBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -581,6 +588,7 @@ func TestPushWorktreeBranchRejectsDivergedBranch(t *testing.T) {
 }
 
 func TestPushWorktreeBranchRejectsLocalUpstream(t *testing.T) {
+	t.Parallel()
 	work := gitfixture.DivergenceWorktree(t)
 	runWorkspaceTestGit(t, work, "config", "branch.feature.remote", ".")
 
@@ -594,6 +602,7 @@ func TestPushWorktreeBranchRejectsLocalUpstream(t *testing.T) {
 }
 
 func TestWorktreeBranchSyncUsesNonOriginRemote(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -636,6 +645,7 @@ func TestWorktreeBranchSyncUsesNonOriginRemote(t *testing.T) {
 }
 
 func TestProjectWorkspaceBranchSyncWithCloneManager(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
@@ -670,6 +680,7 @@ func TestProjectWorkspaceBranchSyncWithCloneManager(t *testing.T) {
 }
 
 func TestPullWorktreeBranchRejectsDirtyWorktree(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -788,6 +799,7 @@ exec "$real" "$@"
 }
 
 func TestLaunchSpecBranchSyncRefreshesExpiredLeaseBeforeGit(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	spec := launchSpecForTest()
@@ -817,6 +829,7 @@ func TestLaunchSpecBranchSyncRefreshesExpiredLeaseBeforeGit(t *testing.T) {
 }
 
 func TestLaunchSpecBranchSyncUsesRefreshedRepositoryRoute(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -874,6 +887,7 @@ func TestLaunchSpecBranchSyncUsesRefreshedRepositoryRoute(t *testing.T) {
 }
 
 func TestProviderBackedBranchSyncDoesNotFallBackToAnonymousGit(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -909,6 +923,7 @@ func TestProviderBackedBranchSyncDoesNotFallBackToAnonymousGit(t *testing.T) {
 }
 
 func TestDirtyFilesKeepsFullPaths(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	// Unstaged edit: porcelain prints " M path" with a leading space.

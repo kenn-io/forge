@@ -25,9 +25,9 @@ func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 	require.NoError(t, os.Mkdir(root, 0o700))
 	gatePath := filepath.Join(root, "publish-gate")
 	require.NoError(t, os.WriteFile(gatePath, nil, 0o600))
-	bin := buildForgeWithLDFlags(t, fmt.Sprintf(
-		`-X main.version=v-clone-repair -X "main.runtimePublishGatePath=%s"`, gatePath,
-	))
+	bin := forgeProgram(t, programSettings{
+		Version: "v-clone-repair", PublishGatePath: gatePath,
+	})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)

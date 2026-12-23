@@ -227,7 +227,7 @@ func enrichWorktreeFromPull(worktree *RawWorktree, pull *db.MergeRequest) {
 }
 
 func clearWorkspaceProviderState(workspace *RawWorkspace) {
-	workspace.ItemAuthor = nil
+	workspace.ItemAuthor, workspace.ItemAuthorDisplayName = nil, nil
 	workspace.ItemLastActivityAt = nil
 	workspace.MRTitle = nil
 	workspace.MRState = nil

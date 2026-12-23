@@ -61,8 +61,13 @@ to create, rename, and delete Markdown files. Saving writes the file back to
 disk.
 
 Docs never overwrites an existing destination during create or rename. If a
-file changed on disk after you opened it, reload the current document before
-saving your edit.
+file changed or disappeared on disk after you opened it, **Save** writes nothing
+and keeps your text in the editor. Copy your text, then select **Cancel**. If
+the current file loads, select **Edit** and combine the two. If the file is
+gone, create a new file and paste your text into it.
+
+A change that another program or a Git pull makes in the instant between
+**Save**'s check and its write can still be lost.
 
 ## Pull and publish Git changes
 

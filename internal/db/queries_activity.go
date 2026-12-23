@@ -219,8 +219,8 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	if cond, condArgs := searchText.sqlCondition(func(contains textContains) string {
 		return "(item_type IN ('pr', 'issue') AND " + contains("'#' || item_number || ' ' || item_title") + ") OR " +
 			contains("item_title", "body_preview", "branch_name", "commit_sha", "before_sha", "after_sha",
-				"author", "item_author", "author_name", "author_email", "committer_name", "committer_email", "search_commit_author")
-	}, 14); cond != "" {
+				"author", "item_author", "author_name", "author_email", "committer_name", "committer_email", "search_commit_author", displayAccount("unified", "unified.author"), displayAccount("unified", "unified.item_author")) + " OR " + activityAssigneeMatch(contains)
+	}, 17); cond != "" {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
 	}
@@ -874,8 +874,8 @@ func queryActivityWithQueryer(
 		       (SELECT r.is_private FROM forge_repos r WHERE r.id = page.repo_id),
 		       COALESCE((SELECT r.web_url FROM forge_repos r WHERE r.id = page.repo_id), ''),
 		       item_type, item_number, item_title,
-		       item_url, item_state, author, item_author,
-		       created_at,
+		       item_url, item_state, `+displayAccount("page", "page.author")+`, `+displayAccount("page", "page.item_author")+`,
+               created_at,
 		       CASE item_type
 		           WHEN 'pr' THEN (SELECT %[2]s FROM forge_merge_requests p WHERE p.id = page.parent_id)
 		           WHEN 'issue' THEN (SELECT %[3]s FROM forge_issues i WHERE i.id = page.parent_id)
@@ -1057,8 +1057,8 @@ func queryActivitySubjects(
 	searchQuery := ParseSearchQuery(opts.Search)
 	if len(searchQuery.Exclude) > 0 {
 		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(func(contains textContains) string {
-			return contains("'#' || item_number || ' ' || item_title", "item_title", "item_author")
-		}, 3)
+			return contains("'#' || item_number || ' ' || item_title", "item_title", "item_author", displayAccount("unified", "unified.item_author")) + " OR " + activityAssigneeMatch(contains)
+		}, 5)
 		whereClauses = append(whereClauses, excludeCond)
 		whereArgs = append(whereArgs, excludeArgs...)
 	}
@@ -1200,7 +1200,7 @@ func queryActivitySubjects(
 		       repo_owner, repo_name,
 		       (SELECT pr.is_private FROM forge_repos pr WHERE pr.id = repo_id),
 		       item_type, item_number, item_title, item_url, item_state,
-		       item_author, activity_at, event_ledger_revision
+		       ` + displayAccount("subjects", "subjects.item_author") + `, activity_at, event_ledger_revision
 		FROM (SELECT * FROM (` + strings.Join(arms, "\n\t\t\tUNION ALL") + `
 		) unified
 		` + where + `
@@ -1290,10 +1290,20 @@ func activitySubjectArmSearchCondition(
 	if len(searchQuery.Include) == 0 {
 		return ""
 	}
-	subjectTerm := func(contains textContains) string {
-		return contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author")
+	argsPerTerm := 4
+	if itemType == "issue" {
+		argsPerTerm++
 	}
-	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(subjectTerm, 3)
+	assigneeTerm := func(contains textContains) string {
+		if itemType == "issue" {
+			return " OR " + issueAssigneeMatch(contains)
+		}
+		return ""
+	}
+	subjectTerm := func(contains textContains) string {
+		return contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author", displayAccount("r", alias+".author")) + assigneeTerm(contains)
+	}
+	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(subjectTerm, argsPerTerm)
 	branches := []string{includeCond}
 	*args = append(*args, includeArgs...)
 	if eventOpts == nil {
@@ -1316,9 +1326,9 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author") +
+				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author")) +
 					" OR (r.platform = 'github' AND e.event_type = 'commit' AND " + contains(activityPRCommitIdentitySQL()) + ")"
-			}, 6); cond != "" {
+			}, argsPerTerm+4); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1339,8 +1349,8 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author")
-			}, 5); cond != "" {
+				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author"))
+			}, argsPerTerm+3); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1373,8 +1383,8 @@ func activitySubjectArmSearchCondition(
 		}
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
 		if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-			return contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor)
-		}, 4); cond != "" {
+			return contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor, displayAccount("r", ntfAuthor)) + assigneeTerm(contains)
+		}, argsPerTerm+1); cond != "" {
 			ntfConds = append(ntfConds, cond)
 			*args = append(*args, condArgs...)
 		}
@@ -1473,7 +1483,7 @@ func listActivityAuthorsWithQueryer(ctx context.Context, queryer queryer, opts L
 		WITH candidates AS (
 			SELECT r.id AS repo_id, r.platform, r.platform_host, r.owner AS repo_owner,
 			       r.name AS repo_name, r.repo_path_key,
-			       p.author, %[3]s AS created_at
+			       p.author AS author, %[3]s AS created_at
 			FROM `+activitySubjectFrom("forge_merge_requests", "p", "idx_mr_repo_signal", opts.Since != nil, true)+`
 			WHERE %[5]sNOT EXISTS (
 			    SELECT 1 FROM forge_archive_items ai

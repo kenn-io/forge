@@ -7,6 +7,27 @@ for (const [kind, path] of [
   ["pull request", "/pulls/github/acme/widgets/42"],
   ["issue", "/issues/github/acme/widgets/7"],
 ] as const) {
+  test(`keeps another tab's ${kind} draft after posting`, async ({ page, context }) => {
+    const other = await context.newPage();
+    await Promise.all(
+      [page, other].map(async (tab) => {
+        await mockApi(tab);
+        await tab.goto(path);
+        await expect(tab.locator(".comment-box .comment-editor-input")).toBeEditable();
+      }),
+    );
+    await page.route(`**/api/v1${path}/comments`, (route) => route.fulfill({ status: 201, json: {} }));
+    const editor = page.locator(".comment-box .comment-editor-input");
+    const otherEditor = other.locator(".comment-box .comment-editor-input");
+    await editor.fill("Please verify rollback");
+    await otherEditor.fill("Also check backups");
+
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(editor).toHaveText("");
+    await other.reload();
+    await expect(otherEditor).toHaveText("Also check backups");
+  });
+
   test(`does not restore a ${kind} draft in a replacement repository at the same route`, async ({ page }) => {
     const api = createMockApiHandler();
     let repositoryId = 1104;

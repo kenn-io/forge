@@ -2032,7 +2032,7 @@ func (s *Handler) mergePRWithBodyAdmitted(
 					})
 				}
 				if stale {
-					return mergePRBody{}, httpapi.ProviderCallProblem(err, provider, repoProviderHost(repo.Repo))
+					return mergePRBody{}, httpapi.ProviderActionProblem(err, provider, repoProviderHost(repo.Repo), "the merge")
 				}
 				problem = httpapi.Conflict(httpapi.CodeConflict, message, map[string]any{"reason": "conflict"})
 			} else if status >= 400 && status < 500 {

@@ -243,7 +243,7 @@ func (h *Handler) dispatch(ctx context.Context, input *workflowDispatchInput) (*
 		var dispatchErr error
 		result, dispatchErr = dispatcher.DispatchWorkflow(ctx, ref, request)
 		if dispatchErr != nil {
-			problem := httpapi.ProviderMutationProblem(dispatchErr, string(ref.Platform), ref.Host)
+			problem := httpapi.ProviderMutationProblem(dispatchErr, string(ref.Platform), ref.Host, "the workflow run")
 			if result.Actor != "" {
 				if mutationProblem, ok := problem.(*httpapi.ProblemError); ok && mutationProblem.Code == httpapi.CodeMutationOutcomeUnknown {
 					if mutationProblem.Details == nil {

@@ -492,7 +492,7 @@ func UnsupportedCapability(repo db.Repo, capability string) huma.StatusError {
 // problemRateLimited returns a 429 with code CodeRateLimited. retryAfter
 // is rendered as an RFC 3339 string when non-nil; provider/host go into
 // details when non-empty.
-func RateLimited(provider, host string, retryAfter *time.Time) *ProblemError {
+func RateLimited(provider, host string, retryAfter *time.Time) huma.StatusError {
 	d := map[string]any{}
 	if retryAfter != nil {
 		d["retryAfter"] = retryAfter.UTC().Format(time.RFC3339)
@@ -544,15 +544,49 @@ func ProviderCallProblem(err error, provider, host string) huma.StatusError {
 	return ProviderCallProblemWithDetail(err, provider, host, "")
 }
 
+// ProviderActionProblem keeps the recovery contract separate from the message shown to users.
+func ProviderActionProblem(err error, provider, host, action string) huma.StatusError {
+	return WithProviderAction(ProviderCallProblem(err, provider, host), err, provider, action)
+}
+
+// WithProviderAction preserves operation-specific status and recovery details.
+func WithProviderAction(mapped huma.StatusError, err error, provider, action string) huma.StatusError {
+	problem, ok := mapped.(*ProblemError)
+	if !ok || problem.Code == CodeUnsupportedCapability || problem.Details["reason"] == "stale_state" || errors.Is(err, platform.ErrSyncDisabled) {
+		return mapped
+	}
+	metadata, _ := platform.MetadataFor(platform.Kind(provider))
+	label := metadata.Label
+	if label == "" {
+		label = provider
+	}
+	subject := "The " + strings.TrimPrefix(action, "the ")
+	switch {
+	case errors.Is(err, tokenauth.ErrMissingToken), errors.Is(err, platform.ErrMissingToken):
+		problem.Detail = subject + " wasn't sent: Forge has no " + label + " token."
+	default:
+		if reason := ProviderReason(err); reason != "" {
+			problem.Detail = label + " refused " + action + ": " + reason
+		} else {
+			problem.Detail = subject + " failed on " + label + "."
+		}
+	}
+	if problem.Details == nil {
+		problem.Details = map[string]any{}
+	}
+	problem.Details["providerError"] = tokenauth.RedactKnownSecrets(err.Error())
+	return problem
+}
+
 // ProviderMutationProblem preserves provider responses that prove a mutation
 // was rejected. Transport, contract, and otherwise unclassified failures are
 // ambiguous after dispatch and must fence retries with mutationOutcomeUnknown.
-func ProviderMutationProblem(err error, provider, host string) huma.StatusError {
+func ProviderMutationProblem(err error, provider, host, action string) huma.StatusError {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, tokenauth.ErrMissingToken) {
-		return ProviderCallProblem(err, provider, host)
+		return ProviderActionProblem(err, provider, host, action)
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok {
 		switch pe.Code {
@@ -570,7 +604,7 @@ func ProviderMutationProblem(err error, provider, host string) huma.StatusError 
 			platform.ErrCodeMergeQueueRequired,
 			platform.ErrCodeUnsupportedMediaType,
 			platform.ErrCodeRangeNotSatisfiable:
-			return ProviderCallProblem(err, provider, host)
+			return ProviderActionProblem(err, provider, host, action)
 		case platform.ErrCodeProviderContract, platform.ErrCodePageLimit, platform.ErrCodeTransient:
 			// Contract, page-limit, and transient failures are ambiguous after dispatch.
 		}
@@ -589,24 +623,25 @@ func ProviderCallProblemWithDetail(
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, platform.ErrSyncDisabled) {
-		return ServiceUnavailable(err.Error())
-	}
-	if detail == "" {
-		detail = err.Error()
-	} else if reason := err.Error(); !strings.Contains(detail, reason) {
-		detail += ": " + reason
-	}
 	if errors.Is(err, tokenauth.ErrMissingToken) {
+		if detail == "" {
+			detail = err.Error()
+		}
 		if config.AccountConnectable(provider, host) {
 			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
 		}
 		return BadRequest(CodeBadRequest, detail, nil)
 	}
+	if errors.Is(err, platform.ErrSyncDisabled) {
+		return ServiceUnavailable(err.Error())
+	}
 	if _, ok := errors.AsType[*platform.Error](err); ok {
 		if mapped := MapPlatformError(err); mapped != nil {
 			return mapped
 		}
+	}
+	if detail == "" {
+		detail = err.Error()
 	}
 	return Upstream(detail, provider, host)
 }
@@ -662,11 +697,7 @@ func MapPlatformError(err error) huma.StatusError {
 			details,
 		)
 	case platform.ErrCodeRateLimited:
-		problem := RateLimited(provider, host, pe.ResetAt)
-		if pe.Err != nil {
-			problem.Detail += ": " + pe.Err.Error()
-		}
-		return problem
+		return RateLimited(provider, host, pe.ResetAt)
 	case platform.ErrCodePermissionDenied:
 		d := platformErrorDetails(provider, host)
 		if len(d) == 0 {

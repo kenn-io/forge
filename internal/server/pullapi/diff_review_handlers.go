@@ -276,11 +276,11 @@ func (s *Handler) applyReviewSuggestions(
 	)
 	s.syncAfterProviderMutation(repo.Repo, input.Number, "review_suggestion_apply", nil)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)),
 			repoProviderHost(repo.Repo),
-			"apply review suggestions on provider failed",
+			"the suggestion",
 		)
 	}
 	response := ApplyReviewSuggestionResponse{Status: "applied"}
@@ -683,7 +683,8 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			body := ActionStatusBody{Status: "partially_published"}
 			if partialErr.Err != nil {
-				body.Reason = tokenauth.RedactKnownSecrets(partialErr.Err.Error())
+				body.Reason = httpapi.ProviderReason(partialErr.Err)
+				body.ProviderError = tokenauth.RedactKnownSecrets(partialErr.Err.Error())
 			}
 			return &actionStatusOutput{Body: body}, nil
 		}
@@ -698,11 +699,11 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			return nil, httpapi.MutationOutcomeUnknown(detail, provider, host)
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			provider,
 			host,
-			"publish review draft on provider failed",
+			"the review",
 		)
 	}
 	if err := s.db.DeleteMRReviewDraft(ctx, mr.ID); err != nil {
@@ -868,9 +869,9 @@ func (s *Handler) setDiffReviewThreadResolved(
 		)
 	}
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"update review thread on provider failed",
+			"the review thread update",
 		)
 	}
 	var resolvedAt *time.Time

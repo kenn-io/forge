@@ -2,12 +2,12 @@ package bitbucketdc_test
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucketdc"
 )
 
 // The current DC pull-request API returns RestPullRequestParticipant with
@@ -86,22 +86,16 @@ func TestApprovalRevokesWhenObservedCommitDiffersFromExpected(t *testing.T) {
 }
 
 func TestApprovalRefusal(t *testing.T) {
-	for _, tc := range []struct{ body, want string }{
-		{`{"errors":[{"context":null,"message":"approval denied","exceptionName":"ForbiddenException"},{"message":"extra"}]}`, "Forbidden: approval denied"},
-		{`{"errors":[{"context":null,"message":"` + strings.Repeat("é", 513) + `","exceptionName":"ForbiddenException"},{"message":"extra"}]}`, "Forbidden: " + strings.Repeat("é", 512)},
-		{"<html>proxy error</html>", "Forbidden"},
-		{"plain text", "Forbidden"},
-		{"", "Forbidden"},
-	} {
-		c := client(t, func(r *http.Request) (int, string) {
-			if r.Method == http.MethodGet {
-				return 200, `{"id":7,"state":"OPEN","fromRef":{"latestCommit":"abc"}}`
-			}
-			return http.StatusForbidden, tc.body
-		})
-		_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "", "")
-		require.ErrorIs(t, err, platform.ErrPermissionDenied)
-		assert.True(t, strings.HasSuffix(err.Error(), tc.want), "%s", err)
-		assert.Equal(t, strings.Count(tc.want, "approval denied"), strings.Count(err.Error(), "approval denied"))
-	}
+	const body = `{"errors":[{"context":null,"message":"approval denied","exceptionName":"ForbiddenException"}]}`
+	c := client(t, func(r *http.Request) (int, string) {
+		if r.Method == http.MethodGet {
+			return 200, `{"id":7,"state":"OPEN","fromRef":{"latestCommit":"abc"}}`
+		}
+		return http.StatusForbidden, body
+	})
+	_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "", "")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	var response *bitbucketdc.HTTPError
+	require.ErrorAs(t, err, &response)
+	assert.Equal(t, body, string(response.Body))
 }

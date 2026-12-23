@@ -96,16 +96,6 @@ func classify(err error) error {
 	if !ok {
 		return err
 	}
-	var payload struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(response.Body, &payload) == nil {
-		if message := []rune(strings.TrimSpace(payload.Error.Message)); len(message) > 0 {
-			err = fmt.Errorf("%w: %s", err, string(message[:min(len(message), 512)]))
-		}
-	}
 	var code platform.PlatformErrorCode
 	switch response.StatusCode {
 	case http.StatusBadRequest:

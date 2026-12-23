@@ -54,10 +54,10 @@ func (s *Handler) writePullLabels(
 		ctx, platformRepoRefFromDB(*repo), input.Number, names,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			"the label change",
 		)
 	}
 	labels := platformdb.DBLabels(providerLabels, time.Now().UTC())

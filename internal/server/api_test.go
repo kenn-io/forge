@@ -2711,7 +2711,8 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	require.Equal("partially_published", publishStatus.Status)
-	require.Equal("approval failed: [REDACTED]", publishStatus.Reason)
+	require.Empty(publishStatus.Reason)
+	require.Equal("approval failed: [REDACTED]", publishStatus.ProviderError)
 	require.Len(provider.PublishedReviews, 1)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
@@ -3518,7 +3519,10 @@ func TestAPIResolveReviewThreadPersistsProviderState(t *testing.T) {
 	provider.ResolveThreadErr = errors.New("discussion is locked")
 	refused := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-threads/"+threadID+"/resolve", nil)
 	require.Equal(http.StatusBadGateway, refused.Code)
-	assert.Contains(refused.Body.String(), "update review thread on provider failed: discussion is locked")
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(refused.Body).Decode(&problem))
+	assert.Equal("The review thread update failed on GitLab.", problem.Detail)
+	assert.Equal("discussion is locked", problem.Details["providerError"])
 }
 
 func TestAPIResolveReviewThreadReturnsServerErrorForCorruptStoredThread(t *testing.T) {
@@ -9720,4 +9724,22 @@ func TestWorkspaceActivityBitbucketAuthor(t *testing.T) {
 		rows := srv.itemapi.WorkspaceActivityResponse(&itemapi.ListActivityInput{}, db.ListActivityOpts{Search: term}, snapshot, nil, nil, nil, true, nil)
 		assert.Len(t, rows, count, term)
 	}
+}
+
+func TestAPICommentShowsGitHubRefusal(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	const message = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization."
+	const target = "https://api.github.com/repos/acme/widget/issues/42/comments"
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, nil)
+	require.NoError(t, err)
+	mock := &serverfake.MockGH{CreateIssueCommentFn: func(context.Context, string, string, int, string) (*gh.IssueComment, error) {
+		return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden, Request: req}, Message: message}
+	}}
+	srv, database, _ := setupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 42)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/gh/acme/widget/42/comments", map[string]string{"body": "hello"})
+	var problem serverfake.RawProblemDetail
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&problem))
+	assert.Equal(t, "GitHub refused the comment: "+message, problem.Detail)
+	assert.Contains(t, problem.Details["providerError"], "POST "+target+": 403")
 }

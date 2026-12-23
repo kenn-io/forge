@@ -301,16 +301,12 @@ func TestProblemRateLimitedFormatsResetAt(t *testing.T) {
 	require := require.New(t)
 
 	reset := time.Date(2026, 5, 19, 12, 0, 0, 0, time.UTC)
-	err := MapPlatformError(&platform.Error{
-		Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, PlatformHost: "github.com",
-		ResetAt: &reset, Err: errors.New("secondary rate limit exceeded"),
-	})
+	err := RateLimited("github", "github.com", &reset)
 	pe, ok := err.(*ProblemError)
 	require.True(ok)
 
 	assert.Equal(http.StatusTooManyRequests, pe.Status)
 	assert.Equal(CodeRateLimited, pe.Code)
-	assert.Contains(pe.Detail, "secondary rate limit exceeded")
 	assert.Equal("github", pe.Details["provider"])
 	assert.Equal("github.com", pe.Details["platformHost"])
 	assert.Equal("2026-05-19T12:00:00Z", pe.Details["retryAfter"])
@@ -528,17 +524,6 @@ func TestMapPlatformError(t *testing.T) {
 				assert.Equal(tc.wantDetails, pe.Details)
 			}
 		})
-	}
-}
-
-func TestProviderCallProblemIncludesRejectionOnce(t *testing.T) {
-	err := errors.New("403 conversation is locked")
-	for _, detail := range []string{"create comment failed", "create comment failed: " + err.Error()} {
-		got := ProviderCallProblemWithDetail(err, "github", "github.com", detail)
-		require.IsType(t, &ProblemError{}, got)
-		pe := got.(*ProblemError)
-		assert.Equal(t, CodeUpstreamError, pe.Code)
-		assert.Equal(t, "create comment failed: 403 conversation is locked", pe.Detail)
 	}
 }
 

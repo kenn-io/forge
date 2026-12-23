@@ -72,10 +72,10 @@ func (s *Handler) writePullAssignees(
 		ctx, platformRepoRefFromDB(*repo), input.Number, names,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			"the assignee change",
 		)
 	}
 	if err := s.db.UpdateMergeRequestAssignees(ctx, repo.ID, mr.ID, assignees); err != nil {
@@ -140,20 +140,20 @@ func (s *Handler) setPullReviewers(
 			}
 		}
 		if err != nil {
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(*repo)), repoProviderHost(*repo),
-				"provider API error: "+err.Error(),
+				"the reviewer change",
 			)
 		}
 	}
 	if len(toRemove) > 0 {
 		reviewers, err = mutator.RemoveMergeRequestReviewers(ctx, ref, input.Number, toRemove)
 		if err != nil {
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(*repo)), repoProviderHost(*repo),
-				"provider API error: "+err.Error(),
+				"the reviewer change",
 			)
 		}
 	}

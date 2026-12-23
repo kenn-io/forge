@@ -9,6 +9,7 @@ import (
 	"testing"
 	"uuid"
 
+	sdk "github.com/ktrysmt/go-bitbucket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -431,26 +432,7 @@ func TestThreadResolutionRefusal(t *testing.T) {
 	})
 	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
 	require.ErrorIs(t, err, platform.ErrPermissionDenied)
-	assert.ErrorContains(t, err, "Forbidden: discussion is locked")
-}
-
-func TestApprovalRefusal(t *testing.T) {
-	for _, tc := range []struct{ body, want string }{
-		{`{"type":"error","error":{"message":"approval denied","detail":"extra"}}`, "Forbidden: approval denied"},
-		{`{"type":"error","error":{"message":"` + strings.Repeat("é", 513) + `","detail":"extra"}}`, "Forbidden: " + strings.Repeat("é", 512)},
-		{"<html>proxy error</html>", "Forbidden"},
-		{"plain text", "Forbidden"},
-		{"", "Forbidden"},
-	} {
-		c := client(t, "token", func(r *http.Request) (int, string) {
-			if r.Method == http.MethodGet {
-				return 200, `{"id":7,"state":"OPEN","fromRef":{"latestCommit":"abc"}}`
-			}
-			return http.StatusForbidden, tc.body
-		})
-		_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "", "")
-		require.ErrorIs(t, err, platform.ErrPermissionDenied)
-		assert.True(t, strings.HasSuffix(err.Error(), tc.want), "%s", err)
-		assert.Equal(t, strings.Count(tc.want, "approval denied"), strings.Count(err.Error(), "approval denied"))
-	}
+	var response *sdk.UnexpectedResponseStatusError
+	require.ErrorAs(t, err, &response)
+	assert.Contains(t, string(response.Body), "discussion is locked")
 }

@@ -395,7 +395,7 @@ func githubCreateCommitGraphQLError(
 ) error {
 	message := joinGraphQLErrorMessages(graphQLErrors)
 	wrapped := fmt.Errorf(
-		"applying review suggestions on %s/%s#%d: graphql errors: %s",
+		"applying review suggestions on %s/%s#%d: graphql errors: %w",
 		owner, repo, number, message,
 	)
 	if githubCreateCommitStaleError(graphQLErrors) {

@@ -281,7 +281,7 @@ func (s *Handler) enqueueDeferredMerge(
 			// Never fall back to the worker: it could merge beside an
 			// auto-merge the provider accepted.
 			return deferMergePRBody{}, httpapi.ProviderMutationProblem(
-				err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+				err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the auto-merge request",
 			)
 		}
 		if err := s.recordProviderAutoMerge(ctx, repo.Repo, number, body, enabledBy); err != nil {
@@ -519,7 +519,7 @@ func (s *Handler) cancelDeferredMergePR(ctx context.Context, input *repoNumberIn
 	}
 	if autoMerge != nil && autoMerge.state.Enabled {
 		if err := autoMerge.mutator.DisableAutoMerge(ctx, platformRepoRefFromDB(repo.Repo), input.Number); err != nil {
-			return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+			return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the auto-merge cancellation")
 		}
 	}
 	// The provider's auto-merge or a waiting worker may have enqueued it

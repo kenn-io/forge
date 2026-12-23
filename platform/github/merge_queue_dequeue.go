@@ -50,7 +50,7 @@ func (c *Client) DequeuePullRequest(ctx context.Context, owner, repo string, num
 	}
 	if len(state.Errors) > 0 {
 		return fmt.Errorf(
-			"reading the node ID of %s/%s#%d: %s",
+			"reading the node ID of %s/%s#%d: %w",
 			owner, repo, number, joinGraphQLErrorMessages(state.Errors),
 		)
 	}
@@ -76,7 +76,7 @@ func (c *Client) DequeuePullRequest(ctx context.Context, owner, repo string, num
 	}
 	if len(result.Errors) > 0 {
 		err := fmt.Errorf(
-			"removing %s/%s#%d from the merge queue: %s",
+			"removing %s/%s#%d from the merge queue: %w",
 			owner, repo, number, joinGraphQLErrorMessages(result.Errors),
 		)
 		if !graphQLRefusal(result.Errors) {

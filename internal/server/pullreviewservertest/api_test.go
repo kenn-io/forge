@@ -1460,8 +1460,7 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 			var problem serverfake.RawProblemDetail
 			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 			assert.Equal("upstreamError", problem.Code)
-			assert.Contains(problem.Detail, "publish review draft on provider failed: ")
-			assert.Contains(problem.Detail, tc.message)
+			assert.Equal("GitHub refused the review: "+tc.message, problem.Detail)
 			require.NotNil(problem.Details)
 			assert.Equal("github", problem.Details["provider"])
 			assert.Equal("github.com", problem.Details["platformHost"])
@@ -1751,7 +1750,7 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 		case "/api/v4/projects/4242/merge_requests/7/approve":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "approve")
-			http.Error(w, "approval failed", http.StatusBadRequest)
+			authapi.WriteJSON(w, http.StatusBadRequest, map[string]string{"message": "400 approval failed"})
 		case "/api/v4/projects/4242/merge_requests/7/discussions":
 			assert.Equal(http.MethodGet, r.Method)
 			writeRawJSONForTest(w, `[
@@ -1818,7 +1817,8 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	assert.Equal("partially_published", publishStatus.Status)
-	assert.Contains(publishStatus.Reason, "approval failed")
+	assert.Equal("approval failed", publishStatus.Reason)
+	assert.Contains(publishStatus.ProviderError, "400")
 	assert.Equal([]string{"create-draft", "publish-draft", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)

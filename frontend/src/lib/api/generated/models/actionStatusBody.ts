@@ -6,6 +6,7 @@ export interface ActionStatusBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   approved_count?: number;
+  providerError?: string;
   reason?: string;
   status: string;
 }

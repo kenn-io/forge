@@ -1,0 +1,60 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	gh "github.com/google/go-github/v93/github"
+	bitbucket "github.com/ktrysmt/go-bitbucket"
+	"github.com/stretchr/testify/assert"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
+
+	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucketdc"
+	"go.kenn.io/forge/platform/gitealike"
+)
+
+func TestProviderReason(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"own approval", &gh.ErrorResponse{Message: "Validation Failed", Errors: []gh.Error{{Message: "Can not approve your own pull request"}}}, "Validation Failed; Can not approve your own pull request"},
+		{"primary limit", &gh.RateLimitError{Message: "API rate limit exceeded"}, "API rate limit exceeded"},
+		{"secondary limit", &gh.AbuseRateLimitError{Message: "Please wait"}, "Please wait"},
+		{"gitlab", &gitlab.ErrorResponse{StatusCode: 400, Body: []byte(`{"message":{"title":["can't be blank"],"labels":["is invalid"]}}`)}, "labels is invalid; title can't be blank"},
+		{"gitea", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("Issue is locked")}, "Issue is locked"},
+		{"forgejo", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("unknown API Error: html")}, ""},
+		{"raw body", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("403 Forbidden: {body}")}, ""},
+		{"status", &gitealike.HTTPError{StatusCode: 403, Message: "403 Forbidden"}, ""},
+		{"cloud", &bitbucket.UnexpectedResponseStatusError{StatusCode: 403, Body: []byte(`{"error":{"message":"Denied"}}`)}, "Denied"},
+		{"data center", &bitbucketdc.HTTPError{StatusCode: 403, Body: []byte(`{"errors":[{"message":"Locked"}]}`)}, "Locked"},
+		{"html", &gitlab.ErrorResponse{Body: []byte("<html>oops</html>")}, ""},
+		{"empty", &bitbucketdc.HTTPError{StatusCode: 403}, ""},
+		{"server error", &gh.ErrorResponse{Response: &http.Response{StatusCode: 502}, Message: "proxy failed"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, ProviderReason(tc.err)) })
+	}
+}
+
+func TestProviderActionProblem(t *testing.T) {
+	reset := time.Date(2026, 5, 19, 12, 0, 0, 0, time.UTC)
+	err := &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, ResetAt: &reset, Err: &gh.ErrorResponse{Message: "Limit exceeded: glpat-synthetic123"}}
+	p := ProviderMutationProblem(err, "github", "github.com", "the approval").(*ProblemError)
+	assert.Equal(t, CodeRateLimited, p.Code)
+	assert.Equal(t, http.StatusTooManyRequests, p.Status)
+	assert.Equal(t, "2026-05-19T12:00:00Z", p.Details["retryAfter"])
+	assert.Equal(t, "GitHub refused the approval: Limit exceeded: [REDACTED]", p.Detail)
+	assert.NotContains(t, p.Details["providerError"], "glpat-")
+	p = ProviderActionProblem(errors.New("transport failed"), "github", "github.com", "the comment").(*ProblemError)
+	assert.Equal(t, "The comment failed on GitHub.", p.Detail)
+	p = ProviderActionProblem(tokenauth.ErrMissingToken, "github", "github.com", "the comment").(*ProblemError)
+	assert.Equal(t, "The comment wasn't sent: Forge has no GitHub token.", p.Detail)
+	assert.Equal(t, CodeMissingCredential, p.Code)
+	stale := &platform.Error{Code: platform.ErrCodeStaleState, Hint: "Approval already posted"}
+	assert.Equal(t, MapPlatformError(stale), ProviderActionProblem(stale, "github", "github.com", "the approval"))
+}

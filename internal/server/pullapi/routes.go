@@ -298,6 +298,7 @@ type requestChangesPRInput struct {
 }
 
 type ActionStatusBody struct {
+	ProviderError string `json:"providerError,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	Status        string `json:"status"`
 	ApprovedCount int    `json:"approved_count,omitempty"`
@@ -1087,10 +1088,10 @@ func (s *Handler) editPRContent(
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Title, input.Body.Body,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"provider API error: "+err.Error(),
+			"the pull request edit",
 		)
 	}
 
@@ -1168,10 +1169,10 @@ func (s *Handler) postComment(ctx context.Context, input *postCommentInput) (*po
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Body,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"create comment on provider failed",
+			"the comment",
 		)
 	}
 
@@ -1208,7 +1209,7 @@ func (s *Handler) reactComment(ctx context.Context, input *reactCommentInput) (*
 		return nil, httpapi.NotFound(httpapi.CodeCommentNotFound, "comment not found for pull request", nil)
 	}
 	if err := reactor.ReactToComment(ctx, platformRepoRefFromDB(repo.Repo), input.CommentID, input.Body.Content); err != nil {
-		return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+		return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the reaction")
 	}
 	return &reactCommentOutput{Status: http.StatusNoContent}, nil
 }
@@ -1261,10 +1262,10 @@ func (s *Handler) editComment(ctx context.Context, input *editCommentInput) (*ed
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.CommentID, input.Body.Body,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"edit comment on provider failed",
+			"the comment edit",
 		)
 	}
 	platformEvent.MergeRequestNumber = input.Number
@@ -1316,9 +1317,9 @@ func (s *Handler) deleteComment(ctx context.Context, input *deleteCommentInput) 
 	if err := mutator.DeleteMergeRequestComment(
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.CommentID,
 	); err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"delete comment on provider failed",
+			"the comment deletion",
 		)
 	}
 	return &deleteCommentOutput{Status: http.StatusNoContent}, nil
@@ -1408,10 +1409,10 @@ func (s *Handler) replyToDiscussion(ctx context.Context, input *replyToDiscussio
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, providerDiscussionID, input.Body.Body,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"reply to discussion on provider failed",
+			"the reply",
 		)
 	}
 	if eventThreadID != "" {
@@ -1493,10 +1494,10 @@ func (s *Handler) resolveDiscussion(ctx context.Context, input *resolveDiscussio
 	if err := resolver.ResolveThread(
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.DiscussionID, input.Body.Resolved,
 	); err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"resolve discussion on provider failed",
+			"the discussion update",
 		)
 	}
 
@@ -1561,10 +1562,10 @@ func (s *Handler) approvePR(ctx context.Context, input *approvePRInput) (*action
 				}
 			})
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"provider API error",
+			"the approval",
 		)
 	}
 
@@ -1623,10 +1624,10 @@ func (s *Handler) requestChangesPR(ctx context.Context, input *requestChangesPRI
 		if errors.Is(err, platform.ErrStaleState) {
 			s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"provider API error",
+			"the request for changes",
 		)
 	}
 
@@ -1730,10 +1731,10 @@ func (s *Handler) approveWorkflows(ctx context.Context, input *repoNumberInput) 
 			if approvedCount > 0 {
 				s.syncAfterProviderMutation(repo.Repo, input.Number, "approve_workflows", nil)
 			}
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-				err.Error(),
+				"the workflow approval",
 			)
 		}
 		approvedCount++
@@ -1835,10 +1836,10 @@ func (s *Handler) readyForReview(ctx context.Context, input *repoNumberInput) (*
 			"number", input.Number,
 			"err", err,
 		)
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			err.Error(),
+			"the ready for review change",
 		)
 	}
 	if pr.Number == 0 {
@@ -2002,6 +2003,8 @@ func (s *Handler) mergePRWithBodyAdmitted(
 	}
 	if err != nil {
 		if status, message, ok := mergeHTTPErrorStatus(err); ok {
+			provider := string(repoProviderKind(repo.Repo))
+			var problem huma.StatusError
 			slog.Error("provider merge failed",
 				"owner", owner, "repo", name,
 				"number", number, "method", body.Method,
@@ -2031,27 +2034,22 @@ func (s *Handler) mergePRWithBodyAdmitted(
 						}
 					})
 				}
-				return mergePRBody{}, httpapi.Conflict(httpapi.CodeConflict, message, map[string]any{"reason": reason})
+				problem = httpapi.Conflict(httpapi.CodeConflict, message, map[string]any{"reason": reason})
+			} else if status >= 400 && status < 500 {
+				problem = httpapi.NewProblem(status, httpapi.CodeForStatus(status), message, nil)
+			} else {
+				problem = httpapi.Upstream(message, provider, repoProviderHost(repo.Repo))
 			}
-
-			// Forward 4xx provider errors as-is so the user sees the real cause
-			// (e.g. 422 validation, 403 forbidden). 5xx becomes 502.
-			if status >= 400 && status < 500 {
-				return mergePRBody{}, httpapi.NewProblem(status, httpapi.CodeForStatus(status), message, nil)
-			}
-			return mergePRBody{}, httpapi.Upstream(
-				"provider merge error: "+message,
-				string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			)
+			return mergePRBody{}, httpapi.WithProviderAction(problem, err, provider, "the merge")
 		}
 		slog.Error("provider merge transport error",
 			"owner", owner, "repo", name,
 			"number", number, "method", body.Method,
 			"err", err)
-		return mergePRBody{}, httpapi.ProviderCallProblemWithDetail(
+		return mergePRBody{}, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"provider merge error: "+err.Error(),
+			"the merge",
 		)
 	}
 
@@ -2403,10 +2401,10 @@ func (s *Handler) setPRGitHubState(
 			ctx, platformRepoRefFromDB(repo.Repo), input.Number,
 		)
 		if err != nil {
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-				"Provider API error: "+err.Error(),
+				"the draft conversion",
 			)
 		}
 		if err := s.db.UpdateMRDraftState(
@@ -2486,10 +2484,10 @@ func (s *Handler) setPRGitHubState(
 				}
 			}
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"GitHub API error: "+err.Error(),
+			"the pull request state change",
 		)
 	}
 

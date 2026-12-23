@@ -1540,3 +1540,83 @@ test("does not create multiline draft ranges across separate PR diff hunks", asy
   expect(createdRange).not.toHaveProperty("start_line");
   expect(createdRange).not.toHaveProperty("start_side");
 });
+
+// Long enough that only the lines near the viewport are drawn.
+const longFileDiffResponse = {
+  stale: false,
+  whitespace_only_count: 0,
+  files: [
+    {
+      path: "src/main.ts",
+      old_path: "src/main.ts",
+      status: "added",
+      additions: 1000,
+      deletions: 0,
+      is_binary: false,
+      hunks: [
+        {
+          old_start: 0,
+          old_count: 0,
+          new_start: 1,
+          new_count: 1000,
+          section: "",
+          lines: Array.from({ length: 1000 }, (_, index) => ({
+            type: "add",
+            old_num: null,
+            new_num: index + 1,
+            content: `const value${index + 1} = ${index + 1};`,
+          })),
+        },
+      ],
+    },
+  ],
+};
+
+function diffLine(page: Page, line: number) {
+  return page.locator(`.diff-area [data-diff-path="src/main.ts"][data-diff-new-line="${line}"][data-line]`);
+}
+
+test("jumps from a timeline comment to a line deep in a long file", async ({ page }) => {
+  const detailEvents = pullDetail().events.map((event) => ({
+    ...event,
+    diff_thread: { ...(event.diff_thread as Record<string, unknown>), line: 900, new_line: 900 },
+  }));
+  await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", longFileDiffResponse, undefined, {
+    detailEvents,
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.getByRole("button", { name: "Jump to diff" }).click();
+
+  await expect(diffLine(page, 900)).toBeInViewport();
+  await expect(page.locator(".diff-area").getByText("Existing inline comment")).toBeInViewport();
+});
+
+test("jumps from a draft comment to a line that is not drawn", async ({ page }) => {
+  await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", longFileDiffResponse, undefined, {
+    detailEvents: [],
+    initialDraftComments: [
+      {
+        id: "draft-1",
+        body: "Please cover this line.",
+        path: "src/main.ts",
+        side: "right",
+        line: 400,
+        new_line: 400,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  const tray = page.getByRole("region", { name: "Draft review comments" });
+  await tray.scrollIntoViewIfNeeded();
+  await expect(diffLine(page, 400)).toHaveCount(0);
+  await tray.locator(".draft-jump").click();
+
+  await expect(diffLine(page, 400)).toBeInViewport();
+  await expect(page.locator(".inline-draft-comment")).toBeInViewport();
+});

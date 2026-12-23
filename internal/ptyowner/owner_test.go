@@ -134,6 +134,38 @@ func TestOwnerStopWhileRunOwnerReturns(t *testing.T) {
 	}
 }
 
+// The next owner of a session uses the same paths. An owner that exits while a
+// client starts the next one must not remove files the new owner created.
+func TestOwnerKeepsItsFilesWhileAStartHoldsTheLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &Client{Root: t.TempDir()}
+		paths, err := NewSessionPaths(client.Root, "chat")
+		require.NoError(t, err)
+		if paths.SocketDir != "" {
+			require.NoError(t, createPrivateSocketDir(paths.SocketDir))
+			t.Cleanup(func() { removeSocketDir(paths) })
+		}
+		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", paths.Socket)
+		require.NoError(t, err)
+		defer listener.Close()
+		require.NoError(t, writeState(paths, ownerState{Addr: "unix://" + paths.Socket, Token: "token"}))
+		unlock, err := acquireStartLock(t.Context(), paths)
+		require.NoError(t, err)
+
+		removed := make(chan error, 1)
+		go func() { removed <- removeOwnerFiles(t.Context(), paths, listener) }()
+		synctest.Wait()
+		conn, _, err := client.connect(t.Context(), "chat")
+		require.NoError(t, err, "the owner still answers while a start holds the lock")
+		require.NoError(t, conn.Close())
+
+		unlock()
+		require.NoError(t, <-removed)
+		assert.NoDirExists(t, paths.Dir)
+		assert.NoFileExists(t, paths.Socket)
+	})
+}
+
 func TestOwnerFullQueueClosesStreamWithoutInventingExit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := &owner{

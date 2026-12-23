@@ -61,11 +61,18 @@ echo "--- seed database ---"
 cd "$REPO_ROOT"
 go run ./internal/testutil/cmd/seed-roborev -out "$DB_PATH"
 
+# The container must run as the user who owns the mounted files. Rootless Docker
+# shows the caller's files as root's, and its root is the caller.
+CONTAINER_USER="$(id -u):$(id -g)"
+case "$(docker info --format '{{.SecurityOptions}}')" in
+  *name=rootless*) CONTAINER_USER=0:0 ;;
+esac
+
 # 3. Write env file for docker compose.
 # Uses a per-run temp file — never touches tests/integration/.env.
 printf 'ROBOREV_SRC=%s\nROBOREV_REF=%s\nROBOREV_DB_PATH=%s\nCOMPOSE_DIR=%s\nROBOREV_PORT=%s\nROBOREV_USER=%s\nROBOREV_FIXTURE_DIR=%s\n' \
   "$ROBOREV_SRC" "$ROBOREV_REF" "$DB_PATH" \
-  "$REPO_ROOT/tests/integration" "$ROBOREV_PORT" "$(id -u):$(id -g)" "$FIXTURE_DIR" \
+  "$REPO_ROOT/tests/integration" "$ROBOREV_PORT" "$CONTAINER_USER" "$FIXTURE_DIR" \
   > "$ENV_FILE"
 
 # 4. Start roborev daemon in Docker

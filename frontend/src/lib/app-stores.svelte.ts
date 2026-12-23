@@ -62,13 +62,13 @@ export interface AppStoreComposition {
   readonly roborevClient?: RoborevClient;
 }
 
-// Each read keeps its own cadence, so one that stays pending cannot hold back the others.
 // A diff or commit list that failed, say mid-clone, has no poll of its own.
 function retryFailedDiffReads(diffStore: ReturnType<typeof createDiffStore>): void {
   if (diffStore.getDiffError() !== null) diffStore.retryDiff();
   else if (diffStore.getCommitsError() !== null) diffStore.loadCommits({ force: true });
 }
 
+// Each read keeps its own cadence, so one that stays pending cannot hold back the others.
 function pollEachWhileVisible<R>(polls: ReadonlyArray<Effect.Effect<void, never, R>>) {
   return Effect.all(
     polls.map((poll) => pollWhileVisible(poll, "5 seconds", { immediate: true })),

@@ -158,13 +158,13 @@ func (d *DB) CountDeferredMerges(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// DeleteDeferredMerge deletes one persisted deferred merge only when its token
+// DeleteDeferredMerge deletes a pending deferred merge only when its token
 // still matches, so a stale worker never removes a newer deferral for the same
 // pull request.
 func (d *DB) DeleteDeferredMerge(ctx context.Context, repoID int64, number int, id string) error {
 	if _, err := d.rwExecContext(ctx, `
 		DELETE FROM forge_deferred_merges
-		WHERE repo_id = ? AND number = ? AND id = ?`,
+		WHERE repo_id = ? AND number = ? AND id = ? AND failure_message IS NULL`,
 		repoID, number, id,
 	); err != nil {
 		return fmt.Errorf("delete deferred merge: %w", err)

@@ -729,6 +729,17 @@ func TestCancelDeferredMergeLeavesAPullRequestTheMergeQueueHolds(t *testing.T) {
 	assert.Len(t, f.keptCleanups(t), 1, "the queue's merge still deletes the workspace")
 }
 
+func TestDeferredMergeFailureHiddenWhileQueued(t *testing.T) {
+	f := newFailedDeferredMergeFixture(t)
+	_, err := f.database.UpsertMergeQueueState(t.Context(), f.repoID, db.MergeQueueState{
+		Number: 7, BaseBranch: "main", Enabled: true, Queued: true, ObservedAt: time.Now(),
+	})
+	require.NoError(t, err)
+	detail := f.detail(t)
+	require.NotNil(t, detail.MergeQueue)
+	require.Nil(t, detail.DeferredMergeFailure)
+}
+
 func TestDeferredMergeFailureWithProviderAutoMerge(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		name := "enabled externally"
@@ -789,12 +800,7 @@ func TestCancelDeferredMergeAfterWorkerFailure(t *testing.T) {
 	require := require.New(t)
 	f := newFailedDeferredMergeFixture(t)
 	failure := f.detail(t).DeferredMergeFailure
-	resp, err := f.client.HTTP.CancelDeferredMergePullOnHostWithResponse(t.Context(), &generated.CancelDeferredMergePullOnHostRequestOptions{
-		PathParams: &generated.CancelDeferredMergePullOnHostPath{
-			PlatformHost: f.ref.Host, Provider: "gitlab", Owner: f.ref.Owner, Name: f.ref.Name, Number: 7,
-		},
-	})
-	require.NoError(err)
+	resp := f.cancelDeferredMerge(t)
 	require.Equal(200, resp.StatusCode, string(resp.Body))
 	require.Equal(failure, f.detail(t).DeferredMergeFailure)
 }

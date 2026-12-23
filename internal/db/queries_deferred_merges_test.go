@@ -50,6 +50,7 @@ func TestDeferredMergePersistenceAndCompareDelete(t *testing.T) {
 	assert.Equal(1, count)
 
 	require.NoError(d.FailDeferredMerge(ctx, repoID, 42, first.ID, "approval required"))
+	require.NoError(d.DeleteDeferredMerge(ctx, repoID, 42, first.ID))
 	failure, err := d.GetDeferredMergeFailure(ctx, repoID, 42)
 	require.NoError(err)
 	assert.Equal(&DeferredMergeFailure{HeadSHA: first.HeadSHA, Message: "approval required"}, failure)

@@ -52,7 +52,7 @@ func TestGiteaRefusedComment(t *testing.T) {
 	client, err := gitea.NewClient("gitea.test", tokenauthtest.Source("token"), gitea.WithServerVersion("1.24.6"),
 		gitea.WithTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{
-				Request: req, StatusCode: 403, Status: "403 Access Denied",
+				Request: req, StatusCode: http.StatusForbidden, Status: "403 Access Denied",
 				Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"internal":"private"}`)),
 			}, nil
 		})))

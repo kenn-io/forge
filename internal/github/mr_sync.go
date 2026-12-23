@@ -471,6 +471,7 @@ func (s *Syncer) syncMRForRepoResolved(
 
 	var ghPR *gh.PullRequest
 	var platformMR platform.MergeRequest
+	var loadEvents platform.MergeRequestEventLoader
 	var normalized *db.MergeRequest
 	var newETag string
 	requestedAt := s.nowUTC()
@@ -539,7 +540,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		if providerAttempted != nil {
 			*providerAttempted = true
 		}
-		platformMR, err = mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+		platformMR, loadEvents, err = getProviderMRWithEvents(ctx, mrReader, platformRepoRef(repo), number)
 		if err == nil {
 			normalized = platformdb.DBMergeRequest(repoID, platformMR)
 		} else {
@@ -727,7 +728,7 @@ func (s *Syncer) syncMRForRepoResolved(
 
 		var pending bool
 		_, pending, err = s.syncProviderMRDetailExtras(
-			ctx, mrReader, repo, mrID, number, revision, normalized.PlatformHeadSHA,
+			ctx, loadEvents, repo, mrID, number, revision, normalized.PlatformHeadSHA,
 			livenessHeadForRound(normalized, existing),
 		)
 		if err != nil {

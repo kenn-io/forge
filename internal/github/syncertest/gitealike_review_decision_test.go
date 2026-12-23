@@ -22,7 +22,7 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 			require := require.New(t)
 			ctx := t.Context()
 			d := openTestDB(t)
-			var cycle atomic.Int32
+			var cycle, reviews atomic.Int32
 			start := time.Now().UTC().Add(-time.Minute)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -51,6 +51,7 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 				case "/pulls/2":
 					_, _ = fmt.Fprint(w, second)
 				case "/pulls/1/reviews":
+					reviews.Add(1)
 					if step == 4 || step == 6 {
 						_, _ = fmt.Fprint(w, `[`)
 						return
@@ -75,11 +76,14 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 			syncOnce := func() {
 				t.Helper()
 				cycle.Add(1)
+				reviews.Store(0)
 				syncer.RunOnce(ctx)
 				require.Len(results, 1)
 				require.Empty(results[0].Error)
 			}
 			syncOnce()
+			// One read for the decision and timeline, one for inline review threads.
+			require.Equal(int32(2), reviews.Load())
 			for attr, number := range map[string]int{"approved": 1, "not_approved": 2} {
 				rows, err := d.ListMergeRequests(ctx, db.ListMergeRequestsOpts{Attributes: []string{attr}})
 				require.NoError(err)
@@ -95,6 +99,9 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 				require.NoError(err)
 				require.NotNil(mr)
 				require.Equal(want, mr.ReviewDecision)
+				if cycle.Load() == 4 {
+					require.Equal(int32(1), reviews.Load(), "do not retry missing reviews for the timeline")
+				}
 				if cycle.Load() == 6 {
 					require.Equal(db.MergeRequestStateClosed, mr.State)
 				}

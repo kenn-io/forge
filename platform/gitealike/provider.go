@@ -186,20 +186,44 @@ func (p *Provider) GetMergeRequest(
 	ref platform.RepoRef,
 	number int,
 ) (platform.MergeRequest, error) {
+	mr, _, err := p.GetMergeRequestWithEvents(ctx, ref, number)
+	return mr, err
+}
+
+// GetMergeRequestWithEvents shares the review pages with the timeline while
+// letting the caller save the pull request even when reviews are unavailable.
+func (p *Provider) GetMergeRequestWithEvents(
+	ctx context.Context, ref platform.RepoRef, number int,
+) (platform.MergeRequest, platform.MergeRequestEventLoader, error) {
 	pr, err := p.transport.GetPullRequest(ctx, ref, number)
 	if err != nil {
-		return platform.MergeRequest{}, p.repositoryItemLookupError(
+		return platform.MergeRequest{}, nil, p.repositoryItemLookupError(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
+	mr := NormalizePullRequest(ref, pr)
+	reviews, reviewErr := p.pullReviews(ctx, ref, number)
+	if reviewErr == nil {
+		mr.ReviewDecision = reviewDecision(reviews)
+	}
+	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, error) {
+		if reviewErr != nil {
+			return nil, reviewErr
+		}
+		return p.mergeRequestEvents(ctx, ref, number, reviews)
+	}, nil
+}
+
+func (p *Provider) pullReviews(ctx context.Context, ref platform.RepoRef, number int) ([]ReviewDTO, error) {
 	reviews, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]ReviewDTO, Page, error) {
 		return p.transport.ListPullRequestReviews(ctx, ref, number, opts)
 	})
-	mr := NormalizePullRequest(ref, pr)
-	if err == nil {
-		mr.ReviewDecision = reviewDecision(reviews)
+	if err != nil {
+		return nil, p.repositoryFeatureError(
+			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
+		)
 	}
-	return mr, nil
+	return reviews, nil
 }
 
 func (p *Provider) ListMergeRequestEvents(
@@ -207,16 +231,18 @@ func (p *Provider) ListMergeRequestEvents(
 	ref platform.RepoRef,
 	number int,
 ) ([]platform.MergeRequestEvent, error) {
+	reviews, err := p.pullReviews(ctx, ref, number)
+	if err != nil {
+		return nil, err
+	}
+	return p.mergeRequestEvents(ctx, ref, number, reviews)
+}
+
+func (p *Provider) mergeRequestEvents(
+	ctx context.Context, ref platform.RepoRef, number int, reviews []ReviewDTO,
+) ([]platform.MergeRequestEvent, error) {
 	comments, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]CommentDTO, Page, error) {
 		return p.transport.ListPullRequestComments(ctx, ref, number, opts)
-	})
-	if err != nil {
-		return nil, p.repositoryFeatureError(
-			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
-		)
-	}
-	reviews, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]ReviewDTO, Page, error) {
-		return p.transport.ListPullRequestReviews(ctx, ref, number, opts)
 	})
 	if err != nil {
 		return nil, p.repositoryFeatureError(

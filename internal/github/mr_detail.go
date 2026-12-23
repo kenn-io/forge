@@ -421,12 +421,8 @@ func (s *Syncer) fetchProviderMRDetail(
 	number int,
 ) (int, error) {
 	calls := 0
-	mrReader, err := s.mergeRequestReaderFor(repo)
-	if err != nil {
-		return calls, fmt.Errorf("resolve merge request reader for %s/%s: %w", repo.Owner, repo.Name, err)
-	}
 	requestedAt := s.nowUTC()
-	mr, err := mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+	mr, loadEvents, err := getProviderMRWithEvents(ctx, reader, platformRepoRef(repo), number)
 	calls++
 	if err != nil {
 		return calls, fmt.Errorf(
@@ -477,7 +473,7 @@ func (s *Syncer) fetchProviderMRDetail(
 	}
 
 	detailCalls, pending, err := s.syncProviderMRDetailExtras(
-		ctx, reader, repo, mrID, number, revision, normalized.PlatformHeadSHA,
+		ctx, loadEvents, repo, mrID, number, revision, normalized.PlatformHeadSHA,
 		livenessHead,
 	)
 	calls += detailCalls
@@ -516,9 +512,23 @@ func (s *Syncer) fetchProviderMRDetail(
 	return calls, nil
 }
 
+func getProviderMRWithEvents(
+	ctx context.Context, reader platform.MergeRequestReader, ref platform.RepoRef, number int,
+) (platform.MergeRequest, platform.MergeRequestEventLoader, error) {
+	if combined, ok := reader.(interface {
+		GetMergeRequestWithEvents(context.Context, platform.RepoRef, int) (platform.MergeRequest, platform.MergeRequestEventLoader, error)
+	}); ok {
+		return combined.GetMergeRequestWithEvents(ctx, ref, number)
+	}
+	mr, err := reader.GetMergeRequest(ctx, ref, number)
+	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, error) {
+		return reader.ListMergeRequestEvents(ctx, ref, number)
+	}, err
+}
+
 func (s *Syncer) syncProviderMRDetailExtras(
 	ctx context.Context,
-	reader platform.MergeRequestReader,
+	loadEvents platform.MergeRequestEventLoader,
 	repo RepoRef,
 	mrID int64,
 	number int,
@@ -527,7 +537,7 @@ func (s *Syncer) syncProviderMRDetailExtras(
 	livenessHeadSHA string,
 ) (int, bool, error) {
 	calls := 0
-	events, err := reader.ListMergeRequestEvents(ctx, platformRepoRef(repo), number)
+	events, err := loadEvents(ctx)
 	calls++
 	if err != nil && !errors.Is(err, platform.ErrUnsupportedCapability) {
 		return calls, false, fmt.Errorf("list MR events for #%d: %w", number, err)

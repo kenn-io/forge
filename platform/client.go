@@ -77,6 +77,9 @@ type MarkdownMediaReader interface {
 	OpenMarkdownMedia(ctx context.Context, ref RepoRef, sourceURL, byteRange string) (MarkdownMedia, error)
 }
 
+// MergeRequestEventLoader loads the timeline for one pull request snapshot.
+type MergeRequestEventLoader func(context.Context) ([]MergeRequestEvent, error)
+
 type MergeRequestReader interface {
 	ListOpenMergeRequests(ctx context.Context, ref RepoRef) ([]MergeRequest, error)
 	GetMergeRequest(ctx context.Context, ref RepoRef, number int) (MergeRequest, error)

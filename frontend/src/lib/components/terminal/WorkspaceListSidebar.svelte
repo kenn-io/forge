@@ -101,6 +101,7 @@
   import {
     WorkspaceListWorkflow,
     makeWorkspaceRefreshHub,
+    publishWorkspaceListSnapshot,
     removeWorkspaceListEntry,
     workspaceListLifecycle,
     type WorkspaceListSnapshot,
@@ -721,8 +722,9 @@
           data.aggregateIncomplete ?? false,
         );
         yield* Effect.sync(() => {
-          workflow.snapshot = { workspaces: nextWorkspaces, hosts: nextHosts, aggregateComplete };
-          applySnapshot(workflow.snapshot);
+          applySnapshot(
+            publishWorkspaceListSnapshot(workflow, { workspaces: nextWorkspaces, hosts: nextHosts, aggregateComplete }),
+          );
         });
       })),
     );

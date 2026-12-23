@@ -476,7 +476,7 @@ func forgejoHTTPError(resp *forgejosdk.Response, err error) error {
 		return nil
 	}
 	if resp != nil && resp.Response != nil {
-		return &gitealike.HTTPError{StatusCode: resp.StatusCode, Err: err}
+		return gitealike.ResponseError(resp.Response, err)
 	}
 	return err
 }

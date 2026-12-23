@@ -422,6 +422,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         if (isCurrent()) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
+            if (details !== undefined) showFailure(message, details);
           } else if (callbacks.onFailure === undefined || details !== undefined) {
             showFailure(message, details);
           }
@@ -671,6 +672,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         ) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
+            if (details !== undefined) showFailure(message, details);
           } else if (callbacks.onFailure === undefined || details !== undefined) {
             showFailure(message, details);
           }

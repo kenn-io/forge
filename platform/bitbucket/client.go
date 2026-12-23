@@ -152,7 +152,8 @@ func request[T any](ctx context.Context, c *Client, method, target string, body 
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return out, classify(&bitbucket.UnexpectedResponseStatusError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body})
+		failure := &bitbucket.UnexpectedResponseStatusError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body}
+		return out, classify(fmt.Errorf("%s %s: %w", method, req.URL, failure))
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		return out, nil

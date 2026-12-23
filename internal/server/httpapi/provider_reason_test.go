@@ -1,19 +1,24 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
 	bitbucket "github.com/ktrysmt/go-bitbucket"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/bitbucketdc"
+	"go.kenn.io/forge/platform/gitea"
 	"go.kenn.io/forge/platform/gitealike"
 )
 
@@ -43,11 +48,44 @@ func TestProviderReason(t *testing.T) {
 	}
 }
 
+type commentCredential struct{}
+
+func (commentCredential) Token(context.Context) (string, error) { return "token", nil }
+func (commentCredential) Invalidate(string)                     {}
+
+func TestGiteaRefusedComment(t *testing.T) {
+	client, err := gitea.NewClient("gitea.test", commentCredential{}, gitea.WithServerVersion("1.24.6"),
+		gitea.WithTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				Request: req, StatusCode: 403, Status: "403 Access Denied",
+				Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"internal":"private"}`)),
+			}, nil
+		})))
+	require.NoError(t, err)
+	_, err = client.CreateIssueComment(t.Context(), platform.RepoRef{Owner: "acme", Name: "widgets"}, 42, "comment")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	p := ProviderActionProblem(err, "gitea", "gitea.test", "the comment").(*ProblemError)
+	assert.Equal(t, "The comment failed on Gitea.", p.Detail)
+	assert.Contains(t, p.Details["providerError"], "POST https://gitea.test/api/v1/repos/acme/widgets/issues/42/comments: 403")
+	assert.Contains(t, p.Details["providerError"], "private")
+}
+
+func TestGitLabApprovalAfterComment(t *testing.T) {
+	const hint = "the review comment was already posted; retrying will repeat it"
+	denied := &platform.Error{Provider: platform.KindGitLab, Code: platform.ErrCodePermissionDenied, Hint: hint}
+	for _, body := range []string{`{"message":"Denied"}`, `{}`} {
+		denied.Err = &gitlab.ErrorResponse{StatusCode: 403, Body: []byte(body)}
+		p := ProviderActionProblem(denied, "gitlab", "gitlab.test", "the approval").(*ProblemError)
+		assert.Contains(t, p.Detail, hint)
+	}
+}
+
 func TestProviderActionProblem(t *testing.T) {
 	pending := &platform.Error{Code: platform.ErrCodeConflict, Provider: platform.KindBitbucket, Hint: "Refresh before retrying."}
-	assert.Equal(t, "Bitbucket didn't confirm the merge.", ProviderActionProblem(pending, "bitbucket", "bitbucket.org", "the merge").(*ProblemError).Detail)
+	assert.Equal(t, "Bitbucket didn't confirm the merge. Refresh before retrying.", ProviderActionProblem(pending, "bitbucket", "bitbucket.org", "the merge").(*ProblemError).Detail)
 	unknown := ProviderMutationProblem(errors.New("timeout"), "github", "github.com", "the comment").(*ProblemError)
 	assert.Equal(t, "GitHub didn't confirm whether it applied the comment.", unknown.Detail)
+	assert.Equal(t, "timeout", unknown.Details["providerError"])
 
 	reset := time.Date(2026, 5, 19, 12, 0, 0, 0, time.UTC)
 	err := &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, ResetAt: &reset, Err: &gh.ErrorResponse{Message: "Limit exceeded: glpat-synthetic123"}}

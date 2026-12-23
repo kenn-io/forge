@@ -362,7 +362,7 @@ describe("createDiffReviewDraftStore", () => {
           error: {
             code: "conflict",
             detail: "review draft head is stale",
-            details: { reason: "stale_state" },
+            details: { reason: "stale_state", providerError: "POST https://gitlab.test: 409" },
           },
           response: { status: 409, ok: false },
         }),
@@ -384,6 +384,7 @@ describe("createDiffReviewDraftStore", () => {
     expect(client.GET).toHaveBeenCalledTimes(2);
     expect(store.getComments()).toEqual([{ id: "fresh", body: "fresh draft" }]);
     expect(store.getError()).toBe("review draft head is stale");
+    expect(getFlash()).toMatchObject({ action: { label: "Copy details" } });
   });
 
   it("ignores draft loads from an older diff head", async () => {

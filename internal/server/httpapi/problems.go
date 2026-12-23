@@ -574,6 +574,13 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 	} else {
 		problem.Detail = actionFailure(err, providerLabel(provider), action)
 	}
+	if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Hint != "" && problem.Details["reason"] != "stale_state" {
+		problem.Detail = strings.TrimSuffix(problem.Detail, ".") + ". " + pe.Hint
+	}
+	return withProviderDetails(problem, err)
+}
+
+func withProviderDetails(problem *ProblemError, err error) *ProblemError {
 	if problem.Details == nil {
 		problem.Details = map[string]any{}
 	}
@@ -640,11 +647,11 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 	} else if status := github.StatusCode(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
 		return ProviderActionProblem(err, provider, host, action)
 	}
-	return MutationOutcomeUnknown(
+	return withProviderDetails(MutationOutcomeUnknown(
 		providerLabel(provider)+" didn't confirm whether it applied "+action+".",
 		provider,
 		host,
-	)
+	), err)
 }
 
 func ProviderCallProblemWithDetail(

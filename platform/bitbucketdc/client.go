@@ -115,7 +115,7 @@ func request[T any](ctx context.Context, c *Client, method, path string, body an
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var code platform.PlatformErrorCode
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		failure := &HTTPError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body}
+		failure := fmt.Errorf("%s %s: %w", method, req.URL, &HTTPError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body})
 		switch resp.StatusCode {
 		case http.StatusBadRequest:
 			code = platform.ErrCodeInvalidArgument

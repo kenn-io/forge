@@ -58,7 +58,7 @@ func ProviderReason(err error) string {
 		}
 		if strings.HasPrefix(strings.ToLower(message), "unknown api error") ||
 			strings.HasPrefix(message, "body read on HTTP error") ||
-			strings.HasPrefix(message, strconv.Itoa(e.StatusCode)+" "+http.StatusText(e.StatusCode)+":") {
+			strings.HasPrefix(message, strconv.Itoa(e.StatusCode)) {
 			return ""
 		}
 		return cleanReason(e.StatusCode, message)

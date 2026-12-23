@@ -347,6 +347,14 @@ type HTTPError struct {
 	Err        error
 }
 
+func ResponseError(resp *http.Response, err error) error {
+	failure := &HTTPError{StatusCode: resp.StatusCode, Err: err}
+	if resp.Request == nil {
+		return fmt.Errorf("%d: %w", resp.StatusCode, failure)
+	}
+	return fmt.Errorf("%s %s: %d %w", resp.Request.Method, resp.Request.URL, resp.StatusCode, failure)
+}
+
 func (e *HTTPError) Error() string {
 	if e == nil {
 		return "<nil>"

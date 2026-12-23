@@ -625,7 +625,7 @@ describe("MobileWorkspaceList", () => {
       }),
     );
     const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
-    await waitFor(() => expect(dialog.textContent).toContain("3 commits on this branch exist only in this workspace."));
+    await waitFor(() => expect(dialog.textContent).toContain("3 commits exist only in this workspace."));
     expect(mockGet).toHaveBeenCalledWith("/workspaces/local-only-commits", {
       params: { query: { id: ["ws-1"] } },
       signal: expect.any(AbortSignal),

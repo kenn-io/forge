@@ -80,7 +80,7 @@
     if (check === "failed") return "Forge couldn't check for commits that exist only here.";
     if (count === 0) return undefined;
     const exist = count === 1 ? "exists" : "exist";
-    return `${commits}${bulk ? "" : " on this branch"} ${exist} only in ${holder}.`;
+    return `${commits} ${exist} only in ${holder}.`;
   });
   const remoteNote = $derived(
     uncheckedRemote && workspaceIds.length > 0

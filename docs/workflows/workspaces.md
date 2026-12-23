@@ -258,11 +258,11 @@ attach to the same durable session.
 ## Delete or recover a workspace
 
 Deleting a workspace removes the Forge-managed worktree and its workspace
-record. Before deleting a local workspace, Forge checks for commits on its
-branch that exist nowhere else, shows how many commits would be lost, and asks
-a second time (**Delete N commits?**) before discarding them (asking once when
-nothing is at risk, and asking twice if the check fails). Only workspaces on
-this computer are checked. A dirty worktree blocks normal deletion so
+record. Before deleting a local workspace, Forge checks for commits in its
+checkout and submodules that exist nowhere else, shows how many commits would be
+lost, and asks a second time (**Delete N commits?**) before discarding them
+(asking once when nothing is at risk, and asking twice if the check fails). Only
+workspaces on this computer are checked. A dirty worktree blocks normal deletion so
 uncommitted work is not discarded. Review the files first; force deletion
 becomes available only after that warning.
 

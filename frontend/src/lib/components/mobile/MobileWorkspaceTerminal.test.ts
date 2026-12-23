@@ -1067,7 +1067,7 @@ describe("MobileWorkspaceTerminal", () => {
     // Each pass asks about the two commits before it sends the request.
     async function confirmTwice(dialogName: string, confirmLabel: string): Promise<void> {
       const dialog = await screen.findByRole("dialog", { name: dialogName });
-      await waitFor(() => expect(dialog.textContent).toContain("2 commits on this branch exist only"));
+      await waitFor(() => expect(dialog.textContent).toContain("2 commits exist only"));
       await confirmDeleteFromOptions(dialogName, confirmLabel);
       await confirmDeleteFromOptions("Delete 2 commits?", "Delete workspace and commits");
     }

@@ -563,3 +563,117 @@ func TestDeleteRefusesUntrackedFilesHiddenByConfig(t *testing.T) {
 		})
 	}
 }
+
+// An agent can commit on a branch inside a submodule and reset the submodule
+// back to its recorded commit while sessions are stopping. The checkout looks
+// clean, but removing the worktree would discard the submodule's branch.
+func TestDeleteKeepsSubmoduleCommitsMadeDuringShutdown(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		name := "unforced"
+		if force {
+			name = "forced"
+		}
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, _ := lateDeleteFixture(t)
+			subDir := filepath.Join(ws.WorktreePath, "lib")
+			var commit string
+			commitLate := func(context.Context) error {
+				runWorkspaceTestGit(t, subDir, "checkout", "-b", "wip")
+				runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Save submodule on exit")
+				commit = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "HEAD")))
+				runWorkspaceTestGit(t, ws.WorktreePath, "submodule", "update")
+				return nil
+			}
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, force, commitLate)
+
+			require.NoError(err)
+			if force {
+				require.Empty(dirty)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+			require.Len(dirty, 1)
+			require.Contains(dirty[0], "submodule lib:refs/heads/wip moved to "+commit[:7])
+			require.DirExists(ws.WorktreePath)
+			stored, err := manager.Get(t.Context(), ws.ID)
+			require.NoError(err)
+			require.NotNil(stored)
+
+			// Once the commit predates the delete, a confirmed delete goes ahead.
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(err)
+			require.Empty(dirty)
+			require.NoDirExists(ws.WorktreePath)
+		})
+	}
+
+	t.Run("late stash in submodule during shutdown", func(t *testing.T) {
+		require := require.New(t)
+		manager, ws, _ := lateDeleteFixture(t)
+		subDir := filepath.Join(ws.WorktreePath, "lib")
+		var stashSHA string
+		stashLate := func(context.Context) error {
+			require.NoError(os.WriteFile(filepath.Join(subDir, "tracked.txt"), []byte("late edit\n"), 0o600))
+			runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "stash")
+			stashSHA = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "refs/stash")))
+			return nil
+		}
+
+		dirty, err := manager.Delete(t.Context(), ws.ID, false, stashLate)
+
+		require.NoError(err)
+		require.Len(dirty, 1)
+		require.Contains(dirty[0], "submodule lib:refs/stash moved to "+stashSHA[:7])
+		require.DirExists(ws.WorktreePath)
+	})
+
+	t.Run("duplicate submodule labels do not collide in removedRefs", func(t *testing.T) {
+		require := require.New(t)
+		manager, ws, _ := lateDeleteFixture(t)
+		subDir := filepath.Join(ws.WorktreePath, "lib")
+		// Keep the per-worktree modules/lib gitdir while also placing an
+		// embedded clone at lib/.git so two repositories share label "lib".
+		leftoverGitDir := strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "--path-format=absolute", "--git-dir")))
+		originURL := strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "remote", "get-url", "origin")))
+		runWorkspaceTestGit(t, ws.WorktreePath, "submodule", "deinit", "--force", "lib")
+		require.NoError(os.RemoveAll(subDir))
+		runWorkspaceTestGit(t, ws.WorktreePath, "clone", originURL, subDir)
+
+		var commit string
+		commitLateInLeftover := func(context.Context) error {
+			parent := strings.TrimSpace(string(runWorkspaceTestGit(t, leftoverGitDir, "--bare", "--git-dir="+leftoverGitDir, "rev-parse", "HEAD")))
+			tree := strings.TrimSpace(string(runWorkspaceTestGit(t, leftoverGitDir, "--bare", "--git-dir="+leftoverGitDir, "rev-parse", "HEAD^{tree}")))
+			commit = strings.TrimSpace(string(runWorkspaceTestGit(t, leftoverGitDir, "--bare", "--git-dir="+leftoverGitDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", tree, "-p", parent, "-m", "late leftover commit")))
+			runWorkspaceTestGit(t, leftoverGitDir, "--bare", "--git-dir="+leftoverGitDir, "update-ref", "refs/heads/late-wip", commit)
+			return nil
+		}
+
+		dirty, err := manager.Delete(t.Context(), ws.ID, false, commitLateInLeftover)
+
+		require.NoError(err)
+		require.Len(dirty, 1)
+		require.Contains(dirty[0], "refs/heads/late-wip moved to "+commit[:7])
+		require.DirExists(ws.WorktreePath)
+	})
+}
+
+func TestNormalizeFetchSource(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "https with .git", raw: "https://github.com/org/lib.git", want: "https://github.com/org/lib"},
+		{name: "https with credentials and trailing slash", raw: "https://user:secret@github.com/org/lib.git/", want: "https://github.com/org/lib"},
+		{name: "scp ssh shorthand", raw: "git@github.com:org/lib.git", want: "github.com:org/lib"},
+		{name: "scp ssh already anonymized", raw: "github.com:org/lib", want: "github.com:org/lib"},
+		{name: "file url with .git", raw: "file:///tmp/lib.git", want: "file:///tmp/lib"},
+		{name: "local path with at-sign and colon", raw: "/srv/user@host/dir:1/lib/.git", want: "/srv/user@host/dir:1/lib"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, normalizeFetchSource(tt.raw))
+		})
+	}
+}

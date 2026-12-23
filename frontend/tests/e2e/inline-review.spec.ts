@@ -1702,18 +1702,21 @@ async function mockGappedFile(page: Page, options: MockInlineReviewOptions): Pro
   });
 }
 
-test("opens hidden lines when jumping to a timeline comment on one", async ({ page }) => {
-  const detailEvents = pullDetail().events.map((event) => ({
+function timelineCommentOn(line: number) {
+  return pullDetail().events.map((event) => ({
     ...event,
     diff_thread: {
       ...(event.diff_thread as Record<string, unknown>),
-      line: 1550,
-      new_line: 1550,
-      old_line: 1550,
+      line,
+      new_line: line,
+      old_line: line,
       line_type: "context",
     },
   }));
-  await mockGappedFile(page, { detailEvents });
+}
+
+test("opens hidden lines when jumping to a timeline comment on one", async ({ page }) => {
+  await mockGappedFile(page, { detailEvents: timelineCommentOn(1550) });
 
   await page.goto("/pulls/github/acme/widgets/42");
   await page.getByRole("button", { name: "Jump to diff" }).click();
@@ -1727,6 +1730,16 @@ test("opens hidden lines when jumping to a timeline comment on one", async ({ pa
   await fileToggle.click();
   await fileToggle.click();
   await expect(page.locator(".diff-area").getByText("Line unavailable")).toHaveCount(1);
+});
+
+test("opens hidden lines below the last change when jumping to a comment there", async ({ page }) => {
+  await mockGappedFile(page, { detailEvents: timelineCommentOn(1900) });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.getByRole("button", { name: "Jump to diff" }).click();
+
+  await expect(diffLine(page, 1900)).toBeInViewport();
+  await expect(page.locator(".diff-area").getByText("Existing inline comment")).toBeInViewport();
 });
 
 test("opens hidden lines when jumping to a draft comment on one", async ({ page }) => {

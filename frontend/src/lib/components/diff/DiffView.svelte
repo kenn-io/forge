@@ -95,8 +95,8 @@
   const maxScrollTargetAttempts = 240;
   const requiredFileTargetVisibleFrames = 20;
   const requiredLineTargetVisibleFrames = 2;
-  // Opening hidden lines fetches the whole file, which can take a while.
-  const maxHiddenLineAttempts = 1800;
+  // A line jump may open hidden lines, which fetches the whole file and can take a while.
+  const maxLineTargetAttempts = 1800;
 
   onMount(() => {
     if (loadOnMount) {
@@ -341,20 +341,37 @@
   }
 
   // Unchanged lines around the hunks sit under a bar; a shift-click on it opens them all.
-  function openHiddenLines(path: string, line: number, side: "left" | "right" = "right"): boolean {
+  // The bar below the last change is drawn only once the whole file is loaded, so for a
+  // line there, shift-click the bar above it first to load the file.
+  // Returns "line" once the line's own bar is clicked, and "file" while waiting on that load.
+  function openHiddenLines(
+    path: string,
+    line: number,
+    side: "left" | "right" = "right",
+    fileRequested = false,
+  ): "line" | "file" | null {
     const hunks = visibleFiles.find((file) => file.path === path)?.hunks ?? [];
-    const next = hunks.findIndex((hunk) => line < (side === "left" ? hunk.old_start : hunk.new_start));
+    const starts = hunks.map((hunk) => (side === "left" ? hunk.old_start : hunk.new_start));
+    // A line inside a change section is under no bar, only not drawn yet.
+    if (hunks.some((hunk, i) => line >= starts[i]! && line < starts[i]! + (side === "left" ? hunk.old_count : hunk.new_count))) {
+      return null;
+    }
+    const next = starts.findIndex((start) => line < start);
     const bar = next === -1 ? hunks.length : next;
     // Until the diff has rendered, the bar's click handler is not attached.
-    const host = diffFileElement(path)?.querySelector<HTMLElement>(
+    const root = diffFileElement(path)?.querySelector<HTMLElement>(
       '.kit-pierre-diff__shell[aria-busy="false"] .kit-pierre-diff__container',
-    );
-    const button = host?.shadowRoot?.querySelector<HTMLElement>(
-      `[data-separator][data-expand-index="${bar}"] [data-expand-button]`,
-    );
-    if (!button) return false;
+    )?.shadowRoot;
+    const buttons = [...(root?.querySelectorAll<HTMLElement>("[data-separator][data-expand-index] [data-expand-button]") ?? [])];
+    const barIndex = (button: HTMLElement) => button.closest<HTMLElement>("[data-expand-index]")?.dataset.expandIndex;
+    let button = buttons.find((candidate) => barIndex(candidate) === String(bar));
+    const opensLine = button !== undefined;
+    // Another click would restart the load, so ask for the file only once.
+    if (!opensLine && bar === hunks.length && !fileRequested) button = buttons.at(-1);
+    const waiting = fileRequested ? "file" : null;
+    if (!button) return waiting;
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: true }));
-    return true;
+    return opensLine ? "line" : "file";
   }
 
   function isScrollTargetVisible(target: DiffScrollTarget): boolean {
@@ -464,12 +481,9 @@
       : requiredLineTargetVisibleFrames;
     let visibleFrames = 0;
     let targetReached = false;
-    let openedHiddenLines = false;
-    for (
-      let attempt = 0;
-      attempt < (openedHiddenLines ? maxHiddenLineAttempts : maxScrollTargetAttempts);
-      attempt += 1
-    ) {
+    let openedHiddenLines: "line" | "file" | null = null;
+    const maxAttempts = target.line ? maxLineTargetAttempts : maxScrollTargetAttempts;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       yield* nextAnimationFrame;
       if (
         scrollTargetRun !== run ||
@@ -480,8 +494,9 @@
       }
       if (!targetReached) {
         visibleFrames = 0;
-        if (target.line != null && !openedHiddenLines) {
-          openedHiddenLines = openHiddenLines(target.path, target.line, target.side);
+        // Line 0 is a whole-file comment, which sits under no bar.
+        if (target.line && openedHiddenLines !== "line") {
+          openedHiddenLines = openHiddenLines(target.path, target.line, target.side, openedHiddenLines === "file");
         }
         continue;
       }

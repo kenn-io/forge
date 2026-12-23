@@ -486,6 +486,12 @@ func (c *Client) ApproveMergeRequest(
 	)
 	if err != nil {
 		mapped := mapGitLabMutationError(c.host, "approve_merge_request", expectedHeadSHA, err)
+		if gitlab.StatusCode(err) == http.StatusUnauthorized && c.alreadyApproved(ctx, pid, number) {
+			mapped = &platform.Error{
+				Code: platform.ErrCodeConflict, Provider: platform.KindGitLab, PlatformHost: c.host,
+				Capability: "approve_merge_request", Err: errors.New("you already approved this merge request"),
+			}
+		}
 		if notePosted {
 			// The note side effect must survive problem mapping so the
 			// client knows a retry repeats the comment.
@@ -501,6 +507,23 @@ func (c *Client) ApproveMergeRequest(
 	}
 
 	return platform.MergeRequestEvent{}, nil
+}
+
+func (c *Client) alreadyApproved(ctx context.Context, pid any, number int) bool {
+	user, _, err := c.api.Users.CurrentUser(gitlab.WithContext(ctx))
+	if err != nil || user == nil || user.ID <= 0 {
+		return false
+	}
+	approvals, _, err := c.api.MergeRequestApprovals.GetConfiguration(pid, int64(number), gitlab.WithContext(ctx))
+	if err != nil || approvals == nil {
+		return false
+	}
+	for _, approver := range approvals.ApprovedBy {
+		if approver != nil && approver.User != nil && approver.User.ID == user.ID {
+			return true
+		}
+	}
+	return false
 }
 
 func gitlabStateEvent(state string) (string, error) {

@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -525,6 +526,50 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 	assert.True(noteSeen)
 	assert.True(approveSeen)
 	assert.Empty(event)
+}
+
+func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		userID     int
+	}{
+		{"already approved", "", 5},
+		{"already approved with comment", "ship it", 5},
+		{"only another user approved", "", 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.EscapedPath() {
+				case "/api/v4/projects/42/merge_requests/7/notes":
+					writeJSON(w, `{"id":9002}`)
+				case "/api/v4/projects/42/merge_requests/7/approve":
+					http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
+				case "/api/v4/user":
+					writeJSON(w, fmt.Sprintf(`{"id":%d}`, tc.userID))
+				case "/api/v4/projects/42/merge_requests/7/approvals":
+					writeJSON(w, `{"approved_by":[{"user":{"id":4}},{"user":{"id":5}}]}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			_, err := newTestClient(t, server.URL).ApproveMergeRequest(t.Context(), projectRef(), 7, tc.body, "")
+			require.Error(t, err)
+			if tc.userID != 5 {
+				assert.ErrorIs(t, err, platform.ErrPermissionDenied)
+				return
+			}
+			var platformErr *platform.Error
+			require.ErrorAs(t, err, &platformErr)
+			assert.Equal(t, platform.ErrCodeConflict, platformErr.Code)
+			assert.Contains(t, err.Error(), "you already approved this merge request")
+			assert.NotContains(t, err.Error(), "401")
+			if tc.body != "" {
+				assert.Contains(t, err.Error(), "review comment was posted")
+			}
+		})
+	}
 }
 
 func TestGitLabApproveMergeRequestReportsNotePostedWhenApprovalFails(t *testing.T) {

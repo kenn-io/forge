@@ -752,6 +752,12 @@ func (s *Handler) buildPullDetailResponse(
 	if mergeQueueState != nil {
 		resp.MergeQueue, resp.MergeQueueRemoval = mergeQueueStateResponses(*mergeQueueState)
 	}
+	if !resp.DeferredMergePending && resp.MergeQueue == nil {
+		resp.DeferredMergeFailure, err = s.db.GetDeferredMergeFailure(ctx, mr.RepoID, mr.Number)
+		if err != nil {
+			return MergeRequestDetailResponse{}, httpapi.Internal("load deferred merge failure failed")
+		}
+	}
 	queueTarget, err := s.mergeQueueTarget(ctx, *repo, mr, stack, members)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err
@@ -2643,6 +2649,18 @@ func pullClonePreparationProblem(
 	)
 }
 
+// pullDiffUnavailable explains why a pull request has no diff yet. A
+// repository's first sync lists its pull requests before its clone finishes.
+func pullDiffUnavailable(repo *db.Repo, detail string) error {
+	if repo.LastSyncStartedAt != nil && repo.LastSyncCompletedAt == nil {
+		return httpapi.NotFound(
+			httpapi.CodeNotFound, detail,
+			map[string]any{"reason": "repositoryDownloading"},
+		)
+	}
+	return httpapi.NotFound(httpapi.CodeNotFound, detail, nil)
+}
+
 func (s *Handler) getCommits(ctx context.Context, input *repoNumberInput) (*getCommitsOutput, error) {
 	resolved, err := s.resolvePullCloneSnapshot(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
@@ -2653,7 +2671,7 @@ func (s *Handler) getCommits(ctx context.Context, input *repoNumberInput) (*getC
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "commits not available for this pull request", nil)
+		return nil, pullDiffUnavailable(repo, "commits not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)
@@ -2730,7 +2748,7 @@ func (s *Handler) resolveDiffRange(
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "diff not available for this pull request", nil)
+		return nil, pullDiffUnavailable(repo, "diff not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)

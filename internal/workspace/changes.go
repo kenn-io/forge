@@ -19,7 +19,7 @@ import (
 type ChangeObservation struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Head       string    `json:"head,omitempty"`
-	Branch     string    `json:"branch,omitempty" doc:"Current local branch. Omitted for detached HEAD or unavailable observations."`
+	Branch     string    `json:"branch,omitempty" doc:"Current local branch when known, even if paths are unavailable. Omitted for detached HEAD."`
 	Paths      *[]string `json:"paths,omitzero" doc:"Staged, unstaged and untracked names, excluding ignored files and submodules."`
 	Reason     string    `json:"reason,omitempty" doc:"Why the checkout could not be observed: not_ready or unavailable."`
 }
@@ -33,12 +33,11 @@ func (m *Manager) ObserveChanges(ctx context.Context, ws *Workspace) ChangeObser
 		return obs
 	}
 	status, err := m.readChangeStatus(ctx, ws)
+	obs.Head, obs.Branch, obs.Paths = parseChangeStatus(status)
 	if err != nil {
 		slog.Debug("observe workspace changes", "workspace_id", ws.ID, "err", err)
-		obs.Reason = "unavailable"
-		return obs
+		obs.Head, obs.Paths, obs.Reason = "", nil, "unavailable"
 	}
-	obs.Head, obs.Branch, obs.Paths = parseChangeStatus(status)
 	return obs
 }
 
@@ -66,10 +65,10 @@ func (m *Manager) readChangeStatus(ctx context.Context, ws *Workspace) (string, 
 	}
 	// Git can exit successfully after skipping an unreadable directory.
 	if warnings.Len() > 0 {
-		return "", fmt.Errorf("git status is incomplete: %s", warnings.String())
+		return string(out), fmt.Errorf("git status is incomplete: %s", warnings.String())
 	}
 	if !utf8.Valid(out) {
-		return "", errors.New("git status: a changed name is not UTF-8 and JSON cannot carry it")
+		return string(out), errors.New("git status: a changed name is not UTF-8 and JSON cannot carry it")
 	}
 	return string(out), nil
 }
@@ -84,7 +83,7 @@ func parseChangeStatus(out string) (head, branch string, _ *[]string) {
 				if oid != "(initial)" { // A branch without commits has no HEAD.
 					head = oid
 				}
-			} else if name, ok := strings.CutPrefix(rest, "branch.head "); ok && name != "(detached)" {
+			} else if name, ok := strings.CutPrefix(rest, "branch.head "); ok && name != "(detached)" && utf8.ValidString(name) {
 				branch = name
 			}
 		case "?":

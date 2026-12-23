@@ -200,3 +200,10 @@
   {virtualizer}
   lineSelectLabel={(side, lineNumber) => `Select ${side} line ${lineNumber} for review`}
 />
+
+<style>
+  /* A tall file's loading box runs past the screen, so keep the spinner at its top. */
+  :global(.kit-pierre-diff__loading) {
+    bottom: auto;
+  }
+</style>

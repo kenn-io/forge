@@ -26,7 +26,7 @@
     type ReviewThreadCardPlacement,
   } from "./review-thread-context.js";
   import PierreFileDiff from "./PierreFileDiff.svelte";
-  import { estimatedDiffHeight, sparseContextMayDistortSyntax } from "./pierre-diff.js";
+  import { estimatedDiffHeight } from "./pierre-diff.js";
 
   const stores = getStores();
   const diffStore = stores.diff;
@@ -108,11 +108,6 @@
   // A far file is an empty box until it first comes near. Once built it stays,
   // so expanded context and open composers survive scrolling away.
   let nearOnce = $state(false);
-  // Files that need their full text for highlighting build early, so it loads in
-  // the background.
-  const buildTextDiff = $derived(
-    nearOnce || (contextExpansionEnabled && sparseContextMayDistortSyntax(file)),
-  );
   type MountedAnnotation = {
     component?: object;
     execution?: AppExecution<void, never>;
@@ -669,7 +664,8 @@
     </span>
   </div>
   {#if !collapsed}
-    <div class="file-content" {@attach overlayScrollbars({ axis: "x" })}>
+    <!-- A far box has nothing to scroll, so it skips scrollbar setup. -->
+    <div class="file-content" {@attach (nearOnce || showRichPreview) && overlayScrollbars({ axis: "x" })}>
       {#if showRichPreview}
         {#key richPreviewKey}
           <DiffRichPreview
@@ -697,7 +693,7 @@
           <div class="binary-notice">Binary file changed</div>
         {:else}
           <div class="text-diff" style:min-height={`${estimatedDiffHeight(file, viewMode)}px`}>
-            {#if buildTextDiff}
+            {#if nearOnce}
               {#key textDiffKey}
                 <PierreFileDiff
                   {file}

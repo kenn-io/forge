@@ -642,6 +642,15 @@ describe("estimatedDiffHeight", () => {
     expect(estimatedDiffHeight(file, "split")).toBe(8 + 5 * 20 + 8);
   });
 
+  it("counts the rows marking a missing final newline", () => {
+    const changed = hunk(1, 1, ["delete", "add"]);
+    changed.lines = changed.lines.map((line) => ({ ...line, no_newline: true }));
+    const file = withHunks([changed]);
+
+    expect(estimatedDiffHeight(file, "unified")).toBe(8 + 4 * 20 + 8);
+    expect(estimatedDiffHeight(file, "split")).toBe(8 + 2 * 20 + 8);
+  });
+
   it("adds a separator before each hunk that hides lines", () => {
     const file = withHunks([hunk(10, 1, ["context"]), hunk(11, 1, ["context"]), hunk(30, 1, ["context"])]);
 

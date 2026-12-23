@@ -73,7 +73,10 @@ export function estimatedDiffHeight(file: DiffFile, viewMode: "unified" | "split
 }
 
 function rowCount(lines: DiffFile["hunks"][number]["lines"], viewMode: "unified" | "split"): number {
-  if (viewMode === "unified") return lines.length;
+  // Pierre adds a "No newline at end of file" row under an unterminated last
+  // line: one per side in unified view, one shared row in split view.
+  const unterminated = lines.filter((line) => line.no_newline).length;
+  if (viewMode === "unified") return lines.length + unterminated;
 
   // Split view puts each run of deletions beside the additions that follow it.
   let rows = 0;
@@ -90,5 +93,5 @@ function rowCount(lines: DiffFile["hunks"][number]["lines"], viewMode: "unified"
       additions = 0;
     }
   }
-  return rows + Math.max(deletions, additions);
+  return rows + Math.max(deletions, additions) + Math.min(unterminated, 1);
 }

@@ -372,10 +372,7 @@
       diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
       return;
     }
-    const areaRect = diffArea.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    diffArea.scrollTop += elRect.top - areaRect.top - 72;
-    wakeDiffVirtualizer();
+    scrollWithinDiffArea(el, 72);
     el.focus({ preventScroll: true });
     finishProgrammaticScroll();
   }

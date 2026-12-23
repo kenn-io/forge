@@ -1315,6 +1315,7 @@ function patchForFile(file: DiffFixtureFile): string {
     );
     for (const line of hunk.lines) {
       lines.push(`${patchLinePrefix(line)}${line.content}`);
+      if (line.no_newline) lines.push("\\ No newline at end of file");
     }
   }
   return `${lines.join("\n")}\n`;
@@ -3950,8 +3951,8 @@ test.describe("diff view performance", () => {
   for (const viewMode of ["unified", "split"]) {
     test(`reserves the height a far file is drawn at in ${viewMode} view`, async ({ page }) => {
       await page.addInitScript((mode) => localStorage.setItem("diff-view-mode", mode), viewMode);
-      // One far file starts partway down and has a second hunk after a gap, so
-      // it draws both kinds of separator.
+      // One far file starts partway down, has a second hunk after a gap, and
+      // ends without a newline, so it draws every kind of extra row.
       const farPath = "src/pkg6/file_30.go";
       await mockDiffApi(page, {
         ...largeDiff,
@@ -3971,7 +3972,10 @@ test.describe("diff view performance", () => {
               old_count: 20,
               new_start: start + 1,
               new_count: 20,
-              lines: shifted(start),
+              lines: shifted(start).map((line, i, lines) => ({
+                ...line,
+                no_newline: start === 100 && i === lines.length - 1,
+              })),
             })),
           };
         }),
@@ -4154,7 +4158,7 @@ test.describe("diff view (git-backed)", () => {
     await expect(treeFileItems(page)).toHaveCount(4);
   });
 
-  test("bounds proactive syntax context across refreshes and prepares distant files", async ({ page }) => {
+  test("fetches syntax context only for near files and bounds it across refreshes", async ({ page }) => {
     const server = await startIsolatedE2EServer();
     let releasePreviewRequests = (): void => {};
     const previewGate = new Promise<void>((resolve) => {
@@ -4188,6 +4192,11 @@ test.describe("diff view (git-backed)", () => {
 
       await page.goto(`${server.info.base_url}/pulls/github/acme/widgets/1/files`);
       await waitForDiffLoaded(page);
+      // The files that need full context start far below the fold.
+      await page.waitForTimeout(750);
+      expect(previewRequests).toHaveLength(0);
+
+      await page.locator('[data-file-path="src/context/file_00.ts"]').evaluate((el) => el.scrollIntoView());
       await expect.poll(() => activePreviewRequests, { timeout: 15_000 }).toBe(8);
 
       const refreshed = page.waitForRequest((request) => {
@@ -4202,8 +4211,12 @@ test.describe("diff view (git-backed)", () => {
       expect(previewRequests).toHaveLength(8);
       expect(maxActivePreviewRequests).toBe(8);
 
-      releasePreviewRequests();
       const distantPath = "src/context/file_07.ts";
+      expect(previewRequests.map((request) => request.path)).not.toContain(distantPath);
+
+      releasePreviewRequests();
+      const distantFile = page.locator(`[data-file-path="${distantPath}"]`);
+      await distantFile.evaluate((el) => el.scrollIntoView());
       await expect
         .poll(
           () =>
@@ -4213,10 +4226,7 @@ test.describe("diff view (git-backed)", () => {
         )
         .toBe(2);
 
-      const distantFile = page.locator(`[data-file-path="${distantPath}"]`);
-      await distantFile.scrollIntoViewIfNeeded();
       await expect(distantFile.locator(".kit-pierre-diff__loading")).toHaveCount(0);
-      await expect.poll(() => previewRequests.length, { timeout: 15_000 }).toBe(24);
       await expect.poll(() => activePreviewRequests, { timeout: 15_000 }).toBe(0);
       expect(maxActivePreviewRequests).toBeLessThanOrEqual(8);
     } finally {

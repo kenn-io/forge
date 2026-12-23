@@ -490,44 +490,6 @@ describe("DiffFile", () => {
     }
   });
 
-  it("builds a far file whose highlighting needs its full text", () => {
-    const observer = controlIntersections();
-    try {
-      renderDiffFile(
-        makeFile({
-          patch: `diff --git a/src/foo.ts b/src/foo.ts
---- a/src/foo.ts
-+++ b/src/foo.ts
-@@ -1,0 +1,1 @@
-+/* open comment
-@@ -20,0 +21,1 @@
-+second hunk
-`,
-          hunks: [
-            {
-              old_start: 1,
-              old_count: 0,
-              new_start: 1,
-              new_count: 1,
-              lines: [{ type: "add", content: "/* open comment", new_num: 1 }],
-            },
-            {
-              old_start: 20,
-              old_count: 0,
-              new_start: 21,
-              new_count: 1,
-              lines: [{ type: "add", content: "second hunk", new_num: 21 }],
-            },
-          ],
-        }),
-      );
-
-      expect(document.querySelector(".kit-pierre-diff")).toBeTruthy();
-    } finally {
-      observer.restore();
-    }
-  });
-
   it("renders an empty textual diff state without staying stuck loading", async () => {
     renderDiffFile(
       makeFile({

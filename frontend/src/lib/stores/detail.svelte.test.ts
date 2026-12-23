@@ -2464,37 +2464,10 @@ describe("createDetailStore", () => {
     expect(store.getDetail()?.merge_request.Body).toBe("third");
   });
 
-  it("drops a refused tick even when the follow-up sync fails", async () => {
-    for (const item of getFlashes()) dismissFlash(item.id);
-    const initial = pullDetail("head");
-    initial.merge_request.Body = "initial";
-    const failed = { error: { code: "upstreamError", title: "Sync failed" } };
-    const patch = vi.fn().mockResolvedValue({
-      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
-    });
-    const post = vi.fn().mockResolvedValue(failed);
-    const store = createDetailStore({
-      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch, POST: post }),
-    });
-    const routeRef = {
-      provider: "github",
-      platformHost: "github.com",
-      owner: "acme",
-      name: "widget",
-      repoPath: "acme/widget",
-    };
-    await loadDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
-
-    const base = store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "ticked");
-    store.savePRBodyInBackground(routeRef, 7, "ticked", base);
-
-    await vi.waitFor(() => expect(getFlash()).toMatchObject({ tone: "danger" }));
-    expect(post).toHaveBeenCalled();
-    expect(store.getDetail()?.merge_request.Body).toBe("initial");
-    expect(store.hasUnsavedLocalBody()).toBe(false);
-  });
-
-  it("shows the provider's description and settles a queued save when a task-list save is refused", async () => {
+  it.each([
+    ["drops a refused tick even when the follow-up sync fails", false],
+    ["shows the provider's description and settles a queued save when a task-list save is refused", true],
+  ])("%s", async (_name, synced) => {
     for (const item of getFlashes()) dismissFlash(item.id);
     const initial = pullDetail("head");
     initial.merge_request.Body = "initial";
@@ -2502,7 +2475,11 @@ describe("createDetailStore", () => {
     theirs.merge_request.Body = "their edit";
     const refusal = deferred<{ error: ProblemBody }>();
     const patch = vi.fn<RouteMethod>(() => refusal.promise);
-    const post = vi.fn().mockResolvedValue({ data: theirs, error: undefined });
+    const post = vi
+      .fn()
+      .mockResolvedValue(
+        synced ? { data: theirs, error: undefined } : { error: { code: "upstreamError", title: "Sync failed" } },
+      );
     const store = createDetailStore({
       client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch, POST: post }),
     });
@@ -2520,41 +2497,21 @@ describe("createDetailStore", () => {
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     const onFailure = vi.fn();
     const onSettled = vi.fn();
-    store.updatePRContent(routeRef, 7, { body: "my edit", expected_body: "ticked" }, { onFailure, onSettled });
+    if (synced) {
+      store.updatePRContent(routeRef, 7, { body: "my edit", expected_body: "ticked" }, { onFailure, onSettled });
+    }
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     refusal.resolve({ error: conflictProblem("stale_state") });
 
-    await vi.waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
-    expect(onFailure).toHaveBeenCalledTimes(1);
-    expect(patch).toHaveBeenCalledTimes(1);
-    expect(store.getDetail()?.merge_request.Body).toBe("their edit");
+    await vi.waitFor(() => expect(getFlash()).toMatchObject({ tone: "danger" }));
+    if (synced) {
+      await vi.waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
+      expect(onFailure).toHaveBeenCalledTimes(1);
+      expect(patch).toHaveBeenCalledTimes(1);
+    }
+    expect(post).toHaveBeenCalled();
+    expect(store.getDetail()?.merge_request.Body).toBe(synced ? "their edit" : "initial");
     expect(store.hasUnsavedLocalBody()).toBe(false);
-    expect(getFlash()).toMatchObject({ tone: "danger" });
-  });
-
-  it("expects the text from before an unsaved tick when the editor saves over it", async () => {
-    const initial = pullDetail("head");
-    initial.merge_request.Body = "initial";
-    const saved = pullDetail("head");
-    saved.merge_request.Body = "my edit";
-    const patch = vi.fn<RouteMethod>().mockResolvedValue({ data: saved, error: undefined });
-    const store = createDetailStore({
-      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch }),
-    });
-    const routeRef = {
-      provider: "github",
-      platformHost: "github.com",
-      owner: "acme",
-      name: "widget",
-      repoPath: "acme/widget",
-    };
-    await loadDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
-
-    store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "ticked");
-    store.updatePRContent(routeRef, 7, { body: "my edit", expected_body: "ticked" });
-
-    await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
-    expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "expected_body"))).toEqual(["initial"]);
   });
 
   it("restores an explicit body draft when a task-list update replaces its queued save", async () => {
@@ -2642,13 +2599,13 @@ describe("createDetailStore", () => {
     };
     await loadDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
 
-    store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "first");
-    store.savePRBodyInBackground(routeRef, 7, "first");
+    const firstBase = store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "first");
+    store.savePRBodyInBackground(routeRef, 7, "first", firstBase);
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
-    store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "queued");
-    store.savePRBodyInBackground(routeRef, 7, "queued");
+    const queuedBase = store.setLocalPRBody("github", "github.com", "acme", "widget", 7, "queued");
+    store.savePRBodyInBackground(routeRef, 7, "queued", queuedBase);
     const settled = Promise.withResolvers<void>();
-    store.updatePRContent(routeRef, 7, { body: "explicit" }, { onSettled: settled.resolve });
+    store.updatePRContent(routeRef, 7, { body: "explicit", expected_body: "queued" }, { onSettled: settled.resolve });
 
     const confirmedFirst = pullDetail("head");
     confirmedFirst.merge_request.Body = "first";
@@ -2657,6 +2614,10 @@ describe("createDetailStore", () => {
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
 
     expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "body"))).toEqual(["first", "explicit"]);
+    expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "expected_body"))).toEqual([
+      "initial",
+      "first",
+    ]);
     expect(store.getDetail()?.merge_request.Body).toBe("explicit");
   });
 

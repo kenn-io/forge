@@ -53,7 +53,6 @@ func (identity FederationActivitySubjectIdentity) Provider() providerplane.ItemI
 
 func WorkspaceActivitySubjectIdentities(
 	snapshot workspaceapi.WorkspaceSubjectSnapshot,
-	repositories map[int64]platform.RepositoryIdentity,
 ) (map[db.WorkspaceSubjectKey]providerplane.ItemIdentity, []providerplane.ItemIdentity) {
 	capacity := len(snapshot.Subjects) + len(snapshot.OwnReferences)
 	byKey := make(map[db.WorkspaceSubjectKey]providerplane.ItemIdentity, capacity)
@@ -80,13 +79,13 @@ func WorkspaceActivitySubjectIdentities(
 		identities = append(identities, identity)
 	}
 	for key := range snapshot.Subjects {
-		appendIdentity(key, repositories[key.RepoID])
+		appendIdentity(key, snapshot.Repositories[key.RepoID])
 	}
 	for key := range snapshot.OwnReferences {
 		if _, ok := byKey[key]; ok {
 			continue
 		}
-		appendIdentity(key, repositories[key.RepoID])
+		appendIdentity(key, snapshot.Repositories[key.RepoID])
 	}
 	return byKey, identities
 }

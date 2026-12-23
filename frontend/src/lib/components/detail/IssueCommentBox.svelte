@@ -64,7 +64,7 @@
     beginCommentSubmit(submittedDraftKey);
     issues.submitIssueComment(submittedOwner, submittedName, submittedNumber, submittedBody, {
       onSuccess: () => {
-        clearCommentDraft(submittedDraftKey);
+        clearCommentDraft(submittedDraftKey, submittedBody);
       },
       onSettled: () => {
         finishCommentSubmit(submittedDraftKey);

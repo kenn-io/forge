@@ -164,7 +164,7 @@
         : { candidates: docLink.split("|") };
       return;
     }
-    if (docLink) {
+    if (docLink !== null) {
       event.preventDefault();
       onSelectDoc?.(docLink, linkAnchor);
       return;

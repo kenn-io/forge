@@ -50,7 +50,8 @@ export interface DocsMarkdownOptions {
   // cannot make the maintainer's browser fetch arbitrary network URLs.
   allowExternalImages?: boolean;
   // Repository previews provide this so #123-style references render like
-  // issue/PR comments instead of Docs/Kata short-id links.
+  // issue/PR comments instead of Docs/Kata short-id links, and so relative
+  // links open any repository file or folder instead of only Markdown.
   repoContext?: RepoContext | undefined;
 }
 
@@ -454,8 +455,20 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       const [rawPath, rawAnchor] = splitAnchor(href);
       const bare = decodePath(rawPath);
       const anchor = rawAnchor && decodeURIComponentSafe(rawAnchor);
-      const finalPath = resolveRelativeDocPath(options.currentDocPath, bare);
-      if (finalPath) {
+      // Image links open the raw asset through the blob endpoint.
+      if (isAssetRef(bare)) {
+        const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
+        const url = options.buildBlobURL(options.folderID, path);
+        return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
+      }
+      // In a repository, a query-only link points at the current file.
+      const finalPath = options.repoContext
+        ? bare
+          ? joinFolderPath(options.currentDocPath, bare)
+          : options.currentDocPath
+        : resolveRelativeDocPath(options.currentDocPath, bare);
+      // The repository root is "".
+      if (finalPath !== null) {
         const url = options.buildDocURL(options.folderID, finalPath, anchor);
         return (
           `<a class="doc-link" href="${escapeHtml(url)}"` +
@@ -464,13 +477,6 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
           (anchor ? ` data-anchor="${escapeHtml(anchor)}"` : "") +
           `${title}>${inner}</a>`
         );
-      }
-      // Asset link or unknown — route through the blob endpoint so users
-      // can click through to images/files referenced inline.
-      if (isAssetRef(bare)) {
-        const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
-        const url = options.buildBlobURL(options.folderID, path);
-        return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
       }
       return `<a href="${escapeHtml(href)}"${title}>${inner}</a>`;
     },
@@ -568,8 +574,11 @@ function decodePath(path: string): string {
   return path.replace(encodedCharacter, decodeURIComponentSafe);
 }
 
+// Returns the file path, without any query string, and the fragment.
 function splitAnchor(href: string): [string, string | undefined] {
   const idx = href.indexOf("#");
-  if (idx === -1) return [href, undefined];
-  return [href.slice(0, idx), href.slice(idx + 1)];
+  const target = idx === -1 ? href : href.slice(0, idx);
+  const query = target.indexOf("?");
+  const path = query === -1 ? target : target.slice(0, query);
+  return [path, idx === -1 ? undefined : href.slice(idx + 1)];
 }

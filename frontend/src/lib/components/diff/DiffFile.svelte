@@ -664,8 +664,8 @@
     </span>
   </div>
   {#if !collapsed}
-    <!-- A far box has nothing to scroll, so it skips scrollbar setup. -->
-    <div class="file-content" {@attach (nearOnce || showRichPreview) && overlayScrollbars({ axis: "x" })}>
+    <!-- A far file is off screen, so it skips scrollbar setup. -->
+    <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
       {#if showRichPreview}
         {#key richPreviewKey}
           <DiffRichPreview

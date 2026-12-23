@@ -1701,7 +1701,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const snapshotCursor = activityEventCursor;
     const baseParams = buildParams();
     baseParams.projection = "events";
-    baseParams.limit = 500;
+    baseParams.limit = ACTIVITY_SAFETY_CAP;
     baseParams.at_or_before = snapshotCursor;
     const isCurrentRequest = () =>
       requestGeneration === pagedActivityGeneration &&

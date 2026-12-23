@@ -46,7 +46,7 @@ type API interface {
 	DeleteIssueComment(ctx context.Context, owner, repo string, commentID int64) error
 	CreatePullRequestReviewCommentReply(ctx context.Context, owner, repo string, number int, body string, commentID int64) (*gh.PullRequestComment, error)
 	GetRepository(ctx context.Context, owner, repo string) (*gh.Repository, error)
-	GetRepositoryByID(ctx context.Context, owner string, id int64) (*gh.Repository, error)
+	GetRepositoryByID(ctx context.Context, owner, name string, id int64) (*gh.Repository, error)
 	CreateReview(ctx context.Context, owner, repo string, number int, event string, body string) (*gh.PullRequestReview, error)
 	CreateReviewWithComments(
 		ctx context.Context,
@@ -446,7 +446,7 @@ func (p *Provider) GetRepository(
 	ref platform.RepoRef,
 ) (platform.Repository, error) {
 	if id, ok := ref.Key.ID(); ok {
-		repo, err := p.client.GetRepositoryByID(ctx, ref.Owner, id)
+		repo, err := p.client.GetRepositoryByID(ctx, ref.Owner, ref.Name, id)
 		if err != nil {
 			return platform.Repository{}, err
 		}

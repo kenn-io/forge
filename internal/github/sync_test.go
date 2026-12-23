@@ -1691,7 +1691,7 @@ func (m *mockClient) recordRepository(
 }
 
 func (m *mockClient) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if m.getRepositoryByIDFn != nil {
 		m.trackCall()

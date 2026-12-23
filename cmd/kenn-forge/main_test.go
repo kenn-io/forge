@@ -581,7 +581,7 @@ func (getRepoFailingClient) GetRepository(
 }
 
 func (getRepoFailingClient) GetRepositoryByID(
-	context.Context, string, int64,
+	context.Context, string, string, int64,
 ) (*gh.Repository, error) {
 	return nil, errors.New("transient resolve failure")
 }

@@ -1135,12 +1135,12 @@ func (c *RoutedClient) GetRepository(ctx context.Context, owner, repo string) (*
 	return client.GetRepository(ctx, owner, repo)
 }
 
-func (c *RoutedClient) GetRepositoryByID(ctx context.Context, owner string, id int64) (*gh.Repository, error) {
-	client, err := c.routeForOwnerContext(ctx, owner)
+func (c *RoutedClient) GetRepositoryByID(ctx context.Context, owner, name string, id int64) (*gh.Repository, error) {
+	client, err := c.routeForRepoContext(ctx, owner, name)
 	if err != nil {
 		return nil, err
 	}
-	return client.GetRepositoryByID(ctx, owner, id)
+	return client.GetRepositoryByID(ctx, owner, name, id)
 }
 
 func (c *RoutedClient) CreateReview(ctx context.Context, owner, repo string, number int, event, body string) (*gh.PullRequestReview, error) {

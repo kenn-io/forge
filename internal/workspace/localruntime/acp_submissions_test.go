@@ -148,25 +148,25 @@ func TestACPSteerAcceptedBeforeACrashRunsAfterRestore(t *testing.T) {
 // a later restore does not queue it again.
 func TestACPSteerTheAgentTookLeavesTheSteers(t *testing.T) {
 	t.Parallel()
-	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_STEERING": "1"})
-	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))
-	require.True(t, c.state().SteeringSupported)
+	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
+		agent, peer := newScriptedACP(t)
+		agent.recordPath = recordPath
+		agent.state.SteeringSupported = true
+		require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))
+		require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Mode: "steer", Text: "adjust", ID: "steer"}))
+		synctest.Wait()
+		peer.answer(acpSteeringMethod, `{"outcome":"injected"}`)
+		synctest.Wait()
 
-	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Mode: "steer", Text: "adjust", ID: "steer"}))
-	state := c.awaitState(func(state ACPState) bool { return slices.Contains(userSubmissions(state), "steer") })
-	assert.False(t, state.Steering)
-	assert.Empty(t, state.Steers)
-
-	// The chat publishes the update before it saves it.
-	var saved acpSavedSession
-	require.Eventually(t, func() bool {
-		var err error
-		saved, err = readACPSaved(c.manager.acpSessionPath(c.info.Key))
-		return err == nil && slices.Contains(userSubmissions(saved.State), "steer")
-	}, 5*time.Second, 10*time.Millisecond)
-	assert.Nil(t, saved.State.Sending)
-	assert.Empty(t, saved.State.Steers)
-	assert.Empty(t, saved.State.Queue)
+		for _, state := range []ACPState{publishedACPState(t, agent), readSavedSession(t, recordPath).State} {
+			assert.Equal(t, []string{"turn", "steer"}, userSubmissions(state))
+			assert.False(t, state.Steering)
+			assert.Nil(t, state.Sending)
+			assert.Empty(t, state.Steers)
+			assert.Empty(t, state.Queue)
+		}
+	})
 }
 
 // userSubmissions lists the submission IDs of the people's messages in the

@@ -1028,6 +1028,8 @@ func TestWorklistCountsRepliesWrittenSinceTheList(t *testing.T) {
 }
 
 func TestWorklistCountsReviewCommentsSinceSnapshot(t *testing.T) {
+	t.Parallel()
+
 	for name, inlineOffset := range map[string]time.Duration{"review last": 0, "inline last": 2 * time.Minute} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

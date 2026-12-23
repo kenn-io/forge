@@ -2,6 +2,7 @@
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
+  import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
   import { renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeIntersections } from "../../browser/observers.js";
@@ -180,7 +181,10 @@
     if (anchorLink) {
       event.preventDefault();
       const id = (anchor.getAttribute("href") ?? "").slice(1);
-      if (id) scrollHeadingIntoView(id);
+      if (!id) return;
+      const heading = decodeURIComponentSafe(id);
+      if (onSelectDoc) onSelectDoc(options.currentDocPath, heading);
+      else scrollHeadingIntoView(heading);
       return;
     }
   }

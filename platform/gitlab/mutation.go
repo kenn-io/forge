@@ -489,7 +489,7 @@ func (c *Client) ApproveMergeRequest(
 		if gitlab.StatusCode(err) == http.StatusUnauthorized && c.alreadyApproved(ctx, pid, number) {
 			mapped = &platform.Error{
 				Code: platform.ErrCodeConflict, Provider: platform.KindGitLab, PlatformHost: c.host,
-				Capability: "approve_merge_request", Err: errors.New("you already approved this merge request"),
+				Err: errors.New("you already approved this merge request"),
 			}
 		}
 		if notePosted {

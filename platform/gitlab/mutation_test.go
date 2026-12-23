@@ -563,11 +563,11 @@ func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 			var platformErr *platform.Error
 			require.ErrorAs(t, err, &platformErr)
 			assert.Equal(t, platform.ErrCodeConflict, platformErr.Code)
-			assert.Contains(t, err.Error(), "you already approved this merge request")
-			assert.NotContains(t, err.Error(), "401")
+			want := "conflict for gitlab/gitlab.example.com: you already approved this merge request"
 			if tc.body != "" {
-				assert.Contains(t, err.Error(), "review comment was posted")
+				want = "review comment was posted but the approval failed; retrying will repeat the comment: " + want
 			}
+			assert.Equal(t, want, err.Error())
 		})
 	}
 }

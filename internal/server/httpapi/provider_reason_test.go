@@ -18,6 +18,8 @@ import (
 )
 
 func TestProviderReason(t *testing.T) {
+	assert.Equal(t, "title: missing", ProviderReason(&gh.ErrorResponse{Errors: []gh.Error{{Field: "title", Code: "missing"}}}))
+
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -42,6 +44,9 @@ func TestProviderReason(t *testing.T) {
 }
 
 func TestProviderActionProblem(t *testing.T) {
+	unknown := ProviderMutationProblem(errors.New("timeout"), "github", "github.com", "the comment").(*ProblemError)
+	assert.Equal(t, "GitHub didn't confirm whether it applied the comment.", unknown.Detail)
+
 	reset := time.Date(2026, 5, 19, 12, 0, 0, 0, time.UTC)
 	err := &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, ResetAt: &reset, Err: &gh.ErrorResponse{Message: "Limit exceeded: glpat-synthetic123"}}
 	p := ProviderMutationProblem(err, "github", "github.com", "the approval").(*ProblemError)

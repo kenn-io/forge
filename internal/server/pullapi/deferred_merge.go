@@ -409,14 +409,14 @@ func (s *Handler) readProviderAutoMerge(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(kind), host, "read auto-merge state: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(kind), host, "the auto-merge check")
 	}
 	state, err := mutator.AutoMergeState(ctx, platformRepoRefFromDB(repo), number)
 	if errors.Is(err, platform.ErrUnsupportedCapability) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(kind), host, "read auto-merge state: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(kind), host, "the auto-merge check")
 	}
 	return &providerAutoMerge{mutator: mutator, state: state}, nil
 }
@@ -740,11 +740,7 @@ func (s *Handler) nativeStackWaitsBelow(
 			ctx, mergeRequestRepoRef(repo), repo.ID, member.Number, member.PlatformHeadSHA,
 		)
 		if err != nil {
-			return nil, false, httpapi.ProviderCallProblemWithDetail(
-				err,
-				string(repoProviderKind(repo)), repoProviderHost(repo),
-				fmt.Sprintf("refresh CI on #%d before deferring merge: %s", member.Number, err),
-			)
+			return nil, false, deferredMergeProblem(repo, fmt.Errorf("refresh CI on #%d before deferring merge: %w", member.Number, err))
 		}
 		if len(warnings) > 0 {
 			return nil, false, httpapi.Conflict(
@@ -955,11 +951,7 @@ func (s *Handler) refreshPendingDeferredMergeCheckKeys(
 		queuedTarget.HeadSHA,
 	)
 	if err != nil {
-		return nil, nil, httpapi.ProviderCallProblemWithDetail(
-			err,
-			string(repoProviderKind(repo)), repoProviderHost(repo),
-			"refresh PR CI before deferring merge: "+err.Error(),
-		)
+		return nil, nil, deferredMergeProblem(repo, fmt.Errorf("refresh PR CI before deferring merge: %w", err))
 	}
 	if len(warnings) > 0 {
 		return nil, nil, httpapi.Conflict(

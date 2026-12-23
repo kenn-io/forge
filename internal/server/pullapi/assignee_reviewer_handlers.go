@@ -275,7 +275,7 @@ func (s *Handler) getReviewerAccounts(ctx context.Context, input *reviewerAccoun
 	}
 	accounts, err := directory.ListReviewerAccounts(ctx, platformRepoRefFromDB(repo.Repo), input.Number)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "provider API error: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the reviewer list refresh")
 	}
 	return &reviewerAccountsOutput{Body: accounts}, nil
 }

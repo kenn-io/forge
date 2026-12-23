@@ -2352,6 +2352,7 @@ func TestAPIClosePR422NilFallbackPayloadDoesNotCorruptDB(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.Contains(string(resp.Body), "couldn't confirm the pull request state")
 
 	after, err := database.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 1)
 	require.NoError(err)
@@ -3930,6 +3931,7 @@ func TestAPIGitealikeMergeHeadMismatchMapsToStaleState(t *testing.T) {
 	require.NotNil(resp.Error.Details)
 	assert.Equal("stale_state", resp.Error.Details["reason"])
 	assert.Equal([]string{"abc123"}, transport.MergeHeadPins)
+	assert.Contains(string(resp.Body), "refresh and retry")
 }
 
 func TestAPIGitealikeApproveBeforeHeadRace(t *testing.T) {

@@ -56,9 +56,9 @@ func (c *Client) MarkPullRequestReadyForReview(
 		}
 		c.trackWriteGraphQLRateHeaders(resp)
 		if resp.StatusCode != http.StatusOK {
-			_ = resp.Body.Close()
+			defer resp.Body.Close()
 			return resp, newReadyForReviewError(
-				fmt.Errorf("graphql status %s", resp.Status),
+				graphQLStatusError(resp),
 				resp.StatusCode,
 				resp.StatusCode == http.StatusNotFound,
 			)
@@ -194,9 +194,9 @@ func (c *Client) ConvertPullRequestToDraft(
 		}
 		c.trackWriteGraphQLRateHeaders(resp)
 		if resp.StatusCode != http.StatusOK {
-			_ = resp.Body.Close()
+			defer resp.Body.Close()
 			return resp, newReadyForReviewError(
-				fmt.Errorf("graphql status %s", resp.Status),
+				graphQLStatusError(resp),
 				resp.StatusCode,
 				resp.StatusCode == http.StatusNotFound,
 			)
@@ -356,4 +356,11 @@ func (c *Client) EditIssueContent(
 		)
 	}
 	return issue, nil
+}
+
+func graphQLStatusError(resp *http.Response) error {
+	if err := gh.CheckResponse(resp); err != nil {
+		return fmt.Errorf("graphql status %s: %w", resp.Status, err)
+	}
+	return fmt.Errorf("graphql status %s", resp.Status)
 }

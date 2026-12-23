@@ -27,11 +27,7 @@ func ProviderReason(err error) string {
 		return cleanReason(0, e.ProviderReason())
 	}
 	if e, ok := errors.AsType[*gh.ErrorResponse](err); ok {
-		messages := []string{e.Message}
-		for _, field := range e.Errors {
-			messages = append(messages, field.Message)
-		}
-		return cleanReason(responseStatus(e.Response), messages...)
+		return githubReason(e)
 	}
 	if e, ok := errors.AsType[*gh.RateLimitError](err); ok {
 		return cleanReason(responseStatus(e.Response), e.Message)
@@ -139,4 +135,30 @@ func gitLabMessage(value any) string {
 		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+func githubReason(e *gh.ErrorResponse) string {
+	status := responseStatus(e.Response)
+	message := cleanReason(status, e.Message)
+	var details []string
+	for _, field := range e.Errors {
+		detail := cleanReason(status, field.Message)
+		if detail == "" && field.Code != "" {
+			detail = field.Code
+			if field.Field != "" {
+				detail = field.Field + ": " + detail
+			}
+			detail = cleanReason(status, detail)
+		}
+		if detail != "" && detail != message && !slices.Contains(details, detail) {
+			details = append(details, detail)
+		}
+	}
+	if len(details) > 0 && (strings.EqualFold(message, "GitHub server error") || strings.EqualFold(message, "server error")) {
+		message = ""
+	}
+	if message != "" {
+		details = append([]string{message}, details...)
+	}
+	return strings.Join(details, "; ")
 }

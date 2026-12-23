@@ -2152,3 +2152,38 @@ func TestCreateIssueCommentReaction(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphQLWriteHTTPRefusal(t *testing.T) {
+	c := newSplitCredentialClient(t, func(_ string, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message":"Repository locked"}`)
+	})
+	_, ready := c.MarkPullRequestReadyForReview(t.Context(), "a", "b", 1)
+	_, draft := c.ConvertPullRequestToDraft(t.Context(), "a", "b", 1)
+	_, auto := c.PullRequestAutoMergeState(t.Context(), "a", "b", 1)
+	for _, err := range []error{ready, draft, auto} {
+		var response *gh.ErrorResponse
+		if assert.ErrorAs(t, err, &response) {
+			assert.Equal(t, "Repository locked", response.Message)
+		}
+	}
+}
+
+func TestGitHubWriteAfterRateLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Limit", "60")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+		_, _ = io.WriteString(w, "{}")
+	}))
+	t.Cleanup(server.Close)
+	c, err := NewClient(ClientConfig{
+		Host: "ghe.example.com", APIBase: server.URL + "/api/v3/",
+		Read: server.Client(), Write: server.Client(), Notifications: server.Client(), Clock: time.Now,
+	})
+	require.NoError(t, err)
+	for range 2 {
+		_, _, err := c.ghWrite.Issues.CreateComment(t.Context(), "a", "b", 1, gh.IssueCommentRequest{Body: "hello"})
+		require.NoError(t, err)
+	}
+}

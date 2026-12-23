@@ -344,7 +344,7 @@ func (c *Client) createCommitForReviewSuggestions(
 	c.trackWriteGraphQLRateHeaders(resp)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("applying review suggestions on %s/%s#%d: graphql status %s", owner, repo, number, resp.Status)
+		return nil, fmt.Errorf("applying review suggestions on %s/%s#%d: %w", owner, repo, number, graphQLStatusError(resp))
 	}
 	var decoded createCommitResponse
 	if err := json.UnmarshalRead(resp.Body, &decoded); err != nil {

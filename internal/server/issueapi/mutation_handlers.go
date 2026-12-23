@@ -388,17 +388,17 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 			if clientErr != nil {
 				return nil, httpapi.ProviderCallProblemWithDetail(
 					clientErr, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-					"GitHub API error: "+err.Error(),
+					"Forge couldn't confirm the issue state on GitHub.",
 				)
 			}
 			githubIssue, fetchErr := client.GetIssue(ctx, input.Owner, input.Name, input.Number)
 			if fetchErr == nil {
 				if githubIssue == nil {
-					return nil, httpapi.Upstream("GitHub API returned no issue", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+					return nil, httpapi.Upstream("Forge couldn't confirm the issue state on GitHub.", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
 				}
 				normalized, normalizeErr := ghclient.NormalizeIssue(repo.ID, githubIssue)
 				if normalizeErr != nil {
-					return nil, httpapi.Upstream("GitHub API error: "+normalizeErr.Error(), string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+					return nil, httpapi.Upstream("Forge couldn't confirm the issue state on GitHub.", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
 				}
 				_, _ = s.db.UpsertIssue(ctx, normalized)
 				s.markClosedLinkedNotificationsDone(ctx)

@@ -309,7 +309,7 @@ func (c *Client) postWriteGraphQL(ctx context.Context, payload graphQLRequest, d
 	defer resp.Body.Close()
 	c.trackWriteGraphQLRateHeaders(resp)
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("graphql status %s", resp.Status)
+		return graphQLStatusError(resp)
 	}
 	return json.UnmarshalRead(resp.Body, dest, json.MatchCaseInsensitiveNames(true))
 }

@@ -549,17 +549,20 @@ func ProviderActionProblem(err error, provider, host, action string) huma.Status
 	return WithProviderAction(ProviderCallProblem(err, provider, host), err, provider, action)
 }
 
+func providerLabel(provider string) string {
+	if metadata, ok := platform.MetadataFor(platform.Kind(provider)); ok {
+		return metadata.Label
+	}
+	return provider
+}
+
 // WithProviderAction preserves operation-specific status and recovery details.
 func WithProviderAction(mapped huma.StatusError, err error, provider, action string) huma.StatusError {
 	problem, ok := mapped.(*ProblemError)
 	if !ok || problem.Code == CodeUnsupportedCapability || problem.Details["reason"] == "stale_state" || errors.Is(err, platform.ErrSyncDisabled) {
 		return mapped
 	}
-	metadata, _ := platform.MetadataFor(platform.Kind(provider))
-	label := metadata.Label
-	if label == "" {
-		label = provider
-	}
+	label := providerLabel(provider)
 	subject := "The " + strings.TrimPrefix(action, "the ")
 	switch {
 	case errors.Is(err, tokenauth.ErrMissingToken), errors.Is(err, platform.ErrMissingToken):
@@ -610,7 +613,7 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 		}
 	}
 	return MutationOutcomeUnknown(
-		"The provider could not confirm whether the mutation was applied.",
+		providerLabel(provider)+" didn't confirm whether it applied "+action+".",
 		provider,
 		host,
 	)

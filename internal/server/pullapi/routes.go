@@ -1114,7 +1114,7 @@ func (s *Handler) editPRContent(
 			return nil, httpapi.ProviderCallProblemWithDetail(
 				err,
 				string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-				"provider omitted merge request updated time and refresh failed",
+				"Forge couldn't refresh the edited pull request.",
 			)
 		}
 	}
@@ -1844,7 +1844,7 @@ func (s *Handler) readyForReview(ctx context.Context, input *repoNumberInput) (*
 	}
 	if pr.Number == 0 {
 		return nil, httpapi.Upstream(
-			"provider API returned no pull request",
+			"Forge couldn't confirm that the pull request is ready for review.",
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
 		)
 	}
@@ -2013,17 +2013,14 @@ func (s *Handler) mergePRWithBodyAdmitted(
 				"err", err)
 
 			if status == http.StatusMethodNotAllowed || status == http.StatusConflict {
-				reason := "conflict"
-				if errors.Is(err, platform.ErrStaleState) {
-					reason = "stale_state"
-				}
+				stale := errors.Is(err, platform.ErrStaleState)
 				// Resync on stale heads (the user must re-review current
 				// state) and on providers without hard head binding (the
 				// refresh only improves the local mergeable view). For
 				// head-binding providers a generic-conflict resync would
 				// persist a newer head and let a retry from the same stale
 				// UI mutate a commit nobody reviewed.
-				if reason == "stale_state" || !s.capabilitiesForRepo(repo.Repo).MutationHeadBinding {
+				if stale || !s.capabilitiesForRepo(repo.Repo).MutationHeadBinding {
 					s.runBackground(func(bgCtx context.Context) {
 						if syncErr := s.syncer.SyncMROnProvider(
 							bgCtx,
@@ -2034,7 +2031,10 @@ func (s *Handler) mergePRWithBodyAdmitted(
 						}
 					})
 				}
-				problem = httpapi.Conflict(httpapi.CodeConflict, message, map[string]any{"reason": reason})
+				if stale {
+					return mergePRBody{}, httpapi.ProviderCallProblem(err, provider, repoProviderHost(repo.Repo))
+				}
+				problem = httpapi.Conflict(httpapi.CodeConflict, message, map[string]any{"reason": "conflict"})
 			} else if status >= 400 && status < 500 {
 				problem = httpapi.NewProblem(status, httpapi.CodeForStatus(status), message, nil)
 			} else {
@@ -2296,7 +2296,7 @@ func verifyClientReviewedHeadWithoutRefresh(clientSHA, boundSHA string) error {
 
 func mergeHTTPErrorStatus(err error) (int, string, bool) {
 	if ghErr, ok := errors.AsType[*gh.ErrorResponse](err); ok && ghErr != nil && ghErr.Response != nil {
-		return ghErr.Response.StatusCode, githubErrorResponseMessage(err, ghErr), true
+		return ghErr.Response.StatusCode, httpapi.ProviderReason(err), true
 	}
 	if httpErr, ok := errors.AsType[*gitealike.HTTPError](err); ok && httpErr != nil && httpErr.StatusCode != 0 {
 		return httpErr.StatusCode, httpErr.Error(), true
@@ -2305,48 +2305,6 @@ func mergeHTTPErrorStatus(err error) (int, string, bool) {
 		return gitlabErr.Response.StatusCode, gitlabErr.Message, true
 	}
 	return 0, "", false
-}
-
-func githubErrorResponseMessage(err error, ghErr *gh.ErrorResponse) string {
-	message := strings.TrimSpace(ghErr.Message)
-	details := make([]string, 0, len(ghErr.Errors))
-	seen := make(map[string]bool, len(ghErr.Errors)+1)
-	if message != "" {
-		seen[message] = true
-	}
-	for _, apiErr := range ghErr.Errors {
-		detail := strings.TrimSpace(apiErr.Message)
-		if detail == "" && strings.TrimSpace(apiErr.Code) != "" {
-			detail = strings.TrimSpace(apiErr.Error())
-		}
-		if detail == "" || seen[detail] {
-			continue
-		}
-		seen[detail] = true
-		details = append(details, detail)
-	}
-
-	if len(details) > 0 {
-		joined := strings.Join(details, "; ")
-		if message == "" || isGenericGitHubErrorMessage(message, ghErr.Response.StatusCode) {
-			return joined
-		}
-		return message + ": " + joined
-	}
-	if message != "" {
-		return message
-	}
-	if err != nil {
-		return err.Error()
-	}
-	return "GitHub API error"
-}
-
-func isGenericGitHubErrorMessage(message string, status int) bool {
-	normalized := strings.ToLower(strings.TrimSpace(message))
-	return normalized == "github server error" ||
-		normalized == "server error" ||
-		normalized == strings.ToLower(http.StatusText(status))
 }
 
 func (s *Handler) setPRGitHubState(
@@ -2437,7 +2395,7 @@ func (s *Handler) setPRGitHubState(
 				if clientErr != nil {
 					return nil, httpapi.ProviderCallProblemWithDetail(
 						clientErr, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-						"GitHub API error: "+err.Error(),
+						"Forge couldn't confirm the pull request state on GitHub.",
 					)
 				}
 				refetchRequestedAt := s.now().UTC()
@@ -2447,14 +2405,14 @@ func (s *Handler) setPRGitHubState(
 				if fetchErr == nil {
 					if ghPR == nil {
 						return nil, httpapi.Upstream(
-							"GitHub API returned no pull request",
+							"Forge couldn't confirm the pull request state on GitHub.",
 							string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
 						)
 					}
 					normalized, normalizeErr := ghclient.NormalizePR(repoID, ghPR)
 					if normalizeErr != nil {
 						return nil, httpapi.Upstream(
-							"GitHub API error: "+normalizeErr.Error(),
+							"Forge couldn't confirm the pull request state on GitHub.",
 							string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
 						)
 					}

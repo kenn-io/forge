@@ -108,7 +108,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	write, err := newSDK(config.Write)
+	write, err := gh.NewClient(gh.WithHTTPClient(config.Write), gh.WithEnterpriseURLs(base, uploads), gh.WithDisableRateLimitCheck())
 	if err != nil {
 		return nil, err
 	}

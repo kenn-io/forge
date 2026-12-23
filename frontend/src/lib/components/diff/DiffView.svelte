@@ -359,15 +359,18 @@
     const next = starts.findIndex((start) => line < start);
     const bar = next === -1 ? hunks.length : next;
     // Until the diff has rendered, the bar's click handler is not attached.
-    const root = diffFileElement(path)?.querySelector<HTMLElement>(
+    const file = diffFileElement(path);
+    const root = file?.querySelector<HTMLElement>(
       '.kit-pierre-diff__shell[aria-busy="false"] .kit-pierre-diff__container',
     )?.shadowRoot;
     const buttons = [...(root?.querySelectorAll<HTMLElement>("[data-separator][data-expand-index] [data-expand-button]") ?? [])];
     const barIndex = (button: HTMLElement) => button.closest<HTMLElement>("[data-expand-index]")?.dataset.expandIndex;
     let button = buttons.find((candidate) => barIndex(candidate) === String(bar));
     const opensLine = button !== undefined;
-    // Another click would restart the load, so ask for the file only once.
-    if (!opensLine && bar === hunks.length && !fileRequested) button = buttons.at(-1);
+    // Another click would restart the load, so ask for the file only once. A line the virtualizer
+    // can place is already loaded, and the bar above it now holds unrelated lines.
+    const placed = file && diffVirtualizer?.lineTop(file, line, side) !== undefined;
+    if (!opensLine && bar === hunks.length && !fileRequested && !placed) button = buttons.at(-1);
     const waiting = fileRequested ? "file" : null;
     if (!button) return waiting;
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: true }));
@@ -494,6 +497,8 @@
       }
       if (!targetReached) {
         visibleFrames = 0;
+        // After a failed file load the line is never drawn.
+        if (openedHiddenLines && diffFileElement(target.path)?.querySelector(".kit-pierre-diff__context-error")) break;
         // Line 0 is a whole-file comment, which sits under no bar.
         if (target.line && openedHiddenLines !== "line") {
           openedHiddenLines = openHiddenLines(target.path, target.line, target.side, openedHiddenLines === "file");

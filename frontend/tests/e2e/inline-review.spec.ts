@@ -1755,3 +1755,51 @@ test("opens hidden lines when jumping to a draft comment on one", async ({ page 
   await expect(diffLine(page, 1550)).toBeInViewport();
   await expect(page.locator(".inline-draft-comment")).toBeInViewport();
 });
+
+test("keeps other hidden lines closed when jumping again below the last change", async ({ page }) => {
+  const [draft] = draftOnLine400.initialDraftComments!;
+  await mockGappedFile(page, {
+    detailEvents: [],
+    initialDraftComments: [{ ...draft!, line: 1900, new_line: 1900, old_line: 1900, line_type: "context" }],
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  const jump = page.getByRole("region", { name: "Draft review comments" }).locator(".draft-jump");
+  await jump.click();
+  await expect(diffLine(page, 1900)).toBeInViewport();
+
+  const diffArea = page.locator(".diff-area .kit-scrollbox__viewport");
+  // Retried until the first jump has finished and let go of the scroll position.
+  await expect(async () => {
+    await diffArea.evaluate((area) => {
+      area.scrollTop = 0;
+    });
+    await expect(diffLine(page, 1900)).toHaveCount(0, { timeout: 500 });
+  }).toPass();
+  await jump.click();
+  await expect(diffLine(page, 1900)).toBeInViewport();
+
+  await diffArea.evaluate((area) => {
+    area.scrollTop = 0;
+  });
+  await expect(diffArea.getByText("1496 unmodified lines").first()).toBeInViewport();
+});
+
+test("stops jumping to a hidden line when the file cannot be loaded", async ({ page }) => {
+  await mockGappedFile(page, { detailEvents: timelineCommentOn(1550) });
+  await page.route("**/api/v1/pulls/github/acme/widgets/42/file-preview**", (route) => route.fulfill({ status: 500 }));
+  // Short enough that the collapsed file scrolls.
+  await page.setViewportSize({ width: 1280, height: 320 });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.getByRole("button", { name: "Jump to diff" }).click();
+  await expect(page.getByText("Could not load more context:")).toBeAttached();
+
+  // A jump still waiting would pull the view back to the file every frame.
+  const scrollTop = await page.locator(".diff-area .kit-scrollbox__viewport").evaluate(async (area) => {
+    area.scrollTop = 120;
+    for (let frame = 0; frame < 10; frame += 1) await new Promise(requestAnimationFrame);
+    return area.scrollTop;
+  });
+  expect(scrollTop).toBe(120);
+});

@@ -13,6 +13,7 @@ import (
 )
 
 func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
@@ -52,6 +53,7 @@ func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
 }
 
 func TestIssueRecoveryChecksOutExistingBranchWithSavedCommits(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	mgr := newTestManager(t, openTestDB(t), t.TempDir())
 	clone := filepath.Join(t.TempDir(), "clone.git")
@@ -73,6 +75,7 @@ func TestIssueRecoveryChecksOutExistingBranchWithSavedCommits(t *testing.T) {
 }
 
 func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	seedRepo(t, database, "github.com", "acme", "widget")
@@ -103,8 +106,10 @@ func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
 }
 
 func TestMissingAdoptedCheckoutRetainsHeadAcrossFailedRecovery(t *testing.T) {
+	t.Parallel()
 	for _, detached := range []bool{false, true} {
 		t.Run(fmt.Sprintf("detached=%t", detached), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			ctx := t.Context()
@@ -157,8 +162,10 @@ func TestMissingAdoptedCheckoutRetainsHeadAcrossFailedRecovery(t *testing.T) {
 }
 
 func TestSetupReusesAdoptedPRCheckoutWithLocalCommits(t *testing.T) {
+	t.Parallel()
 	for _, detached := range []bool{false, true} {
 		t.Run(fmt.Sprintf("detached=%t", detached), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			ctx := t.Context()
@@ -192,6 +199,7 @@ func TestSetupReusesAdoptedPRCheckoutWithLocalCommits(t *testing.T) {
 }
 
 func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
@@ -228,8 +236,10 @@ func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
 }
 
 func TestEmptyPRBranchDoesNotPreserveFreshFailedCheckout(t *testing.T) {
+	t.Parallel()
 	for _, adoptBranch := range []bool{false, true} {
 		t.Run(fmt.Sprintf("adopt=%t", adoptBranch), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			ctx := t.Context()

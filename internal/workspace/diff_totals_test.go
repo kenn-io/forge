@@ -40,6 +40,7 @@ func setupDiffTotalsRepo(t *testing.T) string {
 }
 
 func TestWorktreeDiffTotalsWholeBranchAgainstDefault(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := setupDiffTotalsRepo(t)
 	// Uncommitted edit on top of the committed feature work: the total must
@@ -57,6 +58,7 @@ func TestWorktreeDiffTotalsWholeBranchAgainstDefault(t *testing.T) {
 }
 
 func TestWorktreeDiffTotalsCleanDefaultBranchIsZero(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := setupDiffTotalsRepo(t)
 	runWorkspaceTestGit(t, work, "checkout", "main")
@@ -69,6 +71,7 @@ func TestWorktreeDiffTotalsCleanDefaultBranchIsZero(t *testing.T) {
 }
 
 func TestWorktreeDiffTotalsNoDefaultBranchCountsWorkingTreeOnly(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := setupDiffTotalsRepo(t)
 	// With no default branch the cascade falls straight to the HEAD diff, which
@@ -85,6 +88,7 @@ func TestWorktreeDiffTotalsNoDefaultBranchCountsWorkingTreeOnly(t *testing.T) {
 }
 
 func TestWorktreeDiffTotalsUnrelatedHistoryUsesEmptyTree(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
@@ -115,6 +119,7 @@ func TestWorktreeDiffTotalsUnrelatedHistoryUsesEmptyTree(t *testing.T) {
 }
 
 func TestWorktreeDiffTotalsMissingDirIsNotAnError(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	added, removed, ok, err := WorktreeDiffTotals(
 		t.Context(), filepath.Join(t.TempDir(), "gone"), "main",
@@ -126,6 +131,7 @@ func TestWorktreeDiffTotalsMissingDirIsNotAnError(t *testing.T) {
 }
 
 func TestWorktreeDiffTotalsEmptyDirErrors(t *testing.T) {
+	t.Parallel()
 	_, _, ok, err := WorktreeDiffTotals(t.Context(), "", "main")
 	require.Error(t, err)
 	require.False(t, ok)
@@ -140,6 +146,7 @@ func TestWorktreeDiffTotalsEmptyDirErrors(t *testing.T) {
 // tautology. This pins the argument construction instead — it fails if the path
 // reverts to hand-built args that drop the hardening.
 func TestWorktreeNumstatArgsCarriesDiffHardening(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	args := worktreeNumstatArgs("--merge-base", "origin/main")
 

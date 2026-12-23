@@ -726,6 +726,7 @@ func TestUnreadChecksOnANewHeadStayDueUntilSettled(t *testing.T) {
 			assert.Empty(mr.CIStatus)
 			assert.Equal(tt.wantSettled, mr.CIObservedAt != nil)
 			assert.Equal(tt.wantSettled, mr.DetailFetchedAt.After(retargetDetailFetchedAt))
+			assert.Equal(!tt.wantSettled, f.detailDue(t))
 			assert.Equal(1, f.reads)
 		})
 	}

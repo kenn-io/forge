@@ -163,6 +163,36 @@ func TestStackMembersIncludeMergeableState(t *testing.T) {
 	assert.Empty(members[1].MergeableState)
 }
 
+func TestStackMembersReportUnreadChecksAsPending(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	d := openTestDB(t)
+	ctx := t.Context()
+	repoID := insertTestRepo(t, d, "org", "repo")
+	unread := insertTestMRWithBranches(t, d, repoID, 1, "feature/a", "main", "open")
+	noChecks := insertTestMRWithBranches(t, d, repoID, 2, "feature/b", "feature/a", "open")
+	readAt := time.Now().UTC()
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 2, "", "", "[]", false, &readAt, nil))
+	stackID, err := d.UpsertStack(ctx, repoID, 1, "feature", false)
+	require.NoError(err)
+	require.NoError(d.ReplaceStackMembers(ctx, stackID, []StackMember{
+		{StackID: stackID, MergeRequestID: unread, Position: 1},
+		{StackID: stackID, MergeRequestID: noChecks, Position: 2},
+	}))
+
+	_, members, err := d.GetStackForPRByRepoID(ctx, repoID, 2)
+	require.NoError(err)
+	_, listed, err := d.ListStacksWithMembers(ctx, nil)
+	require.NoError(err)
+
+	for _, got := range [][]StackMemberWithPR{members, listed[stackID]} {
+		require.Len(got, 2)
+		assert.Equal("pending", got[0].CIStatus, "checks nobody has read yet")
+		assert.Empty(got[1].CIStatus, "a commit read and found to have no checks")
+	}
+}
+
 func TestListMRsBlockedByStackConflicts(t *testing.T) {
 	t.Parallel()
 

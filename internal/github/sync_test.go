@@ -14895,6 +14895,7 @@ func TestRunOnceLargeExistingRepoSkipsBulkGraphQLAndFetchesChangedPRDetail(t *te
 			CreatedAt:       unchangedAt,
 			UpdatedAt:       unchangedAt,
 			LastActivityAt:  unchangedAt,
+			CIObservedAt:    &detailFetchedAt,
 			DetailFetchedAt: &detailFetchedAt,
 		})
 		require.NoError(err)

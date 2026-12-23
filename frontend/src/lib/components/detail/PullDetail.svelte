@@ -1160,8 +1160,8 @@
   // only CI). Once CI is no longer pending, calling it "Merging after CI"
   // misleads the user into thinking Forge is stuck waiting on passed checks.
   const autoMergeWaitingBeyondCI = $derived.by(() => {
-    const pr = detailStore.getDetail()?.merge_request;
-    return autoMergeEnabled && pr !== undefined && mergeCI(pr, provider) !== "pending";
+    const detail = detailStore.getDetail();
+    return autoMergeEnabled && detail !== null && mergeCI(detail.merge_request, detail.repo.provider) !== "pending";
   });
   const mergePending = $derived(!stalePR && detailStore.isPullMerging(mutationRef, number));
   // GitHub merge queue state. The entry is present while the PR waits in

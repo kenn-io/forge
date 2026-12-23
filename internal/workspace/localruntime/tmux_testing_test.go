@@ -92,7 +92,7 @@ exec "$TMUX_FIXTURE_REAL" "$@"
 
 func TestTmuxRuntimeFixtureStopsDetachedPtyOwnerAgent(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	// Register TempDir cleanup first so the owner remains observable after fixture cleanup.
 	cwd := t.TempDir()
 	var owner ptyownerruntime.Owner

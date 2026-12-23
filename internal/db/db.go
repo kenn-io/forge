@@ -67,9 +67,9 @@ func Open(path string) (*DB, error) {
 // OpenPreparedForTest opens a database file that was already initialized from
 // a migrated test template. It intentionally skips migration checks so large
 // test suites can keep per-test DB isolation without paying migration setup on
-// every fixture.
+// every fixture. Like OpenEphemeral it does not sync commits to disk.
 func OpenPreparedForTest(path string) (*DB, error) {
-	d, err := open(path, false, connectionDSN)
+	d, err := open(path, false, ephemeralConnectionDSN)
 	if err != nil {
 		return nil, err
 	}

@@ -867,15 +867,8 @@ describe("DiffView", () => {
       await waitFor(() => expect(store.getScrollTarget()).toBeNull());
     });
 
-    it.each([
-      ["a line outside the file's hunks", 99, true],
-      ["a file that draws no text diff, like a rich preview", 2, false],
-    ])("ends a draft jump to %s once the file is in place", async (_name, line, textDiff) => {
-      const { store, file, jump } = renderDraftJump(line, textDiff);
-      const host = Object.assign(document.createElement("div"), { className: "kit-pierre-diff__container" });
-      host.attachShadow({ mode: "open" }).innerHTML = "<pre data-diff></pre>";
-      file.querySelector(".text-diff")?.append(host);
-
+    it("ends a draft jump to a file that draws no text diff, like a rich preview, at the file", async () => {
+      const { store, jump } = renderDraftJump(2, false);
       await jump();
       expect(store.getScrollTarget()).toEqual({ path: "b.ts" });
       await frames(40);

@@ -37,11 +37,16 @@ import (
 
 var privateTmuxOwner *testtmux.Owner
 
+// Only helper subprocesses receive a mode or config path after "--".
+func helperInvocation(run string) bool {
+	return len(os.Args) >= 4 && os.Args[1] == "-test.run="+run && os.Args[2] == "--"
+}
+
 func TestMain(m *testing.M) {
 	if code, ok := testtmux.CommandWrapperExitCode(); ok {
 		os.Exit(code)
 	}
-	if os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") == "1" {
+	if helperInvocation("^TestACPHostHelper$") || helperInvocation("TestHelperProcess") || helperInvocation("^TestACPOwnerHelper$") || os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") == "1" {
 		os.Exit(m.Run())
 	}
 	if err := processjob.ContainCurrentProcessTree(); err != nil {
@@ -113,7 +118,7 @@ func withTestPtyOwnerRuntime(t *testing.T, options Options) Options {
 
 func TestManagerLaunchesIndependentSessionsPerWorkspaceTarget(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -137,7 +142,7 @@ func TestManagerLaunchesIndependentSessionsPerWorkspaceTarget(t *testing.T) {
 
 func TestManagerRenamesSessionMetadata(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -161,7 +166,7 @@ func TestManagerRenamesSessionMetadata(t *testing.T) {
 
 func TestManagerLaunchConcurrentStartsIndependentProcesses(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -304,7 +309,7 @@ func TestManagerLaunchMissingTarget(t *testing.T) {
 
 func TestManagerUpdateTargetsAffectsFutureLaunches(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	assert := assert.New(t)
 
 	ctx := t.Context()
@@ -367,7 +372,7 @@ func TestManagerTmuxSessionsReturnsWrappedAgentSessions(t *testing.T) {
 
 func TestStartTmuxAttachSessionKeepsBackingTmuxSession(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -1492,7 +1497,7 @@ func TestManagerStopTreatsTmuxServerExitAsGone(t *testing.T) {
 
 func TestManagerShutdownLeavesTmuxSessionsRunning(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	require := require.New(t)
 	assert := assert.New(t)
@@ -1717,7 +1722,7 @@ func TestRollbackLaunchPreservesReusedNonTmuxSession(t *testing.T) {
 
 func TestManagerStopRemovesSession(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -1736,7 +1741,7 @@ func TestManagerStopRemovesSession(t *testing.T) {
 
 func TestBeginStoppingRejectsLaunchUntilEnd(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -1807,7 +1812,7 @@ func TestStopWorkspaceWaitsForInflightLaunches(t *testing.T) {
 
 func TestManagerStopKillsDescendantProcesses(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -2030,7 +2035,7 @@ func TestManagerShutdownWaitsForExitHandling(t *testing.T) {
 
 func TestManagerLaunchPlainShellCreatesIndependentSessions(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{
@@ -2070,7 +2075,7 @@ func TestManagerLaunchPlainShellCreatesIndependentSessions(t *testing.T) {
 // exposes that distinction to bridge code.
 func TestAttachmentSessionOutputClosedDistinguishesSubscriberDrop(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	require := require.New(t)
 	assert := assert.New(t)
@@ -2772,7 +2777,7 @@ func (f *fakeRuntimePTY) Close() {
 
 func TestManagerPlainShellConcurrentLaunchesStartIndependentProcesses(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -2821,7 +2826,7 @@ func TestManagerPlainShellConcurrentLaunchesStartIndependentProcesses(t *testing
 }
 
 func TestManagerShutdownRejectsNewLaunches(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	mgr := NewManager(Options{Targets: []LaunchTarget{
 		helperTarget("helper", "sleep"),
@@ -3442,7 +3447,7 @@ func TestSessionOutputBufferIsBounded(t *testing.T) {
 
 func TestManagerStopWorkspaceStopsAllSessions(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	require := require.New(t)
 	assert := assert.New(t)
@@ -3672,17 +3677,10 @@ func TestSessionEnvironmentStripsCredentials(t *testing.T) {
 }
 
 func TestHelperProcess(t *testing.T) {
-	if os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") != "1" {
+	if !helperInvocation("TestHelperProcess") {
 		return
 	}
-	args := os.Args
-	helperArgs := args[len(args)-1:]
-	for i, arg := range args {
-		if arg == "--" && i+1 < len(args) {
-			helperArgs = args[i+1:]
-			break
-		}
-	}
+	helperArgs := os.Args[3:]
 	mode := helperArgs[0]
 	switch mode {
 	case "sleep":
@@ -3758,15 +3756,12 @@ func TestHelperProcess(t *testing.T) {
 func TestManagerAgentEnvReachesTerminalAgents(t *testing.T) {
 	for _, backend := range []string{"ptyowner", "tmux"} {
 		t.Run(backend, func(t *testing.T) {
-			t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
 			t.Setenv("GITHUB_TOKEN", "inherited")
 			record := filepath.Join(t.TempDir(), "env")
 			agent := LaunchTarget{
 				Key: "agent", Label: "agent", Kind: LaunchTargetAgent, Source: "config", Available: true,
 				Command: []string{os.Args[0], "-test.run=TestHelperProcess", "--", "env-record", record},
-				// A tmux pane passes only allowlisted variables; the helper's
-				// switch reaches it as configured env.
-				Env: map[string]string{"FORGE_AGENT_MARK": "terminal", "GITHUB_TOKEN": "configured", "KENN_FORGE_LOCALRUNTIME_HELPER": "1"},
+				Env:     map[string]string{"FORGE_AGENT_MARK": "terminal", "GITHUB_TOKEN": "configured"},
 			}
 			options := Options{Targets: []LaunchTarget{agent}}
 			var tmuxCommand []string
@@ -3797,10 +3792,8 @@ func TestManagerAgentEnvReachesTerminalAgents(t *testing.T) {
 func TestManagerTerminalAgentsReceiveMCPToken(t *testing.T) {
 	for _, backend := range []string{"ptyowner", "tmux"} {
 		t.Run(backend, func(t *testing.T) {
-			t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
 			dir := t.TempDir()
 			agent := func(key string, env map[string]string, disableForgeTools bool) LaunchTarget {
-				env["KENN_FORGE_LOCALRUNTIME_HELPER"] = "1"
 				return LaunchTarget{
 					Key: key, Label: key, Kind: LaunchTargetAgent, Source: "config", Available: true,
 					Command:           []string{os.Args[0], "-test.run=TestHelperProcess", "--", "token-record", filepath.Join(dir, key)},

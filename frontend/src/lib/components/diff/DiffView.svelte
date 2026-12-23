@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Button, Spinner } from "@kenn-io/kit-ui";
-  import { Virtualizer } from "@pierre/diffs";
   import { Effect } from "effect";
   import { onMount, tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -20,6 +19,8 @@
   import { ScrollBox } from "@kenn-io/kit-ui";
   import DiffFileComponent from "./DiffFile.svelte";
   import { DiffContextPrefetch } from "./diff-context-prefetch.js";
+  import { DiffLineVirtualizer } from "./diff-line-virtualizer.js";
+  import { reviewSideFromValue } from "./review-thread-context.js";
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
   import type { RepositoryKey } from "../../api/repository-key.js";
@@ -82,7 +83,7 @@
 
   let diffArea: HTMLDivElement | undefined = $state();
   let diffContent: HTMLDivElement | undefined = $state();
-  let diffVirtualizer: Virtualizer | undefined = $state();
+  let diffVirtualizer: DiffLineVirtualizer | undefined = $state();
   let scrollClearExecution: AppExecution<void, never> | undefined;
   let scrollRestoreExecution: AppExecution<void, never> | undefined;
   let scrollTargetExecution: AppExecution<void, never> | undefined;
@@ -94,6 +95,8 @@
   const maxScrollTargetAttempts = 240;
   const requiredFileTargetVisibleFrames = 20;
   const requiredLineTargetVisibleFrames = 2;
+  // A line jump may open hidden lines, which fetches the whole file and can take a while.
+  const maxLineTargetAttempts = 1800;
 
   onMount(() => {
     if (loadOnMount) {
@@ -211,7 +214,7 @@
       return;
     }
 
-    const virtualizer = new Virtualizer();
+    const virtualizer = new DiffLineVirtualizer();
     virtualizer.setup(area, content);
     diffVirtualizer = virtualizer;
 
@@ -223,12 +226,14 @@
     };
   });
 
-  function scrollWithinDiffArea(el: Element, offset = 0): void {
+  function scrollViewportYWithinDiffArea(y: number, offset = 0): void {
     if (!diffArea) return;
-    const areaRect = diffArea.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    diffArea.scrollTop += elRect.top - areaRect.top - offset;
+    diffArea.scrollTop += y - diffArea.getBoundingClientRect().top - offset;
     wakeDiffVirtualizer();
+  }
+
+  function scrollWithinDiffArea(el: Element, offset = 0): void {
+    scrollViewportYWithinDiffArea(el.getBoundingClientRect().top, offset);
   }
 
   function diffFileElement(path: string): HTMLElement | null {
@@ -325,15 +330,64 @@
     const commentEl = target.draftCommentID === undefined ? null : draftCommentElement(target.draftCommentID);
     const targetEl = commentEl ?? lineTargetElement(target);
     if (!targetEl) {
-      void scrollToFile(target.path);
+      // Lines far from the viewport are not drawn; scroll to where this one will be.
+      const file = diffFileElement(target.path);
+      const lineTop = file ? diffVirtualizer?.lineTop(file, target.line, target.side) : undefined;
+      if (lineTop === undefined) {
+        void scrollToFile(target.path);
+      } else {
+        scrollViewportYWithinDiffArea(lineTop, 72);
+      }
       return false;
     }
 
     scrollWithinDiffArea(targetEl, 72);
+    targetEl.dispatchEvent(new CustomEvent("diff-line-reached", {
+      bubbles: true,
+      composed: true,
+      detail: { line: target.line, side: target.side ?? "right" },
+    }));
     // Its line is on screen, but the draft comment itself is still to come.
     if (target.draftCommentID !== undefined && !commentEl) return false;
     targetEl.focus({ preventScroll: true });
     return true;
+  }
+
+  // Unchanged lines around the hunks sit under a bar; a shift-click on it opens them all.
+  // The bar below the last change is drawn only once the whole file is loaded, so for a
+  // line there, click the bar above it first to load the file, without opening all of its lines.
+  // Returns "line" once the line's own bar is clicked, and "file" while waiting on that load.
+  function openHiddenLines(
+    path: string,
+    line: number,
+    side: "left" | "right" = "right",
+    fileRequested = false,
+  ): "line" | "file" | null {
+    const hunks = visibleFiles.find((file) => file.path === path)?.hunks ?? [];
+    const starts = hunks.map((hunk) => (side === "left" ? hunk.old_start : hunk.new_start));
+    // A line inside a change section is under no bar, only not drawn yet.
+    if (hunks.some((hunk, i) => line >= starts[i]! && line < starts[i]! + (side === "left" ? hunk.old_count : hunk.new_count))) {
+      return null;
+    }
+    const next = starts.findIndex((start) => line < start);
+    const bar = next === -1 ? hunks.length : next;
+    // Until the diff has rendered, the bar's click handler is not attached.
+    const file = diffFileElement(path);
+    const root = file?.querySelector<HTMLElement>(
+      '.kit-pierre-diff__shell[aria-busy="false"] .kit-pierre-diff__container',
+    )?.shadowRoot;
+    const buttons = [...(root?.querySelectorAll<HTMLElement>("[data-separator][data-expand-index] [data-expand-button]") ?? [])];
+    const barIndex = (button: HTMLElement) => button.closest<HTMLElement>("[data-expand-index]")?.dataset.expandIndex;
+    let button = buttons.find((candidate) => barIndex(candidate) === String(bar));
+    const opensLine = button !== undefined;
+    // Another click would restart the load, so ask for the file only once. A line the virtualizer
+    // can place is already loaded, and the bar above it now holds unrelated lines.
+    const placed = file && diffVirtualizer?.lineTop(file, line, side) !== undefined;
+    if (!opensLine && bar === hunks.length && !fileRequested && !placed) button = buttons.findLast((candidate) => !candidate.hasAttribute("data-expand-all-button"));
+    const waiting = fileRequested ? "file" : null;
+    if (!button) return waiting;
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: opensLine }));
+    return opensLine ? "line" : "file";
   }
 
   function isScrollTargetVisible(target: DiffScrollTarget): boolean {
@@ -364,13 +418,12 @@
     return host ? host.shadowRoot?.querySelector("pre[data-diff]") != null : !el.querySelector(".text-diff");
   }
 
-  // A line the file can't draw ends the jump at the file.
+  // Where no text diff is drawn, the jump ends at the file.
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
-    const side = comment.side.toLowerCase() === "left" ? "left" : "right";
-    const drawable = draftCommentElement(comment.id) !== null || (
-      diffFileElement(comment.path)?.querySelector(".text-diff") != null &&
-      visibleFiles.some((file) => file.path === comment.path && file.hunks?.some((hunk) =>
-        hunk.lines.some((line) => line[side === "left" ? "old_num" : "new_num"] === comment.line))));
+    const side = reviewSideFromValue(comment.side);
+    const drawable = draftCommentElement(comment.id) !== null ||
+      diffStore.isFileCollapsed(owner, name, number, comment.path) ||
+      diffFileElement(comment.path)?.querySelector(".text-diff") != null;
     if (drawable) diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
     else diffStore.requestScrollToFile(comment.path);
   }
@@ -425,12 +478,19 @@
       !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)
     ) return;
 
+    // A collapsed file has no lines to jump to.
+    if (target.line != null && diffStore.isFileCollapsed(owner, name, number, target.path)) {
+      diffStore.toggleFileCollapsed(owner, name, number, target.path);
+    }
+
     const requiredVisibleFrames = target.line == null
       ? requiredFileTargetVisibleFrames
       : requiredLineTargetVisibleFrames;
     let visibleFrames = 0;
     let targetReached = false;
-    for (let attempt = 0; attempt < maxScrollTargetAttempts; attempt += 1) {
+    let openedHiddenLines: "line" | "file" | null = null;
+    // Only a jump that clicked a bar is still waiting on the file.
+    for (let attempt = 0; attempt < (openedHiddenLines ? maxLineTargetAttempts : maxScrollTargetAttempts); attempt += 1) {
       yield* nextAnimationFrame;
       if (
         scrollTargetRun !== run ||
@@ -441,6 +501,12 @@
       }
       if (!targetReached) {
         visibleFrames = 0;
+        // After a failed file load the line is never drawn.
+        if (openedHiddenLines && diffFileElement(target.path)?.querySelector(".kit-pierre-diff__context-error")) break;
+        // Line 0 is a whole-file comment, which sits under no bar, and a drawn line only awaits its draft.
+        if (target.line && openedHiddenLines !== "line" && !lineTargetElement(target)) {
+          openedHiddenLines = openHiddenLines(target.path, target.line, target.side, openedHiddenLines === "file");
+        }
         continue;
       }
       if (isScrollTargetVisible(target) && isScrollTargetReady(target)) {

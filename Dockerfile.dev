@@ -18,6 +18,12 @@ RUN case "$TARGETARCH" in \
     && chmod +x /usr/local/bin/bun \
     && rm -rf /tmp/bun /tmp/bun.zip
 
+# Compose and the fleet fixture mount volumes on these directories. A new volume
+# takes the owner of the directory it covers.
+RUN useradd --uid 1000 --create-home dev \
+    && install -d -o dev -g dev /data /data/hub /data/member /go/cache /pki
+USER 1000:1000
+
 # Air for Go live reload
 RUN go install github.com/air-verse/air@v1.65.0
 

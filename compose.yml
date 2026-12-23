@@ -1,8 +1,32 @@
 services:
+  # Runs as root to take over volumes and checkout files that belong to root,
+  # which this stack wrote when it ran as root.
+  volume-owner:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    user: root
+    network_mode: none
+    command:
+      - sh
+      - -c
+      - |
+        chown -R "$$0" /go/pkg/mod /go/cache /data /app/frontend/node_modules
+        find /app -xdev -user root -exec chown -h "$$0" {} +
+      - ${KENN_FORGE_DEV_USER:-1000:1000}
+    volumes:
+      - .:/app
+      - go-mod:/go/pkg/mod
+      - go-cache:/go/cache
+      - kenn-forge-data:/data
+      - frontend-node-modules:/app/frontend/node_modules
+
   backend:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    # The user that owns the mounted checkout.
+    user: ${KENN_FORGE_DEV_USER:-1000:1000}
     ports:
       - "127.0.0.1:18090:18091"
     volumes:
@@ -14,6 +38,10 @@ services:
       KENN_FORGE_CONFIG_PATH: /app/docker/dev-config.toml
       KENN_FORGE_GITHUB_TOKEN: ${KENN_FORGE_GITHUB_TOKEN}
       GOCACHE: /go/cache
+      HOME: /tmp
+    depends_on:
+      volume-owner:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18091/healthz >/dev/null"]
       interval: 5s
@@ -28,15 +56,18 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    # The user that owns the mounted checkout.
+    user: ${KENN_FORGE_DEV_USER:-1000:1000}
     ports:
       - "127.0.0.1:15173:15173"
     volumes:
       - .:/app
-      - /app/frontend/node_modules
+      - frontend-node-modules:/app/frontend/node_modules
     environment:
       KENN_FORGE_API_URL: http://backend:18091
       BUN_INSTALL_FLAGS: --frozen-lockfile
       FRONTEND_DEV_ARGS: --host 0.0.0.0 --port 15173
+      HOME: /tmp
     depends_on:
       backend:
         condition: service_healthy
@@ -54,3 +85,4 @@ volumes:
   go-mod:
   go-cache:
   kenn-forge-data:
+  frontend-node-modules:

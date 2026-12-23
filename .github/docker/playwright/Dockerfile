@@ -12,15 +12,14 @@ ARG VITE_PLUS_VERSION
 
 LABEL org.opencontainers.image.source="https://github.com/kenn-io/middleman"
 
-ENV BUN_INSTALL=/usr/local \
-    DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 RUN node -e 'if (Number(process.versions.node.split(".")[0]) < 24) process.exit(1)' \
     && bun --version \
-    && bun add --global --ignore-scripts "vite-plus@${VITE_PLUS_VERSION}" \
+    && BUN_INSTALL=/usr/local bun add --global --ignore-scripts "vite-plus@${VITE_PLUS_VERSION}" \
     && vp --version \
     && sed -i \
       -e 's|http://azure.archive.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu|g' \
@@ -41,3 +40,6 @@ RUN node -e 'if (Number(process.versions.node.split(".")[0]) < 24) process.exit(
       install -y --no-install-recommends ca-certificates poppler-utils tmux \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge 20260816ubuntu0.24.04.1 \
     && rm -rf /var/lib/apt/lists/*
+
+# The base image's pwuser.
+USER 1001:1001

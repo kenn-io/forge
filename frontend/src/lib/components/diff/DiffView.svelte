@@ -20,7 +20,7 @@
   import DiffFileComponent from "./DiffFile.svelte";
   import { DiffContextPrefetch } from "./diff-context-prefetch.js";
   import { DiffLineVirtualizer } from "./diff-line-virtualizer.js";
-  import { reviewSideFromValue } from "./review-thread-context.js";
+  import { reviewSideFromValue, reviewThreadSnapshotState } from "./review-thread-context.js";
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
   import type { RepositoryKey } from "../../api/repository-key.js";
@@ -364,6 +364,11 @@
 
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
     if (!diffArea) return;
+    // A stale draft's line number may point at unrelated code in the new revision.
+    if (reviewThreadSnapshotState(comment, diffHeadSHA) === "stale") {
+      void scrollToFile(comment.path);
+      return;
+    }
     const el = queryDiffElement(
       `[data-draft-comment-id="${CSS.escape(comment.id)}"]`,
     );

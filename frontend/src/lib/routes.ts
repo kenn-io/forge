@@ -62,6 +62,12 @@ export function buildIssueRoute(ref: IssueRouteRef): string {
   return buildProviderIssueRoute(providerRouteRef(ref));
 }
 
+// Some providers write "#42" for both pull requests and issues. This address is
+// the issue's, marked so that the app looks the number up before it opens one.
+export function buildUntypedItemRoute(ref: NumberedRouteItemRef): string {
+  return `${buildIssueRoute(ref)}?type=unknown`;
+}
+
 export function buildProviderIssueRoute(ref: ProviderRouteRef & { number: number }): string {
   return providerItemPath("issues", ref);
 }

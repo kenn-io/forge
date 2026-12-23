@@ -310,11 +310,11 @@ jobs:
   lint:
     name: lint (${{ matrix.lane }})
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
-    timeout-minutes: ${{ matrix.lane == 'frontend' && 10 || matrix.lane == 'go-linux' && 21 || 19 }}
+    timeout-minutes: ${{ matrix.lane == 'frontend' && 10 || 21 }}
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(github.event_name == 'merge_group' && '["frontend", "go-linux"]' || '["frontend", "go-linux", "go-windows"]') }}
+        lane: [frontend, go]
     env:
       # The Makefile's default, set here so ./custom-gcl run outside make uses it too.
       GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
@@ -328,7 +328,7 @@ jobs:
           persist-credentials: false
 
       - name: Check release Bake targets
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         shell: bash
         env:
           VERSION: v1.2.3
@@ -465,7 +465,7 @@ jobs:
           make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
 
       - name: Save custom Go linter
-        if: github.ref == 'refs/heads/main' && matrix.lane == 'go-linux' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.lane == 'go' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         continue-on-error: true
         timeout-minutes: 3
@@ -488,34 +488,30 @@ jobs:
             golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-
 
       - name: Fetch Go checkers
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         # Go's -n preparation fetches tool modules without running the checkers.
         run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-config-check lint-workflow-retries huma-check
 
       - name: Check Go formatters
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: make fmt-check
 
-      - name: Run Go linters
-        if: matrix.lane == 'go-linux'
-        run: make lint-check
+      - name: Run Go linters for Linux and Windows
+        if: matrix.lane == 'go'
+        run: make lint-ci
 
       - name: Run guardrail checks
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: make guardrail-check
         env:
           KENN_FORGE_MIGRATION_PR_BASE_REF: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
 
-      - name: Run Go linters for Windows
-        if: matrix.lane == 'go-windows'
-        run: GOOS=windows ./custom-gcl run ./...
-
       - name: Check shared Huma API contract
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: kit-retry 3 5 make huma-check
 
       - name: Run NilAway
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: make nilaway
 
       - name: Save golangci-lint cache

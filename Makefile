@@ -65,7 +65,7 @@ DEV_CLONE_FRONTEND_PORT ?= 5175
 .PHONY: ensure-embed-dir ensure-tmp-dir check-air air-install build build-release install \
         rust-pty-manager rust-test vite-plus-install frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
         docs-frontmatter docs-build docs-check docs-screenshots docs-branding-check \
-        dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet lint lint-check lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
+        dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet lint lint-check lint-ci lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
         profile-workspace-switch otel-lgtm test-custom-gcl \
         frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check gh-actions-lock-install actions-lock actions-lock-check-local actions-lock-check script-tests guardrail-check race-times tidy svelte-skills svelte-skills-sync clean install-hooks help \
         dev-clone-db frontend-dev-clone-db
@@ -475,9 +475,14 @@ custom-gcl:
 lint: ensure-embed-dir lint-config-check custom-gcl
 	$(GO_ANALYSIS_ENV) $(CUSTOM_GCL) run --fix ./...
 
-# Check Go lint without mutating files; used by CI and pre-push.
+# Check Go lint without mutating files; used by pre-push.
 lint-check: ensure-embed-dir lint-config-check custom-gcl lint-workflow-retries
 	$(GO_ANALYSIS_ENV) $(CUSTOM_GCL) run ./...
+
+# The same for Linux and Windows in one run, for CI. Windows lints the packages
+# that differ there and type checks the rest.
+lint-ci: ensure-embed-dir lint-config-check custom-gcl lint-workflow-retries
+	$(GO_ANALYSIS_ENV) $(CUSTOM_GCL) platforms --goos linux,windows -- ./...
 
 # Apply the v2 formatters (gofmt, gofumpt) to every file in place.
 fmt: custom-gcl

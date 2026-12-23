@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -543,10 +546,54 @@ func TestAccountLookupProviderErrors(t *testing.T) {
 	}
 }
 
+func TestValidateAccountLogsLookupFailure(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	var lookedUp atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/version":
+			_, _ = io.WriteString(w, `{"version":"1.26.0"}`)
+		case "/api/v1/user":
+			lookedUp.Store(true)
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"provider detail: private-token"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	cfg := &config.Config{Platforms: []config.PlatformConfig{{
+		Type: "gitea", Host: "gitea.test", BaseURL: upstream.URL, AllowInsecure: true,
+	}}}
+	recovery := &providerHostRecovery{factories: defaultProviderFactories()}
+	_, err := recovery.validateAccount(t.Context(), cfg, "gitea", "gitea.test", "", "private-token")
+	require.True(t, lookedUp.Load())
+	require.ErrorContains(t, err, "401")
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), `reason="The provider rejected the token`)
+	assert.Contains(t, logs.String(), "status=401")
+	assert.Contains(t, logs.String(), "certificate_error=false")
+	assert.NotContains(t, logs.String(), "provider detail")
+	assert.NotContains(t, logs.String(), "private-token")
+
+	logs.Reset()
+	_ = accountLookupError("github", "github.com", &url.Error{Err: &tls.CertificateVerificationError{Err: errors.New("provider detail")}})
+	assert.Contains(t, logs.String(), "certificate_error=true")
+	assert.NotContains(t, logs.String(), "status=")
+	assert.NotContains(t, logs.String(), "provider detail")
+}
+
 func TestValidateAccountExplainsLookupFailure(t *testing.T) {
 	t.Parallel()
 	refused := func(status int) error {
-		return &gh.ErrorResponse{Response: &http.Response{StatusCode: status}, Message: "private-token"}
+		return &gh.ErrorResponse{
+			Response: identityLookupResponse(status), //nolint:bodyclose // identityLookupResponse constructs metadata with a nil body.
+			Message:  "private-token",
+		}
 	}
 	for _, tc := range []struct {
 		name string

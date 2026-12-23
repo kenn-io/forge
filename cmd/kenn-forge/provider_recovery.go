@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -212,8 +213,29 @@ func accountLookupError(kind, host string, err error) error {
 	case providerUnreachable:
 		message = "Forge could not reach the provider. Check the host and your network connection."
 	}
-	slog.Warn("account validation failed", "platform", kind, "host", host, "reason", message)
+	_, certError := errors.AsType[*tls.CertificateVerificationError](err)
+	logger := slog.Default()
+	if status := accountLookupStatus(err); status != 0 {
+		logger = logger.With("status", status)
+	}
+	logger.Warn("account validation failed", "platform", kind, "host", host, "reason", message, "certificate_error", certError)
 	return httpapi.BadRequest(httpapi.CodeBadRequest, message, nil)
+}
+
+func accountLookupStatus(err error) int {
+	if e, ok := errors.AsType[*gh.ErrorResponse](err); ok && e.Response != nil {
+		return e.Response.StatusCode
+	}
+	if e, ok := errors.AsType[*gh.RateLimitError](err); ok && e.Response != nil {
+		return e.Response.StatusCode
+	}
+	if e, ok := errors.AsType[*gh.AbuseRateLimitError](err); ok && e.Response != nil {
+		return e.Response.StatusCode
+	}
+	if e, ok := errors.AsType[*gitealike.HTTPError](err); ok {
+		return e.StatusCode
+	}
+	return gitlab.StatusCode(err)
 }
 
 func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, owner, token string) (string, error) {

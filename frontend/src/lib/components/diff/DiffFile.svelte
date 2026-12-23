@@ -19,6 +19,7 @@
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import {
+    reviewSideFromValue,
     reviewThreadSnapshotState,
     reviewThreadTargetLine,
     reviewThreadTargetSide,
@@ -466,10 +467,6 @@
       return selectedLinesFor(end, end);
     }
     return selectedLinesFor(start, end);
-  }
-
-  function reviewSideFromValue(side: string): ReviewSide {
-    return side.toLowerCase() === "left" ? "left" : "right";
   }
 
   function renderAnnotation(annotation: DiffLineAnnotation<DiffAnnotation>): HTMLElement {

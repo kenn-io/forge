@@ -20,6 +20,7 @@
   import DiffFileComponent from "./DiffFile.svelte";
   import { DiffContextPrefetch } from "./diff-context-prefetch.js";
   import { DiffLineVirtualizer } from "./diff-line-virtualizer.js";
+  import { reviewSideFromValue } from "./review-thread-context.js";
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
   import type { RepositoryKey } from "../../api/repository-key.js";
@@ -223,12 +224,14 @@
     };
   });
 
-  function scrollWithinDiffArea(el: Element, offset = 0): void {
+  function scrollViewportYWithinDiffArea(y: number, offset = 0): void {
     if (!diffArea) return;
-    const areaRect = diffArea.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    diffArea.scrollTop += elRect.top - areaRect.top - offset;
+    diffArea.scrollTop += y - diffArea.getBoundingClientRect().top - offset;
     wakeDiffVirtualizer();
+  }
+
+  function scrollWithinDiffArea(el: Element, offset = 0): void {
+    scrollViewportYWithinDiffArea(el.getBoundingClientRect().top, offset);
   }
 
   function diffFileElement(path: string): HTMLElement | null {
@@ -320,8 +323,7 @@
       if (lineTop === undefined) {
         void scrollToFile(target.path);
       } else {
-        diffArea.scrollTop += lineTop - diffArea.getBoundingClientRect().top - 72;
-        wakeDiffVirtualizer();
+        scrollViewportYWithinDiffArea(lineTop, 72);
       }
       return false;
     }
@@ -367,11 +369,7 @@
     );
     // A comment on an undrawn line has no box yet, so jump to its line.
     if (!el || el.getClientRects().length === 0) {
-      diffStore.requestScrollToLine(
-        comment.path,
-        comment.line,
-        comment.side.toLowerCase() === "left" ? "left" : "right",
-      );
+      diffStore.requestScrollToLine(comment.path, comment.line, reviewSideFromValue(comment.side));
       return;
     }
     const areaRect = diffArea.getBoundingClientRect();

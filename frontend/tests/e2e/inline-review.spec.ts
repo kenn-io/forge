@@ -468,6 +468,10 @@ type MockInlineReviewOptions = {
   operations?: Record<string, unknown>;
 };
 
+function diffLine(page: Page, line: number) {
+  return page.locator(`.diff-area [data-diff-path="src/main.ts"][data-diff-new-line="${line}"][data-line]`);
+}
+
 async function mockInlineReviewAPI(
   page: Page,
   capabilities = baseCapabilities,
@@ -1322,9 +1326,7 @@ test("shows published inline review context in conversation and jumps to the dif
   await page.getByRole("button", { name: "Jump to diff" }).click();
 
   await expect(page.getByRole("tab", { name: "Files changed" })).toHaveAttribute("aria-selected", "true");
-  await expect(
-    page.locator('.diff-area [data-diff-path="src/main.ts"][data-diff-new-line="2"][data-line]'),
-  ).toBeVisible();
+  await expect(diffLine(page, 2)).toBeVisible();
 });
 
 test("keeps published inline review context loaded after switching back from files", async ({ page }) => {
@@ -1572,10 +1574,6 @@ const longFileDiffResponse = {
   ],
 };
 
-function diffLine(page: Page, line: number) {
-  return page.locator(`.diff-area [data-diff-path="src/main.ts"][data-diff-new-line="${line}"][data-line]`);
-}
-
 test("jumps from a timeline comment to a line deep in a long file", async ({ page }) => {
   const detailEvents = pullDetail().events.map((event) => ({
     ...event,
@@ -1592,24 +1590,34 @@ test("jumps from a timeline comment to a line deep in a long file", async ({ pag
   await expect(page.locator(".diff-area").getByText("Existing inline comment")).toBeInViewport();
 });
 
+const draftOnLine400: MockInlineReviewOptions = {
+  detailEvents: [],
+  initialDraftComments: [
+    {
+      id: "draft-1",
+      body: "Please cover this line.",
+      path: "src/main.ts",
+      side: "right",
+      line: 400,
+      new_line: 400,
+      line_type: "add",
+      diff_head_sha: "diff-head",
+      created_at: "2026-03-30T14:01:00Z",
+      updated_at: "2026-03-30T14:01:00Z",
+    },
+  ],
+};
+
 test("jumps from a draft comment to a line that is not drawn", async ({ page }) => {
-  await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", longFileDiffResponse, undefined, {
-    detailEvents: [],
-    initialDraftComments: [
-      {
-        id: "draft-1",
-        body: "Please cover this line.",
-        path: "src/main.ts",
-        side: "right",
-        line: 400,
-        new_line: 400,
-        line_type: "add",
-        diff_head_sha: "diff-head",
-        created_at: "2026-03-30T14:01:00Z",
-        updated_at: "2026-03-30T14:01:00Z",
-      },
-    ],
-  });
+  await mockInlineReviewAPI(
+    page,
+    baseCapabilities,
+    "github",
+    "github.com",
+    longFileDiffResponse,
+    undefined,
+    draftOnLine400,
+  );
 
   await page.goto("/pulls/github/acme/widgets/42/files");
   const tray = page.getByRole("region", { name: "Draft review comments" });
@@ -1622,23 +1630,15 @@ test("jumps from a draft comment to a line that is not drawn", async ({ page }) 
 });
 
 test("expands a collapsed file when jumping to one of its lines", async ({ page }) => {
-  await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", longFileDiffResponse, undefined, {
-    detailEvents: [],
-    initialDraftComments: [
-      {
-        id: "draft-1",
-        body: "Please cover this line.",
-        path: "src/main.ts",
-        side: "right",
-        line: 400,
-        new_line: 400,
-        line_type: "add",
-        diff_head_sha: "diff-head",
-        created_at: "2026-03-30T14:01:00Z",
-        updated_at: "2026-03-30T14:01:00Z",
-      },
-    ],
-  });
+  await mockInlineReviewAPI(
+    page,
+    baseCapabilities,
+    "github",
+    "github.com",
+    longFileDiffResponse,
+    undefined,
+    draftOnLine400,
+  );
 
   await page.goto("/pulls/github/acme/widgets/42/files");
   const fileToggle = page.locator(".diff-area .file-header [aria-expanded]");

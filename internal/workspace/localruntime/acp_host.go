@@ -113,7 +113,6 @@ func parseACPHostMessage(line []byte) (acpHostMessage, bool) {
 type acpHostOwner struct {
 	conn    net.Conn
 	writeMu sync.Mutex
-	pending [][]byte
 	// sessions and requests are guarded by the host's mu. requests maps
 	// the owner's in-flight request IDs to the host's.
 	sessions map[string]struct{}
@@ -122,35 +121,9 @@ type acpHostOwner struct {
 
 func (o *acpHostOwner) send(line []byte) {
 	o.writeMu.Lock()
-	o.pending = append(o.pending, line)
-	if len(o.pending) == 1 {
-		go o.flush()
-	}
-	o.writeMu.Unlock()
-}
-
-// Keep one writer per active owner. A chat catching up on notifications
-// must not block the agent's read loop and every other chat behind it.
-func (o *acpHostOwner) flush() {
-	o.writeMu.Lock()
 	defer o.writeMu.Unlock()
-	for len(o.pending) > 0 {
-		line := o.pending[0]
-		if line == nil {
-			o.pending = nil
-			_ = o.conn.Close()
-			return
-		}
-		o.writeMu.Unlock()
-		_, err := o.conn.Write(line)
-		o.writeMu.Lock()
-		if err != nil {
-			o.pending = nil
-			_ = o.conn.Close()
-			return
-		}
-		o.pending[0] = nil
-		o.pending = o.pending[1:]
+	if _, err := o.conn.Write(line); err != nil {
+		_ = o.conn.Close()
 	}
 }
 
@@ -565,7 +538,7 @@ func (h *acpHost) readAgent(agentOut *bufio.Reader) {
 		}
 		h.mu.Unlock()
 		for _, owner := range owners {
-			owner.send(nil) // Deliver queued messages before EOF.
+			_ = owner.conn.Close()
 		}
 	}()
 	for {

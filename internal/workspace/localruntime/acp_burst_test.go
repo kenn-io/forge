@@ -1,7 +1,6 @@
 package localruntime
 
 import (
-	"bufio"
 	"encoding/json/v2"
 	"io"
 	"net"
@@ -63,23 +62,4 @@ func TestACPStopPausedReader(t *testing.T) {
 		require.NoError(t, a.Stop(t.Context()))
 		require.ErrorIs(t, readErr, io.EOF)
 	})
-}
-
-func TestACPHostSlowOwner(t *testing.T) {
-	slow, s := net.Pipe()
-	defer slow.Close()
-	fast, f := net.Pipe()
-	defer fast.Close()
-	h := &acpHost{sessions: map[string]*acpHostOwner{"slow": {conn: s}, "fast": {conn: f}}}
-	r, w := io.Pipe()
-	defer w.Close()
-	go h.readAgent(bufio.NewReader(r))
-	line := func(id string) string {
-		return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + id + `"}}` + "\n"
-	}
-	go io.WriteString(w, line("slow")+line("fast"))
-	require.NoError(t, fast.SetReadDeadline(time.Now().Add(3*time.Second)))
-	got, err := bufio.NewReader(fast).ReadString('\n')
-	require.NoError(t, err)
-	require.Equal(t, line("fast"), got)
 }

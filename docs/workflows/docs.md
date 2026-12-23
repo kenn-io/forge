@@ -2,7 +2,7 @@
 type: Guide
 title: "Read and edit local Docs"
 description: "Kenn Forge's Docs mode turns registered Markdown folders into a local reading and editing workspace."
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T15:18:38Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T20:59:49Z" }
 ---
 
 # Read and edit local Docs
@@ -46,10 +46,12 @@ supported local images while ignoring content outside the registered folder.
 Links between Markdown files and wiki-style links open inside Docs.
 
 Docs hides files that a `.gitignore` in the registered folder or its subfolders
-ignores, by the same rules as Git. `.gitignore` files above the folder and
-global Git excludes do not count. To hide more, add a `.kenn-forgeignore` file
-at the top of the folder. A `.gitignore` exception cannot bring back what that
-file hides.
+ignores. As in Git, a `.gitignore` that is a link is not read. Unlike Git, Docs
+also hides matching files that Git already tracks, and always treats upper and
+lower case as different. `.gitignore` files above the folder,
+`.git/info/exclude`, and global Git excludes do not count. To hide more, add a
+`.kenn-forgeignore` file at the top of the folder. A `.gitignore` exception
+cannot bring back what that file hides.
 
 The outline follows headings in the selected document. A link with a heading
 fragment opens the document at that section, so copied Docs URLs can point to a

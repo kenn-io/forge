@@ -5,14 +5,18 @@ import { mockApi } from "./support/mockApi";
 test.skip(({ browserName }) => browserName === "firefox", "Firefox does not support Playwright mobile emulation");
 test.use({ ...devices["Pixel 5"] });
 
-test("phone PR title editor keeps both actions on screen", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 800 });
+async function expectTitleActionsOnScreen(page: Page): Promise<void> {
   await mockApi(page);
   await page.goto("/pulls/github/acme/widgets/42");
   await page.locator(".edit-title-btn").click();
 
   await expect(page.locator(".title-edit-save")).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".title-edit-cancel")).toBeInViewport({ ratio: 1 });
+}
+
+test("phone PR title editor keeps both actions on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expectTitleActionsOnScreen(page);
 });
 
 test.describe("narrow desktop window", () => {
@@ -25,12 +29,7 @@ test.describe("narrow desktop window", () => {
   });
 
   test("PR title editor keeps both actions on screen", async ({ page }) => {
-    await mockApi(page);
-    await page.goto("/pulls/github/acme/widgets/42");
-    await page.locator(".edit-title-btn").click();
-
-    await expect(page.locator(".title-edit-save")).toBeInViewport({ ratio: 1 });
-    await expect(page.locator(".title-edit-cancel")).toBeInViewport({ ratio: 1 });
+    await expectTitleActionsOnScreen(page);
   });
 });
 

@@ -474,11 +474,25 @@ func resolveAgentHookTarget(configPath, binary string) (agentHookTarget, error) 
 	return agentHookTarget{configPath: absoluteConfigPath, executable: executable, home: cfg.DataDir}, nil
 }
 
+var codexHookNames = map[agenthook.Event]string{
+	agenthook.EventSessionStart:      "Forge session start",
+	agenthook.EventUserPromptSubmit:  "Forge prompt submit",
+	agenthook.EventPreToolUse:        "Forge before tool use",
+	agenthook.EventPostToolUse:       "Forge after tool use",
+	agenthook.EventPermissionRequest: "Forge permission request",
+	agenthook.EventStop:              "Forge stop",
+	agenthook.EventSessionEnd:        "Forge session end",
+}
+
 func (target agentHookTarget) options(agent agenthook.Agent) agenthook.InstallOptions {
 	profile, _ := agenthook.LookupProfile(agent)
 	hooks := make([]agenthook.Hook, 0, len(profile.SupportedEvents))
 	for _, event := range profile.SupportedEvents {
-		hooks = append(hooks, agenthook.Hook{Event: event, Timeout: 2 * time.Second})
+		hooks = append(hooks, agenthook.Hook{
+			Event:         event,
+			Timeout:       2 * time.Second,
+			StatusMessage: codexHookNames[event],
+		})
 	}
 	return agenthook.InstallOptions{
 		Executable: target.executable,

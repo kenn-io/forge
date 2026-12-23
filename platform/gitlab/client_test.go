@@ -324,6 +324,8 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -359,11 +361,42 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 	assert.Empty(mr.HeadRepoCloneURL)
 }
 
+func TestClientGetMergeRequestWithoutApproval(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"no approvers":         `{"approved":true}`,
+		"not approved":         `{"approved":false,"approved_by":[{"user":{"username":"ada"}}]}`,
+		"endpoint unavailable": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v4/projects/42/merge_requests/7" {
+					writeJSON(w, `{"id":1001,"iid":7,"project_id":42,"source_project_id":42}`)
+					return
+				}
+				if r.URL.Path == "/api/v4/projects/42/merge_requests/7/approvals" && body != "" {
+					writeJSON(w, body)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			mr, err := newTestClient(t, server.URL).GetMergeRequest(t.Context(), projectRef(), 7)
+			require.NoError(t, err)
+			assert.Equal(t, 7, mr.Number)
+			assert.Empty(t, mr.ReviewDecision)
+		})
+	}
+}
+
 func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -1106,6 +1139,8 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 			}
 			w.Header().Set("X-Next-Page", "2")
 			writeJSON(w, `[{"id": 1001, "iid": 7, "project_id": 42, "title": "MR one", "state": "opened", "pipeline": {"id": 501, "status": "running"}}]`)
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{"id": 1001, "iid": 7, "project_id": 42, "title": "MR detail", "state": "opened", "source_branch": "feature", "target_branch": "main", "sha": "abc", "draft": false, "work_in_progress": true, "pipeline": {"id": 501, "sha": "abc", "status": "success"}}`)
 		case "/api/v4/projects/42/merge_requests/7/discussions":

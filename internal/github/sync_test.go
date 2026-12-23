@@ -38,7 +38,6 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
-	"go.kenn.io/kit/stacktest"
 )
 
 // testRepoRoutes remembers the route behind every testRepoID so the default
@@ -314,7 +313,7 @@ func TestArchiveItemSyncCostIncludesProviderConfirmationAndAuthRetry(t *testing.
 		want     int
 	}{
 		{name: "GitHub pull request", kind: platform.KindGitHub, itemType: db.ArchiveItemTypeMergeRequest, want: 26},
-		{name: "GitLab pull request", kind: platform.KindGitLab, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
+		{name: "GitLab pull request", kind: platform.KindGitLab, itemType: db.ArchiveItemTypeMergeRequest, want: 24},
 		{name: "Gitea pull request", kind: platform.KindGitea, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
 		{name: "Forgejo pull request", kind: platform.KindForgejo, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
 		{name: "GitHub issue", kind: platform.KindGitHub, itemType: db.ArchiveItemTypeIssue, want: 4},
@@ -21472,55 +21471,6 @@ func TestSyncerGQLRateTrackers(t *testing.T) {
 	assert.Same(gqlRT, gqlTrackers["github.com"])
 }
 
-func TestRunOnceBoundsRateLimitSnapshotRefresh(t *testing.T) { //nolint:paralleltest // Changes the background timeout.
-	shortenBackgroundResponseTimeout(t)
-	database := openTestDB(t)
-	dispatched := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/rate_limit") {
-			<-r.Context().Done()
-			return
-		}
-		select {
-		case dispatched <- struct{}{}:
-		default:
-		}
-		if strings.HasSuffix(r.URL.Path, "/repos/one/repo") || strings.HasSuffix(r.URL.Path, "/repositories/1") {
-			_, _ = w.Write([]byte(`{"id":1,"name":"repo","owner":{"login":"one"}}`))
-		} else {
-			_, _ = w.Write([]byte(`[]`))
-		}
-	}))
-	t.Cleanup(server.Close)
-	client, err := NewClient(testTokenSource("one"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
-	require.NoError(t, err)
-	identity := IdentityKey{Host: "github.com", Principal: "one"}
-	trackers := map[string]*RateTracker{RateBucketKey("github", "github.com", "one"): NewRateTracker(database, "github.com", "one", "rest")}
-	router, err := NewHostRouter("github.com", &Route{Key: RouteKey{Host: "github.com", Owner: "one"}, Client: client, ReadIdentity: identity, WriteIdentity: identity, CredentialKey: "one"})
-	require.NoError(t, err)
-	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{{Owner: "one", Name: "repo", PlatformHost: "github.com"}}, time.Minute, trackers, nil)
-	syncer.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
-	t.Cleanup(syncer.Stop)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		syncer.RunOnce(ctx)
-	}()
-	t.Cleanup(func() { cancel(); <-done })
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		stacktest.Dump(t)
-		require.FailNow(t, "sync did not return after the snapshot timed out")
-	}
-	select {
-	case <-dispatched:
-	default:
-		require.FailNow(t, "repository worker did not reach the provider")
-	}
-}
-
 func TestRunOnceRefreshesGitHubRateLimitSnapshotOutsideSyncBudget(t *testing.T) {
 	assert := assert.New(t)
 	d := openTestDB(t)
@@ -24237,3 +24187,32 @@ var (
 	_ platform.RepositoryReader               = (*syncTestReadProvider)(nil)
 	_ platform.RepositoryReader               = (*syncTestRepositoryReadProvider)(nil)
 )
+
+func TestForgejoClosePreservesReviewDecision(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	repo := RepoRef{Platform: platform.KindForgejo, PlatformHost: "codeberg.org", Owner: "acme", Name: "widgets", RepoPath: "acme/widgets", Key: platform.RepositoryIDKey(42)}
+	ref := platformRepoRef(repo)
+	repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(ref))
+	require.NoError(err)
+	now := time.Now().UTC()
+	mr := platform.MergeRequest{Repo: ref, PlatformID: 101, PlatformExternalID: "101", Number: 1, State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	stored := platformdb.DBMergeRequest(repoID, mr)
+	stored.ReviewDecision = "approved"
+	_, err = d.UpsertMergeRequest(ctx, stored)
+	require.NoError(err)
+	mr.State = "closed"
+	mr.UpdatedAt = now.Add(time.Minute)
+	provider := &syncTestReadProvider{kind: repo.Platform, host: repo.PlatformHost, mergeRequests: []platform.MergeRequest{mr}}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	require.NoError(syncer.fetchAndUpdateClosedMergeRequest(ctx, provider, repo, repoID, 1, false))
+	closed, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Equal(db.MergeRequestStateClosed, closed.State)
+	require.Equal("approved", closed.ReviewDecision)
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/rpc"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -150,9 +152,10 @@ func TestStopDormantACPStopsChatWhoseOwnerDied(t *testing.T) {
 }
 
 func TestACPAttachmentReadsFinalTranscriptUntilSubscribersDetach(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	c := launchRequestChat(t)
+	c := launchRequestChat(t, nil)
 	_, unsubscribe := c.chat.Subscribe()
 	t.Cleanup(unsubscribe)
 	_, unsubscribeSecond := c.chat.Subscribe()
@@ -220,8 +223,9 @@ func awaitOwnerExit(t *testing.T, owner *ptyowner.Client, session string) {
 }
 
 func TestACPStopDuringFinalDrainRemovesSavedSession(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
-	c := launchRequestChat(t)
+	c := launchRequestChat(t, nil)
 	_, unsubscribe := c.chat.Subscribe()
 	t.Cleanup(unsubscribe)
 	require.NoError(c.chat.Command(ACPCommand{Type: "prompt", Text: "remember", ID: "final-stop"}))
@@ -254,14 +258,13 @@ func TestACPStopDuringFinalDrainRemovesSavedSession(t *testing.T) {
 }
 
 func TestACPOwnerSurvivesDaemonShutdown(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{"ptyowner", "tmux"} {
 		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
-			t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-			t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 			dir := t.TempDir()
-			t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 			executable, err := os.Executable()
 			require.NoError(err)
 			options := Options{ACPSessionsDir: filepath.Join(dir, "acp"), ACPPreferencesPath: filepath.Join(dir, "preferences.json")}
@@ -276,7 +279,7 @@ func TestACPOwnerSurvivesDaemonShutdown(t *testing.T) {
 				command = privateTmuxOwner.Command(t, tmux)
 				fixture = NewTmuxRuntimeFixture(t, command)
 			}
-			options.Targets = ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, command, nil)
+			options.Targets = ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, command, nil)
 			options = withTestPtyOwnerRuntime(t, options)
 			first := newACPTestManager(t, options, fixture)
 			info, err := first.Launch(t.Context(), "workspace", dir, "chat")
@@ -342,6 +345,7 @@ func TestACPOwnerSurvivesDaemonShutdown(t *testing.T) {
 // agent's history replay is dropped, and an agent that cannot load sessions
 // continues the conversation in a new session instead of failing to start.
 func TestACPReloadsSavedSessionOnlyAfterOwnerExit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		noLoad     string
@@ -354,8 +358,8 @@ func TestACPReloadsSavedSessionOnlyAfterOwnerExit(t *testing.T) {
 		{name: "no load capability", noLoad: "1", sessions: "session/new\nsession/new\n", noticeText: "cannot reload its previous session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("KENN_FORGE_ACP_NO_LOAD", tc.noLoad)
-			testACPReloadsSavedSession(t, tc.sessions, tc.noticeText, tc.park)
+			t.Parallel()
+			testACPReloadsSavedSession(t, tc.sessions, tc.noticeText, tc.noLoad, tc.park)
 		})
 	}
 }
@@ -365,17 +369,15 @@ func TestACPReloadsSavedSessionOnlyAfterOwnerExit(t *testing.T) {
 // new session instead of failing every start. A chat the agent answered still
 // refuses, because a new session would silently lose that context.
 func TestACPReloadOfSessionTheAgentNeverStored(t *testing.T) {
+	t.Parallel()
 	for _, prompted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("prompted=%t", prompted), func(t *testing.T) {
-			t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-			t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-			t.Setenv("KENN_FORGE_ACP_LOAD_NOT_FOUND", "1")
+			t.Parallel()
 			dir := t.TempDir()
-			t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 			executable, err := os.Executable()
 			require.NoError(t, err)
 			owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
-			options := Options{ACPSessionsDir: filepath.Join(dir, "acp"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)}
+			options := Options{ACPSessionsDir: filepath.Join(dir, "acp"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, map[string]string{"KENN_FORGE_ACP_LOAD_NOT_FOUND": "1"}), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)}
 			first := newACPTestManager(t, options)
 			info, err := first.Launch(t.Context(), "workspace", dir, "chat")
 			require.NoError(t, err)
@@ -441,16 +443,13 @@ func TestACPReloadOfSessionTheAgentNeverStored(t *testing.T) {
 	}
 }
 
-func testACPReloadsSavedSession(t *testing.T, sessions, noticeText string, park bool) {
+func testACPReloadsSavedSession(t *testing.T, sessions, noticeText, noLoad string, park bool) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
-	options := Options{ACPSessionsDir: filepath.Join(dir, "acp"), ParkedDir: filepath.Join(dir, "parked"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)}
+	options := Options{ACPSessionsDir: filepath.Join(dir, "acp"), ParkedDir: filepath.Join(dir, "parked"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil), Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, map[string]string{"KENN_FORGE_ACP_NO_LOAD": noLoad}), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)}
 	first := newACPTestManager(t, options)
 	info, err := first.Launch(t.Context(), "workspace", dir, "chat")
 	require.NoError(t, err)
@@ -541,7 +540,7 @@ func TestACPDaemonHelper(t *testing.T) {
 		os.Exit(1)
 	}
 	executable, _ := os.Executable()
-	manager := NewManager(Options{ACPSessionsDir: filepath.Join(cfg.Root, "acp"), ACPOwnerCommand: []string{executable, "-test.run=^TestACPOwnerHelper$", "--"}, Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, cfg.Tmux, nil)})
+	manager := NewManager(Options{ACPSessionsDir: filepath.Join(cfg.Root, "acp"), ACPOwnerCommand: []string{executable, "-test.run=^TestACPOwnerHelper$", "--"}, Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(cfg.Root, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, cfg.Tmux, nil)})
 	info, err := manager.Launch(t.Context(), "workspace", cfg.Root, "chat")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -565,26 +564,21 @@ func TestACPDaemonHelper(t *testing.T) {
 }
 
 func TestACPReattachesAfterDaemonProcessExits(t *testing.T) {
+	t.Parallel()
 	if privateTmuxOwner == nil {
 		t.Skip("private tmux unavailable")
 	}
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_OWNER_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_DAEMON_FIXTURE", "1")
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	tmux, err := exec.LookPath("tmux")
 	require.NoError(t, err)
 	command := privateTmuxOwner.Command(t, tmux)
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	cfg, err := json.Marshal(struct {
 		Root string
 		Tmux []string
 	}{dir, command})
 	require.NoError(t, err)
-	t.Setenv("KENN_FORGE_ACP_DAEMON_CONFIG", string(cfg))
 	options := Options{ACPSessionsDir: filepath.Join(dir, "acp")}
 	// Manager cleanup stops the agent before tmux reaps its owner. Register
 	// this first so the owner exits before TempDir removes files it can write.
@@ -598,6 +592,7 @@ func TestACPReattachesAfterDaemonProcessExits(t *testing.T) {
 	fixture := NewTmuxRuntimeFixture(t, command)
 	second := newACPTestManager(t, options, fixture)
 	helper := exec.CommandContext(t.Context(), executable, "-test.run=^TestACPDaemonHelper$")
+	helper.Env = append(os.Environ(), "KENN_FORGE_LOCALRUNTIME_HELPER=1", "KENN_FORGE_ACP_DAEMON_FIXTURE=1", "KENN_FORGE_ACP_DAEMON_CONFIG="+string(cfg))
 	output, err := helper.CombinedOutput()
 	require.NoError(t, err, string(output))
 	data, err := os.ReadFile(filepath.Join(dir, "runtime.json"))
@@ -625,12 +620,15 @@ func TestACPReattachesAfterDaemonProcessExits(t *testing.T) {
 }
 
 func TestACPKeepsChatAfterAgentExit(t *testing.T) {
+	t.Parallel()
 	for _, noLoad := range []bool{false, true} {
 		t.Run(fmt.Sprintf("noLoad=%t", noLoad), func(t *testing.T) {
+			t.Parallel()
+			var env map[string]string
 			if noLoad {
-				t.Setenv("KENN_FORGE_ACP_NO_LOAD", "1")
+				env = map[string]string{"KENN_FORGE_ACP_NO_LOAD": "1"}
 			}
-			manager, info, _, dir := exitedACPChat(t, false)
+			manager, info, _, dir := exitedACPChat(t, false, env)
 			manager.Shutdown()
 			second := newACPTestManager(t, Options{ACPSessionsDir: manager.acpSessionsDir, Targets: manager.LaunchTargets(), PtyOwnerRuntime: ptyownerruntime.New(&ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}, nil)})
 			chat, err := second.DormantACP("workspace", info.Key, func() (ACPChat, error) {
@@ -662,21 +660,19 @@ func TestACPKeepsChatAfterAgentExit(t *testing.T) {
 // exitedACPChat launches a chat whose agent exits on its first prompt while
 // this manager watches, optionally under supervision. The owner is fully gone
 // when it returns.
-func exitedACPChat(t *testing.T, supervised bool) (*Manager, SessionInfo, ACPState, string) {
+func exitedACPChat(t *testing.T, supervised bool, env map[string]string) (*Manager, SessionInfo, ACPState, string) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_EXIT_ON_PROMPT", "7")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
+	env = acpFixtureEnv(dir, env)
+	env["KENN_FORGE_ACP_EXIT_ON_PROMPT"] = "7"
 	exits := make(chan SessionInfo, 1)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir:  filepath.Join(dir, "acp"),
 		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
-		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
+		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: env, Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
 		OnSessionExit:   func(info SessionInfo) { exits <- info },
 	})
 	info, err := manager.Launch(t.Context(), "workspace", dir, "chat")
@@ -737,7 +733,8 @@ func savedACPSession(t *testing.T, manager *Manager, key string) acpSavedSession
 }
 
 func TestACPRestoresSupervisedChatAfterItsAgentExits(t *testing.T) {
-	manager, info, before, dir := exitedACPChat(t, true)
+	t.Parallel()
+	manager, info, before, dir := exitedACPChat(t, true, nil)
 
 	require.NoError(t, manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir)))
 	agent, err := manager.ACP("workspace", info.Key)
@@ -774,8 +771,8 @@ func TestACPRestoresSupervisedChatAfterItsAgentExits(t *testing.T) {
 // cannot reload it refuses to start, by any restore path, and the saved
 // session stays for a later attempt.
 func TestACPSupervisedChatRefusesAgentThatCannotReload(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_NO_LOAD", "1")
-	manager, info, _, dir := exitedACPChat(t, true)
+	t.Parallel()
+	manager, info, _, dir := exitedACPChat(t, true, map[string]string{"KENN_FORGE_ACP_NO_LOAD": "1"})
 
 	chat, err := manager.DormantACP("workspace", info.Key, func() (ACPChat, error) {
 		return nil, manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir))
@@ -806,7 +803,8 @@ func TestACPSupervisedChatRefusesAgentThatCannotReload(t *testing.T) {
 }
 
 func TestACPRestoreSupervisedRefusesUnsupervisedChat(t *testing.T) {
-	manager, info, _, dir := exitedACPChat(t, false)
+	t.Parallel()
+	manager, info, _, dir := exitedACPChat(t, false, nil)
 	require.ErrorIs(t, manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir)), ErrSessionUnavailable)
 	other := storedACPChat(info, dir)
 	other.WorkspaceID = "other"
@@ -822,13 +820,18 @@ func TestACPRestoreSupervisedRefusesUnsupervisedChat(t *testing.T) {
 // A start failure recorded by an earlier owner belongs to that attempt; it
 // must not fail a later restore of an agent that can reload the chat.
 func TestACPRestoreSupervisedIgnoresEarlierStartFailure(t *testing.T) {
-	manager, info, _, dir := exitedACPChat(t, true)
+	t.Parallel()
+	manager, info, _, dir := exitedACPChat(t, true, nil)
+	// Keep the replacement starting while the daemon checks for a stale error.
+	target, err := manager.target(info.TargetKey)
+	require.NoError(t, err)
+	target.Env["KENN_FORGE_ACP_INITIALIZE_DELAY"] = "300ms"
+	_, err = manager.writeACPOwnerConfig(t.Context(), target, info.WorkspaceID, info.Key, dir, nil)
+	require.NoError(t, err)
 	paths, err := ptyowner.NewSessionPaths(manager.acpSessionsDir, info.Key)
 	require.NoError(t, err)
 	startError := filepath.Join(paths.Dir, acpStartErrorFile)
 	require.NoError(t, os.WriteFile(startError, []byte("cannot_reload"), 0o600))
-	// The daemon reads the record while it waits for the owner's socket.
-	t.Setenv("KENN_FORGE_ACP_INITIALIZE_DELAY", "300ms")
 
 	require.NoError(t, manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir)))
 	_, err = manager.ACP("workspace", info.Key)
@@ -842,9 +845,11 @@ func TestACPRestoreSupervisedIgnoresEarlierStartFailure(t *testing.T) {
 // The daemon keeps the stored record of a supervised chat whose agent exits,
 // so it asks the saved session whether a coordinator supervises it.
 func TestACPReportsWhetherASavedChatIsSupervised(t *testing.T) {
+	t.Parallel()
 	for _, supervised := range []bool{true, false} {
 		t.Run(fmt.Sprintf("supervised=%t", supervised), func(t *testing.T) {
-			manager, info, _, _ := exitedACPChat(t, supervised)
+			t.Parallel()
+			manager, info, _, _ := exitedACPChat(t, supervised, nil)
 			got, err := manager.SupervisedACP("workspace", info.Key)
 			require.NoError(t, err)
 			assert.Equal(t, supervised, got)
@@ -861,7 +866,8 @@ func TestACPReportsWhetherASavedChatIsSupervised(t *testing.T) {
 // record. Like any person's chat, its record is not kept for a coordinator's
 // restore after its agent exits.
 func TestACPTakenOverChatIsNotSupervised(t *testing.T) {
-	manager, info, _, dir := exitedACPChat(t, true)
+	t.Parallel()
+	manager, info, _, dir := exitedACPChat(t, true, nil)
 	saved := savedACPSession(t, manager, info.Key)
 	require.NotNil(t, saved.State.Supervision)
 	saved.State.Supervision.TakenOver = true
@@ -877,10 +883,7 @@ func TestACPTakenOverChatIsNotSupervised(t *testing.T) {
 // saved session waits for the next owner. dir holds the agent's session log.
 func parkedACPChat(t *testing.T, useTmux bool) (*Manager, SessionInfo, string, []string) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	var tmuxCommand []string
@@ -897,7 +900,7 @@ func parkedACPChat(t *testing.T, useTmux bool) (*Manager, SessionInfo, string, [
 		ACPSessionsDir:  filepath.Join(dir, "acp"),
 		ParkedDir:       filepath.Join(dir, "parked"),
 		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
-		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, tmuxCommand, nil),
+		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, tmuxCommand, nil),
 	}, NewTmuxRuntimeFixture(t, tmuxCommand))
 	info, err := manager.Launch(t.Context(), "workspace", dir, "chat")
 	require.NoError(t, err)
@@ -923,12 +926,14 @@ func acpSessionLog(t *testing.T, dir string) string {
 // daemon that launched it stopped waiting, is the chat: reopening attaches it
 // once it listens instead of failing or starting a second agent.
 func TestACPRestoreWaitsForAStartingOwner(t *testing.T) {
+	t.Parallel()
 	for _, useTmux := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tmux=%t", useTmux), func(t *testing.T) {
+			t.Parallel()
 			manager, info, dir, _ := parkedACPChat(t, useTmux)
-			t.Setenv("KENN_FORGE_ACP_INITIALIZE_DELAY", "1s")
 			target, err := manager.target("chat")
 			require.NoError(t, err)
+			target.Env["KENN_FORGE_ACP_INITIALIZE_DELAY"] = "1s"
 			launch, err := manager.acpLaunchCommand(t.Context(), target, "workspace", info.Key, dir, nil)
 			require.NoError(t, err)
 			if !useTmux {
@@ -953,8 +958,10 @@ func TestACPRestoreWaitsForAStartingOwner(t *testing.T) {
 // runs: one that stays silent fails the reopen, and a replacement loads the
 // saved session only once that process is gone.
 func TestACPRestoreStartsNoSecondOwnerBesideARunningOne(t *testing.T) {
+	t.Parallel()
 	for _, useTmux := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tmux=%t", useTmux), func(t *testing.T) {
+			t.Parallel()
 			manager, info, dir, tmuxCommand := parkedACPChat(t, useTmux)
 			// A process that never listens stands in for the owner. It exits
 			// on its own once the test creates gate.
@@ -999,83 +1006,31 @@ func startPtyOwnerProcess(t *testing.T, manager *Manager, info SessionInfo, dir 
 	backend.Close()
 }
 
-// stalledACPOwner accepts ACP owner calls and never answers them.
-type stalledACPOwner struct{ release chan struct{} }
-
-func (o *stalledACPOwner) Snapshot(_ struct{}, _ *OldACPUpdate) error {
-	<-o.release
-	return errors.New("released")
-}
-
 // lateACPOwnerDelay is how long a stand-in owner waits before it listens. The
 // chat dials once right away, so this delay puts the owner's first answer in
 // the chat's wait for a starting owner.
 const lateACPOwnerDelay = 300 * time.Millisecond
 
-// An owner that listens but never answers is as unresponsive as one that never
-// listens, whether it starts listening during the chat's wait for it or was
-// listening before the chat started. The chat start ends on its own attach
-// timeout, since a real start has no caller deadline, and no second agent
-// starts beside the owner.
-func TestACPRestoreReportsAnOwnerThatListensButNeverAnswers(t *testing.T) {
-	attach := acpAttachTimeout
-	t.Cleanup(func() { acpAttachTimeout = attach })
-	acpAttachTimeout /= acpStartTimeoutDivisor
-	manager, late, dir, _ := parkedACPChat(t, false)
-	listening, err := manager.Launch(t.Context(), "workspace", dir, "chat")
-	require.NoError(t, err)
-	require.NoError(t, manager.Park(t.Context(), "workspace", listening.Key))
-	require.Eventually(t, func() bool { return manager.PtyOwnerGone(t.Context(), "workspace", listening.Key) }, 10*time.Second, 10*time.Millisecond)
-
-	gate := filepath.Join(t.TempDir(), "gate")
-	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
-	owner := &stalledACPOwner{release: make(chan struct{})}
-	t.Cleanup(func() { close(owner.release) })
-	serve := func(info SessionInfo) {
-		paths, err := ptyowner.NewSessionPaths(manager.acpSessionsDir, info.Key)
-		require.NoError(t, err)
-		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", paths.Socket)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = listener.Close() })
-		serveACPOwner(t, listener, owner)
-	}
-	restore := func(info SessionInfo) <-chan error {
-		restored := make(chan error, 1)
-		go func() {
-			restored <- manager.RestoreRuntimeSessions(t.Context(), []RestoredRuntimeSession{storedACPChat(info, dir)})
-		}()
-		return restored
-	}
-	for _, info := range []SessionInfo{late, listening} {
-		startPtyOwnerProcess(t, manager, info, dir, "sh", "-c", `while [ ! -e "$0" ]; do sleep 0.05; done`, gate)
-	}
-	serve(listening)
-	restoredListening := restore(listening)
-	restoredLate := restore(late)
-	time.Sleep(lateACPOwnerDelay) //nolint:kennlint // sleeptest: the late owner must start listening after the chat's first dial
-	serve(late)
-
-	// Allow scheduling overhead while requiring each start to use one attach timeout.
-	watchdog := time.After(acpAttachTimeout + 10*time.Second)
-	for name, restored := range map[string]<-chan error{"late": restoredLate, "listening": restoredListening} {
-		select {
-		case err := <-restored:
-			require.ErrorIs(t, err, ErrACPOwnerUnresponsive, name)
-		case <-watchdog:
-			require.FailNowf(t, "chat start hung", "the %s owner's chat start did not end on its attach timeout", name)
-		}
-	}
-	for _, info := range []SessionInfo{late, listening} {
-		_, err := manager.ACP("workspace", info.Key)
-		require.ErrorIs(t, err, ErrSessionNotFound)
-	}
-	assert.Equal(t, "session/new\nsession/new\n", acpSessionLog(t, dir), "no agent may start while the owner process runs")
+// An owner that accepts the connection but never answers must not hold the
+// workspace's runtime lock for good.
+func TestACPAttachmentGivesUpOnASilentOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, silent := net.Pipe()
+		defer silent.Close()
+		go func() { _, _ = io.Copy(io.Discard, silent) }()
+		start := time.Now()
+		_, err := NewManager(Options{}).boundedACPAttachment(t.Context(), SessionInfo{WorkspaceID: "workspace", Key: "chat"}, conn)
+		require.ErrorIs(t, err, ErrACPOwnerUnresponsive)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, acpAttachTimeout, time.Since(start))
+	})
 }
 
 // An owner process that writes more output than its attachment buffers and
 // then exits is gone, so the chat starts a replacement that loads the saved
 // session.
 func TestACPRestoreReplacesANoisyOwnerOnceItExits(t *testing.T) {
+	t.Parallel()
 	manager, info, dir, _ := parkedACPChat(t, false)
 	startPtyOwnerProcess(t, manager, info, dir, "sh", "-c", `i=0; while [ $i -lt 200 ]; do echo "line $i"; sleep 0.005; i=$((i+1)); done`)
 
@@ -1088,6 +1043,7 @@ func TestACPRestoreReplacesANoisyOwnerOnceItExits(t *testing.T) {
 // An owner from an older Forge version that finishes starting while the chat
 // waits for it is upgraded like one that was already listening.
 func TestACPRestoreUpgradesAnOlderOwnerThatFinishesStartingLate(t *testing.T) {
+	t.Parallel()
 	manager, info, dir, _ := parkedACPChat(t, false)
 	require.True(t, manager.ACPReloadable(info.Key))
 	gate := filepath.Join(t.TempDir(), "gate")

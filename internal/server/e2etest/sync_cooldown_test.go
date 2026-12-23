@@ -629,12 +629,19 @@ func TestAddRepoE2EPrioritizesNewRepos(t *testing.T) {
 		want []string
 	}{
 		{"/api/v1/repos", api, []string{"api", "existing"}},
+		{"/api/v1/repos", map[string]string{"provider": "github", "owner": "acme", "name": "*"}, []string{"worker", "existing"}},
 		{"/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{api, worker}}, []string{"api", "worker", "existing"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			var mu sync.Mutex
 			var calls []string
 			mock := &mockGH{
+				listReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+					return []*gh.Repository{
+						{Name: new("existing"), Owner: &gh.User{Login: &owner}},
+						{Name: new("worker"), Owner: &gh.User{Login: &owner}},
+					}, nil
+				},
 				listOpenPullRequestsFn: func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
 					mu.Lock()
 					calls = append(calls, repo)

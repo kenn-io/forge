@@ -4146,7 +4146,6 @@ describe("activity store author candidates", () => {
     subject.repo.platform_host = "bitbucket.org";
     subject.item_author = "Jane Talbot";
     expect(activitySubjectVisible(s, subject)).toBe(true);
-
   });
   it("includes Bitbucket Data Center logins when requiring bots", () => {
     const s = makeStore();
@@ -4161,7 +4160,8 @@ describe("activity store author candidates", () => {
   it("shows a restored author name before opening the picker", async () => {
     window.history.replaceState(null, "", "/?author=%7Bone%7D");
     const get = vi.fn<RouteMethod>(async (path) => {
-      if (path === "/activity/authors") return { data: { authors: ["{one}"], display_names: { "{one}": "Cat Ruiz" } }, error: null };
+      if (path === "/activity/authors")
+        return { data: { authors: ["{one}"], display_names: { "{one}": "Cat Ruiz" } }, error: null };
       return { data: { items: [], capped: false }, error: null };
     });
     const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
@@ -4170,17 +4170,28 @@ describe("activity store author candidates", () => {
     await vi.waitFor(() => expect(s.authorLabel("{one}")).toBe("Cat Ruiz"));
   });
 
-  it("keeps separate accounts with the same display name", async () => {
-    const authors = ["{one}", "{two}"];
+  it("adds an account ID only to authors sharing a display name", async () => {
+    const authors = ["{1a2b3c4d-0000}", "{9f8e7d6c-0000}", "{5e5e5e5e-0000}", "constructor"];
     const get = vi.fn(async () => ({
-      data: { authors, display_names: { "{one}": "Cat Ruiz", "{two}": "Cat Ruiz" } },
+      data: {
+        authors,
+        display_names: {
+          "{1a2b3c4d-0000}": "Cat Ruiz",
+          "{9f8e7d6c-0000}": "Cat Ruiz",
+          "{5e5e5e5e-0000}": "Sam Lee",
+        },
+      },
       error: null,
     }));
     const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
     s.loadActivityAuthors();
     await vi.waitFor(() => expect(s.getActivityAuthors()).toEqual(authors));
-    expect(s.authorLabel("{one}")).toBe("Cat Ruiz");
-    expect(s.authorLabel("{two}")).toBe("Cat Ruiz");
+    expect(authors.map(s.authorLabel)).toEqual([
+      "Cat Ruiz (1a2b3c4d)",
+      "Cat Ruiz (9f8e7d6c)",
+      "Sam Lee",
+      "constructor",
+    ]);
   });
 
   it.each([{ authors: ["Alice"] }, { authors: [] }])(

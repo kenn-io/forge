@@ -93,7 +93,14 @@ interface ProviderDiffReadOptions {
   readonly loadFiles: boolean;
 }
 
-function apiErrorMessage(error: { detail?: string; title?: string } | undefined, fallback: string): string {
+// Shown in place of the error while a new repository's first download runs.
+export const repositoryDownloadingMessage = "Repository is still downloading";
+
+function apiErrorMessage(
+  error: { detail?: string; title?: string; details?: Record<string, unknown> } | undefined,
+  fallback: string,
+): string {
+  if (error?.details?.["reason"] === "repositoryDownloading") return repositoryDownloadingMessage;
   return error?.detail ?? error?.title ?? fallback;
 }
 

@@ -5,6 +5,7 @@ import type { OwnedAppRuntime } from "../app/runtime.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 import {
   createDiffStore as createRuntimeDiffStore,
+  repositoryDownloadingMessage,
   type DiffStore,
   type DiffStoreOptions,
   type LoadWorkspaceDiffOptions,
@@ -251,7 +252,12 @@ describe("createDiffStore loadDiff", () => {
     let cloning = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (cloning) return Response.json({ code: "notFound", detail: "not available yet" }, { status: 404 });
+      if (cloning) {
+        return Response.json(
+          { code: "notFound", detail: "not available", details: { reason: "repositoryDownloading" } },
+          { status: 404 },
+        );
+      }
       if (url.includes("/commits")) return Response.json({ commits: [] });
       if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
       return Response.json(makeDiffResult(["src/app.ts"]));
@@ -260,7 +266,8 @@ describe("createDiffStore loadDiff", () => {
 
     await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
     await loadCommits(store);
-    expect(store.getCommitsError()).toBe("not available yet");
+    expect(store.getDiffError()).toBe(repositoryDownloadingMessage);
+    expect(store.getCommitsError()).toBe(repositoryDownloadingMessage);
     cloning = false;
     store.retryDiff();
 

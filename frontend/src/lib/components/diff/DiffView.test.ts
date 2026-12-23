@@ -8,6 +8,7 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { prDraftKey, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import {
   createDiffStore,
+  repositoryDownloadingMessage,
   type DiffScrollTarget,
   type DiffStore,
   type LoadWorkspaceDiffOptions,
@@ -162,6 +163,21 @@ describe("DiffView", () => {
 
     renderDiffView(diff);
     expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(retryDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a repository download as loading, with Retry", async () => {
+    const retryDiff = vi.fn();
+    const diff = makeDiffStore({
+      getDiff: () => null,
+      getDiffError: () => repositoryDownloadingMessage,
+      retryDiff,
+    });
+
+    renderDiffView(diff);
+    expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(retryDiff).toHaveBeenCalledTimes(1);

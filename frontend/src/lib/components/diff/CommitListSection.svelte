@@ -1,6 +1,7 @@
 <script lang="ts">
   import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
+  import { repositoryDownloadingMessage } from "../../stores/diff.svelte.js";
   import CommitListItem from "./CommitListItem.svelte";
   import DiffScopeLabel from "./DiffScopeLabel.svelte";
 
@@ -75,7 +76,12 @@
       {#if commitsLoading}
         <div class="commit-section__state">Loading...</div>
       {:else if commitsError}
-        <div class="commit-section__state commit-section__state--error">{commitsError}</div>
+        <div
+          class="commit-section__state"
+          class:commit-section__state--error={commitsError !== repositoryDownloadingMessage}
+        >
+          {commitsError}
+        </div>
       {:else if commits && commits.length > 0}
         {#each commits as commit (commit.sha)}
           <CommitListItem

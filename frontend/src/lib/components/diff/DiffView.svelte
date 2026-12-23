@@ -6,7 +6,7 @@
   import type { AppExecution } from "../../app/runtime.js";
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import { getStores } from "../../context.js";
-  import type { DiffScrollTarget } from "../../stores/diff.svelte.js";
+  import { repositoryDownloadingMessage, type DiffScrollTarget } from "../../stores/diff.svelte.js";
   import type { DiffReviewDraftComment } from "../../stores/diff-review-draft.svelte.js";
   import type { ReviewThread } from "./review-thread-context.js";
   import { providerItemKey } from "../../stores/provider-key.js";
@@ -748,10 +748,12 @@
   {/if}
 
   <div class="diff-body">
-    {#if loading && !diff}
+    {#if (loading && !diff) || error === repositoryDownloadingMessage}
+      {@const loadingLabel = error ?? "Loading diff"}
       <div class="diff-state">
-        <Spinner size={20} label="Loading diff" />
-        <p class="diff-state-msg">Loading diff</p>
+        <Spinner size={20} label={loadingLabel} />
+        <p class="diff-state-msg">{loadingLabel}</p>
+        {#if error}<Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>{/if}
       </div>
     {:else if error}
       {#if reportErrors}<ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`} />{/if}

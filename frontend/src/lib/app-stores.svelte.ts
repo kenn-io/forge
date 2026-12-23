@@ -20,7 +20,7 @@ import { createIssuesStore } from "./stores/issues.svelte.js";
 import { createDetailStore } from "./stores/detail.svelte.js";
 import { createActivityStore } from "./stores/activity.svelte.js";
 import { createSyncStore } from "./stores/sync.svelte.js";
-import { createDiffStore } from "./stores/diff.svelte.js";
+import { createDiffStore, repositoryDownloadingMessage } from "./stores/diff.svelte.js";
 import { createDiffReviewDraftStore } from "./stores/diff-review-draft.svelte.js";
 import { createRepoBrowserStore } from "./stores/repo-browser.svelte.js";
 import { createGroupingStore } from "./stores/grouping.svelte.js";
@@ -361,6 +361,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
             // A diff that failed, say mid-clone, has no poll of its own.
             Effect.sync(() => {
               if (diffStore.getDiffError() !== null) diffStore.retryDiff();
+              else if (diffStore.getCommitsError() === repositoryDownloadingMessage) diffStore.loadCommits();
             }),
           ],
           {

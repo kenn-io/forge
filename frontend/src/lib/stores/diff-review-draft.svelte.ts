@@ -16,6 +16,7 @@ import {
   providerHostRouteParams,
   providerUsesHostRoute,
 } from "../api/provider-routes.js";
+import { reviewThreadSnapshotState } from "../components/diff/review-thread-context.js";
 import { showFlash } from "./flash.svelte.js";
 import {
   invokeMutationCallback,
@@ -82,7 +83,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
 
   // Matches the publish check in the server, which refuses these comments.
   function isFromOlderCommit(comment: DiffReviewDraftComment): boolean {
-    return !!diffHeadSHA && comment.diff_head_sha !== diffHeadSHA;
+    return reviewThreadSnapshotState(comment, diffHeadSHA) !== "fresh";
   }
 
   function isLoading(): boolean {

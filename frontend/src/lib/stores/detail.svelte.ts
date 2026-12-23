@@ -2261,6 +2261,15 @@ export function createDetailStore(opts: DetailStoreOptions) {
     return { ref, state, program };
   }
 
+  function flashUnlessExplained(
+    failure: ProviderMutationFailure,
+    message: string,
+    explainsRefusal: MutationCallbacks["explainsRefusal"],
+  ): void {
+    if (failure._tag === "MutationNeedsReview" && explainsRefusal?.() === true) return;
+    showFlash(message, { tone: "danger" });
+  }
+
   function updatePRContent(
     routeRef: ProviderRouteRef,
     number: number,
@@ -2328,8 +2337,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to update pull request");
-        const explained = failure._tag === "MutationNeedsReview" && callbacks.explainsRefusal?.() === true;
-        if (!explained) showFlash(message, { tone: "danger" });
+        flashUnlessExplained(failure, message, callbacks.explainsRefusal);
         invokeMutationFailure(callbacks.onFailure, message);
       },
     });
@@ -2388,7 +2396,13 @@ export function createDetailStore(opts: DetailStoreOptions) {
   // Submit the captured edit through the same acknowledged per-pull
   // content queue as explicit title/body saves so transport order and
   // response ownership cannot escape the application runtime.
-  function savePRBodyInBackground(routeRef: ProviderRouteRef, number: number, body: string, base?: BodyBase): void {
+  function savePRBodyInBackground(
+    routeRef: ProviderRouteRef,
+    number: number,
+    body: string,
+    base?: BodyBase,
+    explainsRefusal?: MutationCallbacks["explainsRefusal"],
+  ): void {
     const update = preparePRContentUpdate(routeRef, number, { body }, {}, false, base);
     if (update === undefined) return;
     const program = Effect.gen(function* () {
@@ -2410,7 +2424,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       },
       onFailure: (failure) => {
         const message = providerMutationFailureMessage(failure, "failed to update pull request body");
-        showFlash(message, { tone: "danger" });
+        flashUnlessExplained(failure, message, explainsRefusal);
       },
     });
   }

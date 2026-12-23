@@ -1541,6 +1541,33 @@ describe("PullDetail pending mutations across selections", () => {
     ]);
   });
 
+  it.each([
+    { saving: true, flashes: 0 },
+    { saving: false, flashes: 1 },
+  ])("flashes $flashes times for a refused tick, editor saving: $saving", async ({ saving, flashes }) => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(await screen.findByRole("checkbox"));
+    if (saving) {
+      await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+      const editor = view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+      await fireEvent.input(editor, { target: { value: "My edit" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    }
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "Their edit";
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+
+    if (saving) expect(await screen.findByText(/The description changed since you started editing/)).toBeTruthy();
+    else expect(await screen.findByText("Their edit", { exact: true })).toBeTruthy();
+    await waitFor(() => expect(getFlashes()).toHaveLength(flashes));
+    expect(view.mutation.mock.calls.filter(([path]) => !path.endsWith("/sync"))).toHaveLength(1);
+  });
+
   function renderPendingMutations(configure?: (detail: PullDetail) => void, initialNumber = 1) {
     const pulls: [PullDetail, PullDetail] = [pullDetail(), pullDetail()];
     const pullNumbered = (number: number): PullDetail => {
@@ -1623,6 +1650,7 @@ describe("PullDetail pending mutations across selections", () => {
             "update pull request labels",
             "update pull request assignees",
             "edit pull request comment",
+            "save pull request body in background",
           ].includes(options.operation),
       );
       expect(index).toBeGreaterThanOrEqual(0);
@@ -6747,6 +6775,7 @@ describe("PullDetail task body saves", () => {
       1,
       "- [x] ship the change",
       base,
+      expect.any(Function),
     );
   });
 });

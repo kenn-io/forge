@@ -1036,6 +1036,13 @@
     bodyDraft = "";
   }
 
+  // The editor's notice explains a refused save, if its text box is on screen.
+  function bodyNoticeShowing(key: string | undefined): boolean {
+    const onScreen = [...document.querySelectorAll<HTMLElement>("[data-body-draft]")]
+      .some((el) => el.dataset.bodyDraft === key);
+    return onScreen && currentPR()?.Body !== bodyBase;
+  }
+
   function saveBody(): void {
     if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
@@ -1060,10 +1067,7 @@
           bodyDraft = "";
         },
         onFailure: () => reject(new Error("body save failed")),
-        // The editor's notice does, if this draft's text box is on screen.
-        explainsRefusal: () =>
-          currentPR()?.Body !== expectedBody &&
-          [...document.querySelectorAll<HTMLElement>("[data-body-draft]")].some((el) => el.dataset.bodyDraft === key),
+        explainsRefusal: () => bodyNoticeShowing(key),
         onSettled: () => {
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
           savingBody = false;
@@ -2418,6 +2422,7 @@
     provider: string;
     platformHost?: string | undefined;
     repoPath: string;
+    draftKey: string | undefined;
   };
   let bodySaveExecution: AppExecution<void, never> | undefined;
   let pendingBodySave: PendingBodySave | null = null;
@@ -2427,6 +2432,7 @@
     pendingBodySave = {
       owner, name, number, body, base,
       provider, platformHost, repoPath,
+      draftKey: prDraftKey(mutationRef, number, "body"),
     };
     bodySaveExecution?.interrupt();
     bodySaveExecution = runtime.runCommand(
@@ -2467,6 +2473,7 @@
       target.number,
       target.body,
       target.base,
+      () => bodyNoticeShowing(target.draftKey),
     );
   }
 

@@ -103,7 +103,7 @@ func TestDeferredMergePersistenceAndCompareDelete(t *testing.T) {
 	second.Number = 43
 	require.NoError(d.SaveDeferredMerge(ctx, second))
 
-	down, err := migrationFiles.ReadFile("migrations/000116_deferred_merge_failure.down.sql")
+	down, err := migrationFiles.ReadFile("migrations/000119_deferred_merge_failure.down.sql")
 	require.NoError(err)
 	_, err = d.rwExecContext(ctx, string(down))
 	require.NoError(err)

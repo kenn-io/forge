@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -435,6 +436,7 @@ type retarget struct {
 	syncer  *Syncer
 	repo    RepoRef
 	repoID  int64
+	readsMu sync.Mutex
 	reads   int   // direct CI reads
 	readErr error // fails the check-run request
 	ruleErr error // fails the rules request
@@ -451,7 +453,9 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 	f := &retarget{}
 	mock := &mockClient{
 		listCheckRunsForRefFn: func(context.Context, string, string, string) ([]*gh.CheckRun, error) {
+			f.readsMu.Lock()
 			f.reads++
+			f.readsMu.Unlock()
 			if f.onRead != nil {
 				f.onRead()
 			}

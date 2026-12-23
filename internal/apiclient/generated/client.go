@@ -75401,6 +75401,7 @@ type RepoPreviewRow struct {
 	Description       *string `json:"description"`
 	Fork              bool    `json:"fork"`
 	Name              string  `json:"name"`
+	NeverPushed       bool    `json:"never_pushed"`
 	Owner             string  `json:"owner"`
 	PlatformHost      string  `json:"platform_host"`
 	Private           bool    `json:"private"`

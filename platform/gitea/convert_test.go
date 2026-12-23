@@ -51,6 +51,8 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 		CloneURL:      "https://gitea.com/gitea/tea.git",
 		DefaultBranch: "main",
 		Private:       true,
+		Fork:          true,
+		Empty:         true,
 		Archived:      true,
 		Description:   "cli",
 		AllowSquash:   true,
@@ -66,6 +68,8 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 	assert.Equal("gitea/tea", repo.FullName)
 	assert.Equal("main", repo.DefaultBranch)
 	assert.True(repo.Private)
+	assert.True(repo.Fork)
+	assert.True(repo.Empty)
 	assert.True(repo.Archived)
 	assert.True(repo.AllowSquash)
 	assert.True(repo.AllowMerge)

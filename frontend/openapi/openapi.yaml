@@ -9663,6 +9663,8 @@ components:
           type: boolean
         name:
           type: string
+        never_pushed:
+          type: boolean
         owner:
           type: string
         platform_host:
@@ -9687,6 +9689,7 @@ components:
         - private
         - fork
         - pushed_at
+        - never_pushed
         - already_configured
       type: object
     RepoRefResponse:

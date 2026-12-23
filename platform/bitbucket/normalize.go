@@ -50,11 +50,12 @@ type commit struct {
 	Hash string `json:"hash"`
 }
 type repository struct {
-	UUID        string `json:"uuid"`
-	FullName    string `json:"full_name"`
-	Description string `json:"description"`
-	Private     *bool  `json:"is_private"`
-	HasIssues   bool   `json:"has_issues"`
+	Parent      *struct{} `json:"parent"`
+	UUID        string    `json:"uuid"`
+	FullName    string    `json:"full_name"`
+	Description string    `json:"description"`
+	Private     *bool     `json:"is_private"`
+	HasIssues   bool      `json:"has_issues"`
 	MainBranch  struct {
 		Name string `json:"name"`
 	} `json:"mainbranch"`
@@ -70,7 +71,7 @@ func (r repository) normalize() (platform.Repository, error) {
 		return platform.Repository{}, missing("repository identity")
 	}
 	ref := platform.RepoRef{Platform: platform.KindBitbucket, Host: platform.DefaultBitbucketHost, Owner: owner, Name: name, RepoPath: r.FullName, Key: platform.RepositoryUUIDKey(id), WebURL: r.Links.HTML.Href, DefaultBranch: r.MainBranch.Name, CloneURL: r.cloneURL()}
-	return platform.Repository{Ref: ref, Description: r.Description, Private: r.Private, DefaultBranch: ref.DefaultBranch, WebURL: ref.WebURL, CloneURL: ref.CloneURL, CreatedAt: r.Created.UTC(), UpdatedAt: r.Updated.UTC(), Features: platform.RepositoryFeatures{IssuesEnabled: new(r.HasIssues), MergeRequestsEnabled: new(true)}}, nil
+	return platform.Repository{Ref: ref, Description: r.Description, Fork: r.Parent != nil, Private: r.Private, DefaultBranch: ref.DefaultBranch, WebURL: ref.WebURL, CloneURL: ref.CloneURL, CreatedAt: r.Created.UTC(), UpdatedAt: r.Updated.UTC(), Features: platform.RepositoryFeatures{IssuesEnabled: new(r.HasIssues), MergeRequestsEnabled: new(true)}}, nil
 }
 
 func (r repository) cloneURL() string {

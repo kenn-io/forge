@@ -241,12 +241,8 @@ func (s *Syncer) fetchAndUpdateClosedMergeRequest(
 		return s.fetchAndUpdateClosed(ctx, repo, repoID, number, cloneFetchOK)
 	}
 
-	return s.refreshMergeRequestParent(ctx, reader, repo, repoID, number)
-}
-
-func (s *Syncer) refreshMergeRequestParent(ctx context.Context, mrReader platform.MergeRequestReader, repo RepoRef, repoID int64, number int) error {
 	requestedAt := s.nowUTC()
-	mr, err := mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+	mr, err := reader.GetMergeRequest(ctx, platformRepoRef(repo), number)
 	if err != nil {
 		return fmt.Errorf("get closed MR #%d: %w", number, err)
 	}

@@ -543,9 +543,10 @@ func (s *Syncer) SyncIssueOnHost(
 	return s.syncIssueWithHost(ctx, owner, name, number, host)
 }
 
-// IssueSyncOptions selects the lightweight issue-page refresh.
+// IssueSyncOptions distinguishes automatic issue reads from manual refreshes.
 type IssueSyncOptions struct {
-	PagePoll bool
+	PagePoll   bool
+	Background bool
 }
 
 // SyncIssueOnProvider fetches fresh issue data for a specific configured
@@ -639,7 +640,8 @@ func (s *Syncer) syncIssueForRepo(
 		}
 		repo, repoID = resolvedRef, resolvedID
 	}
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (providerAttempted != nil || (len(options) > 0 && options[0].PagePoll)) {
+	automatic := providerAttempted != nil || (len(options) > 0 && (options[0].PagePoll || options[0].Background))
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && automatic {
 		slog.Debug("skipping issue detail sync for archived repo",
 			"repo", repo.Owner+"/"+repo.Name, "number", number,
 		)

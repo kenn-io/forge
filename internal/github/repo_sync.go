@@ -401,15 +401,23 @@ func (s *Syncer) reconcileArchivedItems(ctx context.Context, repo RepoRef, repoI
 			retry.mrs = pending.mrs
 		} else {
 			for _, number := range pending.mrs {
-				if err := s.refreshMergeRequestParent(ctx, reader, repo, repoID, number); err != nil {
+				if err := s.fetchAndUpdateClosedMergeRequest(ctx, reader, repo, repoID, number, false); err != nil {
 					firstErr = retainSyncFailureCause(firstErr, err)
 					retry.mrs = append(retry.mrs, number)
 				}
 			}
 		}
 	}
+	updateIssue := s.fetchAndUpdateClosedPlatformIssue
+	if len(pending.issues) > 0 {
+		reader, _ := s.issueReaderFor(repo)
+		_, hasGitHubClient := s.optionalGitHubClientFor(repo)
+		if _, ok := reader.(gitHubIssueLister); ok && hasGitHubClient {
+			updateIssue = s.fetchAndUpdateClosedIssue
+		}
+	}
 	for _, number := range pending.issues {
-		if err := s.fetchAndUpdateClosedPlatformIssue(ctx, repo, repoID, number); err != nil {
+		if err := updateIssue(ctx, repo, repoID, number); err != nil {
 			firstErr = retainSyncFailureCause(firstErr, err)
 			retry.issues = append(retry.issues, number)
 		}

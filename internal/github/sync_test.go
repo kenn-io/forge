@@ -12318,12 +12318,19 @@ func TestArchivedItemsRetryThenStopPolling(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.UpsertIssue(ctx, issue)
 	require.NoError(t, err)
+	deleted, err := NormalizeIssue(repoID, buildOpenIssue(3, now))
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, deleted)
+	require.NoError(t, err)
 	var reads atomic.Int32
 	client := &mockClient{
 		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
 			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
 		},
-		getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
+		getIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+			if number == 3 {
+				return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Not Found"}
+			}
 			if reads.Add(1) == 1 {
 				return nil, errors.New("temporary failure")
 			}
@@ -12339,11 +12346,63 @@ func TestArchivedItemsRetryThenStopPolling(t *testing.T) {
 	for range 3 {
 		syncer.runOnce(ctx, true, nil, nil)
 	}
+	deleted, err = d.GetIssueByRepoIDAndNumber(ctx, repoID, 3)
+	require.NoError(t, err)
+	require.Equal(t, "closed", deleted.State)
+	require.NoError(t, syncer.SyncIssueOnProvider(ctx, platform.KindGitHub, "github.com", "owner", "repo", 2, IssueSyncOptions{Background: true}))
 	require.Equal(t, int32(2), reads.Load())
 	require.NoError(t, syncer.SyncIssueOnProvider(ctx, platform.KindGitHub, "github.com", "owner", "repo", 2))
 	stored, err := d.GetIssueByRepoIDAndNumber(ctx, repoID, 2)
 	require.NoError(t, err)
 	require.Equal(t, "closed", stored.State)
+}
+
+func TestArchivedPRReconciliationAndRefresh(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	for _, number := range []int{7, 8} {
+		pr, err := NormalizePR(repoID, buildOpenPR(number, now))
+		require.NoError(t, err)
+		_, err = d.UpsertMergeRequest(ctx, pr)
+		require.NoError(t, err)
+	}
+	var removedReads atomic.Int32
+	var reads atomic.Int32
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			if number == 8 {
+				removedReads.Add(1)
+				return nil, errors.New("temporary failure")
+			}
+			pr := buildOpenPR(number, now.Add(time.Duration(reads.Add(1))*time.Hour))
+			pr.State = new("closed")
+			if reads.Load() == 2 {
+				pr.Title = new("refreshed")
+			}
+			return pr, nil
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	syncer.runOnce(ctx, true, nil, nil)
+	stored, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(t, err)
+	require.Equal(t, db.MergeRequestState("closed"), stored.State)
+	require.NoError(t, d.RecordRemovedMergeRequest(ctx, repoID, 8, "deleted", now))
+	syncer.runOnce(ctx, true, nil, nil)
+	require.Equal(t, int32(1), removedReads.Load())
+	require.Equal(t, int32(1), reads.Load())
+
+	require.NoError(t, syncer.SyncMROnProvider(ctx, platform.KindGitHub, "github.com", "owner", "repo", 7))
+	stored, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(t, err)
+	require.Equal(t, "refreshed", stored.Title)
 }
 
 func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {

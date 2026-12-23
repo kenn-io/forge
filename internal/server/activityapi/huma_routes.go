@@ -741,7 +741,7 @@ func (s *Handlers) EnqueueIssueSync(ctx context.Context, input *itemapi.IssueRep
 				return nil
 			}
 			return (*s.Syncer).SyncIssueOnProvider(
-				ctx, kind, host, repo.Owner, repo.Name, input.Number,
+				ctx, kind, host, repo.Owner, repo.Name, input.Number, ghclient.IssueSyncOptions{Background: true},
 			)
 		},
 	)

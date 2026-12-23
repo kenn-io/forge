@@ -180,7 +180,8 @@ func workspaceActivityCTE(
 	if err != nil {
 		return "", "", "", nil, fmt.Errorf("encode workspace activity overrides: %w", err)
 	}
-	prefix = `WITH workspace_activity(repo_id, item_number, activity_at) AS (
+	// Without MATERIALIZED, SQLite parses the whole JSON list again for every item.
+	prefix = `WITH workspace_activity(repo_id, item_number, activity_at) AS MATERIALIZED (
 		SELECT CAST(json_extract(value, '$.repo_id') AS INTEGER),
 		       CAST(json_extract(value, '$.item_number') AS INTEGER),
 		       json_extract(value, '$.activity_at')

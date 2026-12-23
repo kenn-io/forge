@@ -3,15 +3,47 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/platform"
 )
+
+func TestProviderPortDirectories(t *testing.T) {
+	root := t.TempDir()
+	repo := workspaceRepoRef{Platform: "gitea", PlatformHost: "git.example.com:3000", Owner: "acme", Name: "widget"}
+	ctx := gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(42)})
+	clones := gitclone.New(root, nil)
+	t.Cleanup(clones.Wait)
+	path, err := clones.ClonePathForContext(ctx, repo.Platform, repo.PlatformHost, repo.Owner, repo.Name)
+	require.NoError(t, err)
+	hostDir := repo.PlatformHost
+	if runtime.GOOS == "windows" {
+		hostDir = "git.example.com%3A3000"
+	}
+	assert.Equal(t, hostDir, filepath.Base(filepath.Dir(filepath.Dir(path))))
+	gitfixture.Run(t, root, "init", "--bare", path)
+	locations, err := clones.ClonesForContext(ctx, repo.Platform)
+	require.NoError(t, err)
+	require.Len(t, locations, 1)
+	assert.Equal(t, repo.PlatformHost, locations[0].Host)
+
+	mgr := &Manager{worktreeDir: root}
+	for _, base := range []string{root, filepath.Join(root, "worker")} {
+		mgr.executionWorker.Enabled = base != root
+		mgr.executionWorker.WorktreeDir = base
+		dir, err := mgr.workspaceRepoDir(ctx, repo)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(base, repo.Platform, hostDir, repo.Owner, repo.Name), dir)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+}
 
 func TestCreateAdHocGeneratesBranchWhenUnnamed(t *testing.T) {
 	assert := assert.New(t)

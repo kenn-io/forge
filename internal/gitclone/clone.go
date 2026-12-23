@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -384,8 +385,12 @@ func cloneLocationFromRelative(rel string) (CloneLocation, bool) {
 	case len(parts) == 1:
 		return CloneLocation{Name: name}, true
 	case len(parts) >= 3:
+		host := parts[0]
+		if runtime.GOOS == "windows" {
+			host = strings.NewReplacer("%3A", ":", "%25", "%").Replace(host)
+		}
 		return CloneLocation{
-			Host:  parts[0],
+			Host:  host,
 			Owner: strings.Join(parts[1:len(parts)-1], "/"),
 			Name:  name,
 		}, true
@@ -430,6 +435,14 @@ func (m *Manager) ClonePathInNamespace(
 	return clonePath(m.baseDir, host, owner, name)
 }
 
+// HostDir escapes port separators only where the filesystem forbids them.
+func HostDir(host string) string {
+	if runtime.GOOS == "windows" {
+		return strings.NewReplacer("%", "%25", ":", "%3A").Replace(host)
+	}
+	return host
+}
+
 func clonePath(baseDir, host, owner, name string) (string, error) {
 	if host == "" && owner == "" {
 		// Preserve local fixture clones at {baseDir}/{name}.git while
@@ -444,7 +457,7 @@ func clonePath(baseDir, host, owner, name string) (string, error) {
 		return filepath.Join(baseDir, name+".git"), nil
 	}
 	return gitremote.ClonePath(baseDir, gitremote.Identity{
-		Host:  host,
+		Host:  HostDir(host),
 		Owner: owner,
 		Name:  name,
 	})

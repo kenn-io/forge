@@ -131,7 +131,7 @@ type MergeRequest struct {
 	MergeCommitSHA string
 	CommentCount   int
 	ReviewDecision string
-	// ReviewDecisionUnknown is true when the provider couldn't read the reviews.
+	// ReviewDecisionUnknown is true when the reviews weren't read.
 	ReviewDecisionUnknown bool
 	CIStatus              string
 	MergeableState        string

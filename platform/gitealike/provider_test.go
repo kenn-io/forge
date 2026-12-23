@@ -674,11 +674,14 @@ func TestGetMergeRequestReviewPages(t *testing.T) {
 		},
 	}
 	provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
-	mr, err := provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
+	mr, _, err := provider.GetMergeRequestWithEvents(t.Context(), platform.RepoRef{}, 1)
 	require.NoError(t, err)
 	assert.Equal(t, "approved", mr.ReviewDecision)
-	transport.reviewErrors = map[int]error{2: context.DeadlineExceeded}
 	mr, err = provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.True(t, mr.ReviewDecisionUnknown, "a plain read doesn't fetch reviews")
+	transport.reviewErrors = map[int]error{2: context.DeadlineExceeded}
+	mr, _, err = provider.GetMergeRequestWithEvents(t.Context(), platform.RepoRef{}, 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, mr.Number)
 	assert.Empty(t, mr.ReviewDecision)

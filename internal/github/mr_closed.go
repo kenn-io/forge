@@ -246,7 +246,7 @@ func (s *Syncer) fetchAndUpdateClosedMergeRequest(
 		return fmt.Errorf("resolve merge request reader for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	requestedAt := s.nowUTC()
-	mr, err := mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+	mr, _, err := getProviderMRWithEvents(ctx, mrReader, platformRepoRef(repo), number)
 	if err != nil {
 		return fmt.Errorf("get closed MR #%d: %w", number, err)
 	}

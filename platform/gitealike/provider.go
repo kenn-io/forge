@@ -181,13 +181,22 @@ func (p *Provider) ListOpenMergeRequests(
 	return out, nil
 }
 
+// GetMergeRequest leaves the review decision unknown, since reading it costs
+// extra requests that only GetMergeRequestWithEvents callers need.
 func (p *Provider) GetMergeRequest(
 	ctx context.Context,
 	ref platform.RepoRef,
 	number int,
 ) (platform.MergeRequest, error) {
-	mr, _, err := p.GetMergeRequestWithEvents(ctx, ref, number)
-	return mr, err
+	pr, err := p.transport.GetPullRequest(ctx, ref, number)
+	if err != nil {
+		return platform.MergeRequest{}, p.repositoryItemLookupError(
+			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
+		)
+	}
+	mr := NormalizePullRequest(ref, pr)
+	mr.ReviewDecisionUnknown = true
+	return mr, nil
 }
 
 // GetMergeRequestWithEvents shares the review pages with the timeline while
@@ -195,13 +204,10 @@ func (p *Provider) GetMergeRequest(
 func (p *Provider) GetMergeRequestWithEvents(
 	ctx context.Context, ref platform.RepoRef, number int,
 ) (platform.MergeRequest, platform.MergeRequestEventLoader, error) {
-	pr, err := p.transport.GetPullRequest(ctx, ref, number)
+	mr, err := p.GetMergeRequest(ctx, ref, number)
 	if err != nil {
-		return platform.MergeRequest{}, nil, p.repositoryItemLookupError(
-			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
-		)
+		return platform.MergeRequest{}, nil, err
 	}
-	mr := NormalizePullRequest(ref, pr)
 	reviews, reviewErr := p.pullReviews(ctx, ref, number)
 	mr.ReviewDecisionUnknown = reviewErr != nil
 	if reviewErr == nil {

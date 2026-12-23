@@ -424,6 +424,7 @@ func TestKataReferencesRouteFiltersClosedMatchesBeforeLimit(t *testing.T) {
 		limit, err := strconv.Atoi(query.Get("limit"))
 		assert.NoError(err)
 		var issues []kataIssueReference
+		// Model Kata’s status filter before the limit. No released Kata supports it yet.
 		if query.Get("status") != "open" {
 			for i := range 229 {
 				issues = append(issues, kataIssueReference{UID: "closed-" + strconv.Itoa(i), Status: "closed"})
@@ -435,13 +436,7 @@ func TestKataReferencesRouteFiltersClosedMatchesBeforeLimit(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	writeKataServerCatalog(t, home, `
-[[daemon]]
-name = "primary"
-url = "`+upstream.URL+`"
-`)
+	configureKataLinkTestDaemon(t, upstream.URL)
 	srv, _ := setupTestServer(t)
 	rr := doJSON(t, srv, http.MethodGet,
 		"/api/v1/kata/daemons/primary/references?q=crash&limit=50", nil)
@@ -467,13 +462,7 @@ func TestKataReferencesRouteFailsClosedWhenOpenResultsExceedDaemonWindow(t *test
 	}))
 	defer upstream.Close()
 
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	writeKataServerCatalog(t, home, `
-[[daemon]]
-name = "primary"
-url = "`+upstream.URL+`"
-`)
+	configureKataLinkTestDaemon(t, upstream.URL)
 	srv, _ := setupTestServer(t)
 
 	rr := doJSON(t, srv, http.MethodGet,
@@ -482,6 +471,7 @@ url = "`+upstream.URL+`"
 	problem := decodeProblem(t, rr)
 	assert.Equal(t, httpapi.CodeValidationError, problem.Code)
 	assert.Equal(t, "query.q", problem.Details["field"])
+	assert.Equal(t, "Too many Kata issues match, including closed ones. Type more of the title or reference.", problem.Detail)
 }
 
 func TestKataUnknownDaemonErrorListsConfiguredIDs(t *testing.T) {

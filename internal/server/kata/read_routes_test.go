@@ -412,32 +412,31 @@ url = "`+upstream.URL+`"
 	}
 }
 
-func TestKataReferencesRouteFiltersClosedMatchesBeforeLimit(t *testing.T) {
+func TestKataReferencesRouteFailsClosedWhenOpenResultsExceedDaemonWindow(t *testing.T) {
 	assert := assert.New(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.10.0"}`))
 			return
 		}
-		query := r.URL.Query()
-		assert.Equal("crash", query.Get("q"))
-		limit, err := strconv.Atoi(query.Get("limit"))
-		assert.NoError(err)
-		var issues []kataIssueReference
-		// Model Kata’s status filter before the limit. No released Kata supports it yet.
-		if query.Get("status") != "open" {
-			for i := range 229 {
-				issues = append(issues, kataIssueReference{UID: "closed-" + strconv.Itoa(i), Status: "closed"})
-			}
-		}
-		issues = append(issues, kataIssueReference{UID: "open-crash", Status: "open"})
 		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"issues": issues[:min(limit, len(issues))]}))
+		// Model the status filter that released Kata daemons don't yet support.
+		if r.URL.Query().Get("q") == "crash" {
+			assert.Equal("open", r.URL.Query().Get("status"))
+			_, _ = w.Write([]byte(`{"issues":[{"uid":"open-crash","status":"open"}]}`))
+			return
+		}
+		issues := make([]kataIssueReference, 200)
+		for i := range issues {
+			issues[i] = kataIssueReference{UID: "closed-" + strconv.Itoa(i), Status: "closed"}
+		}
+		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"issues": issues}))
 	}))
 	defer upstream.Close()
 
 	configureKataLinkTestDaemon(t, upstream.URL)
 	srv, _ := setupTestServer(t)
+
 	rr := doJSON(t, srv, http.MethodGet,
 		"/api/v1/kata/daemons/primary/references?q=crash&limit=50", nil)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
@@ -445,33 +444,14 @@ func TestKataReferencesRouteFiltersClosedMatchesBeforeLimit(t *testing.T) {
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
 	require.Len(t, body.Issues, 1)
 	assert.Equal("open-crash", body.Issues[0].UID)
-}
 
-func TestKataReferencesRouteFailsClosedWhenOpenResultsExceedDaemonWindow(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.10.0"}`))
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		issues := make([]kataIssueReference, 200)
-		for i := range issues {
-			issues[i] = kataIssueReference{UID: "closed-" + strconv.Itoa(i), Status: "closed"}
-		}
-		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issues": issues}))
-	}))
-	defer upstream.Close()
-
-	configureKataLinkTestDaemon(t, upstream.URL)
-	srv, _ := setupTestServer(t)
-
-	rr := doJSON(t, srv, http.MethodGet,
+	rr = doJSON(t, srv, http.MethodGet,
 		"/api/v1/kata/daemons/primary/references?q=task&limit=50", nil)
 	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
 	problem := decodeProblem(t, rr)
-	assert.Equal(t, httpapi.CodeValidationError, problem.Code)
-	assert.Equal(t, "query.q", problem.Details["field"])
-	assert.Equal(t, "Too many Kata issues match, including closed ones. Type more of the title or reference.", problem.Detail)
+	assert.Equal(httpapi.CodeValidationError, problem.Code)
+	assert.Equal("query.q", problem.Details["field"])
+	assert.Equal("Too many Kata issues match, including closed ones. Type more of the title or reference.", problem.Detail)
 }
 
 func TestKataUnknownDaemonErrorListsConfiguredIDs(t *testing.T) {

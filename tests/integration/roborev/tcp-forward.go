@@ -21,9 +21,8 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	err := run(ctx, os.Args[1:])
+	stop()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		log.Print(err)
 		os.Exit(exit.ExitCode())
@@ -48,6 +47,7 @@ func run(ctx context.Context, args []string) error {
 	defer listener.Close()
 	go serve(ctx, listener)
 
+	//nolint:forbidigo // The image builds this file by itself, for Linux only.
 	child := exec.CommandContext(ctx, args[0], args[1:]...)
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	child.Cancel = func() error { return child.Process.Signal(syscall.SIGTERM) }
@@ -63,7 +63,7 @@ func checkHealth(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		return err
 	}

@@ -23,7 +23,7 @@
         "@codemirror/state": "^6.6.0",
         "@codemirror/view": "^6.43.0",
         "@effect/platform-browser": "4.1.1",
-        "@kenn-io/kata-ui": "github:kenn-io/kata#v0.27.0",
+        "@kenn-io/kata-ui": "github:kenn-io/kata#v0.28.0",
         "@kenn-io/kit-ui": "github:kenn-io/kit-ui#d5b121b1faee63029d160f5004f2e4b8839aaafc",
         "@lucide/svelte": "1.66.0",
         "@modelcontextprotocol/ext-apps": "2.0.4",
@@ -265,7 +265,7 @@
 
     "@kenn-forge/github-app-ui": ["@kenn-forge/github-app-ui@workspace:packages/github-app-ui"],
 
-    "@kenn-io/kata-ui": ["kata@github:kenn-io/kata#b1adbd1", {}, "kenn-io-kata-b1adbd1", "sha512-JqJHV6/1J9LGBN/Ta/HoFncs0TK7oCPipn6zzlj93GtqPacx+gTUoAIFnafarUdH9I4JlrCW+teQGsnkZfghfg=="],
+    "@kenn-io/kata-ui": ["kata@github:kenn-io/kata#a9ed24a", {}, "kenn-io-kata-a9ed24a", "sha512-03LYjTWZVhtfjrZ9NB60F8zX8QyMVvi3IcufhCLNlGyU0bvI6sWWenxd1T2FC+AMcz1kiLgTjayyBeTwxQ2Ucw=="],
 
     "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#d5b121b", { "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-d5b121b", "sha512-FQM9fw0ep132LV4qLZkUDJRj1bqcZAH2yAUDjx32qUu8SNPAo0E2+XZJ5I636pL8PezZE9IoZvhANyqsUDpuQA=="],
 

@@ -29,6 +29,7 @@ type setPullLabelsInput struct {
 func (s *Handler) writePullLabels(
 	ctx context.Context,
 	input *setPullLabelsInput,
+	checkCatalog []string,
 ) (*setLabelsOutput, error) {
 	repo, mr, names, err := s.resolveRequestedLabelNames(
 		ctx,
@@ -37,7 +38,7 @@ func (s *Handler) writePullLabels(
 		input.Owner,
 		input.Name,
 		input.Number,
-		input.Body.LabelNames(),
+		input.Body.LabelNames(), checkCatalog,
 	)
 	if err != nil {
 		return nil, err
@@ -81,7 +82,7 @@ func (s *Handler) resolveRequestedLabelNames(
 	owner string,
 	name string,
 	number int,
-	names []string,
+	names, checkCatalog []string,
 ) (*db.Repo, *db.MergeRequest, []string, error) {
 	repo, err := s.lookupRepoByProviderRoute(ctx, provider, platformHost, owner, name)
 	if err != nil {
@@ -130,6 +131,15 @@ func (s *Handler) resolveRequestedLabelNames(
 				"body.labels", fmt.Sprintf("duplicate label %q", labelName),
 			)
 		}
+		seen[labelName] = struct{}{}
+		resolved = append(resolved, labelName)
+	}
+	// PATCH carries forward provider labels that may not be in the catalog yet.
+	for _, raw := range checkCatalog {
+		labelName := strings.TrimSpace(raw)
+		if labelName == "" {
+			continue
+		}
 		if _, ok := catalogByName[labelName]; !ok {
 			return nil, nil, nil, httpapi.NewProblem(
 				http.StatusBadRequest,
@@ -138,8 +148,6 @@ func (s *Handler) resolveRequestedLabelNames(
 				map[string]any{"field": "body.labels", "label": labelName},
 			)
 		}
-		seen[labelName] = struct{}{}
-		resolved = append(resolved, labelName)
 	}
 	return repo.Row(), mr, resolved, nil
 }

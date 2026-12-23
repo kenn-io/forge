@@ -202,10 +202,10 @@ func (s *Handler) requireVisibleIssue(
 
 // writeIssueLabels replaces an issue's labels. Callers hold the item's labels
 // lock.
-func (s *Handler) writeIssueLabels(ctx context.Context, input *setIssueLabelsInput) (*setLabelsOutput, error) {
+func (s *Handler) writeIssueLabels(ctx context.Context, input *setIssueLabelsInput, checkCatalog []string) (*setLabelsOutput, error) {
 	repo, issue, names, err := s.resolveRequestedLabelNames(
 		ctx, input.Provider, input.PlatformHost, input.Owner, input.Name,
-		input.Number, input.Body.LabelNames(),
+		input.Number, input.Body.LabelNames(), checkCatalog,
 	)
 	if err != nil {
 		return nil, err
@@ -238,7 +238,7 @@ func (s *Handler) resolveRequestedLabelNames(
 	ctx context.Context,
 	provider, platformHost, owner, name string,
 	number int,
-	names []string,
+	names, checkCatalog []string,
 ) (*db.Repo, *db.Issue, []string, error) {
 	repo, err := s.resolver.LookupRoute(ctx, provider, platformHost, owner, name)
 	if err != nil {
@@ -283,6 +283,15 @@ func (s *Handler) resolveRequestedLabelNames(
 		if _, ok := seen[label]; ok {
 			return nil, nil, nil, httpapi.Validation("body.labels", fmt.Sprintf("duplicate label %q", label))
 		}
+		seen[label] = struct{}{}
+		resolved = append(resolved, label)
+	}
+	// PATCH carries forward provider labels that may not be in the catalog yet.
+	for _, raw := range checkCatalog {
+		label := strings.TrimSpace(raw)
+		if label == "" {
+			continue
+		}
 		if _, ok := catalogByName[label]; !ok {
 			return nil, nil, nil, httpapi.NewProblem(
 				http.StatusBadRequest, httpapi.CodeValidationError,
@@ -290,8 +299,6 @@ func (s *Handler) resolveRequestedLabelNames(
 				map[string]any{"field": "body.labels", "label": label},
 			)
 		}
-		seen[label] = struct{}{}
-		resolved = append(resolved, label)
 	}
 	return repo.Row(), issue, resolved, nil
 }

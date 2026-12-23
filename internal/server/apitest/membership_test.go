@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
@@ -69,6 +70,42 @@ func TestAPIUpdateIssueLabelsKeepsLabelsTheRequestDoesNotMention(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(issue)
 	assert.ElementsMatch([]string{"triage", "bug"}, labelNamesOf(issue.Labels))
+}
+
+func TestAPIUpdateLabelsKeepsUncataloguedProviderLabels(t *testing.T) {
+	for _, path := range []string{"/api/v1/pulls/github/acme/widget/1/labels", "/api/v1/issues/github/acme/widget/7/labels"} {
+		for _, tc := range []struct {
+			name   string
+			change membershipChange
+			want   []string
+		}{
+			{"add", membershipChange{[]string{" triage "}, []string{}}, []string{"urgent", "bug", "triage"}},
+			{"remove", membershipChange{[]string{}, []string{"bug"}}, []string{"urgent"}},
+			{"clear", membershipChange{[]string{}, []string{"bug", "triage"}}, []string{"urgent"}},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				serverfake.RunParallelServerTest(t)
+				srv, database, client, _ := setupLabelTestServer(t)
+				repoID := seedPR(t, database, "acme", "widget", 1)
+				seedIssue(t, database, "acme", "widget", 7, "open")
+				require.NoError(t, database.ReplaceRepoLabelCatalog(t.Context(), repoID, []db.Label{{Name: "bug"}, {Name: "triage"}}, time.Now().UTC()))
+				urgent := &gh.Label{Name: "urgent"}
+				client.Labels["acme/widget"] = append(client.Labels["acme/widget"], urgent)
+				labels := []*gh.Label{urgent, {Name: "bug"}}
+				if tc.name == "clear" {
+					labels = append(labels, &gh.Label{Name: "triage"})
+				}
+				client.PRs["acme/widget"][0].Labels = labels
+				client.Issues["acme/widget"][0].Labels = labels
+
+				rr := doLabelAPIRequest(t, srv, http.MethodPatch, path, tc.change)
+				require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+				var body labelAPIResponse
+				require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+				assert.ElementsMatch(t, tc.want, labelNamesOf(body.Labels))
+			})
+		}
+	}
 }
 
 func TestAPIUpdatePullLabelsAcceptsLabelsThatShareAName(t *testing.T) {

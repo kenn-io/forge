@@ -114,6 +114,7 @@ func insertMergedPR(t *testing.T, ctx context.Context, d *db.DB, repoID int64, n
 func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
 	t.Parallel()
 	pushMain := func(t *testing.T, dir string) string {
+		t.Helper()
 		gitRun(t, dir, "commit", "--allow-empty", "-m", "pushed later")
 		return gitRun(t, dir, "rev-parse", "HEAD")
 	}
@@ -130,6 +131,7 @@ func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
 		}},
 		// The clone already has the commit from another branch, but its pull ref is old.
 		"merged pull request": {func(t *testing.T, dir string) string {
+			t.Helper()
 			sha := gitRun(t, dir, "rev-parse", "other")
 			gitRun(t, dir, "update-ref", "refs/pull/1/head", sha)
 			return sha

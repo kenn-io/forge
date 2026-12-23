@@ -93,7 +93,7 @@ export function createWorkspaceItemSearchStore(runtime: AppRuntime) {
       const fields = [
         `#${item.Number} ${item.Title}`,
         `${item.Author} ${authorName(item, item.repo)}`,
-        "AuthorAccountID" in item ? item.AuthorAccountID ?? "" : "",
+        "AuthorAccountID" in item ? (item.AuthorAccountID ?? "") : "",
         item.repo.repo_path,
         item.repo.owner,
         item.repo.name,

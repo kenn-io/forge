@@ -565,7 +565,7 @@ func (s *Handler) listPullsRouteCore(
 		if wl == nil {
 			wl = []worktreeLinkResponse{}
 		}
-		responseMR := mr
+		responseMR := pullForDisplay(rp, mr)
 		if stackConflictBlocked[mr.ID] {
 			overrideMergeableStateForStackConflict(&responseMR)
 		}
@@ -751,7 +751,7 @@ func (s *Handler) buildPullDetailResponse(
 			MergeMethod: queueTarget.MergeMethod,
 		}
 	}
-	responseMR := *mr
+	responseMR := pullForDisplay(*repo, *mr)
 	if stack != nil {
 		blockedBy := computeConflictBlockedBy(members)
 		if _, ok := blockedBy[mr.Number]; ok && mr.State == db.MergeRequestStateOpen {
@@ -788,6 +788,14 @@ func (s *Handler) buildPullDetailResponse(
 	}
 
 	return resp, nil
+}
+
+func pullForDisplay(repo db.Repo, mr db.MergeRequest) db.MergeRequest {
+	// Keep the stored UUID for viewer checks and reviewer actions.
+	if repo.Platform == string(platform.KindBitbucket) && repo.PlatformHost == platform.DefaultBitbucketHost && mr.AuthorDisplayName != "" {
+		mr.Author = mr.AuthorDisplayName
+	}
+	return mr
 }
 
 func classifyHeadRepoKind(repo db.Repo, mr db.MergeRequest) HeadRepoKind {

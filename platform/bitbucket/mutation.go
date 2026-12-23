@@ -212,7 +212,7 @@ func (c *Client) ApproveMergeRequest(ctx context.Context, ref platform.RepoRef, 
 		}
 	}
 	id := "approval:" + approval.User.UUID + ":" + approval.ParticipatedOn.Format(time.RFC3339Nano)
-	return platform.MergeRequestEvent{Repo: ref, MergeRequestNumber: number, PlatformExternalID: id, DedupeKey: id, EventType: "review", Author: approval.User.UUID, Summary: "approved", CreatedAt: approval.ParticipatedOn.UTC()}, nil
+	return platform.MergeRequestEvent{Repo: ref, MergeRequestNumber: number, PlatformExternalID: id, DedupeKey: id, EventType: "review", Author: approval.User.label(), Summary: "approved", CreatedAt: approval.ParticipatedOn.UTC()}, nil
 }
 
 func (c *Client) RequestChanges(ctx context.Context, ref platform.RepoRef, number int, body, expectedSHA string) error {

@@ -53,6 +53,9 @@ func titleContainsCondition(column, raw string) (string, []any) {
 	return "(" + strings.Join(parts, " AND ") + ")", args
 }
 
+const pullAuthor = `CASE WHEN r.platform = 'bitbucket' AND r.platform_host = 'bitbucket.org'
+		THEN COALESCE(NULLIF(p.author_display_name, ''), p.author) ELSE p.author END`
+
 // listSearchCondition returns a SQL condition and args for a free-text search.
 // Unquoted whitespace-separated terms are ANDed; negated terms (see
 // ParseSearchQuery) must match none of the searched fields. Within each term,
@@ -75,7 +78,15 @@ func listSearchCondition(alias, search string) (string, []any) {
 		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
 	argsPerTerm := 5
-	if itemLabels != "" {
+	if alias == "p" {
+		termCondition += " OR (r.platform = 'bitbucket' AND r.platform_host = 'bitbucket.org' AND p.author_display_name LIKE ?)"
+		argsPerTerm++
+	}
+	if alias == "i" {
+		termCondition += " OR (r.platform = 'bitbucket' AND r.platform_host = 'bitbucket.org' AND i.assignees_json LIKE ?)"
+		argsPerTerm++
+	}
+	if labelCondition != "" {
 		argsPerTerm++
 	}
 	termCondition := func(contains textContains) string {

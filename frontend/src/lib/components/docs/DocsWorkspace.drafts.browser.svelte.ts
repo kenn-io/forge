@@ -317,7 +317,7 @@ describe("docs drafts (browser)", () => {
     await type("First. ");
     await button("Save").click();
     await expect.element(button("Edit")).toBeEnabled();
-    expect(await backend.readFile("notes", "README.md")).toBe("First. Notes\n body.\n\n");
+    expect(await readText(backend, "notes", "README.md")).toBe("First. Notes\n body.\n\n");
   });
 
   it("keeps Windows line endings after edits and recognizes a reverted draft", async () => {
@@ -329,7 +329,7 @@ describe("docs drafts (browser)", () => {
     await type("First.{Enter}");
     await button("Save").click();
     await expect.element(button("Edit")).toBeEnabled();
-    expect(await backend.readFile("notes", "README.md")).toBe("First.\r\nNotes body.\r\n");
+    expect(await readText(backend, "notes", "README.md")).toBe("First.\r\nNotes body.\r\n");
   });
 
   it("closes the editor after saving an untouched file with Windows line endings", async () => {
@@ -339,7 +339,7 @@ describe("docs drafts (browser)", () => {
     await type("{ControlOrMeta>}s{/ControlOrMeta}");
 
     await expect.element(button("Edit")).toBeEnabled();
-    expect(await backend.readFile("notes", "README.md")).toBe("Notes body.\r\n");
+    expect(await readText(backend, "notes", "README.md")).toBe("Notes body.\r\n");
   });
 
   it("holds a draft through a folder switch and saves it to its own file", async () => {

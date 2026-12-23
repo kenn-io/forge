@@ -952,10 +952,10 @@
   function saveEdit(key: string | undefined, text: string, stored: string | undefined, save: () => Promise<void>) {
     const other = stored === text ? undefined : readPRDraft(key);
     writePRDraft(key, text);
-    return sendPRDraft(key, async () => {
+    return sendPRDraft(key, () => {
       // Sending takes this tab's text. Put the other tab's edit back immediately.
       if (other !== undefined) writePRDraft(key, other);
-      await save();
+      return save();
     });
   }
 

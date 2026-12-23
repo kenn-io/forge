@@ -635,29 +635,22 @@ describe("estimatedDiffHeight", () => {
     return { ...makeFile("src/a.ts", "+x"), hunks };
   }
 
-  it("counts every line in unified view and the longer side of each change in split view", () => {
-    const file = withHunks([hunk(1, 4, ["context", "delete", "delete", "add", "context", "add"])]);
+  it("reserves a row per drawn line and hunk separator, and nothing without hunks", () => {
+    // Every line counts in unified view; split view counts the longer side of each change.
+    const mixed = withHunks([hunk(1, 4, ["context", "delete", "delete", "add", "context", "add"])]);
+    expect(estimatedDiffHeight(mixed, "unified")).toBe(8 + 6 * 20 + 8);
+    expect(estimatedDiffHeight(mixed, "split")).toBe(8 + 5 * 20 + 8);
 
-    expect(estimatedDiffHeight(file, "unified")).toBe(8 + 6 * 20 + 8);
-    expect(estimatedDiffHeight(file, "split")).toBe(8 + 5 * 20 + 8);
-  });
-
-  it("counts the rows marking a missing final newline", () => {
+    // Rows marking a missing final newline count too.
     const changed = hunk(1, 1, ["delete", "add"]);
     changed.lines = changed.lines.map((line) => ({ ...line, no_newline: true }));
-    const file = withHunks([changed]);
+    expect(estimatedDiffHeight(withHunks([changed]), "unified")).toBe(8 + 4 * 20 + 8);
+    expect(estimatedDiffHeight(withHunks([changed]), "split")).toBe(8 + 2 * 20 + 8);
 
-    expect(estimatedDiffHeight(file, "unified")).toBe(8 + 4 * 20 + 8);
-    expect(estimatedDiffHeight(file, "split")).toBe(8 + 2 * 20 + 8);
-  });
+    // Each hunk that hides lines gets a separator before it.
+    const gapped = withHunks([hunk(10, 1, ["context"]), hunk(11, 1, ["context"]), hunk(30, 1, ["context"])]);
+    expect(estimatedDiffHeight(gapped, "unified")).toBe(8 + 40 + 3 * 20 + 48 + 8);
 
-  it("adds a separator before each hunk that hides lines", () => {
-    const file = withHunks([hunk(10, 1, ["context"]), hunk(11, 1, ["context"]), hunk(30, 1, ["context"])]);
-
-    expect(estimatedDiffHeight(file, "unified")).toBe(8 + 40 + 3 * 20 + 48 + 8);
-  });
-
-  it("reserves nothing for a file without hunks", () => {
     expect(estimatedDiffHeight(withHunks([]), "unified")).toBe(0);
   });
 });

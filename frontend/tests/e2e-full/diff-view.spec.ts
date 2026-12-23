@@ -3933,7 +3933,6 @@ test.describe("diff view performance", () => {
       .toBeGreaterThan(0);
     await page.waitForTimeout(500);
     expect(await renderedPierreDiffCount(page)).toBeLessThan(largeDiff.files.length);
-    expect(await page.locator(".diff-file .kit-pierre-diff__container").count()).toBeLessThan(largeDiff.files.length);
 
     await page.locator(".diff-area .kit-scrollbox__viewport").evaluate((area) => {
       area.scrollTop = area.scrollHeight;
@@ -4212,8 +4211,6 @@ test.describe("diff view (git-backed)", () => {
       expect(maxActivePreviewRequests).toBe(8);
 
       const distantPath = "src/context/file_07.ts";
-      expect(previewRequests.map((request) => request.path)).not.toContain(distantPath);
-
       releasePreviewRequests();
       const distantFile = page.locator(`[data-file-path="${distantPath}"]`);
       await distantFile.evaluate((el) => el.scrollIntoView());

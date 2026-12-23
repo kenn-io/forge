@@ -751,76 +751,6 @@ describe("DiffView", () => {
     }
   });
 
-  it("jumps to a draft comment on a file that is not drawn yet", async () => {
-    const focused: HTMLElement[] = [];
-    const originalFocus = HTMLElement.prototype.focus;
-    const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
-    HTMLElement.prototype.focus = function () {
-      focused.push(this);
-    };
-    Element.prototype.getBoundingClientRect = function () {
-      return new DOMRect(0, 100, 500, 400);
-    };
-
-    try {
-      const files = [makeFile("a.ts"), makeFileWithLine("b.ts", 2)];
-      const result: DiffResult = { stale: false, whitespace_only_count: 0, files };
-      runtime = makeAppRuntime();
-      const store = createDiffStore({ runtime });
-      const requestScrollToLine = vi.fn(store.requestScrollToLine);
-      const diff = makeDiffStore({
-        getDiff: () => result,
-        getVisibleDiffFiles: () => files,
-        getScrollTarget: store.getScrollTarget,
-        requestScrollToLine,
-        consumeScrollTarget: store.consumeScrollTarget,
-        clearScrolling: store.clearScrolling,
-        isScrolling: store.isScrolling,
-      });
-      const comment = {
-        id: "draft-1",
-        body: "Draft note",
-        path: "b.ts",
-        side: "right",
-        line: 2,
-        line_type: "context",
-      };
-      const diffReviewDraft = {
-        getComments: () => [comment],
-        getDraft: () => null,
-        getWarning: () => null,
-        getError: () => null,
-        isSubmitting: () => false,
-        hasPendingCommentEdits: () => false,
-        setCommentEditState: vi.fn(),
-        setContext: vi.fn(),
-        clear: vi.fn(),
-      };
-
-      const { container } = renderDiffView(
-        diff,
-        { reviewDraftMutation: true, supportedReviewActions: ["comment"], diffHeadSHA: "head" },
-        { diffReviewDraft },
-      );
-      await fireEvent.click(screen.getByRole("button", { name: "b.ts:2" }));
-
-      expect(requestScrollToLine).toHaveBeenCalledWith("b.ts", 2, "right", "draft-1");
-
-      const commentEl = document.createElement("div");
-      commentEl.dataset.draftCommentId = "draft-1";
-      commentEl.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
-      container.querySelector('[data-file-path="b.ts"]')!.append(commentEl);
-
-      await waitFor(() => {
-        expect(store.getScrollTarget()).toBeNull();
-      });
-      expect(focused.at(-1)).toBe(commentEl);
-    } finally {
-      HTMLElement.prototype.focus = originalFocus;
-      Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
-    }
-  });
-
   describe("jumps over a draw that is not there yet", () => {
     const originalFocus = HTMLElement.prototype.focus;
     const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
@@ -885,14 +815,26 @@ describe("DiffView", () => {
       }
     }
 
-    it("replaces an older pending jump with a drawn draft comment", async () => {
+    it("jumps to a draft comment on a file that is not drawn yet", async () => {
       const { store, file, jump } = renderDraftJump(2);
+
+      await jump();
+      expect(store.getScrollTarget()).toEqual({ path: "b.ts", line: 2, side: "right", draftCommentID: "draft-1" });
+      await frames(5);
+      expect(store.getScrollTarget()).not.toBeNull();
+      expect(focused).toEqual([]);
+
       const commentEl = document.createElement("div");
       commentEl.dataset.draftCommentId = "draft-1";
       commentEl.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
       file.append(commentEl);
-      store.requestScrollToLine("a.ts", 99);
 
+      await waitFor(() => expect(store.getScrollTarget()).toBeNull());
+      expect(focused.at(-1)).toBe(commentEl);
+
+      // With the comment drawn, a new jump to it replaces an older pending one.
+      focused = [];
+      store.requestScrollToLine("a.ts", 99);
       await jump();
 
       await waitFor(() => expect(store.getScrollTarget()).toBeNull());
@@ -924,6 +866,7 @@ describe("DiffView", () => {
       const { store, jump } = renderDraftJump(line, collapsed);
 
       await jump();
+      expect(store.getScrollTarget()).toEqual({ path: "b.ts" });
       await frames(40);
 
       expect(store.getScrollTarget()).toBeNull();

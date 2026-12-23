@@ -189,6 +189,7 @@
     activity.getActivityAuthors().map((author) => ({
       name: author,
       label: activity.authorLabel(author),
+      ...(activity.authorLabel(author) === author ? {} : { meta: author.slice(1, 9) }),
     })),
   );
 

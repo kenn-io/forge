@@ -21,10 +21,10 @@ GOPATH_FIRST := $(shell go env GOPATH | sed -E 's/^([A-Za-z]:)?([^;:]*).*/\1\2/'
 ROBOREV_SRC ?= $(HOME)/code/roborev
 ROBOREV_REF ?= main
 HUMA_CHECK_VERSION := 532a5501741e6210c8d811a090771c1e77c1a691
-# golangci-lint is pinned in mise.toml and used to build ./custom-gcl with
-# the kit analyzers. check-mise fails with an install hint when mise is absent.
-GOLANGCI := mise exec -- golangci-lint
-GOLANGCI_LINT_VERSION ?= v2.13.2
+# fastgcl builds ./custom-gcl: golangci-lint with the kit analyzers and a faster
+# engine. .custom-gcl.yml pins the golangci-lint version, and each fastgcl
+# release supports exactly one, so update both together.
+FASTGCL_VERSION := v0.0.3
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
 CUSTOM_GCL := ./custom-gcl
@@ -65,7 +65,7 @@ DEV_CLONE_FRONTEND_PORT ?= 5175
 .PHONY: ensure-embed-dir ensure-tmp-dir check-air air-install build build-release install \
         rust-pty-manager rust-test vite-plus-install frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
         docs-frontmatter docs-build docs-check docs-screenshots docs-branding-check \
-        dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet check-mise lint lint-check lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
+        dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet lint lint-check lint-ci lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
         profile-workspace-switch otel-lgtm test-custom-gcl \
         frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check gh-actions-lock-install actions-lock actions-lock-check-local actions-lock-check script-tests guardrail-check race-times tidy svelte-skills svelte-skills-sync clean install-hooks help \
         dev-clone-db frontend-dev-clone-db
@@ -453,12 +453,6 @@ vet: ensure-embed-dir
 	go vet ./...
 
 # Verify mise is available for pinned repository tools.
-check-mise:
-	@if ! command -v mise >/dev/null 2>&1; then \
-		echo "mise not found. Install with: brew install mise" >&2; \
-		exit 1; \
-	fi
-
 # Render .golangci.yml from kit's canonical config plus the overlay.
 lint-config:
 	$(KENNLINT) config
@@ -468,22 +462,27 @@ lint-config-check:
 
 # Build golangci-lint with the plugins in .custom-gcl.yml. Strip repo-local
 # Git env vars so a hook-spawned build does not inherit GIT_DIR. An existing
-# binary is reused while it is newer than .custom-gcl.yml and reports
-# GOLANGCI_LINT_VERSION.
-custom-gcl: check-mise
-	@if [ -x "$(CUSTOM_GCL)" ] && [ "$(CUSTOM_GCL)" -nt .custom-gcl.yml ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in "$(GOLANGCI_LINT_VERSION)"-custom-gcl-*) exit 0;; esac; fi; \
+# binary is reused while it comes from fastgcl and is newer than
+# .custom-gcl.yml and this file, which pin all versions.
+custom-gcl:
+	@if [ -x "$(CUSTOM_GCL)" ] && [ "$(CUSTOM_GCL)" -nt .custom-gcl.yml ] && [ "$(CUSTOM_GCL)" -nt Makefile ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in *-custom-gcl-fast-*) exit 0;; esac; fi; \
 	unset_args=$$(git rev-parse --local-env-vars 2>/dev/null | sed 's/^/-u /' | tr '\n' ' '); \
 	$(DOWNLOAD_RETRY) env $$unset_args GOFLAGS=-buildvcs=false \
-	$(GOLANGCI) custom --destination . --name custom-gcl --version "$(GOLANGCI_LINT_VERSION)"
+	go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination . -name custom-gcl
 
 # Lint Go code and auto-fix where possible. Runs kit's shared policy through
 # custom-gcl (canonical golangci-lint plus kennlint analyzers).
 lint: ensure-embed-dir lint-config-check custom-gcl
 	$(GO_ANALYSIS_ENV) $(CUSTOM_GCL) run --fix ./...
 
-# Check Go lint without mutating files; used by CI and pre-push.
+# Check Go lint without mutating files; used by pre-push.
 lint-check: ensure-embed-dir lint-config-check custom-gcl lint-workflow-retries
 	$(GO_ANALYSIS_ENV) $(CUSTOM_GCL) run ./...
+
+# The same for Linux and Windows in one run, for CI. Windows lints the packages
+# that differ there and type checks the rest.
+lint-ci: ensure-embed-dir lint-config-check custom-gcl lint-workflow-retries
+	$(GO_ANALYSIS_ENV) $(CUSTOM_GCL) platforms --goos linux,windows -- ./...
 
 # Apply the v2 formatters (gofmt, gofumpt) to every file in place.
 fmt: custom-gcl

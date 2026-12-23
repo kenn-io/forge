@@ -2107,8 +2107,27 @@ describe("PullDetail pending mutations across selections", () => {
 
     expect(await screen.findByText(/The description changed since you started editing/)).toBeTruthy();
     expect(editor().value).toBe("My edit");
+    expect(getFlashes()).toEqual([]);
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Their edit", { exact: true })).toBeTruthy();
+  });
+
+  it("flashes a refused description edit when the editor is not on screen", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    view.pulls[0].merge_request.Body = "Their edit";
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+
+    await waitFor(() => expect(getFlashes()).toHaveLength(1));
   });
 
   it("does not send a restored description draft that kept no original", async () => {

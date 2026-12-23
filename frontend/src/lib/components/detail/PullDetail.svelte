@@ -1060,6 +1060,10 @@
           bodyDraft = "";
         },
         onFailure: () => reject(new Error("body save failed")),
+        // The editor's notice does, if this draft's text box is on screen.
+        explainsRefusal: () =>
+          currentPR()?.Body !== expectedBody &&
+          [...document.querySelectorAll<HTMLElement>("[data-body-draft]")].some((el) => el.dataset.bodyDraft === key),
         onSettled: () => {
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
           savingBody = false;
@@ -4118,6 +4122,7 @@
             <!-- svelte-ignore a11y_autofocus -->
             <textarea
               class="body-edit-textarea"
+              data-body-draft={visible ? prDraftKey(mutationRef, number, "body") : undefined}
               bind:value={bodyDraft}
               oninput={(event) => {
                 if (bodyBase !== undefined) writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);

@@ -2328,7 +2328,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to update pull request");
-        showFlash(message, { tone: "danger" });
+        const explained = failure._tag === "MutationNeedsReview" && callbacks.explainsRefusal?.() === true;
+        if (!explained) showFlash(message, { tone: "danger" });
         invokeMutationFailure(callbacks.onFailure, message);
       },
     });

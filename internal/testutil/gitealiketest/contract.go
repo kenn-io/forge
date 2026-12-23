@@ -811,6 +811,8 @@ func Run(t *testing.T, adapter Adapter) {
 						{"id":11,"name":"bug","color":"d73a4a"},
 						{"id":12,"name":"triage","color":"fbca04"}
 					]`))
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/acme/widget/issues/7":
+					_, _ = w.Write([]byte(`{"id":1,"number":7,"labels":[{"id":11,"name":"bug"}]}`))
 				case r.Method == http.MethodPut && r.URL.Path == "/api/v1/repos/acme/widget/issues/7/labels":
 					assert.NoError(t, json.UnmarshalRead(r.Body, &putBody))
 					_, _ = w.Write([]byte(`[{"id":12,"name":"triage","color":"fbca04"}]`))

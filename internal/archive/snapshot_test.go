@@ -184,12 +184,15 @@ func TestSnapshotExportsOwnershipAndActivity(t *testing.T) {
 	})
 	require.NoError(err)
 	closedAt := now.Add(-24 * time.Hour)
-	_, err = database.UpsertIssue(t.Context(), &db.Issue{
+	issueID, err := database.UpsertIssue(t.Context(), &db.Issue{
 		RepoID: repoID, PlatformID: 4, Number: 4, Title: "Closed issue", State: "closed",
 		CreatedAt: now.Add(-time.Minute), UpdatedAt: now, LastActivityAt: lastActivity, ClosedAt: &closedAt,
 		AssigneesJSON: `["carol"]`,
 	})
 	require.NoError(err)
+	require.NoError(database.ReplaceIssueLabels(t.Context(), repoID, issueID, []db.Label{
+		{PlatformID: 12, Name: "bug", UpdatedAt: now}, {PlatformID: 50, Name: "bug", UpdatedAt: now},
+	}))
 
 	result, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
 	require.NoError(err)
@@ -213,6 +216,7 @@ func TestSnapshotExportsOwnershipAndActivity(t *testing.T) {
 
 	issue := result.Issues[0]
 	assert.Equal([]string{"carol"}, issue.Assignees)
+	assert.Equal([]string{"bug"}, issue.Labels, "two labels with one name export the name once")
 	require.NotNil(issue.LastActivityAt)
 	assert.True(lastActivity.Equal(*issue.LastActivityAt))
 	require.NotNil(issue.ClosedAt)

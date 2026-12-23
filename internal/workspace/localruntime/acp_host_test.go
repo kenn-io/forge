@@ -348,13 +348,13 @@ func TestACPHostOutlivesForgeRebuildsButNotProtocolOrAgentChanges(t *testing.T) 
 	launchSharedACPChat(t, manager, dir, "bravo")
 	assert.Len(t, agentLogLines(t, dir, "start "), 1, "a rebuilt Forge binary keeps the running host")
 
-	// A host from a build before host protocols records none.
+	// Protocol 1 closed the connection before marking the session closing.
 	readyFiles, err := filepath.Glob(filepath.Join(dir, "state", "acp-hosts", "host-*", acpHostReadyFile))
 	require.NoError(t, err)
 	require.Len(t, readyFiles, 1)
 	ready, err := readACPHostReady(filepath.Dir(readyFiles[0]))
 	require.NoError(t, err)
-	ready.Fingerprint.HostProtocol = 0
+	ready.Fingerprint.HostProtocol = 1
 	data, err := json.Marshal(ready)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(readyFiles[0], data, 0o600))

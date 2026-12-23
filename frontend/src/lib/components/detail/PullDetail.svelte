@@ -4639,6 +4639,16 @@
     .detail-header {
       flex-wrap: wrap;
     }
+
+    .title-edit {
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .title-edit-input {
+      flex-basis: 100%;
+      min-width: 0;
+    }
   }
 
   .primary-actions-wrap {
@@ -5128,16 +5138,6 @@
 
     .sync-indicator {
       bottom: calc(100% + 2px);
-    }
-
-    .title-edit {
-      flex-wrap: wrap;
-      min-width: 0;
-    }
-
-    .title-edit-input {
-      flex-basis: 100%;
-      min-width: 0;
     }
 
     .detail-header,

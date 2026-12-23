@@ -15,6 +15,25 @@ test("phone PR title editor keeps both actions on screen", async ({ page }) => {
   await expect(page.locator(".title-edit-cancel")).toBeInViewport({ ratio: 1 });
 });
 
+test.describe("narrow desktop window", () => {
+  test.use({
+    viewport: { width: 700, height: 800 },
+    userAgent: devices["Desktop Chrome"].userAgent,
+    deviceScaleFactor: 1,
+    isMobile: false,
+    hasTouch: false,
+  });
+
+  test("PR title editor keeps both actions on screen", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/pulls/github/acme/widgets/42");
+    await page.locator(".edit-title-btn").click();
+
+    await expect(page.locator(".title-edit-save")).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".title-edit-cancel")).toBeInViewport({ ratio: 1 });
+  });
+});
+
 test("phone PR detail renders the primary actions as one kit action grid", async ({ page }, testInfo) => {
   await mockApi(page);
 

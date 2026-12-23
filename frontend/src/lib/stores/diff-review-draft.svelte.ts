@@ -532,6 +532,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     storeWarning = null;
     let mutationAcknowledged = false;
     let partial = false;
+    let reason: string | undefined;
     const program = Effect.gen(function* () {
       const mutations = yield* ProviderMutations;
       const commit = executeGeneratedApiRequest("POST publish pull request review draft", (client, signal) =>
@@ -550,6 +551,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         Effect.tap((response) =>
           Effect.sync(() => {
             partial = response.status === "partially_published";
+            reason = response.reason;
           }),
         ),
         Effect.asVoid,
@@ -596,6 +598,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         if (partial) {
           storeWarning =
             "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.";
+          if (reason) storeWarning += ` ${reason}`;
         }
       });
       yield* invokeMutationCallback(() => callbacks.onSuccess?.(partial));

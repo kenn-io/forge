@@ -363,6 +363,8 @@ components:
         approved_count:
           format: int64
           type: integer
+        reason:
+          type: string
         status:
           type: string
       required:

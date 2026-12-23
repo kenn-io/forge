@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -100,6 +101,11 @@ func request[T any](ctx context.Context, c *Client, method, path string, body an
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var code platform.PlatformErrorCode
+		status := resp.Status
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if reason := strings.TrimSpace(string(body)); reason != "" {
+			status += ": " + reason
+		}
 		switch resp.StatusCode {
 		case http.StatusBadRequest:
 			code = platform.ErrCodeInvalidArgument
@@ -112,9 +118,9 @@ func request[T any](ctx context.Context, c *Client, method, path string, body an
 		case http.StatusTooManyRequests:
 			code = platform.ErrCodeRateLimited
 		default:
-			return result, errors.New("bitbucket data center: " + resp.Status)
+			return result, errors.New("bitbucket data center: " + status)
 		}
-		return result, &platform.Error{Code: code, Provider: c.Platform(), PlatformHost: c.host, Err: errors.New(resp.Status)}
+		return result, &platform.Error{Code: code, Provider: c.Platform(), PlatformHost: c.host, Err: errors.New(status)}
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		return result, nil

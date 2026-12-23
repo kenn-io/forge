@@ -293,7 +293,7 @@ func (p *ApiTestGitLabProvider) ResolveDiffReviewThread(
 	providerThreadID string,
 ) error {
 	p.ResolvedThreads = append(p.ResolvedThreads, providerThreadID)
-	return nil
+	return p.ResolveThreadErr
 }
 
 func (p *ApiTestGitLabProvider) UnresolveDiffReviewThread(
@@ -337,6 +337,7 @@ type ApiTestGitLabProvider struct {
 	MrFetchStarted                   chan struct{}
 	MrFetchRelease                   <-chan struct{}
 	RateLimitBuckets                 map[platform.OperationName][]platform.RateLimitBucket
+	ResolveThreadErr                 error
 	ResolvedThreads                  []string
 	UnresolvedThreads                []string
 }

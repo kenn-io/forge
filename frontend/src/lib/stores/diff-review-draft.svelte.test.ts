@@ -578,7 +578,7 @@ describe("createDiffReviewDraftStore", () => {
       GET: mockGet(draftLoad({ nativeMultilineRanges: false })),
       POST: mockPost(
         mutation({
-          data: { status: "partially_published" },
+          data: { status: "partially_published", reason: "Approval denied." },
         }),
       ),
     });
@@ -599,7 +599,7 @@ describe("createDiffReviewDraftStore", () => {
     expect(ok).toBe(true);
     expect(store.getDraft()).toBeNull();
     expect(store.getWarning()).toBe(
-      "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.",
+      "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft. Approval denied.",
     );
     expect(onPublished).toHaveBeenCalledWith(ref, 7);
   });

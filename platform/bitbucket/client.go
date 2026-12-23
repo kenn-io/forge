@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -95,6 +96,9 @@ func classify(err error) error {
 	if !ok {
 		return err
 	}
+	if reason := strings.TrimSpace(string(response.Body)); reason != "" {
+		err = fmt.Errorf("%w: %s", err, reason)
+	}
 	var code platform.PlatformErrorCode
 	switch response.StatusCode {
 	case http.StatusBadRequest:
@@ -150,7 +154,8 @@ func request[T any](ctx context.Context, c *Client, method, target string, body 
 		c.observeRate(resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return out, classify(&bitbucket.UnexpectedResponseStatusError{Status: resp.Status, StatusCode: resp.StatusCode})
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return out, classify(&bitbucket.UnexpectedResponseStatusError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body})
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		return out, nil

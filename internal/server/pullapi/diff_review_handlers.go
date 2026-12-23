@@ -678,7 +678,11 @@ func (s *Handler) publishDiffReviewDraft(
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}
-			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
+			body := ActionStatusBody{Status: "partially_published"}
+			if partialErr.Err != nil {
+				body.Reason = partialErr.Err.Error()
+			}
+			return &actionStatusOutput{Body: body}, nil
 		}
 		unknown := isOutcomeUnknown(err)
 		if errors.Is(err, platform.ErrStaleState) || unknown {

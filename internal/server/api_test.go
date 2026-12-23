@@ -2711,6 +2711,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	require.Equal("partially_published", publishStatus.Status)
+	require.Equal("approval failed", publishStatus.Reason)
 	require.Len(provider.PublishedReviews, 1)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
@@ -3513,6 +3514,11 @@ func TestAPIResolveReviewThreadPersistsProviderState(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(thread)
 	assert.False(thread.Resolved)
+
+	provider.ResolveThreadErr = errors.New("discussion is locked")
+	refused := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-threads/"+threadID+"/resolve", nil)
+	require.Equal(http.StatusBadGateway, refused.Code)
+	assert.Contains(refused.Body.String(), "update review thread on provider failed: discussion is locked")
 }
 
 func TestAPIResolveReviewThreadReturnsServerErrorForCorruptStoredThread(t *testing.T) {

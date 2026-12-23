@@ -1460,7 +1460,8 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 			var problem serverfake.RawProblemDetail
 			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 			assert.Equal("upstreamError", problem.Code)
-			assert.Equal("publish review draft on provider failed", problem.Detail)
+			assert.Contains(problem.Detail, "publish review draft on provider failed: ")
+			assert.Contains(problem.Detail, tc.message)
 			require.NotNil(problem.Details)
 			assert.Equal("github", problem.Details["provider"])
 			assert.Equal("github.com", problem.Details["platformHost"])
@@ -1817,6 +1818,7 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	assert.Equal("partially_published", publishStatus.Status)
+	assert.Contains(publishStatus.Reason, "approval failed")
 	assert.Equal([]string{"create-draft", "publish-draft", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)

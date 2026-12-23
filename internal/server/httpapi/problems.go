@@ -589,17 +589,6 @@ func ProviderCallProblemWithDetail(
 	if err == nil {
 		return nil
 	}
-	if detail == "" {
-		detail = err.Error()
-	} else if reason := err.Error(); reason != "" && !strings.Contains(detail, reason) {
-		detail += ": " + reason
-	}
-	if errors.Is(err, tokenauth.ErrMissingToken) {
-		if config.AccountConnectable(provider, host) {
-			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
-		}
-		return BadRequest(CodeBadRequest, detail, nil)
-	}
 	if errors.Is(err, platform.ErrSyncDisabled) {
 		return ServiceUnavailable(err.Error())
 	}
@@ -607,6 +596,17 @@ func ProviderCallProblemWithDetail(
 		if mapped := MapPlatformError(err); mapped != nil {
 			return mapped
 		}
+	}
+	if detail == "" {
+		detail = err.Error()
+	} else if reason := err.Error(); !strings.Contains(detail, reason) {
+		detail += ": " + reason
+	}
+	if errors.Is(err, tokenauth.ErrMissingToken) {
+		if config.AccountConnectable(provider, host) {
+			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
+		}
+		return BadRequest(CodeBadRequest, detail, nil)
 	}
 	return Upstream(detail, provider, host)
 }

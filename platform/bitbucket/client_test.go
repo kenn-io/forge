@@ -424,3 +424,12 @@ func TestCIChecksUseBuildKeyWithoutDisplayName(t *testing.T) {
 	}
 	assert.Equal(t, []string{"lint completed failure", "unit completed success", "e2e in_progress ", "Documentation completed success"}, got)
 }
+
+func TestThreadResolutionRefusal(t *testing.T) {
+	c := client(t, "token", func(*http.Request) (int, string) {
+		return http.StatusForbidden, "discussion is locked"
+	})
+	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.ErrorContains(t, err, "Forbidden: discussion is locked")
+}

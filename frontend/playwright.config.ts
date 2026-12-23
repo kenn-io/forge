@@ -19,6 +19,9 @@ function ciWorkers(): number | undefined {
 }
 
 const workers = ciWorkers();
+// Keep out of frontend/dist: the full end-to-end suite embeds it as it is and needs its
+// compressed files.
+const mockedDist = "node_modules/.mocked-e2e-dist";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -45,7 +48,7 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   webServer: {
-    command: `node ../node_modules/vite-plus/bin/vp build --logLevel warn && node ../node_modules/vite-plus/bin/vp preview --host ${host} --port ${port} --strictPort`,
+    command: `node ../node_modules/vite-plus/bin/vp build --outDir ${mockedDist} --logLevel warn && node ../node_modules/vite-plus/bin/vp preview --outDir ${mockedDist} --host ${host} --port ${port} --strictPort`,
     env: { KENN_FORGE_UNCOMPRESSED_PREVIEW: "1" },
     url: baseURL,
     reuseExistingServer: e2eReuseExistingServer(),

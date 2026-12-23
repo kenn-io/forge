@@ -146,8 +146,8 @@ func TestACPSteerAcceptedBeforeACrashRunsAfterRestore(t *testing.T) {
 // A steer the agent took leaves the steers in the update that records it, so
 // a later restore does not queue it again.
 func TestACPSteerTheAgentTookLeavesTheSteers(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_STEERING", "1")
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_STEERING": "1"})
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))
 	require.True(t, c.state().SteeringSupported)
 
@@ -225,8 +225,8 @@ func TestACPPromptIsNotWrittenWhenSendingCannotBePersisted(t *testing.T) {
 }
 
 func TestACPTurnRecordsFollowEachTurn(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_STEERING", "1")
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_STEERING": "1"})
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "hello", ID: "first"}))
 	turns := c.awaitIdle().Turns
 	require.Len(t, turns, 1)

@@ -439,11 +439,10 @@ func TestACPStdioHelper(t *testing.T) {
 }
 
 func TestACPWorkspaceConversation(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Label: "Chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
+	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Label: "Chat", Protocol: "acp", Env: acpFixtureEnv("", nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
 	manager := newACPTestManager(t, Options{Targets: targets})
 	cwd, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -508,11 +507,10 @@ func TestACPWorkspaceConversation(t *testing.T) {
 // The owner is the durable reporter: activity must follow the ACP turn
 // signals without any hook, and questions must block the turn until answered.
 func TestACPReportsActivityCommandsAndElicitation(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Label: "Chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
+	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Label: "Chat", Protocol: "acp", Env: acpFixtureEnv("", nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
 	activityDir := t.TempDir()
 	manager := newACPTestManager(t, Options{Targets: targets, AgentActivityDir: activityDir})
 	activity := agentactivity.NewStore(activityDir)
@@ -767,11 +765,10 @@ func requireACPTakeoverDrainsQueue(t *testing.T, agent *ACP, snapshot func() ACP
 }
 
 func TestACPMarksSubagentToolCalls(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Label: "Chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
+	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Label: "Chat", Protocol: "acp", Env: acpFixtureEnv("", nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
 	manager := newACPTestManager(t, Options{Targets: targets})
 	cwd, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -1121,13 +1118,11 @@ func TestACPStopTrustsWaiterWhenKillFails(t *testing.T) {
 }
 
 func TestACPReportsNaturalExitCode(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_EXIT_ON_PROMPT", "7")
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	exits := make(chan SessionInfo, 1)
-	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
+	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv("", map[string]string{"KENN_FORGE_ACP_EXIT_ON_PROMPT": "7"}), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
 	manager := newACPTestManager(t, Options{Targets: targets, OnSessionExit: func(info SessionInfo) { exits <- info }})
 	info, err := manager.Launch(t.Context(), "workspace", t.TempDir(), "chat")
 	require.NoError(t, err)
@@ -1146,14 +1141,12 @@ func TestACPReportsNaturalExitCode(t *testing.T) {
 }
 
 func TestACPRestoresOptionsIntroducedBySavedModel(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_MODEL_DEPENDENT", "1")
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	preferences := filepath.Join(t.TempDir(), "preferences.json")
 	require.NoError(t, os.WriteFile(preferences, []byte(`{"chat":{"model":"deep","effort":"high"}}`), 0o600))
-	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
+	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv("", map[string]string{"KENN_FORGE_ACP_MODEL_DEPENDENT": "1"}), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
 	manager := newACPTestManager(t, Options{Targets: targets, ACPPreferencesPath: preferences})
 	info, err := manager.Launch(t.Context(), "workspace", t.TempDir(), "chat")
 	require.NoError(t, err)
@@ -1194,15 +1187,13 @@ func TestACPConcurrentSessionsMergeRememberedOptions(t *testing.T) {
 }
 
 func TestACPLaunchOptionsApplyToTheirChatOnly(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_MODEL_DEPENDENT", "1")
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	preferences := filepath.Join(t.TempDir(), "preferences.json")
 	remembered := []byte(`{"chat":{"model":"fast"}}`)
 	require.NoError(t, os.WriteFile(preferences, remembered, 0o600))
-	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
+	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv("", map[string]string{"KENN_FORGE_ACP_MODEL_DEPENDENT": "1"}), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
 	manager := newACPTestManager(t, Options{Targets: targets, ACPPreferencesPath: preferences})
 
 	// Effort exists only once the deep model is chosen, so it applies after the model.
@@ -1225,11 +1216,10 @@ func TestACPLaunchOptionsApplyToTheirChatOnly(t *testing.T) {
 }
 
 func TestACPLaunchOptionTheAgentDoesNotOfferIsNoted(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
+	targets := ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv("", nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)
 	manager := newACPTestManager(t, Options{Targets: targets, ACPPreferencesPath: filepath.Join(t.TempDir(), "preferences.json")})
 
 	info, err := manager.LaunchWithInitialMessage(t.Context(), "workspace", t.TempDir(), "chat", "", map[string]string{"model": "retired", "effort": "high"})
@@ -1315,10 +1305,14 @@ func acpOptionValue(t *testing.T, agent interface{ Snapshot() ([]byte, error) },
 }
 
 func TestACPOwnerHelper(t *testing.T) {
-	if os.Getenv("KENN_FORGE_ACP_OWNER_FIXTURE") != "1" {
+	if !helperInvocation("^TestACPOwnerHelper$") {
 		return
 	}
-	if fixtureDir := os.Getenv("KENN_FORGE_ACP_CONTINUE_DIR"); fixtureDir != "" {
+	fixtureDir := os.Getenv("KENN_FORGE_ACP_CONTINUE_DIR")
+	if len(os.Args) == 5 {
+		fixtureDir = os.Args[3]
+	}
+	if fixtureDir != "" {
 		_ = os.WriteFile(filepath.Join(fixtureDir, "owner-pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
 	ctx, cancel := signal.NotifyContext(t.Context(), syscall.SIGTERM)
@@ -1331,9 +1325,18 @@ func TestACPOwnerHelper(t *testing.T) {
 	os.Exit(0)
 }
 
+func acpFixtureEnv(dir string, env map[string]string) map[string]string {
+	if env == nil {
+		env = make(map[string]string)
+	}
+	env["KENN_FORGE_LOCALRUNTIME_HELPER"] = "1"
+	env["KENN_FORGE_ACP_FIXTURE"] = "1"
+	env["KENN_FORGE_ACP_CONTINUE_DIR"] = dir
+	return env
+}
+
 func newACPTestManager(t *testing.T, options Options, fixtures ...*TmuxRuntimeFixture) *Manager {
 	t.Helper()
-	t.Setenv("KENN_FORGE_ACP_OWNER_FIXTURE", "1")
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	if options.ACPSessionsDir == "" {
@@ -1352,6 +1355,9 @@ func newACPTestManager(t *testing.T, options Options, fixtures ...*TmuxRuntimeFi
 	// server. ACP tests must select a private server explicitly or use ptyowner.
 	options.Targets = slices.Clone(options.Targets)
 	for i := range options.Targets {
+		if dir := options.Targets[i].Env["KENN_FORGE_ACP_CONTINUE_DIR"]; dir != "" {
+			options.ACPOwnerCommand = append(options.ACPOwnerCommand, dir)
+		}
 		if options.Targets[i].Kind == LaunchTargetShell && len(command) == 0 {
 			options.Targets[i].Available = false
 		}

@@ -195,7 +195,8 @@ func TestACPClaimAfterTakeoverNeedsTheCurrentGeneration(t *testing.T) {
 // The owner RPC carries every supervision failure as a code, and the claim
 // and the queue's senders survive a replacement owner through session.json.
 func TestACPSupervisionThroughTheOwner(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "running"}))
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "hello", ID: "queued"}))
 
@@ -347,8 +348,8 @@ func TestACPSuperviseLeavesARunningTurnToItsSender(t *testing.T) {
 // reload the saved session: it continues in a new session like any person's
 // chat, instead of refusing every start.
 func TestACPTakenOverChatContinuesWhenTheAgentCannotReload(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_NO_LOAD", "1")
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_NO_LOAD": "1"})
 	require.NoError(t, c.chat.Prompt("earlier", ACPSender{Kind: ACPSenderUser}))
 	c.awaitIdle()
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))

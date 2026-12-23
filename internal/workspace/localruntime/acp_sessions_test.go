@@ -15,12 +15,9 @@ import (
 
 // newACPSessionsTestManager runs the ACP fixture as the "chat" target, logging
 // the sessions it creates or loads under the returned directory.
-func newACPSessionsTestManager(t *testing.T) (*Manager, string) {
+func newACPSessionsTestManager(t *testing.T, env map[string]string) (*Manager, string) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
@@ -28,7 +25,7 @@ func newACPSessionsTestManager(t *testing.T) (*Manager, string) {
 		ACPSessionsDir:  filepath.Join(dir, "acp"),
 		ParkedDir:       filepath.Join(dir, "parked"),
 		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
-		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
+		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, env), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
 	}
 	return newACPTestManager(t, options), dir
 }
@@ -44,8 +41,8 @@ func listedSessionIDs(sessions []ACPAgentSession) []string {
 // A resumed session opens as a chat whose transcript is the agent's history,
 // and it leaves the list while a chat holds it.
 func TestACPResumesAListedSessionWithItsHistory(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_LIST", "1")
-	manager, dir := newACPSessionsTestManager(t)
+	t.Parallel()
+	manager, dir := newACPSessionsTestManager(t, map[string]string{"KENN_FORGE_ACP_LIST": "1"})
 	assert := assert.New(t)
 
 	sessions, err := manager.ListACPSessions(t.Context(), "workspace", dir, "chat", ACPWorkspaceChats{})
@@ -86,9 +83,8 @@ func TestACPResumesAListedSessionWithItsHistory(t *testing.T) {
 // after its agent exited leaves its saved record behind, but the session is
 // offered again; a stored chat, such as a parked or supervised one, keeps it.
 func TestACPSessionIsHeldOnlyByChatsTheWorkspaceHas(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_LIST", "1")
-	t.Setenv("KENN_FORGE_ACP_EXIT_ON_PROMPT", "0")
-	manager, dir := newACPSessionsTestManager(t)
+	t.Parallel()
+	manager, dir := newACPSessionsTestManager(t, map[string]string{"KENN_FORGE_ACP_LIST": "1", "KENN_FORGE_ACP_EXIT_ON_PROMPT": "0"})
 	assert := assert.New(t)
 
 	info, err := manager.ResumeACPSession(t.Context(), "workspace", dir, "chat", "fixture-session", ACPWorkspaceChats{}, nil)
@@ -115,9 +111,8 @@ func TestACPSessionIsHeldOnlyByChatsTheWorkspaceHas(t *testing.T) {
 // A session the agent no longer has fails the resume instead of opening a new
 // session, and stays offered for another try.
 func TestACPResumeOfAMissingSessionFails(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_LIST", "1")
-	t.Setenv("KENN_FORGE_ACP_LOAD_NOT_FOUND", "1")
-	manager, dir := newACPSessionsTestManager(t)
+	t.Parallel()
+	manager, dir := newACPSessionsTestManager(t, map[string]string{"KENN_FORGE_ACP_LIST": "1", "KENN_FORGE_ACP_LOAD_NOT_FOUND": "1"})
 
 	_, err := manager.ResumeACPSession(t.Context(), "workspace", dir, "chat", "fixture-session", ACPWorkspaceChats{}, nil)
 	require.Error(t, err)
@@ -130,6 +125,7 @@ func TestACPResumeOfAMissingSessionFails(t *testing.T) {
 }
 
 func TestACPListSessionsNeedsAnAgentThatListsAndLoads(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
@@ -138,10 +134,7 @@ func TestACPListSessionsNeedsAnAgentThatListsAndLoads(t *testing.T) {
 		{name: "no load", env: map[string]string{"KENN_FORGE_ACP_LIST": "1", "KENN_FORGE_ACP_NO_LOAD": "1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for key, value := range tc.env {
-				t.Setenv(key, value)
-			}
-			manager, dir := newACPSessionsTestManager(t)
+			manager, dir := newACPSessionsTestManager(t, tc.env)
 			_, err := manager.ListACPSessions(t.Context(), "workspace", dir, "chat", ACPWorkspaceChats{})
 			require.ErrorIs(t, err, ErrACPCannotListSessions)
 		})
@@ -157,8 +150,8 @@ func TestACPResumeNeedsAnACPTarget(t *testing.T) {
 // A chat that follows an agent running outside Forge keeps no saved record of
 // its session until Forge takes the agent over, yet it holds the session.
 func TestACPSessionAMirroredChatFollowsIsHeld(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_LIST", "1")
-	manager, dir := newACPSessionsTestManager(t)
+	t.Parallel()
+	manager, dir := newACPSessionsTestManager(t, map[string]string{"KENN_FORGE_ACP_LIST": "1"})
 	chats := ACPWorkspaceChats{Keys: []string{"mirrored-chat"}, Mirrored: []string{"fixture-session"}}
 
 	sessions, err := manager.ListACPSessions(t.Context(), "workspace", dir, "chat", chats)

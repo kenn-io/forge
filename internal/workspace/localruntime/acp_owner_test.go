@@ -152,9 +152,10 @@ func TestStopDormantACPStopsChatWhoseOwnerDied(t *testing.T) {
 }
 
 func TestACPAttachmentReadsFinalTranscriptUntilSubscribersDetach(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	c := launchRequestChat(t)
+	c := launchRequestChat(t, nil)
 	_, unsubscribe := c.chat.Subscribe()
 	t.Cleanup(unsubscribe)
 	_, unsubscribeSecond := c.chat.Subscribe()
@@ -222,8 +223,9 @@ func awaitOwnerExit(t *testing.T, owner *ptyowner.Client, session string) {
 }
 
 func TestACPStopDuringFinalDrainRemovesSavedSession(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
-	c := launchRequestChat(t)
+	c := launchRequestChat(t, nil)
 	_, unsubscribe := c.chat.Subscribe()
 	t.Cleanup(unsubscribe)
 	require.NoError(c.chat.Command(ACPCommand{Type: "prompt", Text: "remember", ID: "final-stop"}))
@@ -572,7 +574,6 @@ func TestACPReattachesAfterDaemonProcessExits(t *testing.T) {
 	}
 	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
 	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_OWNER_FIXTURE", "1")
 	t.Setenv("KENN_FORGE_ACP_DAEMON_FIXTURE", "1")
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -676,11 +677,7 @@ func TestACPDoesNotRestoreAnAgentThatExited(t *testing.T) {
 // when it returns.
 func exitedACPChat(t *testing.T, supervised bool) (*Manager, SessionInfo, ACPState, string) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_EXIT_ON_PROMPT", "7")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	exits := make(chan SessionInfo, 1)
@@ -688,7 +685,7 @@ func exitedACPChat(t *testing.T, supervised bool) (*Manager, SessionInfo, ACPSta
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir:  filepath.Join(dir, "acp"),
 		PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
-		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
+		Targets:         ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, map[string]string{"KENN_FORGE_ACP_EXIT_ON_PROMPT": "7"}), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
 		OnSessionExit:   func(info SessionInfo) { exits <- info },
 	})
 	info, err := manager.Launch(t.Context(), "workspace", dir, "chat")
@@ -750,6 +747,7 @@ func savedACPSession(t *testing.T, manager *Manager, key string) acpSavedSession
 // coordinator may restore it after its agent exits on its own, and it resumes
 // the same native session in a new agent process.
 func TestACPRestoresSupervisedChatAfterItsAgentExits(t *testing.T) {
+	t.Parallel()
 	manager, info, before, dir := exitedACPChat(t, true)
 	require.ErrorIs(t, restoreACPChat(manager, info, dir), ErrSessionUnavailable, "ordinary restoration still skips exited chats")
 
@@ -811,6 +809,7 @@ func TestACPSupervisedChatRefusesAgentThatCannotReload(t *testing.T) {
 }
 
 func TestACPRestoreSupervisedRefusesUnsupervisedChat(t *testing.T) {
+	t.Parallel()
 	manager, info, _, dir := exitedACPChat(t, false)
 	require.ErrorIs(t, manager.RestoreSupervisedACP(t.Context(), storedACPChat(info, dir)), ErrSessionUnavailable)
 	other := storedACPChat(info, dir)
@@ -847,6 +846,7 @@ func TestACPRestoreSupervisedIgnoresEarlierStartFailure(t *testing.T) {
 // The daemon keeps the stored record of a supervised chat whose agent exits,
 // so it asks the saved session whether a coordinator supervises it.
 func TestACPReportsWhetherASavedChatIsSupervised(t *testing.T) {
+	t.Parallel()
 	for _, supervised := range []bool{true, false} {
 		t.Run(fmt.Sprintf("supervised=%t", supervised), func(t *testing.T) {
 			manager, info, _, _ := exitedACPChat(t, supervised)
@@ -866,6 +866,7 @@ func TestACPReportsWhetherASavedChatIsSupervised(t *testing.T) {
 // record. Like any person's chat, its record is not kept for a coordinator's
 // restore after its agent exits.
 func TestACPTakenOverChatIsNotSupervised(t *testing.T) {
+	t.Parallel()
 	manager, info, _, dir := exitedACPChat(t, true)
 	saved := savedACPSession(t, manager, info.Key)
 	require.NotNil(t, saved.State.Supervision)

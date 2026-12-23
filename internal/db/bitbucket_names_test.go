@@ -5,6 +5,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/platform"
@@ -30,8 +31,11 @@ func TestBitbucketNames(t *testing.T) {
 	require.NoError(t, err)
 	event := IssueEvent{IssueID: issueID, EventType: "issue_comment", Author: "{cat}", DedupeKey: "comment:1", CreatedAt: baseTime()}
 	require.NoError(t, d.UpsertIssueEvents(ctx, []IssueEvent{event}))
-	event.BitbucketNames = map[string]string{"{cat}": "Cat Ruiz"}
+	event.BitbucketNames = map[string]string{"{cat}": "Cat Élodie Ruiz"}
 	require.NoError(t, d.UpsertIssueEvents(ctx, []IssueEvent{event}))
+	matches, err := d.ListActivity(ctx, ListActivityOpts{Search: "Élodie", Limit: 10})
+	require.NoError(t, err)
+	assert.Len(t, matches, 1)
 	for term, count := range map[string]int{"Bob": 2, "Cat": 1, "Ann": 1, "[": 0} {
 		rows, err := d.ListIssues(ctx, ListIssuesOpts{Search: term, Limit: 10})
 		require.NoError(t, err)
@@ -58,7 +62,7 @@ func TestBitbucketNames(t *testing.T) {
 	items, err := d.ListActivity(ctx, ListActivityOpts{Author: "{one}", Search: "Cat", Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-	require.Equal(t, "Cat Ruiz", items[0].Author)
+	require.Equal(t, "Cat Élodie Ruiz", items[0].Author)
 	require.Equal(t, "Bob Stone", items[0].ItemAuthor)
 	subjects, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Author: "{one}", Search: "Bob", Limit: 10})
 	require.NoError(t, err)
@@ -78,11 +82,20 @@ func TestBitbucketNames(t *testing.T) {
 	ws, err := d.GetWorkspaceSummary(ctx, "ws")
 	require.NoError(t, err)
 	require.NotNil(t, ws.ItemAuthor)
-	require.Equal(t, "{one}", *ws.ItemAuthor)
+	assert.Equal(t, "Bob Stone", *ws.ItemAuthor)
 
 	mr := testMR(id, 3, withMRAuthor("{two}"))
 	_, err = d.UpsertMergeRequest(ctx, mr)
 	require.NoError(t, err)
+	require.NoError(t, d.InsertWorkspace(ctx, &Workspace{
+		ID: "pr", Platform: "bitbucket", PlatformHost: "bitbucket.org", RepoOwner: "team", RepoName: "widgets",
+		ItemType: WorkspaceItemTypePullRequest, ItemNumber: 3, ItemKey: "3", GitHeadRef: "pr",
+		WorktreePath: "/tmp/pr", TmuxSession: "pr", Status: "ready",
+	}))
+	pr, err := d.GetWorkspaceSummary(ctx, "pr")
+	require.NoError(t, err)
+	require.NotNil(t, pr.ItemAuthor)
+	assert.Equal(t, "Bob Stone", *pr.ItemAuthor)
 	mr.UpdatedAt = mr.UpdatedAt.Add(-time.Hour)
 	mr.BitbucketNames = map[string]string{"{two}": "Old PR author"}
 	_, err = d.UpsertMergeRequest(ctx, mr)

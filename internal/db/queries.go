@@ -6497,7 +6497,7 @@ func (d *DB) DeleteWorkspace(
 
 // workspaceSummaryColumns is the SELECT list shared by
 // ListWorkspaceSummaries and GetWorkspaceSummary.
-const workspaceSummaryColumns = `
+var workspaceSummaryColumns = `
 	w.id,
 	COALESCE(r.platform, w.platform),
 	COALESCE(r.platform_host, w.platform_host),
@@ -6560,8 +6560,8 @@ const workspaceSummaryColumns = `
 	    ELSE m.last_activity_at
 	END,
 	CASE
-	    WHEN w.item_type = 'issue' THEN i.author
-	    ELSE m.author
+	    WHEN w.item_type = 'issue' THEN ` + displayAccount("r", "i.author") + `
+	    ELSE ` + displayAccount("r", "m.author") + `
 	END`
 
 // workspaceSummaryJoins is the FROM/JOIN clause shared by

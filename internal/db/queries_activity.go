@@ -1767,7 +1767,7 @@ func DecodeCursor(cursor string) (
 }
 
 func lowerLikePattern(term string) string {
-	return "%" + strings.ToLower(term) + "%"
+	return "%" + term + "%"
 }
 
 // The cached author records original authorship even when the actor is a committer.

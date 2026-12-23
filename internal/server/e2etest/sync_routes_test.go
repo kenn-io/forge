@@ -375,6 +375,12 @@ func TestSyncListNotModifiedDoesNotChangeRateLimitBudgetE2E(t *testing.T) {
 
 	database := dbtest.Open(t)
 	restTracker := ghclient.NewRateTracker(database, "github.com", "host", "rest")
+	// Requests are counted before their response headers are applied. Without a
+	// provider window, a clock-hour change before the first request clears the
+	// budget that request just spent.
+	restTracker.UpdateFromSnapshot(ghclient.Rate{
+		Limit: 5000, Remaining: 4990, Reset: time.Now().Add(time.Hour),
+	})
 	// Leave one unit of reservation headroom so each conditional request can
 	// reserve before I/O; a 304 refunds that unit for the next endpoint.
 	budget := ghclient.NewSyncBudget(3)

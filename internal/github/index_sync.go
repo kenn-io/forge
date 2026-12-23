@@ -526,7 +526,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 	if failedScope != 0 || partialCause != nil {
 		// Surface the partially-failed cycle to the caller so repo
 		// sync health (last_sync_error, sync status) records it;
-		// without this, per-item failures such as a transferred or
+		// without this, per-item failures such as an
 		// inaccessible item look like a clean sync from the API. The
 		// typed partial error lets consumers that depend only on an
 		// unaffected scope proceed.

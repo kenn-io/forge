@@ -1205,6 +1205,7 @@ type ActivityItem struct {
 	RepoName     string
 	RepoPath     string
 	RepoPrivate  *bool
+	RepoWebURL   string
 	ItemType     string // pr, issue, or empty for repo-level activity
 	ItemNumber   int
 	ItemTitle    string

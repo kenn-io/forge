@@ -1410,6 +1410,37 @@ func TestAPIListActivityReturnsDefaultBranchActivity(t *testing.T) {
 	assert.Zero(commit["item_number"])
 }
 
+func TestAPIListActivityLinksCommitsThroughRepositoryWebURL(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, database, _ := setupTestServer(t)
+	ctx := t.Context()
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform: "gitea", PlatformHost: "gitea.example.test:3000",
+		Key: platform.RepositoryIDKey(77), Owner: "demo", Name: "widget",
+	})
+	require.NoError(err)
+	require.NoError(database.UpdateRepoProviderObservation(ctx, repoID, db.RepoProviderMetadata{
+		WebURL: "http://gitea.example.test:3000/demo/widget",
+	}, nil, nil))
+	require.NoError(database.UpsertBranchCommits(ctx, []db.BranchCommit{{
+		RepoID: repoID, BranchName: "main", CommitSHA: "abc123def456abc123def456abc123def456abcd",
+		AuthorName: "Commit Author", AuthoredAt: base, CommittedAt: base, Subject: "add widget",
+	}}))
+
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/activity", nil)
+	require.Equal(http.StatusOK, rr.Code)
+	var body struct {
+		Items []map[string]any `json:"items"`
+	}
+	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+	require.Len(body.Items, 1)
+	assert.Equal(t,
+		"http://gitea.example.test:3000/demo/widget/commit/abc123def456abc123def456abc123def456abcd",
+		body.Items[0]["activity_url"])
+}
+
 func TestAPIListActivityFiltersConfiguredReposByHost(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

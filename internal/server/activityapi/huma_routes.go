@@ -1,6 +1,7 @@
 package activityapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1881,37 +1882,48 @@ func branchActivityURL(it db.ActivityItem) string {
 	if !ok {
 		return ""
 	}
-	host, ok := platform.HostOrDefault(meta.Kind, it.PlatformHost)
-	if !ok || host == "" {
+	repoURL := activityRepoURL(meta.Kind, it)
+	if repoURL == "" {
 		return ""
 	}
-	repoPath := escapedRepoPath(it.RepoOwner, it.RepoName)
 	switch meta.Kind {
 	case platform.KindGitHub, platform.KindForgejo, platform.KindGitea:
 		if it.CommitSHA == "" {
-			return "https://" + host + "/" + repoPath + "/compare/" +
-				url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
+			return repoURL + "/compare/" + url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
 		}
-		return "https://" + host + "/" + repoPath + "/commit/" + url.PathEscape(it.CommitSHA)
+		return repoURL + "/commit/" + url.PathEscape(it.CommitSHA)
 	case platform.KindBitbucket:
-		sha := it.CommitSHA
-		if sha == "" {
-			sha = it.AfterSHA
-		}
-		if host == platform.DefaultBitbucketHost {
-			return "https://" + host + "/" + repoPath + "/commits/" + url.PathEscape(sha)
-		}
-		return "https://" + host + "/projects/" + url.PathEscape(it.RepoOwner) +
-			"/repos/" + url.PathEscape(it.RepoName) + "/commits/" + url.PathEscape(sha)
+		return repoURL + "/commits/" + url.PathEscape(cmp.Or(it.CommitSHA, it.AfterSHA))
 	case platform.KindGitLab:
 		if it.CommitSHA == "" {
-			return "https://" + host + "/" + repoPath + "/-/compare/" +
-				url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
+			return repoURL + "/-/compare/" + url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
 		}
-		return "https://" + host + "/" + repoPath + "/-/commit/" + url.PathEscape(it.CommitSHA)
+		return repoURL + "/-/commit/" + url.PathEscape(it.CommitSHA)
 	default:
 		return ""
 	}
+}
+
+// activityRepoURL is the repository page that commit links extend: the stored
+// web URL, or an HTTPS address on the host. A rename can leave the stored URL
+// at the old path, so it must still name the repository's current one.
+func activityRepoURL(kind platform.Kind, it db.ActivityItem) string {
+	host, ok := platform.HostOrDefault(kind, it.PlatformHost)
+	if !ok || host == "" {
+		return ""
+	}
+	repoPath, browse := "/"+escapedRepoPath(it.RepoOwner, it.RepoName), ""
+	if kind == platform.KindBitbucket && host != platform.DefaultBitbucketHost {
+		// Data Center reports the repository's file browser.
+		repoPath, browse = "/projects/"+url.PathEscape(it.RepoOwner)+"/repos/"+url.PathEscape(it.RepoName), "/browse"
+	}
+	if web, err := url.Parse(it.RepoWebURL); err == nil && (web.Scheme == "http" || web.Scheme == "https") && web.Host != "" {
+		path := strings.TrimSuffix(strings.TrimRight(web.EscapedPath(), "/"), browse)
+		if strings.HasSuffix(strings.ToLower(path), strings.ToLower(repoPath)) {
+			return web.Scheme + "://" + web.Host + path
+		}
+	}
+	return "https://" + host + repoPath
 }
 
 func escapedRepoPath(owner, name string) string {

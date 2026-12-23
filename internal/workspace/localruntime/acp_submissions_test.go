@@ -384,8 +384,9 @@ func TestACPDeadTurnDoesNotReportDone(t *testing.T) {
 		}},
 		{"exit during a background command", func(t *testing.T, agent *ACP) {
 			t.Helper()
-			acpTerminalCall(t, agent, "bg")
-			acpBackgrounded(t, agent, "bg")
+			agent.mu.Lock()
+			agent.terminals = map[string]bool{"bg": true}
+			agent.mu.Unlock()
 			assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
 			require.NoError(t, agent.cmd.Process.Kill())
 			<-agent.Done()

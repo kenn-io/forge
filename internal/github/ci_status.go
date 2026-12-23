@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -157,6 +158,16 @@ func (s *Syncer) refreshCIStatusSnapshot(
 	if err != nil {
 		return false, err
 	}
+	return s.commitCIStatusSnapshot(ctx, mrID, expectedRevision, mr, result)
+}
+
+func (s *Syncer) commitCIStatusSnapshot(
+	ctx context.Context,
+	mrID int64,
+	expectedRevision int64,
+	mr *db.MergeRequest,
+	result ciStatusFetchResult,
+) (bool, error) {
 	if !result.Updated {
 		if !ciRulesUnread(mr) {
 			return true, nil
@@ -234,14 +245,37 @@ func (s *Syncer) fetchGitHubCIStatus(
 		return ciStatusFetchResult{}, nil
 	}
 
-	// Fetch both sources. On failure, skip the DB write to preserve
+	// Ask for every source at once. On failure, skip the DB write to preserve
 	// existing data rather than wiping it with empty values.
 	client, err := s.clientFor(repo)
 	if err != nil {
 		return ciStatusFetchResult{}, fmt.Errorf("resolve client for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
+	var (
+		reads        sync.WaitGroup
+		checkRuns    []*gh.CheckRun
+		combined     *gh.CombinedStatus
+		required     platformgithub.RequiredChecks
+		workflowRuns []*gh.WorkflowRun
+
+		combinedErr, requiredErr, workflowRunsErr error
+	)
 	requestedAt := s.nowUTC()
-	checkRuns, err := client.ListCheckRunsForRef(ctx, repo.Owner, repo.Name, headSHA)
+	reads.Go(func() {
+		checkRuns, err = client.ListCheckRunsForRef(ctx, repo.Owner, repo.Name, headSHA)
+	})
+	reads.Go(func() {
+		combined, combinedErr = client.GetCombinedStatus(ctx, repo.Owner, repo.Name, headSHA)
+	})
+	if baseBranch != "" {
+		reads.Go(func() {
+			required, requiredErr = client.GetRequiredChecks(ctx, repo.Owner, repo.Name, baseBranch)
+		})
+	}
+	reads.Go(func() {
+		workflowRuns, workflowRunsErr = client.ListAllWorkflowRunsForHeadSHA(ctx, repo.Owner, repo.Name, headSHA)
+	})
+	reads.Wait()
 	if err != nil {
 		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, err)
 		logSyncFailure(ctx, slog.LevelWarn, "list check runs failed", err,
@@ -251,8 +285,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 		return ciStatusFetchResult{Warning: ciRefreshWarning, Refused: platformgithub.IsAccessRefusal(err), RequestedAt: requestedAt}, nil
 	}
 
-	combined, err := client.GetCombinedStatus(ctx, repo.Owner, repo.Name, headSHA)
-	if err != nil {
+	if err := combinedErr; err != nil {
 		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, err)
 		logSyncFailure(ctx, slog.LevelWarn, "get combined status failed", err,
 			"repo", repo.Owner+"/"+repo.Name,
@@ -261,21 +294,16 @@ func (s *Syncer) fetchGitHubCIStatus(
 		return ciStatusFetchResult{Warning: ciRefreshWarning, Refused: platformgithub.IsAccessRefusal(err), RequestedAt: requestedAt}, nil
 	}
 
-	var required platformgithub.RequiredChecks
-	if baseBranch != "" {
-		required, err = client.GetRequiredChecks(ctx, repo.Owner, repo.Name, baseBranch)
-		if err != nil {
-			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, err)
-			logSyncFailure(ctx, slog.LevelWarn, "get required checks failed", err,
-				"repo", repo.Owner+"/"+repo.Name,
-				"number", number,
-			)
-			return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
-		}
+	if err := requiredErr; err != nil {
+		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, err)
+		logSyncFailure(ctx, slog.LevelWarn, "get required checks failed", err,
+			"repo", repo.Owner+"/"+repo.Name,
+			"number", number,
+		)
+		return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
 	}
 
-	workflowRuns, err := client.ListAllWorkflowRunsForHeadSHA(ctx, repo.Owner, repo.Name, headSHA)
-	switch {
+	switch err := workflowRunsErr; {
 	case platformgithub.IsAccessRefusal(err):
 		// A refused list says nothing about which required workflows ran.
 		required.WorkflowPaths = nil

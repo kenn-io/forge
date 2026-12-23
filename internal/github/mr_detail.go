@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/telemetry"
@@ -645,45 +646,72 @@ func (s *Syncer) syncProviderMRReviewThreads(
 	expectedRevision int64,
 	preserveOnReadFailure bool,
 ) (int, error) {
+	read := s.readProviderMRReviewThreads(ctx, repo, number)
+	if read.requested && read.err != nil && preserveOnReadFailure {
+		logSyncFailure(ctx, slog.LevelWarn, "current PR review-thread visibility fetch failed; preserving stored state", read.err,
+			"repo", repo.Owner+"/"+repo.Name,
+			"number", number,
+		)
+		return 1, nil
+	}
+	calls := 0
+	if read.requested {
+		calls = 1
+	}
+	return calls, s.commitProviderMRReviewThreads(ctx, repo, mrID, number, expectedRevision, read)
+}
+
+// reviewThreadRead is one answer about a pull request's review threads.
+// requested is false when the provider has none to read or the reader could not
+// be resolved, so no request was made.
+type reviewThreadRead struct {
+	threads   []platform.MergeRequestReviewThread
+	requested bool
+	err       error
+}
+
+func (s *Syncer) readProviderMRReviewThreads(ctx context.Context, repo RepoRef, number int) reviewThreadRead {
 	caps, err := s.clients.Capabilities(repoPlatform(repo), repoHost(repo))
+	if errors.Is(err, platform.ErrUnsupportedCapability) {
+		return reviewThreadRead{}
+	}
 	if err != nil {
-		if errors.Is(err, platform.ErrUnsupportedCapability) {
-			return 0, nil
-		}
-		return 0, err
+		return reviewThreadRead{err: err}
 	}
 	if !caps.ReadReviewThreads {
-		return 0, nil
+		return reviewThreadRead{}
 	}
 	reader, err := s.clients.MergeRequestReviewThreadReader(repoPlatform(repo), repoHost(repo))
 	if err != nil {
-		return 0, err
+		return reviewThreadRead{err: err}
 	}
 	threads, err := reader.ListMergeRequestReviewThreads(ctx, platformRepoRef(repo), number)
-	calls := 1
-	if err != nil {
-		if preserveOnReadFailure {
-			logSyncFailure(ctx, slog.LevelWarn, "current PR review-thread visibility fetch failed; preserving stored state", err,
-				"repo", repo.Owner+"/"+repo.Name,
-				"number", number,
-			)
-			return calls, nil
-		}
-		return calls, err
-	}
+	return reviewThreadRead{threads: threads, requested: true, err: err}
+}
 
-	events, dbThreads := platformdb.DBReviewThreads(threads)
+func (s *Syncer) commitProviderMRReviewThreads(
+	ctx context.Context,
+	repo RepoRef,
+	mrID int64,
+	number int,
+	expectedRevision int64,
+	read reviewThreadRead,
+) error {
+	if read.err != nil || !read.requested {
+		return read.err
+	}
+	events, dbThreads := platformdb.DBReviewThreads(read.threads)
 	applied, err := s.commitMergeRequestDatasets(
 		ctx, repo, mrID, number, expectedRevision,
 		nil, false, nil, events, dbThreads, true, nil, nil, "",
 	)
 	if err != nil {
-		return calls, err
+		return err
 	}
 	if !applied {
-		return calls, errParentSnapshotAdvanced
+		return errParentSnapshotAdvanced
 	}
-	return calls, nil
+	return nil
 }
 
 // refreshTimeline fetches comments, reviews, and commits for a PR and
@@ -701,23 +729,50 @@ func (s *Syncer) refreshTimeline(
 		return fmt.Errorf("resolve client for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 
-	comments, err := client.ListIssueComments(ctx, repo.Owner, repo.Name, number)
-	if err != nil {
-		return fmt.Errorf("list comments for MR #%d: %w", number, err)
-	}
+	// No read here needs another's answer, so they share one round trip.
+	// Failures are then handled in a fixed order, whichever came first.
+	var (
+		reads              sync.WaitGroup
+		comments           []*gh.IssueComment
+		reviews            []*gh.PullRequestReview
+		commits            []*gh.RepositoryCommit
+		timelineEvents     []platformgithub.PullRequestTimelineEvent
+		threads            reviewThreadRead
+		observedVisibility map[int64]platformgithub.CommentVisibility
+		providerDecision   string
+		providerObserved   bool
 
-	reviewsRequestedAt := s.nowUTC()
-	reviews, err := client.ListReviews(ctx, repo.Owner, repo.Name, number)
-	if err != nil {
-		return fmt.Errorf("list reviews for MR #%d: %w", number, err)
+		commentsErr, reviewsErr, commitsErr, timelineErr error
+	)
+	requestedAt := s.nowUTC()
+	reads.Go(func() {
+		comments, commentsErr = client.ListIssueComments(ctx, repo.Owner, repo.Name, number)
+	})
+	reads.Go(func() {
+		reviews, reviewsErr = client.ListReviews(ctx, repo.Owner, repo.Name, number)
+	})
+	reads.Go(func() {
+		commits, commitsErr = client.ListCommits(ctx, repo.Owner, repo.Name, number)
+	})
+	reads.Go(func() {
+		timelineEvents, timelineErr = client.ListPullRequestTimelineEvents(ctx, repo.Owner, repo.Name, number)
+	})
+	reads.Go(func() {
+		observedVisibility, providerDecision, providerObserved = s.currentPRCommentVisibility(ctx, repo, number)
+	})
+	reads.Go(func() {
+		threads = s.readProviderMRReviewThreads(ctx, repo, number)
+	})
+	reads.Wait()
+	if commentsErr != nil {
+		return fmt.Errorf("list comments for MR #%d: %w", number, commentsErr)
 	}
-
-	commits, err := client.ListCommits(ctx, repo.Owner, repo.Name, number)
-	if err != nil {
-		return fmt.Errorf("list commits for MR #%d: %w", number, err)
+	if reviewsErr != nil {
+		return fmt.Errorf("list reviews for MR #%d: %w", number, reviewsErr)
 	}
-
-	timelineEvents, timelineErr := client.ListPullRequestTimelineEvents(ctx, repo.Owner, repo.Name, number)
+	if commitsErr != nil {
+		return fmt.Errorf("list commits for MR #%d: %w", number, commitsErr)
+	}
 	if timelineErr != nil {
 		if disabledErr := repositoryFeatureDisabledError(
 			repo, platform.RepositoryFeatureMergeRequests, timelineErr,
@@ -742,8 +797,6 @@ func (s *Syncer) refreshTimeline(
 	if err != nil {
 		return fmt.Errorf("load stored comment visibility for MR #%d: %w", number, err)
 	}
-	decisionRequestedAt := s.nowUTC()
-	observedVisibility, providerDecision, providerObserved := s.currentPRCommentVisibility(ctx, repo, number)
 	if providerObserved {
 		commentVisibility = observedVisibility
 	}
@@ -775,9 +828,9 @@ func (s *Syncer) refreshTimeline(
 	// The review list does not show how many approvals the rules require, so
 	// GitHub's own decision wins when the query returned one. A null decision
 	// means GitHub enforces none, and the complete review list decides.
-	reviewDecision, reviewDecisionObservedAt := DeriveReviewDecision(reviews), &reviewsRequestedAt
+	reviewDecision, reviewDecisionObservedAt := DeriveReviewDecision(reviews), &requestedAt
 	if decision, authoritative := mapGraphQLReviewDecision(providerDecision); providerObserved && authoritative {
-		reviewDecision, reviewDecisionObservedAt = decision, &decisionRequestedAt
+		reviewDecision = decision
 	} else if !providerObserved {
 		// Without GitHub's decision, a stored required review stays. A
 		// requested change would let a later approval read as "approved"
@@ -817,7 +870,7 @@ func (s *Syncer) refreshTimeline(
 			return errParentSnapshotAdvanced
 		}
 	}
-	if _, err := s.syncProviderMRReviewThreads(ctx, repo, mrID, number, expectedRevision, false); err != nil {
+	if err := s.commitProviderMRReviewThreads(ctx, repo, mrID, number, expectedRevision, threads); err != nil {
 		return fmt.Errorf("sync review threads for MR #%d: %w", number, err)
 	}
 	if timelineErr != nil {

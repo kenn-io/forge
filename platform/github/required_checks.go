@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/platform"
@@ -27,6 +28,12 @@ type RequiredChecks struct {
 // state still reports the block.
 func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch string) (RequiredChecks, error) {
 	var required RequiredChecks
+	var protection *gh.RequiredStatusChecks
+	var protectionErr error
+	var reads sync.WaitGroup
+	reads.Go(func() {
+		protection, protectionErr = c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
+	})
 	pages, err := collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
 		page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
 		if err != nil {
@@ -34,6 +41,7 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		}
 		return []*gh.BranchRules{page}, resp, nil
 	}, c.trackRate)
+	reads.Wait()
 	if err != nil && !IsAccessRefusal(err) {
 		return RequiredChecks{}, err
 	}
@@ -50,9 +58,8 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		}
 	}
 
-	protection, err := c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
-	if err != nil && !IsAccessRefusal(err) {
-		return RequiredChecks{}, err
+	if protectionErr != nil && !IsAccessRefusal(protectionErr) {
+		return RequiredChecks{}, protectionErr
 	}
 	if protection != nil {
 		if protection.Contexts != nil {

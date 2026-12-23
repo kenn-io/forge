@@ -487,19 +487,22 @@ func TestDeclaredSpokeStartupFailsWhileHubIsUnreachable(t *testing.T) {
 		Name: declaredSpokeName, BaseURL: spokeListener.URL, EnrollmentSecretFile: secretPath,
 	}}, nil, nil)
 	spoke := newDeclaredSpokeNode(t, hub, declaredSpokeID, spokeListener.URL, spokeHandler, secretPath)
-	spoke.cfg.Fleet.Hub.BaseURL = "https://" + closedListenerAddr(t)
+	spoke.cfg.Fleet.Hub.BaseURL = droppingHubURL(t)
 
 	_, err := spoke.boot(t, hub)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "join fleet hub")
 }
 
-func closedListenerAddr(t *testing.T) string {
+// droppingHubURL is a hub that drops every request without a response. It keeps
+// its port, since a released one can go to a server in a parallel test.
+func droppingHubURL(t *testing.T) string {
 	t.Helper()
-	listener := httptest.NewUnstartedServer(http.NotFoundHandler())
-	addr := listener.Listener.Addr().String()
-	listener.Close()
-	return addr
+	listener := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(listener.Close)
+	return listener.URL
 }
 
 func TestHubAdoptsCLIEnrolledSpokeAtDeclaredOrigin(t *testing.T) {

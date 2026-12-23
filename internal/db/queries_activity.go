@@ -210,6 +210,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	searchText := SearchQuery{Include: searchQuery.Include, Exclude: searchQuery.Exclude}
 	searchNamedColumn, searchEmptyColumn := "", ""
 	searchPRColumn, searchBranchColumn := "", ""
+	searchArgsPerTerm := 15
 	if !searchText.Empty() {
 		searchIdentityCondition = " OR search_commit_author LIKE ? OR " + activityAssigneeMatch
 		searchNamedColumn, searchEmptyColumn = ", '' AS search_commit_author", ", ''"
@@ -221,7 +222,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	if cond, condArgs := searchText.sqlCondition(
 		"(item_type IN ('pr', 'issue') AND ('#' || item_number || ' ' || item_title) LIKE ?) OR "+
 			"item_title LIKE ? OR body_preview LIKE ? OR branch_name LIKE ? OR "+
-			"commit_sha LIKE ? OR before_sha LIKE ? OR after_sha LIKE ? OR "+
+			"commit_sha LIKE ? OR before_sha LIKE ? OR after_sha LIKE ? OR author LIKE ? OR item_author LIKE ? OR "+
 			displayAccount("unified", "unified.author")+" LIKE ? OR "+displayAccount("unified", "unified.item_author")+" LIKE ? OR "+
 			"author_name LIKE ? OR author_email LIKE ? OR "+
 			"committer_name LIKE ? OR committer_email LIKE ?"+searchIdentityCondition,
@@ -1062,10 +1063,10 @@ func queryActivitySubjects(
 	}
 	searchQuery := ParseSearchQuery(opts.Search)
 	outerSubjectSearchTerm := "('#' || item_number || ' ' || item_title) LIKE ? OR " +
-		"item_title LIKE ? OR " + displayAccount("unified", "unified.item_author") + " LIKE ? OR " + activityAssigneeMatch
+		"item_title LIKE ? OR item_author LIKE ? OR " + displayAccount("unified", "unified.item_author") + " LIKE ? OR " + activityAssigneeMatch
 	if len(searchQuery.Exclude) > 0 {
 		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(
-			outerSubjectSearchTerm, 4, lowerLikePattern)
+			outerSubjectSearchTerm, 5, lowerLikePattern)
 		whereClauses = append(whereClauses, excludeCond)
 		whereArgs = append(whereArgs, excludeArgs...)
 	}
@@ -1297,10 +1298,10 @@ func activitySubjectArmSearchCondition(
 	if len(searchQuery.Include) == 0 {
 		return ""
 	}
-	author := displayAccount("r", alias+".author")
+	author := alias + ".author LIKE ? OR " + displayAccount("r", alias+".author")
 	subjectTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
 		alias + ".title LIKE ? OR " + author + " LIKE ?"
-	argsPerTerm, assigneeTerm := 3, ""
+	argsPerTerm, assigneeTerm := 4, ""
 	if itemType == "issue" {
 		argsPerTerm++
 		assigneeTerm = " OR " + issueAssigneeMatch
@@ -1330,10 +1331,10 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			evTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
-				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " +
+				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR e.author LIKE ? OR " +
 				displayAccount("r", "e.author") + " LIKE ? OR " + author + " LIKE ? OR " +
 				"(r.platform = 'github' AND e.event_type = 'commit' AND " + activityPRCommitIdentitySQL() + " LIKE ?)"
-			if cond, condArgs := eventSearch.sqlCondition(evTerm, 6, lowerLikePattern); cond != "" {
+			if cond, condArgs := eventSearch.sqlCondition(evTerm, 8, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1353,8 +1354,8 @@ func activitySubjectArmSearchCondition(
 			} else if eventOpts.HideBots {
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
-			evTerm := subjectTerm + " OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " + displayAccount("r", "e.author") + " LIKE ?"
-			if cond, condArgs := eventSearch.sqlCondition(evTerm, argsPerTerm+2, lowerLikePattern); cond != "" {
+			evTerm := subjectTerm + " OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR e.author LIKE ? OR " + displayAccount("r", "e.author") + " LIKE ?"
+			if cond, condArgs := eventSearch.sqlCondition(evTerm, argsPerTerm+3, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1387,7 +1388,7 @@ func activitySubjectArmSearchCondition(
 		}
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
 		ntfTerm := "('#' || " + alias + ".number || ' ' || " + ntfTitle + ") LIKE ? OR " +
-			ntfTitle + " LIKE ? OR substr(n.reason, 1, 200) LIKE ? OR " + ntfAuthor + " LIKE ?" + assigneeTerm
+			ntfTitle + " LIKE ? OR substr(n.reason, 1, 200) LIKE ? OR " + ntfAuthor + " LIKE ? OR " + displayAccount("r", ntfAuthor) + " LIKE ?" + assigneeTerm
 		if cond, condArgs := eventSearch.sqlCondition(ntfTerm, argsPerTerm+1, lowerLikePattern); cond != "" {
 			ntfConds = append(ntfConds, cond)
 			*args = append(*args, condArgs...)

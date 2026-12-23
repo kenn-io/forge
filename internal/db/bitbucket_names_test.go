@@ -42,10 +42,19 @@ func TestBitbucketNames(t *testing.T) {
 	require.Len(t, summary.RecentIssues, 2)
 	require.Equal(t, "Bob Stone", summary.RecentIssues[0].Author)
 	require.NoError(t, d.UpsertNotifications(ctx, []Notification{closeoutNotification("123", "issue", 1, &id, baseTime())}))
-	for _, term := range []string{"Ann Cat", "Ann mention"} {
-		rows, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Search: term, SearchEventOpts: &ListActivityOpts{}, Limit: 10})
-		require.NoError(t, err, term)
-		require.Len(t, rows, 1, term)
+	for _, term := range []string{"{one}", "{cat}"} {
+		t.Run(term, func(t *testing.T) {
+			events, err := d.ListActivity(ctx, ListActivityOpts{Search: term, Limit: 10})
+			require.NoError(t, err)
+			require.NotEmpty(t, events)
+		})
+	}
+	for _, term := range []string{"Ann Cat", "Ann mention", "{one}", "Ann {cat}"} {
+		t.Run("subject "+term, func(t *testing.T) {
+			rows, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Search: term, SearchEventOpts: &ListActivityOpts{}, Limit: 10})
+			require.NoError(t, err, term)
+			require.Len(t, rows, 1, term)
+		})
 	}
 	assigned, err := d.ListActivity(ctx, ListActivityOpts{Search: "Ann", Limit: 10})
 	require.NoError(t, err)
@@ -64,6 +73,16 @@ func TestBitbucketNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "{one}", meta[key].AuthorID)
 	require.Equal(t, "Bob Stone", meta[key].Author)
+
+	require.NoError(t, d.InsertWorkspace(ctx, &Workspace{
+		ID: "ws", Platform: "bitbucket", PlatformHost: "bitbucket.org", RepoOwner: "team", RepoName: "widgets",
+		ItemType: WorkspaceItemTypeIssue, ItemNumber: 1, ItemKey: "1", GitHeadRef: "fix",
+		WorktreePath: "/tmp/ws", TmuxSession: "ws", Status: "ready",
+	}))
+	ws, err := d.GetWorkspaceSummary(ctx, "ws")
+	require.NoError(t, err)
+	require.NotNil(t, ws.ItemAuthor)
+	require.Equal(t, "{one}", *ws.ItemAuthor)
 
 	mr := testMR(id, 3, withMRAuthor("{two}"))
 	_, err = d.UpsertMergeRequest(ctx, mr)

@@ -81,7 +81,7 @@ func listSearchCondition(alias, search string) (string, []any) {
 		termCondition += " OR " + issueAssigneeMatch
 		argsPerTerm++
 	}
-	termCondition += " OR (" + cloudRepo + " AND (" + displayAccount("r", alias+".author") + " LIKE ? OR EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND n.name LIKE ?)))"
+	termCondition += " OR " + displayAccount("r", alias+".author") + " LIKE ? OR (" + cloudRepo + " AND EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND n.name LIKE ?))"
 	argsPerTerm += 2
 	if labelCondition != "" {
 		argsPerTerm++
@@ -6497,7 +6497,7 @@ func (d *DB) DeleteWorkspace(
 
 // workspaceSummaryColumns is the SELECT list shared by
 // ListWorkspaceSummaries and GetWorkspaceSummary.
-var workspaceSummaryColumns = `
+const workspaceSummaryColumns = `
 	w.id,
 	COALESCE(r.platform, w.platform),
 	COALESCE(r.platform_host, w.platform_host),
@@ -6560,8 +6560,8 @@ var workspaceSummaryColumns = `
 	    ELSE m.last_activity_at
 	END,
 	CASE
-	    WHEN w.item_type = 'issue' THEN ` + displayAccount("r", "i.author") + `
-	    ELSE ` + displayAccount("r", "m.author") + `
+	    WHEN w.item_type = 'issue' THEN i.author
+	    ELSE m.author
 	END`
 
 // workspaceSummaryJoins is the FROM/JOIN clause shared by

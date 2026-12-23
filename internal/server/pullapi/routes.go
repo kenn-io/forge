@@ -565,7 +565,7 @@ func (s *Handler) listPullsRouteCore(
 		if wl == nil {
 			wl = []worktreeLinkResponse{}
 		}
-		responseMR := pullForDisplay(rp, mr)
+		responseMR := mr
 		if stackConflictBlocked[mr.ID] {
 			overrideMergeableStateForStackConflict(&responseMR)
 		}
@@ -618,6 +618,16 @@ func (s *Handler) listPullsRouteCore(
 		out = append(out, resp)
 	}
 
+	var cloudPulls []*db.MergeRequest
+	for i := range out {
+		repo := repoByID[out[i].RepoID]
+		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+			cloudPulls = append(cloudPulls, &out[i].MergeRequest)
+		}
+	}
+	if err := s.resolvePullAuthors(ctx, cloudPulls...); err != nil {
+		return nil, err
+	}
 	return &listPullsOutput{Body: out}, nil
 }
 
@@ -751,7 +761,12 @@ func (s *Handler) buildPullDetailResponse(
 			MergeMethod: queueTarget.MergeMethod,
 		}
 	}
-	responseMR := pullForDisplay(*repo, *mr)
+	responseMR := *mr
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		if err := s.resolvePullAuthors(ctx, &responseMR); err != nil {
+			return MergeRequestDetailResponse{}, err
+		}
+	}
 	if stack != nil {
 		blockedBy := computeConflictBlockedBy(members)
 		if _, ok := blockedBy[mr.Number]; ok && mr.State == db.MergeRequestStateOpen {
@@ -790,12 +805,18 @@ func (s *Handler) buildPullDetailResponse(
 	return resp, nil
 }
 
-func pullForDisplay(repo db.Repo, mr db.MergeRequest) db.MergeRequest {
-	// Keep the stored UUID for viewer checks and reviewer actions.
-	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) && mr.AuthorDisplayName != "" {
-		mr.Author = mr.AuthorDisplayName
+func (s *Handler) resolvePullAuthors(ctx context.Context, pulls ...*db.MergeRequest) error {
+	fields := make([]*string, len(pulls))
+	for i, mr := range pulls {
+		fields[i] = &mr.Author
 	}
-	return mr
+	if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+		return httpapi.Internal("load pull names failed")
+	}
+	for _, mr := range pulls {
+		mr.AuthorDisplayName = mr.Author
+	}
+	return nil
 }
 
 func classifyHeadRepoKind(repo db.Repo, mr db.MergeRequest) HeadRepoKind {

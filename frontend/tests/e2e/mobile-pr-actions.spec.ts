@@ -5,6 +5,16 @@ import { mockApi } from "./support/mockApi";
 test.skip(({ browserName }) => browserName === "firefox", "Firefox does not support Playwright mobile emulation");
 test.use({ ...devices["Pixel 5"] });
 
+test("phone PR title editor keeps both actions on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await mockApi(page);
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.locator(".edit-title-btn").click();
+
+  await expect(page.locator(".title-edit-save")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".title-edit-cancel")).toBeInViewport({ ratio: 1 });
+});
+
 test("phone PR detail renders the primary actions as one kit action grid", async ({ page }, testInfo) => {
   await mockApi(page);
 

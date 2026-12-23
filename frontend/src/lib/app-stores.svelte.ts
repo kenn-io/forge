@@ -471,7 +471,9 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
           } else {
             const target = `${event.owner}/${event.name}#${event.number}`;
             errorCb?.(
-              event.failure_details && event.error ? `${target}: ${event.error}` : `Deferred merge for ${target} failed: ${event.error ?? "checks did not pass"}`,
+              event.failure_details && event.error
+                ? `${target}: ${event.error}`
+                : `Deferred merge for ${target} failed: ${event.error ?? "checks did not pass"}`,
               {
                 provider: event.provider,
                 platformHost: event.platform_host,

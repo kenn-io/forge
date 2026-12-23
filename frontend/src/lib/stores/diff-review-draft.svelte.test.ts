@@ -602,7 +602,10 @@ describe("createDiffReviewDraftStore", () => {
 
     expect(ok).toBe(true);
     expect(store.getDraft()).toBeNull();
-    expect(getFlash()).toMatchObject({ message: "GitLab refused part of the review: Approval denied.", tone: "warning" });
+    expect(getFlash()).toMatchObject({
+      message: "GitLab refused part of the review: Approval denied.",
+      tone: "warning",
+    });
     expect(store.getWarning()).toBe(
       "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft. GitLab refused part of the review: Approval denied.",
     );

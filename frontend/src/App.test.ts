@@ -428,14 +428,18 @@ describe("App feature routes", () => {
     const { getFlashes, dismissFlash } = await import("./lib/stores/flash.svelte.js");
     render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
     try {
-      reportError?.("GitLab refused the merge.", {
-        provider: "gitlab",
-        platformHost: "gitlab.example.com",
-        repoPath: "acme/widget",
-        owner: "acme",
-        name: "widget",
-        number: 42,
-      }, "403 forbidden");
+      reportError?.(
+        "GitLab refused the merge.",
+        {
+          provider: "gitlab",
+          platformHost: "gitlab.example.com",
+          repoPath: "acme/widget",
+          owner: "acme",
+          name: "widget",
+          number: 42,
+        },
+        "403 forbidden",
+      );
       await tick();
       expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Open pull request" }));

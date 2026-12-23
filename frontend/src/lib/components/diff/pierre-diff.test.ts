@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { DiffFile } from "../../api/types.js";
 import {
   diffFileWithPatch,
+  estimatedDiffHeight,
   parsePierreFileDiff,
   parsePierreFileDiffWithContents,
   patchPath,
@@ -614,5 +615,40 @@ new file mode 100644
     expect(parsed).toBeDefined();
     expect(parsed?.deletionLines).toContain("-- body deletion\n");
     expect(parsed?.additionLines).toContain("++ body addition\n");
+  });
+});
+
+describe("estimatedDiffHeight", () => {
+  type Hunk = DiffFile["hunks"][number];
+
+  function hunk(newStart: number, newCount: number, types: Array<"context" | "add" | "delete">): Hunk {
+    return {
+      old_start: newStart,
+      old_count: newCount,
+      new_start: newStart,
+      new_count: newCount,
+      lines: types.map((type) => ({ type, content: type })),
+    };
+  }
+
+  function withHunks(hunks: Hunk[]): DiffFile {
+    return { ...makeFile("src/a.ts", "+x"), hunks };
+  }
+
+  it("counts every line in unified view and the longer side of each change in split view", () => {
+    const file = withHunks([hunk(1, 4, ["context", "delete", "delete", "add", "context", "add"])]);
+
+    expect(estimatedDiffHeight(file, "unified")).toBe(8 + 6 * 20 + 8);
+    expect(estimatedDiffHeight(file, "split")).toBe(8 + 5 * 20 + 8);
+  });
+
+  it("adds a separator before each hunk that hides lines", () => {
+    const file = withHunks([hunk(10, 1, ["context"]), hunk(11, 1, ["context"]), hunk(30, 1, ["context"])]);
+
+    expect(estimatedDiffHeight(file, "unified")).toBe(8 + 40 + 3 * 20 + 48 + 8);
+  });
+
+  it("reserves nothing for a file without hunks", () => {
+    expect(estimatedDiffHeight(withHunks([]), "unified")).toBe(0);
   });
 });

@@ -2157,7 +2157,7 @@ test.describe("diff view", () => {
     await expect(earlierFile.locator(".file-content")).toBeAttached();
     await expect
       .poll(async () =>
-        earlierFile.locator(".kit-pierre-diff__shell").evaluate((el) => Math.round(el.getBoundingClientRect().height)),
+        earlierFile.locator(".text-diff").evaluate((el) => Math.round(el.getBoundingClientRect().height)),
       )
       .toBeGreaterThan(300);
   });
@@ -3932,6 +3932,7 @@ test.describe("diff view performance", () => {
       .toBeGreaterThan(0);
     await page.waitForTimeout(500);
     expect(await renderedPierreDiffCount(page)).toBeLessThan(largeDiff.files.length);
+    expect(await page.locator(".diff-file .kit-pierre-diff__container").count()).toBeLessThan(largeDiff.files.length);
 
     await page.locator(".diff-area .kit-scrollbox__viewport").evaluate((area) => {
       area.scrollTop = area.scrollHeight;
@@ -3945,6 +3946,51 @@ test.describe("diff view performance", () => {
       .toBe(0);
     expect(await renderedPierreDiffCount(page)).toBeLessThan(largeDiff.files.length);
   });
+
+  for (const viewMode of ["unified", "split"]) {
+    test(`reserves the height a far file is drawn at in ${viewMode} view`, async ({ page }) => {
+      await page.addInitScript((mode) => localStorage.setItem("diff-view-mode", mode), viewMode);
+      // One far file starts partway down and has a second hunk after a gap, so
+      // it draws both kinds of separator.
+      const farPath = "src/pkg6/file_30.go";
+      await mockDiffApi(page, {
+        ...largeDiff,
+        files: largeDiff.files.map((file) => {
+          if (file.path !== farPath) return file;
+          const shifted = (start: number): DiffLine[] =>
+            file.hunks[0]!.lines.map((line) => ({
+              ...line,
+              ...(line.old_num != null && { old_num: line.old_num + start }),
+              ...(line.new_num != null && { new_num: line.new_num + start }),
+            }));
+          return {
+            ...file,
+            patch: undefined,
+            hunks: [10, 100].map((start) => ({
+              old_start: start + 1,
+              old_count: 20,
+              new_start: start + 1,
+              new_count: 20,
+              lines: shifted(start),
+            })),
+          };
+        }),
+      } as DiffFixture);
+      await navigateToDiff(page);
+      await waitForDiffLoaded(page);
+
+      const farFile = page.locator(`[data-file-path="${farPath}"]`);
+      await expect(farFile.locator(".text-diff")).toBeAttached();
+      await expect(farFile.locator(".kit-pierre-diff")).toHaveCount(0);
+      const reserved = await farFile.locator(".text-diff").evaluate((el) => el.getBoundingClientRect().height);
+
+      await farFile.evaluate((el) => el.scrollIntoView());
+      await expectPierreDiffCountAtLeast(farFile, "[data-content] [data-line]", 1);
+      await expect
+        .poll(() => farFile.locator(".kit-pierre-diff").evaluate((el) => el.getBoundingClientRect().height))
+        .toBe(reserved);
+    });
+  }
 
   test("pre-renders files within the observer margin below the fold", async ({ page }) => {
     await mockDiffApi(page, largeDiff);

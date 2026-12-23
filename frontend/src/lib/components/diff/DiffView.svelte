@@ -305,21 +305,34 @@
     return null;
   }
 
+  function lineTargetElement(target: DiffScrollTarget): HTMLElement | null {
+    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
+    return queryDiffElement(
+      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
+    );
+  }
+
+  // A comment Pierre holds but hasn't slotted into a drawn line has no box.
+  function draftCommentElement(id: string): HTMLElement | null {
+    const el = queryDiffElement(`[data-draft-comment-id="${CSS.escape(id)}"]`);
+    return el && el.getClientRects().length > 0 ? el : null;
+  }
+
   function scrollToTarget(target: DiffScrollTarget): boolean {
     if (!diffArea) return false;
     if (target.line == null) return scrollToFile(target.path);
 
-    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
-    const lineEl = queryDiffElement(
-      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
-    );
-    if (!lineEl) {
+    const commentEl = target.draftCommentID === undefined ? null : draftCommentElement(target.draftCommentID);
+    const targetEl = commentEl ?? lineTargetElement(target);
+    if (!targetEl) {
       void scrollToFile(target.path);
       return false;
     }
 
-    scrollWithinDiffArea(lineEl, 72);
-    lineEl.focus({ preventScroll: true });
+    scrollWithinDiffArea(targetEl, 72);
+    // Its line is on screen, but the draft comment itself is still to come.
+    if (target.draftCommentID !== undefined && !commentEl) return false;
+    targetEl.focus({ preventScroll: true });
     return true;
   }
 
@@ -327,14 +340,13 @@
     if (!diffArea) return false;
     if (target.line == null) return isFileVisible(target.path);
 
-    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
-    const lineEl = queryDiffElement(
-      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
-    );
-    if (!lineEl) return false;
+    const targetEl = target.draftCommentID === undefined
+      ? lineTargetElement(target)
+      : draftCommentElement(target.draftCommentID);
+    if (!targetEl) return false;
 
     const areaRect = diffArea.getBoundingClientRect();
-    const elRect = lineEl.getBoundingClientRect();
+    const elRect = targetEl.getBoundingClientRect();
     return areaRect.height > 0 &&
       elRect.height > 0 &&
       elRect.bottom > areaRect.top &&
@@ -354,11 +366,10 @@
 
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
     if (!diffArea) return;
-    const el = queryDiffElement(
-      `[data-draft-comment-id="${CSS.escape(comment.id)}"]`,
-    );
+    const el = draftCommentElement(comment.id);
     if (!el) {
-      void scrollToFile(comment.path);
+      const side = comment.side.toLowerCase() === "left" ? "left" : "right";
+      diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
       return;
     }
     const areaRect = diffArea.getBoundingClientRect();
@@ -475,7 +486,8 @@
     return !!left &&
       left.path === right.path &&
       left.line === right.line &&
-      left.side === right.side;
+      left.side === right.side &&
+      left.draftCommentID === right.draftCommentID;
   }
 
   function normalizeScrollTarget(

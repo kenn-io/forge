@@ -31,7 +31,7 @@ func TestAPIVerbE2E(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
@@ -156,7 +156,7 @@ func TestAPIVerbE2EWithBasePath(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))

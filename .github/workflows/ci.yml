@@ -1099,6 +1099,8 @@ jobs:
       # The integration tag adds the tests that run real Git commands.
       - name: Run tests (race detector)
         env:
+          # Each race-instrumented helper otherwise sleeps a second at exit.
+          GORACE: atexit_sleep_ms=50
           RACE_SHARD: ${{ matrix.shard }}
           RACE_PART: ${{ matrix.part }}
         run: |
@@ -1182,30 +1184,27 @@ jobs:
             tmp/test-race-timing-events.json
           retention-days: 7
 
+      - name: Restore main race timings
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && hashFiles('tmp/test-race-timing-events.json') != '' }}
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: tmp/race-main
+          key: race-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: race-timings-v1-
+
       - name: Warn about newly slow race tests
         if: ${{ !cancelled() && github.event_name == 'pull_request' && hashFiles('tmp/test-race-timing-events.json') != '' }}
         continue-on-error: true
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ github.token }}
           RACE_SHARD: ${{ matrix.shard }}
         run: |
-          baseline=$(mktemp -d)
-          trap 'rm -rf "$baseline"' EXIT
           trap 'echo "::notice::Race timing comparison unavailable."' ERR
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100" --jq '.workflow_runs[].id')
-          count=0
-          for run in $runs; do
-            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" --jq "[.artifacts[] | select(.expired == false and (.name | test(\"^go-race-timing-$RACE_SHARD-[12]$\")))] | length")
-            if [[ "$artifacts" == 2 ]]; then
-              gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern "go-race-timing-$RACE_SHARD-*" --dir "$baseline/$run"
-              count=$((count + 1))
-              if (( count == 5 )); then break; fi
-            fi
-          done
-          find "$baseline" -name test-race-timing-events.json -exec cat {} + > "$baseline/main.json"
-          test -s "$baseline/main.json"
-          jq -sr --slurpfile main "$baseline/main.json" '
+          cat tmp/race-main/"$RACE_SHARD"-*.json > tmp/main.json
+          test -s tmp/main.json
+          jq -sr --slurpfile main tmp/main.json '
             def timings:
               map(select(.Package and .Test and .Elapsed))
               | group_by([.Package, .Test]) | map(max_by(.Elapsed));
@@ -1286,6 +1285,42 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
+
+  race-timings:
+    name: Update race test timings
+    needs: race
+    if: ${{ !cancelled() && needs.race.result != 'skipped' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: go-race-timing-*
+          path: timings
+
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: tmp/race-main
+          key: race-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: race-timings-v1-
+
+      # Package ordering can move a test between parts. Keep both parts
+      # together for each of the last five main runs.
+      - name: Collect race test timings
+        run: |
+          mkdir -p tmp/race-main
+          for shard in core rest server; do
+            jq -c 'select(.Package and .Test and .Elapsed) | {Package, Test, Elapsed}' \
+              timings/go-race-timing-"$shard"-{1,2}/tmp/test-race-timing-events.json > "tmp/race-main/$shard-$GITHUB_RUN_ID.json"
+            test -s "tmp/race-main/$shard-$GITHUB_RUN_ID.json"
+            find tmp/race-main -name "$shard-*.json" | sort -Vr | tail -n +6 | xargs -r rm
+          done
+
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: tmp/race-main
+          key: race-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
   build-e2e:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}

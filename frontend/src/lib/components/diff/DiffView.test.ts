@@ -164,16 +164,19 @@ describe("DiffView", () => {
     expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a repository download as loading, without Retry", () => {
+  it("shows a repository download as loading, with Retry", async () => {
+    const retryDiff = vi.fn();
     const diff = makeDiffStore({
       getDiff: () => null,
       getDiffError: () => repositoryDownloadingMessage,
+      retryDiff,
     });
 
     renderDiffView(diff);
-
     expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
   it.each([

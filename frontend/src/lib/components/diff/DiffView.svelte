@@ -748,6 +748,7 @@
       <div class="diff-state">
         <Spinner size={20} label={loadingLabel} />
         <p class="diff-state-msg">{loadingLabel}</p>
+        {#if error}<Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>{/if}
       </div>
     {:else if error}
       {#if reportErrors}<ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`} />{/if}

@@ -3020,19 +3020,27 @@ func TestAPIGetDiffReportsRepositoryDownloadDuringFirstSync(t *testing.T) {
 	serverfake.SeedPR(t, database, "acme", "widget", 2)
 	pr, err := database.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 2)
 	require.NoError(err)
-	reason := func() any {
+	reasons := func() (any, any) {
 		resp, err := client.HTTP.GetPullDiffWithResponse(t.Context(), &generated.GetPullDiffRequestOptions{PathParams: &generated.GetPullDiffPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(2)}, Query: &generated.GetPullDiffQuery{}})
 		require.Error(err)
 		require.Equal(http.StatusNotFound, resp.StatusCode)
 		require.NotNil(resp.Error)
-		return resp.Error.Details["reason"]
+		commits, err := client.HTTP.GetPullCommitsWithResponse(t.Context(), &generated.GetPullCommitsRequestOptions{PathParams: &generated.GetPullCommitsPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(2)}})
+		require.Error(err)
+		require.Equal(http.StatusNotFound, commits.StatusCode)
+		require.NotNil(commits.Error)
+		return resp.Error.Details["reason"], commits.Error.Details["reason"]
 	}
 
 	require.NoError(database.UpdateRepoSyncStarted(t.Context(), pr.RepoID, time.Now().UTC()))
-	require.Equal("repositoryDownloading", reason())
+	diffReason, commitsReason := reasons()
+	require.Equal("repositoryDownloading", diffReason)
+	require.Equal("repositoryDownloading", commitsReason)
 
 	require.NoError(database.UpdateRepoSyncCompleted(t.Context(), pr.RepoID, time.Now().UTC(), "clone failed"))
-	require.Nil(reason())
+	diffReason, commitsReason = reasons()
+	require.Nil(diffReason)
+	require.Nil(commitsReason)
 }
 
 func TestAPIGetDiff_SingleCommit(t *testing.T) {

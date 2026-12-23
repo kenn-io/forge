@@ -25,8 +25,11 @@ func (s *Handlers) BroadcastRelayRefresh(ctx context.Context, repoID int64, targ
 		}{repo.Platform, repo.PlatformHost, wireID, repositoryUUID}})
 		return
 	}
+	// Checks arrive for many pull requests at once and are up to a minute old
+	// already, so lists take those at the ordinary pace. An open pull request
+	// still shows them at once through pr_detail_refreshed below.
 	var change any = struct{}{}
-	if number > 0 {
+	if target == activityrelay.PullRequest || target == activityrelay.Issue {
 		change = ItemChange{Immediate: true}
 	}
 	(*s.Hub).Broadcast(Event{Type: "data_changed", Data: change})

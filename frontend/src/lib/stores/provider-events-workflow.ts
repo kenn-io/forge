@@ -646,6 +646,9 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
   const lease = yield* checkpoint.acquire;
   // Program-scoped so reconnect replays cannot bypass the refresh interval.
   const nextDataChangedRefreshAt = yield* Ref.make(0);
+  // A failed refresh reconnects and replays its hint. While true, an immediate
+  // hint waits like any other, so an outage is not met with constant retries.
+  const refreshFailed = yield* Ref.make(false);
   yield* notifyState(options.onState, "connecting");
 
   const runConsequence = (event: ProviderEvent) =>
@@ -673,7 +676,10 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
       Effect.gen(function* () {
         yield* Queue.take(wake);
         const wait = (yield* Ref.get(nextDataChangedRefreshAt)) - (yield* Clock.currentTimeMillis);
-        if (wait > 0) yield* Effect.raceFirst(Effect.sleep(Duration.millis(wait)), Queue.take(immediate));
+        if (wait > 0) {
+          const sleep = Effect.sleep(Duration.millis(wait));
+          yield* (yield* Ref.get(refreshFailed)) ? sleep : Effect.raceFirst(sleep, Queue.take(immediate));
+        }
         // The refresh below covers every immediate hint so far, so none may cut a later wait short.
         yield* Queue.clear(immediate);
         // Hints that arrived during the wait queue another wake, but the
@@ -684,7 +690,9 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
           nextDataChangedRefreshAt,
           (yield* Clock.currentTimeMillis) + Duration.toMillis(DATA_CHANGED_REFRESH_INTERVAL),
         );
+        yield* Ref.set(refreshFailed, true);
         yield* runConsequence(dataChangedEvent);
+        yield* Ref.set(refreshFailed, false);
         const accepted = yield* Ref.modify(ack, (current): [string, ConnectionAcknowledgement] =>
           current.hints === covered.hints ? [current.latest, { ...current, held: false }] : [covered.latest, current],
         );

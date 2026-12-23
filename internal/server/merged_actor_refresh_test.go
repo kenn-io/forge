@@ -28,6 +28,7 @@ func TestRelayItemChangesAreNotHeldBack(t *testing.T) {
 
 	srv.syncevents.BroadcastRelayRefresh(t.Context(), repoID, "repository_refs", 0)
 	srv.syncevents.BroadcastRelayRefresh(t.Context(), repoID, "repository_refs", 0)
+	srv.syncevents.BroadcastRelayRefresh(t.Context(), repoID, "pull_request_checks", 8)
 	srv.syncevents.BroadcastRelayRefresh(t.Context(), repoID, "issue", 9)
 	srv.syncevents.BroadcastRelayRefresh(t.Context(), repoID, "issue", 10)
 
@@ -41,7 +42,7 @@ func TestRelayItemChangesAreNotHeldBack(t *testing.T) {
 		sent = append(sent, string(payload))
 	}
 	assert.Equal([]string{`{}`, `{"immediate":true}`, `{"immediate":true}`}, sent,
-		"the second push waits for the interval; each changed issue is sent at once")
+		"later pushes and checks wait for the interval; each changed issue is sent at once")
 }
 
 func TestRelayWorkflowActivitySignalsOnlyActions(t *testing.T) {

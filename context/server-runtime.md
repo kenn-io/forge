@@ -99,5 +99,5 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
 - `sync_status`, `config.changed`, and `hub_connection_changed` replay latest
   value to new subscribers. `Broadcast` coalesces `data_changed` bursts per
   `DataChangedInterval` (unioning repository identities; unscoped stays
-  unscoped); an `ItemChange` (a relayed pull request or issue change) is sent
+  unscoped); an `ItemChange` (a relayed pull request or issue change, not checks) is sent
   at once, and spokes forward it at once; `BroadcastBuild` never coalesces.

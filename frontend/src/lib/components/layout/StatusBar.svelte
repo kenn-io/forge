@@ -265,7 +265,7 @@
       <span
         class="status-item"
         title={isActivityStatusSurface() ? "Code-host repositories with visible pull requests or issues" : "Code-host repositories with open pull requests or issues"}
-      >{counts.repos} code-host repos</span>
+      >{counts.repos} code-host {counts.repos === 1 ? "repo" : "repos"}</span>
     </span>
   {/snippet}
   {#snippet right()}

@@ -608,17 +608,19 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 			platform.ErrCodeRepositoryFeatureDisabled,
 			platform.ErrCodeProviderNotConfigured,
 			platform.ErrCodeMissingToken,
-			platform.ErrCodeInvalidRepoRef, platform.ErrCodeInvalidArgument,
+			platform.ErrCodeInvalidRepoRef,
+			platform.ErrCodeInvalidArgument,
 			platform.ErrCodePermissionDenied,
 			platform.ErrCodeNotFound,
 			platform.ErrCodeRateLimited,
-			platform.ErrCodeStaleState, platform.ErrCodeConflict,
+			platform.ErrCodeStaleState,
+			platform.ErrCodeConflict,
 			platform.ErrCodeMergeQueueRequired,
 			platform.ErrCodeUnsupportedMediaType,
 			platform.ErrCodeRangeNotSatisfiable:
 			return ProviderActionProblem(err, provider, host, action)
 		case platform.ErrCodeProviderContract, platform.ErrCodePageLimit, platform.ErrCodeTransient:
-			// These failures are ambiguous after dispatch.
+			// Contract, page-limit, and transient failures are ambiguous after dispatch.
 		}
 	} else if status := github.StatusCode(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
 		return ProviderActionProblem(err, provider, host, action)

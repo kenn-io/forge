@@ -346,7 +346,9 @@ describe("ItemActionsMenu with a mixed selection", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit labels..." }));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() =>
-      expect(within(dialog).getByRole("alert").textContent).toContain("Could not load repository labels"),
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "Could not load some repository labels, so those repositories only get removals.",
+      ),
     );
     expect(dialog.textContent).not.toContain("No labels found");
     expect(within(dialog).queryByRole("group", { name: /^Labels for / })).toBeNull();

@@ -413,11 +413,15 @@
       membership = {
         ...membership,
         loading: refreshing.size > 0,
-        error: refreshFailed ? "Could not load repository labels, so labels can only be removed." : "",
+        error: refreshFailed ? "Could not load some repository labels, so those repositories only get removals." : "",
         options: [...byName.values()]
           .map(labelOption)
           .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" })),
-        catalogs: new Map([...loaded].map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))])),
+        catalogs: new Map(
+          [...loaded]
+            .filter(([repo]) => !refreshing.has(repo))
+            .map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))]),
+        ),
       };
     };
     membershipLoad?.interrupt();
@@ -450,6 +454,7 @@
                 // A failed refresh still reports the list as current, with
                 // the error set; its labels are not trusted for additions.
                 if (settled && catalog.syncError) {
+                  for (const label of loaded.get(repo) ?? []) current.set(label.name, label);
                   loaded.delete(repo);
                   refreshFailed = true;
                 } else {
@@ -469,7 +474,7 @@
             membership = {
               ...membership,
               loading: false,
-              error: "Could not load repository labels, so labels can only be removed.",
+              error: "Could not load some repository labels, so those repositories only get removals.",
             };
           }
         },
@@ -762,7 +767,7 @@
     error={membership.error}
     emptyText={membership.field === "labels" ? "No labels found" : "No people found"}
     busy={running}
-    allowAdd={membership.field === "assignees" || membership.error === ""}
+    allowAdd={membership.field === "assignees" || membership.error === "" || membership.catalogs.size > 0}
     frameId="item-membership-edit"
     onfilter={membership.field === "assignees" ? searchUsers : undefined}
     onretry={membership.field === "labels" ? () => openLabels(membership!.targets) : undefined}

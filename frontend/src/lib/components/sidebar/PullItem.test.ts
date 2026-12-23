@@ -90,6 +90,15 @@ describe("PullItem CI cluster", () => {
     expect(time).not.toBeNull();
     expect(time?.getAttribute("aria-label")).toContain("Recent workspace activity");
   });
+  it.each([
+    { provider: "bitbucket", platform_host: "bitbucket.org", shown: "Cat Ruiz" },
+    { provider: "github", platform_host: "github.com", shown: "cruiz" },
+  ])("names a $provider author as $shown", ({ provider, platform_host, shown }) => {
+    renderItem(mkPR({ Author: "cruiz", AuthorDisplayName: "Cat Ruiz", repo: { provider, platform_host } }));
+
+    expect(screen.getByText(shown)).toBeTruthy();
+  });
+
   it("renders compact tokens for a mixed-state PR", () => {
     const checks = [
       {

@@ -59,12 +59,12 @@
     const submittedOwner = owner;
     const submittedName = name;
     const submittedNumber = number;
-    const submittedDraft = body;
+    const submittedBody = body;
     const submittedDraftKey = currentDraftKey;
     beginCommentSubmit(submittedDraftKey);
-    detail.submitComment(submittedOwner, submittedName, submittedNumber, submittedDraft.trim(), {
+    detail.submitComment(submittedOwner, submittedName, submittedNumber, submittedBody, {
       onSuccess: () => {
-        clearCommentDraft(submittedDraftKey, submittedDraft);
+        clearCommentDraft(submittedDraftKey, submittedBody);
       },
       onSettled: () => {
         finishCommentSubmit(submittedDraftKey);

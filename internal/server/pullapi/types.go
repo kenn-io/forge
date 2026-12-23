@@ -112,6 +112,7 @@ type mergeRequestEventResponse struct {
 	PlatformExternalID string
 	EventType          string
 	Author             string
+	AuthorDisplayName  string `json:"AuthorDisplayName,omitempty"`
 	Summary            string
 	Body               string
 	MetadataJSON       string

@@ -1,6 +1,7 @@
 package itemapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -456,7 +457,7 @@ func (s *Handlers) WorkspaceActivityResponse(
 			continue
 		}
 		_, matchedProviderEvent := matchedSubjects[key]
-		if opts.Author != "" && !strings.EqualFold(subject.Author, opts.Author) {
+		if opts.Author != "" && !strings.EqualFold(cmp.Or(subject.AuthorID, subject.Author), opts.Author) {
 			continue
 		}
 		// Pull request conditions leave issue activity alone.
@@ -471,13 +472,13 @@ func (s *Handlers) WorkspaceActivityResponse(
 		if (opts.OnlyClosedMerged && !closed) || (opts.HideClosedMerged && closed) {
 			continue
 		}
-		bot := db.IsBotLogin(subject.Author)
+		bot := db.IsBotLogin(cmp.Or(subject.AuthorID, subject.Author))
 		if (opts.OnlyBots && !bot) || (opts.HideBots && bot) {
 			continue
 		}
 		if !searchQuery.Empty() {
 			fields := []string{
-				subject.Title, subject.Author, subject.RepoOwner + "/" + subject.RepoName,
+				subject.Title, subject.Author, subject.AuthorID, subject.RepoOwner + "/" + subject.RepoName,
 				subject.RepoPath, "#" + strconv.Itoa(key.ItemNumber),
 			}
 			// Excluded terms always apply to the subject's own fields; a
@@ -590,7 +591,7 @@ func MergeWorkspaceActivityAuthors(
 		if !workspaceSubjectMatchesRepoFilters(activity.Subject, opts.RepoFilters) {
 			continue
 		}
-		author := strings.TrimSpace(activity.Subject.Author)
+		author := strings.TrimSpace(cmp.Or(activity.Subject.AuthorID, activity.Subject.Author))
 		authorKey := strings.ToLower(author)
 		if authorKey == "" {
 			continue

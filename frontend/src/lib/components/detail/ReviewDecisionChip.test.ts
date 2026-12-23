@@ -26,6 +26,17 @@ describe("ReviewDecisionChip", () => {
     cleanup();
   });
 
+  it("counts Bitbucket accounts separately when their names match", async () => {
+    renderWithAppRuntime(ReviewDecisionChip, {
+      decision: "APPROVED",
+      repo: { provider: "bitbucket", platform_host: "bitbucket.org" },
+      events: ["{one}", "{two}"].map((id) => ({ ...reviewEvent(id), AuthorDisplayName: "Alex" })),
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Approved (2)" }));
+    expect(screen.getAllByText("Alex")).toHaveLength(2);
+  });
+
   it("shows approval count and expands approver names", async () => {
     renderWithAppRuntime(ReviewDecisionChip, {
       decision: "APPROVED",
@@ -47,6 +58,20 @@ describe("ReviewDecisionChip", () => {
     await fireEvent.mouseDown(document.body);
 
     expect(document.querySelector(".approval-popup")).toBeNull();
+  });
+
+  it("leaves out approvers whose approval was reset", () => {
+    renderWithAppRuntime(ReviewDecisionChip, {
+      decision: "APPROVED",
+      events: [
+        reviewEvent("alice", "APPROVED", "2026-05-01T12:00:00Z"),
+        reviewEvent("bob", "APPROVED", "2026-05-01T12:00:00Z"),
+        { ...reviewEvent("alice", "", "2026-05-01T13:00:00Z"), EventType: "approval_reset" },
+      ],
+    });
+
+    expect(screen.queryByText("Approved (2)")).toBeNull();
+    expect(screen.getByText("Approved")).toBeTruthy();
   });
 
   it("labels provider review decisions in sentence case", () => {

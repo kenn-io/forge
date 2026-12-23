@@ -11,6 +11,7 @@ import (
 )
 
 func TestListAgentTargetsIncludesCustomAgentsWithoutCommands(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{listLaunchTargetsFn: func(context.Context) ([]LaunchTarget, error) {
@@ -43,6 +44,7 @@ func TestListAgentTargetsIncludesCustomAgentsWithoutCommands(t *testing.T) {
 }
 
 func TestSendAgentMessageSubmitsToACPRuntime(t *testing.T) {
+	t.Parallel()
 	var got AgentMessageRequest
 	backend := &fakeBackend{
 		getWorkspaceRuntimeFn: func(context.Context, string) (WorkspaceRuntime, error) {
@@ -65,6 +67,7 @@ func TestSendAgentMessageSubmitsToACPRuntime(t *testing.T) {
 }
 
 func TestSendAgentMessageRejectsNonAgentRuntime(t *testing.T) {
+	t.Parallel()
 	submitted := false
 	backend := &fakeBackend{
 		getWorkspaceRuntimeFn: func(context.Context, string) (WorkspaceRuntime, error) {
@@ -86,6 +89,7 @@ func TestSendAgentMessageRejectsNonAgentRuntime(t *testing.T) {
 }
 
 func TestListWorkspaceAgentSessionsMapsLiveProjectionDeterministically(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	deliveredAt := time.Date(2026, 8, 7, 14, 59, 1, 0, time.UTC)
@@ -142,6 +146,7 @@ func TestListWorkspaceAgentSessionsMapsLiveProjectionDeterministically(t *testin
 }
 
 func TestListWorkspaceAgentSessionsShowsRuntimeBeforeFirstHook(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{

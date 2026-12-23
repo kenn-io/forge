@@ -184,12 +184,15 @@ func TestSnapshotExportsOwnershipAndActivity(t *testing.T) {
 	})
 	require.NoError(err)
 	closedAt := now.Add(-24 * time.Hour)
-	_, err = database.UpsertIssue(t.Context(), &db.Issue{
+	issueID, err := database.UpsertIssue(t.Context(), &db.Issue{
 		RepoID: repoID, PlatformID: 4, Number: 4, Title: "Closed issue", State: "closed",
 		CreatedAt: now.Add(-time.Minute), UpdatedAt: now, LastActivityAt: lastActivity, ClosedAt: &closedAt,
 		AssigneesJSON: `["carol"]`,
 	})
 	require.NoError(err)
+	require.NoError(database.ReplaceIssueLabels(t.Context(), repoID, issueID, []db.Label{
+		{PlatformID: 12, Name: "bug", UpdatedAt: now}, {PlatformID: 50, Name: "bug", UpdatedAt: now},
+	}))
 
 	result, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
 	require.NoError(err)
@@ -213,6 +216,7 @@ func TestSnapshotExportsOwnershipAndActivity(t *testing.T) {
 
 	issue := result.Issues[0]
 	assert.Equal([]string{"carol"}, issue.Assignees)
+	assert.Equal([]string{"bug"}, issue.Labels, "two labels with one name export the name once")
 	require.NotNil(issue.LastActivityAt)
 	assert.True(lastActivity.Equal(*issue.LastActivityAt))
 	require.NotNil(issue.ClosedAt)
@@ -501,6 +505,8 @@ func TestSnapshotResponseByteBoundary(t *testing.T) {
 	registry, err := platform.NewRegistry(newArchiveServiceProvider(ref.Platform, ref.Host))
 	require.NoError(err)
 	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
+	const maxBytes = 64 << 10
+	service.SetSnapshotLimitsForTesting(0, maxBytes)
 	mrID, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, Number: 1, Title: "x", State: db.MergeRequestStateOpen, CreatedAt: now, UpdatedAt: now})
 	require.NoError(err)
 	opts := SnapshotOptions{Start: now.Add(-time.Hour), End: now}
@@ -509,14 +515,14 @@ func TestSnapshotResponseByteBoundary(t *testing.T) {
 	encoded, err := json.Marshal(baseline)
 	require.NoError(err)
 	// Pad an untruncated ASCII field to the response budget, including JSON overhead.
-	title := strings.Repeat("x", (32<<20)-len(encoded)+1)
+	title := strings.Repeat("x", maxBytes-len(encoded)+1)
 	_, err = database.WriteDB().ExecContext(t.Context(), `UPDATE forge_merge_requests SET title=? WHERE id=?`, title, mrID)
 	require.NoError(err)
 	boundary, err := service.Snapshot(t.Context(), opts)
 	require.NoError(err)
 	encoded, err = json.Marshal(boundary)
 	require.NoError(err)
-	assert.Len(encoded, 32<<20)
+	assert.Len(encoded, maxBytes)
 	require.Len(boundary.PullRequests, 1)
 	assert.Equal(title, boundary.PullRequests[0].Title)
 

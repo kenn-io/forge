@@ -361,7 +361,8 @@
       const names = membership.field === "labels"
         ? (target.item.labels ?? []).map((label) => label.name)
         : (target.item.assignees ?? []);
-      for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+      // Two labels on one item can share a name; the item still counts once.
+      for (const name of new Set(names)) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return counts;
   });

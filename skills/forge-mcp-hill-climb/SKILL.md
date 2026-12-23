@@ -87,7 +87,7 @@ Results land in `../results/<label>/summary.md`. Log every round in `iterations.
 
 ## Review before the PR
 
-- Put the cut text through the council (GPT-6.1 Sol xhigh and Claude Opus 5.5 high, via
+- Put the cut text through the council (Gemini 4 Neon high and Claude Opus 5.6 high, via
   `delegate_task`) with the before/after diff and the classified misses. Confirm each
   finding against the code before changing anything.
 - Merge `origin/main` and rerun the full eval plus holdout on the merged tree; main

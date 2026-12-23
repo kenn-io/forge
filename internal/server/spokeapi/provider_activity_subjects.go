@@ -1,6 +1,7 @@
 package spokeapi
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 
@@ -161,8 +162,9 @@ func (s *HubProviderSource) ApplyHubActivitySubjectState(
 		if workspace.MRState != nil {
 			activity.Subject.State = *workspace.MRState
 		}
-		if workspace.ItemAuthor != nil {
-			activity.Subject.Author = *workspace.ItemAuthor
+		if workspace.ItemAuthor != nil && (*workspace.ItemAuthor != activity.Subject.AuthorID || workspace.ItemAuthorDisplayName != nil) {
+			activity.Subject.AuthorID = *workspace.ItemAuthor
+			activity.Subject.Author = *cmp.Or(workspace.ItemAuthorDisplayName, workspace.ItemAuthor)
 		}
 		if keys[index].ItemType == db.WorkspaceItemTypePullRequest && workspace.MRIsDraft != nil {
 			activity.Subject.IsDraft = *workspace.MRIsDraft

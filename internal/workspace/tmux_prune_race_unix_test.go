@@ -31,8 +31,10 @@ func (ctx *lockWaitContext) Done() <-chan struct{} {
 }
 
 func TestPruneKeepsSessionsStartedAfterTmuxList(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"creating", "ready"} {
 		t.Run(status, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			d := openTestDB(t)
 			mgr := newTestManager(t, d, t.TempDir())
@@ -88,6 +90,7 @@ cat <&3`, host, port)
 }
 
 func TestEnsureWorkspaceTmuxRejectsStaleReadyWorkspace(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -104,6 +107,7 @@ func TestEnsureWorkspaceTmuxRejectsStaleReadyWorkspace(t *testing.T) {
 }
 
 func TestPruneCompletesBeforeWaitingTerminalAttach(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -184,6 +188,7 @@ if [[ "$0" == has-session ]]; then echo "can't find session" >&2; exit 1; fi`, h
 }
 
 func TestTerminalLockAllowsCancelledWaiterToLeave(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	var locks terminalLocks
 	release, err := locks.acquire(t.Context(), "workspace")

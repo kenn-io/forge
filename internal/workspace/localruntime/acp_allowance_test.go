@@ -540,7 +540,8 @@ func TestACPAllowanceIsOnlyForSupervisedPrompts(t *testing.T) {
 // A permission request for the tool call it announced blocks the turn on the
 // wire, and the answer unblocks it.
 func TestACPFixturePermissionBlocksTheTurn(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	permission := c.askPermission("blocked")
 	c.awaitState(func(s ACPState) bool { return s.Blocked })
 

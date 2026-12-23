@@ -313,7 +313,7 @@ func TestArchiveItemSyncCostIncludesProviderConfirmationAndAuthRetry(t *testing.
 		want     int
 	}{
 		{name: "GitHub pull request", kind: platform.KindGitHub, itemType: db.ArchiveItemTypeMergeRequest, want: 26},
-		{name: "GitLab pull request", kind: platform.KindGitLab, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
+		{name: "GitLab pull request", kind: platform.KindGitLab, itemType: db.ArchiveItemTypeMergeRequest, want: 24},
 		{name: "Gitea pull request", kind: platform.KindGitea, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
 		{name: "Forgejo pull request", kind: platform.KindForgejo, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
 		{name: "GitHub issue", kind: platform.KindGitHub, itemType: db.ArchiveItemTypeIssue, want: 4},
@@ -981,7 +981,7 @@ type mockClient struct {
 	listReposByOwnerFn              func(context.Context, string) ([]*gh.Repository, error)
 	listReleases                    []*gh.RepositoryRelease
 	listReleasesErr                 error
-	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, error)
+	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error)
 	listTags                        []*gh.RepositoryTag
 	listTagsErr                     error
 	listTagsFn                      func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
@@ -1471,15 +1471,15 @@ func (m *mockClient) ListRepositoriesByOwner(
 
 func (m *mockClient) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	m.trackCall()
 	if m.listReleasesFn != nil {
 		return m.listReleasesFn(ctx, owner, repo, perPage)
 	}
 	if m.listReleasesErr != nil {
-		return nil, m.listReleasesErr
+		return nil, false, m.listReleasesErr
 	}
-	return m.listReleases, nil
+	return m.listReleases, false, nil
 }
 
 func (m *mockClient) ListTags(
@@ -5267,7 +5267,7 @@ func TestSyncRepoOverviewUsesTagsWhenRepoHasNoReleases(t *testing.T) {
 	assert.False(overview.LatestRelease.Prerelease)
 }
 
-func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
+func TestSyncRepoOverviewKeepsVersionsWhenTagReadFails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -5326,10 +5326,13 @@ func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
 	require.Len(summaries, 1)
 	overview := summaries[0].Overview
 
-	assert.Nil(overview.LatestRelease)
-	assert.Empty(overview.Releases)
-	assert.Nil(overview.CommitsSinceRelease)
-	assert.Empty(overview.CommitTimeline)
+	require.NotNil(overview.LatestRelease)
+	require.NotNil(overview.CommitsSinceRelease)
+	require.Len(overview.CommitTimeline, 1)
+	assert.Equal("v1.0.0", overview.LatestRelease.TagName)
+	assert.Equal([]string{"v1.0.0"}, overviewVersions(overview))
+	assert.Equal(commitsSince, *overview.CommitsSinceRelease)
+	assert.Equal("abc123", overview.CommitTimeline[0].SHA)
 }
 
 func TestSyncStoresForcePushEvent(t *testing.T) {
@@ -24187,3 +24190,33 @@ var (
 	_ platform.RepositoryReader               = (*syncTestReadProvider)(nil)
 	_ platform.RepositoryReader               = (*syncTestRepositoryReadProvider)(nil)
 )
+
+func TestForgejoClosePreservesReviewDecision(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	repo := RepoRef{Platform: platform.KindForgejo, PlatformHost: "codeberg.org", Owner: "acme", Name: "widgets", RepoPath: "acme/widgets", Key: platform.RepositoryIDKey(42)}
+	ref := platformRepoRef(repo)
+	repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(ref))
+	require.NoError(err)
+	now := time.Now().UTC()
+	mr := platform.MergeRequest{Repo: ref, PlatformID: 101, PlatformExternalID: "101", Number: 1, State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	stored := platformdb.DBMergeRequest(repoID, mr)
+	stored.ReviewDecision = "approved"
+	_, err = d.UpsertMergeRequest(ctx, stored)
+	require.NoError(err)
+	mr.State = "closed"
+	mr.ReviewDecisionUnknown = true
+	mr.UpdatedAt = now.Add(time.Minute)
+	provider := &syncTestReadProvider{kind: repo.Platform, host: repo.PlatformHost, mergeRequests: []platform.MergeRequest{mr}}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	require.NoError(syncer.fetchAndUpdateClosedMergeRequest(ctx, provider, repo, repoID, 1, false))
+	closed, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Equal(db.MergeRequestStateClosed, closed.State)
+	require.Equal("approved", closed.ReviewDecision)
+}

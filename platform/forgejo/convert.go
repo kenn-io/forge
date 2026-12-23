@@ -80,8 +80,8 @@ func convertPullRequest(
 		MergeCommitSHA: stringValue(pr.MergedCommitID),
 		Closed:         timePtrValue(pr.Closed),
 		// The Forgejo SDK pull request has no requested-reviewers
-		// field, so RequestedReviewers stays nil (unknown) and
-		// persistence keeps the last value kenn-forge recorded.
+		// field, so RequestedReviewers stays nil (unknown) and persistence
+		// keeps the last value until the detail sync reads the review rows.
 		Assignees: convertUsers(pr.Assignees),
 	}
 }
@@ -138,6 +138,8 @@ func convertReview(review *forgejosdk.PullReview) gitealike.ReviewDTO {
 		ID:        review.ID,
 		User:      convertUser(review.Reviewer),
 		State:     string(review.State),
+		Dismissed: review.Dismissed,
+		Official:  review.Official,
 		Body:      review.Body,
 		Submitted: review.Submitted,
 	}
@@ -153,6 +155,7 @@ func convertRelease(release *forgejosdk.Release) gitealike.ReleaseDTO {
 		Title:       release.Title,
 		HTMLURL:     release.HTMLURL,
 		Target:      release.Target,
+		Draft:       release.IsDraft,
 		Prerelease:  release.IsPrerelease,
 		PublishedAt: nonZeroTimePtr(release.PublishedAt),
 		CreatedAt:   release.CreatedAt,

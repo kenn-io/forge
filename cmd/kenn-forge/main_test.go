@@ -48,6 +48,10 @@ import (
 const testRuntimeDirEnv = "KENN_FORGE_TEST_RUNTIME_DIR"
 
 func TestMain(m *testing.M) {
+	if applyProgramSettings() {
+		main()
+		os.Exit(0)
+	}
 	if code, ok := testtmux.CommandWrapperExitCode(); ok {
 		os.Exit(code)
 	}
@@ -82,8 +86,8 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
-	forgeBuildDir = filepath.Join(runtimeDir, "binaries")
-	if err := os.Mkdir(forgeBuildDir, 0o700); err != nil {
+	forgeProgramsDir = filepath.Join(runtimeDir, "programs")
+	if err := os.Mkdir(forgeProgramsDir, 0o700); err != nil {
 		panic(err)
 	}
 	code := gitsafe.RunIsolatedMain(m)

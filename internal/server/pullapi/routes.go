@@ -1,6 +1,7 @@
 package pullapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -188,6 +189,10 @@ type publishDiffReviewDraftInput struct {
 	Body         struct {
 		Body   string `json:"body,omitempty"`
 		Action string `json:"action"`
+		// ExpectedHeadSHA is the head of the diff the client displayed. If
+		// omitted, a review without inline comments is bound to the stored
+		// diff head, which can be newer than what the reviewer saw.
+		ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
 	}
 }
 
@@ -614,6 +619,16 @@ func (s *Handler) listPullsRouteCore(
 		out = append(out, resp)
 	}
 
+	var cloudPulls []*db.MergeRequest
+	for i := range out {
+		repo := repoByID[out[i].RepoID]
+		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+			cloudPulls = append(cloudPulls, &out[i].MergeRequest)
+		}
+	}
+	if err := s.resolvePullAuthors(ctx, cloudPulls...); err != nil {
+		return nil, err
+	}
 	return &listPullsOutput{Body: out}, nil
 }
 
@@ -674,8 +689,12 @@ func (s *Handler) buildPullDetailResponse(
 	if events == nil {
 		events = []db.MREvent{}
 	}
+	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
+	if err != nil || repo == nil {
+		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
+	}
 	events = withSyntheticMRLifecycleEvents(*mr, events)
-	eventResponses, err := s.mergeRequestEventResponses(ctx, mr.ID, events)
+	eventResponses, err := s.mergeRequestEventResponses(ctx, *repo, mr.ID, events)
 	if err != nil {
 		return MergeRequestDetailResponse{}, huma.Error500InternalServerError(
 			"attach review thread metadata failed",
@@ -687,10 +706,6 @@ func (s *Handler) buildPullDetailResponse(
 		return MergeRequestDetailResponse{}, httpapi.Internal("load worktree links failed")
 	}
 
-	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
-	if err != nil || repo == nil {
-		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
-	}
 	// Viewer-specific operations can trigger a provider refresh on a cache miss.
 	var ref httpapi.RepoRefResponse
 	if cacheOnly {
@@ -748,6 +763,11 @@ func (s *Handler) buildPullDetailResponse(
 		}
 	}
 	responseMR := *mr
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		if err := s.resolvePullAuthors(ctx, &responseMR); err != nil {
+			return MergeRequestDetailResponse{}, err
+		}
+	}
 	if stack != nil {
 		blockedBy := computeConflictBlockedBy(members)
 		if _, ok := blockedBy[mr.Number]; ok && mr.State == db.MergeRequestStateOpen {
@@ -784,6 +804,21 @@ func (s *Handler) buildPullDetailResponse(
 	}
 
 	return resp, nil
+}
+
+func (s *Handler) resolvePullAuthors(ctx context.Context, pulls ...*db.MergeRequest) error {
+	accounts := make([]string, len(pulls))
+	for i, mr := range pulls {
+		accounts[i] = mr.Author
+	}
+	names, err := s.db.BitbucketDisplayNames(ctx, accounts)
+	if err != nil {
+		return httpapi.Internal("load pull names failed")
+	}
+	for _, mr := range pulls {
+		mr.AuthorDisplayName = cmp.Or(names[mr.Author], mr.AuthorDisplayName)
+	}
+	return nil
 }
 
 func classifyHeadRepoKind(repo db.Repo, mr db.MergeRequest) HeadRepoKind {
@@ -1526,8 +1561,10 @@ func (s *Handler) approvePR(ctx context.Context, input *approvePRInput) (*action
 		)
 	}
 
-	event := platformdb.DBMREvent(mr.ID, platformEvent)
-	_ = s.db.UpsertMREvents(ctx, []db.MREvent{event})
+	if platformEvent.DedupeKey != "" {
+		event := platformdb.DBMREvent(mr.ID, platformEvent)
+		_ = s.db.UpsertMREvents(ctx, []db.MREvent{event})
+	}
 	s.syncAfterProviderMutation(repo.Repo, input.Number, "approve", nil)
 
 	return &actionStatusOutput{Body: ActionStatusBody{Status: "approved"}}, nil
@@ -1549,8 +1586,8 @@ func (s *Handler) requestChangesPR(ctx context.Context, input *requestChangesPRI
 	if !reviewActionSupported(caps, platform.ReviewActionRequestChanges) {
 		return nil, httpapi.UnsupportedCapability(repo.Repo, "review_action_request_changes")
 	}
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	body := input.Body.Body
+	if strings.TrimSpace(body) == "" {
 		return nil, huma.Error400BadRequest("request changes review body is required")
 	}
 

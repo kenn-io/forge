@@ -133,14 +133,14 @@ describe("renderMarkdown task lists", () => {
       repoPath: "acme/widgets",
     });
 
-    expect(html).toContain('class="item-ref" href="/issues/github/acme/widgets/12"');
+    expect(html).toContain('class="item-ref" href="/issues/github/acme/widgets/12?type=unknown"');
     expect(html).toContain('data-platform-host="github.com"');
     expect(html).toContain('data-owner="acme"');
     expect(html).toContain('data-name="widgets"');
     expect(html).toContain('data-repo-path="acme/widgets"');
     expect(html).toContain('data-number="12"');
     expect(html).toContain('data-external-url="https://github.com/acme/widgets/issues/12"');
-    expect(html).toContain('href="/issues/github/acme/tools/13"');
+    expect(html).toContain('href="/issues/github/acme/tools/13?type=unknown"');
     expect(html).toContain('data-repo-path="acme/tools"');
     expect(html).toContain('data-external-url="https://github.com/acme/tools/issues/13"');
   });

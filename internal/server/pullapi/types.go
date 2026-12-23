@@ -159,7 +159,8 @@ type MergeRequestDetailResponse struct {
 	// worker in this server process, or the provider's own auto-merge, is
 	// waiting on this pull request, so the UI can show the queued state
 	// instead of a merge action.
-	DeferredMergePending bool `json:"deferred_merge_pending"`
+	DeferredMergePending bool                     `json:"deferred_merge_pending"`
+	DeferredMergeFailure *db.DeferredMergeFailure `json:"deferred_merge_failure,omitempty"`
 	// AutoMergeEnabled reports that the provider's own auto-merge (such as
 	// GitHub auto-merge) is enabled on this open pull request, as distinct from
 	// Forge's in-process CI-wait worker.

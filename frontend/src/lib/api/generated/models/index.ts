@@ -197,6 +197,7 @@ export * from "./crossFolderHit.ts";
 export * from "./deferMergePRBody.ts";
 export * from "./deferMergePullOnHostPathParameters.ts";
 export * from "./deferMergePullPathParameters.ts";
+export * from "./deferredMergeFailure.ts";
 export * from "./deleteDevboxWorkspaceParams.ts";
 export * from "./deleteDevboxWorkspacePathParameters.ts";
 export * from "./deleteDocsFileParams.ts";

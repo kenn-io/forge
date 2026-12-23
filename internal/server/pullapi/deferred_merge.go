@@ -439,6 +439,9 @@ func (s *Handler) recordProviderAutoMerge(
 	ctx context.Context, repo db.Repo, number int, body mergePRInputBody, enabledBy string,
 ) error {
 	ctx = context.WithoutCancel(ctx)
+	if err := s.db.DeleteDeferredMergeByItem(ctx, repo.ID, number); err != nil {
+		slog.Warn("clear deferred merge after auto-merge failed", "repo_id", repo.ID, "number", number, "err", err)
+	}
 	if err := s.db.SetMergeRequestAutoMergeEnabled(ctx, repo.ID, number, true, enabledBy); err != nil {
 		slog.Warn("record provider auto-merge failed", "repo_id", repo.ID, "number", number, "err", err)
 	}
@@ -1306,9 +1309,17 @@ func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSH
 	}
 	// Clear pending before announcing the failure, for the same
 	// refresh-on-event ordering reason as the success path.
-	s.deletePersistedDeferredMerge(context.Background(), handle)
+	if handle != nil && handle.id != "" {
+		s.recordDeferredMergeFailure(context.Background(), repo.ID, number, handle.id, message)
+	}
 	s.clearDeferredMergeInFlight(deferredMergeKey(repo, number), handle)
 	s.publishDeferredMergeFailure(repo, number, headSHA, message)
+}
+
+func (s *Handler) recordDeferredMergeFailure(ctx context.Context, repoID int64, number int, id, message string) {
+	if err := s.db.FailDeferredMerge(ctx, repoID, number, id, message); err != nil {
+		slog.Warn("record deferred merge failure failed", "repo_id", repoID, "number", number, "err", err)
+	}
 }
 
 func (s *Handler) publishDeferredMergeFailure(repo db.Repo, number int, headSHA string, message string) {
@@ -1692,8 +1703,9 @@ func (s *Handler) restoreDeferredMergeRow(ctx context.Context, row db.DeferredMe
 	}
 	remaining := row.ExpiresAt.Sub(s.now().UTC())
 	if remaining <= 0 {
-		deleteRow()
-		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), "timed out waiting for pending CI checks to finish; merge was not performed")
+		message := "timed out waiting for pending CI checks to finish; merge was not performed"
+		s.recordDeferredMergeFailure(context.WithoutCancel(ctx), row.RepoID, row.Number, row.ID, message)
+		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), message)
 		return
 	}
 	pendingKeys, below, err := decodeDeferredMergeWaits(row.PendingKeysJSON, row.BelowJSON)

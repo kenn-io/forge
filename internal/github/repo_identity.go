@@ -103,20 +103,33 @@ func (s *Syncer) finishArchivedRepo(ctx context.Context, repo repoObservation, s
 	}
 	repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
 	readPRs, err := s.readArchivedItems(repoCtx, repo.resolved, repo.id)
-	s.recordArchivedResult(ctx, state, repo.resolved, readPRs, err)
+	s.recordArchivedResult(ctx, state, repo, readPRs, err)
 }
 
-func (s *Syncer) recordArchivedResult(ctx context.Context, state *runState, repo RepoRef, readPRs bool, err error) {
-	s.recordRepoSync(repo, err)
+func (s *Syncer) recordArchivedResult(ctx context.Context, state *runState, repo repoObservation, readPRs bool, err error) {
+	s.recordRepoSync(repo.resolved, err)
 	if ctx.Err() != nil {
 		return
 	}
-	result := repoResult(repo)
+	result := repoResult(repo.resolved)
+	result.GitHubNativeStacks = s.cachedNativeStacks(ctx, repo)
 	if err != nil {
-		s.recordRunError(state, repo, err, err.Error())
+		s.recordRunError(state, repo.resolved, err, err.Error())
 		result.setError(err)
 	}
-	if readPRs {
+	state.putArchivedResult(repo.tracked, result, readPRs)
+}
+
+// A newly archived repo already has a result from its worker; replace it.
+func (state *runState) putArchivedResult(tracked RepoRef, result RepoSyncResult, readPRs bool) {
+	want := repoResult(tracked)
+	i := slices.IndexFunc(state.results, func(got RepoSyncResult) bool {
+		return got.Platform == want.Platform && got.PlatformHost == want.PlatformHost &&
+			got.Owner == want.Owner && got.Name == want.Name
+	})
+	if i >= 0 {
+		state.results[i] = result
+	} else if readPRs {
 		state.results = append(state.results, result)
 	}
 }

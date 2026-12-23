@@ -388,19 +388,16 @@ func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int
 	}
 	ctx = WithSyncSpendKind(ctx, SyncSpendDetail)
 	var retry archivedItems
-	var firstErr error
+	var mrErr, issueErr error
 	if len(pending.mrs) > 0 {
 		reader, err := s.mergeRequestReaderFor(repo)
 		if err != nil {
-			firstErr = err
+			mrErr = err
 			retry.mrs = pending.mrs
 		} else {
-			for _, number := range pending.mrs {
-				if err := s.fetchAndUpdateClosedMergeRequest(ctx, reader, repo, repoID, number, false); err != nil {
-					firstErr = retainSyncFailureCause(firstErr, err)
-					retry.mrs = append(retry.mrs, number)
-				}
-			}
+			retry.mrs, mrErr = s.readArchivedNumbers(repo, platform.RepositoryFeatureMergeRequests, pending.mrs, func(number int) error {
+				return s.fetchAndUpdateClosedMergeRequest(ctx, reader, repo, repoID, number, false)
+			})
 		}
 	}
 	type gitHubIssueLister interface {
@@ -414,15 +411,30 @@ func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int
 			updateIssue = s.fetchAndUpdateClosedIssue
 		}
 	}
-	for _, number := range pending.issues {
-		if err := updateIssue(ctx, repo, repoID, number); err != nil {
-			firstErr = retainSyncFailureCause(firstErr, err)
-			retry.issues = append(retry.issues, number)
-		}
-	}
+	retry.issues, issueErr = s.readArchivedNumbers(repo, platform.RepositoryFeatureIssues, pending.issues, func(number int) error {
+		return updateIssue(ctx, repo, repoID, number)
+	})
 	s.archivedItems.Store(repoID, retry)
+	firstErr := retainSyncFailureCause(mrErr, issueErr)
 	if firstErr != nil {
 		firstErr = &PartialSyncError{MergeRequests: len(retry.mrs) > 0, Issues: len(retry.issues) > 0, Cause: firstErr}
 	}
 	return len(pending.mrs) > 0, firstErr
+}
+
+// readArchivedNumbers returns the numbers to retry. A disabled feature ends
+// reads of that item type without failing the repo, as in live sync.
+func (s *Syncer) readArchivedNumbers(
+	repo RepoRef, feature string, numbers []int, read func(int) error,
+) (retry []int, cause error) {
+	for _, number := range numbers {
+		if err := read(number); err != nil {
+			if s.recordGitHubRepositoryFeatureDisabled(repo, feature, err) {
+				return nil, nil
+			}
+			cause = retainSyncFailureCause(cause, err)
+			retry = append(retry, number)
+		}
+	}
+	return retry, cause
 }

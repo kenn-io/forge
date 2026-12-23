@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Button, Spinner } from "@kenn-io/kit-ui";
-  import { Virtualizer } from "@pierre/diffs";
   import { Effect } from "effect";
   import { onMount, tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -20,6 +19,8 @@
   import { ScrollBox } from "@kenn-io/kit-ui";
   import DiffFileComponent from "./DiffFile.svelte";
   import { DiffContextPrefetch } from "./diff-context-prefetch.js";
+  import { DiffLineVirtualizer } from "./diff-line-virtualizer.js";
+  import { reviewSideFromValue } from "./review-thread-context.js";
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
   import type { RepositoryKey } from "../../api/repository-key.js";
@@ -82,7 +83,7 @@
 
   let diffArea: HTMLDivElement | undefined = $state();
   let diffContent: HTMLDivElement | undefined = $state();
-  let diffVirtualizer: Virtualizer | undefined = $state();
+  let diffVirtualizer: DiffLineVirtualizer | undefined = $state();
   let scrollClearExecution: AppExecution<void, never> | undefined;
   let scrollRestoreExecution: AppExecution<void, never> | undefined;
   let scrollTargetExecution: AppExecution<void, never> | undefined;
@@ -211,7 +212,7 @@
       return;
     }
 
-    const virtualizer = new Virtualizer();
+    const virtualizer = new DiffLineVirtualizer();
     virtualizer.setup(area, content);
     diffVirtualizer = virtualizer;
 
@@ -223,12 +224,14 @@
     };
   });
 
-  function scrollWithinDiffArea(el: Element, offset = 0): void {
+  function scrollViewportYWithinDiffArea(y: number, offset = 0): void {
     if (!diffArea) return;
-    const areaRect = diffArea.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    diffArea.scrollTop += elRect.top - areaRect.top - offset;
+    diffArea.scrollTop += y - diffArea.getBoundingClientRect().top - offset;
     wakeDiffVirtualizer();
+  }
+
+  function scrollWithinDiffArea(el: Element, offset = 0): void {
+    scrollViewportYWithinDiffArea(el.getBoundingClientRect().top, offset);
   }
 
   function diffFileElement(path: string): HTMLElement | null {
@@ -314,7 +317,14 @@
       `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
     );
     if (!lineEl) {
-      void scrollToFile(target.path);
+      // Lines far from the viewport are not drawn; scroll to where this one will be.
+      const file = diffFileElement(target.path);
+      const lineTop = file ? diffVirtualizer?.lineTop(file, target.line, target.side) : undefined;
+      if (lineTop === undefined) {
+        void scrollToFile(target.path);
+      } else {
+        scrollViewportYWithinDiffArea(lineTop, 72);
+      }
       return false;
     }
 
@@ -357,8 +367,9 @@
     const el = queryDiffElement(
       `[data-draft-comment-id="${CSS.escape(comment.id)}"]`,
     );
-    if (!el) {
-      void scrollToFile(comment.path);
+    // A comment on an undrawn line has no box yet, so jump to its line.
+    if (!el || el.getClientRects().length === 0) {
+      diffStore.requestScrollToLine(comment.path, comment.line, reviewSideFromValue(comment.side));
       return;
     }
     const areaRect = diffArea.getBoundingClientRect();
@@ -418,6 +429,11 @@
       scrollTargetRun !== run ||
       !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)
     ) return;
+
+    // A collapsed file has no lines to jump to.
+    if (target.line != null && diffStore.isFileCollapsed(owner, name, number, target.path)) {
+      diffStore.toggleFileCollapsed(owner, name, number, target.path);
+    }
 
     const requiredVisibleFrames = target.line == null
       ? requiredFileTargetVisibleFrames

@@ -67,8 +67,12 @@ export function reviewThreadsFromEvents(events: PREvent[] | null | undefined): R
   return threads;
 }
 
+export function reviewSideFromValue(side: string): "left" | "right" {
+  return side.toLowerCase() === "left" ? "left" : "right";
+}
+
 export function reviewThreadTargetSide(thread: ReviewThread): "left" | "right" {
-  return thread.side.toLowerCase() === "left" ? "left" : "right";
+  return reviewSideFromValue(thread.side);
 }
 
 export function reviewThreadStartSide(thread: ReviewThread): "left" | "right" {

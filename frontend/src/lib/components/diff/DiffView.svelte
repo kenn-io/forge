@@ -342,7 +342,7 @@
 
   // Unchanged lines around the hunks sit under a bar; a shift-click on it opens them all.
   // The bar below the last change is drawn only once the whole file is loaded, so for a
-  // line there, shift-click the bar above it first to load the file.
+  // line there, click the bar above it first to load the file, without opening all of its lines.
   // Returns "line" once the line's own bar is clicked, and "file" while waiting on that load.
   function openHiddenLines(
     path: string,
@@ -370,10 +370,10 @@
     // Another click would restart the load, so ask for the file only once. A line the virtualizer
     // can place is already loaded, and the bar above it now holds unrelated lines.
     const placed = file && diffVirtualizer?.lineTop(file, line, side) !== undefined;
-    if (!opensLine && bar === hunks.length && !fileRequested && !placed) button = buttons.at(-1);
+    if (!opensLine && bar === hunks.length && !fileRequested && !placed) button = buttons.findLast((candidate) => !candidate.hasAttribute("data-expand-all-button"));
     const waiting = fileRequested ? "file" : null;
     if (!button) return waiting;
-    button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: true }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: opensLine }));
     return opensLine ? "line" : "file";
   }
 
@@ -485,8 +485,8 @@
     let visibleFrames = 0;
     let targetReached = false;
     let openedHiddenLines: "line" | "file" | null = null;
-    const maxAttempts = target.line ? maxLineTargetAttempts : maxScrollTargetAttempts;
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    // Only a jump that clicked a bar is still waiting on the file.
+    for (let attempt = 0; attempt < (openedHiddenLines ? maxLineTargetAttempts : maxScrollTargetAttempts); attempt += 1) {
       yield* nextAnimationFrame;
       if (
         scrollTargetRun !== run ||

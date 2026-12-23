@@ -1682,13 +1682,17 @@ const gappedDiffResponse = {
   ],
 };
 
-async function mockGappedFile(page: Page, options: MockInlineReviewOptions): Promise<void> {
+async function mockGappedFile(
+  page: Page,
+  options: MockInlineReviewOptions,
+  diff: typeof gappedDiffResponse = gappedDiffResponse,
+): Promise<void> {
   await mockInlineReviewAPI(
     page,
     baseCapabilities,
     "github",
     "github.com",
-    gappedDiffResponse as unknown as typeof diffResponse,
+    diff as unknown as typeof diffResponse,
     undefined,
     options,
   );
@@ -1796,6 +1800,45 @@ test("stops jumping to a hidden line when the file cannot be loaded", async ({ p
   await expect(page.getByText("Could not load more context:")).toBeAttached();
 
   // A jump still waiting would pull the view back to the file every frame.
+  const scrollTop = await page.locator(".diff-area .kit-scrollbox__viewport").evaluate(async (area) => {
+    area.scrollTop = 120;
+    for (let frame = 0; frame < 10; frame += 1) await new Promise(requestAnimationFrame);
+    return area.scrollTop;
+  });
+  expect(scrollTop).toBe(120);
+});
+
+test("keeps other hidden lines closed while loading the file for a jump below the last change", async ({ page }) => {
+  await mockGappedFile(page, { detailEvents: timelineCommentOn(1900) });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.getByRole("button", { name: "Jump to diff" }).click();
+  await expect(diffLine(page, 1900)).toBeInViewport();
+
+  // Retried until the jump has let go of the scroll position.
+  const diffArea = page.locator(".diff-area .kit-scrollbox__viewport");
+  await expect(async () => {
+    await diffArea.evaluate((area) => {
+      area.scrollTop = 0;
+    });
+    await expect(diffArea.getByText("1496 unmodified lines").first()).toBeInViewport({ timeout: 500 });
+  }).toPass();
+  await expect(diffLine(page, 1503)).toBeAttached();
+  await expect(diffLine(page, 1550)).toHaveCount(0);
+});
+
+test("lets go of the view after jumping to a line with no bar above it", async ({ page }) => {
+  const diff = { ...gappedDiffResponse, files: [{ ...gappedDiffResponse.files[0]!, hunks: [hunkAt(1)] }] };
+  await mockGappedFile(page, { detailEvents: timelineCommentOn(1900) }, diff);
+  // Short enough that the collapsed file scrolls.
+  await page.setViewportSize({ width: 1280, height: 320 });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.getByRole("button", { name: "Jump to diff" }).click();
+  await expect(page.locator(".diff-area").getByText("Line unavailable")).toBeAttached();
+
+  // A jump still waiting would pull the view back to the file every frame.
+  await page.waitForTimeout(6000);
   const scrollTop = await page.locator(".diff-area .kit-scrollbox__viewport").evaluate(async (area) => {
     area.scrollTop = 120;
     for (let frame = 0; frame < 10; frame += 1) await new Promise(requestAnimationFrame);

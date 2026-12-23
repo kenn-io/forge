@@ -387,7 +387,7 @@ func cloneLocationFromRelative(rel string) (CloneLocation, bool) {
 	case len(parts) >= 3:
 		host := parts[0]
 		if runtime.GOOS == "windows" {
-			host = strings.NewReplacer("%3A", ":", "%25", "%").Replace(host)
+			host = strings.ReplaceAll(host, "%3A", ":")
 		}
 		return CloneLocation{
 			Host:  host,
@@ -438,7 +438,7 @@ func (m *Manager) ClonePathInNamespace(
 // HostDir escapes port separators only where the filesystem forbids them.
 func HostDir(host string) string {
 	if runtime.GOOS == "windows" {
-		return strings.NewReplacer("%", "%25", ":", "%3A").Replace(host)
+		return strings.ReplaceAll(host, ":", "%3A")
 	}
 	return host
 }

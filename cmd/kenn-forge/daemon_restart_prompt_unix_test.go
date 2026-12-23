@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 )
 
-func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
+func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) { //nolint:tparallel // subtests share one daemon, which the last one replaces.
 	t.Parallel()
 	oldBin := forgeProgram(t, programSettings{Version: "v0.1.0"})
 	newBin := forgeProgram(t, programSettings{Version: "v0.2.0"})

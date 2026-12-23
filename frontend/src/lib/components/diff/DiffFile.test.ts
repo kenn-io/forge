@@ -289,7 +289,8 @@ function renderDiffFile(
     owner?: string;
     draftComments?: DiffReviewDraftComment[];
     reviewThreads?: ReviewThread[];
-    createComment?: (body: string, range: DiffReviewLineRange) => Promise<boolean>;
+    createComment?: (body: string, range: DiffReviewLineRange, callbacks: MutationCallbacks) => void;
+    lineDraftKey?: string;
     canReplyToThreads?: boolean;
     viewMode?: "unified" | "split";
     loadFilePreview?: LoadFilePreview;
@@ -309,9 +310,10 @@ function renderDiffFile(
   if (options.loadFilePreview) vi.spyOn(diff, "loadFilePreview").mockImplementation(options.loadFilePreview);
   const diffReviewDraft = {
     getComments: () => options.draftComments ?? [],
+    isFromOlderCommit: () => false,
     isSubmitting: () => false,
     getError: () => null,
-    createComment: options.createComment ?? (() => Promise.resolve(true)),
+    createComment: options.createComment ?? (() => {}),
     deleteComment: () => Promise.resolve(true),
     editComment: () => Promise.resolve(true),
     setCommentEditState: vi.fn(),
@@ -350,6 +352,9 @@ function renderDiffFile(
       }),
       ...(options.reviewThreads !== undefined && {
         reviewThreads: options.reviewThreads,
+      }),
+      ...(options.lineDraftKey !== undefined && {
+        lineDraftKey: options.lineDraftKey,
       }),
     },
     context: new Map([
@@ -913,6 +918,180 @@ describe("DiffFile", () => {
 
     expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
     expect(selectedPierreLines()).toHaveLength(0);
+  });
+
+  it.each(["Cancel", "Add comment"])(
+    "keeps an unsent line comment and its range across remounts until %s",
+    async (action) => {
+      const options = {
+        reviewEnabled: true,
+        diffHeadSHA: "diff-head",
+        lineDraftKey: `line-draft-${action}`,
+        createComment: (_body: string, _range: DiffReviewLineRange, callbacks: MutationCallbacks) =>
+          callbacks.onSuccess?.(),
+      };
+      renderDiffFile(makeFile(), options);
+      await clickLineCommentButton(2, "right");
+      await fireEvent.input(screen.getByPlaceholderText("Leave a comment"), {
+        target: { value: "please guard this" },
+      });
+
+      cleanup();
+      renderDiffFile(makeFile(), options);
+
+      const restored = await screen.findByPlaceholderText<HTMLTextAreaElement>("Leave a comment");
+      expect(restored.value).toBe("please guard this");
+      await waitFor(() => expect(selectedPierreLines()).toHaveLength(4));
+
+      await fireEvent.click(screen.getByText(action));
+      cleanup();
+      renderDiffFile(makeFile(), options);
+      await expectPierreDiffText(/new line/);
+      expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+    },
+  );
+
+  const lineDraftOptions = (lineDraftKey: string) => {
+    const saves: MutationCallbacks[] = [];
+    return {
+      saves,
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      lineDraftKey,
+      createComment: (_body: string, _range: DiffReviewLineRange, callbacks: MutationCallbacks) => {
+        saves.push(callbacks);
+      },
+    };
+  };
+  const commentBox = () => screen.getByPlaceholderText<HTMLTextAreaElement>("Leave a comment");
+  const typeComment = (value: string) => fireEvent.input(commentBox(), { target: { value } });
+
+  it("keeps each line's unsent text when another line is typed on", async () => {
+    renderDiffFile(makeFile(), lineDraftOptions("line-draft-other-line"));
+    await clickLineCommentButton(2, "right");
+    await typeComment("about line 2");
+
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("");
+    await typeComment("about line 1");
+
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("about line 2");
+    await fireEvent.click(screen.getByText("Cancel"));
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("about line 1");
+  });
+
+  it("locks a comment being saved and restores nothing once it succeeds", async () => {
+    const options = lineDraftOptions("line-draft-late-success");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("first");
+    await fireEvent.click(screen.getByText("Add comment"));
+    await waitFor(() => expect(commentBox().disabled).toBe(true));
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().disabled).toBe(true);
+    options.saves[0]!.onSuccess?.();
+    options.saves[0]!.onSettled?.();
+
+    await waitFor(() => expect(commentBox().disabled).toBe(false));
+    expect(commentBox().value).toBe("");
+  });
+
+  it("puts a failed comment back on its own line, into a box already open there", async () => {
+    const options = lineDraftOptions("line-draft-late-failure");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("first");
+    await fireEvent.click(screen.getByText("Add comment"));
+    await clickLineCommentButton(1, "right");
+    await typeComment("other");
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("");
+
+    // A save rejected before it is sent only settles.
+    options.saves[0]!.onSettled?.();
+
+    await waitFor(() => expect(commentBox().value).toBe("first"));
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("other");
+  });
+
+  it("ignores a saved range it cannot read", async () => {
+    const key = "line-draft-unreadable";
+    const stored = (suffix: string) => `kit-ui:draft:forge-pull-request:${encodeURIComponent(key + suffix)}`;
+    localStorage.setItem(stored(""), JSON.stringify("text"));
+    localStorage.setItem(stored(":range"), JSON.stringify("{"));
+
+    renderDiffFile(makeFile(), lineDraftOptions(key));
+
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+  });
+
+  it("offers text from an earlier commit at that line's + without opening it", async () => {
+    const options = lineDraftOptions("line-draft-new-push");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("survives the push");
+
+    cleanup();
+    const pushed = { ...options, diffHeadSHA: "diff-head-2" };
+    renderDiffFile(makeFile(), pushed);
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("");
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("survives the push");
+  });
+
+  it("says when loaded text was written before the latest push", async () => {
+    const options = lineDraftOptions("line-draft-written-before-push");
+    const note = () => screen.queryByText("Written before the latest push.");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("about the old line 2");
+    // Typing on a second line must not lose what is known about the first.
+    await clickLineCommentButton(1, "right");
+    await typeComment("about the old line 1");
+    expect(note()).toBeNull();
+
+    cleanup();
+    renderDiffFile(makeFile(), { ...options, diffHeadSHA: "diff-head-2" });
+    await expectPierreDiffText(/new line/);
+    await clickLineCommentButton(2, "right");
+    expect(note()?.id).toBeTruthy();
+    // A screen reader reads the note when the editor takes focus.
+    expect(commentBox().getAttribute("aria-describedby")).toBe(note()?.id);
+
+    // Editing the old text does not make it new.
+    await typeComment("about the old line 2, edited");
+    expect(note()).not.toBeNull();
+
+    await typeComment("");
+    await typeComment("about the new line 2");
+    await waitFor(() => expect(note()).toBeNull());
+  });
+
+  it("does not move focus to a restored composer", async () => {
+    const options = lineDraftOptions("line-draft-focus");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await waitFor(() => expect(commentBox()).toBe(document.activeElement));
+    await typeComment("later");
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await waitFor(() => expect(commentBox().value).toBe("later"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(commentBox()).not.toBe(document.activeElement);
   });
 
   it("submits indented code from the inline composer as written", async () => {

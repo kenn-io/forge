@@ -30,6 +30,7 @@ const (
 )
 
 func TestFederationSpokeStartupRequiresLocalSealWithoutHubTraffic(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
 		w http.ResponseWriter, _ *http.Request,
@@ -53,6 +54,7 @@ func TestFederationSpokeStartupRequiresLocalSealWithoutHubTraffic(t *testing.T) 
 }
 
 func TestFederationSpokeStartupRejectsChangedOriginWithoutHubTraffic(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
 		w http.ResponseWriter, _ *http.Request,
@@ -78,6 +80,7 @@ func TestFederationSpokeStartupRejectsChangedOriginWithoutHubTraffic(t *testing.
 }
 
 func TestFederationHubStartupRejectsChangedEnrolledOrigin(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	store, err := federation.Open(
 		filepath.Join(t.TempDir(), "enrollments.json"), federation.StoreOptions{},
@@ -107,6 +110,7 @@ func TestFederationHubStartupRejectsChangedEnrolledOrigin(t *testing.T) {
 }
 
 func TestFederationSpokeStartupActivatesMatchingSealAndRetriesSafely(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var activations atomic.Int32
@@ -175,6 +179,7 @@ func TestFederationSpokeStartupActivatesMatchingSealAndRetriesSafely(t *testing.
 }
 
 func TestFederationSpokeStartupUsesUnexpiredLeaseDuringHubOutage(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -209,6 +214,7 @@ func TestFederationSpokeStartupUsesUnexpiredLeaseDuringHubOutage(t *testing.T) {
 }
 
 func TestFederationSpokeStartupRejectsExpiredLeaseDuringHubOutage(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -242,6 +248,7 @@ func TestFederationSpokeStartupRejectsExpiredLeaseDuringHubOutage(t *testing.T) 
 }
 
 func TestFederationSpokeStartupDoesNotUseLeaseAfterHubRejectsEnrollment(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -279,6 +286,7 @@ func TestFederationSpokeStartupDoesNotUseLeaseAfterHubRejectsEnrollment(t *testi
 }
 
 func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	activationStarted := make(chan struct{})
@@ -338,6 +346,7 @@ func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
 }
 
 func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		offset time.Duration
@@ -346,6 +355,7 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 		{name: "renewal hub behind", offset: -time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -383,6 +393,7 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 }
 
 func TestFederationSpokeRenewalSuspendsAfterHubRejection(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
@@ -420,12 +431,14 @@ func TestFederationSpokeRenewalSuspendsAfterHubRejection(t *testing.T) {
 }
 
 func TestFederationSpokeRenewalStopsWhenEnrollmentIsInactive(t *testing.T) {
+	t.Parallel()
 	err := renewFederationSpokeActivation(t.Context(), nil, nil, nil, nil)
 
 	require.ErrorIs(t, err, errSpokeActivationInactive)
 }
 
 func TestFederationSpokeStartupKeepsActiveBindingDormantWhileDisabled(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -461,6 +474,7 @@ func TestFederationSpokeStartupKeepsActiveBindingDormantWhileDisabled(t *testing
 }
 
 func TestDisabledFederationSpokeStartupRepairsInterruptedCredentialPromotion(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(*testing.T, *federationauth.Store)
@@ -478,6 +492,7 @@ func TestDisabledFederationSpokeStartupRepairsInterruptedCredentialPromotion(t *
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			database := dbtest.Open(t)
@@ -516,6 +531,7 @@ func TestDisabledFederationSpokeStartupRepairsInterruptedCredentialPromotion(t *
 }
 
 func TestFederationSpokeStartupSuppressesIncompatibleHub(t *testing.T) {
+	t.Parallel()
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
 	) {
@@ -542,6 +558,7 @@ func TestFederationSpokeStartupSuppressesIncompatibleHub(t *testing.T) {
 }
 
 func TestFederationSpokeStartupRejectsLeaseUnawareHub(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
@@ -587,6 +604,7 @@ func TestFederationSpokeStartupRejectsLeaseUnawareHub(t *testing.T) {
 }
 
 func TestFederationSpokeStartupLoadsOldProtocolAsIncompatibleWithoutTraffic(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -694,6 +712,7 @@ func spokeStartupFixture(
 }
 
 func TestFederationSpokeRenewalRetriesRecordingRevocationAfterSaveFails(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -768,6 +787,7 @@ func revokeWithFailedCleanup(t *testing.T) (*db.DB, *federation.Store, *federati
 }
 
 func TestFederationSpokeRenewalFinishesRevocationCleanupAfterItFails(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database, enrollments, credentials, _, client := revokeWithFailedCleanup(t)
 
@@ -779,6 +799,7 @@ func TestFederationSpokeRenewalFinishesRevocationCleanupAfterItFails(t *testing.
 }
 
 func TestFederationSpokeStartupFinishesRevocationCleanupAfterItFails(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database, enrollments, credentials, cfg, client := revokeWithFailedCleanup(t)
 

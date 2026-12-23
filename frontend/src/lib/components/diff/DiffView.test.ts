@@ -5,7 +5,6 @@ import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
-import { prDraftKey, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import {
   createDiffStore,
   repositoryDownloadingMessage,
@@ -14,6 +13,8 @@ import {
   type LoadWorkspaceDiffOptions,
   type WorkspaceDiffBase,
 } from "../../stores/diff.svelte.js";
+
+import { prDraftKey, readPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
 vi.mock("./DiffFile.svelte", async () => ({
   default: (await import("./DiffViewTestFile.svelte")).default,
@@ -166,6 +167,21 @@ describe("DiffView", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(retryDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps separate line comment drafts for two PRs", async () => {
+    const lineDraftKey = async (number: number): Promise<string | undefined> => {
+      const view = renderDiffView(makeDiffStore());
+      await view.rerender({ number, repositoryKey: { kind: "id", id: 4321 } });
+      const key = view.container.querySelector<HTMLElement>("[data-line-draft-key]")?.dataset.lineDraftKey;
+      view.unmount();
+      return key;
+    };
+
+    writePRDraft(await lineDraftKey(1), "for the first PR");
+
+    expect(readPRDraft(await lineDraftKey(2))).toBeUndefined();
+    expect(readPRDraft(await lineDraftKey(1))).toBe("for the first PR");
   });
 
   it("shows a repository download as loading, with Retry", async () => {
@@ -884,6 +900,7 @@ describe("DiffView", () => {
         getError: () => null,
         isSubmitting: () => false,
         hasPendingCommentEdits: () => false,
+        isFromOlderCommit: () => false,
         setCommentEditState: vi.fn(),
         setContext: vi.fn(),
         clear: vi.fn(),

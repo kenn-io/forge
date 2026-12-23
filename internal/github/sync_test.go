@@ -17896,6 +17896,30 @@ func TestSyncerIssuesOnlyRepoDisablesMergeRequestFeature(t *testing.T) {
 		"deferred merge-request feature must not re-probe next cycle")
 }
 
+func TestClosedIssueLookupDuringRepositoryRename(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	identity := verifiedGitHubRepoIdentity("github.com", "acme", "widget")
+	id, err := reposeed.Seed(ctx, d, identity)
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, &db.Issue{
+		RepoID: id, PlatformID: 777, Number: 7, State: "open",
+		URL: "https://github.com/acme/widget/issues/7", Title: "before rename",
+	})
+	require.NoError(t, err)
+	repo := RepoRef{Owner: identity.Owner, Name: identity.Name, PlatformHost: identity.PlatformHost, Key: identity.Key, RepoID: id}
+	mc := &mockClient{}
+	mc.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) {
+		return &gh.Issue{Number: new(7), RepositoryURL: new("https://api.github.com/repos/Acme/Renamed")}, nil
+	}
+	mc.getRepositoryByIDFn = func(_ context.Context, owner string, id int64) (*gh.Repository, error) {
+		return &gh.Repository{ID: &id, Owner: &gh.User{Login: &owner}, Name: new("renamed")}, nil
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	require.ErrorIs(t, syncer.fetchAndUpdateClosedIssue(ctx, repo, id, 7), platform.ErrNotFound)
+}
+
 // TestSyncerRemovedIssueTombstonedInsteadOfFailing verifies that an issue
 // deleted upstream (open in a previous cycle, absent from the open list,
 // direct lookup classified not_found) is closed locally instead of failing

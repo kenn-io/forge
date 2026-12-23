@@ -44,7 +44,7 @@ func TestRepositoryIdentityAndDefaultBranch(t *testing.T) {
 	c := client(t, func(r *http.Request) (int, string) {
 		switch r.URL.Path {
 		case "/rest/api/latest/projects/PROJECT/repos/widgets":
-			return 200, `{"id":42,"slug":"widgets","project":{"key":"PROJECT"},"links":{"clone":[{"name":"http","href":"https://bitbucket.example.com/scm/project/widgets.git"}]}}`
+			return 200, `{"id":42,"slug":"widgets","origin":{"id":41},"project":{"key":"PROJECT"},"links":{"clone":[{"name":"http","href":"https://bitbucket.example.com/scm/project/widgets.git"}]}}`
 		case "/rest/api/latest/repos":
 			return 200, `{"values":[],"isLastPage":true}`
 		case "/rest/api/latest/projects/PROJECT/repos/widgets/default-branch":
@@ -56,6 +56,7 @@ func TestRepositoryIdentityAndDefaultBranch(t *testing.T) {
 	repo, err := c.GetRepository(t.Context(), ref)
 	require.NoError(t, err)
 	assert.Equal(platform.RepositoryIDKey(42), repo.Ref.Key)
+	assert.True(repo.Fork)
 	assert.Equal("main", repo.DefaultBranch)
 	assert.Equal("https://bitbucket.example.com/scm/project/widgets.git", repo.CloneURL)
 	wrong := ref

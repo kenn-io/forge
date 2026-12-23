@@ -794,6 +794,7 @@
                 {reviewEnabled}
                 canReplyToThreads={canReplyToThreads && !diff?.stale}
                 diffHeadSHA={reviewHeadSHA}
+                lineDraftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, `line:${file.path}`)}
                 {nativeMultilineRanges}
                 {reviewThreads}
                 virtualizer={diffVirtualizer}

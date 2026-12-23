@@ -402,24 +402,6 @@ func TestBindDaemonListenersOwnsOptionalMCPPortAndClosesPrimaryOnFailure(t *test
 	}
 }
 
-func reserveAdjacentPorts(t *testing.T) (int, int) {
-	t.Helper()
-	for range 100 {
-		primary := reserveFreePort(t)
-		if primary >= 65535 {
-			continue
-		}
-		next, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(primary+1)))
-		if err != nil {
-			continue
-		}
-		require.NoError(t, next.Close())
-		return primary, primary + 1
-	}
-	require.FailNow(t, "could not reserve adjacent loopback ports")
-	return 0, 0
-}
-
 func TestRunClosesPrimaryListenerWhenProfilerStartFails(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -429,8 +411,8 @@ func TestRunClosesPrimaryListenerWhenProfilerStartFails(t *testing.T) {
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	cfgPath := filepath.Join(root, "config.toml")
 	appPort := reserveFreePort(t)
+	installFailingGitHubCLI(t)
 	writeMinimalConfig(t, cfgPath, dataDir, appPort)
-	t.Setenv("KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_LOCK_E2E", "")
 
 	err := run(serve.Options{
 		ConfigPath:   cfgPath,

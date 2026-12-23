@@ -22,6 +22,7 @@ const rows: RepoImportRow[] = [
     private: false,
     fork: false,
     pushed_at: "2026-04-20T00:00:00Z",
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -34,6 +35,7 @@ const rows: RepoImportRow[] = [
     private: true,
     fork: false,
     pushed_at: "2026-04-22T00:00:00Z",
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -46,6 +48,7 @@ const rows: RepoImportRow[] = [
     private: false,
     fork: false,
     pushed_at: null,
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -58,6 +61,7 @@ const rows: RepoImportRow[] = [
     private: false,
     fork: true,
     pushed_at: "2026-04-21T00:00:00Z",
+    never_pushed: false,
     already_configured: true,
   },
 ];

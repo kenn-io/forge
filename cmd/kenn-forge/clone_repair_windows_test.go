@@ -55,6 +55,7 @@ func TestDaemonStartDefersCloneRepairUntilPublicationWindowsE2E(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := procutil.CommandContext(ctx, bin, "daemon", "start", "--config", fixture.configPath)
+	cmd.Env = fixture.env
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	require.NoError(t, cmd.Start())

@@ -57,13 +57,14 @@ func TestRepositoryIdentityAndAuthentication(t *testing.T) {
 				} else {
 					assert.Equal("Bearer bearer-secret", r.Header.Get("Authorization"))
 				}
-				return 200, `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"new-team/renamed","has_issues":false,"mainbranch":{"name":"main"},"links":{"html":{"href":"https://bitbucket.org/new-team/renamed"},"clone":[{"name":"https","href":"https://bitbucket.org/new-team/renamed.git"}]}}`
+				return 200, `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"new-team/renamed","parent":{"type":"repository"},"has_issues":false,"mainbranch":{"name":"main"},"links":{"html":{"href":"https://bitbucket.org/new-team/renamed"},"clone":[{"name":"https","href":"https://bitbucket.org/new-team/renamed.git"}]}}`
 			})
 			r, err := c.GetRepository(t.Context(), ref)
 			require.NoError(t, err)
 			assert.Equal(platform.RepositoryUUIDKey(cloudRepositoryUUID), r.Ref.Key)
 			assert.Equal("new-team/renamed", r.Ref.RepoPath)
 			assert.Equal("https://bitbucket.org/new-team/renamed.git", r.CloneURL)
+			assert.True(r.Fork)
 			assert.Equal("main", r.DefaultBranch)
 		})
 	}

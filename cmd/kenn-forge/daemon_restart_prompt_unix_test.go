@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,14 +16,15 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 )
 
-func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
+func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) { //nolint:tparallel // subtests share one daemon, which the last one replaces.
+	t.Parallel()
 	oldBin := forgeProgram(t, programSettings{Version: "v0.1.0"})
 	newBin := forgeProgram(t, programSettings{Version: "v0.2.0"})
 	fixture := newDaemonLifecycleFixture(t, oldBin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
 	t.Cleanup(func() {
-		_, _, _ = runDaemonLifecycle(newBin, "stop", "--config", fixture.configPath)
+		_, _, _ = runDaemonLifecycle(fixture.env, newBin, "stop", "--config", fixture.configPath)
 	})
 	_, stderr, err := fixture.run("start")
 	require.NoError(t, err, stderr)
@@ -42,7 +42,7 @@ func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			output, runErr := runStartWithAnswer(t, newBin, fixture.configPath, "y\n", tt.stdinTerminal, tt.stderrTerminal)
+			output, runErr := runStartWithAnswer(t, fixture.env, newBin, fixture.configPath, "y\n", tt.stdinTerminal, tt.stderrTerminal)
 
 			current := fixture.verifiedRuntime(dataDir)
 			if tt.stdinTerminal && tt.stderrTerminal {
@@ -64,6 +64,7 @@ func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
 // pipe and stderr a buffer.
 func runStartWithAnswer(
 	t *testing.T,
+	env []string,
 	bin, configPath, answer string,
 	stdinTerminal, stderrTerminal bool,
 ) (string, error) {
@@ -78,7 +79,7 @@ func runStartWithAnswer(
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	cmd := procutil.CommandContext(ctx, bin, "daemon", "start", "--config", configPath)
-	cmd.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	cmd.Env = env
 	cmd.Stdin = strings.NewReader(answer)
 	if stdinTerminal {
 		cmd.Stdin = tty

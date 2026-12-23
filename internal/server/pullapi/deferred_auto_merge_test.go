@@ -728,3 +728,51 @@ func TestCancelDeferredMergeLeavesAPullRequestTheMergeQueueHolds(t *testing.T) {
 	require.Contains(string(resp.Body), "merge_queued")
 	assert.Len(t, f.keptCleanups(t), 1, "the queue's merge still deletes the workspace")
 }
+
+func TestDeferredMergeFailureWithProviderAutoMerge(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		name := "enabled externally"
+		if retry {
+			name = "retry through Forge"
+		}
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			f := newAutoMergeFixture(t, autoMergeFixtureOptions{})
+			f.provider.ciChecks["head-sha"] = []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "completed", Conclusion: "failure"}}
+			body := generated.MergePRInputBody{Method: "squash"}
+			require.Equal(202, f.deferMerge(t, body).StatusCode)
+			require.Eventually(func() bool { return !f.workerQueued(t) }, 3*time.Second, 10*time.Millisecond)
+			failure := f.detail(t).DeferredMergeFailure
+			require.NotNil(failure)
+
+			syncPull := func() {
+				t.Helper()
+				require.NoError(f.srv.handler.syncer.SyncMROnProvider(t.Context(), f.ref.Platform, f.ref.Host, f.ref.Owner, f.ref.Name, 7))
+			}
+			if retry {
+				f.provider.allowed = true
+				f.provider.ciChecks["head-sha"] = []platform.CICheck{{App: "GitLab", Name: "pipeline", Status: "in_progress"}}
+				syncPull()
+				require.Equal(202, f.deferMerge(t, body).StatusCode)
+				f.enableCall(t)
+			} else {
+				f.provider.setAutoMerge(true)
+				syncPull()
+			}
+			detail := f.detail(t)
+			require.True(detail.DeferredMergePending)
+			require.Equal(new(true), detail.AutoMergeEnabled)
+			require.Nil(detail.DeferredMergeFailure)
+
+			f.provider.setAutoMerge(false)
+			syncPull()
+			detail = f.detail(t)
+			require.False(detail.DeferredMergePending)
+			if retry {
+				require.Nil(detail.DeferredMergeFailure)
+			} else {
+				require.Equal(failure, detail.DeferredMergeFailure)
+			}
+		})
+	}
+}

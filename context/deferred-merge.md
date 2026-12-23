@@ -192,10 +192,13 @@ State machine (`internal/server/pullapi/deferred_merge.go::deferredMergeNextStep
   provider's state (`internal/server/pullapi/deferred_merge.go::Handler.deferredMergeRules`).
 - Queued deferred-merge worker requests persist in `forge_deferred_merges` with their merge inputs,
   target snapshot, captured pending checks, stack waits, and expiry; daemon shutdown keeps rows
-  intact, terminal outcomes and supersession compare-and-delete by token, and startup restores
+  intact, success and supersession delete by token, and startup restores
   active workers with their remaining wait budget
   (`internal/server/pullapi/deferred_merge.go::Handler.RestoreDeferredMerges`). Detail and list
   responses expose pending state as `deferred_merge_pending`.
+- Keep failed rows, but don't restore them or count them as pending. Show the reason and queued
+  revision as `deferred_merge_failure` in detail only while the pull request is open and no merge
+  is pending. Clear the failure on retry, cancellation, merge, or close.
 - Queueing a second worker returns 409 `already_pending`, so the UI must not offer
   deferred actions while `deferred_merge_pending` is true.
 - Merge and close controls follow GitHub's semantics on every provider: Close stays enabled

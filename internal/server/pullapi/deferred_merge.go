@@ -1304,14 +1304,12 @@ func deferredMergeHeadSHA(body mergePRInputBody, queuedHeadSHA string) string {
 func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSHA string, message string, handle *deferredMergeHandle) {
 	// A superseded worker lost its pull request to a successful immediate
 	// merge; reporting a deferred-merge failure for it would be misleading.
-	if handle != nil && handle.isSuperseded() {
+	if handle.isSuperseded() {
 		return
 	}
 	// Clear pending before announcing the failure, for the same
 	// refresh-on-event ordering reason as the success path.
-	if handle != nil && handle.id != "" {
-		s.recordDeferredMergeFailure(context.Background(), repo.ID, number, handle.id, message)
-	}
+	s.recordDeferredMergeFailure(context.Background(), repo.ID, number, handle.id, message)
 	s.clearDeferredMergeInFlight(deferredMergeKey(repo, number), handle)
 	s.publishDeferredMergeFailure(repo, number, headSHA, message)
 }

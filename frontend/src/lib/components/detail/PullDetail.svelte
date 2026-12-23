@@ -1150,8 +1150,8 @@
   const deferredMergePending = $derived(
     detailStore.getDetail()?.deferred_merge_pending ?? false,
   );
-  // The last "Merge after CI" the provider or Forge gave up on. The server
-  // drops it once a retry is queued or the pull request is no longer open.
+  // The server clears the last failure on retry or success and hides it
+  // while the pull request isn't open.
   const deferredMergeFailure = $derived(
     detailStore.getDetail()?.deferred_merge_failure,
   );

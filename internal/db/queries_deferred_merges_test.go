@@ -147,3 +147,27 @@ func TestAutoMergeEnabledByPersistence(t *testing.T) {
 	assert.False(got.AutoMergeEnabled)
 	assert.Empty(got.AutoMergeEnabledBy)
 }
+
+func TestDeferredMergeDowngradeKeepsOnlyPendingRequests(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "acme", "widget")
+	now := time.Now()
+	for number, id := range []string{"failed", "pending"} {
+		require.NoError(d.SaveDeferredMerge(ctx, DeferredMerge{
+			RepoID: repoID, Number: number + 1, ID: id, Method: "squash",
+			QueuedAt: now, ExpiresAt: now.Add(time.Hour),
+		}))
+	}
+	require.NoError(d.FailDeferredMerge(ctx, repoID, 1, "failed", "approval required"))
+
+	down, err := migrationFiles.ReadFile("migrations/000116_deferred_merge_failure.down.sql")
+	require.NoError(err)
+	_, err = d.rwExecContext(ctx, string(down))
+	require.NoError(err)
+	var ids string
+	require.NoError(d.roQueryRowContext(ctx, "SELECT group_concat(id) FROM forge_deferred_merges").Scan(&ids))
+	require.Equal("pending", ids)
+}

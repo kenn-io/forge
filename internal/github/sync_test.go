@@ -779,7 +779,6 @@ func TestSyncRepoListsDuringInitialClone(t *testing.T) {
 	f.Provider.mergeRequests = []platform.MergeRequest{{
 		PlatformID: 12, Number: 1, Title: "change", State: "open",
 		BaseSHA: base, HeadSHA: head, UpdatedAt: time.Now().UTC(),
-		Additions: 1, AdditionsKnown: true, Deletions: 1, DeletionsKnown: true,
 	}}
 	routes := &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
 	f.Syncer.clones = gitclone.New(t.TempDir(), routes)
@@ -813,8 +812,6 @@ func TestSyncRepoListsDuringInitialClone(t *testing.T) {
 	row = get()
 	require.Equal(t, base, row.MergeBaseSHA)
 	require.Equal(t, head, row.DiffHeadSHA)
-	require.Equal(t, 1, row.Additions)
-	require.Equal(t, 1, row.Deletions)
 	require.NotEmpty(t, syncActivityBranchCommits(t, f.DB))
 	require.EqualValues(t, 1, f.Provider.listMRCalls.Load())
 

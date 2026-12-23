@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -110,47 +109,35 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 			previousTip = tip
 		}
 	}
-	var initialClone chan struct{}
-	var cloneErr error
-	if s.clones != nil && s.existingRepoClonePath(ctx, repo) == "" {
-		initialClone = make(chan struct{})
-		go func() {
-			cloneErr = s.ensureClone(ctx, repo)
-			close(initialClone)
-		}()
-	}
-	finishClone := sync.OnceValue(func() bool {
-		if s.clones == nil {
-			return false
-		}
-		if initialClone != nil {
-			<-initialClone
-		} else {
-			cloneErr = s.ensureClone(ctx, repo)
-		}
-		if cloneErr != nil {
-			if !isReportedGitAccessFailure(cloneErr) {
-				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", cloneErr)
+	initialClone := s.clones != nil && s.existingRepoClonePath(ctx, repo) == ""
+	cloneFetchOK := false
+	fetchClone := func() {
+		if err := s.ensureClone(ctx, repo); err != nil {
+			if !isReportedGitAccessFailure(err) {
+				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
-			return false
+			return
 		}
+		cloneFetchOK = true
 		s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
-		return true
-	})
+	}
 
 	var syncErr error
-	if initialClone != nil {
+	if initialClone {
+		listed := false
 		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) bool {
-			select {
-			case <-initialClone:
-			default:
-				s.publishInitialMRList(ctx, repo, repoID, mrs, requestedAt)
-			}
-			return finishClone()
+			listed = true
+			s.publishInitialMRList(ctx, repo, repoID, mrs, requestedAt)
+			fetchClone()
+			return cloneFetchOK
 		})
+		// Still clone if listing failed or the provider doesn't support PRs.
+		if !listed {
+			fetchClone()
+		}
+	} else if s.clones != nil {
+		fetchClone()
 	}
-	// Also join the clone when listing failed or the provider has no PRs.
-	cloneFetchOK := finishClone()
 	if client, ok := s.optionalGitHubClientFor(repo); ok {
 		s.syncRepoOverview(ctx, client, repo, repoID, cloneFetchOK)
 	} else {
@@ -160,7 +147,7 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 	s.syncRepoLabelCatalog(ctx, repo, repoID)
 	s.syncRepoSecurity(ctx, repo, repoID)
 
-	if initialClone == nil {
+	if !initialClone {
 		syncErr = s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
 	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {

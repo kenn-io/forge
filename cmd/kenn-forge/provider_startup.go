@@ -27,11 +27,12 @@ import (
 )
 
 func wireRepoSynced(ctx context.Context, syncer *github.Syncer, database *db.DB, hub *syncevents.EventHub) {
-	syncer.SetOnInitialMRList(func() {
+	broadcastChange := func() {
 		hub.Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
-	})
+	}
+	syncer.SetOnInitialMRList(broadcastChange)
 	syncer.SetOnRepoSynced(stacks.DetectionHook(ctx, database, func([]github.RepoSyncResult) {
-		hub.Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
+		broadcastChange()
 	}))
 }
 

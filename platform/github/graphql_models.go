@@ -196,6 +196,8 @@ type GraphQLReviewThreadComment struct {
 	}
 	IsMinimized     bool
 	MinimizedReason *githubv4.ReportedContentClassifiers
+	State           string
+	PublishedAt     time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }

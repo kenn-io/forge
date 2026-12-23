@@ -80,7 +80,7 @@ it.each(["clear", "empty"] as const)("does not restore a draft after %s removes 
   const firstRuntime = await import("./comment-drafts.svelte.js");
   const key = firstRuntime.getCommentDraftKey("pull", ref);
   firstRuntime.setCommentDraft(key, "finished comment");
-  if (action === "clear") firstRuntime.clearCommentDraft(key);
+  if (action === "clear") firstRuntime.clearCommentDraft(key, "finished comment");
   else firstRuntime.setCommentDraft(key, "");
 
   vi.resetModules();
@@ -101,6 +101,6 @@ it("keeps editing and clearing in memory when browser storage fails", async () =
   expect(drafts.getCommentDraft(key)).toBe("");
   drafts.setCommentDraft(key, "still writing");
   expect(drafts.getCommentDraft(key)).toBe("still writing");
-  drafts.clearCommentDraft(key);
+  drafts.clearCommentDraft(key, "still writing");
   expect(drafts.getCommentDraft(key)).toBe("");
 });

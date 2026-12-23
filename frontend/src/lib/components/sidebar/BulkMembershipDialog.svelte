@@ -84,13 +84,13 @@
   }
 
   // all -> none -> all; none -> all -> none; some -> all -> none -> some.
-  // Without adds: all or some -> none -> back to the current state.
+  // Without adds, undo a pending change before offering removal.
   function cycle(key: string): void {
     const current = currentState(key);
     const shown = shownState(key);
     const next = new Map(chosen);
     if (!allowAdd) {
-      if (shown === "none") next.delete(key);
+      if (chosen.has(key)) next.delete(key);
       else next.set(key, "none");
     } else if (shown === "all") next.set(key, "none");
     else if (shown === "none" && current === "some") next.delete(key);
@@ -139,7 +139,7 @@
             class={["membership__row", { "membership__row--changed": chosen.has(option.key) }]}
             role="checkbox"
             aria-checked={state === "all" ? "true" : state === "some" ? "mixed" : "false"}
-            disabled={busy || (!allowAdd && currentState(option.key) === "none")}
+            disabled={busy || (!allowAdd && state === "none" && currentState(option.key) === "none")}
             onclick={() => cycle(option.key)}
           >
             <span class="membership__box" aria-hidden="true">

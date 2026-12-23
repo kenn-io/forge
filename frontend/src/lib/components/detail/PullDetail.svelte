@@ -1151,6 +1151,11 @@
   const deferredMergePending = $derived(
     detailStore.getDetail()?.deferred_merge_pending ?? false,
   );
+  // The server clears the last failure on retry or success and hides it
+  // while the pull request isn't open.
+  const deferredMergeFailure = $derived(
+    detailStore.getDetail()?.deferred_merge_failure,
+  );
   const autoMergeEnabled = $derived(
     detailStore.getDetail()?.auto_merge_enabled ?? false,
   );
@@ -2599,13 +2604,7 @@
     if (stalePR || !currentCapabilities().state_mutation || contentGate.unavailable) return;
     const mr = currentPR();
     if (!mr || mr.Body !== dragSourceBody) return;
-    // "before X" with from < X means landing one slot earlier than X
-    // after the splice; "after X" means landing on X. Adjust target.
-    let target = to;
-    if (from < to && side === "before") target = to - 1;
-    else if (from > to && side === "after") target = to + 1;
-    if (target === from) return;
-    const newBody = moveTaskListItem(mr.Body, from, target);
+    const newBody = moveTaskListItem(mr.Body, from, to, side);
     if (newBody === mr.Body) return;
     detailStore.setLocalPRBody(
       provider, platformHost, owner, name, number, newBody,
@@ -3987,6 +3986,11 @@
                 {/if}
               </p>
             {/if}
+            {#if deferredMergeFailure}
+              <p class="deferred-merge-failure-notice" role="status">
+                Merge after CI failed for commit {deferredMergeFailure.head_sha.slice(0, 7)}: {deferredMergeFailure.message.replace(/\.$/, "")}.
+              </p>
+            {/if}
             {#if stateConflict === "stale_state"}
               <span class="action-error action-error--state" role="status">
                 The head commit changed since this pull request was reviewed. Re-review the latest changes before approving or merging.
@@ -4955,7 +4959,8 @@
     margin: 0;
   }
 
-  .merge-queue-removal-notice {
+  .merge-queue-removal-notice,
+  .deferred-merge-failure-notice {
     box-sizing: border-box;
     margin: 6px 0 0;
     padding: var(--space-3) var(--space-4);

@@ -98,3 +98,15 @@ func TestToWorkspaceResponseSetsMRHeadRepoKind(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceResponseBranchHidesPlaceholders(t *testing.T) {
+	t.Parallel()
+	for stored, want := range map[string]string{
+		"kenn-forge/pr-7":                        "kenn-forge/pr-7",
+		"":                                       "",
+		"__kenn_forge_unknown__":                 "",
+		"__kenn_forge_recovery_pending__..state": "",
+	} {
+		assert.Equal(t, want, toWorkspaceResponse(&db.WorkspaceSummary{WorkspaceBranch: stored}).WorkspaceBranch)
+	}
+}

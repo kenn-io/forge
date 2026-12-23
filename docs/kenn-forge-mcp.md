@@ -221,14 +221,16 @@ the running daemon over HTTP, and stdio clients should run
 
 ## Review workflow
 
-Start by calling `kenn_forge_list_repos` to discover provider-aware repository
-filters, stable repository keys, and sync freshness. Each repository has a
-`platform_repo_id`, or a `bitbucket_repository_uuid` for Bitbucket Cloud. Copy
-the returned key into later repository and item references so they keep
-resolving after a rename. A reference with only provider, owner, and name
-resolves to the repository that currently holds that route. `platform_host`
-defaults to the provider's public host; pass it for self-hosted instances and
-Bitbucket Data Center.
+Use `kenn_forge_list_repos` to check sync freshness. For repository filters and
+item reads, `owner` and `name` suffice when exactly one listed repository
+matches. If several match, Forge returns candidates. Select one by specifying
+`provider` and `platform_host`. With an explicit provider, the host defaults
+to its public host. Supply the host for self-hosted instances and Bitbucket
+Data Center.
+
+Reuse the returned provider, host and repository key in later calls so they
+keep resolving after a rename. The key is `platform_repo_id` or, for Bitbucket
+Cloud, `bitbucket_repository_uuid`.
 
 For review triage:
 

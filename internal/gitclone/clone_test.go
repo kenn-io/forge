@@ -59,18 +59,18 @@ func (*blockingRouteResolver) FallbackSource(string) tokenauth.Source { return n
 func setupTestRepo(t *testing.T) (remote, work string) {
 	t.Helper()
 	dir := t.TempDir()
-	remote = filepath.Join(dir, "remote.git")
-	run(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
-
-	work = filepath.Join(dir, "work")
-	run(t, dir, "git", "clone", remote, work)
-	run(t, work, "git", "config", "user.email", "test@test.com")
-	run(t, work, "git", "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(filepath.Join(work, "hello.go"), []byte("package main\n"), 0o644))
-	run(t, work, "git", "add", ".")
-	run(t, work, "git", "commit", "-m", "initial")
-	run(t, work, "git", "push", "origin", "main")
-	return remote, work
+	gitfixture.Copy(t, dir, "setup-test-repo", func(dir string) {
+		remote, work := filepath.Join(dir, "remote.git"), filepath.Join(dir, "work")
+		run(t, dir, "git", "init", "--bare", "--initial-branch=main", remote)
+		run(t, dir, "git", "clone", remote, work)
+		run(t, work, "git", "config", "user.email", "test@test.com")
+		run(t, work, "git", "config", "user.name", "Test")
+		require.NoError(t, os.WriteFile(filepath.Join(work, "hello.go"), []byte("package main\n"), 0o644))
+		run(t, work, "git", "add", ".")
+		run(t, work, "git", "commit", "-m", "initial")
+		run(t, work, "git", "push", "origin", "main")
+	})
+	return filepath.Join(dir, "remote.git"), filepath.Join(dir, "work")
 }
 
 // commitAndPush creates a new commit on main in the given working clone
@@ -282,6 +282,7 @@ func TestIntegrationFetchRecoversFromStalledHTTP(t *testing.T) {
 	require := require.New(t)
 	remote, work := setupTestRepo(t)
 	mgr := New(t.TempDir(), nil)
+	mgr.stalledTransferSeconds = 1
 	require.NoError(mgr.EnsureClone(t.Context(), "github", "github.com", "acme", "widgets", remote))
 	clone, err := mgr.ClonePathForContext(t.Context(), "github", "github.com", "acme", "widgets")
 	require.NoError(err)

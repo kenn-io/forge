@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -416,11 +417,20 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 	if input.Body.State == "closed" {
 		now := s.now().UTC()
 		closedAt = &now
+		// Reports credit a closer only at the exact stored close time.
+		if updated.ClosedBy != "" && updated.ClosedAt != nil {
+			closedAt = updated.ClosedAt
+		}
 	}
 	if err := s.db.UpdateIssueState(ctx, repo.ID, issue.Number, input.Body.State, updated.UpdatedAt, closedAt); err != nil {
 		return nil, httpapi.Internal("update issue state: " + err.Error())
 	}
 	if input.Body.State == "closed" {
+		// The issue is closed either way, and the next refresh records the closer.
+		if err := s.syncer.RecordIssueCloser(ctx, issue.ID, updated); err != nil {
+			slog.Warn("record issue closer after state change",
+				"repo_id", repo.ID, "number", issue.Number, "err", err)
+		}
 		s.markClosedLinkedNotificationsDone(ctx)
 	}
 	output := &githubStateOutput{}

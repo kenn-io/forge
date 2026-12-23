@@ -15,6 +15,7 @@ import (
 )
 
 func TestExecutionWorkerLocalProjectPreservesCredentials(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	local := gitfixture.ScratchDir(t)
 	initFingerprintRepo(t, local)
@@ -50,6 +51,7 @@ func TestExecutionWorkerLocalProjectPreservesCredentials(t *testing.T) {
 }
 
 func TestExecutionWorkerSeparatesNewWorktreesFromRuntimeData(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	database := openTestDB(t)
 	manager := newWorkspaceTestManager(t, database, t.TempDir())
@@ -71,6 +73,7 @@ func TestExecutionWorkerSeparatesNewWorktreesFromRuntimeData(t *testing.T) {
 }
 
 func TestExecutionWorkerConfiguresRealCommitIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, email, identity string
 	}{
@@ -84,6 +87,7 @@ func TestExecutionWorkerConfiguresRealCommitIdentity(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			work := gitfixture.DivergenceWorktree(t)
 			m := newWorkspaceTestManager(t, nil, t.TempDir())
@@ -108,6 +112,7 @@ func TestExecutionWorkerConfiguresRealCommitIdentity(t *testing.T) {
 // A local worktree base may name its remote something other than origin.
 // A new branch then tracks that remote instead of failing setup.
 func TestExecutionWorkerTracksTheWorkspaceRemote(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	repo := gitfixture.NewRepository(t, false)
 	runWorkspaceTestGit(t, repo.Dir, "remote", "add", "upstream", "https://example.com/acme/widget.git")
@@ -128,6 +133,7 @@ func TestExecutionWorkerTracksTheWorkspaceRemote(t *testing.T) {
 // remote it tracks is the workspace's own repository, whatever the remote's
 // name. Otherwise a push to another repository would be attributed to it.
 func TestExecutionPushStateAcceptsTheWorkspaceRemote(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, remote, url, pushURL string
 		reported                   bool
@@ -140,6 +146,7 @@ func TestExecutionPushStateAcceptsTheWorkspaceRemote(t *testing.T) {
 		{name: "origin pushes to a fork", remote: "origin", url: "https://github.com/acme/widget.git", pushURL: "https://github.com/someone-else/widget.git"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			repo := gitfixture.NewRepository(t, false)
 			runWorkspaceTestGit(t, repo.Dir, "remote", "add", tt.remote, tt.url)

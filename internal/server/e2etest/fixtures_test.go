@@ -217,8 +217,8 @@ func (m *mockGH) GetPullRequest(ctx context.Context, owner, repo string, number 
 	return nil, nil
 }
 func (m *mockGH) GetUser(context.Context, string) (*gh.User, error) { return nil, nil }
-func (m *mockGH) ListReleases(context.Context, string, string, int) ([]*gh.RepositoryRelease, error) {
-	return nil, nil
+func (m *mockGH) ListReleases(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error) {
+	return nil, false, nil
 }
 
 func (m *mockGH) ListTags(context.Context, string, string, int) ([]*gh.RepositoryTag, error) {
@@ -366,7 +366,7 @@ type mockGHRoute struct {
 // re-reading the route so getRepositoryFn stays the single source of
 // repository state.
 func (m *mockGH) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if m.getRepositoryByIDFn != nil {
 		return m.getRepositoryByIDFn(ctx, owner, id)

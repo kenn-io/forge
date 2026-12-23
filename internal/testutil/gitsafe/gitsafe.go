@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +88,10 @@ func RunIsolatedMain(m *testing.M) int {
 // testRootEnv names the RunIsolatedMain directory to helper processes.
 const testRootEnv = "KENN_FORGE_GIT_TEST_ROOT"
 
+// TestRoot returns the RunIsolatedMain directory, which outlives every test in
+// the process. It is empty outside RunIsolatedMain.
+func TestRoot() string { return os.Getenv(testRootEnv) }
+
 func configureGitForTests(root string) error {
 	unsetInheritedGitEnv()
 	if err := PinGoDirectories(); err != nil {
@@ -100,6 +105,10 @@ func configureGitForTests(root string) error {
 	if err := setEnv(map[string]string{
 		"HOME":            root,
 		"XDG_CONFIG_HOME": xdgConfigHome,
+		// A mise shim looks for its tools under HOME. Without these it installs
+		// them again into the empty one and runs the developer's install hooks.
+		"MISE_AUTO_INSTALL": "false",
+		"MISE_NO_HOOKS":     "1",
 	}); err != nil {
 		return err
 	}
@@ -133,8 +142,16 @@ func setEnv(values map[string]string) error {
 // file, module cache, and build cache. Go derives those from HOME and
 // XDG_CONFIG_HOME, which the isolation replaces; module cache files are
 // read-only, so a cache downloaded under the isolated HOME outlives its cleanup.
+//
+// It runs no go command when all of them are set. A TestMain that replaces HOME
+// itself pins them first, and go would leave a telemetry process behind that
+// still writes under the new HOME while TestMain removes it.
 func PinGoDirectories() error {
-	out, err := procutil.Command("go", "env", "-json", "GOENV", "GOPATH", "GOMODCACHE", "GOCACHE").Output()
+	names := []string{"GOENV", "GOPATH", "GOMODCACHE", "GOCACHE"}
+	if !slices.ContainsFunc(names, func(name string) bool { return os.Getenv(name) == "" }) {
+		return nil
+	}
+	out, err := procutil.Command("go", append([]string{"env", "-json"}, names...)...).Output()
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil
 	}

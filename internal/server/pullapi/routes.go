@@ -1,6 +1,7 @@
 package pullapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -188,6 +189,10 @@ type publishDiffReviewDraftInput struct {
 	Body         struct {
 		Body   string `json:"body,omitempty"`
 		Action string `json:"action"`
+		// ExpectedHeadSHA is the head of the diff the client displayed. If
+		// omitted, a review without inline comments is bound to the stored
+		// diff head, which can be newer than what the reviewer saw.
+		ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
 	}
 }
 
@@ -381,7 +386,7 @@ type githubStateInput struct {
 type githubStateOutput = httpapi.BodyOutput[httpapi.GithubStateOutputBody]
 
 type listStacksInput struct {
-	Repo string `query:"repo"`
+	Repo string `query:"repo" doc:"Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host."`
 }
 
 type listStacksOutput = httpapi.BodyOutput[[]stackResponse]
@@ -614,6 +619,16 @@ func (s *Handler) listPullsRouteCore(
 		out = append(out, resp)
 	}
 
+	var cloudPulls []*db.MergeRequest
+	for i := range out {
+		repo := repoByID[out[i].RepoID]
+		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+			cloudPulls = append(cloudPulls, &out[i].MergeRequest)
+		}
+	}
+	if err := s.resolvePullAuthors(ctx, cloudPulls...); err != nil {
+		return nil, err
+	}
 	return &listPullsOutput{Body: out}, nil
 }
 
@@ -674,8 +689,12 @@ func (s *Handler) buildPullDetailResponse(
 	if events == nil {
 		events = []db.MREvent{}
 	}
+	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
+	if err != nil || repo == nil {
+		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
+	}
 	events = withSyntheticMRLifecycleEvents(*mr, events)
-	eventResponses, err := s.mergeRequestEventResponses(ctx, mr.ID, events)
+	eventResponses, err := s.mergeRequestEventResponses(ctx, *repo, mr.ID, events)
 	if err != nil {
 		return MergeRequestDetailResponse{}, huma.Error500InternalServerError(
 			"attach review thread metadata failed",
@@ -687,10 +706,6 @@ func (s *Handler) buildPullDetailResponse(
 		return MergeRequestDetailResponse{}, httpapi.Internal("load worktree links failed")
 	}
 
-	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
-	if err != nil || repo == nil {
-		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
-	}
 	// Viewer-specific operations can trigger a provider refresh on a cache miss.
 	var ref httpapi.RepoRefResponse
 	if cacheOnly {
@@ -737,6 +752,12 @@ func (s *Handler) buildPullDetailResponse(
 	if mergeQueueState != nil {
 		resp.MergeQueue, resp.MergeQueueRemoval = mergeQueueStateResponses(*mergeQueueState)
 	}
+	if !resp.DeferredMergePending && resp.MergeQueue == nil {
+		resp.DeferredMergeFailure, err = s.db.GetDeferredMergeFailure(ctx, mr.RepoID, mr.Number)
+		if err != nil {
+			return MergeRequestDetailResponse{}, httpapi.Internal("load deferred merge failure failed")
+		}
+	}
 	queueTarget, err := s.mergeQueueTarget(ctx, *repo, mr, stack, members)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err
@@ -748,6 +769,11 @@ func (s *Handler) buildPullDetailResponse(
 		}
 	}
 	responseMR := *mr
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		if err := s.resolvePullAuthors(ctx, &responseMR); err != nil {
+			return MergeRequestDetailResponse{}, err
+		}
+	}
 	if stack != nil {
 		blockedBy := computeConflictBlockedBy(members)
 		if _, ok := blockedBy[mr.Number]; ok && mr.State == db.MergeRequestStateOpen {
@@ -784,6 +810,21 @@ func (s *Handler) buildPullDetailResponse(
 	}
 
 	return resp, nil
+}
+
+func (s *Handler) resolvePullAuthors(ctx context.Context, pulls ...*db.MergeRequest) error {
+	accounts := make([]string, len(pulls))
+	for i, mr := range pulls {
+		accounts[i] = mr.Author
+	}
+	names, err := s.db.BitbucketDisplayNames(ctx, accounts)
+	if err != nil {
+		return httpapi.Internal("load pull names failed")
+	}
+	for _, mr := range pulls {
+		mr.AuthorDisplayName = cmp.Or(names[mr.Author], mr.AuthorDisplayName)
+	}
+	return nil
 }
 
 func classifyHeadRepoKind(repo db.Repo, mr db.MergeRequest) HeadRepoKind {
@@ -1526,8 +1567,10 @@ func (s *Handler) approvePR(ctx context.Context, input *approvePRInput) (*action
 		)
 	}
 
-	event := platformdb.DBMREvent(mr.ID, platformEvent)
-	_ = s.db.UpsertMREvents(ctx, []db.MREvent{event})
+	if platformEvent.DedupeKey != "" {
+		event := platformdb.DBMREvent(mr.ID, platformEvent)
+		_ = s.db.UpsertMREvents(ctx, []db.MREvent{event})
+	}
 	s.syncAfterProviderMutation(repo.Repo, input.Number, "approve", nil)
 
 	return &actionStatusOutput{Body: ActionStatusBody{Status: "approved"}}, nil
@@ -1549,8 +1592,8 @@ func (s *Handler) requestChangesPR(ctx context.Context, input *requestChangesPRI
 	if !reviewActionSupported(caps, platform.ReviewActionRequestChanges) {
 		return nil, httpapi.UnsupportedCapability(repo.Repo, "review_action_request_changes")
 	}
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	body := input.Body.Body
+	if strings.TrimSpace(body) == "" {
 		return nil, huma.Error400BadRequest("request changes review body is required")
 	}
 
@@ -2606,6 +2649,18 @@ func pullClonePreparationProblem(
 	)
 }
 
+// pullDiffUnavailable explains why a pull request has no diff yet. A
+// repository's first sync lists its pull requests before its clone finishes.
+func pullDiffUnavailable(repo *db.Repo, detail string) error {
+	if repo.LastSyncStartedAt != nil && repo.LastSyncCompletedAt == nil {
+		return httpapi.NotFound(
+			httpapi.CodeNotFound, detail,
+			map[string]any{"reason": "repositoryDownloading"},
+		)
+	}
+	return httpapi.NotFound(httpapi.CodeNotFound, detail, nil)
+}
+
 func (s *Handler) getCommits(ctx context.Context, input *repoNumberInput) (*getCommitsOutput, error) {
 	resolved, err := s.resolvePullCloneSnapshot(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
@@ -2616,7 +2671,7 @@ func (s *Handler) getCommits(ctx context.Context, input *repoNumberInput) (*getC
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "commits not available for this pull request", nil)
+		return nil, pullDiffUnavailable(repo, "commits not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)
@@ -2693,7 +2748,7 @@ func (s *Handler) resolveDiffRange(
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "diff not available for this pull request", nil)
+		return nil, pullDiffUnavailable(repo, "diff not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)
@@ -3028,17 +3083,43 @@ func (s *Handler) validateSHAs(
 
 // --- Stacks ---
 
-func (s *Handler) listStacks(ctx context.Context, input *listStacksInput) (*listStacksOutput, error) {
-	if input.Repo != "" {
-		if strings.Count(input.Repo, "/") != 1 {
-			return nil, httpapi.Validation("query.repo", "invalid repo filter: expected owner/name")
+// stackRepoFilters accepts the repository filter of the other lists, and a bare owner/name.
+func (s *Handler) stackRepoFilters(ctx context.Context, repo string) ([]db.RepoFilter, error) {
+	if repo == "" {
+		return nil, nil
+	}
+	invalid := httpapi.Validation("query.repo", "invalid repo filter: expected provider|platform_host/repo_path or owner/name")
+	if strings.Contains(repo, "|") {
+		if hasInvalidRepoFilter(repo) {
+			return nil, invalid
 		}
-		owner, name, _ := strings.Cut(input.Repo, "/")
-		if owner == "" || name == "" {
-			return nil, httpapi.Validation("query.repo", "invalid repo filter: expected owner/name")
+		return parseRepoFilters(repo), nil
+	}
+	parts := strings.Split(repo, "/")
+	if len(parts) < 2 || slices.ContainsFunc(parts, func(part string) bool { return strings.TrimSpace(part) == "" }) {
+		return nil, invalid
+	}
+	if len(parts) > 2 {
+		// A longer path can be a subgroup, or a host that needs its provider.
+		registered, err := s.db.ListRepositoryCatalog(ctx, db.RepositoryCatalogFilter{
+			RepoPath: repo, Lifecycle: db.RepositoryLifecycleActive,
+		})
+		if err != nil {
+			return nil, httpapi.Internal("list stacks failed")
+		}
+		if len(registered) == 0 {
+			return nil, invalid
 		}
 	}
-	stackList, memberMap, err := s.db.ListStacksWithMembers(ctx, input.Repo)
+	return []db.RepoFilter{{RepoPath: repo}}, nil
+}
+
+func (s *Handler) listStacks(ctx context.Context, input *listStacksInput) (*listStacksOutput, error) {
+	repoFilters, err := s.stackRepoFilters(ctx, input.Repo)
+	if err != nil {
+		return nil, err
+	}
+	stackList, memberMap, err := s.db.ListStacksWithMembers(ctx, repoFilters)
 	if err != nil {
 		return nil, httpapi.Internal("list stacks failed")
 	}
@@ -3049,8 +3130,9 @@ func (s *Handler) listStacks(ctx context.Context, input *listStacksInput) (*list
 		out = append(out, stackResponse{
 			ID:        st.ID,
 			Name:      st.Name,
-			RepoOwner: st.RepoOwner,
-			RepoName:  st.RepoName,
+			Repo:      s.repoRefFromRepo(st.Repo),
+			RepoOwner: st.Repo.Owner,
+			RepoName:  st.Repo.Name,
 			Health:    computeStackHealth(members),
 			Members:   toStackMemberResponses(members),
 		})

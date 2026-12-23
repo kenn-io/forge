@@ -132,7 +132,7 @@ func TestWriteFileRefusesGitignoredPath(t *testing.T) {
 		".gitignore":    "drafts/\n",
 		"drafts/wip.md": "old",
 	})
-	if err := r.WriteFile("notes", "drafts/wip.md", []byte("new")); !errors.Is(err, ErrOutsideFolder) {
+	if err := r.WriteFile("notes", "drafts/wip.md", []byte("new"), ""); !errors.Is(err, ErrOutsideFolder) {
 		assert.ErrorIs(t, err, ErrOutsideFolder)
 	}
 }

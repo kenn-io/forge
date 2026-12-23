@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -154,16 +155,39 @@ func (x *Indexer) removeUnseen(ctx context.Context, seen map[string]struct{}) er
 	if err != nil {
 		return err
 	}
-	for _, key := range stale {
-		// Vectors go first: a document row without vectors is simply
-		// removed again on the next pass, while vectors without a row
-		// would keep occupying nearest-neighbor slots.
-		if err := x.store.DeleteVectors(ctx, key); err != nil {
+	for keys := range slices.Chunk(stale, mirrorPageSize) {
+		if err := x.removeDocs(ctx, keys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeDocs deletes the documents and their vectors in one transaction.
+func (x *Indexer) removeDocs(ctx context.Context, keys []string) error {
+	encoded, err := json.Marshal(keys)
+	if err != nil {
+		return fmt.Errorf("semantic: encode stale keys: %w", err)
+	}
+	tx, err := x.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("semantic: begin stale removal: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The rows go first so the transaction opens with a write:
+	// DeleteVectorsTx reads before it writes, and a transaction that starts
+	// with a read fails with SQLITE_BUSY if another writer commits in between.
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM semantic_docs WHERE doc_key IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
+		return fmt.Errorf("semantic: delete stale documents: %w", err)
+	}
+	for _, key := range keys {
+		if err := x.store.DeleteVectorsTx(ctx, tx, key); err != nil {
 			return fmt.Errorf("semantic: delete vectors for %s: %w", key, err)
 		}
-		if _, err := x.db.ExecContext(ctx, `DELETE FROM semantic_docs WHERE doc_key = ?`, key); err != nil {
-			return fmt.Errorf("semantic: delete %s: %w", key, err)
-		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("semantic: commit stale removal: %w", err)
 	}
 	return nil
 }

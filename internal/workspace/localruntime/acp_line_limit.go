@@ -3,6 +3,7 @@ package localruntime
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -21,6 +22,9 @@ const acpMaxMessage = 10 << 20
 // acpLineReadSize is the read buffer behind acpLineLimitReader.
 const acpLineReadSize = 64 << 10
 
+// acpNotificationLimit matches defaultMaxQueuedNotifications in acp-go-sdk/connection.go.
+const acpNotificationLimit = 1024
+
 // acpOversizedRequestMethod replaces the method of an oversized agent
 // request. The SDK answers a method it does not know with an error, so the
 // agent hears its request refused instead of waiting on it.
@@ -31,14 +35,31 @@ const acpOversizedRequestMethod = "kenn-forge/oversized_request"
 // such as the output of a command that printed a binary, costs that message
 // and not the chat.
 type acpLineLimitReader struct {
-	src     *bufio.Reader
-	limit   int
-	pending []byte
-	err     error
+	src        *bufio.Reader
+	limit      int
+	pending    []byte
+	err        error
+	lines      int
+	queueLimit int
+	marker     string
+	drained    chan struct{}
+	stop       chan struct{}
 }
 
 func newACPLineLimitReader(src io.Reader) *acpLineLimitReader {
-	return &acpLineLimitReader{src: bufio.NewReaderSize(src, acpLineReadSize), limit: acpMaxMessage}
+	return &acpLineLimitReader{src: bufio.NewReaderSize(src, acpLineReadSize), limit: acpMaxMessage, queueLimit: acpNotificationLimit}
+}
+
+// The SDK closes the connection if its notification queue overflows.
+// Reserve the last slot for a local marker. The SDK handles notifications
+// in order, so reaching it frees the whole batch, even for unknown methods
+// or malformed updates that never reach SessionUpdate.
+func (a *ACP) HandleExtensionMethod(_ context.Context, method string, _ jsontext.Value) (any, error) {
+	if method != a.input.marker {
+		return nil, acpsdk.NewMethodNotFound(method)
+	}
+	a.input.drained <- struct{}{}
+	return nil, nil
 }
 
 func (r *acpLineLimitReader) Read(p []byte) (int, error) {
@@ -46,7 +67,21 @@ func (r *acpLineLimitReader) Read(p []byte) (int, error) {
 		if r.err != nil {
 			return 0, r.err
 		}
-		r.pending, r.err = r.nextLine()
+		switch {
+		case r.marker != "" && r.lines == r.queueLimit-1:
+			r.pending = []byte(`{"jsonrpc":"2.0","method":"` + r.marker + `","params":{}}` + "\n")
+			r.lines++
+		case r.lines == r.queueLimit && r.marker != "":
+			select {
+			case <-r.stop:
+				return 0, io.EOF
+			case <-r.drained:
+				r.lines = 0
+			}
+		default:
+			r.pending, r.err = r.nextLine()
+			r.lines++
+		}
 	}
 	n := copy(p, r.pending)
 	r.pending = r.pending[n:]

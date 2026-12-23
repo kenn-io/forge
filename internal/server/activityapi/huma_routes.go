@@ -1,6 +1,7 @@
 package activityapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -252,7 +253,8 @@ func (s *Handlers) GetRepo(ctx context.Context, input *itemapi.GetRepoInput) (*i
 	return &itemapi.GetRepoOutput{Body: s.RepoResponse(repo.Repo)}, nil
 }
 
-func (s *Handlers) ListRepos(ctx context.Context, _ *struct{}) (*listReposOutput, error) {
+// ListVisibleRepos applies the repository list's visibility rules without computing PR counts.
+func (s *Handlers) ListVisibleRepos(ctx context.Context) ([]db.Repo, error) {
 	repos, err := s.Db.ListRepos(ctx)
 	if err != nil {
 		return nil, httpapi.Internal("list repos failed")
@@ -267,7 +269,14 @@ func (s *Handlers) ListRepos(ctx context.Context, _ *struct{}) (*listReposOutput
 	if err != nil {
 		return nil, httpapi.Internal(err.Error())
 	}
+	return repos, nil
+}
 
+func (s *Handlers) ListRepos(ctx context.Context, _ *struct{}) (*listReposOutput, error) {
+	repos, err := s.ListVisibleRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
 	openPRCounts, err := s.Db.OpenPullRequestCounts(ctx)
 	if err != nil {
 		return nil, httpapi.Internal("count open pull requests failed")
@@ -1155,7 +1164,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	if projection == "" {
 		projection = "full"
 	}
-	pageLimit := itemapi.ActivitySafetyCap
+	pageLimit := s.safetyCap()
 	if projection == "events" || input.Limit > 0 {
 		pageLimit = input.Limit
 		if pageLimit == 0 {
@@ -1262,7 +1271,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	// Included terms can surface parents through events beyond the returned page.
 	searchHasIncludes := len(db.ParseSearchQuery(opts.Search).Include) > 0
 	if projection == "full" && searchHasIncludes && opts.AfterTime == nil {
-		opts.Limit = itemapi.ActivitySafetyCap + 1
+		opts.Limit = s.safetyCap() + 1
 	}
 	var items []db.ActivityItem
 	var itemActivity []db.ActivitySubject
@@ -1763,10 +1772,7 @@ func (s *Handlers) ListActivityAuthors(
 				slog.Warn("apply hub state to workspace authors failed", "err", err)
 			}
 		}
-		response.Authors = s.ActivityAuthorsWithWorkspace(
-			response.Authors, workspaceSnapshot, opts,
-			response.UseWorkspaceActivityForRecency,
-		)
+		s.addWorkspaceAuthors(&response, workspaceSnapshot, opts)
 		return &listActivityAuthorsOutput{Body: response}, nil
 	}
 	var err error
@@ -1781,8 +1787,13 @@ func (s *Handlers) ListActivityAuthors(
 		return nil, httpapi.Internal("list activity authors failed")
 	}
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
+		displayNames, err := s.Db.BitbucketDisplayNames(ctx, authors)
+		if err != nil {
+			return nil, httpapi.Internal("load activity author names failed")
+		}
 		return &listActivityAuthorsOutput{
 			Body: itemapi.ActivityAuthorsResponse{
+				DisplayNames:                   displayNames,
 				Authors:                        authors,
 				UseWorkspaceActivityForRecency: s.useWorkspaceActivityForRecency(),
 			},
@@ -1797,12 +1808,39 @@ func (s *Handlers) ListActivityAuthors(
 	authors = s.ActivityAuthorsWithWorkspace(
 		authors, workspaceSnapshot, opts, useWorkspaceActivityForRecency,
 	)
+	displayNames, err := s.Db.BitbucketDisplayNames(ctx, authors)
+	if err != nil {
+		return nil, httpapi.Internal("load activity author names failed")
+	}
 	return &listActivityAuthorsOutput{
 		Body: itemapi.ActivityAuthorsResponse{
+			DisplayNames:                   displayNames,
 			Authors:                        authors,
 			UseWorkspaceActivityForRecency: useWorkspaceActivityForRecency,
 		},
 	}, nil
+}
+
+// addWorkspaceAuthors adds workspace authors to the hub's picker response,
+// with the names of accounts the hub did not list as provider authors.
+func (s *Handlers) addWorkspaceAuthors(
+	response *itemapi.ActivityAuthorsResponse,
+	snapshot workspaceapi.WorkspaceSubjectSnapshot,
+	opts db.ListActivityAuthorsOpts,
+) {
+	response.Authors = s.ActivityAuthorsWithWorkspace(
+		response.Authors, snapshot, opts, response.UseWorkspaceActivityForRecency,
+	)
+	for _, activity := range snapshot.Subjects {
+		id, name := activity.Subject.AuthorID, activity.Subject.Author
+		if id == "" || id == name || response.DisplayNames[id] != "" || !slices.Contains(response.Authors, id) {
+			continue
+		}
+		if response.DisplayNames == nil {
+			response.DisplayNames = make(map[string]string)
+		}
+		response.DisplayNames[id] = name
+	}
 }
 
 func (s *Handlers) ActivityAuthorsWithWorkspace(
@@ -1873,37 +1911,48 @@ func branchActivityURL(it db.ActivityItem) string {
 	if !ok {
 		return ""
 	}
-	host, ok := platform.HostOrDefault(meta.Kind, it.PlatformHost)
-	if !ok || host == "" {
+	repoURL := activityRepoURL(meta.Kind, it)
+	if repoURL == "" {
 		return ""
 	}
-	repoPath := escapedRepoPath(it.RepoOwner, it.RepoName)
 	switch meta.Kind {
 	case platform.KindGitHub, platform.KindForgejo, platform.KindGitea:
 		if it.CommitSHA == "" {
-			return "https://" + host + "/" + repoPath + "/compare/" +
-				url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
+			return repoURL + "/compare/" + url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
 		}
-		return "https://" + host + "/" + repoPath + "/commit/" + url.PathEscape(it.CommitSHA)
+		return repoURL + "/commit/" + url.PathEscape(it.CommitSHA)
 	case platform.KindBitbucket:
-		sha := it.CommitSHA
-		if sha == "" {
-			sha = it.AfterSHA
-		}
-		if host == platform.DefaultBitbucketHost {
-			return "https://" + host + "/" + repoPath + "/commits/" + url.PathEscape(sha)
-		}
-		return "https://" + host + "/projects/" + url.PathEscape(it.RepoOwner) +
-			"/repos/" + url.PathEscape(it.RepoName) + "/commits/" + url.PathEscape(sha)
+		return repoURL + "/commits/" + url.PathEscape(cmp.Or(it.CommitSHA, it.AfterSHA))
 	case platform.KindGitLab:
 		if it.CommitSHA == "" {
-			return "https://" + host + "/" + repoPath + "/-/compare/" +
-				url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
+			return repoURL + "/-/compare/" + url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
 		}
-		return "https://" + host + "/" + repoPath + "/-/commit/" + url.PathEscape(it.CommitSHA)
+		return repoURL + "/-/commit/" + url.PathEscape(it.CommitSHA)
 	default:
 		return ""
 	}
+}
+
+// activityRepoURL is the repository page that commit links extend: the stored
+// web URL, or an HTTPS address on the host. A rename can leave the stored URL
+// at the old path, so it must still name the repository's current one.
+func activityRepoURL(kind platform.Kind, it db.ActivityItem) string {
+	host, ok := platform.HostOrDefault(kind, it.PlatformHost)
+	if !ok || host == "" {
+		return ""
+	}
+	repoPath, browse := "/"+escapedRepoPath(it.RepoOwner, it.RepoName), ""
+	if kind == platform.KindBitbucket && host != platform.DefaultBitbucketHost {
+		// Data Center reports the repository's file browser.
+		repoPath, browse = "/projects/"+url.PathEscape(it.RepoOwner)+"/repos/"+url.PathEscape(it.RepoName), "/browse"
+	}
+	if web, err := url.Parse(it.RepoWebURL); err == nil && (web.Scheme == "http" || web.Scheme == "https") && web.Host != "" {
+		path := strings.TrimSuffix(strings.TrimRight(web.EscapedPath(), "/"), browse)
+		if strings.HasSuffix(strings.ToLower(path), strings.ToLower(repoPath)) {
+			return web.Scheme + "://" + web.Host + path
+		}
+	}
+	return "https://" + host + repoPath
 }
 
 func escapedRepoPath(owner, name string) string {

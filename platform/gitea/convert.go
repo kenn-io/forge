@@ -152,6 +152,8 @@ func convertReview(review *giteasdk.PullReview) gitealike.ReviewDTO {
 		ID:        review.ID,
 		User:      convertUser(review.Reviewer),
 		State:     string(review.State),
+		Dismissed: review.Dismissed,
+		Official:  review.Official,
 		Body:      review.Body,
 		Submitted: review.Submitted,
 	}
@@ -167,6 +169,7 @@ func convertRelease(release *giteasdk.Release) gitealike.ReleaseDTO {
 		Title:       release.Title,
 		HTMLURL:     release.HTMLURL,
 		Target:      release.Target,
+		Draft:       release.IsDraft,
 		Prerelease:  release.IsPrerelease,
 		PublishedAt: nonZeroTimePtr(release.PublishedAt),
 		CreatedAt:   release.CreatedAt,

@@ -24,7 +24,7 @@
  *        if disabled -> return
  *        submitting = true
  *        POST providerItemPath("pulls", ref, "/approve") with
- *          body: { body: body.trim() }
+ *          body: { body }
  *        on error -> throw `error.detail ?? error.title ??
  *                            "failed to approve pull request"`
  *        on success, the component closes and clears the form before
@@ -283,7 +283,8 @@ function approvalCallbacks(input: PRDetailActionInput, expectedHeadSha: string):
 export function runApprovePR(input: PRDetailActionInput): void {
   if (!canApprovePR(input)) return;
   const { ref, number } = input;
-  const body = (input.approveCommentBody ?? "").trim();
+  const comment = input.approveCommentBody ?? "";
+  const body = comment.trim() === "" ? "" : comment;
   // Include the latest synced PR head when available. Providers that
   // support SHA guards can reject stale approvals; others attach the
   // review to the supplied commit or approve the current head. Fall back

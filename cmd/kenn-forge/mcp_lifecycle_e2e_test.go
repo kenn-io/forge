@@ -38,7 +38,7 @@ import (
 func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
@@ -151,7 +151,7 @@ func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
 // TestDaemonServesMCPOnSharedBackendPortE2E covers the default companion
 // on the backend port and discovery of that endpoint.
 func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -249,7 +249,7 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	const hubID = "0123456789abcdef0123456789abcdef"
 	const spokeID = "fedcba9876543210fedcba9876543210"
 	const enrollmentID = "11111111111111111111111111111111"
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	require.NoError(t, os.MkdirAll(dataDir, 0o700))

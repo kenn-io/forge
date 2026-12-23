@@ -9,8 +9,10 @@ import (
 )
 
 func TestAnalyzeSquashRequiresIndependentProof(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"unknown method", "no method evidence", "unsupported", "merge topology"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			ctx, p := f.prepare(t)
 			e := fixtureEvidence(f, p, "squash")

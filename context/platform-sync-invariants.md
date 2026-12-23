@@ -2,7 +2,7 @@
 type: Reference
 title: "Platform Sync Invariants"
 description: "Guidance for provider-aware repository identity, sync, import, routes, settings, archive, and markdown media."
-generated: { by: human:rodboev, at: "2026-12-04T00:25:11Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T21:14:29Z" }
 ---
 
 # Platform Sync Invariants
@@ -94,8 +94,11 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
 - **GitLab:** note IDs identify comments, discussion IDs identify threads;
   `iid` is repo-scoped (persist provider object IDs separately). Translate only
   repo-scoped markdown upload URLs to the project-upload API. Keep authored
-  close/reopen system notes for issue timelines; do not synthesize submitted
-  reviews from notes. Historical MR inventory is unsupported (offset ties).
+  close/reopen system notes for issue timelines. Only approve and unapprove
+  system notes become review events. Automatic resets become `approval_reset`
+  events, which activity and reports leave out. The review decision comes
+  from the approvals API, never from notes. Historical MR inventory is
+  unsupported (offset ties).
 - **Forgejo / Gitea:** self-hosted instances are distinct hosts from Codeberg/
   gitea.com. Normalize Gitea 1.24 object-shaped timeline labels at transport,
   capture Forgejo merge metrics dropped by SDK, read Gitea Actions only on

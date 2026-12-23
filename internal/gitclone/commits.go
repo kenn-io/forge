@@ -160,7 +160,7 @@ func (m *Manager) CommitTimelineSinceTag(
 	out, err := m.git(ctx, dir,
 		"log", "--first-parent",
 		fmt.Sprintf("--max-count=%d", limit),
-		"--format=%H%x00%aI%x00%s",
+		"--format=%H%x00%cI%x00%s",
 		rangeSpec,
 	)
 	if err != nil {

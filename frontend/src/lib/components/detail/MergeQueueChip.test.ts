@@ -31,6 +31,7 @@ function mkPR(number: number, overrides: Partial<PullRequest> = {}): PullRequest
     AuthorDisplayName: "",
     BaseBranch: "main",
     ReviewDecision: "",
+    CIStatus: "",
     CIChecksJSON: "",
     MergeableState: "clean",
     URL: `https://github.com/acme/widgets/pull/${number}`,

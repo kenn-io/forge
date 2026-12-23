@@ -29173,9 +29173,11 @@ func (c *Client) GetCommentAutocompleteOnHostWithResponse(ctx context.Context, o
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"limit":   {Style: "form", Explode: &[]bool{false}[0]},
-		"q":       {Style: "form", Explode: &[]bool{false}[0]},
-		"trigger": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_number": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type":   {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
+		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"trigger":     {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/comment-autocomplete",
@@ -49035,9 +49037,11 @@ func (c *Client) ListRepoBrowserTreeOnHostRaw(ctx context.Context, httpClient *h
 func (c *Client) GetCommentAutocompleteOnHostRaw(ctx context.Context, httpClient *http.Client, options *GetCommentAutocompleteOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"limit":   {Style: "form", Explode: &[]bool{false}[0]},
-		"q":       {Style: "form", Explode: &[]bool{false}[0]},
-		"trigger": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_number": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type":   {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
+		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"trigger":     {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/comment-autocomplete",
@@ -57096,9 +57100,11 @@ func NewGetCommentAutocompleteOnHostRequest(ctx context.Context, baseURL string,
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"limit":   {Style: "form", Explode: &[]bool{false}[0]},
-		"q":       {Style: "form", Explode: &[]bool{false}[0]},
-		"trigger": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_number": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type":   {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
+		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"trigger":     {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/comment-autocomplete",
@@ -62043,6 +62049,14 @@ const (
 	GetPullFilePreviewOnHostQuerySideOld GetPullFilePreviewOnHostQuerySide = "old"
 )
 
+// GetCommentAutocompleteOnHostQueryItemType Optional item the comment targets; requires item_number.
+type GetCommentAutocompleteOnHostQueryItemType string
+
+const (
+	GetCommentAutocompleteOnHostQueryItemTypeIssue GetCommentAutocompleteOnHostQueryItemType = "issue"
+	GetCommentAutocompleteOnHostQueryItemTypePr    GetCommentAutocompleteOnHostQueryItemType = "pr"
+)
+
 // ResolveRepoItemOnHostQueryItemType Optional item type hint for providers whose issues and merge requests have separate number spaces.
 type ResolveRepoItemOnHostQueryItemType string
 
@@ -65254,6 +65268,12 @@ type GetCommentAutocompleteOnHostQuery struct {
 	Trigger *string `json:"trigger,omitempty"`
 	Q       *string `json:"q,omitempty"`
 	Limit   *int64  `json:"limit,omitempty"`
+
+	// ItemType Optional item the comment targets; requires item_number.
+	ItemType *GetCommentAutocompleteOnHostQueryItemType `json:"item_type,omitempty"`
+
+	// ItemNumber Optional item number the comment targets; requires item_type.
+	ItemNumber *int64 `json:"item_number,omitempty"`
 }
 
 type GetRepoCommitDiffOnHostQuery struct {
@@ -65570,6 +65590,7 @@ type GetSnapshotAggregateQuery struct {
 }
 
 type ListStacksQuery struct {
+	// Repo Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host.
 	Repo *string `json:"repo,omitempty"`
 }
 
@@ -71709,9 +71730,10 @@ type Activity struct {
 
 type ActivityAuthorsResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema                         *string  `json:"$schema,omitempty"`
-	Authors                        []string `json:"authors"`
-	UseWorkspaceActivityForRecency bool     `json:"use_workspace_activity_for_recency"`
+	Schema                         *string           `json:"$schema,omitempty"`
+	Authors                        []string          `json:"authors"`
+	DisplayNames                   map[string]string `json:"display_names,omitempty"`
+	UseWorkspaceActivityForRecency bool              `json:"use_workspace_activity_for_recency"`
 }
 
 type ActivityItemResponse struct {
@@ -72208,7 +72230,7 @@ type Capabilities struct {
 }
 
 type ChangeObservation struct {
-	// Branch Current local branch. Omitted for detached HEAD or unavailable observations.
+	// Branch Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
 	Branch     *string   `json:"branch,omitempty"`
 	Head       *string   `json:"head,omitempty"`
 	ObservedAt time.Time `json:"observed_at"`
@@ -72550,6 +72572,11 @@ type DeferMergePRBody struct {
 	Status        string  `json:"status"`
 }
 
+type DeferredMergeFailure struct {
+	HeadSha string `json:"head_sha"`
+	Message string `json:"message"`
+}
+
 type DependencyCapabilities struct {
 	Gh   bool `json:"gh"`
 	Git  bool `json:"git"`
@@ -72705,6 +72732,7 @@ type DocsCreateFileInputBody struct {
 type DocsFileWriteBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema  *string `json:"$schema,omitempty"`
+	Digest  string  `json:"digest"`
 	RelPath string  `json:"rel_path"`
 	Size    int64   `json:"size"`
 }
@@ -72730,9 +72758,11 @@ type DocsGitPublishInputBody struct {
 
 type DocsReadFileOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema  *string `json:"$schema,omitempty"`
-	Content string  `json:"content"`
-	RelPath string  `json:"rel_path"`
+	Schema    *string `json:"$schema,omitempty"`
+	Content   string  `json:"content"`
+	Digest    string  `json:"digest"`
+	RelPath   string  `json:"rel_path"`
+	ValidUTF8 bool    `json:"valid_utf8"`
 }
 
 type DocsRenameFileInputBody struct {
@@ -72767,8 +72797,9 @@ type DocsSearchOutputBody struct {
 
 type DocsWriteFileInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema  *string `json:"$schema,omitempty"`
-	Content *string `json:"content,omitempty"`
+	Schema     *string `json:"$schema,omitempty"`
+	BaseDigest string  `json:"base_digest"`
+	Content    *string `json:"content,omitempty"`
 }
 
 type EditCommentHostInputBody struct {
@@ -73018,6 +73049,7 @@ type FederationWorklistPutItem struct {
 type FederationWorkspaceProviderState struct {
 	ID                     string        `json:"id"`
 	ItemAuthor             *string       `json:"item_author,omitempty"`
+	ItemAuthorDisplayName  *string       `json:"item_author_display_name,omitempty"`
 	ItemLastActivityAt     *string       `json:"item_last_activity_at,omitempty"`
 	MrAdditions            *int64        `json:"mr_additions,omitempty"`
 	MrAutoMergeEnabled     *bool         `json:"mr_auto_merge_enabled,omitempty"`
@@ -73624,6 +73656,7 @@ type IssueResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema                  *string         `json:"$schema,omitempty"`
 	Author                  string          `json:"Author"`
+	AuthorAccountID         *string         `json:"AuthorAccountID,omitempty"`
 	Body                    string          `json:"Body"`
 	ClosedAt                *time.Time      `json:"ClosedAt"`
 	CommentCount            int64           `json:"CommentCount"`
@@ -74217,6 +74250,7 @@ type MergeRequestDetailResponse struct {
 	AutoMergeEnabled     *bool                                  `json:"auto_merge_enabled,omitempty"`
 	AutoMergeEnabledBy   *string                                `json:"auto_merge_enabled_by,omitempty"`
 	Checks               []CICheck                              `json:"checks,omitempty"`
+	DeferredMergeFailure *DeferredMergeFailure                  `json:"deferred_merge_failure,omitempty"`
 	DeferredMergePending bool                                   `json:"deferred_merge_pending"`
 	DetailFetchedAt      *string                                `json:"detail_fetched_at,omitempty"`
 	DetailLoaded         bool                                   `json:"detail_loaded"`
@@ -74246,6 +74280,7 @@ type MergeRequestEventResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema             *string                   `json:"$schema,omitempty"`
 	Author             string                    `json:"Author"`
+	AuthorDisplayName  *string                   `json:"AuthorDisplayName,omitempty"`
 	Body               string                    `json:"Body"`
 	CreatedAt          time.Time                 `json:"CreatedAt"`
 	DedupeKey          string                    `json:"DedupeKey"`
@@ -74814,16 +74849,18 @@ type PublishChange struct {
 
 type PublishDiffReviewDraftHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishDiffReviewDraftInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishResponse struct {
@@ -76171,6 +76208,7 @@ type StackResponse struct {
 	ID        int64                 `json:"id"`
 	Members   []StackMemberResponse `json:"members"`
 	Name      string                `json:"name"`
+	Repo      RepoRefResponse       `json:"repo"`
 	RepoName  string                `json:"repo_name"`
 	RepoOwner string                `json:"repo_owner"`
 }
@@ -77104,6 +77142,9 @@ type WorkspaceResponse struct {
 	TmuxPaneTitle      *string                          `json:"tmux_pane_title,omitempty"`
 	TmuxSession        string                           `json:"tmux_session"`
 	TmuxWorking        bool                             `json:"tmux_working"`
+
+	// WorkspaceBranch Branch Forge checked out when it created the workspace, when recorded.
+	WorkspaceBranch *string `json:"workspace_branch,omitempty"`
 
 	// WorktreeDirty True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes.
 	WorktreeDirty *bool  `json:"worktree_dirty,omitempty"`

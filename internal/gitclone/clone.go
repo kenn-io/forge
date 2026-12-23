@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -99,6 +100,9 @@ type Manager struct {
 	// repoBrowserRefLimit overrides RepoBrowserRefLimit when positive; tests
 	// use it to exercise ref capping without creating hundreds of git refs.
 	repoBrowserRefLimit int
+	// stalledTransferSeconds overrides defaultStalledTransferSeconds when
+	// positive, so tests do not wait out the real limit.
+	stalledTransferSeconds int
 	// gcAutoPackLimit, gcAutoLooseThreshold, gcCooldown, and gcNow override
 	// bare-clone maintenance thresholds and clock in tests.
 	gcMu                 sync.Mutex
@@ -1773,14 +1777,22 @@ func (m *Manager) fallbackSource(host string) tokenauth.Source {
 	return m.routes.FallbackSource(host)
 }
 
+// defaultStalledTransferSeconds is how long a transfer may receive nothing
+// before Git gives up on it.
+const defaultStalledTransferSeconds = 30
+
 // gitRunnerAuthed returns a runner with the selected token attached for
 // networked operations. Stop stalled transfers without limiting active clones.
 func (m *Manager) gitRunnerAuthed(
 	ctx context.Context, source tokenauth.Source, platform, host string, required bool,
 ) (gitcmd.Runner, string, error) {
+	stalledSeconds := defaultStalledTransferSeconds
+	if m.stalledTransferSeconds > 0 {
+		stalledSeconds = m.stalledTransferSeconds
+	}
 	runner := newGitRunner().
 		WithConfig("http.lowSpeedLimit", "1").
-		WithConfig("http.lowSpeedTime", "30")
+		WithConfig("http.lowSpeedTime", strconv.Itoa(stalledSeconds))
 	token, err := resolveGitToken(ctx, source, host, required)
 	if err != nil {
 		return runner, "", err

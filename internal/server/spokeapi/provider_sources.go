@@ -418,6 +418,25 @@ func (s *HubProviderSource) AutoAssignWorkspaceItem(
 	return s.exchangeMutation(ctx, federationauth.ScopeProviderWrite, httpRequest, &response)
 }
 
+func (s *HubProviderSource) ListVisibleRepos(ctx context.Context) ([]db.Repo, error) {
+	req, err := generated.NewListReposRequest(ctx, "/api/v1")
+	if err != nil {
+		return nil, err
+	}
+	var rows []itemapi.RepoListItemResponse
+	if err := s.exchange(ctx, federationauth.ScopeProviderRead, req, &rows); err != nil {
+		return nil, err
+	}
+	repos := make([]db.Repo, len(rows))
+	for i := range rows {
+		repos[i], err = repoFromCatalog(rows[i].RepoCatalogResponse)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return repos, nil
+}
+
 func (s *HubProviderSource) ListRepositorySummaries(
 	ctx context.Context,
 ) ([]itemapi.RepoSummaryResponse, error) {
@@ -449,11 +468,19 @@ func (s *HubProviderSource) ResolveRepository(
 	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &response); err != nil {
 		return nil, err
 	}
+	repo, err := repoFromCatalog(response.RepoCatalogResponse)
+	if err != nil {
+		return nil, err
+	}
+	return &repo, nil
+}
+
+func repoFromCatalog(response itemapi.RepoCatalogResponse) (db.Repo, error) {
 	key, err := platform.RepositoryKeyFromWire(response.PlatformRepoID, response.BitbucketRepositoryUUID)
 	if err != nil {
-		return nil, InvalidHubDescriptor(err)
+		return db.Repo{}, InvalidHubDescriptor(err)
 	}
-	return &db.Repo{
+	return db.Repo{
 		Platform: response.Platform, PlatformHost: response.PlatformHost,
 		Key:   key,
 		Owner: response.Owner, Name: response.Name,
@@ -737,6 +764,7 @@ type workspaceProviderState struct {
 	ID                     string              `json:"id"`
 	RepoPrivate            *bool               `json:"repo_private,omitempty"`
 	ItemAuthor             *string             `json:"item_author,omitempty"`
+	ItemAuthorDisplayName  *string             `json:"item_author_display_name,omitempty"`
 	ItemLastActivityAt     *string             `json:"item_last_activity_at,omitempty"`
 	MRTitle                *string             `json:"mr_title,omitempty"`
 	MRState                *string             `json:"mr_state,omitempty"`
@@ -806,7 +834,7 @@ func (s *HubProviderSource) WorkspaceProviderState(
 		if state.RepoPrivate != nil {
 			workspace.RepoPrivate = state.RepoPrivate
 		}
-		workspace.ItemAuthor = state.ItemAuthor
+		workspace.ItemAuthor, workspace.ItemAuthorDisplayName = state.ItemAuthor, state.ItemAuthorDisplayName
 		workspace.ItemLastActivityAt = state.ItemLastActivityAt
 		workspace.MRTitle, workspace.MRState = state.MRTitle, state.MRState
 		workspace.MRIsDraft, workspace.MRCIStatus = state.MRIsDraft, state.MRCIStatus

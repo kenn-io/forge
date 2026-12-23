@@ -8,7 +8,7 @@ import (
 
 func (c *Client) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	if perPage < 1 {
 		perPage = 1
 	}
@@ -17,9 +17,10 @@ func (c *Client) ListReleases(
 	})
 	c.trackRate(resp)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return releases, nil
+	// A full page replayed from the HTTP cache can lack a next link.
+	return releases, resp.NextPage > 0 || len(releases) >= perPage, nil
 }
 
 func (c *Client) ListTags(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -130,7 +131,7 @@ func (d *DB) CommitMergeRequestChildSnapshot(
 		} else if err := upsertMREventsTx(ctx, tx, snapshot.Comments); err != nil {
 			return err
 		}
-		if err := upsertMREventsTx(ctx, tx, snapshot.Reviews); err != nil {
+		if err := upsertMRReviewsTx(ctx, tx, snapshot.Reviews); err != nil {
 			return err
 		}
 		if snapshot.InlineCommentsComplete {
@@ -267,7 +268,8 @@ func (d *DB) updateApplied(
 
 // UpdateMergeRequestCISnapshot writes CI status and checks under the parent
 // snapshot revision guard. observedAt is the time Forge captured status and
-// checksJSON from the provider; it is stored alongside the values.
+// checksJSON from the provider; it is stored alongside the values. Without it the
+// write never replaces CI that has one.
 func (d *DB) UpdateMergeRequestCISnapshot(
 	ctx context.Context,
 	mergeRequestID int64,
@@ -279,8 +281,8 @@ func (d *DB) UpdateMergeRequestCISnapshot(
 	return d.updateApplied(ctx, "update merge-request CI", `
 		UPDATE forge_merge_requests
 		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = ?
-		WHERE id = ? AND snapshot_revision = ?`,
-		status, checksJSON, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision)
+		WHERE id = ? AND snapshot_revision = ? AND (? OR ci_observed_at IS NULL)`,
+		status, checksJSON, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision, observedAt != nil)
 }
 
 // UpdateMergeRequestReviewDecisionSnapshot writes the review decision under the
@@ -298,6 +300,21 @@ func (d *DB) UpdateMergeRequestReviewDecisionSnapshot(
 		SET review_decision = ?, review_decision_observed_at = ?
 		WHERE id = ? AND snapshot_revision = ?`,
 		decision, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision)
+}
+
+// UpdateMergeRequestReviewersSnapshot writes the requested reviewers under the
+// parent snapshot revision guard.
+func (d *DB) UpdateMergeRequestReviewersSnapshot(
+	ctx context.Context,
+	mergeRequestID int64,
+	expectedRevision int64,
+	reviewers []string,
+) (bool, error) {
+	return d.updateApplied(ctx, "update merge-request reviewers", `
+		UPDATE forge_merge_requests
+		SET reviewers_json = ?
+		WHERE id = ? AND snapshot_revision = ?`,
+		marshalUserNamesJSON(reviewers), mergeRequestID, expectedRevision)
 }
 
 func (d *DB) ClearMRCISnapshot(
@@ -415,4 +432,23 @@ func (d *DB) MarkExistingIssueDetailFetchedSnapshot(ctx context.Context, issueID
 		UPDATE forge_issues
 		SET detail_fetched_at = datetime('now')
 		WHERE id = ? AND snapshot_revision = ? AND detail_fetched_at IS NOT NULL`, issueID, expectedRevision)
+}
+
+// Older GitLab approvals used one key per reviewer, with no name when the
+// lookup failed. Replace only those placeholders when GitLab supplies the actual approval notes.
+func upsertMRReviewsTx(ctx context.Context, tx *sql.Tx, reviews []MREvent) error {
+	for _, review := range reviews {
+		if review.Summary != "approved" || !strings.HasPrefix(review.DedupeKey, "gitlab:") {
+			continue
+		}
+		prefix, _, ok := strings.Cut(review.DedupeKey, ":system_note:")
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM forge_mr_events
+            WHERE merge_request_id = ? AND dedupe_key IN (?, ?)`, review.MergeRequestID, prefix+":approval:"+review.Author, prefix+":approval:"); err != nil {
+			return fmt.Errorf("remove legacy GitLab approval: %w", err)
+		}
+	}
+	return upsertMREventsTx(ctx, tx, reviews)
 }

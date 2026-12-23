@@ -171,7 +171,7 @@ func TestDetailQueueConflictedPullRequestIgnoresUnreportedRequiredChecks(t *test
 				State: "open", Title: "Feature", HeadBranch: "feature", BaseBranch: "main",
 				CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 				MergeableState: tc.mergeableState, CIStatus: "pending",
-				CIChecksJSON: tc.checks, CIHadPending: true, DetailFetchedAt: &fetched,
+				CIChecksJSON: tc.checks, CIHadPending: true, CIObservedAt: &fetched, DetailFetchedAt: &fetched,
 			})
 			require.NoError(err)
 			syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)

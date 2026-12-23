@@ -350,6 +350,9 @@ func platformReviewThreadsFromGQL(threads []platformgithub.GraphQLReviewThread) 
 		}
 		for j := range thread.Comments.Nodes {
 			comment := &thread.Comments.Nodes[j]
+			if comment.State == "PENDING" {
+				continue
+			}
 			reason := ""
 			if comment.MinimizedReason != nil {
 				reason = string(*comment.MinimizedReason)
@@ -369,6 +372,7 @@ func platformReviewThreadsFromGQL(threads []platformgithub.GraphQLReviewThread) 
 				URL:               comment.URL,
 				IsMinimized:       comment.IsMinimized,
 				MinimizedReason:   reason,
+				PublishedAt:       comment.PublishedAt,
 				CreatedAt:         comment.CreatedAt,
 				UpdatedAt:         comment.UpdatedAt,
 			}

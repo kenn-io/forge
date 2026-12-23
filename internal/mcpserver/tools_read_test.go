@@ -15,6 +15,7 @@ import (
 )
 
 func TestRepoFilterInputNormalize(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		filter  repoFilterInput
@@ -83,6 +84,7 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := tt.filter.normalize("repo.")
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
@@ -94,10 +96,43 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 }
 
+func TestRepositoryFilterWithoutProvider(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	github := testRepository()
+	gitlab := RepositoryIdentity{
+		Provider: "gitlab", PlatformHost: "git.example.test", Key: platform.RepositoryIDKey(2001),
+		Owner: "Acme", Name: "Widget", RepoPath: "Acme/Widget",
+	}
+	backend := &fakeBackend{listRepositoriesFn: func(_ context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
+		assert.False(opts.IncludeSummaries)
+		return []RepositorySummary{{Repository: github}, {Repository: gitlab}}, nil
+	}}
+	s := newMCPTestServer(t, backend)
+	filter := repoFilterInput{RepoPath: "acme/widget"}
+	_, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	var failure *Error
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("invalid_request", failure.Kind)
+	assert.ElementsMatch([]RepositoryIdentity{github, gitlab}, failure.Details["candidates"])
+
+	filter.PlatformHost = "GIT.EXAMPLE.TEST"
+	got, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	require.NoError(t, err)
+	assert.Equal(gitlab, got)
+
+	filter.PlatformHost = "other.example.test"
+	_, err = s.repositoryFilter(t.Context(), filter, "repo.")
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("repoNotFound", failure.Code)
+}
+
 func TestListReposUsesBackendSummaries(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(_ context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
+		assert.True(opts.IncludeSummaries)
 		return []RepositorySummary{
 			{Repository: testRepository(), OpenPRCount: 3, OpenIssueCount: 2, LastSyncCompletedAt: "2026-07-01T10:00:00Z"},
 			{Repository: RepositoryIdentity{Provider: "gitlab", Key: platform.RepositoryIDKey(2001), PlatformHost: "git.example.test", RepoPath: "group/project", Owner: "group", Name: "project"}},
@@ -116,6 +151,7 @@ func TestListReposUsesBackendSummaries(t *testing.T) {
 }
 
 func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var pullQuery, issueQuery ItemListQuery
@@ -169,6 +205,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 }
 
 func TestSearchItemsKeepsBackendOrderWithinEachType(t *testing.T) {
+	t.Parallel()
 	at := func(hour int) time.Time { return time.Date(2026, 7, 1, hour, 0, 0, 0, time.UTC) }
 	// A hub orders rows by its own workspace activity and does not send that
 	// activity to a spoke, so pull request 1 leads without a visible reason.
@@ -205,6 +242,7 @@ func TestSearchItemsKeepsBackendOrderWithinEachType(t *testing.T) {
 }
 
 func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var queries []ItemListQuery
@@ -248,8 +286,10 @@ func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {
 }
 
 func TestSearchItemsAsksForTheExactPullStateInOneRequest(t *testing.T) {
+	t.Parallel()
 	for state, listState := range map[string]string{"merged": "merged", "closed": "closed_unmerged"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			var queries []ItemListQuery
@@ -278,6 +318,7 @@ func TestSearchItemsAsksForTheExactPullStateInOneRequest(t *testing.T) {
 }
 
 func TestListActivityForwardsTypedFiltersAndAppliesOutputLimit(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ActivityQuery
@@ -313,8 +354,9 @@ func TestListActivityForwardsTypedFiltersAndAppliesOutputLimit(t *testing.T) {
 }
 
 func TestListReposEncodesBitbucketCloudUUIDBesideIntegerIDs(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return []RepositorySummary{
 			{Repository: testRepository(), OpenPRCount: 3},
 			{Repository: RepositoryIdentity{
@@ -351,6 +393,7 @@ func TestListReposEncodesBitbucketCloudUUIDBesideIntegerIDs(t *testing.T) {
 }
 
 func TestItemIdentityJSONKeepsIntegerEncodingAndAddsBitbucketUUID(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	integer := testItemIdentity("pr", 42)
 	cloud := integer

@@ -346,3 +346,43 @@ func TestACPSessionUpdateDuringSendingDoesNotRewriteSendingPayload(t *testing.T)
 	peer.endTurn(acpsdk.StopReasonEndTurn)
 	require.Eventually(t, func() bool { return !publishedACPState(t, agent).Busy }, 2*time.Second, 5*time.Millisecond)
 }
+
+func TestACPCommandOutputDoesNotWaitForDisk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.json")
+	agent := newDetachedACP(t)
+	agent.recordPath = path
+	acpToolCall(t, agent, "cmd", acpsdk.ToolCallStatusInProgress)
+
+	// Keep the writer busy while the SDK delivers consecutive output chunks.
+	agent.persistMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		for _, data := range []string{"first\n", "last\n"} {
+			err := agent.SessionUpdate(t.Context(), acpsdk.SessionNotification{
+				SessionId: "session",
+				Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+					ToolCallId: "cmd", Meta: map[string]any{"terminal_output_delta": map[string]any{"terminal_id": "cmd", "data": data}},
+				}},
+			})
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		agent.persistMu.Unlock()
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		agent.persistMu.Unlock()
+		<-done
+		t.Fatal("command output blocked behind a disk write")
+	}
+	require.Equal(t, "first\nlast\n", publishedACPState(t, agent).Messages[0].ToolContent[0].Output)
+	require.NoError(t, agent.waitBackground(t.Context()))
+	saved, err := readACPSaved(path)
+	require.NoError(t, err)
+	require.Equal(t, "first\nlast\n", saved.State.Messages[0].ToolContent[0].Output)
+}

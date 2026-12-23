@@ -34,12 +34,9 @@ type requestChat struct {
 	chat    ACPChat
 }
 
-func launchRequestChat(t *testing.T) *requestChat {
+func launchRequestChat(t *testing.T, env map[string]string) *requestChat {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
@@ -48,7 +45,7 @@ func launchRequestChat(t *testing.T) *requestChat {
 		AgentActivityDir: filepath.Join(dir, "activity"),
 		PtyOwnerRuntime:  ptyownerruntime.New(owner, nil),
 		Targets: ResolveLaunchTargets([]config.Agent{{
-			Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"},
+			Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, env), Command: []string{executable, "-test.run=^TestACPStdioHelper$"},
 		}}, nil, nil),
 	}
 	chat := &requestChat{t: t, dir: dir, owner: owner, options: options}
@@ -129,7 +126,8 @@ func (c *requestChat) askPermission(submission string) ACPPermission {
 }
 
 func TestACPRuntimeGenerationChangesOnEveryOwnerStart(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "remember", ID: "first"}))
 	first := c.awaitIdle().RuntimeGeneration
 	require.NotEmpty(t, first)
@@ -144,7 +142,8 @@ func TestACPRuntimeGenerationChangesOnEveryOwnerStart(t *testing.T) {
 }
 
 func TestACPRequestIDsCarryTheGenerationAndKind(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	generation := c.state().RuntimeGeneration
 	permission := c.askPermission("permission")
 	assert.Equal(t, generation+"-p1", permission.ID)
@@ -157,7 +156,8 @@ func TestACPRequestIDsCarryTheGenerationAndKind(t *testing.T) {
 }
 
 func TestACPPermissionAnswerReachesTheAgentOnce(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	permission := c.askPermission("permission")
 	answer := ACPCommand{Type: "permission", ID: permission.ID, OptionID: "allow"}
 	require.NoError(t, c.chat.Command(answer))
@@ -174,7 +174,8 @@ func TestACPPermissionAnswerReachesTheAgentOnce(t *testing.T) {
 }
 
 func TestACPElicitationAnswersCompareFieldValues(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "elicit", ID: "elicit"}))
 	elicitation := c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 }).Elicitations[0]
 	answer := ACPCommand{Type: "elicitation", ID: elicitation.ID, Action: "accept", Content: jsontext.Value(`{"choice":"b"}`)}
@@ -218,7 +219,8 @@ func TestACPStaleRequestFromAnotherGeneration(t *testing.T) {
 }
 
 func TestACPRequestsFromAnEarlierOwnerAfterRestart(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	permission := c.askPermission("permission")
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "permission", ID: permission.ID, OptionID: "allow"}))
 	c.awaitIdle()
@@ -256,7 +258,8 @@ func TestElicitationAnswerKeyKeepsFormValuesOutOfTheLedger(t *testing.T) {
 // Outcomes a coordinator must settle cross the owner RPC as codes, so the
 // daemon can tell them from malformed input.
 func TestACPSettledOutcomesCrossTheOwnerAsCodes(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	generation := c.state().RuntimeGeneration
 	err := c.chat.Command(ACPCommand{Type: "permission", ID: generation + "-p99", OptionID: "allow"})
 	require.ErrorIs(t, err, errACPNotPending)
@@ -332,19 +335,23 @@ func TestACPAnswersSucceedWhenTheSaveAfterThemFails(t *testing.T) {
 }
 
 func TestACPClaudeQuestionSurvivesDisconnect(t *testing.T) {
-	t.Run("agent exits", func(t *testing.T) { testClaudeQuestionDisconnect(t, "pid", os.Kill) })
+	t.Parallel()
+	t.Run("agent exits", func(t *testing.T) {
+		t.Parallel()
+		testClaudeQuestionDisconnect(t, "pid", os.Kill)
+	})
 	t.Run("owner shuts down", func(t *testing.T) {
+		t.Parallel()
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows does not support sending SIGTERM")
 		}
-		testClaudeQuestionDisconnect(t, "owner-pid", syscall.SIGTERM)
+		testClaudeQuestionDisconnect(t, "parent-pid", syscall.SIGTERM)
 	})
 }
 
 func testClaudeQuestionDisconnect(t *testing.T, pidFile string, signal os.Signal) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
-	c := launchRequestChat(t)
+	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_CLAUDE": "1"})
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "ask"}))
 	state := c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 && len(s.Messages) == 3 })
 	question := state.Elicitations[0]
@@ -380,8 +387,8 @@ func testClaudeQuestionDisconnect(t *testing.T, pidFile string, signal os.Signal
 }
 
 func TestACPWithdrawnQuestionStaysClosed(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_CLAUDE": "1"})
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "ask"}))
 	c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 && s.Blocked })
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "cancel"}))
@@ -391,8 +398,8 @@ func TestACPWithdrawnQuestionStaysClosed(t *testing.T) {
 }
 
 func TestACPOtherFormsStayWithTheirOwner(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_CLAUDE", "1")
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_CLAUDE": "1"})
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "elicit"}))
 	form := c.awaitState(func(s ACPState) bool { return len(s.Elicitations) == 1 }).Elicitations[0]
 	c.restart()

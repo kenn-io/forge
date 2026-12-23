@@ -352,7 +352,11 @@ describe("DiffReviewDraftTray", () => {
     await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Replacement summary" } });
     await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post.mock.calls[1]?.[1].body).toEqual({ action: "comment", body: "Replacement summary" });
+    expect(post.mock.calls[1]?.[1].body).toEqual({
+      action: "comment",
+      body: "Replacement summary",
+      expected_head_sha: "head-sha",
+    });
     await waitFor(() => expect(readPRDraft(key)).toBeUndefined());
     await waitFor(() => expect(screen.queryByPlaceholderText("Review summary")).toBeNull());
   });

@@ -24,7 +24,7 @@
         "@codemirror/view": "^6.43.0",
         "@effect/platform-browser": "4.1.1",
         "@kenn-io/kata-ui": "github:kenn-io/kata#v0.27.0",
-        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#abd05cef20ac2169ad3b3442ad3e1b4c0136db2a",
+        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#d5b121b1faee63029d160f5004f2e4b8839aaafc",
         "@lucide/svelte": "1.66.0",
         "@modelcontextprotocol/ext-apps": "2.0.4",
         "@pierre/diffs": "1.6.2",
@@ -49,6 +49,7 @@
         "@xterm/xterm": "6.1.0-beta.336",
         "dompurify": "3.5.0",
         "effect": "4.1.1",
+        "github-slugger": "^2.0.0",
         "js-toml": "^2.0.0",
         "marked": "18.1.2",
         "mermaid": "12.3.0",
@@ -266,7 +267,7 @@
 
     "@kenn-io/kata-ui": ["kata@github:kenn-io/kata#b1adbd1", {}, "kenn-io-kata-b1adbd1", "sha512-JqJHV6/1J9LGBN/Ta/HoFncs0TK7oCPipn6zzlj93GtqPacx+gTUoAIFnafarUdH9I4JlrCW+teQGsnkZfghfg=="],
 
-    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#abd05ce", { "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-abd05ce", "sha512-z7rqs8sBhwoovUCy/+E+cdLL19fe6jeyprN+g0XHJiPF/Yk/NsvA6kPATiPRMVmLTuaSQlnxCMkBbAVJDxffbg=="],
+    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#d5b121b", { "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-d5b121b", "sha512-FQM9fw0ep132LV4qLZkUDJRj1bqcZAH2yAUDjx32qUu8SNPAo0E2+XZJ5I636pL8PezZE9IoZvhANyqsUDpuQA=="],
 
     "@lezer/common": ["@lezer/common@1.5.2", "", {}, "sha512-sxQE460fPZyU3sdc8lafxiPwJHBzZRy/udNFynGQky1SePYBdhkBl1kOagA9uT3pxR8K09bOrmTUqA9wb/PjSQ=="],
 
@@ -955,6 +956,8 @@
     "get-system-fonts": ["get-system-fonts@2.0.2", "", {}, "sha512-zzlgaYnHMIEgHRrfC7x0Qp0Ylhw/sHpM6MHXeVBTYIsvGf5GpbnClB+Q6rAPdn+0gd2oZZIo6Tj3EaWrt4VhDQ=="],
 
     "get-tsconfig": ["get-tsconfig@4.14.3", "", { "dependencies": { "resolve-pkg-maps": "^1.0.0" } }, "sha512-++QEw4DIY7WGoukz+/+A/8dGYPT9l9yIadnmSgZ8Rjr3YVSVDipQSO9CdnJo9ePqFqUUqh+wk9uIaoiAwsiPkA=="],
+
+    "github-slugger": ["github-slugger@2.0.0", "", {}, "sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw=="],
 
     "glob-parent": ["glob-parent@6.0.2", "", { "dependencies": { "is-glob": "^4.0.3" } }, "sha512-XxwI8EOhVQgWp6iDL+3b0r86f4d6AX6zSU55HfB4ydCEuXLXc5FcYeOu+nnGftS4TEju/11rt4KJPTMgbfmv4A=="],
 

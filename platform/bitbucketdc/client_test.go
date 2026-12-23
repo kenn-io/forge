@@ -243,3 +243,20 @@ func TestRepositoryReportsPrivacy(t *testing.T) {
 		})
 	}
 }
+
+func TestListTagsReadsNewestTagsOnce(t *testing.T) {
+	assert := assert.New(t)
+	requests := 0
+	c := client(t, func(r *http.Request) (int, string) {
+		requests++
+		assert.Equal("/rest/api/latest/projects/PROJECT/repos/widgets/tags", r.URL.Path)
+		assert.Equal("limit=3&orderBy=MODIFICATION", r.URL.Query().Encode())
+		return 200, `{"values":[{"displayId":"v10","latestCommit":"bbb"},{"displayId":"v9","latestCommit":"aaa"}],"isLastPage":false,"nextPageStart":3}`
+	})
+	tags, err := c.ListTags(t.Context(), ref)
+	require.NoError(t, err)
+	require.Len(t, tags, 2)
+	assert.Equal("v10", tags[0].Name)
+	assert.Equal("bbb", tags[0].SHA)
+	assert.Equal(1, requests)
+}

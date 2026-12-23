@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/procutil"
@@ -32,22 +33,23 @@ type pushedHeadFixture struct {
 func newPushedHeadFixture(t *testing.T) pushedHeadFixture {
 	t.Helper()
 	dir := t.TempDir()
-	remote := filepath.Join(dir, "remote.git")
-	clone := filepath.Join(dir, "clone")
-	runWorkspaceTestGit(t, dir, "init", "--bare", "--initial-branch=main", remote)
-	runWorkspaceTestGit(t, dir, "clone", remote, clone)
-	runWorkspaceTestGit(t, clone, "config", "user.email", "test@example.com")
-	runWorkspaceTestGit(t, clone, "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(filepath.Join(clone, "base.txt"), []byte("base\n"), 0o644))
-	runWorkspaceTestGit(t, clone, "add", ".")
-	runWorkspaceTestGit(t, clone, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, clone, "push", "origin", "main")
-	runWorkspaceTestGit(t, clone, "checkout", "-b", "feature")
-	require.NoError(t, os.WriteFile(filepath.Join(clone, "feature.txt"), []byte("feature\n"), 0o644))
-	runWorkspaceTestGit(t, clone, "add", ".")
-	runWorkspaceTestGit(t, clone, "commit", "-m", "feature commit")
-	runWorkspaceTestGit(t, clone, "push", "-u", "origin", "feature")
-	return pushedHeadFixture{remote: remote, clone: clone}
+	gitfixture.Copy(t, dir, "pushed-head", func(dir string) {
+		remote, clone := filepath.Join(dir, "remote.git"), filepath.Join(dir, "clone")
+		runWorkspaceTestGit(t, dir, "init", "--bare", "--initial-branch=main", remote)
+		runWorkspaceTestGit(t, dir, "clone", remote, clone)
+		runWorkspaceTestGit(t, clone, "config", "user.email", "test@example.com")
+		runWorkspaceTestGit(t, clone, "config", "user.name", "Test")
+		require.NoError(t, os.WriteFile(filepath.Join(clone, "base.txt"), []byte("base\n"), 0o644))
+		runWorkspaceTestGit(t, clone, "add", ".")
+		runWorkspaceTestGit(t, clone, "commit", "-m", "base commit")
+		runWorkspaceTestGit(t, clone, "push", "origin", "main")
+		runWorkspaceTestGit(t, clone, "checkout", "-b", "feature")
+		require.NoError(t, os.WriteFile(filepath.Join(clone, "feature.txt"), []byte("feature\n"), 0o644))
+		runWorkspaceTestGit(t, clone, "add", ".")
+		runWorkspaceTestGit(t, clone, "commit", "-m", "feature commit")
+		runWorkspaceTestGit(t, clone, "push", "-u", "origin", "feature")
+	})
+	return pushedHeadFixture{remote: filepath.Join(dir, "remote.git"), clone: filepath.Join(dir, "clone")}
 }
 
 // pushFeatureCommit adds a commit to the feature branch and pushes it so

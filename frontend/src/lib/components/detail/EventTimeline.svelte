@@ -168,7 +168,12 @@
   );
   const diffStore = stores?.diff;
   const diffReviewDraft = stores?.diffReviewDraft;
-  const diff = $derived(diffStore?.getDiff() ?? null);
+  // A diff of selected commits has their lines but names the head of the whole
+  // pull request, so its line numbers cannot place a comment.
+  const diffScopeKind = $derived(
+    diffStore && "getScope" in diffStore ? diffStore.getScope().kind : "head",
+  );
+  const diff = $derived(diffScopeKind === "head" ? (diffStore?.getDiff() ?? null) : null);
   // The cached diff can predate the current PR head (the store skips
   // reloads for the same route). A preview built from that diff would
   // show stale surrounding code for a suggestion applied to the newer
@@ -205,7 +210,8 @@
       current.repoPath === repoPath &&
       current.number === number
     ) {
-      if (diffStore.getDiff() !== null && !diffContextStale) return;
+      // An open review keeps the diff it was written on until the reviewer reloads.
+      if (diffStore.getDiff() !== null && (!diffContextStale || diffReviewDraft?.isEnabled())) return;
       if (lastDiffLoadKey === loadKey) return;
     }
     // Attempt once per route/head while the store still owns that route.
@@ -893,6 +899,7 @@
       eventType === "base_ref_changed" ||
       eventType === "assigned" ||
       eventType === "unassigned" ||
+      eventType === "approval_reset" ||
       eventType === "added_to_merge_queue" ||
       eventType === "merged" ||
       eventType === "closed" ||
@@ -935,6 +942,8 @@
         return "Assigned";
       case "unassigned":
         return "Unassigned";
+      case "approval_reset":
+        return "Approval reset";
       case "added_to_merge_queue":
         return "Added to merge queue";
       case "merged":
@@ -1872,7 +1881,7 @@
                     {@const blockKey = suggestionKey(event, block)}
                     <ReviewSuggestionBlock
                       thread={reviewThread.thread}
-                      context={suggestionDiff ? reviewThreadContext(suggestionDiff, reviewThread.thread) : reviewThreadContext(null, reviewThread.thread)}
+                      context={reviewThreadContext(suggestionDiff, reviewThread.thread)}
                       replacement={block.replacement}
                       {currentHeadSHA}
                       applying={applyingSuggestionKey === blockKey}
@@ -2296,6 +2305,8 @@
             {/snippet}
             {#if event.Summary && (event.EventType === "commit" || event.EventType === "force_push")}
               <p class="event-summary">{event.Summary}</p>
+            {:else if event.EventType === "review" && !event.Body.trim() && reviewVerdictLabel(event.Summary)}
+              <p class="event-summary">{reviewVerdictLabel(event.Summary)}</p>
             {/if}
             {#if hiddenState}
               {@render providerHiddenNotice(event, hiddenState)}

@@ -4306,14 +4306,24 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		)
 		SELECT
 			i.id, r.platform, r.platform_host, ref.owner, ref.name, ?, ?, ?, ?,
-			(SELECT source.id FROM forge_repos source
-			 WHERE source.lifecycle_state = 'active'
-			   AND source.platform = r.platform
-			   AND source.platform_host = r.platform_host
-			   AND source.repo_path_key = lower(ref.owner || '/' || ref.name))
+			-- An event names its source by the path it had then, which a rename
+			-- can hand to another repository, so the provider ID decides if known.
+			CASE WHEN ref.provider_id > 0 THEN (
+				SELECT source.id FROM forge_repos source
+				WHERE source.platform = r.platform
+				  AND source.platform_host = r.platform_host
+				  AND source.platform_repo_id = ref.provider_id
+				  AND source.platform_repo_id > 0
+			) ELSE (
+				SELECT source.id FROM forge_repos source
+				WHERE source.lifecycle_state = 'active'
+				  AND source.platform = r.platform
+				  AND source.platform_host = r.platform_host
+				  AND source.repo_path_key = lower(ref.owner || '/' || ref.name)
+			) END
 		FROM forge_issues i
 		JOIN forge_repos r ON r.id = i.repo_id
-		CROSS JOIN (SELECT ? AS owner, ? AS name) ref
+		CROSS JOIN (SELECT ? AS owner, ? AS name, ? AS provider_id) ref
 		WHERE i.id = ?
 		ON CONFLICT (
 			issue_id, source_provider, source_platform_host,
@@ -4321,8 +4331,25 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		) DO UPDATE SET
 			source_url = excluded.source_url,
 			observed_event_key = excluded.observed_event_key,
-			observed_at = MAX(observed_at, excluded.observed_at),
-			source_repo_id = COALESCE(source_repo_id, excluded.source_repo_id)`)
+			observed_at = excluded.observed_at,
+			-- The repository comes from the cited event too. Without a provider ID
+			-- it is only the path's holder at write time, so replaying the same
+			-- event keeps the repository found first.
+			source_repo_id = CASE
+				WHEN ? > 0 THEN excluded.source_repo_id
+				WHEN observed_event_key <> excluded.observed_event_key
+				THEN COALESCE(excluded.source_repo_id, source_repo_id)
+				ELSE COALESCE(source_repo_id, excluded.source_repo_id)
+			END
+		-- The latest event wins, and the key breaks ties, so write order never
+		-- matters. The cited event's own time decides because older versions
+		-- could store another event's time beside its key.
+		WHERE (excluded.observed_at, excluded.observed_event_key) >= (
+			COALESCE((
+				SELECT e.created_at FROM forge_issue_events e
+				WHERE e.issue_id = forge_issue_pr_references.issue_id
+				  AND e.dedupe_key = forge_issue_pr_references.observed_event_key
+			), observed_at), observed_event_key)`)
 	if err != nil {
 		return fmt.Errorf("prepare materialize issue PR references: %w", err)
 	}
@@ -4364,7 +4391,7 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 		}
 		if _, err := refStmt.ExecContext(
 			ctx, ref.SourceNumber, ref.SourceURL, e.DedupeKey, e.CreatedAt,
-			ref.SourceOwner, ref.SourceRepo, e.IssueID,
+			ref.SourceOwner, ref.SourceRepo, ref.SourceRepoID, e.IssueID, ref.SourceRepoID,
 		); err != nil {
 			return fmt.Errorf("materialize issue PR reference (dedupe_key=%s): %w", e.DedupeKey, err)
 		}
@@ -4376,6 +4403,7 @@ type issuePRReferenceMetadata struct {
 	SourceType   string `json:"source_type"`
 	SourceOwner  string `json:"source_owner"`
 	SourceRepo   string `json:"source_repo"`
+	SourceRepoID int64  `json:"source_repo_id"`
 	SourceNumber int    `json:"source_number"`
 	SourceURL    string `json:"source_url"`
 }

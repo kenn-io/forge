@@ -167,8 +167,19 @@ func TestListMergeRequestReviewThreadsReadsForgejoReviewComments(t *testing.T) {
 			}, {
 				"id":           99,
 				"state":        "COMMENT",
+				"commit_id":    "reviewed-head",
 				"submitted_at": created.Format(time.RFC3339),
 				"user":         map[string]any{"login": "reviewer"},
+			}, {
+				"id":           103,
+				"state":        "PENDING",
+				"submitted_at": created.Format(time.RFC3339),
+				"user":         map[string]any{"login": "drafter"},
+			}}))
+		case "/api/v1/repos/acme/widgets/pulls/42/reviews/103/comments":
+			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 301, "body": "unsent draft", "user": map[string]any{"login": "drafter"},
+				"path": "src/main.go", "commit_id": "head-sha", "position": 7,
 			}}))
 		case "/api/v1/repos/acme/widgets/pulls/42/reviews/99/comments":
 			assert.Equal(http.MethodGet, r.Method)
@@ -179,7 +190,7 @@ func TestListMergeRequestReviewThreadsReadsForgejoReviewComments(t *testing.T) {
 				"user":                   map[string]any{"login": "reviewer"},
 				"pull_request_review_id": 99,
 				"path":                   "src/main.go",
-				"commit_id":              "head-sha",
+				"commit_id":              "blamed-commit",
 				"position":               7,
 				"created_at":             created.Format(time.RFC3339),
 				"updated_at":             created.Add(time.Minute).Format(time.RFC3339),
@@ -206,7 +217,8 @@ func TestListMergeRequestReviewThreadsReadsForgejoReviewComments(t *testing.T) {
 	assert.Equal("https://codeberg.test/acme/widgets/pulls/42#issuecomment-101", threads[0].DirectURL)
 	assert.Equal("right", threads[0].Range.Side)
 	assert.Equal(7, threads[0].Range.Line)
-	assert.Equal("head-sha", threads[0].Range.CommitSHA)
+	assert.Equal("reviewed-head", threads[0].Range.DiffHeadSHA)
+	assert.Equal("blamed-commit", threads[0].Range.CommitSHA)
 }
 
 func TestListMergeRequestReviewThreadsReadsMultipleReviewPages(t *testing.T) {

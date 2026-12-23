@@ -56,12 +56,15 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 					"id": 98, "state": "PENDING",
 				}, {
 					"id": 99, "state": "COMMENT", "submitted_at": created.Format(time.RFC3339),
-					"user": map[string]any{"login": "reviewer-one"},
+					"commit_id": "reviewed-head", "user": map[string]any{"login": "reviewer-one"},
 				}}))
 			case "2":
 				assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
 					"id": 100, "state": "COMMENT", "submitted_at": created.Add(time.Minute).Format(time.RFC3339),
 					"user": map[string]any{"login": "reviewer-two"},
+				}, {
+					"id": 103, "state": "PENDING", "submitted_at": created.Add(time.Minute).Format(time.RFC3339),
+					"user": map[string]any{"login": "reviewer-three"},
 				}}))
 			default:
 				http.Error(w, "unexpected review page", http.StatusBadRequest)
@@ -72,7 +75,7 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 					"id": 101, "body": "first inline note",
 					"html_url": "https://gitea.test/acme/widgets/pulls/42#issuecomment-101",
 					"user":     map[string]any{"login": "reviewer-one"}, "pull_request_review_id": 99,
-					"path": "src/main.go", "commit_id": "head-sha", "position": 7,
+					"path": "src/main.go", "commit_id": "blamed-commit", "position": 7,
 					"created_at": created.Format(time.RFC3339), "updated_at": created.Add(time.Minute).Format(time.RFC3339),
 				},
 				{
@@ -83,6 +86,11 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 					"created_at": created.Add(2 * time.Minute).Format(time.RFC3339), "updated_at": created.Add(3 * time.Minute).Format(time.RFC3339),
 				},
 			}))
+		case "/api/v1/repos/acme/widgets/pulls/42/reviews/103/comments":
+			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 301, "body": "unsent draft", "user": map[string]any{"login": "reviewer-three"},
+				"path": "src/main.go", "commit_id": "head-sha", "position": 7,
+			}}))
 		case "/api/v1/repos/acme/widgets/pulls/42/reviews/100/comments":
 			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
 				"id": 201, "body": "resolved old-side note",
@@ -117,8 +125,8 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 	assert.Equal(7, *threads[0].Range.NewLine)
 	assert.Nil(threads[0].Range.OldLine)
 	assert.Equal("add", threads[0].Range.LineType)
-	assert.Equal("head-sha", threads[0].Range.DiffHeadSHA)
-	assert.Equal("head-sha", threads[0].Range.CommitSHA)
+	assert.Equal("reviewed-head", threads[0].Range.DiffHeadSHA)
+	assert.Equal("blamed-commit", threads[0].Range.CommitSHA)
 	assert.Equal(created, threads[0].CreatedAt)
 	assert.Equal(created.Add(time.Minute), threads[0].UpdatedAt)
 	assert.Equal("102", threads[1].ProviderCommentID)

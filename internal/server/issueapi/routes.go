@@ -122,17 +122,8 @@ func (s *Handler) listIssuesRouteCore(
 		return nil, httpapi.Internal("list issues failed")
 	}
 	var fields []*string
-	for i := range issues {
-		repo := repos[issues[i].RepoID]
-		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
-			fields = appendIssuePeople(fields, &issues[i])
-		}
-	}
-	if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
-		return nil, httpapi.Internal("load issue names failed")
-	}
 	out := make([]IssueResponse, 0, len(issues))
-	for _, issue := range issues {
+	for i, issue := range issues {
 		repo := repos[issue.RepoID]
 		key := db.WorkspaceSubjectKey{RepoID: issue.RepoID, ItemType: db.WorkspaceItemTypeIssue, ItemNumber: issue.Number}
 		var workspaceRef *workspaceapi.WorkspaceRef
@@ -156,6 +147,13 @@ func (s *Handler) listIssuesRouteCore(
 			response.DetailFetchedAt = formatUTCRFC3339(*issue.DetailFetchedAt)
 		}
 		out = append(out, response)
+		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+			out[i].AuthorAccountID = issue.Author
+			fields = appendIssuePeople(fields, &out[i].Issue)
+		}
+	}
+	if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+		return nil, httpapi.Internal("load issue names failed")
 	}
 	return &listIssuesOutput{Body: out}, nil
 }

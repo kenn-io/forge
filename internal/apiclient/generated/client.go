@@ -73647,6 +73647,7 @@ type IssueResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema                  *string         `json:"$schema,omitempty"`
 	Author                  string          `json:"Author"`
+	AuthorAccountID         *string         `json:"AuthorAccountID,omitempty"`
 	Body                    string          `json:"Body"`
 	ClosedAt                *time.Time      `json:"ClosedAt"`
 	CommentCount            int64           `json:"CommentCount"`

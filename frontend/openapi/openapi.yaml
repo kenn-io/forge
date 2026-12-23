@@ -4980,6 +4980,8 @@ components:
           type: string
         Author:
           type: string
+        AuthorAccountID:
+          type: string
         Body:
           type: string
         ClosedAt:

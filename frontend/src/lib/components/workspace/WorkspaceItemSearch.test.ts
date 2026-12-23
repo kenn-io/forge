@@ -36,6 +36,28 @@ function setupSearch() {
   return { stores, props, context };
 }
 
+it("finds an open Bitbucket issue by author account ID and display name", async () => {
+  const api = createMockApiFetch();
+  const [issue] = await (await api.fetch("/api/v1/issues")).json();
+  const account = "{22222222-2222-4222-8222-222222222222}";
+  const row = {
+    ...issue,
+    repo: { ...issue.repo, provider: "bitbucket", platform_host: "bitbucket.org" },
+    Author: "Cat Ruiz",
+    AuthorAccountID: account,
+  };
+  vi.stubGlobal(
+    "fetch",
+    createMockApiFetch([({ url }) => (url.pathname === "/api/v1/issues" ? Response.json([row]) : undefined)]).fetch,
+  );
+  const { props, context, stores } = setupSearch();
+  render(WorkspaceItemSearch, { props, context });
+  await screen.findByRole("option", { name: /Theme toggle does not stick/ });
+  for (const query of [account, "Cat Ruiz"]) {
+    expect(stores.workspaceItemSearch.search(query).issues).toEqual([row]);
+  }
+});
+
 it("reopens and filters cached search results", async () => {
   const api = createMockApiFetch();
   vi.stubGlobal("fetch", api.fetch);

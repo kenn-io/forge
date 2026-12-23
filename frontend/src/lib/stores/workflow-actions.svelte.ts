@@ -21,6 +21,8 @@ import {
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import type { WorkflowDispatchProgressEvent } from "./provider-events-workflow.js";
 import { repositoryKeyFromWire, repositoryKeyString, type RepositoryKey } from "../api/repository-key.js";
+import { showFailure } from "./flash.svelte.js";
+import { providerMutationFailureDetails, providerMutationFailureMessage } from "./ordered-mutations.js";
 
 export type WorkflowCatalog = WorkflowCatalogResponse;
 export type WorkflowDefinition = WorkflowDefinitionResponse;
@@ -534,12 +536,17 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
               ),
         ),
       {
-        onFailure: (error) =>
+        onFailure: (error) => {
+          const details = providerMutationFailureDetails(error);
+          if (details !== undefined) {
+            showFailure(providerMutationFailureMessage(error, "failed to run workflow"), details);
+          }
           setDispatch(
             ref,
             workflowId,
             isOutcomeUncertain(error) ? { kind: "uncertain", error } : { kind: "failed", error },
-          ),
+          );
+        },
         onSuccess: (response) => {
           const dispatchId = response.dispatch_id;
           if (response.run) {

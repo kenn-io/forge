@@ -1,7 +1,12 @@
 import { Effect } from "effect";
 import type { AppRuntime, AppServices } from "../app/runtime.js";
-import { showFlash } from "./flash.svelte.js";
-import { invokeMutationCallback, invokeMutationFailure, providerMutationFailureMessage } from "./ordered-mutations.js";
+import { showFlash, showFailure } from "./flash.svelte.js";
+import {
+  invokeMutationCallback,
+  invokeMutationFailure,
+  providerMutationFailureMessage,
+  providerMutationFailureDetails,
+} from "./ordered-mutations.js";
 import type { MutationCallbacks, ProviderMutationFailure } from "./ordered-mutations.js";
 
 export function runCommentReaction(
@@ -32,8 +37,9 @@ export function runCommentReaction(
     safeContext,
     onFailure: (failure) => {
       const message = providerMutationFailureMessage(failure, "failed to add reaction");
-      showFlash(message, { tone: "danger" });
-      invokeMutationFailure(callbacks.onFailure, message);
+      const details = providerMutationFailureDetails(failure);
+      showFailure(message, details);
+      invokeMutationFailure(callbacks.onFailure, message, details);
     },
   });
 }

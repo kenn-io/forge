@@ -71,7 +71,7 @@
   import { createDocsAPI } from "./lib/api/docs/api.js";
   import { listProjects } from "./lib/api/project-intake.js";
   import { Button, FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
-  import { showFlash } from "./lib/stores/flash.svelte.js";
+  import { showFlash, showFailure } from "./lib/stores/flash.svelte.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
   import { initItemRefHandler, settleUntypedItemRoute } from "./lib/utils/itemRefHandler.js";
@@ -1296,7 +1296,7 @@
           repoPath: sel.repoPath,
         });
       },
-      onError: (msg: string) => showFlash(msg, { tone: "danger" }),
+      onError: (msg: string, details?: string) => showFailure(msg, details),
     };
 
   }

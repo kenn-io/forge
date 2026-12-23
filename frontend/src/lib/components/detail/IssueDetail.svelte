@@ -19,7 +19,7 @@
     getNavigate,
   } from "../../context.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
-  import { showFlash } from "../../stores/flash.svelte.js";
+  import { showFlash, showFailure } from "../../stores/flash.svelte.js";
   import type { RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
   import {
@@ -706,7 +706,7 @@
     stateSubmitting = true;
     issues.setIssueState(routeRef, number, newState, {
       onSuccess: () => activity.loadActivity(),
-      onFailure: (message) => showFlash(message, { tone: "danger" }),
+      onFailure: (message, details) => showFailure(message, details),
       onSettled: () => {
         stateSubmitting = false;
       },

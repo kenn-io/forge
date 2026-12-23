@@ -16,6 +16,9 @@ vi.mock("./lib/context.js", () => ({
 
 vi.mock("./lib/stores/flash.svelte.js", () => ({
   showFlash: mockShowFlash,
+  showFailure: (message: string) => {
+    mockShowFlash(message, { tone: "danger" });
+  },
 }));
 
 import ApproveButton from "./lib/components/detail/ApproveButtonRuntimeHarness.svelte";

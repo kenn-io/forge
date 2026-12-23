@@ -7,7 +7,8 @@
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
-  import { showFlash } from "../../stores/flash.svelte.js";
+  import { providerMutationFailureDetails } from "../../stores/ordered-mutations.js";
+  import { showFlash, showFailure } from "../../stores/flash.svelte.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -363,7 +364,7 @@
     delete retainedIssueStates[key];
     issueOutcomeUnknownByRepo[key] = false;
     issueErrorByRepo[key] = null;
-    showFlash(message, { tone: "danger" });
+    showFailure(message, providerMutationFailureDetails(state.error));
     return true;
   }
 

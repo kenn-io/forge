@@ -29,7 +29,7 @@ import {
   providerHostRouteParams,
   providerUsesHostRoute,
 } from "../api/provider-routes.js";
-import { showFlash } from "./flash.svelte.js";
+import { showFlash, showFailure } from "./flash.svelte.js";
 import type { CommentReactionRequestContent as CommentReactionContent } from "../api/generated/models/commentReactionRequestContent.js";
 import { IssuesWorkflow, type IssueDetailSyncMode } from "./issues-workflow.js";
 import {
@@ -41,6 +41,7 @@ import {
   type ProviderMutationFailure,
   type ProviderMutationService,
   type VersionedCommand,
+  providerMutationFailureDetails,
 } from "./ordered-mutations.js";
 import { providerItemKey } from "./provider-key.js";
 import { SettingsWorkflow, settingsErrorMessage } from "./settings-workflow.js";
@@ -1443,8 +1444,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       safeContext: { owner, name, number },
       onFailure: (failure) => {
         const message = providerMutationFailureMessage(failure, "failed to update labels");
-        showFlash(message, { tone: "danger" });
-        invokeMutationFailure(callbacks.onFailure, message);
+        const details = providerMutationFailureDetails(failure);
+        showFailure(message, details);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }
@@ -1525,8 +1527,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       safeContext: { owner, name, number },
       onFailure: (failure) => {
         const message = providerMutationFailureMessage(failure, "failed to update assignees");
-        showFlash(message, { tone: "danger" });
-        invokeMutationFailure(callbacks.onFailure, message);
+        const details = providerMutationFailureDetails(failure);
+        showFailure(message, details);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }
@@ -1603,8 +1606,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to post comment");
-        showFlash(message, { tone: "danger" });
-        invokeMutationFailure(callbacks.onFailure, message);
+        const details = providerMutationFailureDetails(failure);
+        showFailure(message, details);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }
@@ -1694,8 +1698,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to edit comment");
-        showFlash(message, { tone: "danger" });
-        invokeMutationFailure(callbacks.onFailure, message);
+        const details = providerMutationFailureDetails(failure);
+        showFailure(message, details);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }
@@ -1840,7 +1845,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
         }
         const message = providerMutationFailureMessage(failure, "failed to delete comment");
         if (mutationRef !== undefined && isIssueDetailShowingRef(mutationRef)) detailError = message;
-        invokeMutationFailure(callbacks.onFailure, message);
+        const details = providerMutationFailureDetails(failure);
+        showFailure(message, details);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }
@@ -2040,7 +2047,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
         number,
       },
       onFailure: (failure) => {
-        showFlash(providerMutationFailureMessage(failure, "failed to update issue body"), { tone: "danger" });
+        showFailure(
+          providerMutationFailureMessage(failure, "failed to update issue body"),
+          providerMutationFailureDetails(failure),
+        );
       },
     });
   }
@@ -2207,8 +2217,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to change issue state");
-        if (callbacks.onFailure === undefined) showFlash(message, { tone: "danger" });
-        invokeMutationFailure(callbacks.onFailure, message);
+        const details = providerMutationFailureDetails(failure);
+        if (callbacks.onFailure === undefined) showFailure(message, details);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }

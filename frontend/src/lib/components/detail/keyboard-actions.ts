@@ -249,7 +249,7 @@ export interface PRDetailActionInput {
    * error text and do not call this; the palette uses it to surface
    * failures via the flash store.
    */
-  onError?: (msg: string) => void;
+  onError?: (msg: string, details?: string) => void;
 }
 
 function hasMergeConflicts(pr: PRDetailActionPR): boolean {

@@ -16,7 +16,7 @@ import {
   providerHostRouteParams,
   providerUsesHostRoute,
 } from "../api/provider-routes.js";
-import { showFlash } from "./flash.svelte.js";
+import { showFlash, showFailure } from "./flash.svelte.js";
 import {
   invokeMutationCallback,
   invokeMutationFailure,
@@ -25,6 +25,7 @@ import {
   providerMutationProblem,
   type MutationCallbacks,
   type ProviderMutationError,
+  providerMutationFailureDetails,
 } from "./ordered-mutations.js";
 import { providerItemKey } from "./provider-key.js";
 
@@ -411,14 +412,15 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, fallback);
+        const details = providerMutationFailureDetails(failure);
         if (isCurrent()) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
-          } else if (callbacks.onFailure === undefined) {
-            showFlash(message, { tone: "danger" });
+          } else if (callbacks.onFailure === undefined || details !== undefined) {
+            showFailure(message, details);
           }
         }
-        invokeMutationFailure(callbacks.onFailure, message);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }
@@ -533,6 +535,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     let mutationAcknowledged = false;
     let partial = false;
     let reason: string | undefined;
+    let providerError: string | undefined;
     const program = Effect.gen(function* () {
       const mutations = yield* ProviderMutations;
       const commit = executeGeneratedApiRequest("POST publish pull request review draft", (client, signal) =>
@@ -552,6 +555,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           Effect.sync(() => {
             partial = response.status === "partially_published";
             reason = response.reason;
+            providerError = response.providerError;
           }),
         ),
         Effect.asVoid,
@@ -599,6 +603,10 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           storeWarning =
             "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.";
           if (reason) storeWarning += ` ${reason}`;
+          if (providerError) {
+            const summary = "Review was partially published.";
+            showFailure(summary, `${summary}\n${providerError}`, "warning");
+          }
         }
       });
       yield* invokeMutationCallback(() => callbacks.onSuccess?.(partial));
@@ -648,6 +656,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to publish review draft");
+        const details = providerMutationFailureDetails(failure);
         if (
           isCurrent() ||
           (providerMutationProblem(failure)?.code === ProblemCodes.mutationOutcomeUnknown &&
@@ -657,11 +666,11 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         ) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
-          } else if (callbacks.onFailure === undefined) {
-            showFlash(message, { tone: "danger" });
+          } else if (callbacks.onFailure === undefined || details !== undefined) {
+            showFailure(message, details);
           }
         }
-        invokeMutationFailure(callbacks.onFailure, message);
+        invokeMutationFailure(callbacks.onFailure, message, details);
       },
     });
   }

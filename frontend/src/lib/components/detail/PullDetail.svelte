@@ -40,7 +40,7 @@
     problemConflictReason,
     type ConflictReason,
   } from "../../api/problems.js";
-  import { showFlash } from "../../stores/flash.svelte.js";
+  import { showFlash, showFailure } from "../../stores/flash.svelte.js";
   import {
     runReturnedWorkspaceQuickAction,
     runWorkspaceQuickAction,
@@ -1604,7 +1604,7 @@
           );
         }
       },
-      onFailure: (message) => showFlash(`${ref.repoPath} #${requestNumber}: ${message}`, { tone: "danger" }),
+      onFailure: (message, details) => showFailure(`${ref.repoPath} #${requestNumber}: ${message}`, details),
     });
     return true;
   }

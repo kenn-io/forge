@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button } from "@kenn-io/kit-ui";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
-  import { showFlash } from "../../stores/flash.svelte.js";
+  import { showFailure } from "../../stores/flash.svelte.js";
   import { getStores } from "../../context.js";
   import { runApproveWorkflows, type PRDetailActionInput } from "./keyboard-actions.js";
 
@@ -62,7 +62,7 @@
       stale: disabled,
       stores: { detail },
       ...(oncompleted !== undefined && { onCompleted: oncompleted }),
-      onError: (message) => showFlash(message, { tone: "danger" }),
+      onError: (message, details) => showFailure(message, details),
       onSettled: () => {
         submitting = false;
       },

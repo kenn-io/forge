@@ -11,7 +11,10 @@ import { itemAt } from "../../testing/arrays.js";
 
 const { showFlash } = vi.hoisted(() => ({ showFlash: vi.fn() }));
 
-vi.mock("../../stores/flash.svelte.js", () => ({ showFlash }));
+vi.mock("../../stores/flash.svelte.js", () => ({
+  showFlash,
+  showFailure: (message: string) => showFlash(message, { tone: "danger" }),
+}));
 
 type PostResult = { error?: ProblemBody };
 type PostAction = (path: string, request: { body: unknown }) => Promise<PostResult>;

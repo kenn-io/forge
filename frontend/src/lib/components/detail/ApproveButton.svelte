@@ -9,7 +9,7 @@
   import { getStores } from "../../context.js";
   import { isProblem, problemConflictContext, problemConflictReason } from "../../api/problems.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
-  import { showFlash } from "../../stores/flash.svelte.js";
+  import { showFailure } from "../../stores/flash.svelte.js";
   import { runApprovePR, type PRDetailActionInput } from "./keyboard-actions.js";
   import { repositoryKeyString, type RepositoryKey } from "../../api/repository-key.js";
   import PhoneModal, { pressedInPhoneModal } from "../shared/PhoneModal.svelte";
@@ -138,7 +138,7 @@
   function buildInput(withComment: boolean, submitted: string, callbacks: {
     onHandledHeadConflict: () => void;
     onCompleted: () => void;
-    onError: (message: string) => void;
+    onError: (message: string, details?: string) => void;
     onSettled: () => void;
   }): PRDetailActionInput {
     return {
@@ -203,8 +203,8 @@
           expanded = false;
           oncompleted?.();
         },
-        onError: (message) => {
-          if (!handledHeadConflict) showFlash(message, { tone: "danger" });
+        onError: (message, details) => {
+          if (!handledHeadConflict) showFailure(message, details);
         },
         onSettled: () => {
           if (!acknowledged && sendsComment) {
@@ -269,8 +269,8 @@
           expanded = false;
           oncompleted?.();
         },
-        onFailure: (message) => {
-          if (!handledHeadConflict) showFlash(message, { tone: "danger" });
+        onFailure: (message, details) => {
+          if (!handledHeadConflict) showFailure(message, details);
         },
         onSettled: () => {
           if (!acknowledged) {

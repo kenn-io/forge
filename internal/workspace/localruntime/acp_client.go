@@ -107,8 +107,8 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 	}
 	a.changedLocked()
 	if update := u.ToolCallUpdate; update != nil && update.Status == nil && update.Meta["terminal_exit"] == nil &&
-		(update.Meta["terminal_output_delta"] != nil || update.Meta["terminal_output"] != nil) {
-		a.queueOutputSaveLocked()
+		(update.Meta["terminal_output_delta"] != nil || update.Meta["terminal_output"] != nil) &&
+		a.queueOutputSaveLocked() {
 		a.mu.Unlock()
 		return nil
 	}

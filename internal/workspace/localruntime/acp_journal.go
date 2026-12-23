@@ -167,9 +167,9 @@ type acpPersistOp struct {
 // Keep the SDK notification queue draining even when output arrives faster
 // than disk writes. One save can wait behind the active write; it collects
 // every chunk received before it takes the snapshot under mu.
-func (a *ACP) queueOutputSaveLocked() {
+func (a *ACP) queueOutputSaveLocked() bool {
 	if a.recordPath == "" || a.outputSaveQueued {
-		return
+		return a.outputSaveQueued
 	}
 	a.outputSaveQueued = a.goLocked(func() {
 		a.persistMu.Lock()
@@ -178,6 +178,7 @@ func (a *ACP) queueOutputSaveLocked() {
 		a.outputSaveQueued = false
 		_ = a.persistAndUnlock()
 	})
+	return a.outputSaveQueued
 }
 
 // persist saves the chat without holding a.mu during disk I/O so readers and

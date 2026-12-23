@@ -347,6 +347,24 @@ func TestACPSessionUpdateDuringSendingDoesNotRewriteSendingPayload(t *testing.T)
 	require.Eventually(t, func() bool { return !publishedACPState(t, agent).Busy }, 2*time.Second, 5*time.Millisecond)
 }
 
+func TestACPCommandOutputAfterDisconnect(t *testing.T) {
+	agent := newDetachedACP(t)
+	agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+	acpToolCall(t, agent, "cmd", acpsdk.ToolCallStatusInProgress)
+	agent.mu.Lock()
+	agent.stopped = true
+	agent.state.Connected = false
+	agent.mu.Unlock()
+	require.NoError(t, agent.persist())
+
+	// The SDK can drain accepted notifications after the disconnect save.
+	acpUpdate(t, agent, commandOutputDelta("last\n"))
+	saved, err := readACPSaved(agent.recordPath)
+	require.NoError(t, err)
+	require.Len(t, saved.State.Messages[0].ToolContent, 1)
+	require.Equal(t, "last\n", saved.State.Messages[0].ToolContent[0].Output)
+}
+
 func TestACPCommandOutputDoesNotWaitForDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.json")
 	agent := newDetachedACP(t)
@@ -359,10 +377,7 @@ func TestACPCommandOutputDoesNotWaitForDisk(t *testing.T) {
 	go func() {
 		for _, data := range []string{"first\n", "last\n"} {
 			err := agent.SessionUpdate(t.Context(), acpsdk.SessionNotification{
-				SessionId: "session",
-				Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-					ToolCallId: "cmd", Meta: map[string]any{"terminal_output_delta": map[string]any{"terminal_id": "cmd", "data": data}},
-				}},
+				SessionId: "session", Update: commandOutputDelta(data),
 			})
 			if err != nil {
 				done <- err

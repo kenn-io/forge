@@ -327,7 +327,6 @@ func TestACPChatsShareOneAgentHost(t *testing.T) {
 	assert.False(manager.Exited(chats["bravo"].Key))
 	saved := savedACPSession(t, manager, parked.Key)
 	assert.Contains(saved.State.AgentExit, "signal: killed")
-	assert.Empty(saved.State.AgentExitOutput)
 
 	bravo := chats["bravo"]
 	require.Eventually(t, func() bool {

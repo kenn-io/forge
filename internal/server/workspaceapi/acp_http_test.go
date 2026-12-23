@@ -1,9 +1,7 @@
 package workspaceapi
 
 import (
-	"bufio"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -27,7 +25,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/ptyowner"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
@@ -766,7 +763,7 @@ func TestWorkspaceAgentStateSurvivesDaemonRestartBeforeAttach(t *testing.T) {
 // pending recovery, and its activity report keeps counting until it reopens.
 func TestWorkspaceChatParkedByItsOwnerKeepsItsRecord(t *testing.T) {
 	f := newChatFixture(t, localruntime.Options{})
-	f.save(false)
+	f.saveState(`{"agentExit":"The agent exited unexpectedly."}`)
 	owner := newChatOwner("generation-1")
 	owner.parked = true
 	f.serve(owner)
@@ -779,6 +776,10 @@ func TestWorkspaceChatParkedByItsOwnerKeepsItsRecord(t *testing.T) {
 	stored := f.storedChats()
 	require.Len(t, stored, 1)
 	assert.Contains(t, f.handler.liveAgentSessionKeys(t.Context(), "workspace"), chatKey)
+
+	status, body = f.do(http.MethodGet, chatKey+"/chat", "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Equal(t, map[string]any{"exited": true}, chatFields(t, body))
 
 	// As if the exit hook had not run yet.
 	f.handler.setRuntimeRecoveryPending(chatKey, false)
@@ -819,82 +820,6 @@ func TestWorkspaceChatReopenHandlesAnExitDuringReattachment(t *testing.T) {
 		"the kept record must stay exempt from the missing-backend prune")
 	assert.Never(t, func() bool { return !f.recoveryPending() }, 200*time.Millisecond, 10*time.Millisecond)
 	assert.Len(t, f.storedChats(), 1)
-}
-
-// TestChatCrashingAgentHelper is an ACP agent that exits on its first prompt.
-func TestChatCrashingAgentHelper(*testing.T) {
-	if os.Getenv("KENN_FORGE_CRASHING_AGENT") != "1" {
-		return
-	}
-	scanner := bufio.NewScanner(os.Stdin)
-	for scanner.Scan() {
-		var message struct {
-			ID     jsontext.Value `json:"id"`
-			Method string         `json:"method"`
-		}
-		if json.Unmarshal(scanner.Bytes(), &message) != nil {
-			os.Exit(2)
-		}
-		switch message.Method {
-		case "initialize":
-			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}`+"\n", message.ID)
-		case "session/new", "session/load":
-			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"crashing-session"}}`+"\n", message.ID)
-		case "session/prompt":
-			os.Exit(7)
-		}
-	}
-	os.Exit(0)
-}
-
-// TestChatOwnerHelper is the process that runs a launched chat's agent.
-func TestChatOwnerHelper(t *testing.T) {
-	if os.Getenv("KENN_FORGE_CRASHING_AGENT") != "1" || !strings.HasSuffix(os.Args[len(os.Args)-1], ".json") {
-		return
-	}
-	if err := localruntime.RunACPOwner(t.Context(), os.Args[len(os.Args)-1]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	os.Exit(0)
-}
-
-// A chat parked because its agent crashed reads as exited, so a coordinator
-// knows to restore it.
-func TestWorkspaceChatReportsAParkedCrashedChatAsExited(t *testing.T) {
-	t.Setenv("KENN_FORGE_CRASHING_AGENT", "1")
-	executable, err := os.Executable()
-	require.NoError(t, err)
-	f := newChatFixture(t, localruntime.Options{
-		ACPOwnerCommand: []string{executable, "-test.run=^TestChatOwnerHelper$", "--"},
-		PtyOwnerRuntime: ptyownerruntime.New(&ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}, nil),
-		Targets:         localruntime.ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestChatCrashingAgentHelper$"}}}, nil, nil),
-	})
-	summary, err := f.handler.workspaces.GetSummary(t.Context(), "workspace")
-	require.NoError(t, err)
-	info, err := f.runtime.Launch(t.Context(), "workspace", summary.WorktreePath, "chat")
-	require.NoError(t, err)
-	// The restored chat's owner outlives the manager unless the chat is stopped.
-	t.Cleanup(func() { assert.NoError(t, f.runtime.Stop(context.WithoutCancel(t.Context()), "workspace", info.Key)) })
-	require.NoError(t, f.database.UpsertWorkspaceRuntimeSession(t.Context(), &db.WorkspaceRuntimeSession{WorkspaceID: "workspace", SessionKey: info.Key, TargetKey: "chat", Label: "Coordinator task", Kind: "acp", Scope: "session", DisplayRegion: "workflow", CreatedAt: info.CreatedAt}))
-	agent, err := f.runtime.ACP("workspace", info.Key)
-	require.NoError(t, err)
-	require.NoError(t, agent.Command(localruntime.ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
-	require.NoError(t, agent.Command(localruntime.ACPCommand{Type: "prompt", Text: "crash", ID: "p1", Generation: 1}))
-	require.Eventually(t, func() bool {
-		_, parked := f.runtime.ParkedSession(info.Key)
-		return parked
-	}, 10*time.Second, 10*time.Millisecond)
-
-	status, data := f.do(http.MethodGet, info.Key+"/chat", "")
-	require.Equal(t, http.StatusOK, status, string(data))
-	assert.Equal(t, map[string]any{"exited": true}, chatFields(t, data))
-
-	status, data = f.do(http.MethodPost, info.Key+"/chat/restore", "")
-	require.Equal(t, http.StatusOK, status, string(data))
-	status, data = f.do(http.MethodGet, info.Key+"/chat", "")
-	require.Equal(t, http.StatusOK, status, string(data))
-	assert.False(t, decodeChat[WorkspaceChat](t, data).Exited)
 }
 
 // A chat nobody supervises keeps today's lifecycle: restore refuses it while

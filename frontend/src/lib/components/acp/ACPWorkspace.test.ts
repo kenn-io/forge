@@ -1495,33 +1495,14 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("button", { name: "Dismiss error" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
     expect(sentCommands()).toEqual([{ type: "start" }]);
-    await push({ ...crash, starting: true });
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("clears the last restart failure when restarting again", async () => {
-    await openChat({ connected: false, dormant: true, agentExit: "The agent exited unexpectedly." });
-    await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
     socket.options!.onMessage(JSON.stringify({ commandError: "agent binary not found", command: "start", id: "" }));
     await waitFor(() => expect(screen.queryByText("agent binary not found")).not.toBeNull());
 
     await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
-
     expect(screen.queryByText("agent binary not found")).toBeNull();
-  });
 
-  it("offers no restart for a supervised chat that cannot reload", async () => {
-    await openChat({
-      connected: false,
-      dormant: true,
-      agentExit: "The agent exited unexpectedly.",
-      agentNoRestart: true,
-      supervision: { supervisor: "coordinator", generation: 1, takenOver: false, changedAt: "2026-10-09T12:00:00Z" },
-    });
-    expect(screen.getByRole("alert").textContent).toContain("can't be restarted");
-    expect(screen.queryByRole("button", { name: "Restart agent" })).toBeNull();
-    expect(screen.getByRole<HTMLTextAreaElement>("textbox").disabled).toBe(true);
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "End supervision" }).disabled).toBe(true);
+    await push({ ...crash, starting: true });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("disables queue and retry actions on a chat that cannot restart", async () => {
@@ -1537,6 +1518,7 @@ describe("ACPWorkspace chat status and transcript", () => {
       dormant: true,
       agentExit: "The agent exited unexpectedly.",
       agentNoRestart: true,
+      supervision: { supervisor: "coordinator", generation: 1, takenOver: false, changedAt: "2026-10-09T12:00:00Z" },
       queuePaused: true,
       queue: [
         { id: "q1", text: "Describe this image", refused: "this agent does not accept image prompts" },
@@ -1545,6 +1527,10 @@ describe("ACPWorkspace chat status and transcript", () => {
     });
     const disabled = (button: HTMLElement) => (button as HTMLButtonElement).disabled;
 
+    expect(screen.getByRole("alert").textContent).toContain("can't be restarted");
+    expect(screen.queryByRole("button", { name: "Restart agent" })).toBeNull();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "End supervision" }).disabled).toBe(true);
     expect(screen.getAllByRole("button", { name: "Retry" }).map(disabled)).toEqual([true, true]);
     // The unsent prompt's Edit stays, so its text can still be copied out.
     expect(screen.getAllByRole("button", { name: "Edit" }).map(disabled)).toEqual([true, false]);

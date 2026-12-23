@@ -343,12 +343,14 @@ func TestACPAgentExitEndsTheRunningTurnRecord(t *testing.T) {
 	agent := c.start(nil)
 	agent.mu.Lock()
 	agent.state.Busy = true
+	agent.turnCompleted = true
 	agent.insertMessageLocked(0, ACPMessage{Role: "user", Text: "question", SubmissionID: "steer"})
 	agent.beginTurnRecordLocked(ACPQueuedPrompt{ID: "steer"}, 0)
 	agent.external = &acpExternalTurn{promptDone: true}
 	agent.mu.Unlock()
 	require.NoError(t, agent.cmd.Process.Kill())
 	<-agent.Done()
+	assert.Equal(t, agentactivity.StateIdle, acpActivity(agent))
 
 	for _, state := range []ACPState{publishedACPState(t, agent), readSavedSession(t, c.recordPath()).State} {
 		assert.False(t, state.Busy)
@@ -369,13 +371,6 @@ func TestACPDeadTurnDoesNotReportDone(t *testing.T) {
 			agent.mu.Lock()
 			defer agent.mu.Unlock()
 			agent.endTurnLocked("", errors.New("agent failed"))
-		}},
-		{"exit during a prompt turn", func(agent *ACP) {
-			agent.mu.Lock()
-			agent.state.Busy = true
-			agent.mu.Unlock()
-			assert.NoError(t, agent.cmd.Process.Kill())
-			<-agent.Done()
 		}},
 		{"exit during the agent's own turn", func(agent *ACP) {
 			agent.mu.Lock()

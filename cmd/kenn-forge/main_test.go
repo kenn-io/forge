@@ -1282,7 +1282,7 @@ func TestRootHelpListsEveryPublicCommandWithoutStartingServer(t *testing.T) {
 
 	for _, name := range []string{
 		"activity", "agent-hook", "api", "archive", "config", "docs",
-		"daemon", "github-app", "issues", "mcp", "pulls", "quickstart", "rate-limits",
+		"daemon", "github-app", "healthcheck", "issues", "mcp", "pulls", "quickstart", "rate-limits",
 		"repos", "serve", "stacks", "sync", "version", "workspaces",
 	} {
 		assert.Contains(stdout.String(), name)

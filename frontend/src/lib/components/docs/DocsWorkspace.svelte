@@ -34,7 +34,6 @@
   import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
   import { docsHref } from "../../api/docs/route.js";
   import { withBasePath } from "../../stores/router.svelte.js";
-  import { readMobileListBackDepth, readMobileListOrigin } from "../../stores/mobile-list-return.js";
   import { onDestroy, untrack } from "svelte";
   import { createKataDaemonsStore } from "../../stores/kata-daemons.svelte.js";
   import DocMarkdownView, { type DocMarkdownState, type HeadingEntry } from "./DocMarkdownView.svelte";
@@ -412,8 +411,8 @@
     loadGitStatus(folderID);
   });
 
-  // The width the styles below switch at. A hidden workspace measures 0 and
-  // isn't narrow.
+  // The width the styles below switch at. An unmeasured workspace (0) isn't
+  // narrow.
   function isNarrow(): boolean {
     const width = workspaceRoot?.getBoundingClientRect().width ?? 0;
     return width > 0 && width < 640;
@@ -427,6 +426,9 @@
   $effect(() => {
     if (!tree || route.doc !== null || !route.folder) return;
     if (autoOpenedFor === route.folder) return;
+    // Left before the files loaded: opening a page would pull the reader back,
+    // and a hidden workspace has no width. Decide once Docs is shown again.
+    if (workspaceRoot?.closest("[hidden]")) return;
     autoOpenedFor = route.folder;
     if (isNarrow()) return;
     const landing = findLandingDoc(tree);
@@ -778,8 +780,7 @@
   // A narrow workspace shows the note or the file list, never both. This is the
   // note's way back to the list.
   function showFileList(): void {
-    if (readMobileListOrigin(history.state)) history.go(-readMobileListBackDepth(history.state));
-    else onRouteChange({ mode: "docs", folder: route.folder, doc: null }, { replace: true });
+    onRouteChange({ mode: "docs", folder: route.folder, doc: null });
   }
 
   function handleMarkdownState(state: DocMarkdownState) {
@@ -2414,6 +2415,10 @@
       color: var(--text-secondary);
       font: inherit;
       cursor: pointer;
+    }
+    .doc-back__button:focus-visible {
+      outline: 2px solid var(--accent-blue);
+      outline-offset: 2px;
     }
     .doc-back__button strong {
       color: var(--text-primary);

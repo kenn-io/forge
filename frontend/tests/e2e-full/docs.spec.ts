@@ -228,7 +228,7 @@ test.describe("docs workspace", () => {
       await expect(page).not.toHaveURL(/doc=/);
       await expect(roadmapHeading).toBeHidden();
 
-      // Picked from the list: both Backs return there, and the same file opens again.
+      // Picked from the list: both Backs reach it, and the same file opens again.
       await inbox.click();
       await expect(inboxHeading).toBeVisible();
       await expect(inbox).toBeHidden();
@@ -249,6 +249,16 @@ test.describe("docs workspace", () => {
       await back.click();
       await expect(inbox).toBeVisible();
       await expect(page).not.toHaveURL(/doc=/);
+
+      // Back to files is a new step, so browser Back reopens the note.
+      await page.goBack();
+      await expect(roadmapHeading).toBeVisible();
+      // Keyboard focus looks like it does on the PR and issue back button.
+      await page.keyboard.press("Shift");
+      await back.focus();
+      await expect(back).toHaveCSS("outline-style", "solid");
+      await expect(back).toHaveCSS("outline-offset", "2px");
+      await back.press("Enter");
 
       await page.setViewportSize({ width: 900, height: 844 });
       await inbox.click();
@@ -292,6 +302,52 @@ test.describe("docs workspace", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await readme.click();
       await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeVisible();
+
+      // A folder switched in a wide window is the one Back to files lists.
+      await page.setViewportSize({ width: 900, height: 844 });
+      await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
+      await page.getByRole("option", { name: /Notes/ }).click();
+      await expect(page.getByRole("heading", { name: "Welcome to Notes" })).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await back.click();
+      await expect(inbox).toBeVisible();
+      await expect(page).toHaveURL(/folder=notes/);
+      await expect(page).not.toHaveURL(/doc=/);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("keeps the file list when Docs is left before the files load at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/v1/docs/folders/notes/tree*", async (route) => {
+        await held;
+        await route.continue();
+      });
+      const show = (path: string) =>
+        page.evaluate((next) => {
+          history.pushState(null, "", next);
+          dispatchEvent(new PopStateEvent("popstate"));
+        }, path);
+
+      await page.goto(`${server.info.base_url}/settings`);
+      const requested = page.waitForRequest("**/api/v1/docs/folders/notes/tree*");
+      await show("/docs");
+      await requested;
+      await show("/settings");
+      const loaded = page.waitForResponse("**/api/v1/docs/folders/notes/tree*");
+      release();
+      await (await loaded).finished();
+      await expect(page.locator(".docs-shell [role=treeitem]").first()).toBeAttached();
+      await expect(page).toHaveURL(/\/settings$/);
+
+      await show("/docs?folder=notes");
+      await expect(page.getByRole("treeitem", { name: "inbox.md" })).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
     } finally {
       await server.stop();
     }

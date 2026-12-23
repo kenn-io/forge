@@ -543,6 +543,12 @@ func TestProviderCallProblemMapsRuntimeMissingToken(t *testing.T) {
 	assert.Equal(http.StatusBadRequest, pe.Status)
 	assert.Equal(CodeMissingCredential, pe.Code)
 	assert.Equal(map[string]any{"provider": "github", "platformHost": "github.com"}, pe.Details)
+
+	err := &platform.Error{Code: platform.ErrCodeTransient, Provider: "gitlab", PlatformHost: "gitlab.com", Err: tokenauth.ErrMissingToken}
+	pe = ProviderCallProblem(err, "gitlab", "gitlab.com").(*ProblemError)
+	assert.Equal(http.StatusBadRequest, pe.Status)
+	assert.Equal(CodeMissingCredential, pe.Code)
+	assert.Equal(map[string]any{"provider": "gitlab", "platformHost": "gitlab.com"}, pe.Details)
 }
 
 func TestProviderCallProblemDoesNotReturnNilForContextWrappedPlatformError(t *testing.T) {
@@ -606,12 +612,4 @@ func TestJSONFormatInvalidUTF8(t *testing.T) {
 
 	var input string
 	require.Error(t, format.Unmarshal([]byte("\"J\xf6rg\""), &input))
-}
-
-func TestProviderCallProblemWrappedMissingToken(t *testing.T) {
-	err := &platform.Error{Code: platform.ErrCodeTransient, Provider: "gitlab", PlatformHost: "gitlab.com", Err: tokenauth.ErrMissingToken}
-	pe := ProviderCallProblem(err, "gitlab", "gitlab.com").(*ProblemError)
-	assert.Equal(t, http.StatusBadRequest, pe.Status)
-	assert.Equal(t, CodeMissingCredential, pe.Code)
-	assert.Equal(t, map[string]any{"provider": "gitlab", "platformHost": "gitlab.com"}, pe.Details)
 }

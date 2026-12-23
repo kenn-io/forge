@@ -493,6 +493,6 @@ it("offers the status code and original error only for a failed provider action"
     "GitHub refused the comment: locked.\nError code: 403\nPOST https://api.github.com/comments: 403 locked",
   );
   assert.isUndefined(
-    providerMutationFailureDetails(new TransientTransportError({ operation: "comment", cause: "offline" })),
+    providerMutationFailureDetails(new ApiProblemError({ operation: "comment", problem: staleProblem() })),
   );
 });

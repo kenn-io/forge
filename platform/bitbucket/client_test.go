@@ -363,6 +363,15 @@ func TestThreadResolutionUsesRootComment(t *testing.T) {
 	require.NoError(t, c.ResolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	require.NoError(t, c.UnresolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	assert.Equal(t, []string{"POST", "DELETE"}, methods)
+
+	c = client(t, "token", func(*http.Request) (int, string) {
+		return http.StatusForbidden, `{"type":"error","error":{"message":"discussion is locked","detail":"extra"}}`
+	})
+	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	var response *sdk.UnexpectedResponseStatusError
+	require.ErrorAs(t, err, &response)
+	assert.Contains(t, string(response.Body), "discussion is locked")
 }
 
 func TestListTagsReadsNewestTagsOnce(t *testing.T) {
@@ -424,15 +433,4 @@ func TestCIChecksUseBuildKeyWithoutDisplayName(t *testing.T) {
 		got = append(got, check.Name+" "+check.Status+" "+check.Conclusion)
 	}
 	assert.Equal(t, []string{"lint completed failure", "unit completed success", "e2e in_progress ", "Documentation completed success"}, got)
-}
-
-func TestThreadResolutionRefusal(t *testing.T) {
-	c := client(t, "token", func(*http.Request) (int, string) {
-		return http.StatusForbidden, `{"type":"error","error":{"message":"discussion is locked","detail":"extra"}}`
-	})
-	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
-	require.ErrorIs(t, err, platform.ErrPermissionDenied)
-	var response *sdk.UnexpectedResponseStatusError
-	require.ErrorAs(t, err, &response)
-	assert.Contains(t, string(response.Body), "discussion is locked")
 }

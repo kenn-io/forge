@@ -578,7 +578,7 @@ describe("createDiffReviewDraftStore", () => {
       GET: mockGet(draftLoad({ nativeMultilineRanges: false })),
       POST: mockPost(
         mutation({
-          data: { status: "partially_published", reason: "Approval denied." },
+          data: { status: "partially_published", reason: "Approval denied.", providerError: "POST /approve: 403 Approval denied." },
         }),
       ),
     });

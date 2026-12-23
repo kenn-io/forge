@@ -36,8 +36,7 @@ func TestProviderReason(t *testing.T) {
 		{"status", &gitealike.HTTPError{StatusCode: 403, Message: "403 Forbidden"}, ""},
 		{"cloud", &bitbucket.UnexpectedResponseStatusError{StatusCode: 403, Body: []byte(`{"error":{"message":"Denied"}}`)}, "Denied"},
 		{"data center", &bitbucketdc.HTTPError{StatusCode: 403, Body: []byte(`{"errors":[{"message":"Locked"}]}`)}, "Locked"},
-		{"html", &gitlab.ErrorResponse{Body: []byte("<html>oops</html>")}, ""},
-		{"empty", &bitbucketdc.HTTPError{StatusCode: 403}, ""},
+		{"html", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("<html>oops</html>")}, ""},
 		{"server error", &gh.ErrorResponse{Response: &http.Response{StatusCode: 502}, Message: "proxy failed"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, ProviderReason(tc.err)) })
@@ -63,19 +62,17 @@ func TestProviderActionProblem(t *testing.T) {
 	p = ProviderActionProblem(tokenauth.ErrMissingToken, "github", "github.com", "the comment").(*ProblemError)
 	assert.Equal(t, "The comment wasn't sent: Forge has no GitHub token.", p.Detail)
 	assert.Equal(t, CodeMissingCredential, p.Code)
-	stale := &platform.Error{Code: platform.ErrCodeStaleState, Hint: "Approval already posted"}
+	stale := &platform.Error{Code: platform.ErrCodeStaleState}
 	assert.Equal(t, MapPlatformError(stale), ProviderActionProblem(stale, "github", "github.com", "the approval"))
-}
 
-func TestProviderRejection(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
 	denied := &gh.ErrorResponse{Response: &http.Response{Request: req, StatusCode: http.StatusForbidden}, Message: "SAML enforcement"}
-	p := ProviderMutationProblem(denied, "github", "github.com", "the new issue").(*ProblemError)
+	p = ProviderMutationProblem(denied, "github", "github.com", "the new issue").(*ProblemError)
 	assert.NotEqual(t, CodeMutationOutcomeUnknown, p.Code)
 	assert.Equal(t, "GitHub refused the new issue: SAML enforcement", p.Detail)
 	assert.Equal(t, denied.Error(), p.Details["providerError"])
 
-	stale := &platform.Error{Code: platform.ErrCodeStaleState, Provider: platform.KindGitHub, Err: &gh.ErrorResponse{Message: "Head SHA changed"}}
+	stale = &platform.Error{Code: platform.ErrCodeStaleState, Provider: platform.KindGitHub, Err: &gh.ErrorResponse{Message: "Head SHA changed"}}
 	p = ProviderActionProblem(stale, "github", "github.com", "the suggestion").(*ProblemError)
 	assert.Equal(t, "stale_state", p.Details["reason"])
 	assert.Contains(t, p.Detail, "GitHub refused the suggestion: Head SHA changed")

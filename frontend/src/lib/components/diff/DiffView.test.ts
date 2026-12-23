@@ -13,7 +13,7 @@ import {
   type WorkspaceDiffBase,
 } from "../../stores/diff.svelte.js";
 
-import { readPRLineDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
+import { readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
 vi.mock("./DiffFile.svelte", async () => ({
   default: (await import("./DiffViewTestFile.svelte")).default,
@@ -172,12 +172,11 @@ describe("DiffView", () => {
       view.unmount();
       return key;
     };
-    const range = { path: "a.ts", side: "right", line: 1, line_type: "add" };
 
-    writePRLineDraft(await lineDraftKey(1), { range, body: "for the first PR" });
+    writePRDraft(await lineDraftKey(1), "for the first PR");
 
-    expect(readPRLineDraft(await lineDraftKey(2))).toBeUndefined();
-    expect(readPRLineDraft(await lineDraftKey(1))?.body).toBe("for the first PR");
+    expect(readPRDraft(await lineDraftKey(2))).toBeUndefined();
+    expect(readPRDraft(await lineDraftKey(1))).toBe("for the first PR");
   });
 
   it("uses the workspace file list for keyboard navigation", async () => {

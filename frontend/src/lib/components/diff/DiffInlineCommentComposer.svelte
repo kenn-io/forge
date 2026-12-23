@@ -8,7 +8,7 @@
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import { getStores } from "../../context.js";
-  import { isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { isSendingPRDraft, readPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     runtime: AppRuntime;
@@ -39,6 +39,11 @@
   const submitting = $derived(diffReviewDraft.isSubmitting());
   const error = $derived(diffReviewDraft.getError());
   const sending = $derived(isSendingPRDraft(draftKey));
+
+  // Outside a send, show the stored text, including what a failed save put back.
+  $effect(() => {
+    if (draftKey && !sending) body = readPRDraft(draftKey) ?? "";
+  });
 
   function setupTextarea(node: HTMLTextAreaElement) {
     textareaEl = node;
@@ -110,7 +115,7 @@
     bind:this={textareaEl}
     bind:value={body}
     placeholder="Leave a comment"
-    disabled={submitting}
+    disabled={submitting || sending}
     rows="3"
     oninput={handleInput}
   ></textarea>

@@ -11,7 +11,7 @@
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import { STORES_KEY, getStores } from "../../context.js";
-  import { readPRLineDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
+  import { readPRDraft, readPRLineDraft, takePRDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
   import DiffInlineCommentComposer from "./DiffInlineCommentComposer.svelte";
   import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineComment.svelte";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
@@ -383,6 +383,10 @@
     ].join(":");
   }
 
+  function lineTextKey(range: DiffReviewLineRange): string | undefined {
+    return lineDraftKey && `${lineDraftKey}:${rangeKey(range)}`;
+  }
+
   function selectedLinesFor(start: ReviewLineRef, end: ReviewLineRef): SelectedLineRange {
     return {
       start: start.line,
@@ -449,11 +453,7 @@
       return;
     }
     selectedRange = normalized.selected;
-    const saved = readPRLineDraft(lineDraftKey);
-    const stale = saved !== undefined && reviewThreadSnapshotState(saved.range, diffHeadSHA) === "stale";
-    composerBody = saved && (stale || rangeKey(saved.range) === rangeKey(normalized.range)) ? saved.body : "";
-    // Text from an earlier commit moves to the line it is now shown on.
-    if (stale) writePRLineDraft(lineDraftKey, { range: normalized.range, body: composerBody });
+    composerBody = readPRDraft(lineTextKey(normalized.range)) ?? "";
     composerTakesFocus = true;
     composerRange = normalized.range;
   }
@@ -542,8 +542,9 @@
     context: Map<unknown, unknown>,
     range: DiffReviewLineRange,
   ): object {
-    // A save can finish after this file has unmounted, so keep the key it started with.
-    const draftKey = lineDraftKey;
+    // A save can finish after this file has unmounted, so keep the keys it started with.
+    const fileKey = lineDraftKey;
+    const draftKey = lineTextKey(range);
     return mount(DiffInlineCommentComposer, {
       target,
       props: {
@@ -555,10 +556,10 @@
         onbodychange: (body: string) => {
           if (composerRange && rangeKey(composerRange) === rangeKey(range)) {
             composerBody = body;
-            writePRLineDraft(draftKey, { range, body });
+            writePRLineDraft(fileKey, draftKey, { range, body });
           }
         },
-        onclose: () => discardComposer(draftKey, range),
+        onclose: () => discardComposer(draftKey),
         onsaved: () => {
           // The reader may have opened another line while this one was saving.
           if (composerRange && rangeKey(composerRange) === rangeKey(range)) closeSavedComposer();
@@ -609,10 +610,8 @@
     hideComposer();
   }
 
-  // Another line's unsent text stays.
-  function discardComposer(draftKey: string | undefined, range: DiffReviewLineRange): void {
-    const saved = readPRLineDraft(draftKey);
-    if (saved && rangeKey(saved.range) === rangeKey(range)) writePRLineDraft(draftKey, { range, body: "" });
+  function discardComposer(draftKey: string | undefined): void {
+    takePRDraft(draftKey);
     closeSavedComposer();
   }
 
@@ -623,7 +622,7 @@
       : "";
     if (nextKey !== reviewContextKey) {
       reviewContextKey = nextKey;
-      const saved = nextKey ? readPRLineDraft(lineDraftKey) : undefined;
+      const saved = nextKey ? readPRLineDraft(lineDraftKey, lineTextKey) : undefined;
       // Text from an earlier commit waits for the next "+".
       const current = saved && reviewThreadSnapshotState(saved.range, diffHeadSHA) !== "stale" ? saved : undefined;
       composerTakesFocus = false;

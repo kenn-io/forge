@@ -45,24 +45,32 @@ export interface PRLineDraft {
   body: string;
 }
 
-// The text sits under key alone, so sendPRDraft can take it and put it back.
-export function readPRLineDraft(key: string | undefined): PRLineDraft | undefined {
-  const body = readPRDraft(key);
-  const range = readPRDraft(key && `${key}:range`);
-  if (!body || !range) return undefined;
-  return { range: JSON.parse(range) as DiffReviewLineRange, body };
+// Each range's text has its own key, so sendPRDraft can take it and put it back.
+// `<file key>:range` points at the last range typed on.
+export function readPRLineDraft(
+  fileKey: string | undefined,
+  textKey: (range: DiffReviewLineRange) => string | undefined,
+): PRLineDraft | undefined {
+  if (!fileKey) return undefined;
+  try {
+    const range = JSON.parse(drafts.get(`${fileKey}:range`) ?? "null") as DiffReviewLineRange | null;
+    const body = typeof range?.line === "number" ? readPRDraft(textKey(range)) : undefined;
+    return range && body ? { range, body } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-// An empty body removes the draft, so a blank composer is never restored.
-export function writePRLineDraft(key: string | undefined, draft: PRLineDraft): void {
-  if (!key) return;
-  if (draft.body) {
-    writePRDraft(key, draft.body);
-    writePRDraft(`${key}:range`, JSON.stringify(draft.range));
-  } else {
-    drafts.discard(key);
-    drafts.discard(`${key}:range`);
-  }
+// An empty body removes the text, so a blank composer is never restored.
+export function writePRLineDraft(
+  fileKey: string | undefined,
+  textKey: string | undefined,
+  { range, body }: PRLineDraft,
+): void {
+  if (!fileKey) return;
+  if (body) writePRDraft(textKey, body);
+  else takePRDraft(textKey);
+  drafts.set(`${fileKey}:range`, JSON.stringify(range));
 }
 
 export function takePRDraft(key: string | undefined): string | undefined {

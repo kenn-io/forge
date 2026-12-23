@@ -111,6 +111,65 @@ func insertMergedPR(t *testing.T, ctx context.Context, d *db.DB, repoID int64, n
 	return mrID, revision
 }
 
+func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
+	t.Parallel()
+	for name, read := range map[string]func(context.Context, *Syncer, RepoRef, string) error{
+		"pull request commits": func(ctx context.Context, s *Syncer, repo RepoRef, sha string) error {
+			return s.ensureCloneHasCommits(ctx, repo, sha)
+		},
+		"pushed branches": func(ctx context.Context, s *Syncer, repo RepoRef, _ string) error {
+			return s.refreshRelayRefs(ctx, repo)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			ctx := t.Context()
+			sourceDir := t.TempDir()
+			initTestRepo(t, sourceDir)
+			mgr := setupBareClone(t, sourceDir, t.TempDir(), "owner", "repo")
+			syncer, _ := setupSyncer(t, ctx, mgr)
+			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "repo"))}
+			ctx = withCloneRepositoryIdentity(ctx, repo)
+
+			// Hold a finished fetch open, so the reader below joins it.
+			held, release := make(chan struct{}), make(chan struct{})
+			var validations int
+			holder := make(chan error, 1)
+			go func() {
+				holder <- mgr.EnsureCloneValidated(ctx, "github", "github.com", "owner", "repo", cloneRemoteURL(repo), func(context.Context) error {
+					if validations++; validations == 3 {
+						close(held)
+						<-release
+					}
+					return nil
+				})
+			}()
+			select {
+			case <-held:
+			case err := <-holder:
+				require.FailNow("fetch was not held", "%v", err)
+			}
+			gitRun(t, sourceDir, "commit", "--allow-empty", "-m", "pushed later")
+			pushed := gitRun(t, sourceDir, "rev-parse", "HEAD")
+
+			reader := make(chan error, 1)
+			go func() { reader <- read(ctx, syncer, repo, pushed) }()
+			select {
+			case err := <-reader:
+				close(release)
+				require.FailNow("reader settled for the older fetch", "%v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			close(release)
+			require.NoError(<-holder)
+			require.NoError(<-reader)
+			_, err := mgr.ResolveCommit(ctx, "github", "github.com", "owner", "repo", pushed)
+			require.NoError(err)
+		})
+	}
+}
+
 func TestIntegrationComputeMergedPRDiffSHAs_MergeCommit(t *testing.T) {
 	t.Parallel()
 

@@ -171,7 +171,9 @@ func (s *Syncer) updateRelayEndpointState(state *relayRunState, index int, gen u
 // SetOnRelayRefresh installs the callback before the subscription starts. A
 // pull request hint calls it once the pull request itself is stored and again
 // when its comments, reviews, and checks are, so open views show a new title or
-// state without waiting for the rest. Hints refresh in parallel, so the
+// state without waiting for the rest. After a push it is called only once, at
+// the end: until then the stored reviews and diff describe the old commit, and
+// the cleared checks would read as passed. Hints refresh in parallel, so the
 // callback must be safe for concurrent use.
 func (s *Syncer) SetOnRelayRefresh(fn func(context.Context, int64, string, int)) {
 	s.onRelayRefresh = fn
@@ -399,8 +401,8 @@ func (s *Syncer) receiveRelayHint(
 }
 
 // relayLane names the refresh slots a hint uses and how many there are. Each
-// kind of work has its own slots, so a batch of checks or a slow repository
-// fetch cannot hold up pull request and issue updates.
+// kind of work has its own slots, so checks of other pull requests or a slow
+// repository fetch cannot hold up a pull request or issue update.
 func relayLane(target string) (string, int) {
 	switch target {
 	case activityrelay.PullRequestChecks:
@@ -533,6 +535,10 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 					return
 				}
 				err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
+				if errors.Is(err, errParentSnapshotAdvanced) {
+					queue.push(hint)
+					return
+				}
 				if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
 					slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
 				}
@@ -543,7 +549,9 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 
 // refreshRelayHint performs one provider refresh. A hint that cannot be
 // served now, because budget, cooldown, or catalog state forbids it, is
-// dropped: ordinary syncing covers it later.
+// dropped: ordinary syncing covers it later. It returns
+// errParentSnapshotAdvanced when another write to the pull request, such as the
+// list read after a push, made this refresh discard what it had read.
 func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) error {
 	repo, tracked := s.trackedRepoByProviderKey(platform.KindGitHub, hint.Host, platform.RepositoryIDKey(hint.RepositoryID))
 	if !tracked || repo.Archived {
@@ -605,13 +613,23 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 		}
 		providerAttempted := false
 		if target == activityrelay.PullRequest {
-			err = s.syncMRForRepoResolved(ctx, repo, hint.Number, mrDetailFull, &providerAttempted, nil, nil, nil, &repoID, nil, func() {
-				if s.onRelayRefresh != nil {
+			before, beforeErr := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, hint.Number)
+			if beforeErr != nil {
+				probe.abandon()
+				return beforeErr
+			}
+			var storedRevision int64
+			err = s.syncMRForRepoResolved(ctx, repo, hint.Number, mrDetailFull, &providerAttempted, nil, nil, nil, &repoID, nil, func(revision int64, headChanged bool) {
+				storedRevision = revision
+				if s.onRelayRefresh != nil && !headChanged {
 					s.onRelayRefresh(ctx, repoID, target, hint.Number)
 				}
 			})
 			if _, onlyDiffFailed := err.(*DiffSyncError); onlyDiffFailed { //nolint:errorlint // joined hard failures must surface
 				err = nil
+			}
+			if err == nil && storedRevision != 0 {
+				err = s.relayPullSuperseded(ctx, repoID, hint.Number, storedRevision, before)
 			}
 		} else {
 			err = s.syncIssueForRepo(platformgithub.WithUnconditionalRead(ctx), repo, hint.Number, &providerAttempted)
@@ -645,6 +663,22 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 	return nil
 }
 
+// relayPullSuperseded returns errParentSnapshotAdvanced when a refresh that
+// stored the pull request at revision could not finish because another write
+// came after it. A refresh that finished has moved the detail fetch time.
+func (s *Syncer) relayPullSuperseded(ctx context.Context, repoID int64, number int, revision int64, before *db.MergeRequest) error {
+	stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
+	if err != nil || stored == nil || stored.SnapshotRevision == revision {
+		return err
+	}
+	finished := stored.DetailFetchedAt != nil &&
+		(before == nil || before.DetailFetchedAt == nil || stored.DetailFetchedAt.After(*before.DetailFetchedAt))
+	if finished {
+		return nil
+	}
+	return errParentSnapshotAdvanced
+}
+
 func (s *Syncer) refreshRelayRefs(ctx context.Context, repo RepoRef) error {
 	repo, repoID, err := s.reconcileRepoForDirectSync(ctx, repo)
 	if err != nil {
@@ -657,7 +691,9 @@ func (s *Syncer) refreshRelayRefs(ctx context.Context, repo RepoRef) error {
 		if err != nil {
 			return err
 		}
-		if err := s.ensureClone(ctx, repo); err != nil {
+		// The hint does not name the pushed commit, so a fetch that was already
+		// running cannot be trusted to have it.
+		if err := s.ensureCloneUnlessStale(ctx, repo, func() bool { return true }); err != nil {
 			return err
 		}
 		s.syncDefaultBranchActivity(ctx, repo, repoID, branch, previous)

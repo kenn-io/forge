@@ -688,7 +688,7 @@ func TestIntegrationEnsureCloneValidatedRejectsStaleCallerWhileCurrentCallerVali
 	require.NoError(t, <-currentDone)
 }
 
-func TestIntegrationEnsureCloneWithCommitsRefetchesAfterStaleFetch(t *testing.T) {
+func TestIntegrationEnsureCloneUnlessStaleRefetchesOnce(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	remote, work := setupTestRepo(t)
@@ -718,20 +718,29 @@ func TestIntegrationEnsureCloneWithCommitsRefetchesAfterStaleFetch(t *testing.T)
 	}
 	pushed := commitAndPush(t, work, "late.go", "package example\n", "pushed after the fetch")
 
-	followerDone := make(chan error, 1)
-	go func() {
-		followerDone <- mgr.EnsureCloneWithCommits(ctx, "github", "github.com", "acme", "widget", remote, pushed)
-	}()
+	// Followers that are never satisfied must still settle for one newer fetch.
+	const followers = 3
+	var staleCalls atomic.Int64
+	followerDone := make(chan error, followers)
+	for range followers {
+		go func() {
+			followerDone <- mgr.EnsureCloneUnlessStale(ctx, "github", "github.com", "acme", "widget", remote,
+				func() bool { staleCalls.Add(1); return true })
+		}()
+	}
 	key := ensureCloneKey(cloneNamespaceForContext(ctx, "github"), "github.com", "acme", "widget")
 	require.Eventually(func() bool {
 		mgr.ensureMu.Lock()
 		defer mgr.ensureMu.Unlock()
 		flight := mgr.ensureFlights[key]
-		return flight != nil && flight.waiters == 2
+		return flight != nil && flight.waiters == followers+1
 	}, 5*time.Second, time.Millisecond)
 	close(release)
 	require.NoError(<-starterDone)
-	require.NoError(<-followerDone)
+	for range followers {
+		require.NoError(<-followerDone)
+	}
+	require.Equal(int64(followers), staleCalls.Load())
 	resolved, err := mgr.ResolveCommit(ctx, "github", "github.com", "acme", "widget", pushed)
 	require.NoError(err)
 	require.Equal(pushed, resolved)

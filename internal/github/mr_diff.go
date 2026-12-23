@@ -28,7 +28,10 @@ func (s *Syncer) syncMRDiff(
 	var cloneErr error
 	if ghPR.GetMerged() {
 		// The merged path reads the pull ref, which only a fetch refreshes.
-		cloneErr = s.ensureClone(ctx, repo, ghPR.GetMergeCommitSHA())
+		cloneErr = s.ensureCloneUnlessStale(ctx, repo, func() bool {
+			sha := ghPR.GetMergeCommitSHA()
+			return sha != "" && s.cloneLacksCommit(ctx, repo, sha)
+		})
 	} else {
 		cloneErr = s.ensureCloneHasCommits(
 			ctx, repo, normalized.PlatformHeadSHA, normalized.PlatformBaseSHA,

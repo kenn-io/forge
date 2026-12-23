@@ -409,7 +409,7 @@ func (s *Syncer) syncMRForRepoResolved(
 	lifecyclePersisted *bool,
 	expectedRepoID *int64,
 	resolutions repoResolutionCache,
-	onParentStored func(),
+	onParentStored func(revision int64, headChanged bool),
 ) (retErr error) {
 	if resolvedRepoID != nil {
 		*resolvedRepoID = 0
@@ -690,7 +690,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		}
 	}
 	if onParentStored != nil {
-		onParentStored()
+		onParentStored(revision, headChanged)
 	}
 
 	var diffErr error

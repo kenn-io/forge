@@ -7,8 +7,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/platform"
+)
+
+var (
+	_ platform.ReviewerDirectory          = (*incompletePullProvider)(nil)
+	_ platform.MergeRequestContentMutator = (*incompletePullProvider)(nil)
+	_ platform.ReadyForReviewMutator      = (*incompletePullProvider)(nil)
 )
 
 type incompletePullProvider struct {
@@ -41,9 +48,9 @@ func TestIncompletePullResponses(t *testing.T) {
 	provider := &incompletePullProvider{deferredMergeTestProvider: &deferredMergeTestProvider{ref: ref}}
 	s, _, _, _ := newDeferredMergeRouteServer(t, provider, ref, time.Now(), nil)
 	_, err := s.handler.getReviewerAccounts(t.Context(), &reviewerAccountsInput{Provider: "gitlab", PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name, Number: 7})
-	assert.ErrorContains(t, err, "reviewer list")
+	require.ErrorContains(t, err, "reviewer list")
 	_, err = s.handler.readyForReview(t.Context(), &repoNumberInput{Provider: "gitlab", PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name, Number: 7})
-	assert.ErrorContains(t, err, "ready for review")
+	require.ErrorContains(t, err, "ready for review")
 	edit := &editPRContentInput{Provider: "gitlab", PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name, Number: 7}
 	edit.Body.Title = new("New title")
 	_, err = s.handler.editPRContent(t.Context(), edit)

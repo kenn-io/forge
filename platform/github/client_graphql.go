@@ -414,23 +414,23 @@ func readyForReviewGraphQLErrorMeta(graphQLErrors []graphQLError) (int, bool) {
 	return 0, false
 }
 
-type graphQLFailure string
+type graphQLFailureError string
 
-func (e graphQLFailure) Error() string {
+func (e graphQLFailureError) Error() string {
 	if e == "" {
 		return "unknown GraphQL error"
 	}
 	return string(e)
 }
 
-func (e graphQLFailure) ProviderReason() string { return string(e) }
+func (e graphQLFailureError) ProviderReason() string { return string(e) }
 
-func joinGraphQLErrorMessages(graphQLErrors []graphQLError) graphQLFailure {
+func joinGraphQLErrorMessages(graphQLErrors []graphQLError) graphQLFailureError {
 	messages := make([]string, 0, len(graphQLErrors))
 	for _, graphQLError := range graphQLErrors {
 		if graphQLError.Message != "" {
 			messages = append(messages, graphQLError.Message)
 		}
 	}
-	return graphQLFailure(strings.Join(messages, "; "))
+	return graphQLFailureError(strings.Join(messages, "; "))
 }

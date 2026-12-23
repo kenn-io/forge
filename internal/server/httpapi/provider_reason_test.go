@@ -37,7 +37,7 @@ func TestProviderReason(t *testing.T) {
 		{"cloud", &bitbucket.UnexpectedResponseStatusError{StatusCode: 403, Body: []byte(`{"error":{"message":"Denied"}}`)}, "Denied"},
 		{"data center", &bitbucketdc.HTTPError{StatusCode: 403, Body: []byte(`{"errors":[{"message":"Locked"}]}`)}, "Locked"},
 		{"html", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("<html>oops</html>")}, ""},
-		{"server error", &gh.ErrorResponse{Response: &http.Response{StatusCode: 502}, Message: "proxy failed"}, ""},
+		{"server error", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusBadGateway}, Message: "proxy failed"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, ProviderReason(tc.err)) })
 	}
@@ -65,7 +65,7 @@ func TestProviderActionProblem(t *testing.T) {
 	stale := &platform.Error{Code: platform.ErrCodeStaleState}
 	assert.Equal(t, MapPlatformError(stale), ProviderActionProblem(stale, "github", "github.com", "the approval"))
 
-	req, _ := http.NewRequest(http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
 	denied := &gh.ErrorResponse{Response: &http.Response{Request: req, StatusCode: http.StatusForbidden}, Message: "SAML enforcement"}
 	p = ProviderMutationProblem(denied, "github", "github.com", "the new issue").(*ProblemError)
 	assert.NotEqual(t, CodeMutationOutcomeUnknown, p.Code)

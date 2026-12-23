@@ -102,12 +102,24 @@ func (s *Syncer) SyncMROnProviderIfChanged(
 	return s.syncMROnProvider(ctx, kind, host, owner, name, number, mrDetailPage)
 }
 
+// SyncMROnProviderFirstOpen is the manual refresh of a PR with no stored row.
+// It saves the parent ETag like a page read, and also reaches archived repositories.
+func (s *Syncer) SyncMROnProviderFirstOpen(
+	ctx context.Context,
+	kind platform.Kind,
+	host, owner, name string,
+	number int,
+) error {
+	return s.syncMROnProvider(ctx, kind, host, owner, name, number, mrDetailFirstOpen)
+}
+
 type mrDetailMode uint8
 
 const (
 	mrDetailFull mrDetailMode = iota
 	mrDetailBackground
 	mrDetailPage
+	mrDetailFirstOpen
 )
 
 func (s *Syncer) syncMROnProvider(
@@ -438,7 +450,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		*resolvedRepoID = repoID
 	}
 	repo = resolvedRef
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode != mrDetailFull || providerAttempted != nil) {
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode != mrDetailFull && mode != mrDetailFirstOpen || providerAttempted != nil) {
 		slog.Debug("skipping MR detail sync for archived repo",
 			"repo", owner+"/"+name, "number", number,
 		)
@@ -476,7 +488,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		GetGitHubPullRequest(context.Context, platform.RepoRef, int) (*gh.PullRequest, platform.MergeRequest, error)
 	}); ok {
 		useConditionalPRDetail := s.canUseConditionalPRDetail(ctx, repo, existing, mode)
-		if client, ok := s.optionalGitHubClientFor(repo); ok && (useConditionalPRDetail || mode == mrDetailPage) {
+		if client, ok := s.optionalGitHubClientFor(repo); ok && (useConditionalPRDetail || mode == mrDetailPage || mode == mrDetailFirstOpen) {
 			var notModified bool
 			if providerAttempted != nil {
 				*providerAttempted = true

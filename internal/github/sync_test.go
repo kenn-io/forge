@@ -12435,6 +12435,31 @@ func TestArchivedIssueReadFailureLeavesMergeRequestsUsable(t *testing.T) {
 	require.False(t, partial.MergeRequests)
 }
 
+func TestRunOnceReportsArchivedItemReadFailure(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	issue, err := NormalizeIssue(repoID, buildOpenIssue(2, time.Now().UTC()))
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
+			return nil, errors.New("temporary failure")
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+
+	syncer.runOnce(ctx, true, nil, nil)
+
+	require.Contains(t, syncer.Status().LastError, "temporary failure")
+}
+
 func TestRunOnceReadsArchivedItemsAfterLiveRepos(t *testing.T) {
 	ctx := t.Context()
 	d := openTestDB(t)

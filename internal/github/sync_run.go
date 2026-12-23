@@ -1052,6 +1052,9 @@ func prioritizeRepos(repos, priorityRepos []RepoRef) []RepoRef {
 	return out
 }
 
+// excludeArchivedRepos drops provider-archived repositories from a live sync
+// pass. Archived repos stay tracked in s.repos for archive collection and
+// API surfaces; only live polling skips them.
 func excludeArchivedRepos(repos []RepoRef) []RepoRef {
 	live := make([]RepoRef, 0, len(repos))
 	skipped := make([]string, 0)

@@ -14,9 +14,6 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-// excludeArchivedRepos drops provider-archived repositories from a live sync
-// pass. Archived repos stay tracked in s.repos for archive collection and
-// API surfaces; only live polling skips them.
 // archivedRepo is a tracked repository the provider still reports archived.
 // Its open items are read under tracked's refresh intent.
 type archivedRepo struct {
@@ -104,8 +101,7 @@ func (s *Syncer) reconcileArchivedRepos(
 // done, so they cannot delay it, then records the pass's late outcomes.
 func (s *Syncer) finishPassRepos(ctx context.Context, archived []archivedRepo, state *runState, pass *syncPass) {
 	for _, repo := range archived {
-		repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
-		s.recordRepoSync(repo.resolved, s.reconcileArchivedItems(repoCtx, repo.resolved, repo.id))
+		s.finishArchivedRepo(ctx, repo, state)
 	}
 	if ctx.Err() != nil {
 		state.canceled.Store(true)
@@ -113,6 +109,16 @@ func (s *Syncer) finishPassRepos(ctx context.Context, archived []archivedRepo, s
 	}
 	s.recordDrainTimeouts(ctx, state, state.results)
 	s.finishSyncPass(pass)
+}
+
+// finishArchivedRepo records a failed read on the repository and on the run.
+func (s *Syncer) finishArchivedRepo(ctx context.Context, repo archivedRepo, state *runState) {
+	repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
+	err := s.reconcileArchivedItems(repoCtx, repo.resolved, repo.id)
+	s.recordRepoSync(repo.resolved, err)
+	if err != nil && ctx.Err() == nil {
+		s.recordRunError(state, repo.resolved, err, err.Error())
+	}
 }
 
 func (s *Syncer) syncRepoIdentity(

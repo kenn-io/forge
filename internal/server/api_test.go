@@ -2715,7 +2715,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	require.Equal("partially_published", publishStatus.Status)
-	require.Empty(publishStatus.Reason)
+	require.Equal("The part of the review failed on GitLab.", publishStatus.Reason)
 	require.Equal("approval failed: [REDACTED]", publishStatus.ProviderError)
 	require.Len(provider.PublishedReviews, 1)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)

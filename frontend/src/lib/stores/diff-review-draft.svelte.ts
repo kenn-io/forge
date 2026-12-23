@@ -602,10 +602,9 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         if (partial) {
           storeWarning =
             "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.";
-          if (reason) storeWarning += ` Reason: ${reason}`;
-          if (providerError) {
-            const summary = "Review was partially published.";
-            showFailure(summary, `${summary}\n${providerError}`, "warning");
+          if (reason) storeWarning += ` ${reason}`;
+          if (reason && providerError) {
+            showFailure(reason, `${reason}\n${providerError}`, "warning");
           }
         }
       });

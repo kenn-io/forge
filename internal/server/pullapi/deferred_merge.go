@@ -1,6 +1,7 @@
 package pullapi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json/v2"
@@ -1330,7 +1331,7 @@ func (s *Handler) publishDeferredMergeFailure(repo db.Repo, number int, headSHA 
 		"platform_host", repoProviderHost(repo),
 		"repo_path", repo.RepoPath,
 		"number", number,
-		"err", message,
+		"err", cmp.Or(details, message),
 	)
 	s.publish(Event{
 		Type: "deferred_merge_completed",

@@ -116,7 +116,7 @@ func cleanReason(status int, messages ...string) string {
 	}
 	var parts []string
 	for _, message := range messages {
-		message = strings.TrimSpace(reasonURL.ReplaceAllString(message, ""))
+		message = strings.TrimSpace(reasonURL.ReplaceAllString(message, " (link in Copy details)"))
 		if status != 0 {
 			code := strconv.Itoa(status)
 			if message == code {

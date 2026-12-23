@@ -683,7 +683,7 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			body := ActionStatusBody{Status: "partially_published"}
 			if partialErr.Err != nil {
-				body.Reason = httpapi.ProviderReason(partialErr.Err)
+				body.Reason = httpapi.ProviderActionProblem(partialErr.Err, provider, host, "part of the review").Error()
 				body.ProviderError = tokenauth.RedactKnownSecrets(partialErr.Err.Error())
 			}
 			return &actionStatusOutput{Body: body}, nil

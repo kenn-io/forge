@@ -1,7 +1,11 @@
 package pullapi
 
 import (
+	"bytes"
+	"errors"
+	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
@@ -9,6 +13,19 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 )
+
+func TestDeferredMergeLogsProviderDetails(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+
+	repo := db.Repo{}
+	failure := deferredMergeProblem(repo, errors.New("GET /pulls/42: permission denied"))
+	handler := Handler{now: time.Now}
+	handler.publishDeferredMergeFailure(repo, 42, "head", failure)
+	require.Contains(t, output.String(), "GET /pulls/42: permission denied")
+}
 
 func TestDecodeCIChecks(t *testing.T) {
 	require := require.New(t)

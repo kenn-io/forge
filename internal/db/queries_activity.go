@@ -223,7 +223,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		"(item_type IN ('pr', 'issue') AND ('#' || item_number || ' ' || item_title) LIKE ?) OR "+
 			"item_title LIKE ? OR body_preview LIKE ? OR branch_name LIKE ? OR "+
 			"commit_sha LIKE ? OR before_sha LIKE ? OR after_sha LIKE ? OR author LIKE ? OR item_author LIKE ? OR "+
-			displayAccount("unified", "unified.author")+" LIKE ? OR "+displayAccount("unified", "unified.item_author")+" LIKE ? OR "+
+			displayAccountMatch("unified", "unified.author")+" OR "+displayAccountMatch("unified", "unified.item_author")+" OR "+
 			"author_name LIKE ? OR author_email LIKE ? OR "+
 			"committer_name LIKE ? OR committer_email LIKE ?"+searchIdentityCondition,
 		searchArgsPerTerm, lowerLikePattern,
@@ -1063,7 +1063,7 @@ func queryActivitySubjects(
 	}
 	searchQuery := ParseSearchQuery(opts.Search)
 	outerSubjectSearchTerm := "('#' || item_number || ' ' || item_title) LIKE ? OR " +
-		"item_title LIKE ? OR item_author LIKE ? OR " + displayAccount("unified", "unified.item_author") + " LIKE ? OR " + activityAssigneeMatch
+		"item_title LIKE ? OR item_author LIKE ? OR " + displayAccountMatch("unified", "unified.item_author") + " OR " + activityAssigneeMatch
 	if len(searchQuery.Exclude) > 0 {
 		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(
 			outerSubjectSearchTerm, 5, lowerLikePattern)
@@ -1298,9 +1298,9 @@ func activitySubjectArmSearchCondition(
 	if len(searchQuery.Include) == 0 {
 		return ""
 	}
-	author := alias + ".author LIKE ? OR " + displayAccount("r", alias+".author")
+	author := alias + ".author LIKE ? OR " + displayAccountMatch("r", alias+".author")
 	subjectTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
-		alias + ".title LIKE ? OR " + author + " LIKE ?"
+		alias + ".title LIKE ? OR " + author
 	argsPerTerm, assigneeTerm := 4, ""
 	if itemType == "issue" {
 		argsPerTerm++
@@ -1332,7 +1332,7 @@ func activitySubjectArmSearchCondition(
 			}
 			evTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
 				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR e.author LIKE ? OR " +
-				displayAccount("r", "e.author") + " LIKE ? OR " + author + " LIKE ? OR " +
+				displayAccountMatch("r", "e.author") + " OR " + author + " OR " +
 				"(r.platform = 'github' AND e.event_type = 'commit' AND " + activityPRCommitIdentitySQL() + " LIKE ?)"
 			if cond, condArgs := eventSearch.sqlCondition(evTerm, 8, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)
@@ -1354,7 +1354,7 @@ func activitySubjectArmSearchCondition(
 			} else if eventOpts.HideBots {
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
-			evTerm := subjectTerm + " OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR e.author LIKE ? OR " + displayAccount("r", "e.author") + " LIKE ?"
+			evTerm := subjectTerm + " OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR e.author LIKE ? OR " + displayAccountMatch("r", "e.author")
 			if cond, condArgs := eventSearch.sqlCondition(evTerm, argsPerTerm+3, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
@@ -1388,7 +1388,7 @@ func activitySubjectArmSearchCondition(
 		}
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
 		ntfTerm := "('#' || " + alias + ".number || ' ' || " + ntfTitle + ") LIKE ? OR " +
-			ntfTitle + " LIKE ? OR substr(n.reason, 1, 200) LIKE ? OR " + ntfAuthor + " LIKE ? OR " + displayAccount("r", ntfAuthor) + " LIKE ?" + assigneeTerm
+			ntfTitle + " LIKE ? OR substr(n.reason, 1, 200) LIKE ? OR " + ntfAuthor + " LIKE ? OR " + displayAccountMatch("r", ntfAuthor) + assigneeTerm
 		if cond, condArgs := eventSearch.sqlCondition(ntfTerm, argsPerTerm+1, lowerLikePattern); cond != "" {
 			ntfConds = append(ntfConds, cond)
 			*args = append(*args, condArgs...)
@@ -1767,7 +1767,7 @@ func DecodeCursor(cursor string) (
 }
 
 func lowerLikePattern(term string) string {
-	return "%" + term + "%"
+	return "%" + strings.ToLower(term) + "%"
 }
 
 // The cached author records original authorship even when the actor is a committer.

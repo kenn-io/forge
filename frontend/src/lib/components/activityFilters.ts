@@ -367,7 +367,7 @@ function activityRowVisible(activity: ActivityStore, row: ActivityRowFacts): boo
   const workspace = triFilterInSelection(filters, "has_workspace", "no_workspace");
   if (workspace !== undefined && row.hasWorkspace !== (workspace === "require")) return false;
   if (row.itemType === "issue") {
-    return !(activity.getHideBotAuthoredIssues() && isBotAccount(row.itemAuthor, row.repo?.provider));
+    return !(activity.getHideBotAuthoredIssues() && isBotAccount(row.itemAuthor, row.repo?.provider, row.repo?.platform_host));
   }
   const fork = triFilterInSelection(filters, "fork", "not_fork");
   if (fork !== undefined && (row.headRepoKind === "fork") !== (fork === "require")) return false;

@@ -478,7 +478,7 @@ func (s *Handlers) WorkspaceActivityResponse(
 		}
 		if !searchQuery.Empty() {
 			fields := []string{
-				subject.Title, subject.Author, subject.RepoOwner + "/" + subject.RepoName,
+				subject.Title, subject.Author, subject.AuthorID, subject.RepoOwner + "/" + subject.RepoName,
 				subject.RepoPath, "#" + strconv.Itoa(key.ItemNumber),
 			}
 			// Excluded terms always apply to the subject's own fields; a

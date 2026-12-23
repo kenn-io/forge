@@ -81,7 +81,7 @@ func listSearchCondition(alias, search string) (string, []any) {
 		termCondition += " OR " + issueAssigneeMatch
 		argsPerTerm++
 	}
-	termCondition += " OR " + displayAccount("r", alias+".author") + " LIKE ? OR (" + cloudRepo + " AND EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND n.name LIKE ?))"
+	termCondition += " OR " + displayAccountMatch("r", alias+".author") + " OR (" + cloudRepo + " AND EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND " + storedNameMatch + "))"
 	argsPerTerm += 2
 	if labelCondition != "" {
 		argsPerTerm++

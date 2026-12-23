@@ -637,11 +637,18 @@ func TestACPHostClosesASessionLoadedForADisconnectedChat(t *testing.T) {
 	saved := &acpSavedSession{SessionID: "saved", LoadSession: true}
 
 	// The first start gives up once the agent has begun loading.
+	conn, _, err := manager.dialACPHost(t.Context(), command, strip, env)
+	require.NoError(t, err)
+	// Keep a descriptor open so a local close alone can't notify the host
+	// before the retry, as when the host hasn't processed the EOF yet.
+	duplicate, err := conn.(*net.UnixConn).File()
+	require.NoError(t, err)
+	defer duplicate.Close()
 	abandoned, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	failed := make(chan error, 1)
 	go func() {
-		_, err := manager.startACPAgent(abandoned, command, dir, strip, env, saved, nil)
+		_, err := startACPHostSession(abandoned, conn, dir, manager.agentMCPServers(), saved, nil)
 		failed <- err
 	}()
 	require.Eventually(t, func() bool { return len(agentLogLines(t, dir, "load ")) == 1 }, 5*time.Second, 10*time.Millisecond)

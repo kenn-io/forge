@@ -480,7 +480,6 @@ func (h *acpHost) claimLocked(owner *acpHostOwner, sessionID string) {
 }
 
 func (h *acpHost) disconnect(owner *acpHostOwner) {
-	_ = owner.conn.Close()
 	h.mu.Lock()
 	delete(h.owners, owner)
 	for id, request := range h.pending {
@@ -515,6 +514,8 @@ func (h *acpHost) disconnect(owner *acpHostOwner) {
 		}
 	}
 	h.mu.Unlock()
+	// EOF tells the chat a new load will wait for the old session to close.
+	_ = owner.conn.Close()
 	for _, id := range unanswered {
 		h.toAgent(acpHostLine(map[string]any{"jsonrpc": "2.0", "id": jsontext.Value(id), "error": acpsdk.NewInternalError(map[string]any{"error": "chat closed"})}))
 	}

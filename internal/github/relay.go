@@ -168,14 +168,18 @@ func (s *Syncer) updateRelayEndpointState(state *relayRunState, index int, gen u
 	s.publishRelayStateLocked(state)
 }
 
-// SetOnRelayRefresh installs the callback before the subscription starts.
+// SetOnRelayRefresh installs the callback before the subscription starts. A
+// pull request hint calls it once the pull request itself is stored and again
+// when its comments, reviews, and checks are, so open views show a new title or
+// state without waiting for the rest. Hints refresh in parallel, so the
+// callback must be safe for concurrent use.
 func (s *Syncer) SetOnRelayRefresh(fn func(context.Context, int64, string, int)) {
 	s.onRelayRefresh = fn
 }
 
 // RunRelay keeps configured relay subscriptions open until ctx ends, routing
-// hints through their per-owner partitions and refreshing hints in arrival
-// order via a single worker so slow provider calls never stall any connection.
+// hints through their per-owner partitions into one refresh queue so slow
+// provider calls never stall any connection.
 // Relays with explicit Owners connect only while at least one active
 // github.com repository under those owners is tracked.
 func (s *Syncer) RunRelay(ctx context.Context, relays ...RelayOptions) {
@@ -394,12 +398,43 @@ func (s *Syncer) receiveRelayHint(
 	queue.push(hint)
 }
 
-// relayQueue coalesces repeated hints for the same target while a refresh waits.
+// relayLane names the refresh slots a hint uses and how many there are. Each
+// kind of work has its own slots, so a batch of checks or a slow repository
+// fetch cannot hold up pull request and issue updates.
+func relayLane(target string) (string, int) {
+	switch target {
+	case activityrelay.PullRequestChecks:
+		return target, 2
+	case activityrelay.RepositoryRefs, activityrelay.Repository:
+		return activityrelay.Repository, 2
+	case activityrelay.WorkflowRuns:
+		return target, 1
+	default:
+		return activityrelay.PullRequest, 4
+	}
+}
+
+// relaySubject identifies what a hint refreshes. Hints with the same subject
+// run one at a time, because each rewrites the same stored rows.
+func relaySubject(hint activityrelay.Hint) activityrelay.Hint {
+	switch hint.Target {
+	case activityrelay.PullRequestChecks:
+		hint.Target = activityrelay.PullRequest
+	case activityrelay.RepositoryRefs:
+		hint.Target = activityrelay.Repository
+	}
+	return hint
+}
+
+// relayQueue coalesces repeated hints for the same target while a refresh
+// waits, and hands out the oldest hint whose lane and subject are free.
 type relayQueue struct {
-	mu      sync.Mutex
-	order   []activityrelay.Hint
-	pending map[activityrelay.Hint]struct{}
-	signal  chan struct{}
+	mu       sync.Mutex
+	order    []activityrelay.Hint
+	pending  map[activityrelay.Hint]struct{}
+	lanes    map[string]int
+	subjects map[activityrelay.Hint]struct{}
+	signal   chan struct{}
 
 	// Optional test overrides; non-positive values use the package defaults.
 	limit           int
@@ -434,25 +469,54 @@ func (q *relayQueue) push(hint activityrelay.Hint) {
 		q.order = append(q.order, hint)
 	}
 	q.mu.Unlock()
+	q.wake()
+}
+
+func (q *relayQueue) wake() {
 	select {
 	case q.signal <- struct{}{}:
 	default:
 	}
 }
 
+// pop starts the oldest hint that can run now. The caller must pass it to done
+// when its refresh ends.
 func (q *relayQueue) pop() (activityrelay.Hint, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.order) == 0 {
-		return activityrelay.Hint{}, false
+	for i, hint := range q.order {
+		lane, slots := relayLane(hint.Target)
+		subject := relaySubject(hint)
+		if _, running := q.subjects[subject]; running || q.lanes[lane] >= slots {
+			continue
+		}
+		if q.lanes == nil {
+			q.lanes = make(map[string]int)
+			q.subjects = make(map[activityrelay.Hint]struct{})
+		}
+		q.lanes[lane]++
+		q.subjects[subject] = struct{}{}
+		q.order = slices.Delete(q.order, i, i+1)
+		delete(q.pending, hint)
+		return hint, true
 	}
-	hint := q.order[0]
-	q.order = q.order[1:]
-	delete(q.pending, hint)
-	return hint, true
+	return activityrelay.Hint{}, false
 }
 
+func (q *relayQueue) done(hint activityrelay.Hint) {
+	lane, _ := relayLane(hint.Target)
+	q.mu.Lock()
+	q.lanes[lane]--
+	delete(q.subjects, relaySubject(hint))
+	q.mu.Unlock()
+	q.wake()
+}
+
+// drainRelayQueue refreshes queued hints until ctx ends, then waits for the
+// refreshes it started.
 func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
+	var refreshes sync.WaitGroup
+	defer refreshes.Wait()
 	for {
 		select {
 		case <-ctx.Done():
@@ -463,13 +527,16 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 			if ctx.Err() != nil {
 				return
 			}
-			if !s.SyncEnabled() {
-				continue
-			}
-			err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
-			if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
-				slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
-			}
+			refreshes.Go(func() {
+				defer queue.done(hint)
+				if !s.SyncEnabled() {
+					return
+				}
+				err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
+				if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
+					slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
+				}
+			})
 		}
 	}
 }
@@ -538,7 +605,11 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 		}
 		providerAttempted := false
 		if target == activityrelay.PullRequest {
-			err = s.syncMRForRepoResolved(ctx, repo, hint.Number, mrDetailFull, &providerAttempted, nil, nil, nil, &repoID, nil)
+			err = s.syncMRForRepoResolved(ctx, repo, hint.Number, mrDetailFull, &providerAttempted, nil, nil, nil, &repoID, nil, func() {
+				if s.onRelayRefresh != nil {
+					s.onRelayRefresh(ctx, repoID, target, hint.Number)
+				}
+			})
 			if _, onlyDiffFailed := err.(*DiffSyncError); onlyDiffFailed { //nolint:errorlint // joined hard failures must surface
 				err = nil
 			}

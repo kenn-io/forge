@@ -406,7 +406,7 @@
   );
   const timelineEvents = $derived(detailStore.getDetail()?.events ?? []);
   const filteredTimelineEvents = $derived.by(() =>
-    filterPREvents(timelineEvents, timelineFilter),
+    filterPREvents(timelineEvents, timelineFilter, provider),
   );
   const hasActiveTimelineFilters = $derived(
     activePRTimelineFilterCount(timelineFilter) > 0,

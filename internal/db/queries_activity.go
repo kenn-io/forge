@@ -1300,11 +1300,12 @@ func activitySubjectArmSearchCondition(
 	author := displayAccount("r", alias+".author")
 	subjectTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
 		alias + ".title LIKE ? OR " + author + " LIKE ?"
-	argsPerTerm := 3
+	argsPerTerm, assigneeTerm := 3, ""
 	if itemType == "issue" {
-		subjectTerm += " OR " + issueAssigneeMatch
 		argsPerTerm++
+		assigneeTerm = " OR " + issueAssigneeMatch
 	}
+	subjectTerm += assigneeTerm
 	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(
 		subjectTerm, argsPerTerm, lowerLikePattern)
 	branches := []string{includeCond}
@@ -1352,10 +1353,8 @@ func activitySubjectArmSearchCondition(
 			} else if eventOpts.HideBots {
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
-			evTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
-				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " +
-				displayAccount("r", "e.author") + " LIKE ? OR " + author + " LIKE ?"
-			if cond, condArgs := eventSearch.sqlCondition(evTerm, 5, lowerLikePattern); cond != "" {
+			evTerm := subjectTerm + " OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " + displayAccount("r", "e.author") + " LIKE ?"
+			if cond, condArgs := eventSearch.sqlCondition(evTerm, argsPerTerm+2, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1387,9 +1386,9 @@ func activitySubjectArmSearchCondition(
 			ntfConds = append(ntfConds, activityNotBotCondition(ntfAuthor))
 		}
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
-		if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-			return contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor)
-		}, 4); cond != "" {
+		ntfTerm := "('#' || " + alias + ".number || ' ' || " + ntfTitle + ") LIKE ? OR " +
+			ntfTitle + " LIKE ? OR substr(n.reason, 1, 200) LIKE ? OR " + ntfAuthor + " LIKE ?" + assigneeTerm
+		if cond, condArgs := eventSearch.sqlCondition(ntfTerm, argsPerTerm+1, lowerLikePattern); cond != "" {
 			ntfConds = append(ntfConds, cond)
 			*args = append(*args, condArgs...)
 		}

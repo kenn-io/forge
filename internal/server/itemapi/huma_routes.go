@@ -472,7 +472,7 @@ func (s *Handlers) WorkspaceActivityResponse(
 		if (opts.OnlyClosedMerged && !closed) || (opts.HideClosedMerged && closed) {
 			continue
 		}
-		bot := db.IsBotLogin(subject.Author)
+		bot := db.IsBotLogin(cmp.Or(subject.AuthorID, subject.Author))
 		if (opts.OnlyBots && !bot) || (opts.HideBots && bot) {
 			continue
 		}

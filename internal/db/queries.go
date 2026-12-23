@@ -1711,9 +1711,6 @@ func upsertMergeRequestSnapshot(
 	executor mergeRequestSnapshotExecutor,
 	mr *MergeRequest,
 ) (int64, int64, bool, error) {
-	if err := saveBitbucketNames(ctx, executor, mr.BitbucketNames); err != nil {
-		return 0, 0, false, err
-	}
 	autoMergeEnabledBy := ""
 	if mr.AutoMergeEnabled {
 		autoMergeEnabledBy = strings.TrimSpace(mr.AutoMergeEnabledBy)
@@ -1832,6 +1829,9 @@ func upsertMergeRequestSnapshot(
 		return 0, 0, false, fmt.Errorf("get mr id after upsert: %w", err)
 	}
 	if rowsAffected > 0 {
+		if err := saveBitbucketNames(ctx, executor, mr.BitbucketNames); err != nil {
+			return 0, 0, false, err
+		}
 		if err := recordPRDiffSize(ctx, executor, id, mr); err != nil {
 			return 0, 0, false, err
 		}
@@ -3545,9 +3545,6 @@ func upsertIssueParentTx(
 	tx *sql.Tx,
 	issue *Issue,
 ) (int64, int64, bool, error) {
-	if err := saveBitbucketNames(ctx, tx, issue.BitbucketNames); err != nil {
-		return 0, 0, false, err
-	}
 	canonicalizeIssueTimestamps(issue)
 	var issueID, revision int64
 	err := tx.QueryRowContext(ctx, `
@@ -3593,6 +3590,9 @@ func upsertIssueParentTx(
 	}
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("upsert issue parent: %w", err)
+	}
+	if err := saveBitbucketNames(ctx, tx, issue.BitbucketNames); err != nil {
+		return 0, 0, false, err
 	}
 	return issueID, revision, true, nil
 }

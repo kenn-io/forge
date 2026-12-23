@@ -2,6 +2,7 @@ package db
 
 import (
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,20 @@ func TestBitbucketNames(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, rows, count, term)
 	}
+	t.Run("summary", func(t *testing.T) {
+		summary := &RepoSummary{}
+		require.NoError(t, d.loadRepoSummaryIssues(ctx, map[int64]*RepoSummary{id: summary}))
+		require.Len(t, summary.RecentIssues, 2)
+		require.Equal(t, "Bob Stone", summary.RecentIssues[0].Author)
+	})
+	require.NoError(t, d.UpsertNotifications(ctx, []Notification{closeoutNotification("123", "issue", 1, &id, baseTime())}))
+	for _, term := range []string{"Ann Cat", "Ann mention"} {
+		t.Run(term, func(t *testing.T) {
+			rows, err := d.ListActivitySubjects(ctx, ListActivitySubjectsOpts{Search: term, SearchEventOpts: &ListActivityOpts{}, Limit: 10})
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+		})
+	}
 	assigned, err := d.ListActivity(ctx, ListActivityOpts{Search: "Ann", Limit: 10})
 	require.NoError(t, err)
 	require.NotEmpty(t, assigned)
@@ -53,4 +68,19 @@ func TestBitbucketNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "{one}", meta[key].AuthorID)
 	require.Equal(t, "Bob Stone", meta[key].Author)
+
+	mr := testMR(id, 3, withMRAuthor("{two}"))
+	_, err = d.UpsertMergeRequest(ctx, mr)
+	require.NoError(t, err)
+	mr.UpdatedAt = mr.UpdatedAt.Add(-time.Hour)
+	mr.BitbucketNames = map[string]string{"{two}": "Old PR author"}
+	_, err = d.UpsertMergeRequest(ctx, mr)
+	require.NoError(t, err)
+	issue.UpdatedAt = issue.UpdatedAt.Add(-time.Hour)
+	issue.BitbucketNames = map[string]string{"{one}": "Old issue author"}
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	names, err := d.BitbucketDisplayNames(ctx, []string{"{one}", "{two}"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"{one}": "Bob Stone", "{two}": "Bob Stone"}, names)
 }

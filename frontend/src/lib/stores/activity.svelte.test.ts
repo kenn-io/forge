@@ -19,7 +19,7 @@ import {
   notificationDbId,
 } from "./activity.svelte.js";
 import type { Snippet } from "svelte";
-import { activityFilterMenu } from "../components/activityFilters.js";
+import { activityFilterMenu, activitySubjectVisible } from "../components/activityFilters.js";
 import { dismissFlash, getFlash, getFlashes } from "./flash.svelte.js";
 import type { GroupingStore } from "./grouping.svelte.js";
 import type { IssuesStore } from "./issues.svelte.js";
@@ -4138,6 +4138,27 @@ describe("activity store URL hydration", () => {
 });
 
 describe("activity store author candidates", () => {
+  it("keeps Bitbucket names ending in bot", () => {
+    const s = makeStore();
+    s.setBots("exclude");
+    const subject = itemActivity(1);
+    subject.repo.provider = "bitbucket";
+    subject.item_author = "Jane Talbot";
+    expect(activitySubjectVisible(s, subject)).toBe(true);
+  });
+
+  it("shows a restored author name before opening the picker", async () => {
+    window.history.replaceState(null, "", "/?author=%7Bone%7D");
+    const get = vi.fn<RouteMethod>(async (path) => {
+      if (path === "/activity/authors") return { data: { authors: ["{one}"], display_names: { "{one}": "Cat Ruiz" } }, error: null };
+      return { data: { items: [], capped: false }, error: null };
+    });
+    const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
+    s.initializeFromMount();
+    s.loadActivity();
+    await vi.waitFor(() => expect(s.authorLabel("{one}")).toBe("Cat Ruiz"));
+  });
+
   it("keeps separate accounts with the same display name", async () => {
     const authors = ["{one}", "{two}"];
     const get = vi.fn(async () => ({

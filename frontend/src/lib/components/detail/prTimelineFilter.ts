@@ -99,7 +99,7 @@ export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
   timelineFilterSetting.set(filter);
 }
 
-export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState): PREvent[] {
+export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState, provider?: string): PREvent[] {
   const threadRoots = new Map<string, PREvent>();
   for (const event of events) {
     const threadID = timelineThreadID(event);
@@ -114,7 +114,7 @@ export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState)
 
   return events.filter((event) => {
     const threadID = timelineThreadID(event);
-    if (filter.hideBots && isBotAuthor(event.Author)) return false;
+    if (filter.hideBots && provider !== "bitbucket" && isBotAuthor(event.Author)) return false;
     if (!filter.showReplies && threadID && threadRoots.get(threadID)?.ID !== event.ID) {
       return false;
     }

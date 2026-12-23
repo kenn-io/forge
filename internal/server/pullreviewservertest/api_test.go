@@ -2183,6 +2183,10 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 	client, err := bitbucket.NewClient(platform.DefaultBitbucketHost, serverfake.TestTokenSource("token"), platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		status, body := http.StatusOK, `{"values":[]}`
 		switch route := path.Base(r.URL.Path); {
+		case route == "issues":
+			status, body = http.StatusCreated, `{"id":4,"state":"new","title":"Bug","reporter":{"uuid":"{bob}","display_name":"Bob Stone"},"assignee":{"uuid":"{ann}","display_name":"Ann Lee"}}`
+		case r.Method == http.MethodPut || (r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/issues/")):
+			body = `{"id":13,"created_on":"2026-09-01T01:00:00Z","content":{"raw":"done"},` + user + `}`
 		case r.Method == http.MethodPost:
 			comments = root + "," + reply
 			status, body = http.StatusCreated, reply
@@ -2237,6 +2241,22 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 	synced, err := database.ListMREvents(ctx, mr.ID)
 	require.NoError(err)
 	assert.Equal(sent, synced, "sync must recognize the stored reply")
+
+	issues := "/api/v1/issues/bitbucket/team/widgets"
+	created := testutil.DoJSON(t, srv, http.MethodPost, issues, map[string]string{"title": "Bug", "body": "Details"})
+	require.Equal(http.StatusCreated, created.Code, created.Body.String())
+	assert.Contains(created.Body.String(), `"Author":"Bob Stone"`)
+	assert.Contains(created.Body.String(), "Ann Lee")
+	comment := map[string]string{"body": "done"}
+	posted := testutil.DoJSON(t, srv, http.MethodPost, issues+"/4/comments", comment)
+	require.Equal(http.StatusCreated, posted.Code, posted.Body.String())
+	assert.Contains(posted.Body.String(), `"Author":"Cat Ruiz"`)
+	require.NoError(database.UpsertMREvents(ctx, []db.MREvent{{MergeRequestID: mr.ID, EventType: "issue_comment", PlatformID: new(int64(13)), DedupeKey: "comment:13", CreatedAt: time.Now()}}))
+	for _, target := range []string{issues + "/4", basePath} {
+		edited := testutil.DoJSON(t, srv, http.MethodPatch, target+"/comments/13", comment)
+		assert.Equal(http.StatusOK, edited.Code, edited.Body.String())
+		assert.Contains(edited.Body.String(), `"Author":"Cat Ruiz"`)
+	}
 }
 
 func setupActualGitLabReviewServer(

@@ -1,6 +1,7 @@
 package pullapi
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -1123,7 +1124,7 @@ func mergeRequestEventResponseFromDB(event db.MREvent) mergeRequestEventResponse
 		PlatformID:         event.PlatformID,
 		PlatformExternalID: event.PlatformExternalID,
 		EventType:          event.EventType,
-		Author:             event.Author,
+		Author:             cmp.Or(event.BitbucketNames[event.Author], event.Author),
 		Summary:            event.Summary,
 		Body:               event.Body,
 		MetadataJSON:       event.MetadataJSON,

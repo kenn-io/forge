@@ -947,13 +947,13 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     bulkRequestToken = undefined;
   }
 
-  // The author list is read only once a picker asks for it. It gains a name only
+  // The author list is read when a picker or selected author needs it. It gains a name only
   // when someone new authors an item in the scope, so it is then read once per
   // repository and time range: on the ask, a scope change, or a retry after a
   // failed read. Polls and provider events do not reread it.
   function loadActivityAuthorsEffect(force = false) {
     return Effect.suspend(() => {
-      if (!authorsRequested) return Effect.void;
+      if (!authorsRequested && !authorFilter) return Effect.void;
       const repo = getGlobalRepo();
       const scopeKey = `${repo ?? ""}\0${timeRange}`;
       if (!force && scopeKey === authorScopeKey) return Effect.void;

@@ -264,12 +264,8 @@ func issueWorkspaceOverlays(
 		if key.ItemType != db.WorkspaceItemTypeIssue {
 			continue
 		}
-		repository, ok := snapshot.Repositories[key.RepoID]
-		if !ok {
-			continue
-		}
 		identity := providerplane.ItemIdentity{
-			Repository: repository,
+			Repository: snapshot.Repositories[key.RepoID],
 			ItemType:   "issue", ItemNumber: key.ItemNumber,
 		}.Canonical()
 		if identity.Valid() {

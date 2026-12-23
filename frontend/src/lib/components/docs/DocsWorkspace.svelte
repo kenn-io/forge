@@ -1961,7 +1961,7 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 280px minmax(360px, 1fr);
+    grid-template-columns: min(280px, 40%) minmax(0, 1fr);
     overflow: hidden;
   }
 
@@ -2326,6 +2326,20 @@
     gap: var(--space-4);
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  /* The narrowed phone column wraps the folder buttons instead of clipping them. */
+  @media (max-width: 760px) {
+    .list-header,
+    .folder-actions {
+      flex-wrap: wrap;
+    }
+    .folder-actions {
+      flex-shrink: 1;
+    }
+    .list-header :global(.folder-select) {
+      min-width: 0;
+    }
   }
 
   @media (max-width: 900px) {

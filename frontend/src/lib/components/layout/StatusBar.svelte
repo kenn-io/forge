@@ -422,6 +422,27 @@
     :global(.kit-status-bar__section--left:has(.status-group--yield)) {
       flex: 0 0 0;
     }
+    /* Counts and sync state too wide for one line take two instead of
+       drawing over each other. */
+    :global(.kit-status-bar:not(:has(.status-group--yield))) {
+      flex-wrap: wrap;
+      height: auto;
+      min-height: var(--status-bar-height, 24px);
+      padding-block: var(--space-2);
+      justify-content: space-between;
+    }
+    :global(.kit-status-bar:not(:has(.status-group--yield)) > .kit-status-bar__section) {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+    }
+    /* Wrapped meters can sit at the left edge, so the quota panel anchors to
+       the bar rather than to them. */
+    :global(.kit-status-bar) {
+      position: relative;
+    }
+    :global(.kit-status-bar) .budget-wrapper {
+      position: static;
+    }
   }
   /* A long organization name shortens with an ellipsis before the rate
      meters leave the screen; the full text stays in the title. */

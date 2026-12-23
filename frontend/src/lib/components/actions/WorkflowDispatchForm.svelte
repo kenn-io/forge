@@ -142,6 +142,12 @@
     return `workflow-input-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "input"}-${index}`;
   }
 
+  // A single-line field strips line breaks, so a string whose default has one needs a textarea.
+  function lineCount(input: DeclaredInput): number {
+    if (input.type !== "string" || typeof input.default !== "string") return 1;
+    return input.default.split(/\r\n|\r|\n/).length;
+  }
+
   function dropdownOptions(input: NonNullable<Workflow["inputs"]>[number]): SelectDropdownOption[] {
     const values = input.type === "choice"
       ? (input.options ?? [])
@@ -336,6 +342,19 @@
                   }}
                 />
               </div>
+            {:else if lineCount(input) > 1}
+              <textarea
+                id={inputControlId(input.name, index)}
+                aria-label={input.name}
+                rows={lineCount(input)}
+                disabled={controlsDisabled}
+                required={input.required}
+                aria-required={input.required ? "true" : undefined}
+                value={String(draft.values[input.name] ?? "")}
+                oninput={(event) => { drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: event.currentTarget.value } }, input.name); }}
+                aria-invalid={errors[input.name] ? "true" : undefined}
+                aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
+              ></textarea>
             {:else}
               <input
                 id={inputControlId(input.name, index)}
@@ -376,9 +395,10 @@
   h2 { font-size: var(--font-size-md); font-weight: 650; color: var(--text-primary); overflow-wrap: anywhere; }
   label, small, dt { font-size: var(--font-size-xs); color: var(--text-secondary); }
   label { font-weight: 550; }
-  input { box-sizing: border-box; width: 100%; min-height: 28px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text-primary); padding: 0 var(--space-3); font: inherit; font-size: var(--font-size-sm); font-weight: 400; }
-  input:focus { outline: 0; border-color: var(--accent-blue); }
-  input[aria-invalid="true"] { border-color: var(--accent-red); }
+  input, textarea { box-sizing: border-box; width: 100%; min-height: 28px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text-primary); padding: 0 var(--space-3); font: inherit; font-size: var(--font-size-sm); font-weight: 400; }
+  textarea { padding-block: var(--space-2); resize: vertical; }
+  input:focus, textarea:focus { outline: 0; border-color: var(--accent-blue); }
+  input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--accent-red); }
   .workflow-input-dropdown { min-width: 0; --kit-select-dropdown-max-width: none; }
   .workflow-input-dropdown :global(.kit-select-dropdown),
   .workflow-input-dropdown :global(.kit-select-dropdown__trigger) { width: 100%; min-width: 0; }

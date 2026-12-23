@@ -112,6 +112,27 @@ describe("WorkflowDispatchForm", () => {
     });
   });
 
+  it("keeps the line break of a multi-line string default when it is edited", async () => {
+    const onsubmit = vi.fn();
+    render(WorkflowDispatchForm, {
+      workflow: workflow([
+        { name: "services", type: "string", required: false, has_default: true, default: "api\nworker" },
+      ]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit,
+    });
+
+    const field = screen.getByRole("textbox", { name: "services" }) as HTMLTextAreaElement;
+    expect(field.value).toBe("api\nworker");
+    await fireEvent.input(field, { target: { value: `${field.value}\ncanary` } });
+    expect(field.rows).toBe(2);
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { services: "api\nworker\ncanary" } });
+  });
+
   it("validates required inputs and editable ref, then submits one normalized request", async () => {
     const onsubmit = vi.fn();
     render(WorkflowDispatchForm, {

@@ -1064,9 +1064,12 @@ func (s *Handler) editPRContent(
 	}
 
 	updatedMR, err := mutator.EditMergeRequestContent(
-		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Title, input.Body.Body,
+		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Title, input.Body.Body, input.Body.ExpectedBody,
 	)
 	if err != nil {
+		if input.Body.ExpectedBody != nil && errors.Is(err, platform.ErrStaleState) {
+			return nil, httpapi.DescriptionChangedConflict()
+		}
 		return nil, httpapi.ProviderCallProblemWithDetail(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),

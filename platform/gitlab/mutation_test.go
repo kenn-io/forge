@@ -475,7 +475,7 @@ func TestGitLabCreateIssueAndEditContent(t *testing.T) {
 	assert.Equal("Edited title", edited.Title)
 
 	mrBody := "Edited MR body"
-	mr, err := client.EditMergeRequestContent(t.Context(), projectRef(), 7, nil, &mrBody)
+	mr, err := client.EditMergeRequestContent(t.Context(), projectRef(), 7, nil, &mrBody, nil)
 	require.NoError(err)
 	assert.Equal("Edited MR body", mr.Body)
 

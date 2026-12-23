@@ -2067,9 +2067,9 @@ describe("PullDetail pending mutations across selections", () => {
   });
 
   it.each([
-    ["the description it was typed against", false, "Description 1"],
-    ["an empty description when none was kept", true, ""],
-  ])("saves a restored description draft against %s", async (_name, forget, expected) => {
+    ["saves a restored description draft against the description it was typed against", false],
+    ["does not send a restored description draft that kept no original", true],
+  ])("%s", async (_name, forget) => {
     const view = renderPendingMutations();
     const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea");
     await screen.findByRole("heading", { name: "Pull request 1" });
@@ -2089,10 +2089,16 @@ describe("PullDetail pending mutations across selections", () => {
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(false));
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
+    if (forget) {
+      expect(screen.getByText(/from an earlier version of Forge/)).toBeTruthy();
+      expect(view.mutation).not.toHaveBeenCalled();
+      expect(editor()!.value).toBe("My edit");
+      return;
+    }
     await waitFor(() =>
       expect(view.mutation).toHaveBeenCalledWith(
         "/pulls/{provider}/{owner}/{name}/{number}",
-        expect.objectContaining({ body: { body: "My edit", expected_body: expected } }),
+        expect.objectContaining({ body: { body: "My edit", expected_body: "Description 1" } }),
       ),
     );
     await view.finishMutation(1);

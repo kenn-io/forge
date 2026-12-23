@@ -44,10 +44,15 @@ func (c *Client) SetMergeRequestState(ctx context.Context, ref platform.RepoRef,
 	return row.normalize(ref)
 }
 
-func (c *Client) EditMergeRequestContent(ctx context.Context, ref platform.RepoRef, number int, title, body *string) (platform.MergeRequest, error) {
+func (c *Client) EditMergeRequestContent(ctx context.Context, ref platform.RepoRef, number int, title, body, expectedBody *string) (platform.MergeRequest, error) {
 	prior, err := c.getPull(ctx, ref, number)
 	if err != nil {
 		return platform.MergeRequest{}, err
+	}
+	// The write below carries this read's version, so a description changed
+	// before this read would otherwise be overwritten.
+	if body != nil && expectedBody != nil && prior.Description != *expectedBody {
+		return platform.MergeRequest{}, &platform.Error{Code: platform.ErrCodeStaleState, Provider: c.Platform(), PlatformHost: c.host}
 	}
 	if title != nil {
 		prior.Title = *title

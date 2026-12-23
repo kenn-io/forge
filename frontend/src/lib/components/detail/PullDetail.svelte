@@ -896,7 +896,7 @@
       }
       if (!editingBody && storedBody !== undefined) {
         bodyDraft = storedBody;
-        bodyBase = readPRDraft(prDraftKey(mutationRef, number, "body-base")) ?? "";
+        bodyBase = readPRDraft(prDraftKey(mutationRef, number, "body-base"));
         editingBody = true;
       }
     });
@@ -1015,7 +1015,8 @@
   let bodyDraft = $state("");
   let savingBody = $state(false);
   // The description the editor's text started from, kept with the draft.
-  let bodyBase = $state("");
+  // Unknown for a draft stored without one, which cannot be saved.
+  let bodyBase = $state<string | undefined>();
 
   function startEditBody(): void {
     if (stalePR || contentGate.unavailable || bodySending) return;
@@ -1024,7 +1025,7 @@
     if (!mr) return;
     const stored = readPRDraft(prDraftKey(mutationRef, number, "body"));
     bodyDraft = stored ?? mr.Body;
-    bodyBase = stored === undefined ? mr.Body : (readPRDraft(prDraftKey(mutationRef, number, "body-base")) ?? "");
+    bodyBase = stored === undefined ? mr.Body : readPRDraft(prDraftKey(mutationRef, number, "body-base"));
     editingBody = true;
   }
 
@@ -1043,12 +1044,14 @@
       cancelEditBody();
       return;
     }
+    const expectedBody = bodyBase;
+    if (expectedBody === undefined) return;
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
     const baseKey = prDraftKey(mutationRef, number, "body-base");
     savingBody = true;
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
-      detailStore.updatePRContent(routeRef, number, { body: bodyDraft, expected_body: bodyBase }, {
+      detailStore.updatePRContent(routeRef, number, { body: bodyDraft, expected_body: expectedBody }, {
         onSuccess: () => {
           resolve();
           if (readPRDraft(key) === undefined) takePRDraft(baseKey);
@@ -4117,7 +4120,7 @@
               class="body-edit-textarea"
               bind:value={bodyDraft}
               oninput={(event) => {
-                writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
+                if (bodyBase !== undefined) writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
                 writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value);
               }}
               onkeydown={onBodyKeydown}
@@ -4126,7 +4129,10 @@
             ></textarea>
             {#if !savingBody && bodyBase !== pr.Body}
               <span class="action-error" role="status">
-                The description changed since you started editing. Copy your text, then Cancel to see the latest version.
+                {bodyBase === undefined
+                  ? "This unsent draft is from an earlier version of Forge and can't be saved."
+                  : "The description changed since you started editing."}
+                Copy your text, then Cancel to see the latest version.
               </span>
             {/if}
             <div class="body-edit-actions">

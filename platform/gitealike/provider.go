@@ -841,6 +841,7 @@ func (p *Provider) EditMergeRequestContent(
 	number int,
 	title *string,
 	body *string,
+	_ *string,
 ) (platform.MergeRequest, error) {
 	transport, err := p.mutationTransport("state_mutation")
 	if err != nil {

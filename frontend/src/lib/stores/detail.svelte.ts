@@ -2109,6 +2109,19 @@ export function createDetailStore(opts: DetailStoreOptions) {
       ? { ...requestedRef, repositoryKey: repositoryKeyFromWire(visibleDetail.repo) }
       : requestedRef;
     if (requireVisible && visibleDetail === null) return undefined;
+    // An edit made over unsaved ticks started from what those ticks started from:
+    // the provider never had the ticked text if their save is dropped or fails.
+    const sentBase =
+      base ??
+      (unsavedLocalBody !== null &&
+      unsavedLocalBody.body === fields.expected_body &&
+      sameRepositoryKey(unsavedLocalBody.repositoryKey, ref.repositoryKey) &&
+      sameBodyTarget(unsavedLocalBody.provider, unsavedLocalBody.platformHost, ref.provider, ref.platformHost) &&
+      unsavedLocalBody.owner === ref.owner &&
+      unsavedLocalBody.name === ref.name &&
+      unsavedLocalBody.number === number
+        ? unsavedLocalBody.base
+        : undefined);
     const baseline: PRContentProjection = {
       ...(fields.title !== undefined && { title: visibleDetail?.merge_request.Title ?? fields.title }),
       ...(fields.body !== undefined && { body: visibleDetail?.merge_request.Body ?? fields.body }),
@@ -2150,7 +2163,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       mutationTick = nextWorkspaceLifecycleTick();
       const commit = Effect.suspend(() => {
         const envelopeTick = nextWorkspaceLifecycleTick();
-        const request = base === undefined ? fields : { ...fields, expected_body: base.body };
+        const request = sentBase === undefined ? fields : { ...fields, expected_body: sentBase.body };
         return executeGeneratedApiRequest("PATCH pull request content", (client, signal) =>
           providerUsesHostRoute(ref)
             ? client.PullRequestsService.editPrContentOnHost(
@@ -2166,7 +2179,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
           Effect.tap((response) =>
             Effect.sync(() => {
               confirmedDetail = { detail: response, envelopeTick };
-              if (base !== undefined) base.body = response.merge_request.Body;
+              if (sentBase !== undefined) sentBase.body = response.merge_request.Body;
               if (
                 fields.body !== undefined &&
                 unsavedLocalBody !== null &&
@@ -2204,7 +2217,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
           // The refused edit must not stay on screen over the latest text.
           Effect.tap(() =>
             Effect.sync(() => {
-              if (base !== undefined && unsavedLocalBody?.base === base) unsavedLocalBody = null;
+              if (sentBase !== undefined && unsavedLocalBody?.base === sentBase) unsavedLocalBody = null;
             }),
           ),
           Effect.tap((response) =>
@@ -2317,13 +2330,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to update pull request");
-        // The open description editor explains this refusal itself.
-        const editorExplains =
-          failure._tag === "MutationNeedsReview" &&
-          fields.expected_body !== undefined &&
-          isDetailShowingRef(update.ref) &&
-          detail?.merge_request.Body !== fields.expected_body;
-        if (!editorExplains) showFlash(message, { tone: "danger" });
+        showFlash(message, { tone: "danger" });
         invokeMutationFailure(callbacks.onFailure, message);
       },
     });

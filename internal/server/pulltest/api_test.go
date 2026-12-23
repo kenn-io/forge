@@ -3882,11 +3882,13 @@ func TestAPIEditPRBodyExpectedBody(t *testing.T) {
 		provider string
 		expected string
 		status   int
+		writeErr error
 	}{
-		{"provider changed", "/api/v1/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict},
-		{"provider changed, host route", "/api/v1/host/github.com/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict},
-		{"unchanged", "/api/v1/pulls/gh/acme/widget/1", teammate, teammate, http.StatusOK},
-		{"started empty", "/api/v1/pulls/gh/acme/widget/1", "", "", http.StatusOK},
+		{"provider changed", "/api/v1/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict, nil},
+		{"provider changed, host route", "/api/v1/host/github.com/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict, nil},
+		{"unchanged", "/api/v1/pulls/gh/acme/widget/1", teammate, teammate, http.StatusOK, nil},
+		{"started empty", "/api/v1/pulls/gh/acme/widget/1", "", "", http.StatusOK, nil},
+		{"write refused as stale", "/api/v1/pulls/gh/acme/widget/1", teammate, teammate, http.StatusConflict, platform.ErrStaleState},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -3899,6 +3901,9 @@ func TestAPIEditPRBodyExpectedBody(t *testing.T) {
 				EditPullRequestFn: func(
 					_ context.Context, _, _ string, _ int, opts platformgithub.EditPullRequestOpts,
 				) (*gh.PullRequest, error) {
+					if tt.writeErr != nil {
+						return nil, tt.writeErr
+					}
 					writes.Add(1)
 					return &gh.PullRequest{Body: opts.Body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
 				},
@@ -3920,6 +3925,7 @@ func TestAPIEditPRBodyExpectedBody(t *testing.T) {
 			problem := serverfake.DecodeProblem(t, rr.Result())
 			require.Equal(httpapi.CodeConflict, problem.Code)
 			require.Equal("stale_state", problem.Details["reason"])
+			require.Contains(problem.Detail, "The description changed")
 			require.Zero(writes.Load())
 			require.Equal("test body", mr.Body)
 		})

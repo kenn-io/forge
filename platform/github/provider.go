@@ -1724,6 +1724,7 @@ func (p *Provider) EditMergeRequestContent(
 	number int,
 	title *string,
 	body *string,
+	_ *string,
 ) (platform.MergeRequest, error) {
 	pr, err := p.client.EditPullRequest(
 		ctx, ref.Owner, ref.Name, number, EditPullRequestOpts{Title: title, Body: body},

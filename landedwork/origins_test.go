@@ -16,6 +16,7 @@ func TestDirectPushAfterBoundedGap(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []string{"bounded", "unknown terminal", "incomplete inventory"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f, candidates := twoLandings(t)
 			before := f.head
 			f.head = f.repo.CommitFile("direct", "direct\n", "direct")
@@ -117,6 +118,7 @@ func TestDirectPushMissingObjects(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"base", "source", "terminal"} {
 		t.Run(target, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			f.repo.Run("commit-graph", "write", "--reachable")
 			ctx, p := f.prepare(t)
@@ -148,6 +150,7 @@ func TestIntegratedMerges(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []string{"nested", "reverse", "partial inner", "rejected outer", "unsupported inner"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			inner := f.head
 			f.repo.Checkout("-b", "integration", f.base)
@@ -275,6 +278,7 @@ func TestTerminalOutsideInterval(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []string{"other branch", "rewritten away", "far after head", "inside range", "range cut back", "source kept", "missing terminal", "incomplete source", "missing source head"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			f.head = ""
 			r := f.repo

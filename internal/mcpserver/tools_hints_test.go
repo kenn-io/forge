@@ -31,6 +31,7 @@ func TestCandidateHintsRecoverExcludedItems(t *testing.T) {
 		{name: "open PR suppresses excluded draft hint", kind: "pr", state: "open", separate: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			backend := &fakeBackend{
 				listActivityFn: func(context.Context, ActivityQuery) (ActivityPage, error) {
@@ -123,6 +124,7 @@ func TestSearchHintsExplainEmptyResults(t *testing.T) {
 		{name: "nonempty", query: "retry budget", found: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			var queries []ItemListQuery
 			checkQuery := func(q ItemListQuery) error {
@@ -218,6 +220,7 @@ func TestLimitHintsReportEveryLoweredLimit(t *testing.T) {
 		{"kenn_forge_list_pull_contexts", 100, map[string]any{"repo": repoFilterInput{Provider: "github", PlatformRepoID: 1001, Owner: "acme", Name: "widget"}}},
 	} {
 		t.Run(tt.tool, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			client := connectMCPTestSession(t, newMCPTestServer(t, &fakeBackend{}))
 			for _, limit := range []int{0, tt.maximum, 500} {
@@ -236,7 +239,6 @@ func TestLimitHintsReportEveryLoweredLimit(t *testing.T) {
 }
 
 func TestEventLimitHintsReportOnlyRequestedEvents(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"pr", "issue"} {
 		t.Run(kind, func(t *testing.T) {
 			for _, include := range []bool{true, false} {

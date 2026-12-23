@@ -94,7 +94,6 @@ func contentLanding(f fixture) landedwork.Landing {
 }
 
 func TestStackedSquashProvedByContent(t *testing.T) {
-	t.Parallel()
 	for _, method := range []string{"squash", ""} {
 		for _, tc := range []struct {
 			name         string
@@ -132,7 +131,6 @@ func TestStackedSquashProvedByContent(t *testing.T) {
 }
 
 func TestPushAfterMergeSquashProvedByContent(t *testing.T) {
-	t.Parallel()
 	for _, method := range []string{"squash", ""} {
 		for _, tc := range []struct {
 			name   string
@@ -169,7 +167,6 @@ func TestPushAfterMergeSquashProvedByContent(t *testing.T) {
 // the files of the whole branch, but it is the last commit of a rebase whose
 // first commit replays the omitted one, so it is not credited as a squash.
 func TestRebaseOfOmittedCommitIsNotContentSquash(t *testing.T) {
-	t.Parallel()
 	r := gittest.NewRepo(t, gittest.Options{Dir: gitfixture.ScratchDir(t), InitArgs: []string{"init", "-b", "main"}, ConfigureUser: true})
 	r.Runner = gitsafe.Runner()
 	r.CommitFile("work.txt", "start\n", "base")
@@ -210,6 +207,7 @@ func TestSquashAfterStackUpdate(t *testing.T) {
 		{name: "unrelated landing edit", extra: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := gittest.NewRepo(t, gittest.Options{Dir: gitfixture.ScratchDir(t), InitArgs: []string{"init", "-b", "main"}, ConfigureUser: true})
 			r.Runner = gitsafe.Runner()
 			r.CommitFile("shared.txt", "start\n", "base")

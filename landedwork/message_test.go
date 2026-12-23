@@ -115,6 +115,7 @@ func TestParseIdentity(t *testing.T) {
 		"Person A <a@example.com":       {},
 	} {
 		t.Run(value, func(t *testing.T) {
+			t.Parallel()
 			name, email, ok := landedwork.ParseIdentity(value)
 			assert.Equal(t, want.ok, ok)
 			assert.Equal(t, want.name, name)

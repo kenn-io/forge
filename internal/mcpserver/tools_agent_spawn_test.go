@@ -492,7 +492,6 @@ func TestSpawnWorkspaceWithAgentReportsWorkspaceError(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentCreatesIssueAndAdHocWorkspaces(t *testing.T) {
-	t.Parallel()
 	t.Run("issue", func(t *testing.T) {
 		backend := successfulSpawnBackend("ws-issue", "runtime-issue", "coding-issue")
 		backend.getIssueFn = func(context.Context, ItemIdentity) (IssueDetail, error) {
@@ -591,7 +590,6 @@ func TestSpawnWorkspaceWithAgentRejectsKataReferenceInput(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentRejectsIncompleteKataSource(t *testing.T) {
-	t.Parallel()
 	s := newMCPTestServer(t, successfulSpawnBackend("ws", "rt", "cs"))
 	validRepo := repoFilterInput{Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widgets"}
 	for name, tc := range map[string]struct {

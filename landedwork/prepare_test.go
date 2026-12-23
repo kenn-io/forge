@@ -19,6 +19,7 @@ func TestPrepareIncludesSideAncestry(t *testing.T) {
 	t.Parallel()
 	for _, squash := range []bool{false, true} {
 		t.Run(map[bool]string{false: "merge", true: "squash"}[squash], func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, squash)
 			_, p := f.prepare(t)
 			q := p.Query()
@@ -47,6 +48,7 @@ func TestAnalyzeMissingBoundaryAfterPreparation(t *testing.T) {
 		{"merge", "commit-graph"},
 	} {
 		t.Run(tc.method+"/"+tc.mode, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, tc.method == "squash")
 			if tc.mode == "commit-graph" {
 				f.repo.Run("commit-graph", "write", "--reachable")
@@ -75,6 +77,7 @@ func TestAnalyzeCachedMissingSourceOrTerminal(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"source", "terminal"} {
 		t.Run(target, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			f.repo.Run("commit-graph", "write", "--reachable")
 			ctx, p := f.prepare(t)
@@ -151,6 +154,7 @@ func TestPrepareGraphGaps(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"missing", "divergent", "side-base", "budget", "records", "bytes"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			bounds, limits := f.bounds(), fixtureLimits()
 			reason := "base_not_first_parent"

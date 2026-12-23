@@ -37,6 +37,7 @@ func TestSquashRequiresSourceChain(t *testing.T) {
 		{"empty ID", "source_invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			f.repo.Checkout("topic")
 			last := f.repo.CommitFile("extra", "extra\n", "last source")

@@ -32,6 +32,7 @@ func TestAnalyzeMixedCoverage(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"complete", "unresolved", "unattributed"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, candidates := twoLandings(t)
 			ctx, p := f.prepare(t)
 			e := fixtureEvidence(f, p, "merge")
@@ -95,6 +96,7 @@ func TestAnalyzeQueryBinding(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"repository", "pin", "commits", "coverage", "candidate identity"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			ctx, p := f.prepare(t)
 			e := fixtureEvidence(f, p, "merge")

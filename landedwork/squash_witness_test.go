@@ -64,7 +64,6 @@ func independentOverlap(t *testing.T) fixture {
 }
 
 func TestSquashWithEditsAlreadyOnTarget(t *testing.T) {
-	t.Parallel()
 	shapes := map[string]func(t *testing.T) fixture{
 		"independent overlap": independentOverlap,
 		// A one-commit source owns only the squash commit under every method.
@@ -131,6 +130,7 @@ func TestSquashAfterRebaseShapedTargetRemainsUnresolved(t *testing.T) {
 	t.Parallel()
 	for _, method := range []string{"squash", ""} {
 		t.Run(map[string]string{"squash": "squash", "": "automatic"}[method], func(t *testing.T) {
+			t.Parallel()
 			r, start := newOverlapRepo(t)
 			f := fixture{repo: r}
 			r.Checkout("-b", "topic", start)

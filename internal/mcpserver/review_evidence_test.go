@@ -51,7 +51,6 @@ func TestItemReviewEvidence(t *testing.T) {
 }
 
 func TestItemReviewEvidenceCoverage(t *testing.T) {
-	t.Parallel()
 	head := strings.Repeat("b", 40)
 	a := DetailEvent{EventType: "review_comment", ReviewThread: &ReviewThread{ID: "1", DiffHeadSHA: head}}
 	b := DetailEvent{EventType: "review_comment", ReviewThread: &ReviewThread{ID: "1", DiffHeadSHA: head, Resolved: true}}

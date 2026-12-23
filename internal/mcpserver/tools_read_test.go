@@ -84,6 +84,7 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := tt.filter.normalize("repo.")
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
@@ -288,6 +289,7 @@ func TestSearchItemsAsksForTheExactPullStateInOneRequest(t *testing.T) {
 	t.Parallel()
 	for state, listState := range map[string]string{"merged": "merged", "closed": "closed_unmerged"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			var queries []ItemListQuery

@@ -16,6 +16,7 @@ func TestListPullContextsReadsPagesWithoutPerPullCalls(t *testing.T) {
 	t.Parallel()
 	for _, provider := range []string{"github", "gitlab", "forgejo", "gitea"} {
 		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			repo := testRepository()
@@ -130,6 +131,7 @@ func TestListPullContextsRequiresRepositoryAndBoundsPages(t *testing.T) {
 		{name: "capped page", input: listPullContextsInput{Repo: repoFilterInput{Provider: "github", PlatformRepoID: 1001, Owner: "acme", Name: "widget"}, Limit: 1000}, wantLimit: 101},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var gotLimit int
 			backend := &fakeBackend{listPullsFn: func(_ context.Context, query ItemListQuery) ([]Pull, error) {
 				gotLimit = query.Limit
@@ -165,6 +167,7 @@ func TestListPullContextsReportsMoreEvents(t *testing.T) {
 		{name: "not requested", count: 6, limit: 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			pull := Pull{Number: 42, Repository: testRepository()}
@@ -198,7 +201,6 @@ func TestListPullContextsReportsMoreEvents(t *testing.T) {
 }
 
 func TestListPullContextsCheckPageSize(t *testing.T) {
-	t.Parallel()
 	pulls := make([]Pull, 25)
 	fullChecks := make([][]contextCheck, 25)
 	for i := range pulls {
@@ -301,6 +303,7 @@ func TestListPullContextsCheckSelection(t *testing.T) {
 		{status: "in_progress", keep: true},
 	} {
 		t.Run(tc.status+"/"+tc.conclusion, func(t *testing.T) {
+			t.Parallel()
 			pull := Pull{Number: 1, Repository: testRepository(), Checks: []Check{{Name: "unit", Status: tc.status, Conclusion: tc.conclusion}}}
 			backend := &fakeBackend{listPullsFn: func(context.Context, ItemListQuery) ([]Pull, error) { return []Pull{pull}, nil }}
 			out, err := newMCPTestServer(t, backend).listPullContexts(t.Context(), listPullContextsInput{

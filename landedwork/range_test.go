@@ -11,7 +11,6 @@ import (
 )
 
 func TestRebaseFileChanges(t *testing.T) {
-	t.Parallel()
 	for _, method := range []string{"rebase", "squash", "automatic"} {
 		for _, tc := range []struct {
 			name, path, old, source, replay string
@@ -74,7 +73,6 @@ func TestRebaseFileChanges(t *testing.T) {
 }
 
 func TestRebaseOldSideNewline(t *testing.T) {
-	t.Parallel()
 	for _, method := range []string{"rebase", "squash", "automatic"} {
 		for _, tc := range []struct {
 			name, sourceOld, replayOld string
@@ -198,6 +196,7 @@ func TestRebase(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []string{"offset", "changed bytes", "whitespace", "newline", "empty", "binary"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			f.repo.Checkout("-b", "replay", f.base)
 			f.base = f.repo.CommitFile("other.txt", "unrelated\n", "advance")
@@ -259,6 +258,7 @@ func TestFastForward(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []string{"complete", "disabled", "reordered", "partial", "missing method", "missing terminal", "crosses base", "merge member"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			f.head = f.source[1]
 			if variant == "crosses base" {

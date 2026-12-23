@@ -28,7 +28,6 @@ func TestCommitStreamStopsBeforeRetainingOverBudgetRecord(t *testing.T) {
 }
 
 func TestResultOwnershipBudget(t *testing.T) {
-	t.Parallel()
 	// One landing plus two labels and three retained commit-list entries.
 	r := Result{Landings: []Landing{{
 		CandidateID: "7", Before: "a", Terminal: "b",

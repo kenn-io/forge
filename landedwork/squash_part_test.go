@@ -11,7 +11,6 @@ import (
 )
 
 func TestSquashOfPartOfListedSource(t *testing.T) {
-	t.Parallel()
 	for _, method := range []string{"squash", "automatic"} {
 		for _, mode := range []string{"target context", "declared context", "raced push", "context and raced push", "different tree"} {
 			t.Run(method+"/"+mode, func(t *testing.T) {
@@ -98,6 +97,7 @@ func TestRebaseOfPartOfListedSourceIsNotASquash(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"cancelling", "reapplied"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			r := f.repo
 			r.Checkout("-b", "source", f.base)
@@ -148,6 +148,7 @@ func TestFastForwardOfPartOfListedSourceKeepsItsCommits(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"inside interval", "crosses base"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			r := f.repo
 			r.Checkout("-b", "source", f.base)

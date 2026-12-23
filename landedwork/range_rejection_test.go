@@ -14,6 +14,7 @@ func TestRebaseMismatchOutweighsAmbiguousPair(t *testing.T) {
 	t.Parallel()
 	for _, ambiguousFirst := range []bool{true, false} {
 		t.Run(map[bool]string{true: "first", false: "last"}[ambiguousFirst], func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			f := buildFixture(t, true)
@@ -51,6 +52,7 @@ func TestRebaseOneSidedEmptyIsMismatch(t *testing.T) {
 	t.Parallel()
 	for _, emptySource := range []bool{false, true} {
 		t.Run(map[bool]string{true: "source", false: "target"}[emptySource], func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			f := buildFixture(t, true)

@@ -65,7 +65,6 @@ func TestPutWorklistForwardsTypedInputWithACPWorkspaceOverHTTP(t *testing.T) {
 }
 
 func TestPutWorklistRejectsInvalidInputWithFieldDetails(t *testing.T) {
-	t.Parallel()
 	calls := 0
 	s := newMCPTestServer(t, &fakeBackend{putWorklistFn: func(context.Context, WorklistPut) (WorklistPutResult, error) {
 		calls++
@@ -265,7 +264,6 @@ func TestClearWorklistMarksForwardsToBackend(t *testing.T) {
 }
 
 func TestImportWorklistAcceptsEveryLinkFormAndRejectsOtherLinks(t *testing.T) {
-	t.Parallel()
 	var fragments []string
 	s := newMCPTestServer(t, &fakeBackend{importWorklistFn: func(_ context.Context, fragment string) (WorklistImportResult, error) {
 		fragments = append(fragments, fragment)

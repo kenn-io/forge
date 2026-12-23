@@ -14,6 +14,7 @@ func TestAutomaticSingleParent(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"squash", "replay", "rebase", "fast forward", "ambiguous", "crosses base", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			proofs, spine := []string{"squash"}, []string{f.head}
 			reason := ""
@@ -83,6 +84,7 @@ func TestAutomaticEarlierHistory(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"disproved", "missing", "missing boundary", "bounded mismatch", "budget", "shallow"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			f := buildFixture(t, true)
 			f.repo.Checkout("topic")
@@ -191,6 +193,7 @@ func TestAutomaticRangeThroughEarlierCommit(t *testing.T) {
 	t.Parallel()
 	for _, variant := range []string{"declared in interval", "before interval"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			r := f.repo
 			// Repeated lines leave no unique insertion context, so the

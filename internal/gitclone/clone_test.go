@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1537,6 +1538,7 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 				require.NoError(t, os.Chtimes(lock, old, old))
 			}
 			live, activeLock := tc.start(t, ctx, clone, lock)
+			inspectOnlyProcess(t, live.pid)
 			if !tc.lockBeforeStart && !tc.lockCreatedByProcess {
 				require.NoError(t, os.WriteFile(lock, nil, 0o644))
 			}
@@ -1553,6 +1555,19 @@ func TestIntegrationRecoveryWithLiveGitProcess(t *testing.T) {
 			live.release()
 			require.NoError(t, live.wait())
 		})
+	}
+}
+
+// inspectOnlyProcess hides every other process on the machine from lock
+// recovery. Recovery keeps a lock when it cannot identify a running Git
+// process, and other tests run Git at the same time.
+func inspectOnlyProcess(t *testing.T, pid int32) {
+	t.Helper()
+	list := listProcesses
+	t.Cleanup(func() { listProcesses = list })
+	listProcesses = func(ctx context.Context) ([]int32, error) {
+		pids, err := list(ctx)
+		return slices.DeleteFunc(pids, func(other int32) bool { return other != pid }), err
 	}
 }
 

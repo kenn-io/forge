@@ -30,13 +30,12 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		return nil
 	}
 	if consumed, changed := a.antigravityStepsLocked(u); consumed {
-		if changed {
-			a.changedLocked()
+		if !changed {
+			a.mu.Unlock()
+			return nil
 		}
-		a.mu.Unlock()
-		if changed {
-			_ = a.persist()
-		}
+		a.changedLocked()
+		a.saveAndUnlock()
 		return nil
 	}
 	switch {
@@ -50,11 +49,11 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 	case u.AvailableCommandsUpdate != nil:
 		a.state.Commands = acpCommands(u.AvailableCommandsUpdate.AvailableCommands)
 	case u.SessionInfoUpdate != nil:
-		persist := a.threadStatusLocked(u.SessionInfoUpdate.Meta)
-		a.mu.Unlock()
-		if persist {
-			_ = a.persist()
+		if !a.threadStatusLocked(u.SessionInfoUpdate.Meta) {
+			a.mu.Unlock()
+			return nil
 		}
+		a.saveAndUnlock()
 		return nil
 	case u.AgentMessageChunk != nil:
 		if !a.appendContentLocked("assistant", u.AgentMessageChunk.Content, deref(u.AgentMessageChunk.MessageId)) {
@@ -106,14 +105,7 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		return nil
 	}
 	a.changedLocked()
-	if update := u.ToolCallUpdate; update != nil && update.Status == nil && update.Meta["terminal_exit"] == nil &&
-		(update.Meta["terminal_output_delta"] != nil || update.Meta["terminal_output"] != nil) &&
-		a.queueOutputSaveLocked() {
-		a.mu.Unlock()
-		return nil
-	}
-	a.mu.Unlock()
-	_ = a.persist()
+	a.saveAndUnlock()
 	return nil
 }
 

@@ -196,23 +196,23 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 
 // Never include provider text in the response or log. Both can outlive the token.
 func accountLookupError(err error) error {
-	message := "Forge couldn’t verify the token. Check the host and token, then try again."
+	message := "Forge could not verify the token. Check the host and token, then try again."
 	switch classifyProviderStartFailure(err, time.Now()).reason {
 	case providerUnauthorized:
-		message = "Bad credentials (401). Check that the token is correct and hasn’t expired."
+		message = "The provider rejected the token (401). Check that it is correct and has not expired."
 	case providerForbidden:
-		message = "Access denied (403). Check the token’s permissions."
+		message = "The provider denied access (403). Check the token's permissions."
 		if response, ok := errors.AsType[*gh.ErrorResponse](err); ok && response.Response != nil &&
 			(strings.HasPrefix(response.Response.Header.Get("X-GitHub-SSO"), "required") ||
 				strings.Contains(response.Message, "SAML enforcement")) {
 			message = "Your organization requires SAML single sign-on (403). Authorize this token for the organization on GitHub."
 		}
 	case providerRateLimited:
-		message = "Rate limit exceeded. Try again later."
+		message = "The provider's rate limit was exceeded. Try again later."
 	case providerServerError:
 		message = "The provider returned a server error. Try again later."
 	case providerUnreachable:
-		message = "Forge couldn’t reach the provider. Check the host and your network connection."
+		message = "Forge could not reach the provider. Check the host and your network connection."
 	}
 	slog.Warn("account validation failed", "reason", message)
 	return httpapi.BadRequest(httpapi.CodeBadRequest, message, nil)

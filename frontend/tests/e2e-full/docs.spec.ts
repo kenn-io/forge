@@ -36,7 +36,18 @@ async function createTallAnchorDocsFixture(h1: string): Promise<string> {
   const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).flatMap((p) => [p, ""]);
   await writeFile(
     path.join(dir, "README.md"),
-    [`# ${h1}`, "", ...filler, "## Architecture", "", "Architecture section body.", ""].join("\n"),
+    [
+      `# ${h1}`,
+      "",
+      ...filler.slice(0, 80),
+      "## Middle",
+      "",
+      ...filler.slice(80),
+      "## Architecture",
+      "",
+      "Architecture section body.",
+      "",
+    ].join("\n"),
   );
   return dir;
 }
@@ -198,9 +209,19 @@ test.describe("docs workspace", () => {
       const outline = page.getByRole("complementary", { name: "Document outline" });
       await outline.getByRole("button", { name: "Architecture" }).click();
       await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
-      await expect(outline.locator(".active")).toHaveText("Architecture");
-      await page.locator(".doc-scroll").evaluate((el) => el.scrollTo(0, 0));
-      await expect(outline.locator(".active")).toHaveText("Alpha Home");
+      // Let the jump's scroll event run before checking the selection survives it.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const active = outline.locator(".active");
+      await expect(active).toHaveText("Architecture");
+      const scroller = page.locator(".doc-scroll");
+      await scroller.evaluate((el) => el.scrollTo(0, 0));
+      await expect(active).toHaveText("Alpha Home");
+      // One jump to the end carries "Middle" past the top without it ever being there.
+      await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      await expect(active).toHaveText("Middle");
+      // Scrolling back into the first section highlights it again.
+      await scroller.evaluate((el) => el.scrollTo(0, 100));
+      await expect(active).toHaveText("Alpha Home");
     } finally {
       await server.stop();
     }

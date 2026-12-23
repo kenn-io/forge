@@ -6,7 +6,6 @@
   import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
   import { renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import { observeIntersections } from "../../browser/observers.js";
 
   const runtime = getAppRuntime();
 
@@ -53,40 +52,32 @@
   let html = $derived(renderDocsMarkdown(source, options));
   // Heading scan runs over the rendered HTML string, not the DOM, so the
   // outline is in sync with what's about to be rendered without waiting
-  // for a paint or microtask. IntersectionObserver still attaches once
-  // the container is live (see effect below).
+  // for a paint or microtask. The scroll listener attaches once the
+  // container is live (see effect below).
   let headings: HeadingEntry[] = $derived(extractHeadings(html));
 
   $effect(() => {
     void html;
-    if (!container) return;
+    const scroller = container?.parentElement;
+    if (!container || !scroller) return;
     anchorScrollTop = undefined;
-    onState?.({ headings, activeId: headings[0]?.id ?? null });
-    if (typeof IntersectionObserver === "undefined") return;
-    const headingElements = container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6");
-    const execution = untrack(() =>
-      runtime.runCommand(
-        Effect.scoped(
-          observeIntersections(
-            headingElements,
-            (entries) => {
-              // A jump near the end can put an earlier heading in the observer band.
-              // Keep the selected heading until the document moves again.
-              if (anchorScrollTop !== undefined && container?.parentElement?.scrollTop === anchorScrollTop) return;
-              anchorScrollTop = undefined;
-              for (const entry of entries) {
-                if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
-                onState?.({ headings, activeId: entry.target.id });
-                return;
-              }
-            },
-            { rootMargin: "0px 0px -75% 0px", threshold: 0 },
-          ).pipe(Effect.andThen(Effect.never)),
-        ),
-        { operation: "observe document headings", safeContext: {}, onFailure: () => {} },
-      ),
-    );
-    return execution.interrupt;
+    const elements = Array.from(container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6"));
+    const highlight = () => {
+      // A selected heading near the end stays short of the top, so keep it
+      // highlighted until the document moves again.
+      if (scroller.scrollTop === anchorScrollTop) return;
+      anchorScrollTop = undefined;
+      // The first heading in the top quarter, else the one whose section fills it.
+      const { top } = scroller.getBoundingClientRect();
+      let index = elements.findIndex((el) => el.getBoundingClientRect().bottom >= top);
+      if (index === -1) index = elements.length;
+      const found = elements[index]?.getBoundingClientRect().top;
+      if (found === undefined || found >= top + scroller.clientHeight / 4) index -= 1;
+      onState?.({ headings, activeId: elements[Math.max(index, 0)]?.id ?? null });
+    };
+    highlight();
+    scroller.addEventListener("scroll", highlight, { passive: true });
+    return () => scroller.removeEventListener("scroll", highlight);
   });
 
   $effect(() => {

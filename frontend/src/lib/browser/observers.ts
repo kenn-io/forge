@@ -76,21 +76,3 @@ export const observeIntersection = Effect.fn("Observers.intersection")(function*
     (observer) => Effect.sync(() => observer.disconnect()),
   );
 });
-
-export const observeIntersections = Effect.fn("Observers.intersections")(function* (
-  targets: Iterable<Element>,
-  callback: IntersectionObserverCallback,
-  options?: IntersectionObserverInit,
-) {
-  const factories = yield* BrowserObservers;
-  return yield* Effect.acquireRelease(
-    Effect.sync(() => factories.intersection(callback, options)).pipe(
-      Effect.tap((observer) =>
-        Effect.sync(() => {
-          for (const target of targets) observer.observe(target);
-        }),
-      ),
-    ),
-    (observer) => Effect.sync(() => observer.disconnect()),
-  );
-});

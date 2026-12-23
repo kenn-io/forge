@@ -116,6 +116,28 @@ afterEach(() => {
 });
 
 describe("docs drafts (browser)", () => {
+  it("warns before leaving only while edits are unsaved or saving", async () => {
+    const { api, pending } = holdWrites(createBackend());
+    const canLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    await editNotesReadme(api);
+    expect(canLeave()).toBe(true);
+
+    await type("A");
+    expect(canLeave()).toBe(false);
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    // Returning to the original text still leaves a write in flight.
+    await type("{Backspace}");
+    expect(canLeave()).toBe(false);
+    pending[0]!.resolve();
+    await expect.element(button("Save")).toBeEnabled();
+    expect(canLeave()).toBe(false);
+
+    await type("A");
+    await expect.element(button("Save")).toBeDisabled();
+    expect(canLeave()).toBe(true);
+  });
+
   it("keeps text typed during a save and writes it with the next save", async () => {
     const backend = createBackend();
     const { api, pending } = holdWrites(backend);

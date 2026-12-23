@@ -204,6 +204,16 @@
   // when a write's outcome is unknown, which no draft matches. A buffer
   // whose save is still running counts as unsaved.
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
+
+  $effect(() => {
+    if (!editorDirty) return;
+    function warnBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+    }
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  });
+
   // An open edit stays on screen under its own file wherever the route goes.
   let shown = $derived(editing && editTarget ? editTarget : route);
 

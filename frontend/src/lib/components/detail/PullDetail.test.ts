@@ -6822,6 +6822,24 @@ describe("PullDetail saves with a draft from another tab", () => {
     },
   );
 
+  it.each(["title", "body"] as const)(
+    "reopens the other tab's %s after returning to a pending save that succeeds",
+    async (field) => {
+      const first = editPR(field);
+      await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(first.editor(), { target: { value: "Mine" } });
+      writePRDraft(first.key, "Theirs");
+      await first.save();
+      first.unmount();
+
+      const next = editPR(field);
+      expect(next.editor()).toBeNull();
+      first.succeed();
+
+      await waitFor(() => expect(next.editor()?.value).toBe("Theirs"));
+    },
+  );
+
   it.each(["title", "body"] as const)("shows both %s edits in the open editor", async (field) => {
     const { container, key, editor, save, fail } = editPR(field);
 

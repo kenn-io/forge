@@ -892,23 +892,19 @@
   $effect(() => {
     const key = titleDraftKey;
     const stored = storedTitle;
-    untrack(() => {
-      if (!editingTitle && stored !== undefined && !isSendingPRDraft(key)) {
-        titleDraft = stored;
-        editingTitle = true;
-      }
-    });
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key)) return;
+    titleDraft = stored;
+    editingTitle = true;
   });
 
   $effect(() => {
     const key = bodyDraftKey;
     const stored = storedBody;
-    untrack(() => {
-      if (!editingBody && stored !== undefined && !isSendingPRDraft(key)) {
-        bodyDraft = stored;
-        editingBody = true;
-      }
-    });
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key)) return;
+    bodyDraft = stored;
+    editingBody = true;
   });
 
   let copiedBranch = $state<string | null>(null);

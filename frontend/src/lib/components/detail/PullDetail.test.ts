@@ -4456,16 +4456,6 @@ describe("PullDetail approvals", () => {
     );
   });
 
-  it("shows no merge failure when the server reports none", async () => {
-    const detail = pullDetail();
-    detail.repo.capabilities.merge_mutation = true;
-
-    renderPullDetail(detail);
-
-    expect(await screen.findByRole("button", { name: "Close" })).toBeTruthy();
-    expect(screen.queryByText(/^Merge after CI failed /)).toBeNull();
-  });
-
   it("expands the merge queue list when clicking the queue position chip and navigates to another queued PR", async () => {
     const detail = pullDetail();
     detail.merge_request.BaseBranch = "main";

@@ -87,6 +87,10 @@ func RunIsolatedMain(m *testing.M) int {
 // testRootEnv names the RunIsolatedMain directory to helper processes.
 const testRootEnv = "KENN_FORGE_GIT_TEST_ROOT"
 
+// TestRoot returns the RunIsolatedMain directory, which outlives every test in
+// the process. It is empty outside RunIsolatedMain.
+func TestRoot() string { return os.Getenv(testRootEnv) }
+
 func configureGitForTests(root string) error {
 	unsetInheritedGitEnv()
 	if err := PinGoDirectories(); err != nil {

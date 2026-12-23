@@ -117,3 +117,29 @@ for (const [kind, path] of [
     await expect(editor).toHaveText("");
   });
 }
+
+test("saves each edit to a restored issue draft without losing YAML indentation", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/issues/github/acme/widgets/7");
+  const editor = page.locator(".comment-box .comment-editor-input");
+  await expect(editor).toBeEditable();
+  await editor.fill("server:");
+  await editor.press("Shift+Enter");
+  await page.keyboard.insertText("  message: Hello  world");
+  const draft = "server:\n  message: Hello  world";
+  const saved = () =>
+    page.evaluate(() => {
+      const drafts = Object.entries<string>(localStorage);
+      return drafts.find(([key]) => key.startsWith("kenn-forge:comment-draft:"))?.[1];
+    });
+  await expect.poll(saved).toBe(draft);
+
+  await page.reload();
+  await expect(editor).toBeEditable();
+  await editor.focus();
+  await editor.press("Control+End");
+  await page.keyboard.type("!");
+  expect.soft(await saved()).toBe(draft + "!");
+  await page.keyboard.type("?");
+  expect(await saved()).toBe(draft + "!?");
+});

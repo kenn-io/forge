@@ -3,6 +3,7 @@ package kata
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -89,6 +90,9 @@ func (h *Handler) listKataReferences(
 		IssueUIDs: input.IssueUIDs, Limit: input.Limit,
 		OpenOnly: len(input.IssueUIDs) == 0,
 	})
+	if errors.Is(err, errTooManyKataMatches) {
+		return nil, httpapi.Validation("query.q", "Too many Kata issues match, including closed ones. Type more of the title or reference.")
+	}
 	if err != nil {
 		return nil, kataUpstreamProblem("read Kata issue references failed", input.DaemonID)
 	}

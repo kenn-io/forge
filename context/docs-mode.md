@@ -42,6 +42,12 @@ filesystem operations, search, and git pull/publish behavior.
   writes, renames, deletes, search, and blob serving must not escape the
   registered root or traverse ignored content (`internal/docs/folder.go::Registry.resolve`).
 - Writes are atomic, and create and rename never overwrite a destination.
+- A save carries the digest of the bytes the edit started from and is refused
+  with a 409 when the file is missing or differs; it never recreates a file
+  (`internal/docs/folder.go::Registry.WriteFile`). The check and write exclude
+  other Forge file writes, not other programs or a git pull.
+- A refused save keeps the draft and its original digest, so another save is
+  refused too; Cancel loads the current file, if it still exists.
 - Docs mutations keep origin/CSRF checks, and file writes stay JSON-wrapped,
   not raw markdown.
 - Blob responses stay binary rather than being modeled as JSON.

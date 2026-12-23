@@ -69,6 +69,9 @@ type RoutePage =
       tab?: "files";
     }
   | { page: "issues"; selected?: HostedItemRef }
+  // A number that may be a pull request or an issue. It is a page of its own so
+  // that no list or shortcut can select something else while the app looks it up.
+  | ({ page: "item-lookup" } & NumberedItemRef)
   | { page: "settings" }
   | ({
       page: "focus";
@@ -181,6 +184,11 @@ function parseHostProviderNumberedPath(
     return parseProviderNumberedPath(parts, start + 3, platformHost);
   }
   return undefined;
+}
+
+function issueRoute(ref: NumberedItemRef, search: string): RoutePage {
+  const typeUnknown = new URLSearchParams(search).get("type") === "unknown";
+  return typeUnknown ? { page: "item-lookup", ...ref } : { page: "issues", selected: ref };
 }
 
 function splitRepoPath(repoPath: string): { owner: string; name: string } | undefined {
@@ -364,12 +372,7 @@ function parseRoutePage(fullPath: string): RoutePage {
   if (path.startsWith("/issues")) {
     if (path !== "/issues") {
       const selected = parseHostProviderNumberedPath(parts, "issues");
-      if (selected && parts.length === 5) {
-        return {
-          page: "issues",
-          selected,
-        };
-      }
+      if (selected && parts.length === 5) return issueRoute(selected, search);
     }
     return { page: "issues" };
   }
@@ -385,12 +388,7 @@ function parseRoutePage(fullPath: string): RoutePage {
       };
     }
     const issue = parseHostProviderNumberedPath(parts, "issues");
-    if (issue && parts.length === 7) {
-      return {
-        page: "issues",
-        selected: issue,
-      };
-    }
+    if (issue && parts.length === 7) return issueRoute(issue, search);
   }
   if (path === "/project-intake") {
     const sp = new URLSearchParams(search);

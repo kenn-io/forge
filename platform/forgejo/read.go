@@ -218,7 +218,7 @@ func (t *transport) ListPullRequestReviews(
 	if err != nil {
 		return nil, gitealike.Page{}, forgejoHTTPError(resp, err)
 	}
-	return convertReviews(reviews), forgejoPage(resp), nil
+	return convertReviews(reviews), forgejoReviewPage(resp, opts.Page, len(reviews)), nil
 }
 
 func (t *transport) ListPullRequestCommits(
@@ -461,6 +461,14 @@ func forgejoPage(resp *forgejosdk.Response) gitealike.Page {
 		return gitealike.Page{}
 	}
 	return gitealike.Page{Next: resp.NextPage, Last: resp.LastPage}
+}
+
+func forgejoReviewPage(resp *forgejosdk.Response, page, count int) gitealike.Page {
+	result := forgejoPage(resp)
+	if result.Next == 0 && resp != nil && resp.Response != nil {
+		result.Next = gitealike.NextReviewPage(resp.Header, page, count)
+	}
+	return result
 }
 
 func forgejoHTTPError(resp *forgejosdk.Response, err error) error {

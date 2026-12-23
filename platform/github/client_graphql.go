@@ -230,6 +230,7 @@ mutation($pullRequestId: ID!) {
       closedAt
       additions
       deletions
+      changedFiles
       mergeable
       mergeStateStatus
       reviewDecision
@@ -285,6 +286,8 @@ query($threadID: ID!, $cursor: String) {
           pullRequestReview { databaseId fullDatabaseId }
           isMinimized
           minimizedReason
+          state
+          publishedAt
           createdAt
           updatedAt
         }
@@ -335,6 +338,8 @@ type graphQLReviewThreadComment struct {
 	} `json:"pullRequestReview"`
 	IsMinimized     bool      `json:"isMinimized"`
 	MinimizedReason string    `json:"minimizedReason"`
+	State           string    `json:"state"`
+	PublishedAt     time.Time `json:"publishedAt"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }

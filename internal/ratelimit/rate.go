@@ -384,6 +384,14 @@ func (rt *RateTracker) PausedUntil() time.Time {
 	return time.Time{}
 }
 
+// EndPauseForTesting ends the active pause so tests need not wait for its
+// deadline.
+func (rt *RateTracker) EndPauseForTesting() {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.pausedUntil = time.Time{}
+}
+
 // SetResetAtForTesting overrides the reset time for tests that need to exercise
 // window rollover behavior without sleeping.
 func (rt *RateTracker) SetResetAtForTesting(resetAt time.Time) {

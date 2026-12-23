@@ -128,6 +128,7 @@ type Syncer struct {
 	onMRSynced       func(owner, name string, mr *db.MergeRequest)
 	onRelayRefresh   func(context.Context, int64, string, int)
 	onSyncCompleted  func(results []RepoSyncResult)
+	onInitialMRList  func()
 	onRepoSynced     func(results []RepoSyncResult)
 	onSyncFailed     func(source, reason string)
 	syncFailures     map[syncFailureKey]bool // guarded by the run slot

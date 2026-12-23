@@ -157,6 +157,7 @@ func externalWorkspaceOn(
 }
 
 func TestSetupOnExternalWorktreeLeavesTheCheckoutAlone(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	manager, database, ws, root := externalWorkspaceFixture(t)
@@ -178,6 +179,7 @@ func TestSetupOnExternalWorktreeLeavesTheCheckoutAlone(t *testing.T) {
 }
 
 func TestSetupOnExternalWorktreeFailsWhenItMovedBranch(t *testing.T) {
+	t.Parallel()
 	manager, database, ws, root := externalWorkspaceFixture(t)
 	runWorkspaceTestGit(t, root, "checkout", "-b", "feature/other")
 
@@ -189,8 +191,10 @@ func TestSetupOnExternalWorktreeFailsWhenItMovedBranch(t *testing.T) {
 }
 
 func TestDeleteLeavesAnExternalWorktreeAndBranch(t *testing.T) {
+	t.Parallel()
 	for name, force := range map[string]bool{"without force": false, "with force": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			manager, database, ws, root := linkedExternalWorkspaceFixture(t)
@@ -214,6 +218,7 @@ func TestDeleteLeavesAnExternalWorktreeAndBranch(t *testing.T) {
 // Forge did not create an external worktree, so launching an agent in it writes
 // no instruction file and changes no Git exclude.
 func TestPrepareAgentLaunchContextLeavesAnExternalWorktreeAlone(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	manager, _, ws, root := externalWorkspaceFixture(t)
@@ -235,6 +240,7 @@ func TestPrepareAgentLaunchContextLeavesAnExternalWorktreeAlone(t *testing.T) {
 // Forge refuses an agent launch in a workspace whose repository it no longer
 // tracks, and an adopted workspace is no exception.
 func TestPrepareAgentLaunchContextRefusesAnExternalWorktreeOfAnInactiveRepository(t *testing.T) {
+	t.Parallel()
 	manager, database, ws, _ := externalWorkspaceFixture(t)
 	require.NoError(t, manager.Setup(t.Context(), ws))
 	spec, err := database.GetWorkspaceLaunchSpec(t.Context(), ws.ID)
@@ -293,6 +299,7 @@ func TestLinkedWorktreeRoot(t *testing.T) {
 }
 
 func TestLinkedWorktreeRootReportsAFolderItCannotOpen(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs Unix folder permissions that bind the test user")
 	}

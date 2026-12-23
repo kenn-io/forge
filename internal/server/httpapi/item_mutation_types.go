@@ -49,7 +49,8 @@ type UpdateMembershipRequest struct {
 }
 
 // ApplyMembership returns current without the removed names and with the
-// added names appended, keeping current order. same decides name equality.
+// added names appended, keeping current order. same decides name equality. A
+// name comes back once even if current repeats it: two labels can share a name.
 func ApplyMembership(current []string, req UpdateMembershipRequest, same func(a, b string) bool) []string {
 	contains := func(names []string, name string) bool {
 		for _, candidate := range names {
@@ -61,7 +62,7 @@ func ApplyMembership(current []string, req UpdateMembershipRequest, same func(a,
 	}
 	next := make([]string, 0, len(current)+len(req.Add))
 	for _, name := range current {
-		if !contains(req.Remove, name) {
+		if !contains(req.Remove, name) && !contains(next, name) {
 			next = append(next, name)
 		}
 	}

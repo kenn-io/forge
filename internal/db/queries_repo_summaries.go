@@ -248,6 +248,7 @@ func (d *DB) UpsertRepoOverview(
 		        WHEN excluded.timeline_updated_at IS NOT NULL
 		        THEN excluded.commits_since_release
 		        WHEN forge_repo_overviews.latest_release_tag IS excluded.latest_release_tag
+		             AND forge_repo_overviews.latest_release_target IS excluded.latest_release_target
 		        THEN COALESCE(
 		            excluded.commits_since_release,
 		            forge_repo_overviews.commits_since_release
@@ -257,6 +258,7 @@ func (d *DB) UpsertRepoOverview(
 		    commit_timeline_json = CASE
 		        WHEN excluded.timeline_updated_at IS NULL
 		             AND forge_repo_overviews.latest_release_tag IS excluded.latest_release_tag
+		             AND forge_repo_overviews.latest_release_target IS excluded.latest_release_target
 		        THEN forge_repo_overviews.commit_timeline_json
 		        ELSE excluded.commit_timeline_json
 		    END,
@@ -265,6 +267,7 @@ func (d *DB) UpsertRepoOverview(
 		        WHEN excluded.timeline_updated_at IS NOT NULL
 		        THEN excluded.timeline_updated_at
 		        WHEN forge_repo_overviews.latest_release_tag IS excluded.latest_release_tag
+		             AND forge_repo_overviews.latest_release_target IS excluded.latest_release_target
 		        THEN forge_repo_overviews.timeline_updated_at
 		        ELSE excluded.timeline_updated_at
 		    END,
@@ -514,8 +517,8 @@ func (d *DB) loadRepoSummaryAuthors(
 	return rows.Err()
 }
 
-const repoSummaryIssuesQuery = `
-		SELECT i.repo_id, i.number, i.title, i.author, i.state, i.url, i.last_activity_at
+var repoSummaryIssuesQuery = `
+		SELECT i.repo_id, i.number, i.title, ` + displayAccount("r", "i.author") + `, i.state, i.url, i.last_activity_at
 		FROM forge_repos r
 		JOIN forge_issues i ON i.id IN (
 			SELECT recent.id

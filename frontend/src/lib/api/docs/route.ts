@@ -2,6 +2,9 @@ export type DocsRoute = {
   mode: "docs";
   folder: string | null;
   doc: string | null;
+  // Heading to put in the address. parseDocsRoute never sets it: the view
+  // reads the hash once when it loads.
+  anchor?: string | undefined;
 };
 
 export function parseDocsRoute(search: string): DocsRoute {
@@ -23,7 +26,8 @@ export function docsSearch(route: DocsRoute): string {
 
 export function docsHref(route: DocsRoute): string {
   const qs = docsSearch(route);
-  return qs ? `/docs${qs}` : "/docs";
+  const hash = route.anchor ? `#${encodeURIComponent(route.anchor)}` : "";
+  return `/docs${qs}${hash}`;
 }
 
 function emptyToNull(value: string | null): string | null {

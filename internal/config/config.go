@@ -536,11 +536,13 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 		return err
 	}
 	r.Platform = platform
-
-	// Check if either field contains a full GitHub URL or SSH
-	// address. If so, extract owner/name from it.
-	for _, raw := range []string{r.Owner, r.Name} {
-		ref, err := parseRepoRef(raw, r.Platform)
+	// Extract owner and name from URLs or SSH addresses pasted into either field.
+	for i, raw := range []string{r.Owner, r.Name} {
+		var ownerHost *string
+		if i == 0 && r.Platform == string(platformpkg.KindGitLab) && (hadPlatformHost || strings.TrimSpace(r.Name) != "") {
+			ownerHost = &r.PlatformHost
+		}
+		ref, err := parseRepoRef(raw, r.Platform, ownerHost)
 		if err != nil {
 			return err
 		}
@@ -630,7 +632,7 @@ type parsedRepoRef struct {
 	name     string
 }
 
-func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
+func parseRepoRef(raw, configuredPlatform string, ownerHost *string) (parsedRepoRef, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return parsedRepoRef{}, nil
@@ -663,6 +665,16 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else if m := bareHostRepoRe.FindStringSubmatch(raw); m != nil {
+			// A dotted GitLab group can look like a host in a pasted path.
+			if ownerHost != nil && !strings.Contains(m[1], ":") {
+				expected, err := normalizePlatformHost(platform, *ownerHost)
+				if err != nil {
+					return parsedRepoRef{}, err
+				}
+				if !strings.EqualFold(hostNameForMatch(m[1]), hostNameForMatch(expected)) {
+					return parsedRepoRef{}, nil
+				}
+			}
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else {
@@ -679,9 +691,27 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 	}
 
 	path = cleanPath(path)
-	if refPlatform == string(platformpkg.KindBitbucket) && host != platformpkg.DefaultBitbucketHost &&
+	if refPlatform == string(platformpkg.KindBitbucket) && normalizePublicHost(host) != platformpkg.DefaultBitbucketHost &&
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
-		path = strings.TrimPrefix(path, "scm/")
+		parts := strings.SplitN(path, "/", 5)
+		if len(parts) >= 3 && parts[2] == "repos" && (parts[0] == "projects" || parts[0] == "users") {
+			if parts[1] == "" {
+				field := "project key"
+				if parts[0] == "users" {
+					field = "username"
+				}
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing %s", raw, field)
+			}
+			if len(parts) < 4 || parts[3] == "" {
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing repository slug", raw)
+			}
+			path = parts[1] + "/" + parts[3]
+			if parts[0] == "users" {
+				path = "~" + path
+			}
+		} else {
+			path = strings.TrimPrefix(path, "scm/")
+		}
 	}
 	if platformpkg.AllowsNestedOwner(platformpkg.Kind(refPlatform)) {
 		owner, name, err := splitGitLabPath(raw, path)
@@ -1343,6 +1373,7 @@ type Config struct {
 	// upgradedRelay records that load converted a single [relay] table into
 	// [[relay]], so startup saves the file once.
 	upgradedRelay bool
+	upgradedNomic bool
 }
 
 // API configures the HTTP API surface.
@@ -4440,8 +4471,44 @@ func (c *Config) Save(path string) error {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
-	if err := cfg.restoreRuntimeFileValues(path); err != nil {
+	after, err := cfg.fileForm(path)
+	if err != nil {
 		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(data) != 0 {
+		data, err = editConfig(path, data, after, cfg.RuntimeOverrides())
+		if err != nil {
+			return fmt.Errorf("editing config: %w", err)
+		}
+	} else {
+		data, err = encodeConfig(after)
+		if err != nil {
+			return err
+		}
+	}
+	file, err := createConfigReplacement(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Abort() }()
+	if _, err := file.Write(data); err != nil {
+		return fmt.Errorf("writing config: %w", err)
+	}
+	// ErrPublished means the new config is already in place and only a
+	// later directory fsync failed; callers must not roll back.
+	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
+		return fmt.Errorf("renaming temp config: %w", err)
+	}
+	return nil
+}
+
+func (cfg *Config) fileForm(path string) (configFile, error) {
+	if err := cfg.restoreRuntimeFileValues(path); err != nil {
+		return configFile{}, err
 	}
 	f := configFile{
 		AirplaneMode:                cfg.AirplaneMode,
@@ -4511,20 +4578,7 @@ func (c *Config) Save(path string) error {
 		f.IssueWorkspaceBranchStyle = cfg.IssueWorkspaceBranchStyle
 	}
 
-	file, err := createConfigReplacement(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Abort() }()
-	if err := toml.NewEncoder(file).Encode(f); err != nil {
-		return fmt.Errorf("encoding config: %w", err)
-	}
-	// ErrPublished means the new config is already in place and only a
-	// later directory fsync failed; callers must not roll back.
-	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
-		return fmt.Errorf("renaming temp config: %w", err)
-	}
-	return nil
+	return f, nil
 }
 
 func (c *Config) copyForSave() Config {

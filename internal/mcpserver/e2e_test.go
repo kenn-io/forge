@@ -35,6 +35,7 @@ import (
 )
 
 func TestMCPToolsUseTheInProcessForgeBackend(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -431,6 +432,7 @@ func seedIssue(t *testing.T, database *db.DB, number int, title string) int64 {
 }
 
 func TestMCPPullContextsReportMergeQueuesAndFilterRoborev(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()

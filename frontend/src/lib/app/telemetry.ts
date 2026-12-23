@@ -29,8 +29,8 @@ export const SCREEN_NAMES = [
 
 export type ScreenName = (typeof SCREEN_NAMES)[number];
 
-// A Record keyed by every non-focus page makes a new route a compile error until it is mapped.
-const screenByPage: Record<Exclude<Page, "focus">, ScreenName> = {
+// A Record keyed by every other page makes a new route a compile error until it is mapped.
+const screenByPage: Record<Exclude<Page, "focus" | "item-lookup">, ScreenName> = {
   activity: "activity",
   "mobile-activity": "activity",
   actions: "actions",
@@ -55,7 +55,8 @@ const screenByPage: Record<Exclude<Page, "focus">, ScreenName> = {
 };
 
 export function visibleScreen(route: Route, ready: boolean, onboarding: boolean): ScreenName | null {
-  if (!ready) return null;
+  // An item lookup ends on the screen that counts.
+  if (!ready || route.page === "item-lookup") return null;
   if (onboarding) return "onboarding";
   if (route.page === "focus") return route.itemType === "pr" || route.itemType === "mrs" ? "pulls" : "issues";
   return screenByPage[route.page];

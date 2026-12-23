@@ -1,12 +1,14 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
+import { prDraftKey, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import {
   createDiffStore,
+  repositoryDownloadingMessage,
   type DiffScrollTarget,
   type DiffStore,
   type LoadWorkspaceDiffOptions,
@@ -121,7 +123,11 @@ function renderDiffView(
   props: {
     keyboardActive?: boolean;
     pageKeyboardActive?: boolean;
+    reviewDraftMutation?: boolean;
+    supportedReviewActions?: string[];
+    diffHeadSHA?: string;
   } = {},
+  stores: Record<string, unknown> = {},
 ) {
   runtime ??= makeAppRuntime();
   return render(DiffView, {
@@ -136,7 +142,7 @@ function renderDiffView(
       loadOnMount: false,
       ...props,
     },
-    context: new Map([[STORES_KEY, { diff }]]),
+    context: new Map([[STORES_KEY, { diff, ...stores }]]),
   });
 }
 
@@ -161,6 +167,94 @@ describe("DiffView", () => {
 
     expect(retryDiff).toHaveBeenCalledTimes(1);
   });
+
+  it("shows a repository download as loading, with Retry", async () => {
+    const retryDiff = vi.fn();
+    const diff = makeDiffStore({
+      getDiff: () => null,
+      getDiffError: () => repositoryDownloadingMessage,
+      retryDiff,
+    });
+
+    renderDiffView(diff);
+    expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(retryDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the shown head is current", "head-a", "head-a", "head-a", "head-a", false],
+    ["only the provider head is newer", "head-a", "head-a", "head-b", "head-a", true],
+    ["both heads are newer", "head-a", "head-b", "head-b", "head-a", true],
+    ["the diff names no head", undefined, "head-b", "head-b", "head-b", false],
+    ["a closed pull request has the shown diff", "head-a", "head-a", undefined, "head-a", false],
+    ["a closed pull request has a newer diff", "head-a", "head-b", undefined, "head-a", true],
+    ["a closed pull request's detail lags behind the shown diff", "head-b", "head-a", undefined, "head-b", true],
+  ] as const)(
+    "keeps the review on the shown head when %s",
+    async (_name, shownHead, diffHeadSHA, currentHeadSHA, reviewHead, behind) => {
+      const retryDiff = vi.fn();
+      const loadDiff = vi.fn();
+      const setContext = vi.fn();
+      const store = makeDiffStore({ loadDiff, retryDiff });
+      const shown = store.getDiff()!;
+      if (shownHead !== undefined) shown.diff_head_sha = shownHead;
+      runtime ??= makeAppRuntime();
+      const diffReviewDraft = {
+        setContext,
+        clear: vi.fn(),
+        getWarning: () => null,
+        getError: () => null,
+        getComments: () => [],
+        getDraft: () => ({ comments: [], supported_actions: ["comment"], native_multiline_ranges: true }),
+        isSubmitting: () => false,
+        hasPendingCommentEdits: () => false,
+        hasUnsentText: () => false,
+      };
+      const repositoryKey = { kind: "id" as const, id: 1001 };
+      const draftKey = prDraftKey(
+        {
+          provider: "github",
+          platformHost: "github.com",
+          owner: "acme",
+          name: "widgets",
+          repoPath: "acme/widgets",
+          repositoryKey,
+        },
+        1,
+        "summary",
+      );
+      writePRDraft(draftKey, "Unsent summary");
+      onTestFinished(() => void takePRDraft(draftKey));
+      render(DiffView, {
+        props: {
+          runtime,
+          provider: "github",
+          platformHost: "github.com",
+          owner: "acme",
+          name: "widgets",
+          repoPath: "acme/widgets",
+          repositoryKey,
+          number: 1,
+          loadOnMount: false,
+          reviewDraftMutation: true,
+          supportedReviewActions: ["comment"],
+          diffHeadSHA,
+          currentHeadSHA,
+        },
+        context: new Map<symbol, unknown>([[STORES_KEY, { diff: store, diffReviewDraft }]]),
+      });
+
+      await waitFor(() => expect(setContext).toHaveBeenLastCalledWith(expect.anything(), 1, true, reviewHead));
+      expect((screen.getByRole("button", { name: "Publish review" }) as HTMLButtonElement).disabled).toBe(behind);
+      expect(loadDiff).not.toHaveBeenCalled();
+      const reload = screen.queryByRole("button", { name: "Reload" });
+      expect(reload !== null).toBe(behind);
+      if (reload !== null) await fireEvent.click(reload);
+      expect(retryDiff).toHaveBeenCalledTimes(behind ? 1 : 0);
+    },
+  );
 
   it("uses the workspace file list for keyboard navigation", async () => {
     const requestScrollToFile = vi.fn();
@@ -745,6 +839,132 @@ describe("DiffView", () => {
       HTMLElement.prototype.focus = originalFocus;
       Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
     }
+  });
+
+  describe("jumps over a draw that is not there yet", () => {
+    const originalFocus = HTMLElement.prototype.focus;
+    const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
+    let focused: HTMLElement[] = [];
+
+    beforeEach(() => {
+      focused = [];
+      HTMLElement.prototype.focus = function () {
+        focused.push(this);
+      };
+      Element.prototype.getBoundingClientRect = function () {
+        return new DOMRect(0, 100, 500, 400);
+      };
+    });
+
+    afterEach(() => {
+      HTMLElement.prototype.focus = originalFocus;
+      Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
+    });
+
+    function renderDraftJump(line: number, textDiff = true) {
+      const files = [makeFile("a.ts"), makeFileWithLine("b.ts", 2)];
+      const result: DiffResult = { stale: false, whitespace_only_count: 0, files };
+      runtime = makeAppRuntime();
+      const store = createDiffStore({ runtime });
+      const diff = makeDiffStore({
+        getDiff: () => result,
+        getVisibleDiffFiles: () => files,
+        getScrollTarget: store.getScrollTarget,
+        requestScrollToFile: store.requestScrollToFile,
+        requestScrollToLine: store.requestScrollToLine,
+        consumeScrollTarget: store.consumeScrollTarget,
+        clearScrolling: store.clearScrolling,
+        isScrolling: store.isScrolling,
+      });
+      const comment = { id: "draft-1", body: "Draft note", path: "b.ts", side: "right", line, line_type: "context" };
+      const diffReviewDraft = {
+        getComments: () => [comment],
+        getDraft: () => null,
+        getWarning: () => null,
+        getError: () => null,
+        isSubmitting: () => false,
+        hasPendingCommentEdits: () => false,
+        setCommentEditState: vi.fn(),
+        setContext: vi.fn(),
+        clear: vi.fn(),
+      };
+      const { container } = renderDiffView(
+        diff,
+        { reviewDraftMutation: true, supportedReviewActions: ["comment"], diffHeadSHA: "head" },
+        { diffReviewDraft },
+      );
+      const file = container.querySelector<HTMLElement>('[data-file-path="b.ts"]')!;
+      // The box a file's text diff draws into; a rich preview or collapsed file has none.
+      if (textDiff) file.append(Object.assign(document.createElement("div"), { className: "text-diff" }));
+      const jump = () => fireEvent.click(screen.getByRole("button", { name: `b.ts:${line}` }));
+      return { store, file, jump };
+    }
+
+    async function frames(count: number): Promise<void> {
+      for (let i = 0; i < count; i += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    }
+
+    it("jumps to a draft comment on a file that is not drawn yet", async () => {
+      const { store, file, jump } = renderDraftJump(2);
+      const viewport = document.querySelector<HTMLElement>(".kit-scrollbox__viewport")!;
+      // b.ts starts below the viewport, and its line is drawn only once it scrolls into view.
+      Element.prototype.getBoundingClientRect = function () {
+        const top = file.contains(this) ? 1000 - viewport.scrollTop : 100;
+        return new DOMRect(0, top, 500, 400);
+      };
+      const lineEl = file.querySelector<HTMLElement>('[data-diff-new-line="2"]')!;
+      lineEl.remove();
+
+      await jump();
+      expect(store.getScrollTarget()).toEqual({ path: "b.ts", line: 2, side: "right", draftCommentID: "draft-1" });
+      await waitFor(() => expect(file.getBoundingClientRect().top).toBe(100));
+      await frames(5);
+      expect(store.getScrollTarget()).not.toBeNull();
+      expect(focused).toEqual([]);
+
+      const commentEl = document.createElement("div");
+      commentEl.dataset.draftCommentId = "draft-1";
+      commentEl.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
+      file.append(lineEl, commentEl);
+
+      await waitFor(() => expect(store.getScrollTarget()).toBeNull());
+      expect(focused.at(-1)).toBe(commentEl);
+
+      // With the comment drawn, a new jump to it replaces an older pending one.
+      focused = [];
+      store.requestScrollToLine("a.ts", 99);
+      await jump();
+
+      await waitFor(() => expect(store.getScrollTarget()).toBeNull());
+      expect(focused.at(-1)).toBe(commentEl);
+    });
+
+    it("keeps a file jump pending until the file's viewer is built", async () => {
+      const { store, file } = renderDraftJump(2);
+      const box = file.querySelector(".text-diff")!;
+
+      store.requestScrollToFile("b.ts");
+      await frames(40);
+      expect(store.getScrollTarget()).not.toBeNull();
+
+      const host = document.createElement("div");
+      host.className = "kit-pierre-diff__container";
+      host.attachShadow({ mode: "open" }).innerHTML = "<pre data-diff></pre>";
+      box.append(host);
+
+      await waitFor(() => expect(store.getScrollTarget()).toBeNull());
+    });
+
+    it("ends a draft jump to a file that draws no text diff, like a rich preview, at the file", async () => {
+      const { store, jump } = renderDraftJump(2, false);
+      await jump();
+      expect(store.getScrollTarget()).toEqual({ path: "b.ts" });
+      await frames(40);
+
+      expect(store.getScrollTarget()).toBeNull();
+    });
   });
 
   it("finds line targets rendered inside Pierre shadow roots", async () => {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestRepoFilterInputNormalize(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		filter  repoFilterInput
@@ -83,6 +84,7 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := tt.filter.normalize("repo.")
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
@@ -95,6 +97,7 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 }
 
 func TestRepositoryFilterWithoutProvider(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	github := testRepository()
 	gitlab := RepositoryIdentity{
@@ -125,6 +128,7 @@ func TestRepositoryFilterWithoutProvider(t *testing.T) {
 }
 
 func TestListReposUsesBackendSummaries(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{listRepositoriesFn: func(_ context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
@@ -147,6 +151,7 @@ func TestListReposUsesBackendSummaries(t *testing.T) {
 }
 
 func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var pullQuery, issueQuery ItemListQuery
@@ -200,6 +205,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 }
 
 func TestSearchItemsKeepsBackendOrderWithinEachType(t *testing.T) {
+	t.Parallel()
 	at := func(hour int) time.Time { return time.Date(2026, 7, 1, hour, 0, 0, 0, time.UTC) }
 	// A hub orders rows by its own workspace activity and does not send that
 	// activity to a spoke, so pull request 1 leads without a visible reason.
@@ -236,6 +242,7 @@ func TestSearchItemsKeepsBackendOrderWithinEachType(t *testing.T) {
 }
 
 func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var queries []ItemListQuery
@@ -279,8 +286,10 @@ func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {
 }
 
 func TestSearchItemsAsksForTheExactPullStateInOneRequest(t *testing.T) {
+	t.Parallel()
 	for state, listState := range map[string]string{"merged": "merged", "closed": "closed_unmerged"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			var queries []ItemListQuery
@@ -309,6 +318,7 @@ func TestSearchItemsAsksForTheExactPullStateInOneRequest(t *testing.T) {
 }
 
 func TestListActivityForwardsTypedFiltersAndAppliesOutputLimit(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ActivityQuery
@@ -344,6 +354,7 @@ func TestListActivityForwardsTypedFiltersAndAppliesOutputLimit(t *testing.T) {
 }
 
 func TestListReposEncodesBitbucketCloudUUIDBesideIntegerIDs(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return []RepositorySummary{
@@ -382,6 +393,7 @@ func TestListReposEncodesBitbucketCloudUUIDBesideIntegerIDs(t *testing.T) {
 }
 
 func TestItemIdentityJSONKeepsIntegerEncodingAndAddsBitbucketUUID(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	integer := testItemIdentity("pr", 42)
 	cloud := integer

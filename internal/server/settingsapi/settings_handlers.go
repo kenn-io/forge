@@ -235,8 +235,10 @@ func MatchedRepoCount(
 // stable provider id when present and host/owner/name otherwise. An
 // already-tracked repo takes the freshly resolved metadata so provider state
 // transitions (renames, archived flips) apply without a daemon restart.
-func (s *Handlers) MergeTrackedRepos(add []ghclient.RepoRef) {
+// Return only newly tracked repositories for sync priority.
+func (s *Handlers) MergeTrackedRepos(add []ghclient.RepoRef) []ghclient.RepoRef {
 	current := (*s.Syncer).TrackedRepos()
+	previousCount := len(current)
 	provenance := trackedRepoProvenance(current)
 	byRoute := make(map[string]int, len(current))
 	byIdentity := make(map[string]int, len(current))
@@ -255,6 +257,7 @@ func (s *Handlers) MergeTrackedRepos(add []ghclient.RepoRef) {
 		current = append(current, r)
 	}
 	(*s.Syncer).SetRepos(current)
+	return current[previousCount:]
 }
 
 // replaceGlobRepos removes repos that only match the refreshed

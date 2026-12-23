@@ -134,25 +134,12 @@ func encodeACPBatch(state ACPState, more bool) (ACPBatch, error) {
 	return ACPBatch{Data: data, MessageCursor: state.MessageCursor, More: more}, err
 }
 
+// Updates sizes and encodes its batch without mu: a large tool output takes
+// long enough to encode that the agent's updates would queue up behind it.
 func (a *ACP) Updates(after uint64) (ACPBatch, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	state := a.publishedMetadataLocked()
-	state.Messages = nil
-	state.MessageOffset = 0
-	state.MessageCursor = after
+	state, changed, cursor := a.copyChanges(after)
 	bytes := 2
-	for entry := a.firstChangeAfterLocked(after); entry != nil; entry = entry.Next() {
-		index := entry.Value.(*acpMessagePosition).index
-		version := a.state.Messages[index].Version
-		if version <= after {
-			continue
-		}
-		if index >= state.MessageCount {
-			state.MessageCursor = version
-			continue
-		}
-		message := a.publishedMessageLocked(index)
+	for _, message := range changed {
 		data, err := json.Marshal(message)
 		if err != nil {
 			return ACPBatch{}, err
@@ -162,8 +149,37 @@ func (a *ACP) Updates(after uint64) (ACPBatch, error) {
 		}
 		bytes += len(data) + 1
 		state.Messages = append(state.Messages, message)
-		state.MessageCursor = version
+		state.MessageCursor = message.Version
 	}
-	state.MessageCursor = a.messageCursor
+	state.MessageCursor = cursor
 	return encodeACPBatch(state, false)
+}
+
+// copyChanges returns the published metadata, the published messages changed
+// since after, and the current cursor. Nothing it returns changes once mu is
+// released, so it clones whatever is edited in place.
+func (a *ACP) copyChanges(after uint64) (ACPState, []ACPMessage, uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	state := a.publishedMetadataLocked()
+	state.MessageCursor = after
+	state.Permissions = slices.Clone(state.Permissions)
+	state.Elicitations = slices.Clone(state.Elicitations)
+	state.Queue = slices.Clone(state.Queue)
+	state.Steers = slices.Clone(state.Steers)
+	state.Turns = slices.Clone(state.Turns)
+	state.Withdrawn = slices.Clone(state.Withdrawn)
+	state.Uncertain = slices.Clone(state.Uncertain)
+	var changed []ACPMessage
+	for entry := a.firstChangeAfterLocked(after); entry != nil; entry = entry.Next() {
+		index := entry.Value.(*acpMessagePosition).index
+		// The last message is left out while all of its text is held.
+		if a.state.Messages[index].Version <= after || index >= state.MessageCount {
+			continue
+		}
+		message := a.publishedMessageLocked(index)
+		message.ToolContent = slices.Clone(message.ToolContent)
+		changed = append(changed, message)
+	}
+	return state, changed, a.messageCursor
 }

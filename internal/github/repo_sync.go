@@ -94,8 +94,7 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 		return fmt.Errorf("mark sync started for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 
-	// Fetch bare clone before PR data so refs are available for merge-base.
-	cloneFetchOK := false
+	// Capture the previous tip before fetching new refs.
 	defaultBranch := s.defaultBranchForActivity(ctx, repoID, repo)
 	var previousTip *db.BranchTip
 	if defaultBranch != "" {
@@ -110,19 +109,35 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 			previousTip = tip
 		}
 	}
-	if s.clones != nil {
+	initialClone := s.clones != nil && s.existingRepoClonePath(ctx, repo) == ""
+	cloneFetchOK := false
+	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
 			if !isReportedGitAccessFailure(err) {
-				slog.Warn("bare clone fetch failed",
-					"repo", repo.Owner+"/"+repo.Name, "err", err,
-				)
+				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
-		} else {
-			cloneFetchOK = true
-			s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
+			return
 		}
+		cloneFetchOK = true
+		s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
 	}
 
+	var syncErr error
+	if initialClone {
+		listed := false
+		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) bool {
+			listed = true
+			s.publishInitialMRList(ctx, repo, repoID, mrs, requestedAt)
+			fetchClone()
+			return cloneFetchOK
+		})
+		// Still clone if listing failed or the provider doesn't support PRs.
+		if !listed {
+			fetchClone()
+		}
+	} else if s.clones != nil {
+		fetchClone()
+	}
 	if client, ok := s.optionalGitHubClientFor(repo); ok {
 		s.syncRepoOverview(ctx, client, repo, repoID, cloneFetchOK)
 	} else {
@@ -132,7 +147,9 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 	s.syncRepoLabelCatalog(ctx, repo, repoID)
 	s.syncRepoSecurity(ctx, repo, repoID)
 
-	syncErr := s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
+	if !initialClone {
+		syncErr = s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
+	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if timeout := first.Load(); timeout != nil && !errors.Is(syncErr, *timeout) {
 			syncErr = errors.Join(syncErr, *timeout)

@@ -1295,7 +1295,7 @@ type mockGHRoute struct {
 // GetRepositoryByID answers by-ID lookups for repositories this mock has
 // served by route or that the fixture registered.
 func (m *MockGH) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if m.GetRepositoryByIDFn != nil {
 		return m.GetRepositoryByIDFn(ctx, owner, id)
@@ -1453,11 +1453,11 @@ func (m *MockGH) ListPullRequestsPage(
 
 func (m *MockGH) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	if m.ListReleasesFn != nil {
 		return m.ListReleasesFn(ctx, owner, repo, perPage)
 	}
-	return nil, nil
+	return nil, false, nil
 }
 
 func (m *MockGH) ListRepositoriesByOwner(
@@ -1569,7 +1569,7 @@ type MockGH struct {
 	ListWorkflowRunsForHeadFn    func(context.Context, string, string, string) ([]*gh.WorkflowRun, error)
 	ApproveWorkflowRunFn         func(context.Context, string, string, int64) error
 	ListReposByOwnerFn           func(context.Context, string) ([]*gh.Repository, error)
-	ListReleasesFn               func(context.Context, string, string, int) ([]*gh.RepositoryRelease, error)
+	ListReleasesFn               func(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error)
 	ListTagsFn                   func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
 	ListOpenPullRequestsFn       func(context.Context, string, string) ([]*gh.PullRequest, error)
 	NativeStackAPI               *MockGHNativeStackAPI

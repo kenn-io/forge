@@ -162,7 +162,7 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 				http.Error(w, "invalid request body", http.StatusBadRequest)
 				return
 			}
-			assert.Equal("review summary", body.Body)
+			assert.Equal("    make test", body.Body)
 			writeJSON(w, `{"id": 77, "body": "review summary"}`)
 		case "/api/v4/projects/group%2Fproject/merge_requests/7/approve":
 			assert.Equal(http.MethodPost, r.Method)
@@ -187,7 +187,7 @@ func TestGitLabPublishDiffReviewDraftCreatesDraftNotesAndApproves(t *testing.T) 
 		RepoPath: "group/project",
 	}, 7, platform.PublishDiffReviewDraftInput{
 		Action: platform.ReviewActionApprove,
-		Body:   " review summary ",
+		Body:   "    make test",
 		Comments: []platform.LocalDiffReviewDraftComment{{
 			Body: "range note",
 			Range: platform.DiffReviewLineRange{

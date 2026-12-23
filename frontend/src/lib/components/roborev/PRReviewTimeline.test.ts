@@ -48,7 +48,7 @@ function urlOf(input: RequestInfo | URL): URL {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://localhost");
 }
 
-function stubServer(options: { daemonAvailable: boolean }): URL[] {
+function stubServer(options: { daemonAvailable: boolean; branch?: string | undefined }): URL[] {
   const calls: URL[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
     const url = urlOf(input);
@@ -80,6 +80,8 @@ function stubServer(options: { daemonAvailable: boolean }): URL[] {
           id: "ws-1",
           worktree_path: "/work/widgets",
           git_head_ref: "feature/widgets",
+          workspace_branch: options.branch,
+          changes: { branch: "main" },
           status: "ready",
         });
       case "/api/roborev/api/repos/resolve":
@@ -131,6 +133,18 @@ describe("PRReviewTimeline", () => {
     vi.restoreAllMocks();
     localStorage.clear();
     await Effect.runPromise(runtime.disposeEffect);
+  });
+
+  it.each([
+    ["Forge created a branch for it", "kenn-forge/pr-7", "kenn-forge/pr-7"],
+    ["no workspace branch is recorded", undefined, "feature/widgets"],
+  ])("keeps reviews scoped to the PR when %s", async (_name, branch, expected) => {
+    const calls = stubServer({ daemonAvailable: true, branch });
+    renderTimeline("ws-1");
+
+    await waitFor(() =>
+      expect(calls.find((url) => url.pathname === "/api/roborev/api/jobs")?.searchParams.get("branch")).toBe(expected),
+    );
   });
 
   it("lists provider and workspace reviews in order and opens each in a drawer", async () => {

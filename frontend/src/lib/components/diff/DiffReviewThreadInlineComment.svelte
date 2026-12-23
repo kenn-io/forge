@@ -52,6 +52,11 @@
   const hiddenState = $derived(reviewThreadProviderHiddenState(thread));
   const bodyVisible = $derived(hiddenState === null || hiddenExpanded);
 
+  const hasUnsentReply = $derived(
+    replying && canReply && !thread.resolved && replyBody.trim() !== "",
+  );
+  $effect(() => (hasUnsentReply ? stores?.diffReviewDraft?.holdUnsentText() : undefined));
+
   function providerHiddenLabel(reason: string | null): string {
     if (!reason) return "Hidden on GitHub";
     const label = reason === "OFF_TOPIC" ? "off-topic" : reason.toLowerCase().replaceAll("_", " ");
@@ -152,15 +157,14 @@
   }
 
   function submitReply(): void {
-    const body = replyBody.trim();
-    if (!body) {
+    if (replyBody.trim() === "") {
       error = "Reply body must not be empty";
       return;
     }
     if (!onreply) return;
     submitting = true;
     error = null;
-    onreply(thread, body, {
+    onreply(thread, replyBody, {
       onSuccess: cancelReply,
       onSettled: () => {
         submitting = false;

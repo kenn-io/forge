@@ -15,6 +15,14 @@ import (
 const acpAgentExited = "_forge/agent_exited"
 
 func (a *ACP) HandleExtensionMethod(_ context.Context, method string, params jsontext.Value) (any, error) {
+	// The SDK closes the connection if its notification queue overflows.
+	// Reserve the last slot for a local marker. The SDK handles notifications
+	// in order, so reaching it frees the whole batch, even for unknown methods
+	// or malformed updates that never reach SessionUpdate.
+	if a.input != nil && a.input.marker != "" && method == a.input.marker {
+		a.input.drained <- struct{}{}
+		return nil, nil
+	}
 	if method != acpAgentExited || a.hostExit == nil {
 		return nil, acpsdk.NewMethodNotFound(method)
 	}
@@ -50,13 +58,12 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		return nil
 	}
 	if consumed, changed := a.antigravityStepsLocked(u); consumed {
-		if changed {
-			a.changedLocked()
+		if !changed {
+			a.mu.Unlock()
+			return nil
 		}
-		a.mu.Unlock()
-		if changed {
-			_ = a.persist()
-		}
+		a.changedLocked()
+		a.saveAndUnlock()
 		return nil
 	}
 	switch {
@@ -70,11 +77,11 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 	case u.AvailableCommandsUpdate != nil:
 		a.state.Commands = acpCommands(u.AvailableCommandsUpdate.AvailableCommands)
 	case u.SessionInfoUpdate != nil:
-		persist := a.threadStatusLocked(u.SessionInfoUpdate.Meta)
-		a.mu.Unlock()
-		if persist {
-			_ = a.persist()
+		if !a.threadStatusLocked(u.SessionInfoUpdate.Meta) {
+			a.mu.Unlock()
+			return nil
 		}
+		a.saveAndUnlock()
 		return nil
 	case u.AgentMessageChunk != nil:
 		if !a.appendContentLocked("assistant", u.AgentMessageChunk.Content, deref(u.AgentMessageChunk.MessageId)) {
@@ -126,8 +133,7 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 		return nil
 	}
 	a.changedLocked()
-	a.mu.Unlock()
-	_ = a.persist()
+	a.saveAndUnlock()
 	return nil
 }
 

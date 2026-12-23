@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { Effect } from "effect";
 import { compile } from "svelte/compiler";
 import type { ComponentProps } from "svelte";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import componentSource from "./EventTimeline.svelte?raw";
 import EventTimeline from "./EventTimeline.svelte";
@@ -1518,7 +1518,10 @@ describe("EventTimeline", () => {
     expect(screen.queryByRole("button", { name: "Remove from batch" })).toBeNull();
   });
 
-  it("marks the suggestion preview outdated and reloads when the cached diff predates the current head", async () => {
+  it.each([
+    ["reloads", false],
+    ["leaves the diff of an open review alone", true],
+  ] as const)("marks the suggestion preview outdated and %s when the head moved", async (_name, reviewOpen) => {
     const applySuggestion = suggestionResult(true);
     const loadDiff = vi.fn();
     const diffStore = makeDiffStore({
@@ -1567,6 +1570,7 @@ describe("EventTimeline", () => {
             diffReviewDraft: {
               setRouteContext: vi.fn(),
               isSubmitting: () => false,
+              isEnabled: () => reviewOpen,
             },
           },
         ],
@@ -1584,7 +1588,7 @@ describe("EventTimeline", () => {
     expect(batchButton.disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Commit batch" })).toBeNull();
     await waitFor(() => {
-      expect(loadDiff).toHaveBeenCalledTimes(1);
+      expect(loadDiff).toHaveBeenCalledTimes(reviewOpen ? 0 : 1);
     });
   });
 
@@ -1792,6 +1796,21 @@ describe("EventTimeline", () => {
 
     expect(screen.getByText("Approved")).toBeTruthy();
     expect(screen.getByText("Dismissed")).toBeTruthy();
+  });
+
+  it("shows a dismissed review's verdict above its text", () => {
+    renderTimeline({
+      props: {
+        events: [
+          makeEvent({ ID: 2, EventType: "review", Author: "cat", Body: "Looks good to me.", Summary: "DISMISSED" }),
+          makeEvent({ ID: 1, EventType: "review", Author: "dana", Body: "One question.", Summary: "COMMENTED" }),
+        ],
+      },
+    });
+
+    expect(screen.getByText("Dismissed")).toBeTruthy();
+    expect(screen.getByText("Looks good to me.")).toBeTruthy();
+    expect(screen.queryByText("Commented")).toBeNull();
   });
 
   it("renders compact review verdicts and review comment context", () => {
@@ -3200,6 +3219,34 @@ describe("EventTimeline", () => {
     assert(screen.getByText("2h ago")).toBeTruthy();
   });
 
+  it.each([
+    ["gitlab", "compact"],
+    ["gitlab", "normal"],
+    ["gl", "normal"],
+  ] as const)("labels GitLab merge requests with ! for %s in %s mode", (provider, activityViewMode) => {
+    renderTimeline({
+      props: {
+        provider,
+        activityViewMode,
+        events: [
+          makeEvent({
+            EventType: "cross_referenced",
+            Summary: "Referenced from team/dev/tools#42",
+            MetadataJSON: JSON.stringify({
+              source_type: "PullRequest",
+              source_owner: "team/dev",
+              source_repo: "tools",
+              source_number: 42,
+              source_title: "Fix build",
+            }),
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("link", { name: "Fix build team/dev/tools!42" })).toBeTruthy();
+  });
+
   it("keeps compact cross-reference summaries navigable", () => {
     renderTimeline({
       props: {
@@ -3465,6 +3512,66 @@ describe("EventTimeline", () => {
     await waitFor(() => expect(document.activeElement?.classList.contains("comment-editor-input")).toBe(true));
   });
 
+  it.each(["Edit comment", "Reply"] as const)("sends indented code from %s as written", async (action) => {
+    // jsdom has no layout API for ProseMirror's selection scrolling.
+    for (const [name, value] of Object.entries({
+      getClientRects: () => [],
+      getBoundingClientRect: () => new DOMRect(),
+    })) {
+      const descriptor = Object.getOwnPropertyDescriptor(Range.prototype, name);
+      Object.defineProperty(Range.prototype, name, { configurable: true, value });
+      onTestFinished(() => {
+        if (descriptor) Object.defineProperty(Range.prototype, name, descriptor);
+        else Reflect.deleteProperty(Range.prototype, name);
+      });
+    }
+    const onEditComment = vi.fn();
+    const replyToDiscussion = vi.fn();
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({ ID: 1, Body: "Root comment" }),
+          makeEvent({ ID: 2, Body: "Old text", EventType: "issue_comment", PlatformID: 44 }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        canReplyToThreads: true,
+        onEditComment,
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            detail: { replyToDiscussion, getDetailError: vi.fn() },
+            diff: makeDiffStore(),
+            diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+          },
+        ],
+      ]),
+    });
+
+    const open =
+      action === "Reply"
+        ? container.querySelector<HTMLButtonElement>(".thread-reply-action--inline")!
+        : screen.getByRole("button", { name: action });
+    await fireEvent.click(open);
+    const editor = container.querySelector<HTMLElement>(".comment-editor-input")!;
+    editor.focus();
+    editor.innerHTML = "<p>    trace = true</p>";
+    await fireEvent.input(editor);
+    // Let ProseMirror's DOM observer publish the edited content before sending.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true, metaKey: true });
+
+    const send = action === "Reply" ? replyToDiscussion : onEditComment;
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]).toContain("    trace = true");
+  });
+
   it.each([
     ["empty", ""],
     ["whitespace-only", "   "],
@@ -3580,6 +3687,35 @@ describe("EventTimeline", () => {
 
     expect(screen.queryByRole("button", { name: "Edit comment" })).toBeNull();
   });
+
+  it.each([
+    { platformHost: undefined, shown: "Cat Ruiz" },
+    { platformHost: "bitbucket.example.com", shown: "cruiz" },
+  ])(
+    "shows the Bitbucket comment author for host $platformHost in the timeline and delete dialog",
+    async ({ platformHost, shown }) => {
+      renderTimeline({
+        props: {
+          provider: "bitbucket",
+          platformHost,
+          events: [
+            makeEvent({
+              Author: "cruiz",
+              AuthorDisplayName: "Cat Ruiz",
+              Body: "Looks good",
+              EventType: "issue_comment",
+              PlatformID: 44,
+            }),
+          ],
+          onDeleteComment: vi.fn(),
+        },
+      });
+
+      expect(screen.getByText(shown)).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+      expect(screen.getByRole("dialog", { name: "Delete comment?" }).textContent).toContain(shown);
+    },
+  );
 
   it("confirms comment deletion with author and excerpt before calling the provider", async () => {
     const onDeleteComment = vi.fn().mockResolvedValue(null);
@@ -3947,6 +4083,78 @@ describe("EventTimeline", () => {
     });
 
     expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
+  });
+
+  it("does not show newer code under a comment on an older head", () => {
+    const loaded = { ...(makeDiffStore().getDiff() as DiffResult), diff_head_sha: "newer-head" };
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({
+            diff_thread: { ...makeReviewThreadEvent().diff_thread!, diff_head_sha: "reviewed-head" },
+          }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            diff: makeDiffStore({ getDiff: () => loaded }),
+            diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+          },
+        ],
+      ]),
+    });
+
+    expect(screen.getByText("Outdated")).toBeTruthy();
+    expect(container.querySelector(".thread-code")).toBeNull();
+  });
+
+  it.each([
+    ["the full diff", { kind: "head" }, true],
+    ["one commit", { kind: "commit", sha: "earlier-commit" }, false],
+    ["a commit range", { kind: "range", fromSha: "earlier-commit", toSha: "later-commit" }, false],
+  ] as const)("uses the shown lines for a current comment only from %s", (_name, scope, shown) => {
+    // A commit or range response has that scope's lines, but the pull request's head.
+    const loaded = { ...(makeDiffStore().getDiff() as DiffResult), diff_head_sha: "current-head" };
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({
+            Body: "```suggestion\nreturn client.publishThreads();\n```",
+            diff_thread: { ...makeReviewThreadEvent().diff_thread!, diff_head_sha: "current-head" },
+          }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        currentHeadSHA: "current-head",
+        onApplySuggestion: vi.fn(),
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            diff: makeDiffStore({ getDiff: () => loaded, getScope: () => scope }),
+            diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+          },
+        ],
+      ]),
+    });
+
+    expect(container.querySelectorAll(".thread-code")).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryByText("Outdated")).toBeNull();
+    const commit = screen.getByRole("button", { name: "Commit suggestion" }) as HTMLButtonElement;
+    expect(commit.disabled).toBe(!shown);
   });
 
   it("marks review thread context outdated when the line is absent from the loaded diff", () => {

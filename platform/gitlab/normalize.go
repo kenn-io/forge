@@ -168,7 +168,22 @@ func NormalizeDetailedMergeRequest(repo platform.RepoRef, mr *gitlab.MergeReques
 		out.HeadSHA = mr.DiffRefs.HeadSha
 	}
 	out.BaseSHA = mr.DiffRefs.BaseSha
+	// Storage keeps the last known count when a response has none, so only the
+	// final count is safe to record: a push could make an earlier one unknown.
+	if out.State == "merged" {
+		out.FilesChanged = exactChangesCount(mr.ChangesCount)
+	}
 	return out
+}
+
+// exactChangesCount returns nil for a count GitLab has not computed yet ("")
+// or has capped ("1000+").
+func exactChangesCount(raw string) *int {
+	count, err := strconv.ParseUint(raw, 10, 31)
+	if err != nil {
+		return nil
+	}
+	return new(int(count))
 }
 
 func detailedMRWorkInProgress(mr *gitlab.MergeRequest) bool {
@@ -291,6 +306,9 @@ func NormalizeIssue(repo platform.RepoRef, issue *gitlab.Issue) platform.Issue {
 	if issue.ClosedAt != nil {
 		t := issue.ClosedAt.UTC()
 		out.ClosedAt = &t
+	}
+	if issue.ClosedBy != nil {
+		out.ClosedBy = issue.ClosedBy.Username
 	}
 	return out
 }
@@ -433,19 +451,20 @@ func NormalizeIssueRelatedMergeRequests(
 			observedAt = timeValue(mr.CreatedAt)
 		}
 		externalID := strconv.FormatInt(mr.ID, 10)
+		reference := fmt.Sprintf("%s!%d", sourcePath, mr.IID)
 		events = append(events, platform.IssueEvent{
 			Repo:               repo,
 			PlatformID:         mr.ID,
 			PlatformExternalID: externalID,
 			IssueNumber:        issueNumber,
 			EventType:          "cross_referenced",
-			Summary:            fmt.Sprintf("Referenced from %s#%d", sourcePath, mr.IID),
+			Summary:            "Referenced from " + reference,
 			MetadataJSON:       string(metadata),
 			CreatedAt:          observedAt,
 			DirectURL:          mr.WebURL,
 			DedupeKey: noteDedupeKey(
 				repo, "issue", issueNumber, "cross_reference",
-				fmt.Sprintf("%s!%d", sourcePath, mr.IID),
+				reference,
 			),
 		})
 	}
@@ -683,6 +702,7 @@ func NormalizeRelease(repo platform.RepoRef, release *gitlab.Release) platform.R
 		PlatformExternalID: release.TagName,
 		TagName:            release.TagName,
 		Name:               release.Name,
+		URL:                release.Links.Self,
 		TargetCommitish:    release.Commit.ID,
 		CreatedAt:          timeValue(release.CreatedAt),
 	}

@@ -36,8 +36,14 @@ export function setCommentDraft(key: string, body: string): void {
   }
 }
 
-export function clearCommentDraft(key: string): void {
-  setCommentDraft(key, "");
+export function clearCommentDraft(key: string, submittedDraft: string): void {
+  drafts[key] = "";
+  try {
+    const storageKey = storagePrefix + key;
+    if (localStorage.getItem(storageKey) === submittedDraft) localStorage.removeItem(storageKey);
+  } catch {
+    // The editor still clears when browser storage is unavailable.
+  }
 }
 
 export function isCommentSubmitPending(key: string): boolean {

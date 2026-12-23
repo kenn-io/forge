@@ -131,6 +131,11 @@ func (s *Syncer) SetOnSyncCompleted(
 	s.onSyncCompleted = fn
 }
 
+// SetOnInitialMRList registers a refresh after the first list is saved while cloning.
+func (s *Syncer) SetOnInitialMRList(fn func()) {
+	s.onInitialMRList = fn
+}
+
 // SetOnRepoSynced registers a callback invoked as soon as each repository
 // in a RunOnce pass finishes syncing, with a one-element slice holding that
 // repository's result. It runs on its own goroutine under the stack projection

@@ -756,6 +756,84 @@ func TestSyncRepoResumesDefaultBranchActivityAfterCloneReplacement(t *testing.T)
 	assert.Empty(syncActivityForcePushes(t, fixture.DB))
 }
 
+type delayedCloneRoutes struct {
+	recordingCloneRoutes
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *delayedCloneRoutes) ReadSourceForRepo(_, _, _, _ string) tokenauth.Source {
+	r.once.Do(func() {
+		close(r.started)
+		<-r.release
+	})
+	return nil
+}
+
+func TestSyncRepoListsDuringInitialClone(t *testing.T) {
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	base := syncActivityCommitAndPush(t, f.Work, "file", "old\n", "base", "main")
+	head := syncActivityCommitAndPush(t, f.Work, "file", "new\n", "change", "topic")
+	f.Provider.mergeRequests = []platform.MergeRequest{{
+		PlatformID: 12, Number: 1, Title: "change", State: "open",
+		BaseSHA: base, HeadSHA: head, UpdatedAt: time.Now().UTC(),
+	}}
+	routes := &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
+	f.Syncer.clones = gitclone.New(t.TempDir(), routes)
+	refresh := make(chan struct{}, 2)
+	f.Syncer.SetOnInitialMRList(func() { refresh <- struct{}{} })
+	done := make(chan error, 1)
+	go func() { done <- f.Syncer.syncRepo(t.Context(), f.Repo) }()
+	finish := sync.OnceFunc(func() { close(routes.release); require.NoError(t, <-done) })
+	defer finish()
+	select {
+	case <-routes.started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "clone did not start")
+	}
+	select {
+	case <-refresh:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "list was not published during clone")
+	}
+	id := requireSyncActivityRepoRow(t, f.DB).ID
+	get := func() *db.MergeRequest {
+		row, err := f.DB.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 1)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		return row
+	}
+	row := get()
+	require.Equal(t, "change", row.Title)
+	require.Empty(t, row.MergeBaseSHA)
+	finish()
+	row = get()
+	require.Equal(t, base, row.MergeBaseSHA)
+	require.Equal(t, head, row.DiffHeadSHA)
+	require.NotEmpty(t, syncActivityBranchCommits(t, f.DB))
+	require.EqualValues(t, 1, f.Provider.listMRCalls.Load())
+
+	require.NoError(t, f.Syncer.syncRepo(t.Context(), f.Repo))
+	require.Empty(t, refresh, "an existing clone needs no early refresh")
+	require.EqualValues(t, 2, f.Provider.listMRCalls.Load())
+}
+
+func TestSyncRepoListsWhenInitialCloneFails(t *testing.T) {
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	require.NoError(t, os.Rename(f.Remote, f.Remote+".offline"))
+	f.Provider.mergeRequests = []platform.MergeRequest{{PlatformID: 12, Number: 1, Title: "change", State: "open", UpdatedAt: time.Now().UTC()}}
+	require.NoError(t, f.Syncer.syncRepo(t.Context(), f.Repo))
+	id := requireSyncActivityRepoRow(t, f.DB).ID
+	row, err := f.DB.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 1)
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	require.Empty(t, row.MergeBaseSHA)
+	require.Empty(t, syncActivityBranchCommits(t, f.DB))
+}
+
 func TestSyncRepoSkipsBranchActivityWhenCloneFetchFails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -981,7 +1059,7 @@ type mockClient struct {
 	listReposByOwnerFn              func(context.Context, string) ([]*gh.Repository, error)
 	listReleases                    []*gh.RepositoryRelease
 	listReleasesErr                 error
-	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, error)
+	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error)
 	listTags                        []*gh.RepositoryTag
 	listTagsErr                     error
 	listTagsFn                      func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
@@ -1471,15 +1549,15 @@ func (m *mockClient) ListRepositoriesByOwner(
 
 func (m *mockClient) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	m.trackCall()
 	if m.listReleasesFn != nil {
 		return m.listReleasesFn(ctx, owner, repo, perPage)
 	}
 	if m.listReleasesErr != nil {
-		return nil, m.listReleasesErr
+		return nil, false, m.listReleasesErr
 	}
-	return m.listReleases, nil
+	return m.listReleases, false, nil
 }
 
 func (m *mockClient) ListTags(
@@ -1691,7 +1769,7 @@ func (m *mockClient) recordRepository(
 }
 
 func (m *mockClient) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if m.getRepositoryByIDFn != nil {
 		m.trackCall()
@@ -5267,7 +5345,7 @@ func TestSyncRepoOverviewUsesTagsWhenRepoHasNoReleases(t *testing.T) {
 	assert.False(overview.LatestRelease.Prerelease)
 }
 
-func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
+func TestSyncRepoOverviewKeepsVersionsWhenTagReadFails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -5326,10 +5404,13 @@ func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
 	require.Len(summaries, 1)
 	overview := summaries[0].Overview
 
-	assert.Nil(overview.LatestRelease)
-	assert.Empty(overview.Releases)
-	assert.Nil(overview.CommitsSinceRelease)
-	assert.Empty(overview.CommitTimeline)
+	require.NotNil(overview.LatestRelease)
+	require.NotNil(overview.CommitsSinceRelease)
+	require.Len(overview.CommitTimeline, 1)
+	assert.Equal("v1.0.0", overview.LatestRelease.TagName)
+	assert.Equal([]string{"v1.0.0"}, overviewVersions(overview))
+	assert.Equal(commitsSince, *overview.CommitsSinceRelease)
+	assert.Equal("abc123", overview.CommitTimeline[0].SHA)
 }
 
 func TestSyncStoresForcePushEvent(t *testing.T) {
@@ -24204,6 +24285,7 @@ func TestForgejoClosePreservesReviewDecision(t *testing.T) {
 	_, err = d.UpsertMergeRequest(ctx, stored)
 	require.NoError(err)
 	mr.State = "closed"
+	mr.ReviewDecisionUnknown = true
 	mr.UpdatedAt = now.Add(time.Minute)
 	provider := &syncTestReadProvider{kind: repo.Platform, host: repo.PlatformHost, mergeRequests: []platform.MergeRequest{mr}}
 	registry, err := platform.NewRegistry(provider)

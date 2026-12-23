@@ -62,6 +62,7 @@ type ACP struct {
 	cmd             *exec.Cmd
 	stdin           io.WriteCloser
 	stdout          io.ReadCloser
+	input           *acpLineLimitReader
 	stderr          *acpStderrTail
 	hostExit        chan string
 	done            chan struct{}
@@ -106,6 +107,7 @@ type ACP struct {
 	heldSeq          uint64
 	lastTextDelivery time.Time
 	textDelivery     *time.Timer
+	saveQueued       bool
 	// savedBase is the snapshot this owner last wrote; empty until it writes
 	// one. savedCursor and savedMetadata describe what the last save held,
 	// and the byte counts decide when the journal is rewritten as a
@@ -552,7 +554,16 @@ func acpInitializeRequest() acpsdk.InitializeRequest {
 // open starts the protocol connection over the agent's pipes and the waiter
 // that notices its exit.
 func (a *ACP) open() {
-	a.client = acpsdk.NewClientSideConnection(a, a, newACPLineLimitReader(a.stdout))
+	a.openWithQueueLimit(acpNotificationLimit)
+}
+
+func (a *ACP) openWithQueueLimit(limit int) {
+	a.input = newACPLineLimitReader(a.stdout)
+	a.input.queueLimit = limit
+	a.input.marker = "_forge/drain/" + rand.Text()
+	a.input.drained = make(chan struct{}, 1)
+	a.input.stop = make(chan struct{})
+	a.client = acpsdk.NewClientSideConnection(a, a, a.input)
 	go a.wait()
 }
 
@@ -828,6 +839,9 @@ func (a *ACP) waitBackground(ctx context.Context) error {
 
 func (a *ACP) Stop(ctx context.Context) error {
 	a.mu.Lock()
+	if !a.closing && a.input != nil {
+		close(a.input.stop)
+	}
 	a.closing = true
 	a.mu.Unlock()
 	if a.cmd == nil {
@@ -1124,7 +1138,7 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 	a.state.Busy = true
 	a.setErrorLocked(nil)
 	if submissionID != "" {
-		a.state.Sending = &prompt
+		a.state.Sending = new(prompt)
 		if err := a.persistWithLocksHeld(); err != nil {
 			a.state.Sending = nil
 			a.state.Busy = false

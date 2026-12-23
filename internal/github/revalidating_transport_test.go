@@ -55,9 +55,9 @@ func TestRepositoryMetadataReadsRevalidate(t *testing.T) {
 	ctx := t.Context()
 
 	read := func() {
-		_, err := client.GetRepositoryByID(ctx, "acme", 42)
+		_, err := client.GetRepositoryByID(ctx, "acme", "widget", 42)
 		require.NoError(err)
-		_, err = client.ListReleases(ctx, "acme", "widget", 10)
+		_, _, err = client.ListReleases(ctx, "acme", "widget", 10)
 		require.NoError(err)
 		_, err = client.ListTags(ctx, "acme", "widget", 3)
 		require.NoError(err)

@@ -19,6 +19,7 @@
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import {
+    reviewSideFromValue,
     reviewThreadSnapshotState,
     reviewThreadTargetLine,
     reviewThreadTargetSide,
@@ -26,6 +27,7 @@
     type ReviewThreadCardPlacement,
   } from "./review-thread-context.js";
   import PierreFileDiff from "./PierreFileDiff.svelte";
+  import { estimatedDiffHeight } from "./pierre-diff.js";
 
   const stores = getStores();
   const diffStore = stores.diff;
@@ -104,6 +106,9 @@
   // fires synchronously for on-screen files.
   let fileEl: HTMLDivElement | undefined = $state();
   let inViewport = $state(false);
+  // A far file is an empty box until it first comes near. Once built it stays,
+  // so expanded context and open composers survive scrolling away.
+  let nearOnce = $state(false);
   type MountedAnnotation = {
     component?: object;
     execution?: AppExecution<void, never>;
@@ -190,13 +195,17 @@
     // is not provided — treat the file as visible so rendering still runs.
     if (typeof IntersectionObserver === "undefined") {
       inViewport = true;
+      nearOnce = true;
     } else if (fileEl) {
       const root = fileEl.closest(".kit-scrollbox__viewport");
       visibilityExecution = runtime.runCommand(
         Effect.scoped(
           observeIntersection(
             fileEl,
-            (entries) => { inViewport = entries[0]!.isIntersecting; },
+            (entries) => {
+              inViewport = entries[0]!.isIntersecting;
+              if (inViewport) nearOnce = true;
+            },
             { root, rootMargin: "600px 0px" },
           ).pipe(Effect.andThen(Effect.never)),
         ),
@@ -289,10 +298,31 @@
     );
   }
 
+  // A jump can open unchanged lines outside the hunks; their threads then move inline.
+  let reachedLines = $state.raw<ReadonlySet<string>>(new Set());
+  const filePatch = $derived(file.patch);
+  $effect(() => {
+    // Each of these closes the opened lines again.
+    void [collapsed, showRichPreview, textDiffKey, filePatch];
+    reachedLines = new Set();
+  });
+  $effect(() => {
+    const el = fileEl;
+    if (!el) return;
+    const onReached = (event: Event): void => {
+      const { side, line } = (event as CustomEvent<{ side: ReviewSide; line: number }>).detail;
+      const key = `${side}:${line}`;
+      if (!reachedLines.has(key)) reachedLines = new Set([...reachedLines, key]);
+    };
+    el.addEventListener("diff-line-reached", onReached);
+    return () => el.removeEventListener("diff-line-reached", onReached);
+  });
+
   function reviewThreadPlacement(thread: ReviewThread): ReviewThreadCardPlacement {
     if (thread.line_type === "file") return "file";
     if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
     if (hasRenderedReviewThread(thread)) return "inline";
+    if (reachedLines.has(`${reviewThreadTargetSide(thread)}:${reviewThreadTargetLine(thread)}`)) return "inline";
     return "unavailable";
   }
 
@@ -468,10 +498,6 @@
     return selectedLinesFor(start, end);
   }
 
-  function reviewSideFromValue(side: string): ReviewSide {
-    return side.toLowerCase() === "left" ? "left" : "right";
-  }
-
   function renderAnnotation(annotation: DiffLineAnnotation<DiffAnnotation>): HTMLElement {
     const target = document.createElement("div");
     target.className = "pierre-annotation-host";
@@ -578,6 +604,11 @@
     selectedRange = null;
   }
 
+  // Tracked here and not in the composer, which unmounts while its text is kept,
+  // for example when the file is collapsed or scrolled away.
+  const hasUnsentComment = $derived(composerRange !== null && composerBody.trim() !== "");
+  $effect(() => (hasUnsentComment ? diffReviewDraft.holdUnsentText() : undefined));
+
   let reviewContextKey = "";
   $effect(() => {
     const nextKey = reviewEnabled && diffHeadSHA
@@ -656,7 +687,8 @@
     </span>
   </div>
   {#if !collapsed}
-    <div class="file-content" {@attach overlayScrollbars({ axis: "x" })}>
+    <!-- A far file is off screen, so it skips scrollbar setup. -->
+    <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
       {#if showRichPreview}
         {#key richPreviewKey}
           <DiffRichPreview
@@ -683,26 +715,30 @@
         {#if file.is_binary}
           <div class="binary-notice">Binary file changed</div>
         {:else}
-          {#key textDiffKey}
-            <PierreFileDiff
-              {file}
-              active={inViewport}
-              {contextPrefetchIdentity}
-              {viewMode}
-              {wordWrap}
-              {tabWidth}
-              loadFileContext={contextExpansionEnabled ? loadDiffContext : undefined}
-              lineAnnotations={pierreLineAnnotations}
-              transientLineAnnotation={pierreComposerAnnotation}
-              selectedRange={selectedRange}
-              selectedRanges={draftSelectedRanges}
-              enableLineSelection={reviewEnabled && !!diffHeadSHA}
-              onLineSelected={handlePierreSelection}
-              onGutterUtilityClick={handlePierreGutterUtility}
-              renderAnnotation={renderUnknownAnnotation}
-              {virtualizer}
-            />
-          {/key}
+          <div class="text-diff" style:min-height={`${estimatedDiffHeight(file, viewMode)}px`}>
+            {#if nearOnce}
+              {#key textDiffKey}
+                <PierreFileDiff
+                  {file}
+                  active={inViewport}
+                  {contextPrefetchIdentity}
+                  {viewMode}
+                  {wordWrap}
+                  {tabWidth}
+                  loadFileContext={contextExpansionEnabled ? loadDiffContext : undefined}
+                  lineAnnotations={pierreLineAnnotations}
+                  transientLineAnnotation={pierreComposerAnnotation}
+                  selectedRange={selectedRange}
+                  selectedRanges={draftSelectedRanges}
+                  enableLineSelection={reviewEnabled && !!diffHeadSHA}
+                  onLineSelected={handlePierreSelection}
+                  onGutterUtilityClick={handlePierreGutterUtility}
+                  renderAnnotation={renderUnknownAnnotation}
+                  {virtualizer}
+                />
+              {/key}
+            {/if}
+          </div>
         {/if}
         {#each detachedReviewThreads as thread (thread.id)}
           <DiffReviewThreadInlineComment

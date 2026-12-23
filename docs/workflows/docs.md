@@ -2,7 +2,7 @@
 type: Guide
 title: "Read and edit local Docs"
 description: "Kenn Forge's Docs mode turns registered Markdown folders into a local reading and editing workspace."
-generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T20:59:49Z" }
 ---
 
 # Read and edit local Docs
@@ -45,6 +45,14 @@ Use the tree filter to narrow files by name. Docs reads Markdown files and
 supported local images while ignoring content outside the registered folder.
 Links between Markdown files and wiki-style links open inside Docs.
 
+Docs hides files that a `.gitignore` in the registered folder or its subfolders
+ignores. As in Git, a `.gitignore` that is a link is not read. Unlike Git, Docs
+also hides matching files that Git already tracks, and always treats upper and
+lower case as different. `.gitignore` files above the folder,
+`.git/info/exclude`, and global Git excludes do not count. To hide more, add a
+`.kenn-forgeignore` file at the top of the folder. A `.gitignore` exception
+cannot bring back what that file hides.
+
 The outline follows headings in the selected document. A link with a heading
 fragment opens the document at that section, so copied Docs URLs can point to a
 specific passage.
@@ -61,8 +69,13 @@ to create, rename, and delete Markdown files. Saving writes the file back to
 disk.
 
 Docs never overwrites an existing destination during create or rename. If a
-file changed on disk after you opened it, reload the current document before
-saving your edit.
+file changed or disappeared on disk after you opened it, **Save** writes nothing
+and keeps your text in the editor. Copy your text, then select **Cancel**. If
+the current file loads, select **Edit** and combine the two. If the file is
+gone, create a new file and paste your text into it.
+
+A change that another program or a Git pull makes in the instant between
+**Save**'s check and its write can still be lost.
 
 ## Pull and publish Git changes
 

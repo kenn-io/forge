@@ -131,7 +131,7 @@ func TestMigration115RenamesStoredBitbucketComments(t *testing.T) {
 	for _, item := range worklists[1] {
 		newComments = append(newComments, item.Changes.NewComments)
 	}
-	assert.Equal([]int{1, 0, 0, 0}, newComments, "only the reply newer than the saved provider activity is new")
+	assert.Equal([]int{2, 0, 0, 0}, newComments, "only the comment and inline reply newer than the saved provider activity are new")
 
 	// The next sync matches migrated rows by their keys instead of adding copies.
 	id, thread := int64(10), "12"

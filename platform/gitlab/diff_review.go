@@ -85,7 +85,7 @@ func (c *Client) PublishDiffReviewDraft(
 		}
 		publishedAny = true
 	}
-	if body := strings.TrimSpace(input.Body); body != "" {
+	if body := input.Body; strings.TrimSpace(body) != "" {
 		if _, _, err := c.api.Notes.CreateMergeRequestNote(
 			pid,
 			int64(number),

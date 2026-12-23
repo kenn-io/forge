@@ -671,7 +671,7 @@
   {#if !follow}<button class="latest" type="button" onclick={() => { follow = true; }}>Latest messages</button>{/if}
   {#if chatState?.agentExit && !chatState.starting}
     <div class="error agent-exit" role="alert">
-      <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}This supervised chat can't be restarted: its agent can't reload the conversation.{/if}</p>
+      <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}It can't be restarted.{/if}</p>
       {#if chatState.agentExitOutput}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.agentExitOutput}</pre>{/if}
       {#if !chatState.agentNoRestart}<Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => { error = ""; connection?.send({ type: "start" }); }}>Restart agent</Button>{/if}
     </div>

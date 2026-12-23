@@ -50,4 +50,14 @@ type Handlers struct {
 	ToRepoSummaryResponse                 func(summary dbpkg.RepoSummary, defaultPlatformHost string) itemapi.RepoSummaryResponse
 	WorkspaceActivityRepositoryIdentities func(ctx context.Context, snapshot workspaceapi.WorkspaceSubjectSnapshot) (map[int64]platform.RepositoryIdentity, error)
 	WorkspaceActivityResponse             func(input *itemapi.ListActivityInput, opts dbpkg.ListActivityOpts, snapshot workspaceapi.WorkspaceSubjectSnapshot, providerItems []dbpkg.ActivityItem, labels map[dbpkg.WorkspaceSubjectKey][]dbpkg.Label, headRepoKinds map[dbpkg.WorkspaceSubjectKey]pullapi.HeadRepoKind, useWorkspaceActivityForRecency bool, providerSubjects []dbpkg.ActivitySubject) []itemapi.WorkspaceActivitySubjectResponse
+
+	// SafetyCap is an optional test override; zero uses itemapi.ActivitySafetyCap.
+	SafetyCap int
+}
+
+func (s *Handlers) safetyCap() int {
+	if s.SafetyCap > 0 {
+		return s.SafetyCap
+	}
+	return itemapi.ActivitySafetyCap
 }

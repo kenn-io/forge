@@ -136,9 +136,12 @@ const capabilities = providerCapabilities({
   label_mutation: false,
 });
 
+// Above the IDs written out in this file.
+let nextReviewEventID = 1_000_000;
+
 function reviewEvent(author: string, summary = "APPROVED", createdAt = "2026-05-01T12:00:00Z") {
   return prEvent({
-    ID: Math.floor(Math.random() * 1_000_000),
+    ID: nextReviewEventID++,
     MergeRequestID: 1,
     PlatformID: 1,
     PlatformExternalID: "",

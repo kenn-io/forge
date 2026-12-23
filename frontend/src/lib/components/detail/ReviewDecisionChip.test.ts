@@ -5,9 +5,11 @@ import { prEvent } from "../../testing/api-fixtures.js";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
 import ReviewDecisionChip from "./ReviewDecisionChip.svelte";
 
+let nextReviewEventID = 1;
+
 function reviewEvent(author: string, summary = "APPROVED", createdAt = "2026-05-01T12:00:00Z"): PREvent {
   return prEvent({
-    ID: Math.floor(Math.random() * 1_000_000),
+    ID: nextReviewEventID++,
     MergeRequestID: 1,
     PlatformID: 1,
     PlatformExternalID: "",

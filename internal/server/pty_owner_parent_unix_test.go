@@ -10,6 +10,7 @@ import (
 	"flag"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"go.kenn.io/forge/internal/ptyowner"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
+
+const ptyOwnerParentReadyMessage = "pty owner parent ready\n"
 
 func TestServerPtyOwnerHelperStopsWhenParentKilled(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
@@ -64,6 +67,13 @@ func TestServerPtyOwnerHelperStopsWhenParentKilled(t *testing.T) {
 		return json.Unmarshal(data, &state) == nil && state.PID > 0
 	}, 5*time.Second, 20*time.Millisecond, "owner did not start: %s", output.String())
 
+	// The state file appears before Ensure releases the startup lock. Kill only
+	// after the parent confirms startup finished, or cleanup waits for that lock
+	// to go stale instead of testing the helper's response to parent loss.
+	require.Eventually(func() bool {
+		return strings.Contains(output.String(), ptyOwnerParentReadyMessage)
+	}, 5*time.Second, 20*time.Millisecond, "parent did not finish startup: %s", output.String())
+
 	require.NoError(syscall.Kill(cmd.Process.Pid, syscall.SIGKILL))
 	require.Error(cmd.Wait())
 	waited = true
@@ -99,6 +109,8 @@ func TestServerPtyOwnerParentHelperProcess(t *testing.T) { //nolint:paralleltest
 		Command: []string{"/bin/sh"},
 	}
 	require.NoError(t, client.Ensure(t.Context(), *session, os.TempDir()))
+	_, err := os.Stdout.WriteString(ptyOwnerParentReadyMessage)
+	require.NoError(t, err)
 	serverfake.BlockServerRuntimeHelper()
 }
 

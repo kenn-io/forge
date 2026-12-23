@@ -243,6 +243,22 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     });
   }
 
+  // A detail with no diff head is waiting on Git, and the Files tab has no
+  // poll of its own. Activity pages already refresh their selected detail.
+  function refreshDetailAwaitingDiff() {
+    return Effect.suspend(() => {
+      const detail = detailStore.getDetail();
+      if (!detail?.repo || detail.diff_head_sha || gp() === "activity" || gp() === "mobile-activity") {
+        return Effect.void;
+      }
+      return detailStore.refreshDetailOnlyEffect(detail.repo_owner, detail.repo_name, detail.merge_request.Number, {
+        provider: detail.repo.provider,
+        platformHost: detail.repo.platform_host,
+        repoPath: detail.repo.repo_path,
+      });
+    });
+  }
+
   function noteHubFailure(failure: unknown): void {
     if (failure instanceof ApiProblemError && failure.problem.code === ProblemCodes.hubUnavailable) {
       syncStore.setProviderAvailable(false);
@@ -354,6 +370,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
         Effect.all(
           [
             refreshVisibleData(),
+            refreshDetailAwaitingDiff(),
             refreshRetainedActivity(),
             issuesStore.refreshActiveIssueDetailEffect(),
             refreshWorkspaceItemSearch(),

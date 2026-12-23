@@ -163,6 +163,17 @@ describe("DiffView", () => {
     expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
+  it("loads a failed diff again once the detail names a diff head", async () => {
+    const retryDiff = vi.fn();
+    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => "diff not available", retryDiff });
+    const view = renderDiffView(diff);
+    expect(retryDiff).not.toHaveBeenCalled();
+
+    await view.rerender({ diffHeadSHA: "head-a" });
+
+    await waitFor(() => expect(retryDiff).toHaveBeenCalledTimes(1));
+  });
+
   it.each([
     ["the shown head is current", "head-a", "head-a", "head-a", "head-a", false],
     ["only the provider head is newer", "head-a", "head-a", "head-b", "head-a", true],

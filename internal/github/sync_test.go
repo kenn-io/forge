@@ -24207,6 +24207,7 @@ func TestForgejoClosePreservesReviewDecision(t *testing.T) {
 	_, err = d.UpsertMergeRequest(ctx, stored)
 	require.NoError(err)
 	mr.State = "closed"
+	mr.ReviewDecisionUnknown = true
 	mr.UpdatedAt = now.Add(time.Minute)
 	provider := &syncTestReadProvider{kind: repo.Platform, host: repo.PlatformHost, mergeRequests: []platform.MergeRequest{mr}}
 	registry, err := platform.NewRegistry(provider)

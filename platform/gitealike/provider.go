@@ -181,6 +181,8 @@ func (p *Provider) ListOpenMergeRequests(
 	return out, nil
 }
 
+// GetMergeRequest leaves the review decision unknown, since reading it costs
+// extra requests that only GetMergeRequestWithEvents callers need.
 func (p *Provider) GetMergeRequest(
 	ctx context.Context,
 	ref platform.RepoRef,
@@ -192,7 +194,48 @@ func (p *Provider) GetMergeRequest(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
-	return NormalizePullRequest(ref, pr), nil
+	mr := NormalizePullRequest(ref, pr)
+	mr.ReviewDecisionUnknown = true
+	return mr, nil
+}
+
+// GetMergeRequestWithEvents shares the review pages with the timeline while
+// letting the caller save the pull request even when reviews are unavailable.
+func (p *Provider) GetMergeRequestWithEvents(
+	ctx context.Context, ref platform.RepoRef, number int,
+) (platform.MergeRequest, platform.MergeRequestEventLoader, error) {
+	mr, err := p.GetMergeRequest(ctx, ref, number)
+	if err != nil {
+		return platform.MergeRequest{}, nil, err
+	}
+	reviews, reviewErr := p.pullReviews(ctx, ref, number)
+	mr.ReviewDecisionUnknown = reviewErr != nil
+	if reviewErr == nil {
+		mr.ReviewDecision = reviewDecision(reviews)
+	}
+	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, []string, error) {
+		if reviewErr != nil {
+			return nil, nil, reviewErr
+		}
+		events, reviewers, err := p.mergeRequestEvents(ctx, ref, number, reviews)
+		if p.kind != platform.KindForgejo {
+			// Gitea supplies requested reviewers on the pull request itself.
+			reviewers = nil
+		}
+		return events, reviewers, err
+	}, nil
+}
+
+func (p *Provider) pullReviews(ctx context.Context, ref platform.RepoRef, number int) ([]ReviewDTO, error) {
+	reviews, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]ReviewDTO, Page, error) {
+		return p.transport.ListPullRequestReviews(ctx, ref, number, opts)
+	})
+	if err != nil {
+		return nil, p.repositoryFeatureError(
+			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
+		)
+	}
+	return reviews, nil
 }
 
 func (p *Provider) ListMergeRequestEvents(
@@ -211,16 +254,18 @@ func (p *Provider) MergeRequestEventsAndReviewers(
 	ref platform.RepoRef,
 	number int,
 ) ([]platform.MergeRequestEvent, []string, error) {
+	reviews, err := p.pullReviews(ctx, ref, number)
+	if err != nil {
+		return nil, nil, err
+	}
+	return p.mergeRequestEvents(ctx, ref, number, reviews)
+}
+
+func (p *Provider) mergeRequestEvents(
+	ctx context.Context, ref platform.RepoRef, number int, reviews []ReviewDTO,
+) ([]platform.MergeRequestEvent, []string, error) {
 	comments, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]CommentDTO, Page, error) {
 		return p.transport.ListPullRequestComments(ctx, ref, number, opts)
-	})
-	if err != nil {
-		return nil, nil, p.repositoryFeatureError(
-			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
-		)
-	}
-	reviews, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]ReviewDTO, Page, error) {
-		return p.transport.ListPullRequestReviews(ctx, ref, number, opts)
 	})
 	if err != nil {
 		return nil, nil, p.repositoryFeatureError(

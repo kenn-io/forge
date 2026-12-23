@@ -746,3 +746,31 @@ func timePtr(t time.Time) *time.Time {
 	utc := t.UTC()
 	return &utc
 }
+
+// Reviews arrive oldest first. A new request clears the previous vote
+// unless the server still counts a rejection as official.
+func reviewDecision(reviews []ReviewDTO) string {
+	latest := make(map[string]ReviewDTO)
+	for _, review := range reviews {
+		switch user := review.User.UserName; review.State {
+		case "APPROVED", "REQUEST_CHANGES":
+			latest[user] = review
+		case "REQUEST_REVIEW":
+			if vote := latest[user]; !vote.Official || vote.State != "REQUEST_CHANGES" {
+				delete(latest, user)
+			}
+		}
+	}
+	decision := ""
+	for user, review := range latest {
+		switch {
+		case user == "" || review.Dismissed:
+			continue
+		case review.State == "REQUEST_CHANGES":
+			return "changes_requested"
+		case review.State == "APPROVED":
+			decision = "approved"
+		}
+	}
+	return decision
+}

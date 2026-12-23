@@ -153,6 +153,7 @@ func convertReview(review *giteasdk.PullReview) gitealike.ReviewDTO {
 		User:      convertUser(review.Reviewer),
 		State:     string(review.State),
 		Dismissed: review.Dismissed,
+		Official:  review.Official,
 		Body:      review.Body,
 		Submitted: review.Submitted,
 	}

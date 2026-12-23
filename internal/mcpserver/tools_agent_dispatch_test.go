@@ -25,6 +25,7 @@ func dispatchInput() spawnWorkspaceWithAgentInput {
 }
 
 func TestAgentDispatchRaceAndLostReply(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "dispatch.db")
 	database := dbtest.OpenAt(t, path)
@@ -97,6 +98,7 @@ func TestAgentDispatchRaceAndLostReply(t *testing.T) {
 }
 
 func TestAgentDispatchIdentity(t *testing.T) {
+	t.Parallel()
 	b := successfulSpawnBackend("ws", "runtime", "session")
 	b.dispatchStore = dbtest.Open(t)
 	b.resolveRepositoryRouteFn = func(context.Context, RepositoryIdentity) (RepositoryIdentity, error) {
@@ -134,6 +136,7 @@ func TestAgentDispatchIdentity(t *testing.T) {
 }
 
 func TestAgentDispatchIdentityBitbucketCloudUUID(t *testing.T) {
+	t.Parallel()
 	b := successfulSpawnBackend("ws", "runtime", "session")
 	b.dispatchStore = dbtest.Open(t)
 	launch := b.launchWorkspaceRuntimeFn
@@ -163,6 +166,7 @@ func TestAgentDispatchIdentityBitbucketCloudUUID(t *testing.T) {
 }
 
 func TestAgentDispatchValidation(t *testing.T) {
+	t.Parallel()
 	b := successfulSpawnBackend("ws", "runtime", "session")
 	b.dispatchStore = dbtest.Open(t)
 	b.listLaunchTargetsFn = func(context.Context) ([]LaunchTarget, error) {
@@ -204,6 +208,7 @@ func (s *failingDispatchStore) SaveAgentDispatch(ctx context.Context, row db.Age
 }
 
 func TestAgentDispatchInterrupted(t *testing.T) {
+	t.Parallel()
 	for i, stage := range []string{"", "reserved", "workspace_created", "workspace_ready", "runtime_launched", "message_delivered"} {
 		t.Run("after "+stage, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "dispatch.db")
@@ -266,6 +271,7 @@ func TestAgentDispatchInterrupted(t *testing.T) {
 }
 
 func TestAgentDispatchSourceIdentity(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"adhoc", "kata"} {
 		t.Run(kind, func(t *testing.T) {
 			b := successfulSpawnBackend("ws", "runtime", "session")
@@ -309,6 +315,7 @@ func TestAgentDispatchSourceIdentity(t *testing.T) {
 }
 
 func TestAgentDispatchFailure(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"runtime_launched", "message_delivered", "coding_session_observed"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -360,6 +367,7 @@ func TestAgentDispatchFailure(t *testing.T) {
 }
 
 func TestAgentDispatchRecordsRuntimeAfterCallerDisconnects(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	b := successfulSpawnBackend("ws", "runtime", "session")
@@ -385,6 +393,7 @@ func TestAgentDispatchRecordsRuntimeAfterCallerDisconnects(t *testing.T) {
 }
 
 func TestAgentDispatchRetryAfterRouteDisappears(t *testing.T) {
+	t.Parallel()
 	b := successfulSpawnBackend("ws", "runtime", "session")
 	b.dispatchStore = dbtest.Open(t)
 	routeErr := error(nil)
@@ -417,6 +426,7 @@ func TestAgentDispatchRetryAfterRouteDisappears(t *testing.T) {
 }
 
 func TestAgentDispatchInvalidReceipt(t *testing.T) {
+	t.Parallel()
 	b := successfulSpawnBackend("ws", "runtime", "session")
 	b.dispatchStore = dbtest.Open(t)
 	s := newMCPTestServer(t, b)

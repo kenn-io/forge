@@ -64,6 +64,7 @@ func independentOverlap(t *testing.T) fixture {
 }
 
 func TestSquashWithEditsAlreadyOnTarget(t *testing.T) {
+	t.Parallel()
 	shapes := map[string]func(t *testing.T) fixture{
 		"independent overlap": independentOverlap,
 		// A one-commit source owns only the squash commit under every method.
@@ -127,6 +128,7 @@ func TestSquashWithEditsAlreadyOnTarget(t *testing.T) {
 // Neither method may claim only the squash commit. Automatic resolution finds
 // that rebase, which starts before the interval.
 func TestSquashAfterRebaseShapedTargetRemainsUnresolved(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"squash", ""} {
 		t.Run(map[string]string{"squash": "squash", "": "automatic"}[method], func(t *testing.T) {
 			r, start := newOverlapRepo(t)
@@ -155,6 +157,7 @@ func TestSquashAfterRebaseShapedTargetRemainsUnresolved(t *testing.T) {
 // A squash witness must reproduce the landed tree exactly; extra target edits
 // are not explained by the source.
 func TestSquashWithEditsAlreadyOnTargetRejectsExtraEdits(t *testing.T) {
+	t.Parallel()
 	r, start := newOverlapRepo(t)
 	f := fixture{repo: r}
 	r.Checkout("-b", "topic", start)

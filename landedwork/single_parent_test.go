@@ -9,6 +9,7 @@ import (
 )
 
 func TestExplicitSquashRejectsDifferentAggregate(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, true)
 	f.repo.Checkout("-b", "different", f.base)
 	f.head = f.repo.CommitFile("work.txt", "unrelated\n", "different change")
@@ -27,6 +28,7 @@ func TestExplicitSquashRejectsDifferentAggregate(t *testing.T) {
 }
 
 func TestSquashRequiresSourceChain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, reason string }{
 		{"order", "source_order_unproven"},
 		{"omitted", "source_order_unproven"},

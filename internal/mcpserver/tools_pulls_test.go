@@ -13,6 +13,7 @@ import (
 )
 
 func TestListPullContextsReadsPagesWithoutPerPullCalls(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"github", "gitlab", "forgejo", "gitea"} {
 		t.Run(provider, func(t *testing.T) {
 			assert := assert.New(t)
@@ -86,6 +87,7 @@ func TestListPullContextsReadsPagesWithoutPerPullCalls(t *testing.T) {
 }
 
 func TestListPullContextsIncludesRequestedReviewEvidence(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	pull := Pull{Number: 42, Repository: testRepository(), Body: "description"}
@@ -114,6 +116,7 @@ func TestListPullContextsIncludesRequestedReviewEvidence(t *testing.T) {
 }
 
 func TestListPullContextsRequiresRepositoryAndBoundsPages(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		input     listPullContextsInput
@@ -144,6 +147,7 @@ func TestListPullContextsRequiresRepositoryAndBoundsPages(t *testing.T) {
 }
 
 func TestListPullContextsReportsMoreEvents(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		include   bool
@@ -194,6 +198,7 @@ func TestListPullContextsReportsMoreEvents(t *testing.T) {
 }
 
 func TestListPullContextsCheckPageSize(t *testing.T) {
+	t.Parallel()
 	pulls := make([]Pull, 25)
 	fullChecks := make([][]contextCheck, 25)
 	for i := range pulls {
@@ -279,6 +284,7 @@ func TestListPullContextsCheckPageSize(t *testing.T) {
 }
 
 func TestListPullContextsCheckSelection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		status     string
 		conclusion string

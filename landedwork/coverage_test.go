@@ -11,6 +11,7 @@ import (
 )
 
 func TestAnalyzeCoverage(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, reason string
 		change       func(*landedwork.Evidence)
@@ -67,6 +68,7 @@ func TestAnalyzeCoverage(t *testing.T) {
 }
 
 func TestAnalyzeCoverageNoCandidateAndConflict(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"unattributed", "conflict", "rebase with merge"} {
 		t.Run(name, func(t *testing.T) {
 			f := buildSideFixture(t)
@@ -111,6 +113,7 @@ func TestAnalyzeCoverageNoCandidateAndConflict(t *testing.T) {
 }
 
 func TestAnalyzeCoverageInputBudget(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"records", "bytes", "nodes"} {
 		t.Run(name, func(t *testing.T) {
 			f := buildFixture(t, false)

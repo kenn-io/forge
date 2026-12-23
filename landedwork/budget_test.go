@@ -11,6 +11,7 @@ import (
 
 // A ReaderFrom promoted from an embedded buffer would bypass the byte meter.
 func TestBufferMetersCopy(t *testing.T) {
+	t.Parallel()
 	b := &boundedBuffer{meter: &meter{limits: Limits{InputBytes: 3}}}
 	_, err := io.Copy(b, struct{ io.Reader }{strings.NewReader("oversized")})
 	require.ErrorIs(t, err, ErrInputBudget)
@@ -18,6 +19,7 @@ func TestBufferMetersCopy(t *testing.T) {
 }
 
 func TestCommitStreamStopsBeforeRetainingOverBudgetRecord(t *testing.T) {
+	t.Parallel()
 	stream := &commitStream{meter: &meter{limits: Limits{InputBytes: 1024, Records: 1, Nodes: 10}}}
 	first, second := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	_, err := stream.Write([]byte(first + "\n" + second + "\n"))
@@ -26,6 +28,7 @@ func TestCommitStreamStopsBeforeRetainingOverBudgetRecord(t *testing.T) {
 }
 
 func TestResultOwnershipBudget(t *testing.T) {
+	t.Parallel()
 	// One landing plus two labels and three retained commit-list entries.
 	r := Result{Landings: []Landing{{
 		CandidateID: "7", Before: "a", Terminal: "b",

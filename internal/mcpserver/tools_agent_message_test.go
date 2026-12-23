@@ -10,6 +10,7 @@ import (
 )
 
 func TestSendAgentMessageSubmitsToExistingRuntime(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	submittedAt := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)

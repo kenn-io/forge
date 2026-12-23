@@ -18,6 +18,7 @@ import (
 )
 
 func TestGetItemDiffSummaryUsesBackendWithoutReturningPatches(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ItemIdentity
@@ -62,6 +63,7 @@ func TestGetItemDiffSummaryUsesBackendWithoutReturningPatches(t *testing.T) {
 }
 
 func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	calls := 0
@@ -119,6 +121,7 @@ func TestGetItemDiffEmitWritesOneBackendSnapshotAndOverwrites(t *testing.T) {
 }
 
 func TestGetItemDiffClassifiesUnavailableIdentityAndLocalFailures(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		err  error
@@ -156,6 +159,7 @@ func TestGetItemDiffClassifiesUnavailableIdentityAndLocalFailures(t *testing.T) 
 }
 
 func TestGetItemDiffRejectsOversizedTempFile(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{getPullDiffFn: func(context.Context, ItemIdentity, bool) (Diff, error) {
 		return Diff{Files: []DiffFile{{
 			Path: "big.txt", Patch: "diff --git a/big.txt b/big.txt\n" + strings.Repeat("x", (10<<20)+1),
@@ -173,6 +177,7 @@ func TestGetItemDiffRejectsOversizedTempFile(t *testing.T) {
 }
 
 func TestGetItemDiffRejectsFileLargerThanConfiguredCache(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{getPullDiffFn: func(context.Context, ItemIdentity, bool) (Diff, error) {
 		return Diff{Files: []DiffFile{{
 			Path: "bounded.txt", Patch: "diff --git a/bounded.txt b/bounded.txt\n" + strings.Repeat("x", 64),
@@ -193,6 +198,7 @@ func TestGetItemDiffRejectsFileLargerThanConfiguredCache(t *testing.T) {
 }
 
 func TestDiffFileNameCanonicalizesAndSeparatesIdentities(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	omittedHost := diffFileName(ItemIdentity{
 		Type: "pr", Provider: "gh", RepoKey: platform.RepositoryIDKey(1001),
@@ -231,6 +237,7 @@ func TestDiffFileNameCanonicalizesAndSeparatesIdentities(t *testing.T) {
 }
 
 func TestDiffFileStoreEvictsLeastRecentlyRequestedFiles(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	store, err := newDiffFileStore(8)
@@ -256,6 +263,7 @@ func TestDiffFileStoreEvictsLeastRecentlyRequestedFiles(t *testing.T) {
 }
 
 func TestDiffFileStoreRejectsFileLargerThanCache(t *testing.T) {
+	t.Parallel()
 	store, err := newDiffFileStore(4)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -267,6 +275,7 @@ func TestDiffFileStoreRejectsFileLargerThanCache(t *testing.T) {
 }
 
 func TestDiffFileStoreCloseRemovesDirectory(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	store, err := newDiffFileStore(64)
 	require.NoError(err)

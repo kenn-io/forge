@@ -16,6 +16,7 @@ import (
 )
 
 func TestPrepareIncludesSideAncestry(t *testing.T) {
+	t.Parallel()
 	for _, squash := range []bool{false, true} {
 		t.Run(map[bool]string{false: "merge", true: "squash"}[squash], func(t *testing.T) {
 			f := buildFixture(t, squash)
@@ -35,6 +36,7 @@ func TestPrepareIncludesSideAncestry(t *testing.T) {
 }
 
 func TestAnalyzeMissingBoundaryAfterPreparation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		method string
 		mode   string
@@ -70,6 +72,7 @@ func TestAnalyzeMissingBoundaryAfterPreparation(t *testing.T) {
 }
 
 func TestAnalyzeCachedMissingSourceOrTerminal(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"source", "terminal"} {
 		t.Run(target, func(t *testing.T) {
 			f := buildFixture(t, true)
@@ -93,6 +96,7 @@ func TestAnalyzeCachedMissingSourceOrTerminal(t *testing.T) {
 }
 
 func TestObjectSourceIgnoresWorkingFilesAndReplacementRefs(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	f.repo.WriteFile("work.txt", "uncommitted\n")
 	f.repo.Run("replace", f.head, f.base)
@@ -114,6 +118,7 @@ func TestObjectSourceIgnoresWorkingFilesAndReplacementRefs(t *testing.T) {
 }
 
 func TestPrepareShallowSourceDoesNotFetch(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	clone := filepath.Join(t.TempDir(), "shallow")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -143,6 +148,7 @@ func TestPrepareShallowSourceDoesNotFetch(t *testing.T) {
 }
 
 func TestPrepareGraphGaps(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"missing", "divergent", "side-base", "budget", "records", "bytes"} {
 		t.Run(name, func(t *testing.T) {
 			f := buildFixture(t, false)
@@ -181,6 +187,7 @@ func TestPrepareGraphGaps(t *testing.T) {
 }
 
 func TestPrepareCanceled(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	cancel()
@@ -189,6 +196,7 @@ func TestPrepareCanceled(t *testing.T) {
 }
 
 func TestPrepareRequiresRepositoryRoot(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	ctx, _ := f.prepare(t)
 	nested := filepath.Join(f.repo.Root, "nested")
@@ -203,6 +211,7 @@ func TestPrepareRequiresRepositoryRoot(t *testing.T) {
 }
 
 func TestPrepareBareAndLinkedRepositories(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	ctx, _ := f.prepare(t)
 	bare := filepath.Join(t.TempDir(), "bare.git")

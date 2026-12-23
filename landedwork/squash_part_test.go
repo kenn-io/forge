@@ -11,6 +11,7 @@ import (
 )
 
 func TestSquashOfPartOfListedSource(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"squash", "automatic"} {
 		for _, mode := range []string{"target context", "declared context", "raced push", "context and raced push", "different tree"} {
 			t.Run(method+"/"+mode, func(t *testing.T) {
@@ -94,6 +95,7 @@ func TestSquashOfPartOfListedSource(t *testing.T) {
 // checked as a rebase. Here each listed edit sequence also nets to the
 // terminal's own edits, so the terminal alone looks like a squash of the part.
 func TestRebaseOfPartOfListedSourceIsNotASquash(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"cancelling", "reapplied"} {
 		t.Run(mode, func(t *testing.T) {
 			f := buildFixture(t, true)
@@ -143,6 +145,7 @@ func TestRebaseOfPartOfListedSourceIsNotASquash(t *testing.T) {
 // them too. They are the change's landing, not context from another change,
 // even when an earlier interval already holds the first of them.
 func TestFastForwardOfPartOfListedSourceKeepsItsCommits(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"inside interval", "crosses base"} {
 		t.Run(mode, func(t *testing.T) {
 			f := buildFixture(t, true)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSquashAfterUpdatingBranch(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"squash", "automatic"} {
 		for _, mode := range []string{"complete", "omitted", "different tree", "missing source", "conflict", "partly present"} {
 			t.Run(method+"/"+mode, func(t *testing.T) {
@@ -79,6 +80,7 @@ func TestSquashAfterUpdatingBranch(t *testing.T) {
 }
 
 func TestSquashWithMultipleMergeBasesRemainsUnresolved(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"squash", "automatic"} {
 		t.Run(method, func(t *testing.T) {
 			f := buildFixture(t, true)
@@ -117,6 +119,7 @@ func TestSquashWithMultipleMergeBasesRemainsUnresolved(t *testing.T) {
 }
 
 func TestRepeatedTextWithShiftedTarget(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"squash", "automatic"} {
 		for _, insertion := range []bool{false, true} {
 			t.Run(method+map[bool]string{false: "/removal", true: "/insertion"}[insertion], func(t *testing.T) {
@@ -150,6 +153,7 @@ func TestRepeatedTextWithShiftedTarget(t *testing.T) {
 }
 
 func TestRepeatedTextReplayedFromDifferentAncestry(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, true)
 	f.repo.Checkout("-b", "source-base", f.base)
 	f.repo.CommitFile("text", "header\npadding\nold\nkeep\nold\nkeep\nend\n", "source base")
@@ -180,6 +184,7 @@ func squashCandidate(f fixture, id, terminal string, source ...string) landedwor
 }
 
 func TestSquashOfAlreadyPresentEdits(t *testing.T) {
+	t.Parallel()
 	type landing struct {
 		id, terminal string
 		proofs       []string

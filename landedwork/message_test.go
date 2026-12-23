@@ -30,6 +30,7 @@ func messageContext(t *testing.T) context.Context {
 // Messages reads what each commit says, keeps the trailer block apart, and
 // returns them in the order asked for.
 func TestMessagesSplitTheTrailerBlock(t *testing.T) {
+	t.Parallel()
 	r := messageRepo(t)
 	trailered := r.CommitFile("a.txt", "a", "Add a feature\n\nExplain why it matters.\n\nCo-authored-by: Person A <a@example.com>\nSigned-off-by: Person B\n  <b@example.com>")
 	plain := r.CommitFile("b.txt", "b", "Fix: one paragraph that looks like a trailer")
@@ -49,6 +50,7 @@ func TestMessagesSplitTheTrailerBlock(t *testing.T) {
 // The text is cut at the bound without splitting a character, and the
 // trailers after the cut are still read.
 func TestMessagesCutTheTextButKeepTheTrailers(t *testing.T) {
+	t.Parallel()
 	r := messageRepo(t)
 	commit := r.CommitFile("a.txt", "a", "Résumé support\n\n"+strings.Repeat("x", 40)+"\n\nSigned-off-by: Person B <b@example.com>")
 	got, err := landedwork.Messages(messageContext(t), r.Root, []string{commit}, 2, landedwork.Limits{InputBytes: 1 << 20})
@@ -60,6 +62,7 @@ func TestMessagesCutTheTextButKeepTheTrailers(t *testing.T) {
 }
 
 func TestMessagesRefuseWhatTheyCannotRead(t *testing.T) {
+	t.Parallel()
 	r := messageRepo(t)
 	commit := r.CommitFile("a.txt", "a", "Add a feature")
 	ctx := messageContext(t)
@@ -78,6 +81,7 @@ func TestMessagesRefuseWhatTheyCannotRead(t *testing.T) {
 // Each commit read is charged to the input budget: a budget that opens the
 // repository but cannot hold the commit refuses it.
 func TestMessagesChargeTheCommitReadToTheInputBudget(t *testing.T) {
+	t.Parallel()
 	r := messageRepo(t)
 	commit := r.CommitFile("a.txt", "a", "Add a feature\n\n"+strings.Repeat("x", 64<<10))
 	ctx := messageContext(t)
@@ -97,6 +101,7 @@ func TestMessagesChargeTheCommitReadToTheInputBudget(t *testing.T) {
 }
 
 func TestParseIdentity(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]struct {
 		name, email string
 		ok          bool

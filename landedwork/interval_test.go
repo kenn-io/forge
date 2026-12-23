@@ -29,6 +29,7 @@ func twoLandings(t *testing.T) (fixture, []landedwork.Candidate) {
 }
 
 func TestAnalyzeMixedCoverage(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"complete", "unresolved", "unattributed"} {
 		t.Run(name, func(t *testing.T) {
 			f, candidates := twoLandings(t)
@@ -74,6 +75,7 @@ func TestAnalyzeMixedCoverage(t *testing.T) {
 }
 
 func TestAnalyzeOrderIndependentUnderExhaustion(t *testing.T) {
+	t.Parallel()
 	f, candidates := twoLandings(t)
 	ctx, p := f.prepare(t)
 	e := fixtureEvidence(f, p, "merge")
@@ -90,6 +92,7 @@ func TestAnalyzeOrderIndependentUnderExhaustion(t *testing.T) {
 }
 
 func TestAnalyzeQueryBinding(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"repository", "pin", "commits", "coverage", "candidate identity"} {
 		t.Run(name, func(t *testing.T) {
 			f := buildFixture(t, false)
@@ -115,6 +118,7 @@ func TestAnalyzeQueryBinding(t *testing.T) {
 }
 
 func TestAnalyzeIncompletePreparation(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	ctx, _ := f.prepare(t)
 	limits := fixtureLimits()
@@ -133,6 +137,7 @@ func TestAnalyzeIncompletePreparation(t *testing.T) {
 }
 
 func TestAnalyzeBudgetPreservesPreparedGaps(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	ctx, _ := f.prepare(t)
 	bounds := f.bounds()

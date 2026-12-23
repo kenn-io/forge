@@ -9,6 +9,7 @@ import (
 )
 
 func TestAnalyzeSquashRequiresIndependentProof(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"unknown method", "no method evidence", "unsupported", "merge topology"} {
 		t.Run(name, func(t *testing.T) {
 			f := buildFixture(t, true)
@@ -41,6 +42,7 @@ func TestAnalyzeSquashRequiresIndependentProof(t *testing.T) {
 }
 
 func TestInvalidInputsAndOutputLimits(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	ctx, p := f.prepare(t)
 	for _, name := range []string{"deadline", "zero limit", "short SHA", "path", "output"} {

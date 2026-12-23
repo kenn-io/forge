@@ -24,6 +24,7 @@ func fixtureEvidence(f fixture, p *landedwork.Interval, method string) landedwor
 }
 
 func TestAnalyzeProofSideAncestry(t *testing.T) {
+	t.Parallel()
 	f := buildSideFixture(t)
 	ctx, p := f.prepare(t)
 	r, err := landedwork.Analyze(ctx, p, fixtureEvidence(f, p, "merge"), fixtureLimits())
@@ -50,6 +51,7 @@ func TestAnalyzeProofSideAncestry(t *testing.T) {
 }
 
 func TestAnalyzeProofIntermediateEditsDoNotChangeBoundary(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"merge", "squash"} {
 		t.Run(method, func(t *testing.T) {
 			f := buildFixture(t, method == "squash")
@@ -83,6 +85,7 @@ func TestAnalyzeProofIntermediateEditsDoNotChangeBoundary(t *testing.T) {
 }
 
 func TestAnalyzeProof(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"merge", "squash", ""} {
 		t.Run(method, func(t *testing.T) {
 			f := buildFixture(t, method == "squash")

@@ -11,6 +11,7 @@ import (
 )
 
 func TestRebaseFileChanges(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"rebase", "squash", "automatic"} {
 		for _, tc := range []struct {
 			name, path, old, source, replay string
@@ -73,6 +74,7 @@ func TestRebaseFileChanges(t *testing.T) {
 }
 
 func TestRebaseOldSideNewline(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"rebase", "squash", "automatic"} {
 		for _, tc := range []struct {
 			name, sourceOld, replayOld string
@@ -117,6 +119,7 @@ func TestRebaseOldSideNewline(t *testing.T) {
 }
 
 func TestRebaseRepeatedOccurrence(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"rebase", "squash", "automatic"} {
 		for _, insertion := range []bool{false, true} {
 			for _, prefix := range []string{"", "prefix\n"} {
@@ -163,6 +166,7 @@ func TestRebaseRepeatedOccurrence(t *testing.T) {
 }
 
 func TestRebaseDuplicateEdits(t *testing.T) {
+	t.Parallel()
 	for _, automatic := range []bool{false, true} {
 		f := buildFixture(t, false)
 		f.repo.Checkout("-b", "repeat-source", f.base)
@@ -191,6 +195,7 @@ func TestRebaseDuplicateEdits(t *testing.T) {
 }
 
 func TestRebase(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []string{"offset", "changed bytes", "whitespace", "newline", "empty", "binary"} {
 		t.Run(variant, func(t *testing.T) {
 			f := buildFixture(t, false)
@@ -251,6 +256,7 @@ func TestRebase(t *testing.T) {
 }
 
 func TestFastForward(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []string{"complete", "disabled", "reordered", "partial", "missing method", "missing terminal", "crosses base", "merge member"} {
 		t.Run(variant, func(t *testing.T) {
 			f := buildFixture(t, false)

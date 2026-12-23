@@ -15,6 +15,7 @@ import (
 )
 
 func TestCandidateHintsRecoverExcludedItems(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, kind, state                string
 		draft, missing, capped, separate bool
@@ -106,6 +107,7 @@ func TestCandidateHintsRecoverExcludedItems(t *testing.T) {
 }
 
 func TestSearchHintsExplainEmptyResults(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, query, state, kind  string
 		hidden, probeFails, found bool
@@ -204,6 +206,7 @@ func TestSearchHintsExplainEmptyResults(t *testing.T) {
 }
 
 func TestLimitHintsReportEveryLoweredLimit(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		tool    string
 		maximum int
@@ -233,6 +236,7 @@ func TestLimitHintsReportEveryLoweredLimit(t *testing.T) {
 }
 
 func TestEventLimitHintsReportOnlyRequestedEvents(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"pr", "issue"} {
 		t.Run(kind, func(t *testing.T) {
 			for _, include := range []bool{true, false} {

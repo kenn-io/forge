@@ -187,6 +187,7 @@ describe("DiffView", () => {
         getWarning: () => null,
         getError: () => null,
         getComments: () => [],
+        isFromOlderCommit: () => false,
         getDraft: () => ({ comments: [], supported_actions: ["comment"], native_multiline_ranges: true }),
         isSubmitting: () => false,
         hasPendingCommentEdits: () => false,

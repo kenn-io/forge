@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Chip } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, tick } from "svelte";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -107,6 +108,9 @@
   <div class="draft-comment-header">
     <span class="draft-comment-state">Draft</span>
     <span class="draft-comment-location">{lineLabel(comment)}</span>
+    {#if diffReviewDraft.isFromOlderCommit(comment)}
+      <Chip size="xs" tone="warning" uppercase={false}>older commit</Chip>
+    {/if}
     <div class="draft-comment-actions">
       {#if editing}
         <button

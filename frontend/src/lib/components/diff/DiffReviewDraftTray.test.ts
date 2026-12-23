@@ -46,16 +46,17 @@ async function renderTray(
   discardResult = true,
   publishWait?: Promise<void>,
   discardWait?: Promise<void>,
+  comments = [draftComment()],
 ) {
   const publish = vi.fn((_action?: string, _body?: string) => Promise.resolve(publishResult));
   const discard = vi.fn(() => Promise.resolve(true));
   const editComment = vi.fn((_comment: unknown, _body?: string) => Promise.resolve(true));
-  const comment = draftComment();
+  const comment = comments[0]!;
   const client = {
     GET: vi.fn(() =>
       Promise.resolve({
         data: {
-          comments: [comment],
+          comments,
           supported_actions: ["comment"],
           native_multiline_ranges: true,
         },
@@ -88,7 +89,7 @@ async function renderTray(
   const diffReviewDraft = createDiffReviewDraftStore({ runtime });
   diffReviewDraft.setContext(providerRef(), 12, true, "head-sha");
   await waitFor(() => {
-    expect(diffReviewDraft.getComments()).toHaveLength(1);
+    expect(diffReviewDraft.getComments()).toHaveLength(comments.length);
   });
   const context = new Map([[STORES_KEY, { diffReviewDraft }]]);
   const rendered = render(DiffReviewDraftTray, {
@@ -448,6 +449,34 @@ describe("DiffReviewDraftTray", () => {
 
     expect(publish).not.toHaveBeenCalled();
     expect(discard).not.toHaveBeenCalled();
+  });
+
+  it("marks only comments written on an older commit", async () => {
+    const comments = [
+      { ...draftComment(), id: "old", diff_head_sha: "old-sha" },
+      { ...draftComment(), id: "unknown", diff_head_sha: "" },
+      { ...draftComment(), id: "current" },
+    ];
+    const { context, diffReviewDraft, container } = await renderTray(
+      true,
+      undefined,
+      true,
+      undefined,
+      undefined,
+      comments,
+    );
+
+    const trayMarks = Array.from(
+      container.querySelectorAll(".draft-item"),
+      (item) => within(item as HTMLElement).queryByText("older commit") !== null,
+    );
+    expect(trayMarks).toEqual([true, true, false]);
+
+    for (const comment of diffReviewDraft.getComments()) {
+      const inline = render(DiffReviewDraftInlineComment, { props: { comment }, context });
+      expect(within(inline.container).queryByText("older commit") !== null).toBe(comment.id !== "current");
+      inline.unmount();
+    }
   });
 
   it("interrupts pending measurement and editor focus when the tray unmounts", async () => {

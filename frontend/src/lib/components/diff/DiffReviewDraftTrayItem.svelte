@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, IconButton } from "@kenn-io/kit-ui";
+  import { Card, Chip, IconButton } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, onMount, tick } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -18,6 +18,7 @@
   interface Props {
     comment: DiffReviewDraftComment;
     location: string;
+    olderCommit: boolean;
     disabled: boolean;
     onjump?: ((comment: DiffReviewDraftComment) => void) | undefined;
     ondelete: (id: string) => void;
@@ -25,7 +26,7 @@
     oneditstatechange: (id: string, state: DiffReviewDraftCommentEditState) => void;
   }
 
-  const { comment, location, disabled, onjump, ondelete, onsave, oneditstatechange }: Props = $props();
+  const { comment, location, olderCommit, disabled, onjump, ondelete, onsave, oneditstatechange }: Props = $props();
   const runtime = getAppRuntime();
 
   let expanded = $state(false);
@@ -162,13 +163,18 @@
 <Card level="default" padding="sm" class="draft-item">
   <div class="draft-item__layout">
     <div class="draft-content">
-      <button
-        class="draft-jump"
-        type="button"
-        onclick={() => onjump?.(comment)}
-      >
-        {location}
-      </button>
+      <div class="draft-location">
+        <button
+          class="draft-jump"
+          type="button"
+          onclick={() => onjump?.(comment)}
+        >
+          {location}
+        </button>
+        {#if olderCommit}
+          <Chip size="xs" tone="warning" uppercase={false}>older commit</Chip>
+        {/if}
+      </div>
       {#if editing}
         <textarea
           bind:this={editorElement}
@@ -288,9 +294,16 @@
     line-height: 1.42;
   }
 
+  .draft-location {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
   .draft-jump {
     display: block;
-    max-width: 100%;
+    min-width: 0;
     padding: 0;
     border: 0;
     overflow: hidden;

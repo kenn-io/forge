@@ -80,6 +80,11 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     return draft?.comments ?? [];
   }
 
+  // Matches the publish check in the server, which refuses these comments.
+  function isFromOlderCommit(comment: DiffReviewDraftComment): boolean {
+    return !!diffHeadSHA && comment.diff_head_sha !== diffHeadSHA;
+  }
+
   function isLoading(): boolean {
     return loading;
   }
@@ -728,6 +733,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     isEnabled,
     getDraft,
     getComments,
+    isFromOlderCommit,
     isLoading,
     isSubmitting,
     getError,

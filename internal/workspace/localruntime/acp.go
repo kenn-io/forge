@@ -105,6 +105,7 @@ type ACP struct {
 	heldSeq          uint64
 	lastTextDelivery time.Time
 	textDelivery     *time.Timer
+	saveQueued       bool
 	// savedBase is the snapshot this owner last wrote; empty until it writes
 	// one. savedCursor and savedMetadata describe what the last save held,
 	// and the byte counts decide when the journal is rewritten as a
@@ -1090,7 +1091,7 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 	a.state.Busy = true
 	a.setErrorLocked(nil)
 	if submissionID != "" {
-		a.state.Sending = &prompt
+		a.state.Sending = new(prompt)
 		if err := a.persistWithLocksHeld(); err != nil {
 			a.state.Sending = nil
 			a.state.Busy = false

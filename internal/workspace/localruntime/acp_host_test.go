@@ -28,6 +28,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"go.kenn.io/forge/internal/config"
 )
@@ -679,6 +680,58 @@ func TestACPHostClosesASessionLoadedForADisconnectedChat(t *testing.T) {
 		"load saved " + dir, "loaded saved", "cancel saved", "close saved",
 		"load saved " + dir, "loaded saved",
 	}, events, "the abandoned load's session closes once loaded, before the retry loads it")
+}
+
+type acpHostCloseProbe struct {
+	net.Conn
+	onClose func()
+}
+
+func (c acpHostCloseProbe) Close() error {
+	c.onClose()
+	return nil
+}
+
+func TestACPHostMarksLoadClosingBeforeDisconnectAck(t *testing.T) {
+	host := &acpHost{closing: make(map[string][]acpHostHeldLoad)}
+	acknowledged := false
+	owner := &acpHostOwner{conn: acpHostCloseProbe{onClose: func() {
+		assert.Contains(t, host.closing, "saved")
+		acknowledged = true
+	}}}
+	host.sessions = map[string]*acpHostOwner{"saved": owner}
+	host.pending = map[string]acpHostRequest{"h1": {owner: owner, method: acpsdk.AgentMethodSessionLoad, sessionID: "saved"}}
+	host.disconnect(owner)
+	require.True(t, acknowledged)
+}
+
+func TestACPHostStopWaitsForDisconnectAck(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	chat := os.NewFile(uintptr(fds[0]), "chat")
+	host := os.NewFile(uintptr(fds[1]), "host")
+	defer host.Close()
+	conn, err := net.FileConn(chat)
+	require.NoError(t, chat.Close())
+	require.NoError(t, err)
+	defer conn.Close()
+
+	synctest.Test(t, func(t *testing.T) {
+		a := newACP(conn, conn, nil)
+		stopped := make(chan error, 1)
+		go func() { stopped <- a.Stop(t.Context()) }()
+		synctest.Wait()
+		assert.Empty(t, stopped)
+		// The host has seen EOF but can still send a final message.
+		n, _, err := unix.Recvfrom(fds[1], make([]byte, 1), unix.MSG_DONTWAIT)
+		require.NoError(t, err)
+		require.Zero(t, n)
+		_, err = host.WriteString("\n")
+		require.NoError(t, err)
+		require.NoError(t, host.Close())
+		a.open()
+		require.NoError(t, <-stopped)
+	})
 }
 
 // An owner that disconnects after its chat reloaded the session on a new

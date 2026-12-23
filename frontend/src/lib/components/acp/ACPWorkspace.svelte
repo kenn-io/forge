@@ -670,7 +670,7 @@
   <div class="kit-sr-only" aria-live="polite" aria-atomic="true">{#if chatState && !chatState.busy}{chatState.messages.at(-1)?.role === "assistant" ? chatState.messages.at(-1)?.text : ""}{/if}</div>
   {#if !follow}<button class="latest" type="button" onclick={() => { follow = true; }}>Latest messages</button>{/if}
   {#if chatState?.agentExit && !chatState.starting}
-    <div class="error" role="alert">
+    <div class="error agent-exit" role="alert">
       <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}This supervised chat can't be restarted: its agent can't reload the conversation.{/if}</p>
       {#if chatState.agentExitOutput}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.agentExitOutput}</pre>{/if}
       {#if !chatState.agentNoRestart}<Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => connection?.send({ type: "start" })}>Restart agent</Button>{/if}
@@ -846,6 +846,7 @@
      margin-inline and owns their inline padding. */
   .error { color: var(--accent-red); margin-block: 0; padding-block: var(--space-4); overflow-wrap: anywhere; }
   .error p { margin: 0; }
+  .agent-exit > :global(button) { margin-top: var(--space-3); }
   .error-code { font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--text-secondary); }
   .error pre { max-height: 10rem; overflow: auto; margin: var(--space-3) 0 0; color: var(--text-primary); font-size: var(--font-size-xs); white-space: pre-wrap; }
   .earlier { display: flex; justify-content: center; }

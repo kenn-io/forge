@@ -88,7 +88,9 @@ func TestAPIUpdateLabelsKeepsUncataloguedProviderLabels(t *testing.T) {
 				srv, database, client, _ := setupLabelTestServer(t)
 				repoID := seedPR(t, database, "acme", "widget", 1)
 				seedIssue(t, database, "acme", "widget", 7, "open")
-				require.NoError(t, database.ReplaceRepoLabelCatalog(t.Context(), repoID, []db.Label{{Name: "bug"}, {Name: "triage"}}, time.Now().UTC()))
+				if tc.name == "add" {
+					require.NoError(t, database.ReplaceRepoLabelCatalog(t.Context(), repoID, []db.Label{{Name: "bug"}, {Name: "triage"}}, time.Now().UTC()))
+				}
 				urgent := &gh.Label{Name: "urgent"}
 				client.Labels["acme/widget"] = append(client.Labels["acme/widget"], urgent)
 				labels := []*gh.Label{urgent, {Name: "bug"}}
@@ -103,6 +105,11 @@ func TestAPIUpdateLabelsKeepsUncataloguedProviderLabels(t *testing.T) {
 				var body labelAPIResponse
 				require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
 				assert.ElementsMatch(t, tc.want, labelNamesOf(body.Labels))
+				if tc.name != "add" {
+					_, freshness, err := database.ListRepoLabelCatalog(t.Context(), repoID)
+					require.NoError(t, err)
+					assert.Nil(t, freshness.CheckedAt)
+				}
 			})
 		}
 	}

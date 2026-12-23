@@ -105,17 +105,12 @@ func (s *Handler) updatePullReviewersOnHost(ctx context.Context, input *updatePu
 }
 
 func (s *Handler) updatePullReviewers(ctx context.Context, input *updatePullMembershipInput) (*setReviewersOutput, error) {
-	repo, names, err := s.resolveUserMutationRequest(
-		ctx,
-		input.Provider, input.PlatformHost, input.Owner, input.Name,
-		capabilityReviewerMutation, "body.add", &input.Body.Add,
-	)
+	repo, err := s.userMutationRepo(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, capabilityReviewerMutation)
 	if err != nil {
 		return nil, err
 	}
-	change := httpapi.UpdateMembershipRequest{Add: names, Remove: input.Body.Remove}
 	return s.writePullReviewers(ctx, repo, input.Number, func(current []string) []string {
-		return httpapi.ApplyMembership(current, change, strings.EqualFold)
+		return httpapi.ApplyMembership(current, input.Body, strings.EqualFold)
 	})
 }
 
@@ -189,8 +184,17 @@ func (s *Handler) writePullReviewers(
 	return &setReviewersOutput{Body: itemReviewersResponse{Reviewers: emptyIfNil(reviewers)}}, nil
 }
 
-// resolveUserMutationRequest performs the shared route lookup, capability
-// check, and username validation for assignee/reviewer mutations.
+func (s *Handler) userMutationRepo(ctx context.Context, provider, platformHost, owner, name, capability string) (*db.Repo, error) {
+	repo, err := s.lookupRepoByProviderRoute(ctx, provider, platformHost, owner, name)
+	if err != nil {
+		return nil, providerRouteLookupError(err)
+	}
+	if s.syncer == nil || !capabilityEnabled(s.capabilitiesForRepo(repo.Repo), capability) {
+		return nil, unsupportedCapabilityProblem(repo.Repo, capability)
+	}
+	return repo.Row(), nil
+}
+
 func (s *Handler) resolveUserMutationRequest(
 	ctx context.Context,
 	provider, platformHost, owner, name string,
@@ -198,15 +202,9 @@ func (s *Handler) resolveUserMutationRequest(
 	field string,
 	raw *[]string,
 ) (*db.Repo, []string, error) {
-	repo, err := s.lookupRepoByProviderRoute(ctx, provider, platformHost, owner, name)
+	repo, err := s.userMutationRepo(ctx, provider, platformHost, owner, name, capability)
 	if err != nil {
-		return nil, nil, providerRouteLookupError(err)
-	}
-	if !capabilityEnabled(s.capabilitiesForRepo(repo.Repo), capability) {
-		return nil, nil, unsupportedCapabilityProblem(repo.Repo, capability)
-	}
-	if s.syncer == nil {
-		return nil, nil, unsupportedCapabilityProblem(repo.Repo, capability)
+		return nil, nil, err
 	}
 	if raw == nil {
 		return nil, nil, httpapi.Validation(field, "value must be an array of usernames")
@@ -226,7 +224,7 @@ func (s *Handler) resolveUserMutationRequest(
 		seen[key] = struct{}{}
 		resolved = append(resolved, username)
 	}
-	return repo.Row(), resolved, nil
+	return repo, resolved, nil
 }
 
 // diffUserNames returns the entries of want that are absent from have,

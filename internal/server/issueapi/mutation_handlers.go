@@ -255,50 +255,9 @@ func (s *Handler) resolveRequestedLabelNames(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if names == nil {
-		return nil, nil, nil, httpapi.Validation("body.labels", "labels must be an array")
-	}
-	catalog, freshness, err := s.db.ListRepoLabelCatalog(ctx, repo.ID)
+	resolved, err := httpapi.ResolveLabelNames(ctx, s.db, s.syncer, repo.Repo, names, checkCatalog)
 	if err != nil {
-		return nil, nil, nil, httpapi.Internal("list repo labels failed")
-	}
-	if labelCatalogStale(freshness, time.Now().UTC()) && s.syncer != nil {
-		_ = s.syncer.RefreshRepoLabelCatalog(ctx, repo.Repo)
-		catalog, _, err = s.db.ListRepoLabelCatalog(ctx, repo.ID)
-		if err != nil {
-			return nil, nil, nil, httpapi.Internal("list repo labels failed")
-		}
-	}
-	catalogByName := make(map[string]struct{}, len(catalog))
-	for _, label := range catalog {
-		catalogByName[label.Name] = struct{}{}
-	}
-	seen := make(map[string]struct{}, len(names))
-	resolved := make([]string, 0, len(names))
-	for _, raw := range names {
-		label := strings.TrimSpace(raw)
-		if label == "" {
-			return nil, nil, nil, httpapi.Validation("body.labels", "label names must not be empty")
-		}
-		if _, ok := seen[label]; ok {
-			return nil, nil, nil, httpapi.Validation("body.labels", fmt.Sprintf("duplicate label %q", label))
-		}
-		seen[label] = struct{}{}
-		resolved = append(resolved, label)
-	}
-	// PATCH carries forward provider labels that may not be in the catalog yet.
-	for _, raw := range checkCatalog {
-		label := strings.TrimSpace(raw)
-		if label == "" {
-			continue
-		}
-		if _, ok := catalogByName[label]; !ok {
-			return nil, nil, nil, httpapi.NewProblem(
-				http.StatusBadRequest, httpapi.CodeValidationError,
-				fmt.Sprintf("label %q is not in the repository label catalog", label),
-				map[string]any{"field": "body.labels", "label": label},
-			)
-		}
+		return nil, nil, nil, err
 	}
 	return repo.Row(), issue, resolved, nil
 }

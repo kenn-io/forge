@@ -184,7 +184,7 @@ func TestAPIUpdatePullReviewersKeepsUnseenRequests(t *testing.T) {
 	pull.RequestedReviewers = append(pull.RequestedReviewers, &gh.User{Login: new("alice")})
 
 	rr := doLabelAPIRequest(t, srv, http.MethodPatch, "/api/v1/pulls/github/acme/widget/1/reviewers", map[string][]string{
-		"add": {"dave"}, "remove": {"Alice"},
+		"add": {" ", " dave ", "DAVE"}, "remove": {"Alice"},
 	})
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var body reviewersAPIResponse

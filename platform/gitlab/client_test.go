@@ -324,6 +324,8 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -359,11 +361,42 @@ func TestClientGetMergeRequestContinuesWhenForkHeadRepoLookupFails(t *testing.T)
 	assert.Empty(mr.HeadRepoCloneURL)
 }
 
+func TestClientGetMergeRequestWithoutApproval(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"no approvers":         `{"approved":true}`,
+		"not approved":         `{"approved":false,"approved_by":[{"user":{"username":"ada"}}]}`,
+		"endpoint unavailable": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v4/projects/42/merge_requests/7" {
+					writeJSON(w, `{"id":1001,"iid":7,"project_id":42,"source_project_id":42}`)
+					return
+				}
+				if r.URL.Path == "/api/v4/projects/42/merge_requests/7/approvals" && body != "" {
+					writeJSON(w, body)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			mr, err := newTestClient(t, server.URL).GetMergeRequest(t.Context(), projectRef(), 7)
+			require.NoError(t, err)
+			assert.Equal(t, 7, mr.Number)
+			assert.Empty(t, mr.ReviewDecision)
+		})
+	}
+}
+
 func TestClientGetMergeRequestUsesMergedByFallback(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{
 				"id": 1001,
@@ -929,6 +962,116 @@ func TestPreviewNamespaceTruncatesAtLimitAndCapsAtHardLimit(t *testing.T) {
 	assert.True(preview.Truncated)
 }
 
+// serveGitLabProjects serves projects with GitLab's offset pagination: page N
+// starts at (N-1)*per_page, and the server may cap per_page.
+func serveGitLabProjects(
+	t *testing.T, user bool, maxPerPage int, projects func(page int) []string,
+) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user && strings.Contains(r.URL.Path, "/groups/") {
+			http.NotFound(w, r)
+			return
+		}
+		page, pageErr := strconv.Atoi(r.URL.Query().Get("page"))
+		perPage, sizeErr := strconv.Atoi(r.URL.Query().Get("per_page"))
+		if pageErr != nil || sizeErr != nil {
+			http.Error(w, "bad page", http.StatusBadRequest)
+			return
+		}
+		perPage = min(perPage, maxPerPage)
+		all := projects(page)
+		start := min((page-1)*perPage, len(all))
+		end := min(start+perPage, len(all))
+		if end < len(all) {
+			w.Header().Set("X-Next-Page", strconv.Itoa(page+1))
+		}
+		writeJSON(w, "["+strings.Join(all[start:end], ",")+"]")
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func gitLabProjectJSON(id int, namespace string) string {
+	return fmt.Sprintf(`{"id":%d,"path":"p%d","path_with_namespace":"%s/p%d"}`, id, id, namespace, id)
+}
+
+func TestPreviewNamespacePagesReturnEachProjectOnce(t *testing.T) {
+	own := make([]string, 0, 201)
+	for id := 1; id <= 201; id++ {
+		own = append(own, gitLabProjectJSON(id, "demo"))
+	}
+	shared := append([]string{gitLabProjectJSON(900, "elsewhere")}, own...)
+	for _, tc := range []struct {
+		name       string
+		limit      int
+		maxPerPage int
+		projects   func(page int) []string
+		wantLast   int
+	}{
+		{name: "one page", limit: 100, maxPerPage: 100, projects: func(int) []string { return own }, wantLast: 100},
+		{name: "one past a page", limit: 101, maxPerPage: 100, projects: func(int) []string { return own }, wantLast: 101},
+		{name: "half a page more", limit: 150, maxPerPage: 100, projects: func(int) []string { return own }, wantLast: 150},
+		{name: "two pages", limit: 200, maxPerPage: 100, projects: func(int) []string { return own }, wantLast: 200},
+		{name: "default limit skips a shared project", limit: 0, maxPerPage: 100, projects: func(int) []string { return shared }, wantLast: 200},
+		{name: "server caps the page size", limit: 101, maxPerPage: 30, projects: func(int) []string { return own }, wantLast: 101},
+		{
+			name: "project created between pages", limit: 150, maxPerPage: 100,
+			projects: func(page int) []string {
+				if page == 1 {
+					return own
+				}
+				return append([]string{gitLabProjectJSON(901, "demo")}, own...)
+			},
+			wantLast: 150,
+		},
+	} {
+		for _, user := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/user=%t", tc.name, user), func(t *testing.T) {
+				server := serveGitLabProjects(t, user, tc.maxPerPage, tc.projects)
+				client := newTestClient(t, server.URL)
+				preview, err := client.PreviewNamespace(t.Context(), "demo", PreviewOptions{Limit: tc.limit})
+				require.NoError(t, err)
+
+				want := make([]string, 0, tc.wantLast)
+				for id := 1; id <= tc.wantLast; id++ {
+					want = append(want, fmt.Sprintf("demo/p%d", id))
+				}
+				got := make([]string, 0, len(preview.Repositories))
+				for _, repo := range preview.Repositories {
+					got = append(got, repo.Ref.RepoPath)
+				}
+				assert.Equal(t, want, got)
+			})
+		}
+	}
+}
+
+func TestListRepositoriesReportsLaterPageFailure(t *testing.T) {
+	for _, user := range []bool{false, true} {
+		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if user && strings.Contains(r.URL.Path, "/groups/") {
+					http.NotFound(w, r)
+					return
+				}
+				if r.URL.Query().Get("page") == "2" {
+					http.Error(w, "no access", http.StatusForbidden)
+					return
+				}
+				w.Header().Set("X-Next-Page", "2")
+				writeJSON(w, "["+gitLabProjectJSON(1, "demo")+"]")
+			}))
+			defer server.Close()
+
+			client := newTestClient(t, server.URL)
+			repos, err := client.ListRepositories(t.Context(), "demo", platform.RepositoryListOptions{})
+			require.ErrorIs(t, err, platform.ErrPermissionDenied)
+			assert.Empty(t, repos)
+		})
+	}
+}
+
 func TestPreviewNamespaceReturnsPartialMetadataAfterLaterPageFailure(t *testing.T) {
 	newRequire := require.New
 	assert := assert.New(t)
@@ -996,6 +1139,8 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 			}
 			w.Header().Set("X-Next-Page", "2")
 			writeJSON(w, `[{"id": 1001, "iid": 7, "project_id": 42, "title": "MR one", "state": "opened", "pipeline": {"id": 501, "status": "running"}}]`)
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, `{}`)
 		case "/api/v4/projects/42/merge_requests/7":
 			writeJSON(w, `{"id": 1001, "iid": 7, "project_id": 42, "title": "MR detail", "state": "opened", "source_branch": "feature", "target_branch": "main", "sha": "abc", "draft": false, "work_in_progress": true, "pipeline": {"id": 501, "sha": "abc", "status": "success"}}`)
 		case "/api/v4/projects/42/merge_requests/7/discussions":

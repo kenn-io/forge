@@ -337,10 +337,7 @@ func NormalizeMergeRequestDiscussions(
 				continue
 			}
 			if note.System {
-				event, ok := normalizeMergeRequestSystemNote(repo, mrNumber, note)
-				if ok {
-					events = append(events, event)
-				}
+				events = append(events, normalizeMergeRequestSystemNote(repo, mrNumber, note)...)
 				continue
 			}
 			if note == root {
@@ -534,26 +531,51 @@ func normalizeMergeRequestSystemNote(
 	repo platform.RepoRef,
 	mrNumber int,
 	note *gitlab.Note,
-) (platform.MergeRequestEvent, bool) {
-	eventType, ok := gitLabAssignmentEventType(note.Body)
-	if !ok {
-		eventType, ok = gitLabLifecycleEventType(note.Body)
-		if !ok {
-			return platform.MergeRequestEvent{}, false
-		}
-	}
+) []platform.MergeRequestEvent {
 	externalID := strconv.FormatInt(note.ID, 10)
-	return platform.MergeRequestEvent{
+	event := platform.MergeRequestEvent{
 		Repo:               repo,
 		PlatformID:         note.ID,
 		PlatformExternalID: externalID,
 		MergeRequestNumber: mrNumber,
-		EventType:          eventType,
+		EventType:          "review",
 		Author:             note.Author.Username,
 		Summary:            strings.TrimSpace(note.Body),
 		CreatedAt:          timeValue(note.CreatedAt),
 		DedupeKey:          noteDedupeKey(repo, "mr", mrNumber, "system_note", externalID),
-	}, true
+	}
+	switch body := strings.ToLower(event.Summary); {
+	case body == "approved this merge request":
+		event.Summary = "approved"
+	case body == "unapproved this merge request":
+		event.Summary = "DISMISSED"
+	case strings.HasPrefix(body, "reset approvals from "):
+		// One note dismisses several reviews. Only the per-reviewer key is unique.
+		// Nobody submits a reset, so it isn't a review in activity or reports.
+		event.PlatformID = 0
+		event.EventType = "approval_reset"
+		event.Summary = ""
+		var events []platform.MergeRequestEvent
+		for _, field := range strings.FieldsFunc(note.Body, func(r rune) bool { return r == ',' || r == ' ' }) {
+			if author, ok := strings.CutPrefix(field, "@"); ok && author != "" {
+				event.Author = author
+				event.PlatformExternalID = externalID + ":" + author
+				event.DedupeKey = noteDedupeKey(repo, "mr", mrNumber, "system_note", event.PlatformExternalID)
+				events = append(events, event)
+			}
+		}
+		return events
+	default:
+		eventType, ok := gitLabAssignmentEventType(note.Body)
+		if !ok {
+			eventType, ok = gitLabLifecycleEventType(note.Body)
+			if !ok {
+				return nil
+			}
+		}
+		event.EventType = eventType
+	}
+	return []platform.MergeRequestEvent{event}
 }
 
 func noteDirectURL(parentURL string, noteID int64) string {

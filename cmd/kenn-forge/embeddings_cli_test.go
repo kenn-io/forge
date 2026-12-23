@@ -411,7 +411,7 @@ func TestLocalEmbeddingsSwitchFromNomicEndpoint(t *testing.T) {
 			}
 			saved, err := os.ReadFile(path)
 			require.NoError(t, err)
-			assert.Contains(t, string(saved), "model = \""+expected.Model+"\"")
+			assert.Contains(t, string(saved), "model = '"+expected.Model+"'")
 			cfg, err = config.Load(path)
 			require.NoError(t, err)
 			assert.Equal(t, "builtin", cfg.LocalEmbeddings)

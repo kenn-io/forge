@@ -285,12 +285,13 @@ type stackMemberResponse struct {
 }
 
 type stackResponse struct {
-	ID        int64                 `json:"id"`
-	Name      string                `json:"name"`
-	RepoOwner string                `json:"repo_owner"`
-	RepoName  string                `json:"repo_name"`
-	Health    string                `json:"health"`
-	Members   []stackMemberResponse `json:"members"`
+	ID        int64                   `json:"id"`
+	Name      string                  `json:"name"`
+	Repo      httpapi.RepoRefResponse `json:"repo"`
+	RepoOwner string                  `json:"repo_owner"`
+	RepoName  string                  `json:"repo_name"`
+	Health    string                  `json:"health"`
+	Members   []stackMemberResponse   `json:"members"`
 }
 
 type stackContextResponse struct {

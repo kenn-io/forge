@@ -400,6 +400,11 @@
     lastSelectedPathRevealKey = selectedPathRevealKey;
     if (selectedPathRevealKey === 0) return;
     if (!path || !canRevealPath) return;
+    const parts = path.split("/");
+    for (let depth = 1; depth <= parts.length; depth += 1) {
+      const item = tree?.getItem(parts.slice(0, depth).join("/"));
+      if (item && "expand" in item) item.expand();
+    }
     tree?.focusNearestPath(path);
     if (virtualized) {
       tree?.scrollToPath(path, { offset: "nearest", focus: false });

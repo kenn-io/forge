@@ -11,7 +11,11 @@ const sharedViteWorkerLimit = 7;
 function ciWorkers(): number | undefined {
   if (!process.env.CI) return undefined;
   const configured = Number.parseInt(process.env.KENN_FORGE_CI_WORKERS ?? "", 10);
-  return configured > 0 ? Math.min(configured, sharedViteWorkerLimit) : sharedViteWorkerLimit;
+  const limit = configured > 0 ? Math.min(configured, sharedViteWorkerLimit) : sharedViteWorkerLimit;
+  // Firefox's processes are heavier. With one worker per core on a four-core
+  // runner, the job got slower and scroll checks failed.
+  const firefox = /--project[= ]firefox/.test(process.argv.join(" "));
+  return firefox ? Math.ceil(limit / 2) : limit;
 }
 
 const workers = ciWorkers();

@@ -298,6 +298,9 @@ func worklistHandledMarksTx(
 	return marks, nil
 }
 
+const worklistPRReplySQL = `(e.event_type IN ('issue_comment', 'review_comment') OR
+    (e.event_type = 'review' AND trim(e.body, char(32, 9, 10, 13)) <> ''))`
+
 func insertWorklistItemTx(
 	ctx context.Context, tx *sql.Tx, worklistID int64, position int,
 	item WorklistItemParams, now time.Time, handledAt *time.Time,
@@ -310,7 +313,7 @@ func insertWorklistItemTx(
 		       p.review_decision,
 		       MAX(p.last_activity_at, COALESCE((
 		           SELECT MAX(e.created_at) FROM forge_mr_events e
-		            WHERE e.merge_request_id = p.id AND e.event_type IN ('issue_comment', 'reopened')
+		            WHERE e.merge_request_id = p.id AND (e.event_type = 'reopened' OR ` + worklistPRReplySQL + `)
 		       ), p.last_activity_at)), ?
 		  FROM forge_merge_requests p
 		 WHERE p.repo_id = ? AND p.number = ?
@@ -635,7 +638,7 @@ func (d *DB) listWorklistItems(
 		             WHERE e.issue_id = i.id AND e.event_type = 'reopened'
 		               AND e.created_at > wi.snap_last_activity_at)) AS reopened,
 		       (SELECT COUNT(*) FROM forge_mr_events e
-		         WHERE e.merge_request_id = p.id AND e.event_type = 'issue_comment'
+		         WHERE e.merge_request_id = p.id AND `+worklistPRReplySQL+`
 		           AND e.created_at > wi.snap_last_activity_at)
 		       + (SELECT COUNT(*) FROM forge_issue_events e
 		           WHERE e.issue_id = i.id AND e.event_type = 'issue_comment'

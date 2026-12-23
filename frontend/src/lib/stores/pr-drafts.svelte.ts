@@ -3,7 +3,15 @@ import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "
 import { repositoryKeyString } from "../api/repository-key.js";
 import type { DiffReviewLineRange } from "./diff-review-draft.svelte.js";
 
-const drafts = new Drafts("forge-pull-request");
+// Values are stored as JSON strings, so a failed send joins the decoded texts.
+const drafts = new Drafts("forge-pull-request", {
+  codec: {
+    parse: (text) => text,
+    format: (text) => text,
+    isEmpty: (text) => text === "",
+    merge: (failed, newer) => JSON.stringify(`${JSON.parse(failed)}\n${JSON.parse(newer)}`),
+  },
+});
 
 export function prDraftKey(ref: ProviderRouteRef, number: number, field: string): string | undefined {
   if (!ref.repositoryKey) return undefined;
@@ -37,16 +45,24 @@ export interface PRLineDraft {
   body: string;
 }
 
+// The text sits under key alone, so sendPRDraft can take it and put it back.
 export function readPRLineDraft(key: string | undefined): PRLineDraft | undefined {
-  const value = readPRDraft(key);
-  return value === undefined ? undefined : (JSON.parse(value) as PRLineDraft);
+  const body = readPRDraft(key);
+  const range = readPRDraft(key && `${key}:range`);
+  if (!body || !range) return undefined;
+  return { range: JSON.parse(range) as DiffReviewLineRange, body };
 }
 
 // An empty body removes the draft, so a blank composer is never restored.
 export function writePRLineDraft(key: string | undefined, draft: PRLineDraft): void {
   if (!key) return;
-  if (draft.body) writePRDraft(key, JSON.stringify(draft));
-  else drafts.discard(key);
+  if (draft.body) {
+    writePRDraft(key, draft.body);
+    writePRDraft(`${key}:range`, JSON.stringify(draft.range));
+  } else {
+    drafts.discard(key);
+    drafts.discard(`${key}:range`);
+  }
 }
 
 export function takePRDraft(key: string | undefined): string | undefined {

@@ -8,16 +8,29 @@
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import { getStores } from "../../context.js";
+  import { isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     runtime: AppRuntime;
     range: DiffReviewLineRange;
     body?: string;
+    draftKey?: string | undefined;
+    takeFocus?: boolean;
     onbodychange?: ((body: string) => void) | undefined;
     onclose?: (() => void) | undefined;
+    onsaved?: (() => void) | undefined;
   }
 
-  let { runtime, range, body = $bindable(""), onbodychange, onclose }: Props = $props();
+  let {
+    runtime,
+    range,
+    body = $bindable(""),
+    draftKey,
+    takeFocus = false,
+    onbodychange,
+    onclose,
+    onsaved,
+  }: Props = $props();
   const { diffReviewDraft } = getStores();
 
   let textareaEl: HTMLTextAreaElement | undefined = $state();
@@ -25,6 +38,7 @@
   let autosizeExecution: AppExecution<void, never> | undefined;
   const submitting = $derived(diffReviewDraft.isSubmitting());
   const error = $derived(diffReviewDraft.getError());
+  const sending = $derived(isSendingPRDraft(draftKey));
 
   function setupTextarea(node: HTMLTextAreaElement) {
     textareaEl = node;
@@ -33,7 +47,7 @@
         Effect.andThen(Effect.sync(() => {
           // Focus exactly once. Retrying focus across frames/timers makes any
           // visible focus treatment flicker as the indicator blinks per retry.
-          if (node.isConnected && !node.disabled) node.focus({ preventScroll: true });
+          if (takeFocus && node.isConnected && !node.disabled) node.focus({ preventScroll: true });
           scheduleAutosizeTextarea();
         })),
       ),
@@ -75,13 +89,17 @@
   function submit(): void {
     const nextBody = body.trim();
     if (!nextBody) return;
-    diffReviewDraft.createComment(nextBody, range, {
-      onSuccess: () => {
-        body = "";
-        onbodychange?.("");
-        onclose?.();
-      },
-    });
+    // The store reports a failed save; settling without success keeps the text.
+    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
+      diffReviewDraft.createComment(nextBody, range, {
+        onSuccess: () => {
+          resolve();
+          body = "";
+          onsaved?.();
+        },
+        onSettled: () => reject(new Error("line comment save failed")),
+      });
+    }));
   }
 
 </script>
@@ -115,7 +133,7 @@
       surface="solid"
       size="sm"
       onclick={submit}
-      disabled={submitting || body.trim() === ""}
+      disabled={submitting || sending || body.trim() === ""}
     >
       <SendIcon size={14} />
       {submitting ? "Saving..." : "Add comment"}

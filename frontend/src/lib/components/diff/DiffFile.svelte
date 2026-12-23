@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DiffLineAnnotation, SelectedLineRange, Virtualizer } from "@pierre/diffs";
   import { Effect } from "effect";
-  import { getAllContexts, mount, onMount, unmount, untrack } from "svelte";
+  import { getAllContexts, mount, onMount, unmount } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { nextMicrotask } from "../../browser/microtask.js";
@@ -135,6 +135,8 @@
   let composerRange = $state<DiffReviewLineRange | null>(null);
   let composerBody = $state("");
   let suppressNextPierreSelection = false;
+  // Only a composer opened by "+" takes focus, not a restored one.
+  let composerTakesFocus = false;
   const selectableLineRefs = $derived.by(() => ({
     left: selectableLines("left"),
     right: selectableLines("right"),
@@ -447,8 +449,13 @@
       return;
     }
     selectedRange = normalized.selected;
+    const saved = readPRLineDraft(lineDraftKey);
+    const stale = saved !== undefined && reviewThreadSnapshotState(saved.range, diffHeadSHA) === "stale";
+    composerBody = saved && (stale || rangeKey(saved.range) === rangeKey(normalized.range)) ? saved.body : "";
+    // Text from an earlier commit moves to the line it is now shown on.
+    if (stale) writePRLineDraft(lineDraftKey, { range: normalized.range, body: composerBody });
+    composerTakesFocus = true;
     composerRange = normalized.range;
-    writePRLineDraft(lineDraftKey, { range: normalized.range, body: composerBody });
   }
 
   function commentSide(comment: DiffReviewLineRange): ReviewSide {
@@ -543,6 +550,8 @@
         runtime,
         range,
         body: composerBody,
+        draftKey,
+        takeFocus: composerTakesFocus,
         onbodychange: (body: string) => {
           if (composerRange && rangeKey(composerRange) === rangeKey(range)) {
             composerBody = body;
@@ -550,6 +559,10 @@
           }
         },
         onclose: () => discardComposer(draftKey, range),
+        onsaved: () => {
+          // The reader may have opened another line while this one was saving.
+          if (composerRange && rangeKey(composerRange) === rangeKey(range)) closeSavedComposer();
+        },
       },
       context,
     });
@@ -591,10 +604,16 @@
     selectedRange = null;
   }
 
-  function discardComposer(draftKey: string | undefined, range: DiffReviewLineRange): void {
-    writePRLineDraft(draftKey, { range, body: "" });
+  function closeSavedComposer(): void {
     composerBody = "";
     hideComposer();
+  }
+
+  // Another line's unsent text stays.
+  function discardComposer(draftKey: string | undefined, range: DiffReviewLineRange): void {
+    const saved = readPRLineDraft(draftKey);
+    if (saved && rangeKey(saved.range) === rangeKey(range)) writePRLineDraft(draftKey, { range, body: "" });
+    closeSavedComposer();
   }
 
   let reviewContextKey = "";
@@ -605,9 +624,12 @@
     if (nextKey !== reviewContextKey) {
       reviewContextKey = nextKey;
       const saved = nextKey ? readPRLineDraft(lineDraftKey) : undefined;
-      composerRange = saved?.range ?? null;
-      composerBody = saved?.body ?? "";
-      selectedRange = saved ? untrack(() => selectedRangeForDraftComment(saved.range)) : null;
+      // Text from an earlier commit waits for the next "+".
+      const current = saved && reviewThreadSnapshotState(saved.range, diffHeadSHA) !== "stale" ? saved : undefined;
+      composerTakesFocus = false;
+      composerRange = current?.range ?? null;
+      composerBody = current?.body ?? "";
+      selectedRange = current ? selectedRangeForDraftComment(current.range) : null;
     }
   });
 

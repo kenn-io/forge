@@ -924,6 +924,111 @@ describe("DiffFile", () => {
     },
   );
 
+  const lineDraftOptions = (lineDraftKey: string) => {
+    const saves: MutationCallbacks[] = [];
+    return {
+      saves,
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      lineDraftKey,
+      createComment: (_body: string, _range: DiffReviewLineRange, callbacks: MutationCallbacks) => {
+        saves.push(callbacks);
+      },
+    };
+  };
+  const commentBox = () => screen.getByPlaceholderText<HTMLTextAreaElement>("Leave a comment");
+  const typeComment = (value: string) => fireEvent.input(commentBox(), { target: { value } });
+
+  it("keeps unsent text on its own line when + is used on another line", async () => {
+    renderDiffFile(makeFile(), lineDraftOptions("line-draft-other-line"));
+    await clickLineCommentButton(2, "right");
+    await typeComment("about line 2");
+
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("");
+    await fireEvent.click(screen.getByText("Cancel"));
+
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("about line 2");
+  });
+
+  it("does not restore a comment being saved, and keeps newer text when the save succeeds late", async () => {
+    const options = lineDraftOptions("line-draft-late-success");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("first");
+    await fireEvent.click(screen.getByText("Add comment"));
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+    await clickLineCommentButton(2, "right");
+    await typeComment("second");
+    options.saves[0]!.onSuccess?.();
+    options.saves[0]!.onSettled?.();
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await waitFor(() => expect(commentBox().value).toBe("second"));
+  });
+
+  it.each([
+    ["", "first"],
+    ["second", "first\nsecond"],
+  ])("puts a comment back when its save fails, with newer text %j", async (newer, expected) => {
+    const options = lineDraftOptions(`line-draft-late-failure-${newer}`);
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("first");
+    await fireEvent.click(screen.getByText("Add comment"));
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    if (newer) await typeComment(newer);
+    // A save rejected before it is sent only settles.
+    options.saves[0]!.onSettled?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await waitFor(() => expect(commentBox().value).toBe(expected));
+  });
+
+  it("offers text from an earlier commit at the next + without opening it", async () => {
+    const options = lineDraftOptions("line-draft-new-push");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("survives the push");
+
+    cleanup();
+    const pushed = { ...options, diffHeadSHA: "diff-head-2" };
+    renderDiffFile(makeFile(), pushed);
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("survives the push");
+    await fireEvent.click(screen.getByText("Cancel"));
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("");
+  });
+
+  it("does not move focus to a restored composer", async () => {
+    const options = lineDraftOptions("line-draft-focus");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await waitFor(() => expect(commentBox()).toBe(document.activeElement));
+    await typeComment("later");
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await waitFor(() => expect(commentBox().value).toBe("later"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(commentBox()).not.toBe(document.activeElement);
+  });
+
   it("keeps the final line visible when opening an inline composer", async () => {
     renderDiffFile(makeAddedConfigFile(), {
       reviewEnabled: true,

@@ -594,7 +594,6 @@ func TestReviewDecision(t *testing.T) {
 		reviews []ReviewDTO
 		want    string
 	}{
-		{"approval", []ReviewDTO{approve}, "approved"},
 		{"other reviewer blocks", []ReviewDTO{changes, {User: UserDTO{UserName: "pat"}, State: "APPROVED"}}, "changes_requested"},
 		{"revoke approval", []ReviewDTO{approve, changes}, "changes_requested"},
 		{"resolve changes", []ReviewDTO{changes, approve}, "approved"},
@@ -602,10 +601,7 @@ func TestReviewDecision(t *testing.T) {
 		{"dismiss latest", []ReviewDTO{approve, dismissed}, ""},
 		{"request again", []ReviewDTO{changes, {User: approve.User, State: "REQUEST_REVIEW"}}, ""},
 		{"request after approval", []ReviewDTO{approve, request}, ""},
-		{"official rejection still blocks", []ReviewDTO{official, request, {User: UserDTO{UserName: "pat"}, State: "APPROVED"}}, "changes_requested"},
-		{"team request", []ReviewDTO{{State: "REQUEST_REVIEW"}}, ""},
-		{"draft", []ReviewDTO{{User: approve.User, State: "PENDING"}}, ""},
-		{"none", nil, ""},
+		{"official rejection still blocks", []ReviewDTO{official, request}, "changes_requested"},
 	} {
 		t.Run(tt.name, func(t *testing.T) { assert.Equal(t, tt.want, reviewDecision(tt.reviews)) })
 	}

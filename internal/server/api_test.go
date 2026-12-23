@@ -82,7 +82,13 @@ var (
 	rootWorkspaceGitSemaphore = semaphore.NewWeighted(2)
 )
 
+// relayProcessEnv makes this test executable run the relay command.
+const relayProcessEnv = "KENN_FORGE_TEST_RELAY_PROCESS"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(relayProcessEnv) == "1" {
+		os.Exit(runRelayProcess())
+	}
 	os.Exit(serverfake.RunMain(m, func() int { return gitsafe.RunIsolatedMain(m) }))
 }
 

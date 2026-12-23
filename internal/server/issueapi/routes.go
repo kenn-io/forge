@@ -302,6 +302,22 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 	if err != nil {
 		return nil, httpapi.UnsupportedCapability(repo.Repo, capabilityStateMutation)
 	}
+	if input.Body.Body != nil && input.Body.ExpectedBody != nil {
+		live, release, err := s.liveIssue(ctx, &updateIssueMembershipInput{
+			Provider:     input.Provider,
+			PlatformHost: input.PlatformHost,
+			Owner:        input.Owner,
+			Name:         input.Name,
+			Number:       input.Number,
+		}, capabilityStateMutation, "body")
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		if live.Body != *input.Body.ExpectedBody {
+			return nil, httpapi.DescriptionChangedConflict()
+		}
+	}
 	updated, err := mutator.EditIssueContent(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.Body.Title, input.Body.Body)
 	if err != nil {
 		return nil, httpapi.ProviderCallProblemWithDetail(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "provider API error: "+err.Error())

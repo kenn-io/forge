@@ -32,7 +32,7 @@
     RepoOperations,
   } from "../../api/types.js";
   import type { DetailSyncMode } from "../../stores/detail.svelte.js";
-  import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
+  import type { BodyBase, MutationCallbacks } from "../../stores/ordered-mutations.js";
   import type { CommentReactionContent } from "./comment-reactions.js";
   import {
     isProblem,
@@ -896,6 +896,7 @@
       }
       if (!editingBody && storedBody !== undefined) {
         bodyDraft = storedBody;
+        bodyBase = readPRDraft(prDraftKey(mutationRef, number, "body-base")) ?? "";
         editingBody = true;
       }
     });
@@ -1013,18 +1014,23 @@
   let editingBody = $state(false);
   let bodyDraft = $state("");
   let savingBody = $state(false);
+  // The description the editor's text started from, kept with the draft.
+  let bodyBase = $state("");
 
   function startEditBody(): void {
     if (stalePR || contentGate.unavailable || bodySending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    bodyDraft = readPRDraft(prDraftKey(mutationRef, number, "body")) ?? mr.Body;
+    const stored = readPRDraft(prDraftKey(mutationRef, number, "body"));
+    bodyDraft = stored ?? mr.Body;
+    bodyBase = stored === undefined ? mr.Body : (readPRDraft(prDraftKey(mutationRef, number, "body-base")) ?? "");
     editingBody = true;
   }
 
   function cancelEditBody(): void {
     takePRDraft(prDraftKey(mutationRef, number, "body"));
+    takePRDraft(prDraftKey(mutationRef, number, "body-base"));
     editingBody = false;
     bodyDraft = "";
   }
@@ -1039,11 +1045,13 @@
     }
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
+    const baseKey = prDraftKey(mutationRef, number, "body-base");
     savingBody = true;
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
-      detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
+      detailStore.updatePRContent(routeRef, number, { body: bodyDraft, expected_body: bodyBase }, {
         onSuccess: () => {
           resolve();
+          if (readPRDraft(key) === undefined) takePRDraft(baseKey);
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
           editingBody = false;
           bodyDraft = "";
@@ -2399,6 +2407,7 @@
     name: string;
     number: number;
     body: string;
+    base: BodyBase | undefined;
     provider: string;
     platformHost?: string | undefined;
     repoPath: string;
@@ -2407,9 +2416,9 @@
   let pendingBodySave: PendingBodySave | null = null;
   const BODY_SAVE_DEBOUNCE_MS = 400;
 
-  function scheduleBodySave(body: string): void {
+  function scheduleBodySave(body: string, base: BodyBase | undefined): void {
     pendingBodySave = {
-      owner, name, number, body,
+      owner, name, number, body, base,
       provider, platformHost, repoPath,
     };
     bodySaveExecution?.interrupt();
@@ -2450,6 +2459,7 @@
       },
       target.number,
       target.body,
+      target.base,
     );
   }
 
@@ -2474,10 +2484,10 @@
     // optimistic store update rather than the browser's default toggle
     // (which would race with our re-render).
     event.preventDefault();
-    detailStore.setLocalPRBody(
+    const base = detailStore.setLocalPRBody(
       provider, platformHost, owner, name, number, newBody,
     );
-    scheduleBodySave(newBody);
+    scheduleBodySave(newBody, base);
   }
 
   // Drag-to-reorder for task-list items. The handle (rendered by the
@@ -2606,10 +2616,10 @@
     if (target === from) return;
     const newBody = moveTaskListItem(mr.Body, from, target);
     if (newBody === mr.Body) return;
-    detailStore.setLocalPRBody(
+    const base = detailStore.setLocalPRBody(
       provider, platformHost, owner, name, number, newBody,
     );
-    scheduleBodySave(newBody);
+    scheduleBodySave(newBody, base);
   }
 
   function onBodyDragEnd(event: DragEvent): void {
@@ -4106,11 +4116,19 @@
             <textarea
               class="body-edit-textarea"
               bind:value={bodyDraft}
-              oninput={(event) => writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value)}
+              oninput={(event) => {
+                writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
+                writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value);
+              }}
               onkeydown={onBodyKeydown}
               disabled={savingBody}
               autofocus
             ></textarea>
+            {#if !savingBody && bodyBase !== pr.Body}
+              <span class="action-error" role="status">
+                The description changed since you started editing. Copy your text, then Cancel to see the latest version.
+              </span>
+            {/if}
             <div class="body-edit-actions">
               <button
                 class="title-edit-save"

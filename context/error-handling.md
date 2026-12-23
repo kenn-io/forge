@@ -71,6 +71,8 @@ server errors. Retry and scheduling policy lives in
 - Head-bound mutations return `conflict` with a stable `details.reason`:
   `stale_state`, `conflict`, or `head_unknown`; suggestion apply adds `not_open` and
   `head_repo_unknown`, both failing closed with no branch mutation.
+- Issue and pull request description edits that send `expected_body` return `stale_state`
+  when the provider's description no longer matches it, and write nothing.
 - A workspace branch pull with nothing to pull is reason `in_sync`; bulk pulls count
   it as up to date, not a failure.
 - On hard-head-binding providers only `stale_state` triggers a server-side resync;

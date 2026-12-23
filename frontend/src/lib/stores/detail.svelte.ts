@@ -55,6 +55,7 @@ import {
   type ProviderMutationFailure,
   type ProviderMutationService,
   type VersionedCommand,
+  type BodyBase,
 } from "./ordered-mutations.js";
 import { finishPullMerge, isPullMerging as isMerging, pullMergeKey, startPullMerge } from "./pull-merges.svelte.js";
 import { createRecentDetails } from "./recent-details.js";
@@ -279,6 +280,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     name: string;
     number: number;
     body: string;
+    base: BodyBase;
   };
   let unsavedLocalBody = $state<UnsavedTarget | null>(null);
   let activeLoad: {
@@ -2099,6 +2101,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     fields: EditPRContentInputBody,
     callbacks: MutationCallbacks = {},
     requireVisible: boolean,
+    base?: BodyBase,
   ): PreparedPRContentUpdate | undefined {
     const requestedRef = detailRequestRef(routeRef.owner, routeRef.name, number, routeRef);
     const visibleDetail = isDetailShowingRef(requestedRef) ? detail : null;
@@ -2110,7 +2113,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
       ...(fields.title !== undefined && { title: visibleDetail?.merge_request.Title ?? fields.title }),
       ...(fields.body !== undefined && { body: visibleDetail?.merge_request.Body ?? fields.body }),
     };
-    const optimistic: PRContentProjection = { ...fields };
+    const optimistic: PRContentProjection = {
+      ...(fields.title !== undefined && { title: fields.title }),
+      ...(fields.body !== undefined && { body: fields.body }),
+    };
     let mutationTick = 0;
     const apply = (projection: PRContentProjection) =>
       Effect.sync(() => {
@@ -2144,14 +2150,15 @@ export function createDetailStore(opts: DetailStoreOptions) {
       mutationTick = nextWorkspaceLifecycleTick();
       const commit = Effect.suspend(() => {
         const envelopeTick = nextWorkspaceLifecycleTick();
+        const request = base === undefined ? fields : { ...fields, expected_body: base.body };
         return executeGeneratedApiRequest("PATCH pull request content", (client, signal) =>
           providerUsesHostRoute(ref)
             ? client.PullRequestsService.editPrContentOnHost(
                 { ...providerHostRouteParams(ref), number: number },
-                fields,
+                request,
                 { signal },
               )
-            : client.PullRequestsService.editPrContent({ ...providerRouteParams(ref), number: number }, fields, {
+            : client.PullRequestsService.editPrContent({ ...providerRouteParams(ref), number: number }, request, {
                 signal,
               }),
         ).pipe(
@@ -2159,6 +2166,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
           Effect.tap((response) =>
             Effect.sync(() => {
               confirmedDetail = { detail: response, envelopeTick };
+              if (base !== undefined) base.body = response.merge_request.Body;
               if (
                 fields.body !== undefined &&
                 unsavedLocalBody !== null &&
@@ -2193,6 +2201,12 @@ export function createDetailStore(opts: DetailStoreOptions) {
             : client.PullRequestsService.syncPull({ ...providerRouteParams(ref), number: number }, { signal }),
         ).pipe(
           Effect.map((response): PullDetail => ({ ...response, events: response.events ?? [] })),
+          // The refused edit must not stay on screen over the latest text.
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (base !== undefined && unsavedLocalBody?.base === base) unsavedLocalBody = null;
+            }),
+          ),
           Effect.tap((response) =>
             rebasePullMutations(ref, response, refreshTick, () => {
               if (!isDetailShowingRef(ref)) return false;
@@ -2271,16 +2285,20 @@ export function createDetailStore(opts: DetailStoreOptions) {
             }
             const workflow = yield* DetailWorkflow;
             const mutations = yield* ProviderMutations;
-            yield* workflow.submitLatestWrite(
-              prKey(update.ref),
-              Effect.sync(() => {
-                admitted = true;
-              }).pipe(Effect.andThen(update.program), Effect.provideService(ProviderMutations, mutations)),
-            );
-            if (!admitted) {
-              invokeMutationFailure(callbacks.onFailure, "A newer save replaced this edit.");
-              yield* invokeMutationCallback(callbacks.onSettled);
-            }
+            yield* workflow
+              .submitLatestWrite(
+                prKey(update.ref),
+                Effect.sync(() => {
+                  admitted = true;
+                }).pipe(Effect.andThen(update.program), Effect.provideService(ProviderMutations, mutations)),
+              )
+              .pipe(
+                // A save that never ran, replaced or dropped with a refused one, still has to settle.
+                Effect.ensuring(
+                  Effect.suspend(() => (admitted ? Effect.void : invokeMutationCallback(callbacks.onSettled))),
+                ),
+              );
+            if (!admitted) invokeMutationFailure(callbacks.onFailure, "A newer save replaced this edit.");
           });
     runtime.runCommand(program, {
       operation: "update pull request content",
@@ -2310,7 +2328,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
   // list checkbox clicks): apply the change locally first, then push
   // it asynchronously so the click never blocks on the network. Marks
   // the body as unsaved so a background refresh can't revert it
-  // before the debounced PATCH lands.
+  // before the debounced PATCH lands. Returns the description the unsaved
+  // edits started from, for the save to send as expected_body.
   function setLocalPRBody(
     provider: string,
     platformHost: string | undefined,
@@ -2318,7 +2337,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     name: string,
     number: number,
     body: string,
-  ): void {
+  ): BodyBase | undefined {
     if (
       !detail ||
       !sameBodyTarget(detail.repo?.provider, detail.repo?.platform_host, provider, platformHost) ||
@@ -2326,29 +2345,39 @@ export function createDetailStore(opts: DetailStoreOptions) {
       detail.repo_name !== name ||
       detail.merge_request.Number !== number
     ) {
-      return;
+      return undefined;
     }
+    const repositoryKey = repositoryKeyFromWire(detail.repo);
+    const sameUnsavedItem =
+      unsavedLocalBody !== null &&
+      sameRepositoryKey(unsavedLocalBody.repositoryKey, repositoryKey) &&
+      sameBodyTarget(unsavedLocalBody.provider, unsavedLocalBody.platformHost, provider, platformHost) &&
+      unsavedLocalBody.owner === owner &&
+      unsavedLocalBody.name === name &&
+      unsavedLocalBody.number === number;
     unsavedLocalBody = {
       provider,
       platformHost,
-      repositoryKey: repositoryKeyFromWire(detail.repo),
+      repositoryKey,
       owner,
       name,
       number,
       body,
+      base: sameUnsavedItem ? unsavedLocalBody!.base : { body: detail.merge_request.Body },
     };
     detail = {
       ...detail,
       merge_request: { ...detail.merge_request, Body: body },
     };
+    return unsavedLocalBody.base;
   }
 
   // Task-list interactions have already projected the body locally.
   // Submit the captured edit through the same acknowledged per-pull
   // content queue as explicit title/body saves so transport order and
   // response ownership cannot escape the application runtime.
-  function savePRBodyInBackground(routeRef: ProviderRouteRef, number: number, body: string): void {
-    const update = preparePRContentUpdate(routeRef, number, { body }, {}, false);
+  function savePRBodyInBackground(routeRef: ProviderRouteRef, number: number, body: string, base?: BodyBase): void {
+    const update = preparePRContentUpdate(routeRef, number, { body }, {}, false, base);
     if (update === undefined) return;
     const program = Effect.gen(function* () {
       const workflow = yield* DetailWorkflow;

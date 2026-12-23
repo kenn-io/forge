@@ -382,6 +382,13 @@ func Conflict(code ProblemCode, detail string, details map[string]any) huma.Stat
 	return NewProblem(http.StatusConflict, code, detail, details)
 }
 
+// DescriptionChangedConflict refuses a description edit whose expected_body no
+// longer matches the provider's description.
+func DescriptionChangedConflict() huma.StatusError {
+	return Conflict(CodeConflict, "The description changed since you opened it, so this edit was not saved",
+		map[string]any{"reason": "stale_state"})
+}
+
 // problemForbidden returns a 403.
 func Forbidden(detail string, details map[string]any) huma.StatusError {
 	return NewProblem(http.StatusForbidden, CodeForbidden, detail, details)

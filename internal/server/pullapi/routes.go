@@ -364,8 +364,9 @@ type editPRContentInput struct {
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
 	Body         struct {
-		Title *string `json:"title,omitempty"`
-		Body  *string `json:"body,omitempty"`
+		Title        *string `json:"title,omitempty"`
+		Body         *string `json:"body,omitempty"`
+		ExpectedBody *string `json:"expected_body,omitempty"`
 	}
 }
 
@@ -1043,6 +1044,23 @@ func (s *Handler) editPRContent(
 	}
 	if mr == nil {
 		return nil, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
+	}
+
+	if input.Body.Body != nil && input.Body.ExpectedBody != nil {
+		live, release, err := s.livePull(ctx, &updatePullMembershipInput{
+			Provider:     input.Provider,
+			PlatformHost: input.PlatformHost,
+			Owner:        input.Owner,
+			Name:         input.Name,
+			Number:       input.Number,
+		}, capabilityStateMutation, "body")
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		if live.Body != *input.Body.ExpectedBody {
+			return nil, httpapi.DescriptionChangedConflict()
+		}
 	}
 
 	updatedMR, err := mutator.EditMergeRequestContent(

@@ -3872,6 +3872,60 @@ func TestAPIEditPRBodyOnly(t *testing.T) {
 	require.Equal("new body", mr.Body)
 }
 
+// An edit that names the description it started from must not erase what
+// someone else has added on the provider since.
+func TestAPIEditPRBodyExpectedBody(t *testing.T) {
+	const teammate = "- [ ] write notes\n- [x] tag release\nannounce in chat"
+	tests := []struct {
+		name     string
+		path     string
+		provider string
+		expected string
+		status   int
+	}{
+		{"provider changed", "/api/v1/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict},
+		{"provider changed, host route", "/api/v1/host/github.com/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict},
+		{"unchanged", "/api/v1/pulls/gh/acme/widget/1", teammate, teammate, http.StatusOK},
+		{"started empty", "/api/v1/pulls/gh/acme/widget/1", "", "", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			var writes atomic.Int32
+			mock := &serverfake.MockGH{
+				GetPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+					return &gh.PullRequest{ID: new(int64(1000)), Number: new(number), Body: new(tt.provider)}, nil
+				},
+				EditPullRequestFn: func(
+					_ context.Context, _, _ string, _ int, opts platformgithub.EditPullRequestOpts,
+				) (*gh.PullRequest, error) {
+					writes.Add(1)
+					return &gh.PullRequest{Body: opts.Body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+				},
+			}
+			srv, database := servertest.SetupTestServerWithMock(t, mock)
+			serverfake.SeedPR(t, database, "acme", "widget", 1)
+
+			rr := testutil.DoJSON(t, srv, http.MethodPatch, tt.path,
+				map[string]string{"body": "new body", "expected_body": tt.expected})
+
+			require.Equal(tt.status, rr.Code, rr.Body.String())
+			mr, err := database.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 1)
+			require.NoError(err)
+			if tt.status == http.StatusOK {
+				require.Equal(int32(1), writes.Load())
+				require.Equal("new body", mr.Body)
+				return
+			}
+			problem := serverfake.DecodeProblem(t, rr.Result())
+			require.Equal(httpapi.CodeConflict, problem.Code)
+			require.Equal("stale_state", problem.Details["reason"])
+			require.Zero(writes.Load())
+			require.Equal("test body", mr.Body)
+		})
+	}
+}
+
 func TestAPIEditPRClearBody(t *testing.T) {
 	require := require.New(t)
 	srv, database := servertest.SetupTestServer(t)

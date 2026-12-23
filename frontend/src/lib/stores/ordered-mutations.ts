@@ -21,6 +21,12 @@ export interface MutationCallbacks {
   readonly onSettled?: () => void;
 }
 
+// The description a chain of unsaved edits started from. Its saves share the
+// object and move it forward as the server confirms them.
+export interface BodyBase {
+  body: string;
+}
+
 export const invokeMutationCallback = (callback: (() => void) | undefined): Effect.Effect<void> =>
   callback === undefined ? Effect.void : Effect.sync(callback).pipe(Effect.catchCause(() => Effect.void));
 

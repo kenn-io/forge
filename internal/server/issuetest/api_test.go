@@ -1805,6 +1805,60 @@ func TestAPIEditIssueBodyOnly(t *testing.T) {
 	require.Equal("- [x] task done", issue.Body)
 }
 
+// An edit that names the description it started from must not erase what
+// someone else has added on the provider since.
+func TestAPIEditIssueBodyExpectedBody(t *testing.T) {
+	const teammate = "- [ ] write notes\n- [x] tag release\nannounce in chat"
+	tests := []struct {
+		name     string
+		path     string
+		provider string
+		expected string
+		status   int
+	}{
+		{"provider changed", "/api/v1/issues/gh/acme/widget/5", teammate, "- [ ] write notes\n- [ ] tag release", http.StatusConflict},
+		{"provider changed, host route", "/api/v1/host/github.com/issues/gh/acme/widget/5", teammate, "- [ ] write notes", http.StatusConflict},
+		{"unchanged", "/api/v1/issues/gh/acme/widget/5", teammate, teammate, http.StatusOK},
+		{"started empty", "/api/v1/issues/gh/acme/widget/5", "", "", http.StatusOK},
+		{"started empty, provider now has text", "/api/v1/issues/gh/acme/widget/5", teammate, "", http.StatusConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			var writes atomic.Int32
+			mock := &serverfake.MockGH{
+				GetIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+					return &gh.Issue{ID: new(int64(5000)), Number: new(number), Body: new(tt.provider)}, nil
+				},
+				EditIssueContentFn: func(_ context.Context, _, _ string, number int, _, body *string) (*gh.Issue, error) {
+					writes.Add(1)
+					return &gh.Issue{Number: new(number), Body: body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+				},
+			}
+			srv, database := servertest.SetupTestServerWithMock(t, mock)
+			serverfake.SeedIssue(t, database, "acme", "widget", 5, "open")
+
+			rr := testutil.DoJSON(t, srv, http.MethodPatch, tt.path,
+				map[string]string{"body": "- [x] write notes", "expected_body": tt.expected})
+
+			require.Equal(tt.status, rr.Code, rr.Body.String())
+			issue, err := database.GetIssue(t.Context(), "github", "github.com", "acme", "widget", 5)
+			require.NoError(err)
+			require.NotNil(issue)
+			if tt.status == http.StatusOK {
+				require.Equal(int32(1), writes.Load())
+				require.Equal("- [x] write notes", issue.Body)
+				return
+			}
+			problem := serverfake.DecodeProblem(t, rr.Result())
+			require.Equal(httpapi.CodeConflict, problem.Code)
+			require.Equal("stale_state", problem.Details["reason"])
+			require.Zero(writes.Load())
+			require.Empty(issue.Body)
+		})
+	}
+}
+
 func TestAPIEditIssueTitleAndBody(t *testing.T) {
 	require := require.New(t)
 	srv, database := servertest.SetupTestServer(t)

@@ -1540,6 +1540,11 @@ describe("PullDetail pending mutations across selections", () => {
     };
     const reloads = new Map<number, Promise<{ data: PullDetail }>>();
     const mutation = vi.fn((path: string, options?: Record<string, unknown>) => {
+      if (path === "/pulls/{provider}/{owner}/{name}/{number}/sync") {
+        const { number } = (options?.params as { path: { number: number } }).path;
+        const synced = pullNumbered(number);
+        return Promise.resolve({ data: { ...synced, merge_request: { ...synced.merge_request } } });
+      }
       if (
         path !== "/pulls/{provider}/{owner}/{name}/{number}" &&
         path !== "/pulls/{provider}/{owner}/{name}/{number}/github-state" &&
@@ -2003,7 +2008,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 1 } },
-          body: { [field]: "Saved on PR 1" },
+          body: { [field]: "Saved on PR 1", ...(field === "body" && { expected_body: "Description 1" }) },
         }),
       ),
     );
@@ -2030,7 +2035,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 2 } },
-          body: { [field]: "Draft on PR 2" },
+          body: { [field]: "Draft on PR 2", ...(field === "body" && { expected_body: "Description 2" }) },
         }),
       ),
     );
@@ -2039,6 +2044,58 @@ describe("PullDetail pending mutations across selections", () => {
     await view.finishMutation(2);
     expect(editor()).toBeNull();
     expect(await screen.findByText("Draft on PR 2", { exact: true })).toBeTruthy();
+  });
+
+  it("keeps a refused description edit and says the description changed", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    expect(screen.queryByText(/The description changed since you started editing/)).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "Their edit";
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+
+    expect(await screen.findByText(/The description changed since you started editing/)).toBeTruthy();
+    expect(editor().value).toBe("My edit");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Their edit", { exact: true })).toBeTruthy();
+  });
+
+  it.each([
+    ["the description it was typed against", false, "Description 1"],
+    ["an empty description when none was kept", true, ""],
+  ])("saves a restored description draft against %s", async (_name, forget, expected) => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea");
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor()!, { target: { value: "My edit" } });
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    if (forget) {
+      const baseKeys = Object.keys(localStorage).filter((key) => key.includes("body-base"));
+      expect(baseKeys).toHaveLength(1);
+      for (const key of baseKeys) localStorage.removeItem(key);
+    }
+    view.pulls[0].merge_request.Body = "Their edit";
+    await view.rerender({ number: 1 });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(false));
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(view.mutation).toHaveBeenCalledWith(
+        "/pulls/{provider}/{owner}/{name}/{number}",
+        expect.objectContaining({ body: { body: "My edit", expected_body: expected } }),
+      ),
+    );
+    await view.finishMutation(1);
   });
 
   it("keeps pending state changes scoped to their selections", async () => {
@@ -6607,7 +6664,10 @@ describe("PullDetail task body saves", () => {
   it("flushes a pending task checkbox save when the detail unmounts", async () => {
     const detail = pullDetail();
     detail.merge_request.Body = "- [ ] ship the change";
-    const view = renderPullDetail(detail);
+    const base = { body: "- [ ] ship the change" };
+    const view = renderPullDetail(detail, undefined, undefined, {
+      storeOverrides: { setLocalPRBody: vi.fn(() => base) },
+    });
     const checkbox = await waitFor(() => {
       const found = view.container.querySelector<HTMLInputElement>(".markdown-body input[type='checkbox']");
       if (found === null) throw new Error("task list checkbox not rendered");
@@ -6630,6 +6690,7 @@ describe("PullDetail task body saves", () => {
       },
       1,
       "- [x] ship the change",
+      base,
     );
   });
 });

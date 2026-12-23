@@ -111,29 +111,33 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 		items, err := d.ListActivity(
 			ctx, ListActivityOpts{Limit: 50})
 		require.NoError(t, err)
-		// Expected order (newest first):
-		// 1. issue comment (base+7m) - review_comment excluded
-		// 2. commit (base+5m)
-		// 3. review (base+4m)
-		// 4. PR comment (base+3m)
-		// 5. new issue (base+2m)
-		// 6. new PR bob/beta#2 (base+1m)
-		// 7. new PR alice/alpha#1 (base)
-		require.Len(t, items, 7)
+		require.Len(t, items, 8)
+		assert.Equal("comment", items[1].ActivityType)
+		assert.Equal("eve", items[1].Author)
+		assert.Equal("nit: rename var", items[1].BodyPreview)
 		assert.Equal("comment", items[0].ActivityType)
 		assert.Equal("issue", items[0].ItemType)
-		assert.Equal("commit", items[1].ActivityType)
-		assert.Equal("review", items[2].ActivityType)
-		assert.Equal("comment", items[3].ActivityType)
-		assert.Equal("pr", items[3].ItemType)
-		assert.Equal("new_issue", items[4].ActivityType)
-		assert.Equal("new_pr", items[5].ActivityType)
-		assert.Equal(repoB, items[5].RepoID)
-		assert.Equal("github.com", items[5].PlatformHost)
-		assert.Equal("bob", items[5].RepoOwner)
+		assert.Equal("commit", items[2].ActivityType)
+		assert.Equal("review", items[3].ActivityType)
+		assert.Equal("comment", items[4].ActivityType)
+		assert.Equal("pr", items[4].ItemType)
+		assert.Equal("new_issue", items[5].ActivityType)
 		assert.Equal("new_pr", items[6].ActivityType)
-		assert.Equal(repoA, items[6].RepoID)
-		assert.Equal("alice", items[6].RepoOwner)
+		assert.Equal(repoB, items[6].RepoID)
+		assert.Equal("github.com", items[6].PlatformHost)
+		assert.Equal("bob", items[6].RepoOwner)
+		assert.Equal("new_pr", items[7].ActivityType)
+		assert.Equal(repoA, items[7].RepoID)
+		assert.Equal("alice", items[7].RepoOwner)
+	})
+
+	t.Run("search diff comments", func(t *testing.T) {
+		items, err := d.ListActivity(ctx, ListActivityOpts{Types: []string{"comment"}, Search: "rename var", Limit: 50})
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, "eve", items[0].Author)
+		require.NotNil(t, items[0].ItemLastActivityAt)
+		assert.True(t, items[0].ItemLastActivityAt.Equal(base.Add(6*time.Minute)))
 	})
 
 	t.Run("repo filter", func(t *testing.T) {
@@ -520,9 +524,9 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 				return !it.CreatedAt.Before(since)
 			}, "item %s:%d has created_at %v before since %v", it.Source, it.SourceID, it.CreatedAt, since)
 		}
-		// base+4m is review, base+5m is commit, base+7m is issue comment,
-		// base+10m is comment-new from after cursor test = 4 items
-		assert.Len(items, 4)
+		// base+4m is review, base+5m is commit, base+6m is diff comment, base+7m is issue comment,
+		// base+10m is comment-new from after cursor test = 5 items
+		assert.Len(items, 5)
 	})
 
 	t.Run("includes branch commits and force pushes with stable cursor order", func(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -51,11 +52,6 @@ func TestACPHostHelper(t *testing.T) {
 // refuses to load a session that is open or still loading, and a close
 // reaches only an open session. KENN_FORGE_ACP_SHARED_LOAD_DELAY answers
 // each load after that long while the agent serves other messages.
-// KENN_FORGE_ACP_SHARED_STALL names a file: the agent process that creates it
-// answers its first session/new and never another, like a wedged agent.
-// KENN_FORGE_ACP_SHARED_SLOW makes every agent process that does not stall
-// offer a model setting and answer initialize and each setting change after
-// that long.
 func TestACPSharedAgentHelper(t *testing.T) {
 	if os.Getenv("KENN_FORGE_ACP_SHARED_FIXTURE") != "1" {
 		return
@@ -82,23 +78,6 @@ func TestACPSharedAgentHelper(t *testing.T) {
 	}
 	name := cmp.Or(os.Getenv("KENN_FORGE_ACP_SHARED_NAME"), "forge-shared-fixture")
 	loadDelay, _ := time.ParseDuration(os.Getenv("KENN_FORGE_ACP_SHARED_LOAD_DELAY"))
-	stalls := false
-	if path := os.Getenv("KENN_FORGE_ACP_SHARED_STALL"); path != "" {
-		if file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
-			stalls = true
-			_ = file.Close()
-		}
-	}
-	var slow time.Duration
-	if !stalls {
-		slow, _ = time.ParseDuration(os.Getenv("KENN_FORGE_ACP_SHARED_SLOW"))
-	}
-	modelOptions := func(current string) []any {
-		return []any{map[string]any{
-			"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": current,
-			"options": []any{map[string]any{"value": "fast", "name": "Fast"}, map[string]any{"value": "deep", "name": "Deep"}},
-		}}
-	}
 	cwds := make(map[string]string)
 	// open and loading are guarded by mu: a delayed load opens its session
 	// from its own goroutine.
@@ -116,8 +95,6 @@ func TestACPSharedAgentHelper(t *testing.T) {
 			Params struct {
 				SessionID string `json:"sessionId"`
 				Cwd       string `json:"cwd"`
-				ConfigID  string `json:"configId"`
-				Value     string `json:"value"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(line, &message) != nil {
@@ -126,16 +103,11 @@ func TestACPSharedAgentHelper(t *testing.T) {
 		reply := func(result any) { send(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": result}) }
 		switch message.Method {
 		case "initialize":
-			time.Sleep(slow) //nolint:kennlint // sleeptest: a slow agent start the chat's owner must wait out
 			reply(map[string]any{
 				"protocolVersion": 1, "agentInfo": map[string]any{"name": name, "version": "1"},
 				"agentCapabilities": map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"close": map[string]any{}}},
 			})
 		case "session/new":
-			if stalls && len(cwds) > 0 {
-				record("stalled %s", message.Params.Cwd)
-				continue
-			}
 			id := "s" + strconv.Itoa(len(cwds)+1) + "-" + strconv.Itoa(os.Getpid())
 			cwds[id] = message.Params.Cwd
 			wd, _ := os.Getwd()
@@ -143,15 +115,7 @@ func TestACPSharedAgentHelper(t *testing.T) {
 			mu.Lock()
 			open[id] = true
 			mu.Unlock()
-			if slow > 0 {
-				reply(map[string]any{"sessionId": id, "configOptions": modelOptions("fast")})
-				continue
-			}
 			reply(map[string]any{"sessionId": id})
-		case "session/set_config_option":
-			time.Sleep(slow) //nolint:kennlint // sleeptest: a slow settings restore the chat's owner must wait out
-			record("set %s=%s", message.Params.ConfigID, message.Params.Value)
-			reply(map[string]any{"configOptions": modelOptions(message.Params.Value)})
 		case "session/load":
 			sessionID := message.Params.SessionID
 			mu.Lock()
@@ -758,36 +722,54 @@ func TestACPAgentEnvReachesTheAgentAndKeepsHostsApart(t *testing.T) {
 	assert.Len(t, agentLogLines(t, dir, "start "), 2)
 }
 
-// A shared agent that stops answering cannot fail new chats: the chat that
-// finds it stuck starts an agent of its own, even when that agent and its
-// settings restore are slow. The next chat starts on a new host.
-func TestACPChatStartsAloneWhenItsSharedAgentStopsAnswering(t *testing.T) {
-	attach := acpAttachTimeout
-	t.Cleanup(func() { acpAttachTimeout = attach })
-	// Scale the entire budget, including its fixed allowances.
-	acpAttachTimeout /= acpStartTimeoutDivisor
-	t.Setenv("KENN_FORGE_ACP_SHORT_START_TIMEOUTS", "1")
-	t.Setenv("KENN_FORGE_ACP_SHARED_STALL", filepath.Join(t.TempDir(), "stall"))
-	t.Setenv("KENN_FORGE_ACP_SHARED_SLOW", "5s")
-	manager, dir, _, _ := sharedACPChats(t, "alpha")
-	preferences := filepath.Join(t.TempDir(), "preferences.json")
-	require.NoError(t, os.WriteFile(preferences, []byte(`{"chat":{"model":"deep"}}`), 0o600))
-	manager.acpPreferencesPath = preferences
-	bravo := launchSharedACPChat(t, manager, dir, "bravo")
-	assert.Equal(t, "cwd="+filepath.Join(dir, "bravo"), askACPChat(t, manager, bravo))
-	t.Setenv("KENN_FORGE_ACP_SHARED_SLOW", "")
-	charlie := launchSharedACPChat(t, manager, dir, "charlie")
-	assert.Equal(t, "cwd="+filepath.Join(dir, "charlie"), askACPChat(t, manager, charlie))
+// A shared agent that stops answering must not hold a new chat's start. The
+// timeout error is what makes the chat start alone and retires the host. The
+// host answers initialize from its cache, so a stuck agent first shows when it
+// never creates the session.
+func TestACPHostSessionGivesUpOnASilentAgent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, host := net.Pipe()
+		defer host.Close()
+		methods := make(chan string, 8)
+		go func() {
+			lines := bufio.NewScanner(host)
+			for lines.Scan() {
+				var message struct {
+					ID     jsontext.Value `json:"id"`
+					Method string         `json:"method"`
+				}
+				if json.Unmarshal(lines.Bytes(), &message) != nil {
+					return
+				}
+				methods <- message.Method
+				if message.Method == "initialize" {
+					_, _ = fmt.Fprintf(host, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"stuck","version":"1"},"agentCapabilities":{"loadSession":true}}}`+"\n", message.ID)
+				}
+			}
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), acpHandshakeTimeout)
+		defer cancel()
+		_, err := startACPHostSession(ctx, conn, t.TempDir(), nil, nil, nil)
+		require.ErrorIs(t, err, ErrACPAgentStartTimeout)
+		require.Equal(t, "initialize", <-methods)
+		require.Equal(t, "session/new", <-methods)
+	})
+}
 
-	assert.Len(t, agentLogLines(t, dir, "stalled "), 1, "only bravo reached the stuck agent")
-	starts := agentLogLines(t, dir, "start ")
-	require.Len(t, starts, 3, "the stuck host's agent, bravo's own, and a new host's")
-	sessions := make(map[string]string)
-	for _, line := range agentLogLines(t, dir, "new ") {
-		fields := strings.Fields(line)
-		sessions[filepath.Base(fields[2])] = "start " + strings.Split(fields[1], "-")[1]
-	}
-	assert.Equal(t, starts[1], sessions["bravo"], "bravo runs on an agent of its own")
-	assert.Equal(t, starts[2], sessions["charlie"], "charlie runs on a new host")
-	assert.Equal(t, []string{"set model=deep"}, agentLogLines(t, dir, "set "), "bravo's agent restored the saved model")
+// Later chats start a new host only when the stuck one is still current.
+func TestRetireACPHostLeavesItsReplacement(t *testing.T) {
+	manager := &Manager{acpSessionsDir: filepath.Join(t.TempDir(), "acp")}
+	require.NoError(t, os.MkdirAll(manager.acpHostsDir(), 0o700))
+	path := filepath.Join(manager.acpHostsDir(), "host.json")
+	require.NoError(t, writeACPHostPointer(path, acpHostPointer{Generation: "current"}))
+
+	manager.retireACPHost(t.Context(), "host", "replaced")
+	pointer, err := readACPHostPointer(path)
+	require.NoError(t, err)
+	assert.Equal(t, "current", pointer.Generation)
+
+	manager.retireACPHost(t.Context(), "host", "current")
+	pointer, err = readACPHostPointer(path)
+	require.NoError(t, err)
+	assert.Empty(t, pointer.Generation)
 }

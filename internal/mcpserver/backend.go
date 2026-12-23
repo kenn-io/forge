@@ -11,7 +11,7 @@ import (
 
 // ProviderBackend owns provider data shared by every Forge node.
 type ProviderBackend interface {
-	ListRepositories(context.Context) ([]RepositorySummary, error)
+	ListRepositories(context.Context, RepositoryListOptions) ([]RepositorySummary, error)
 	// ResolveRepositoryRoute returns the active repository that currently
 	// occupies the route a caller named without a provider ID.
 	ResolveRepositoryRoute(context.Context, RepositoryIdentity) (RepositoryIdentity, error)
@@ -96,6 +96,10 @@ func (r RepositoryIdentity) MarshalJSON() ([]byte, error) {
 func (r *RepositoryIdentity) UnmarshalJSON(data []byte) error {
 	type plain RepositoryIdentity
 	return platform.UnmarshalKeyedJSON(data, (*plain)(r))
+}
+
+type RepositoryListOptions struct {
+	IncludeSummaries bool // Include counts and sync status. Otherwise return identities only.
 }
 
 type RepositorySummary struct {

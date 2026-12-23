@@ -58,6 +58,8 @@ func (f *fakeGitLabReviewerAPI) handler(t *testing.T) http.Handler {
 				return
 			}
 			_, _ = w.Write([]byte(`[]`))
+		case "GET /api/v4/projects/42/merge_requests/7/approvals":
+			writeGitLabJSON(w, `{}`)
 		case "GET /api/v4/projects/42/merge_requests/7":
 			f.mu.Lock()
 			reviewersJSON := f.reviewersJSON

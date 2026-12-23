@@ -81,7 +81,7 @@ func TestUntrackedFileReadsRespectCancellation(t *testing.T) {
 		{
 			name: "file content",
 			read: func(ctx context.Context) error {
-				_, _, err := readUntrackedFileContent(ctx, root, "file.txt")
+				_, _, _, err := readUntrackedFileContent(ctx, root, "file.txt")
 				return err
 			},
 		},
@@ -137,7 +137,7 @@ func TestReadUntrackedFileContentRejectsIntermediateSymlink(t *testing.T) { //no
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert := assert.New(t)
-			content, ok, err := readUntrackedFileContent(t.Context(), worktree, tt.path)
+			content, _, ok, err := readUntrackedFileContent(t.Context(), worktree, tt.path)
 			require.NoError(err)
 			assert.Equal(tt.wantOK, ok)
 			assert.Equal(tt.wantData, string(content))

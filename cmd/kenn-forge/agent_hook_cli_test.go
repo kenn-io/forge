@@ -503,6 +503,51 @@ func TestSetupHookKeepsSelectedHome(t *testing.T) {
 	}
 }
 
+func TestAgentHookCodexNames(t *testing.T) {
+	home := setupAgentTest(t, t.TempDir())
+	path := filepath.Join(home, "codex", "hooks.json")
+	configPath := config.DefaultConfigPath()
+	const binary = "/usr/bin/kenn-forge"
+	install := func() {
+		t.Helper()
+		require.NoError(t, installAgentHooks("install", configPath, "codex", binary, false, false, io.Discard))
+	}
+	install()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []map[string]any `json:"hooks"`
+		} `json:"hooks"`
+	}
+	require.NoError(t, json.Unmarshal(data, &settings))
+	for event, name := range map[string]string{
+		"SessionStart":      "Forge session start",
+		"UserPromptSubmit":  "Forge prompt submit",
+		"PreToolUse":        "Forge before tool use",
+		"PostToolUse":       "Forge after tool use",
+		"PermissionRequest": "Forge permission request",
+		"Stop":              "Forge stop",
+		"SessionEnd":        "Forge session end",
+	} {
+		groups := settings.Hooks[event]
+		require.Len(t, groups, 1, event)
+		require.Len(t, groups[0].Hooks, 1, event)
+		assert.Equal(t, name, groups[0].Hooks[0]["statusMessage"], event)
+	}
+
+	custom := bytes.Replace(data, []byte("Forge stop"), []byte("My stop hook"), 1)
+	require.Contains(t, string(custom), "My stop hook")
+	require.NoError(t, os.WriteFile(path, custom, 0o600))
+	var out bytes.Buffer
+	require.NoError(t, agentHookStatus(configPath, "codex", binary, &out))
+	assert.Contains(t, out.String(), "registration current")
+	install()
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(custom), string(after))
+}
+
 func TestSetupHookStableAfterConfigCreation(t *testing.T) {
 	home := setupAgentTest(t, "/tmp/unused")
 	dataDir := filepath.Join(home, "data")

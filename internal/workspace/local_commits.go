@@ -2,9 +2,14 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
+	"go.kenn.io/forge/internal/db"
 	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
@@ -40,7 +45,7 @@ func (m *Manager) LocalOnlyCommits(
 
 	commits := map[string]struct{}{}
 	for repository, workspaces := range repositories {
-		shas, err := localOnlyRepositoryCommits(ctx, repository, workspaces)
+		shas, err := localOnlyRepositoryCommits(ctx, repository, workspaces, "")
 		if err != nil {
 			return 0, err
 		}
@@ -71,8 +76,86 @@ func (m *Manager) workspaceRemovalRepository(
 	return commonDir, err == nil, err
 }
 
+// keepBranchOnDelete reports whether a delete of ws must keep the branch it
+// would remove so that no commit becomes unreachable. An error means that only
+// keeping the whole workspace is safe. A commit check that fails keeps the
+// branch.
+func (m *Manager) keepBranchOnDelete(
+	ctx context.Context, repository string, ws *Workspace,
+) (bool, error) {
+	if err := m.requireNoPausedGitOperation(ctx, repository, ws); err != nil {
+		return false, err
+	}
+	// A squash or rebase merge leaves the branch's own commits out of the base,
+	// but the pull request had them.
+	head := m.storedPullHead(ctx, repository, ws)
+	// The stash is shared, and popping it drops its hold on the commit below.
+	const noStash = "--exclude=refs/stash"
+	lost, err := localOnlyRepositoryCommits(ctx, repository, []*Workspace{ws}, head, noStash)
+	if err == nil && len(lost) == 0 {
+		return false, nil
+	}
+	branchKept := *ws
+	branchKept.WorkspaceBranch = ""
+	lost, err = localOnlyRepositoryCommits(ctx, repository, []*Workspace{&branchKept}, head, noStash)
+	if err != nil {
+		return false, fmt.Errorf("check the workspace for commits held nowhere else: %w", err)
+	}
+	if len(lost) > 0 {
+		return false, errors.New("this workspace's detached HEAD has commits that no branch holds; create a branch for them, then delete again")
+	}
+	return true, nil
+}
+
+// requireNoPausedGitOperation refuses while Git keeps a rebase or merge in the
+// checkout's own Git directory, which can hold autostashed edits that status
+// does not show.
+func (m *Manager) requireNoPausedGitOperation(ctx context.Context, repository string, ws *Workspace) error {
+	registration, err := m.observeWorkspaceRegistration(ctx, repository, ws.WorktreePath)
+	if err != nil {
+		return fmt.Errorf("inspect workspace Git directory: %w", err)
+	}
+	if registration.GitDir == "" {
+		return nil
+	}
+	for _, state := range []struct{ file, operation string }{
+		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"},
+	} {
+		_, err := os.Lstat(filepath.Join(registration.GitDir, state.file))
+		if err == nil {
+			return fmt.Errorf("a %s is in progress in this workspace; finish or abort it, then delete again", state.operation)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("inspect workspace Git directory: %w", err)
+		}
+	}
+	return nil
+}
+
+// storedPullHead returns the head Forge last stored for the workspace's pull
+// request, or "" when it is unknown or repository lacks that commit.
+func (m *Manager) storedPullHead(ctx context.Context, repository string, ws *Workspace) string {
+	number := ws.AssociatedPRNumber
+	if ws.ItemType == db.WorkspaceItemTypePullRequest {
+		number = &ws.ItemNumber
+	}
+	if number == nil {
+		return ""
+	}
+	mr, err := m.db.GetMergeRequestByRepoIDAndNumber(ctx, ws.RepoID, *number)
+	if err != nil || mr == nil || mr.PlatformHeadSHA == "" {
+		return ""
+	}
+	sha, _, _ := gitRefSHA(ctx, repository, mr.PlatformHeadSHA)
+	return sha
+}
+
+// localOnlyRepositoryCommits lists the commits that only the workspaces'
+// checkouts and removable branches hold. Commits reachable from pullHead, if
+// set, count as held elsewhere. extraExcludes are --exclude options for refs
+// that must not count.
 func localOnlyRepositoryCommits(
-	ctx context.Context, repository string, workspaces []*Workspace,
+	ctx context.Context, repository string, workspaces []*Workspace, pullHead string, extraExcludes ...string,
 ) ([]string, error) {
 	checkouts := map[string]bool{}
 	branches := map[string]bool{}
@@ -93,6 +176,9 @@ func localOnlyRepositoryCommits(
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
 	var tips, held []string
+	if pullHead != "" {
+		held = append(held, pullHead)
+	}
 	for _, entry := range gitworktree.ParsePorcelain(string(list)) {
 		// An unborn HEAD is all zeros and names no commit.
 		if entry.Bare || strings.Trim(entry.Head, "0") == "" {
@@ -111,7 +197,7 @@ func localOnlyRepositoryCommits(
 		}
 	}
 
-	var excludes []string
+	excludes := slices.Clone(extraExcludes)
 	for branch := range branches {
 		sha, ok, err := gitRefSHA(ctx, repository, "refs/heads/"+branch)
 		if err != nil {

@@ -38,6 +38,7 @@ type TestGetOptions = RouteRequest;
 type TestClient = { readonly GET: Mock<RouteMethod> };
 
 type TestClientOptions = {
+  readme?: string;
   readmeBlobResponse?: Promise<unknown>;
   sourceFile?: {
     path: string;
@@ -114,6 +115,81 @@ describe("RepoBrowserFeature", () => {
         undefined,
       );
     });
+  });
+
+  it.each([
+    ["src/app.py", "src/app.py"],
+    ["src/", "src"],
+    ["./", "README.md"],
+  ])("opens the repository link %s in the source browser", async (href, path) => {
+    const onRouteChange = vi.fn();
+    const sourceFile = { path: "src/app.py", content: "def main():\n    return 1\n" };
+    render(RepoBrowserFeature, {
+      props: {
+        client: testClient({ sourceFile, readme: `[target](${href})\n` }),
+        route,
+        onRouteChange,
+      },
+    });
+
+    await fireEvent.click(await screen.findByRole("link", { name: "target" }));
+
+    await waitFor(() =>
+      expect(onRouteChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ path, refName: "main", refSHA: "main-sha" }),
+        undefined,
+      ),
+    );
+  });
+
+  it.each([
+    [
+      "path",
+      () => fireEvent.input(screen.getByRole("searchbox", { name: "Filter files" }), { target: { value: "md" } }),
+    ],
+    ["category", () => fireEvent.click(screen.getByRole("button", { name: /^Plans\/docs/ }))],
+  ])("shows a linked file hidden by the %s filter", async (_name, applyFilter) => {
+    const sourceFile = { path: "src/app.py", content: "def main():\n    return 1\n" };
+    render(RepoBrowserFeature, {
+      props: { client: testClient({ sourceFile, readme: "[target](src/app.py)\n" }), route, onRouteChange: vi.fn() },
+    });
+    const link = await screen.findByRole("link", { name: "target" });
+    await applyFilter();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "src/app.py" })).toBeNull());
+
+    await fireEvent.click(link);
+
+    await screen.findByRole("button", { name: "src/app.py" });
+  });
+
+  it("keeps the file filter when a link jumps to a heading in the shown file", async () => {
+    const onRouteChange = vi.fn();
+    render(RepoBrowserFeature, {
+      props: { client: testClient({ readme: "[jump](#install)\n\n## Install\n" }), route, onRouteChange },
+    });
+    const link = await screen.findByRole("link", { name: "jump" });
+    const filter = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter files" });
+    await fireEvent.input(filter, { target: { value: "readme" } });
+
+    await fireEvent.click(link);
+
+    await waitFor(() =>
+      expect(onRouteChange).toHaveBeenLastCalledWith(expect.objectContaining({ anchor: "install" }), undefined),
+    );
+    expect(filter.value).toBe("readme");
+  });
+
+  it("does not ask the file tree to reveal a path picked in the tree", async () => {
+    const onRouteChange = vi.fn();
+    render(RepoBrowserFeature, { props: { client: testClient(), route, onRouteChange } });
+    await screen.findByRole("link", { name: "Guide" });
+    const revealKey = screen.getByTestId("tree-reveal-key").textContent;
+
+    await fireEvent.click(screen.getByRole("button", { name: "docs/guide.md" }));
+
+    await screen.findByRole("heading", { name: "Install" });
+    await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
+    expect(screen.getByTestId("tree-reveal-key").textContent).toBe(revealKey);
   });
 
   it("renders markdown issue references as provider item links", async () => {
@@ -1087,7 +1163,7 @@ function testClient(clientOptions: TestClientOptions = {}): TestClient {
         "/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=README.md"
       ) {
         if (clientOptions.readmeBlobResponse) return clientOptions.readmeBlobResponse;
-        return blobResponse("README.md", "[Guide](docs/guide.md#install)\n\nSee #12.\n");
+        return blobResponse("README.md", clientOptions.readme ?? "[Guide](docs/guide.md#install)\n\nSee #12.\n");
       }
       if (
         url ===

@@ -45,7 +45,7 @@ func TestAppReadsCurrentCacheAndRejectsMutations(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	count := 1
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return []RepositorySummary{{OpenPRCount: count}}, nil
 	}}
 	for _, wanted := range []int{1, 2} {
@@ -69,7 +69,7 @@ func TestAppReadsCurrentCacheAndRejectsMutations(t *testing.T) {
 }
 
 func TestAppToolKeepsTypedCacheFailure(t *testing.T) {
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return nil, &Error{Kind: "unavailable", Code: "hubUnavailable", Message: "hub unavailable", Retryable: true}
 	}}
 	result, err := CallAppTool(t.Context(), backend, "kenn_forge_list_repos", map[string]any{})

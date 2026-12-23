@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -130,7 +131,7 @@ func (d *DB) CommitMergeRequestChildSnapshot(
 		} else if err := upsertMREventsTx(ctx, tx, snapshot.Comments); err != nil {
 			return err
 		}
-		if err := upsertMREventsTx(ctx, tx, snapshot.Reviews); err != nil {
+		if err := upsertMRReviewsTx(ctx, tx, snapshot.Reviews); err != nil {
 			return err
 		}
 		if snapshot.InlineCommentsComplete {
@@ -415,4 +416,23 @@ func (d *DB) MarkExistingIssueDetailFetchedSnapshot(ctx context.Context, issueID
 		UPDATE forge_issues
 		SET detail_fetched_at = datetime('now')
 		WHERE id = ? AND snapshot_revision = ? AND detail_fetched_at IS NOT NULL`, issueID, expectedRevision)
+}
+
+// Older GitLab approvals used one key per reviewer, with no name when the
+// lookup failed. Replace only those placeholders when GitLab supplies the actual approval notes.
+func upsertMRReviewsTx(ctx context.Context, tx *sql.Tx, reviews []MREvent) error {
+	for _, review := range reviews {
+		if review.Summary != "approved" || !strings.HasPrefix(review.DedupeKey, "gitlab:") {
+			continue
+		}
+		prefix, _, ok := strings.Cut(review.DedupeKey, ":system_note:")
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM forge_mr_events
+            WHERE merge_request_id = ? AND dedupe_key IN (?, ?)`, review.MergeRequestID, prefix+":approval:"+review.Author, prefix+":approval:"); err != nil {
+			return fmt.Errorf("remove legacy GitLab approval: %w", err)
+		}
+	}
+	return upsertMREventsTx(ctx, tx, reviews)
 }

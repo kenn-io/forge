@@ -4,7 +4,8 @@ import { Effect } from "effect";
 import { makeAppRuntime } from "../../app/runtime";
 import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
 import { createMockDocsBackend } from "./docsTestBackend";
-import { defaultDocsRoute, type DocsRoute } from "../../api/docs/route";
+import { renderDocsMarkdown } from "../../api/docs/markdown";
+import { defaultDocsRoute, docsHref, type DocsRoute } from "../../api/docs/route";
 
 const kataRoster = vi.hoisted(() => ({ fetch: vi.fn() }));
 
@@ -12,6 +13,11 @@ vi.mock("../../api/kata/integration.js", () => ({
   fetchKataDaemons: kataRoster.fetch,
   searchKataReferences: vi.fn(async () => []),
 }));
+
+vi.mock("../../api/docs/markdown", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../api/docs/markdown")>();
+  return { ...actual, renderDocsMarkdown: vi.fn(actual.renderDocsMarkdown) };
+});
 
 beforeEach(() => {
   kataRoster.fetch.mockResolvedValue([
@@ -22,9 +28,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  // The anchor-from-hash test mutates the location hash; clear it so it
-  // can't leak into tests that assume a bare URL.
-  if (typeof window !== "undefined") window.location.hash = "";
+  // The anchor-from-hash tests set a hash; clear it so it can't leak into
+  // tests that assume a bare URL. Assigning location.hash would queue a
+  // popstate that lands in the next test.
+  if (typeof window !== "undefined") window.history.replaceState(null, "", window.location.pathname);
 });
 
 function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
@@ -43,6 +50,37 @@ async function openFolderMenu() {
   });
   await fireEvent.click(trigger);
   return screen.getByRole("listbox");
+}
+
+// jsdom has no scrollIntoView; record what each call would scroll to.
+function captureScrolls<T>(read: (element: HTMLElement) => T) {
+  const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
+  const original = proto.scrollIntoView;
+  const originalURL = window.location.href;
+  const scrolled: T[] = [];
+  proto.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(read(this));
+  };
+  const restore = () => {
+    window.history.replaceState(null, "", originalURL);
+    if (original) proto.scrollIntoView = original;
+    else delete proto.scrollIntoView;
+  };
+  return { scrolled, restore };
+}
+
+function sharedHeadingBackend() {
+  return createMockDocsBackend({
+    folders: [
+      {
+        meta: { id: "notes", name: "Notes", path: "/notes" },
+        files: {
+          "one.md": "# One\n\n## Architecture\n\nFirst.\n",
+          "two.md": "# Two\n\n## Architecture\n\nSecond.\n",
+        },
+      },
+    ],
+  });
 }
 
 describe("DocsWorkspace", () => {
@@ -228,45 +266,32 @@ describe("DocsWorkspace", () => {
     expect(within(outline).getByRole("button", { name: "Architecture" })).toBeTruthy();
   });
 
-  test("scrolls to the heading named in the URL hash on direct navigation", async () => {
-    // jsdom has no scrollIntoView; capture the element it would target.
-    const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
-    const original = proto.scrollIntoView;
-    const scrolled: string[] = [];
-    proto.scrollIntoView = function (this: HTMLElement) {
-      scrolled.push(this.id);
-    };
+  test.each([
+    { hash: "#architecture", source: "## Architecture\n", id: "architecture" },
+    { hash: "#Usage", source: "## Usage\n", id: "usage" },
+    { hash: "#Getting%20Started", source: "## Getting Started\n", id: "getting-started" },
+    { hash: "#FAQ", source: '## FAQ\n\n<h2 id="FAQ">Questions</h2>\n', id: "FAQ" },
+  ])("scrolls to the heading named in the URL hash $hash", async ({ hash, source, id }) => {
+    const { scrolled, restore } = captureScrolls((element) => element.id);
     try {
-      window.location.hash = "#architecture";
-      renderWorkspace({ folder: "notes", doc: "Projects/reader.md" });
-      await waitFor(() => expect(screen.getByRole("heading", { name: "Architecture" })).toBeTruthy());
-      await waitFor(() => expect(scrolled).toContain("architecture"));
+      window.history.replaceState(null, "", hash);
+      const api = createMockDocsBackend({
+        folders: [{ meta: { id: "notes", name: "Notes", path: "/notes" }, files: { "one.md": source } }],
+      });
+      render(DocsWorkspace, {
+        props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange: vi.fn(), api },
+      });
+      await waitFor(() => expect(scrolled).toContain(id));
     } finally {
-      if (original) proto.scrollIntoView = original;
-      else delete proto.scrollIntoView;
+      restore();
     }
   });
 
   test("does not re-apply a consumed hash anchor to a later document", async () => {
-    const proto = window.HTMLElement.prototype as { scrollIntoView?: () => void };
-    const original = proto.scrollIntoView;
-    const scrolled: string[] = [];
-    proto.scrollIntoView = function (this: HTMLElement) {
-      scrolled.push(this.id);
-    };
+    const { scrolled, restore } = captureScrolls((element) => element.id);
     try {
-      const api = createMockDocsBackend({
-        folders: [
-          {
-            meta: { id: "notes", name: "Notes", path: "/notes" },
-            files: {
-              "one.md": "# One\n\n## Architecture\n\nFirst.\n",
-              "two.md": "# Two\n\n## Architecture\n\nSecond.\n",
-            },
-          },
-        ],
-      });
-      window.location.hash = "#architecture";
+      const api = sharedHeadingBackend();
+      window.history.replaceState(null, "", "#architecture");
       const onRouteChange = vi.fn();
       const { rerender } = render(DocsWorkspace, {
         props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
@@ -283,9 +308,135 @@ describe("DocsWorkspace", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(scrolled).not.toContain("architecture");
     } finally {
-      if (original) proto.scrollIntoView = original;
-      else delete proto.scrollIntoView;
+      restore();
     }
+  });
+
+  test("scrolls to the section again after going Back to its document", async () => {
+    const { scrolled, restore } = captureScrolls(
+      (element) => element.closest(".doc-markdown")?.querySelector("h1")?.textContent,
+    );
+    try {
+      const api = sharedHeadingBackend();
+      const onRouteChange = vi.fn();
+      const { rerender } = render(DocsWorkspace, {
+        props: { route: { mode: "docs", folder: "notes", doc: "two.md" }, onRouteChange, api },
+      });
+      await screen.findByRole("heading", { name: "Two" });
+
+      // The router's popstate listener updates the route before the view's runs.
+      window.history.replaceState(null, "", "/docs?folder=notes&doc=one.md#architecture");
+      const back = rerender({ route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api });
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await back;
+
+      await waitFor(() => expect(scrolled).toEqual(["One"]));
+    } finally {
+      restore();
+    }
+  });
+
+  test("does not carry the section of a document that failed to load to another folder", async () => {
+    const { scrolled, restore } = captureScrolls((element) => element.id);
+    try {
+      const api = createMockDocsBackend({
+        folders: [
+          { meta: { id: "notes", name: "Notes", path: "/notes" }, files: { "one.md": "# One\n" } },
+          { meta: { id: "other", name: "Other", path: "/other" }, files: { "README.md": "# Other\n\n## Usage\n" } },
+        ],
+      });
+      const onRouteChange = vi.fn();
+      const { rerender } = render(DocsWorkspace, {
+        props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
+      });
+      await screen.findByRole("heading", { name: "One" });
+
+      // Back to a document that has since been deleted.
+      window.history.replaceState(null, "", "/docs?folder=notes&doc=gone.md#usage");
+      const back = rerender({ route: { mode: "docs", folder: "notes", doc: "gone.md" }, onRouteChange, api });
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await back;
+      await screen.findByText("file not found: gone.md");
+
+      await rerender({ route: { mode: "docs", folder: "other", doc: "README.md" }, onRouteChange, api });
+      await screen.findByRole("heading", { name: "Usage" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(scrolled).not.toContain("usage");
+    } finally {
+      restore();
+    }
+  });
+
+  test.each([
+    {
+      name: "same-page link",
+      href: "#usage",
+      role: "link",
+      target: "Jump",
+      url: "one.md#usage",
+      options: { replace: true },
+    },
+    {
+      name: "cross-document link",
+      href: "two.md#usage",
+      role: "link",
+      target: "Jump",
+      url: "two.md#usage",
+      options: undefined,
+    },
+    {
+      name: "outline entry",
+      href: "#usage",
+      role: "button",
+      target: "Install",
+      url: "one.md#install",
+      options: { replace: true },
+    },
+  ])("keeps the section of a $name in the address", async ({ href, role, target, url, options }) => {
+    const api = createMockDocsBackend({
+      folders: [
+        {
+          meta: { id: "notes", name: "Notes", path: "/notes" },
+          files: { "one.md": `[Jump](${href})\n\n## Usage\n\n## Install\n`, "two.md": "## Usage\n" },
+        },
+      ],
+    });
+    const onRouteChange = vi.fn();
+    render(DocsWorkspace, {
+      props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
+    });
+    await fireEvent.click(await screen.findByRole(role, { name: target }));
+    expect(onRouteChange).toHaveBeenCalledTimes(1);
+    const [next, changeOptions] = onRouteChange.mock.calls[0] as [DocsRoute, { replace?: boolean }?];
+    expect(docsHref(next)).toBe(`/docs?folder=notes&doc=${url}`);
+    expect(changeOptions).toEqual(options);
+  });
+
+  test.each([
+    { name: "section link", role: "link", target: "Jump" },
+    { name: "outline entry", role: "button", target: "Install" },
+  ])("does not render the document again after a $name changes the address", async ({ role, target }) => {
+    const api = createMockDocsBackend({
+      folders: [
+        {
+          meta: { id: "notes", name: "Notes", path: "/notes" },
+          files: { "one.md": "[Jump](#usage)\n\n## Usage\n\n## Install\n" },
+        },
+      ],
+    });
+    const onRouteChange = vi.fn();
+    const { rerender } = render(DocsWorkspace, {
+      props: { route: { mode: "docs", folder: "notes", doc: "one.md" }, onRouteChange, api },
+    });
+    const control = await screen.findByRole(role, { name: target });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    vi.mocked(renderDocsMarkdown).mockClear();
+
+    await fireEvent.click(control);
+    const [next] = onRouteChange.mock.calls[0] as [DocsRoute];
+    await rerender({ route: next, onRouteChange, api });
+
+    expect(renderDocsMarkdown).not.toHaveBeenCalled();
   });
 
   test("clicking a wikilink emits a route change to the resolved doc", async () => {

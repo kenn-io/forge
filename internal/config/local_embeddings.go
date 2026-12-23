@@ -30,7 +30,7 @@ func graniteServed() bool { return runtime.GOOS != "darwin" || runtime.GOARCH !=
 
 func upgradeStockNomic(c *Config) {
 	if c.LocalEmbeddings == "builtin" || c.LocalEmbeddings == "auto" {
-		c.Embeddings, _ = UpgradeStockLocalEmbeddingRecipe(c.Embeddings)
+		c.Embeddings, c.upgradedNomic = UpgradeStockLocalEmbeddingRecipe(c.Embeddings)
 	}
 }
 

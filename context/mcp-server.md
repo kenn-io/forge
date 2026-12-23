@@ -128,7 +128,9 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
 - Resolve repository references once at tool input: `platform_repo_id` names the repository, a
   route-only reference resolves to the repository now holding that route, and every response
   returns the ID (`internal/mcpserver/tools_items.go::Server.resolveRepositoryKey`).
-- Missing `platform_host` defaults to the provider's public host, except a Bitbucket integer key,
+- Without a provider or key, match owner/name among MCP-visible repositories, narrowed by
+  `platform_host` if given. Return candidates when several match.
+- With a provider, `platform_host` defaults to its public host, except a Bitbucket integer key,
   which names Data Center and requires a host. Incomplete identities fail as `invalid_request`
   naming the field, never `internal_error`.
 - Single-item tools accept a listing's nested `repository` object; reads follow the ID to the

@@ -36,6 +36,9 @@ folder browser or typing a path directly.
 Once you register more than one folder, the folder switcher appears. Each
 folder opens its `README.md` or `index.md` when one exists.
 
+When Docs is narrower than 640 px, it opens to the file list instead. An open
+document fills the width, and **Files** returns to the list.
+
 ## Find and read a document
 
 Use the tree filter to narrow files by name. Docs reads Markdown files and

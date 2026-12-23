@@ -65570,6 +65570,7 @@ type GetSnapshotAggregateQuery struct {
 }
 
 type ListStacksQuery struct {
+	// Repo Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host.
 	Repo *string `json:"repo,omitempty"`
 }
 
@@ -76174,6 +76175,7 @@ type StackResponse struct {
 	ID        int64                 `json:"id"`
 	Members   []StackMemberResponse `json:"members"`
 	Name      string                `json:"name"`
+	Repo      RepoRefResponse       `json:"repo"`
 	RepoName  string                `json:"repo_name"`
 	RepoOwner string                `json:"repo_owner"`
 }

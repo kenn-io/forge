@@ -119,10 +119,10 @@ func (s *Handler) setPullReviewers(
 	ref := platformRepoRefFromDB(*repo)
 	current, err := mutator.RequestMergeRequestReviewers(ctx, ref, input.Number, nil)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			"the reviewer change",
 		)
 	}
 

@@ -1693,10 +1693,10 @@ func (s *Handler) approveWorkflows(ctx context.Context, input *repoNumberInput) 
 
 	pr, err := client.GetPullRequest(ctx, input.Owner, input.Name, input.Number)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"GitHub API error",
+			"the workflow approval",
 		)
 	}
 	if pr == nil {
@@ -1710,10 +1710,10 @@ func (s *Handler) approveWorkflows(ctx context.Context, input *repoNumberInput) 
 
 	runs, err := client.ListWorkflowRunsForHeadSHA(ctx, input.Owner, input.Name, headSHA)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"GitHub API error",
+			"the workflow approval",
 		)
 	}
 	pending := ghclient.FilterWorkflowRunsAwaitingApproval(runs, ghclient.PRSource{

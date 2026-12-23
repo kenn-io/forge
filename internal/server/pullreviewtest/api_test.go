@@ -744,6 +744,28 @@ func TestAPISyncPRPreservesMergeableStateWhenRefreshHasNoAnswer(t *testing.T) {
 	}
 }
 
+func TestAPIApproveWorkflowsReportsPullReadFailure(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	mock := &serverfake.MockGH{
+		GetPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+			return nil, errors.New("GET /pulls/1: permission denied")
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+	client := servertest.SetupTestClient(t, srv)
+
+	resp, err := client.HTTP.ApprovePullWorkflowsWithResponse(t.Context(), &generated.ApprovePullWorkflowsRequestOptions{PathParams: &generated.ApprovePullWorkflowsPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)}})
+	require.Error(err)
+	require.NotNil(resp)
+	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.NotNil(resp.Error)
+	require.NotNil(resp.Error.Detail)
+	require.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
+	require.Equal("GET /pulls/1: permission denied", resp.Error.Details["providerError"])
+}
+
 func TestAPIApproveWorkflows(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -951,7 +973,8 @@ func TestAPIApproveWorkflowsReturnsUnderlyingApprovalErrorAfterPartialFailure(t 
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
-	assert.Contains(*resp.Error.Detail, "permission denied")
+	assert.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
+	assert.Contains(resp.Error.Details["providerError"], "permission denied")
 	assert.Equal([]int64{91, 92}, approvedRunIDs)
 
 	// Runs approved before the failure still change the pull request, so it

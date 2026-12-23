@@ -71730,9 +71730,10 @@ type Activity struct {
 
 type ActivityAuthorsResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema                         *string  `json:"$schema,omitempty"`
-	Authors                        []string `json:"authors"`
-	UseWorkspaceActivityForRecency bool     `json:"use_workspace_activity_for_recency"`
+	Schema                         *string           `json:"$schema,omitempty"`
+	Authors                        []string          `json:"authors"`
+	DisplayNames                   map[string]string `json:"display_names,omitempty"`
+	UseWorkspaceActivityForRecency bool              `json:"use_workspace_activity_for_recency"`
 }
 
 type ActivityItemResponse struct {

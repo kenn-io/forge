@@ -978,6 +978,7 @@ func (s *Handler) ingestDiffReviewThreads(
 				PlatformExternalID: eventExternalID,
 				EventType:          "review_comment",
 				Author:             thread.AuthorLogin,
+				BitbucketNames:     thread.BitbucketNames,
 				Body:               thread.Body,
 				MetadataJSON:       thread.MetadataJSON,
 				CreatedAt:          createdAt,
@@ -1137,12 +1138,24 @@ func mergeRequestEventResponseFromDB(event db.MREvent) mergeRequestEventResponse
 
 func (s *Handler) mergeRequestEventResponses(
 	ctx context.Context,
-	mrID int64,
+	repo db.Repo, mrID int64,
 	events []db.MREvent,
 ) ([]mergeRequestEventResponse, error) {
 	threads, err := s.db.ListMRReviewThreads(ctx, mrID)
 	if err != nil {
 		return nil, err
+	}
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		fields := make([]*string, 0, len(events)+len(threads))
+		for i := range events {
+			fields = append(fields, &events[i].Author)
+		}
+		for i := range threads {
+			fields = append(fields, &threads[i].AuthorLogin)
+		}
+		if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+			return nil, err
+		}
 	}
 	threadsByProviderID := make(map[string]diffReviewThreadResponse, len(threads)*2)
 	for _, thread := range threads {

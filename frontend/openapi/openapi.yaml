@@ -470,6 +470,10 @@ components:
           items:
             type: string
           type: array
+        display_names:
+          additionalProperties:
+            type: string
+          type: object
         use_workspace_activity_for_recency:
           type: boolean
       required:

@@ -245,7 +245,7 @@ export function activityFilterMenu({
         {
           id: "author",
           label: "Author",
-          detail: author || "Anyone",
+          detail: author ? activity.authorLabel(author) : "Anyone",
           active: Boolean(author),
           submenu: authorMenu,
           reset: () => activity.setActivityAuthor(undefined),

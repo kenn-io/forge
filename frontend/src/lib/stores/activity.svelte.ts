@@ -269,6 +269,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let hasPendingSearchDraft = false;
   let pendingSearchDraft: string | undefined;
   let authorFilter = $state<string | undefined>(undefined);
+  let authorNames = $state.raw<Record<string, string>>({});
   let authorCandidates = $state.raw<string[] | null>(null);
   let authorsLoading = $state(false);
   let authorsError = $state<string | null>(null);
@@ -959,6 +960,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
 
       // Refreshes and retries keep the picker usable until its repo or range changes.
       if (scopeKey !== authorCandidatesScopeKey) {
+        authorNames = {};
         authorCandidates = null;
         authorCandidatesScopeKey = scopeKey;
       }
@@ -974,6 +976,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
         Effect.tap((response) =>
           Effect.sync(() => {
             if (version !== authorRequestVersion) return;
+            authorNames = response.display_names ?? {};
             authorCandidates = response.authors ?? [];
             authorsLoading = false;
           }),
@@ -2127,6 +2130,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     getActivitySearch,
     getActivityAuthor,
     getActivityAuthors,
+    authorLabel: (id: string) => (Object.hasOwn(authorNames, id) ? (authorNames[id] ?? id) : id),
     isActivityAuthorsLoading,
     getActivityAuthorsError,
     getTimeRange,

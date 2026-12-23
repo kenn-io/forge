@@ -2175,7 +2175,7 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 	assert := assert.New(t)
 	ctx := t.Context()
 	const (
-		user  = `"user":{"uuid":"{22222222-2222-4222-8222-222222222222}"}`
+		user  = `"user":{"display_name":"Cat Ruiz","uuid":"{22222222-2222-4222-8222-222222222222}"}`
 		root  = `{"id":10,"created_on":"2026-09-01T01:00:00Z","content":{"raw":"please rename this"},"inline":{"path":"main.go","to":2},` + user + `}`
 		reply = `{"id":11,"created_on":"2026-09-01T02:00:00Z","content":{"raw":"done"},"parent":{"id":10},` + user + `}`
 	)
@@ -2232,6 +2232,8 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 
 	syncRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/sync", nil)
 	require.Equal(http.StatusOK, syncRR.Code, syncRR.Body.String())
+	assert.Contains(syncRR.Body.String(), `"Author":"Cat Ruiz"`)
+	assert.Equal("{22222222-2222-4222-8222-222222222222}", sent[0].Author)
 	synced, err := database.ListMREvents(ctx, mr.ID)
 	require.NoError(err)
 	assert.Equal(sent, synced, "sync must recognize the stored reply")

@@ -1789,9 +1789,14 @@ func (s *Handlers) ListActivityAuthors(
 		slog.Error("list activity authors failed", "err", err)
 		return nil, httpapi.Internal("list activity authors failed")
 	}
+	displayNames, err := s.Db.BitbucketDisplayNames(ctx, authors)
+	if err != nil {
+		return nil, httpapi.Internal("load activity author names failed")
+	}
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
 		return &listActivityAuthorsOutput{
 			Body: itemapi.ActivityAuthorsResponse{
+				DisplayNames:                   displayNames,
 				Authors:                        authors,
 				UseWorkspaceActivityForRecency: s.useWorkspaceActivityForRecency(),
 			},
@@ -1808,6 +1813,7 @@ func (s *Handlers) ListActivityAuthors(
 	)
 	return &listActivityAuthorsOutput{
 		Body: itemapi.ActivityAuthorsResponse{
+			DisplayNames:                   displayNames,
 			Authors:                        authors,
 			UseWorkspaceActivityForRecency: useWorkspaceActivityForRecency,
 		},

@@ -678,8 +678,12 @@ func (s *Handler) buildPullDetailResponse(
 	if events == nil {
 		events = []db.MREvent{}
 	}
+	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
+	if err != nil || repo == nil {
+		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
+	}
 	events = withSyntheticMRLifecycleEvents(*mr, events)
-	eventResponses, err := s.mergeRequestEventResponses(ctx, mr.ID, events)
+	eventResponses, err := s.mergeRequestEventResponses(ctx, *repo, mr.ID, events)
 	if err != nil {
 		return MergeRequestDetailResponse{}, huma.Error500InternalServerError(
 			"attach review thread metadata failed",
@@ -691,10 +695,6 @@ func (s *Handler) buildPullDetailResponse(
 		return MergeRequestDetailResponse{}, httpapi.Internal("load worktree links failed")
 	}
 
-	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
-	if err != nil || repo == nil {
-		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
-	}
 	// Viewer-specific operations can trigger a provider refresh on a cache miss.
 	var ref httpapi.RepoRefResponse
 	if cacheOnly {
@@ -792,7 +792,7 @@ func (s *Handler) buildPullDetailResponse(
 
 func pullForDisplay(repo db.Repo, mr db.MergeRequest) db.MergeRequest {
 	// Keep the stored UUID for viewer checks and reviewer actions.
-	if repo.Platform == string(platform.KindBitbucket) && repo.PlatformHost == platform.DefaultBitbucketHost && mr.AuthorDisplayName != "" {
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) && mr.AuthorDisplayName != "" {
 		mr.Author = mr.AuthorDisplayName
 	}
 	return mr

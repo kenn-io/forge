@@ -53,9 +53,6 @@ func titleContainsCondition(column, raw string) (string, []any) {
 	return "(" + strings.Join(parts, " AND ") + ")", args
 }
 
-const pullAuthor = `CASE WHEN r.platform = 'bitbucket' AND r.platform_host = 'bitbucket.org'
-		THEN COALESCE(NULLIF(p.author_display_name, ''), p.author) ELSE p.author END`
-
 // listSearchCondition returns a SQL condition and args for a free-text search.
 // Unquoted whitespace-separated terms are ANDed; negated terms (see
 // ParseSearchQuery) must match none of the searched fields. Within each term,
@@ -78,14 +75,14 @@ func listSearchCondition(alias, search string) (string, []any) {
 		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
 	argsPerTerm := 5
-	if alias == "p" {
-		termCondition += " OR (r.platform = 'bitbucket' AND r.platform_host = 'bitbucket.org' AND p.author_display_name LIKE ?)"
-		argsPerTerm++
-	}
+	events, parent := "forge_mr_events", "merge_request_id"
 	if alias == "i" {
-		termCondition += " OR (r.platform = 'bitbucket' AND r.platform_host = 'bitbucket.org' AND i.assignees_json LIKE ?)"
+		events, parent = "forge_issue_events", "issue_id"
+		termCondition += " OR " + issueAssigneeMatch
 		argsPerTerm++
 	}
+	termCondition += " OR (" + cloudRepo + " AND (" + displayAccount("r", alias+".author") + " LIKE ? OR EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND n.name LIKE ?)))"
+	argsPerTerm += 2
 	if labelCondition != "" {
 		argsPerTerm++
 	}
@@ -1714,6 +1711,9 @@ func upsertMergeRequestSnapshot(
 	executor mergeRequestSnapshotExecutor,
 	mr *MergeRequest,
 ) (int64, int64, bool, error) {
+	if err := saveBitbucketNames(ctx, executor, mr.BitbucketNames); err != nil {
+		return 0, 0, false, err
+	}
 	autoMergeEnabledBy := ""
 	if mr.AutoMergeEnabled {
 		autoMergeEnabledBy = strings.TrimSpace(mr.AutoMergeEnabledBy)
@@ -2644,6 +2644,9 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 	defer stmt.Close()
 
 	for i := range events {
+		if err := saveBitbucketNames(ctx, tx, events[i].BitbucketNames); err != nil {
+			return err
+		}
 		e := &events[i]
 		canonicalizeMREventTimestamps(e)
 		authoredMerge := e.EventType == "merged" && strings.TrimSpace(e.Author) != ""
@@ -3542,6 +3545,9 @@ func upsertIssueParentTx(
 	tx *sql.Tx,
 	issue *Issue,
 ) (int64, int64, bool, error) {
+	if err := saveBitbucketNames(ctx, tx, issue.BitbucketNames); err != nil {
+		return 0, 0, false, err
+	}
 	canonicalizeIssueTimestamps(issue)
 	var issueID, revision int64
 	err := tx.QueryRowContext(ctx, `
@@ -4460,6 +4466,9 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 	defer refKeyStmt.Close()
 
 	for i := range events {
+		if err := saveBitbucketNames(ctx, tx, events[i].BitbucketNames); err != nil {
+			return err
+		}
 		e := &events[i]
 		canonicalizeIssueEventTimestamps(e)
 		ref, isRef := issuePRReferenceFromEvent(*e)
@@ -6488,7 +6497,7 @@ func (d *DB) DeleteWorkspace(
 
 // workspaceSummaryColumns is the SELECT list shared by
 // ListWorkspaceSummaries and GetWorkspaceSummary.
-const workspaceSummaryColumns = `
+var workspaceSummaryColumns = `
 	w.id,
 	COALESCE(r.platform, w.platform),
 	COALESCE(r.platform_host, w.platform_host),
@@ -6551,8 +6560,8 @@ const workspaceSummaryColumns = `
 	    ELSE m.last_activity_at
 	END,
 	CASE
-	    WHEN w.item_type = 'issue' THEN i.author
-	    ELSE m.author
+	    WHEN w.item_type = 'issue' THEN ` + displayAccount("r", "i.author") + `
+	    ELSE ` + displayAccount("r", "m.author") + `
 	END`
 
 // workspaceSummaryJoins is the FROM/JOIN clause shared by

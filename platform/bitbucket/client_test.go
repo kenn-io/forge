@@ -150,7 +150,8 @@ func TestCommentsPreserveThreadsAndSkipDeleted(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal("10", rows[0].ThreadID)
 	assert.Equal("reply", rows[0].Body)
-	assert.Equal("Cat Ruiz", rows[0].Author)
+	assert.Equal("{user}", rows[0].Author)
+	assert.Equal("Cat Ruiz", rows[0].BitbucketNames["{user}"])
 }
 
 func TestEditedReplyLeavesStoredThreadUnchanged(t *testing.T) {
@@ -285,8 +286,10 @@ func TestIssueCreationAndCommentWrites(t *testing.T) {
 	issue, err := c.CreateIssue(t.Context(), ref, "Bug", "Details")
 	require.NoError(t, err)
 	assert.Equal(4, issue.Number)
-	assert.Equal("Bob Stone", issue.Author)
-	assert.Equal([]string{"ann"}, issue.Assignees)
+	assert.Equal("{bob}", issue.Author)
+	assert.Equal("Bob Stone", issue.BitbucketNames["{bob}"])
+	assert.Equal([]string{"{ann}"}, issue.Assignees)
+	assert.Equal("ann", issue.BitbucketNames["{ann}"])
 	event, err := c.CreateIssueComment(t.Context(), ref, 4, "Reply")
 	require.NoError(t, err)
 	assert.Equal("Reply", event.Body)

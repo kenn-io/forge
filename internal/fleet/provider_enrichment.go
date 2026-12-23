@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 )
 
 // EnrichProviderState overlays hub-owned provider facts onto an
@@ -121,6 +122,11 @@ func EnrichProviderState(
 				if err != nil {
 					return NeutralSnapshot{}, err
 				}
+			}
+		}
+		if workspace.ItemAuthor != nil && platform.IsBitbucketCloud(repository.Repository.Platform, repository.Repository.PlatformHost) {
+			if err := database.ResolveBitbucketNames(ctx, workspace.ItemAuthor); err != nil {
+				return NeutralSnapshot{}, err
 			}
 		}
 		if pull == nil {

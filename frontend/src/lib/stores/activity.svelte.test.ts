@@ -4138,6 +4138,19 @@ describe("activity store URL hydration", () => {
 });
 
 describe("activity store author candidates", () => {
+  it("keeps separate accounts with the same display name", async () => {
+    const authors = ["{one}", "{two}"];
+    const get = vi.fn(async () => ({
+      data: { authors, display_names: { "{one}": "Cat Ruiz", "{two}": "Cat Ruiz" } },
+      error: null,
+    }));
+    const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
+    s.loadActivityAuthors();
+    await vi.waitFor(() => expect(s.getActivityAuthors()).toEqual(authors));
+    expect(s.authorLabel("{one}")).toBe("Cat Ruiz");
+    expect(s.authorLabel("{two}")).toBe("Cat Ruiz");
+  });
+
   it.each([{ authors: ["Alice"] }, { authors: [] }])(
     "keeps loaded candidates available during same-scope refreshes: $authors",
     async ({ authors }) => {

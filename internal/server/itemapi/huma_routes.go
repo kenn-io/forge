@@ -1,6 +1,7 @@
 package itemapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -456,7 +457,7 @@ func (s *Handlers) WorkspaceActivityResponse(
 			continue
 		}
 		_, matchedProviderEvent := matchedSubjects[key]
-		if opts.Author != "" && !strings.EqualFold(subject.Author, opts.Author) {
+		if opts.Author != "" && !strings.EqualFold(cmp.Or(subject.AuthorID, subject.Author), opts.Author) {
 			continue
 		}
 		// Pull request conditions leave issue activity alone.
@@ -590,7 +591,7 @@ func MergeWorkspaceActivityAuthors(
 		if !workspaceSubjectMatchesRepoFilters(activity.Subject, opts.RepoFilters) {
 			continue
 		}
-		author := strings.TrimSpace(activity.Subject.Author)
+		author := strings.TrimSpace(cmp.Or(activity.Subject.AuthorID, activity.Subject.Author))
 		authorKey := strings.ToLower(author)
 		if authorKey == "" {
 			continue

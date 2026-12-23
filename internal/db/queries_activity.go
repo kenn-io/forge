@@ -211,16 +211,22 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	searchNamedColumn, searchEmptyColumn := "", ""
 	searchPRColumn, searchBranchColumn := "", ""
 	if !searchText.Empty() {
+		searchIdentityCondition = " OR search_commit_author LIKE ? OR " + activityAssigneeMatch
 		searchNamedColumn, searchEmptyColumn = ", '' AS search_commit_author", ", ''"
 		searchPRColumn = ", CASE WHEN r.platform = 'github' AND e.event_type = 'commit' THEN " +
 			activityPRCommitIdentitySQL() + " ELSE '' END"
 		searchBranchColumn = ", CASE WHEN r.platform = 'github' THEN " + activityBranchCommitIdentitySQL("bc.repo_id", "bc.commit_sha", "CASE WHEN bc.author_name != '' THEN NULLIF(ce.author, '') END", "''") + " ELSE '' END"
+		searchArgsPerTerm += 2
 	}
-	if cond, condArgs := searchText.sqlCondition(func(contains textContains) string {
-		return "(item_type IN ('pr', 'issue') AND " + contains("'#' || item_number || ' ' || item_title") + ") OR " +
-			contains("item_title", "body_preview", "branch_name", "commit_sha", "before_sha", "after_sha",
-				"author", "item_author", "author_name", "author_email", "committer_name", "committer_email", "search_commit_author")
-	}, 14); cond != "" {
+	if cond, condArgs := searchText.sqlCondition(
+		"(item_type IN ('pr', 'issue') AND ('#' || item_number || ' ' || item_title) LIKE ?) OR "+
+			"item_title LIKE ? OR body_preview LIKE ? OR branch_name LIKE ? OR "+
+			"commit_sha LIKE ? OR before_sha LIKE ? OR after_sha LIKE ? OR "+
+			displayAccount("unified", "unified.author")+" LIKE ? OR "+displayAccount("unified", "unified.item_author")+" LIKE ? OR "+
+			"author_name LIKE ? OR author_email LIKE ? OR "+
+			"committer_name LIKE ? OR committer_email LIKE ?"+searchIdentityCondition,
+		searchArgsPerTerm, lowerLikePattern,
+	); cond != "" {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
 	}
@@ -355,7 +361,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'pr', p.number, p.title, p.url, p.state,
-			       `+pullAuthor+`, `+pullAuthor+`, p.created_at,
+			       p.author, p.author, p.created_at,
 			       p.id,
 			       '',
 			       '', '', '', '',
@@ -444,7 +450,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'pr', p.number, p.title, p.url, p.state,
-			       e.author, `+pullAuthor+`, e.created_at,
+			       e.author, p.author, e.created_at,
 			       p.id,
 			       substr(COALESCE(e.body, ''), 1, 200),
 			       '', '', '', '',
@@ -874,8 +880,8 @@ func queryActivityWithQueryer(
 		       (SELECT r.is_private FROM forge_repos r WHERE r.id = page.repo_id),
 		       COALESCE((SELECT r.web_url FROM forge_repos r WHERE r.id = page.repo_id), ''),
 		       item_type, item_number, item_title,
-		       item_url, item_state, author, item_author,
-		       created_at,
+		       item_url, item_state, `+displayAccount("page", "page.author")+`, `+displayAccount("page", "page.item_author")+`,
+               created_at,
 		       CASE item_type
 		           WHEN 'pr' THEN (SELECT %[2]s FROM forge_merge_requests p WHERE p.id = page.parent_id)
 		           WHEN 'issue' THEN (SELECT %[3]s FROM forge_issues i WHERE i.id = page.parent_id)
@@ -1055,10 +1061,11 @@ func queryActivitySubjects(
 		whereClauses = append(whereClauses, cond)
 	}
 	searchQuery := ParseSearchQuery(opts.Search)
+	outerSubjectSearchTerm := "('#' || item_number || ' ' || item_title) LIKE ? OR " +
+		"item_title LIKE ? OR " + displayAccount("unified", "unified.item_author") + " LIKE ? OR " + activityAssigneeMatch
 	if len(searchQuery.Exclude) > 0 {
-		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(func(contains textContains) string {
-			return contains("'#' || item_number || ' ' || item_title", "item_title", "item_author")
-		}, 3)
+		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(
+			outerSubjectSearchTerm, 4, lowerLikePattern)
 		whereClauses = append(whereClauses, excludeCond)
 		whereArgs = append(whereArgs, excludeArgs...)
 	}
@@ -1151,7 +1158,7 @@ func queryActivitySubjects(
 			       r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
 			       r.owner AS repo_owner, r.name AS repo_name, r.repo_path_key,
 			       'pr' AS item_type, p.number AS item_number, p.title AS item_title,
-			       p.url AS item_url, p.state AS item_state, `+pullAuthor+` AS item_author,
+			       p.url AS item_url, p.state AS item_state, p.author AS item_author,
 			       `+prActivitySubjectAtExpr("p", opts.ExcludeNotificationRecency)+` AS activity_at,
 			       `+prEventLedgerRevisionExpr("p")+` AS event_ledger_revision
 			FROM `+activitySubjectFrom("forge_merge_requests", "p", "idx_mr_repo_signal", opts.Since != nil, useSignalIndex)+`
@@ -1200,7 +1207,7 @@ func queryActivitySubjects(
 		       repo_owner, repo_name,
 		       (SELECT pr.is_private FROM forge_repos pr WHERE pr.id = repo_id),
 		       item_type, item_number, item_title, item_url, item_state,
-		       item_author, activity_at, event_ledger_revision
+		       ` + displayAccount("subjects", "subjects.item_author") + `, activity_at, event_ledger_revision
 		FROM (SELECT * FROM (` + strings.Join(arms, "\n\t\t\tUNION ALL") + `
 		) unified
 		` + where + `
@@ -1290,14 +1297,16 @@ func activitySubjectArmSearchCondition(
 	if len(searchQuery.Include) == 0 {
 		return ""
 	}
-	author := alias + ".author"
-	if itemType == "pr" {
-		author = pullAuthor
-	}
+	author := displayAccount("r", alias+".author")
 	subjectTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
 		alias + ".title LIKE ? OR " + author + " LIKE ?"
+	argsPerTerm := 3
+	if itemType == "issue" {
+		subjectTerm += " OR " + issueAssigneeMatch
+		argsPerTerm++
+	}
 	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(
-		subjectTerm, 3, lowerLikePattern)
+		subjectTerm, argsPerTerm, lowerLikePattern)
 	branches := []string{includeCond}
 	*args = append(*args, includeArgs...)
 	if eventOpts == nil {
@@ -1321,7 +1330,7 @@ func activitySubjectArmSearchCondition(
 			}
 			evTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
 				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " +
-				"e.author LIKE ? OR " + author + " LIKE ? OR " +
+				displayAccount("r", "e.author") + " LIKE ? OR " + author + " LIKE ? OR " +
 				"(r.platform = 'github' AND e.event_type = 'commit' AND " + activityPRCommitIdentitySQL() + " LIKE ?)"
 			if cond, condArgs := eventSearch.sqlCondition(evTerm, 6, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)
@@ -1345,7 +1354,7 @@ func activitySubjectArmSearchCondition(
 			}
 			evTerm := "('#' || " + alias + ".number || ' ' || " + alias + ".title) LIKE ? OR " +
 				alias + ".title LIKE ? OR substr(COALESCE(e.body, ''), 1, 200) LIKE ? OR " +
-				"e.author LIKE ? OR " + author + " LIKE ?"
+				displayAccount("r", "e.author") + " LIKE ? OR " + author + " LIKE ?"
 			if cond, condArgs := eventSearch.sqlCondition(evTerm, 5, lowerLikePattern); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
@@ -1479,7 +1488,7 @@ func listActivityAuthorsWithQueryer(ctx context.Context, queryer queryer, opts L
 		WITH candidates AS (
 			SELECT r.id AS repo_id, r.platform, r.platform_host, r.owner AS repo_owner,
 			       r.name AS repo_name, r.repo_path_key,
-			       `+pullAuthor+` AS author, %[3]s AS created_at
+			       p.author AS author, %[3]s AS created_at
 			FROM `+activitySubjectFrom("forge_merge_requests", "p", "idx_mr_repo_signal", opts.Since != nil, true)+`
 			WHERE %[5]sNOT EXISTS (
 			    SELECT 1 FROM forge_archive_items ai

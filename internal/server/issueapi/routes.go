@@ -4,9 +4,11 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"go.kenn.io/forge/internal/platformdb"
+	"go.kenn.io/forge/platform"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
@@ -118,6 +120,16 @@ func (s *Handler) listIssuesRouteCore(
 	issues, err := s.db.ListIssues(ctx, opts)
 	if err != nil {
 		return nil, httpapi.Internal("list issues failed")
+	}
+	var fields []*string
+	for i := range issues {
+		repo := repos[issues[i].RepoID]
+		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+			fields = appendIssuePeople(fields, &issues[i])
+		}
+	}
+	if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+		return nil, httpapi.Internal("load issue names failed")
 	}
 	out := make([]IssueResponse, 0, len(issues))
 	for _, issue := range issues {
@@ -248,6 +260,16 @@ func (s *Handler) BuildDetail(ctx context.Context, repo *db.Repo, issue *db.Issu
 		events = []db.IssueEvent{}
 	}
 	model := *issue
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		model.Assignees = slices.Clone(issue.Assignees)
+		fields := appendIssuePeople(nil, &model)
+		for i := range events {
+			fields = append(fields, &events[i].Author)
+		}
+		if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+			return IssueDetailResponse{}, httpapi.Internal("load issue names failed")
+		}
+	}
 	ref := s.resolver.Ref(*repo)
 	operations := s.operations(*repo)
 	ref.Operations = &operations
@@ -334,4 +356,12 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 		return nil, err
 	}
 	return &editIssueContentOutput{Body: response}, nil
+}
+
+func appendIssuePeople(fields []*string, issue *db.Issue) []*string {
+	fields = append(fields, &issue.Author)
+	for i := range issue.Assignees {
+		fields = append(fields, &issue.Assignees[i])
+	}
+	return fields
 }

@@ -319,7 +319,7 @@
   const authorOptions = $derived.by<TypeaheadOption[]>(() =>
     activity.getActivityAuthors().map((author) => ({
       name: author,
-      label: author,
+      label: activity.authorLabel(author),
     })),
   );
 
@@ -666,7 +666,7 @@
         placeholder="Search activity"
         searchAriaLabel="Search activity"
         filterAriaLabel={activity.getActivityAuthor()
-          ? `Filter · ${activity.getActivityAuthor()}`
+          ? `Filter · ${activity.authorLabel(activity.getActivityAuthor() ?? "")}`
           : "Filter"}
         filterControls="mobile-activity-filters"
         {filtersExpanded}

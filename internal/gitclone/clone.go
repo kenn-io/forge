@@ -654,6 +654,10 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 				if err := validateEnsureCloneCaller(ctx, validate); err != nil {
 					return err
 				}
+				// A new flight outlives this caller, so a canceled one must not start it.
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				continue
 			}
 			return nil

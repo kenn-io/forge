@@ -410,8 +410,9 @@ func (s *Syncer) receiveRelayHint(
 const relayPullIndex = "pull_index"
 
 // relayLane names the refresh slots a hint uses and how many there are. Each
-// kind of work has its own slots, so checks of other pull requests or a slow
-// repository fetch cannot hold up a pull request or issue update.
+// kind of work has its own slots, so checks of other pull requests and pushes
+// to other repositories do not hold up a pull request or issue update. A pull
+// request refresh that needs a Git fetch still keeps its slot meanwhile.
 func relayLane(target string) (string, int) {
 	switch target {
 	case activityrelay.PullRequestChecks, activityrelay.RepositoryRefs:
@@ -505,7 +506,7 @@ func (q *relayQueue) pop() (activityrelay.Hint, bool) {
 	subjects := make(map[activityrelay.Hint]bool)
 	itemsRunning := make(map[int64]bool)
 	// Repositories whose items must wait for a repository-wide refresh that is
-	// running, or that is older and only waits for items already running.
+	// running or that is older and still waiting.
 	itemsHeld := make(map[int64]bool)
 	for hint := range q.running {
 		lane, _ := relayLane(hint.Target)
@@ -519,14 +520,13 @@ func (q *relayQueue) pop() (activityrelay.Hint, bool) {
 	}
 	for i, hint := range q.order {
 		lane, slots := relayLane(hint.Target)
-		if lanes[lane] >= slots || subjects[relaySubject(hint)] {
-			continue
-		}
-		if hint.Number != 0 && itemsHeld[hint.RepositoryID] {
-			continue
-		}
-		if relayRepositoryWide(hint.Target) && itemsRunning[hint.RepositoryID] {
-			itemsHeld[hint.RepositoryID] = true
+		wide := relayRepositoryWide(hint.Target)
+		if lanes[lane] >= slots || subjects[relaySubject(hint)] ||
+			hint.Number != 0 && itemsHeld[hint.RepositoryID] ||
+			wide && itemsRunning[hint.RepositoryID] {
+			if wide {
+				itemsHeld[hint.RepositoryID] = true
+			}
 			continue
 		}
 		if q.running == nil {

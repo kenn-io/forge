@@ -3802,8 +3802,9 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 		// COALESCE/NULLIF guards against legacy rows where assignees_json
 		// may be an empty string, which would otherwise make json_each
 		// raise "malformed JSON" and fail the whole query.
-		conds = append(conds, `EXISTS (SELECT 1 FROM json_each(COALESCE(NULLIF(i.assignees_json, ''), '[]')) WHERE value = ?)`)
-		args = append(args, opts.Assignee)
+		conds = append(conds, `EXISTS (SELECT 1 FROM json_each(COALESCE(NULLIF(i.assignees_json, ''), '[]')) WHERE `+
+			loginKeySQL("value", "r.platform")+` = `+loginKeySQL("?", "r.platform")+`)`)
+		args = append(args, opts.Assignee, opts.Assignee)
 	}
 	if opts.Unassigned {
 		conds = append(conds, unassignedCondition("i"))
@@ -4645,7 +4646,7 @@ const mentionableMREventSQL = `(e.event_type <> 'commit' OR CASE WHEN json_valid
 
 // Candidate lookup cost is proportional to distinct users in the repository,
 // rather than the number of pull requests, issues, or events.
-const commentAutocompleteUsersSQL = `
+var commentAutocompleteUsersSQL = `
 		WITH RECURSIVE repo AS (
 			SELECT id
 			FROM forge_repos
@@ -4697,7 +4698,7 @@ const commentAutocompleteUsersSQL = `
 				UNION ALL SELECT MIN(author) FROM forge_issue_events WHERE repo_id = (SELECT id FROM repo) AND author > l.login
 			)) FROM logins l WHERE l.login IS NOT NULL
 		), matched AS (
-			SELECT login FROM logins WHERE login IS NOT NULL AND (?9 = '' OR LOWER(login) LIKE ?10)
+			SELECT login FROM logins WHERE login IS NOT NULL AND instr(` + searchFoldSQLFunction + `(login), ` + searchFoldSQLFunction + `(?9)) > 0
 		), seen AS (
 			SELECT l.login, (
 				SELECT MAX(v) FROM (
@@ -4726,28 +4727,33 @@ const commentAutocompleteUsersSQL = `
 				)) AS last_seen
 			FROM matched l
 		), candidates AS (
-			SELECT login, last_seen FROM participants
+			SELECT login, last_seen, 1 AS participant FROM participants
 			UNION ALL
-			SELECT login, last_seen FROM seen WHERE last_seen IS NOT NULL
-		), ranked AS (
-			SELECT login, MAX(last_seen) AS last_seen,
-			  EXISTS (SELECT 1 FROM participants p WHERE p.login = candidates.login) AS participant
+			SELECT login, last_seen, 0 FROM seen WHERE last_seen IS NOT NULL
+		), keyed AS (
+			SELECT login, last_seen, participant, ` + loginKeySQL("login", "?1") + ` AS login_key
 			FROM candidates
 			WHERE login <> ''
-			  AND (?9 = '' OR LOWER(login) LIKE ?10)
-			GROUP BY login
+			  AND instr(` + searchFoldSQLFunction + `(login), ` + searchFoldSQLFunction + `(?9)) > 0
+		), ranked AS (
+			SELECT login, last_seen,
+			  MAX(participant) OVER (PARTITION BY login_key) AS participant,
+			  ROW_NUMBER() OVER (PARTITION BY login_key ORDER BY last_seen DESC, login) AS spelling_rank
+			FROM keyed
 		)
 		SELECT login
 		FROM ranked
+		WHERE spelling_rank = 1
 		ORDER BY
 			participant DESC,
-			CASE WHEN ?11 <> '' AND LOWER(login) LIKE ?12 THEN 0 ELSE 1 END,
+			CASE WHEN instr(` + searchFoldSQLFunction + `(login), ` + searchFoldSQLFunction + `(?9)) = 1 THEN 0 ELSE 1 END,
 			last_seen DESC,
 			login ASC
-		LIMIT ?13`
+		LIMIT ?10`
 
 // ListCommentAutocompleteUsers returns repo-scoped username suggestions for comment mentions.
 // When item is non-nil, users already participating in that item sort first.
+// An account seen under several spellings is listed once, under the latest.
 func (d *DB) ListCommentAutocompleteUsers(
 	ctx context.Context,
 	platform, platformHost, owner, name, query string,
@@ -4760,8 +4766,6 @@ func (d *DB) ListCommentAutocompleteUsers(
 		limit = 10
 	}
 	query = strings.TrimSpace(query)
-	containsQuery := "%" + strings.ToLower(query) + "%"
-	prefixQuery := strings.ToLower(query) + "%"
 	itemKind := ""
 	var itemNumber int64
 	if item != nil {
@@ -4773,8 +4777,7 @@ func (d *DB) ListCommentAutocompleteUsers(
 		platform, platformHost, owner, name,
 		itemKind, itemNumber,
 		itemKind, itemNumber,
-		query, containsQuery,
-		query, prefixQuery,
+		query,
 		limit,
 	)
 	if err != nil {
@@ -4839,7 +4842,8 @@ const commentAutocompleteRecentReferencesSQL = commentAutocompleteReferenceCandi
 		FROM recent
 		ORDER BY last_activity_at DESC, number DESC`
 
-// ListCommentAutocompleteReferences returns repo-scoped item reference suggestions.
+// ListCommentAutocompleteReferences returns repo-scoped item reference suggestions:
+// the exact number, then numbers it begins, then titles that contain the query.
 func (d *DB) ListCommentAutocompleteReferences(
 	ctx context.Context,
 	platform, platformHost, owner, name, query, itemKind string,
@@ -4860,30 +4864,27 @@ func (d *DB) listCommentAutocompleteReferences(
 	}
 	query = strings.TrimSpace(query)
 	itemKind = strings.TrimSpace(itemKind)
-	titleQuery := "%" + strings.ToLower(query) + "%"
-	numberPrefix := query + "%"
+	contains, titleTerm := searchTermSQL(query)
+	titleMatches := contains("title")
 
+	// A row whose number does not match is here for its title, so ranking checks only the others.
 	querySQL := commentAutocompleteReferenceCandidatesSQL + `
 		SELECT kind, number, title, state
 		FROM candidates
 		WHERE (? = '' OR kind = ?)
-		  AND (
-		       ? = ''
-		    OR CAST(number AS TEXT) LIKE ?
-		    OR LOWER(title) LIKE ?
-		  )
+		  AND (instr(CAST(number AS TEXT), ?) = 1 OR ` + titleMatches + `)
 		ORDER BY
-			CASE WHEN ? <> '' AND CAST(number AS TEXT) LIKE ? THEN 0 ELSE 1 END,
-			CASE WHEN ? <> '' AND LOWER(title) LIKE ? THEN 0 ELSE 1 END,
+			CASE WHEN CAST(number AS TEXT) = ? THEN 0 WHEN instr(CAST(number AS TEXT), ?) = 1 THEN 1 ELSE 2 END,
+			CASE WHEN instr(CAST(number AS TEXT), ?) = 1 AND NOT ` + titleMatches + ` THEN 1 ELSE 0 END,
 			last_activity_at DESC,
 			number DESC
 		LIMIT ?`
 	args := []any{
 		platform, platformHost, owner, name,
 		itemKind, itemKind,
-		query, numberPrefix, titleQuery,
-		query, numberPrefix,
-		query, titleQuery,
+		query, titleTerm,
+		query, query,
+		query, titleTerm,
 		limit,
 	}
 	if query == "" {

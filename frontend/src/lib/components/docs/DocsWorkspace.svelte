@@ -148,8 +148,8 @@
   let loadingDoc = $state(false);
   // On direct navigation, refresh, or open-in-new-tab the target heading
   // arrives only in window.location.hash — in-app clicks route it through
-  // selectDoc instead, and the router rebuilds the URL without a fragment,
-  // so this seed only fires for the initial load. The anchor is one-shot:
+  // selectDoc instead, so the hash is only read on the initial load and on
+  // Back/Forward. The anchor is one-shot:
   // DocMarkdownView fires onAnchorConsumed once it scrolls, clearing this
   // so a later folder switch / landing auto-open can't reuse the stale
   // anchor on an unrelated doc with a matching heading id.
@@ -202,6 +202,9 @@
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
   // An open edit stays on screen under its own file wherever the route goes.
   let shown = $derived(editing && editTarget ? editTarget : route);
+  // A section change replaces the route; these keep the document from rendering again.
+  let shownFolder = $derived(shown.folder);
+  let shownDoc = $derived(shown.doc);
 
   // Names a file, with its folder when the sidebar shows another one.
   function fileLabel(file: { folder: string | null; doc: string | null }): string | null {
@@ -711,6 +714,7 @@
               docContent = null;
               docContentKey = null;
               docError = failure.message || "Failed to load document";
+              pendingAnchor = null;
             }),
           onSuccess: (content) =>
             Effect.sync(() => {
@@ -754,15 +758,10 @@
 
   function selectDoc(relPath: string, anchor?: string) {
     pendingAnchor = anchor ?? null;
-    if (relPath === route.doc) {
-      // Already viewing this doc — just scroll to the anchor if requested.
-      return;
-    }
-    onRouteChange({ mode: "docs", folder: route.folder, doc: relPath });
-  }
-
-  function selectHeading(id: string) {
-    pendingAnchor = id;
+    const next: DocsRoute = { mode: "docs", folder: route.folder, doc: relPath, anchor };
+    if (relPath !== route.doc) onRouteChange(next);
+    // Replace within a doc: Back doesn't scroll, so a new entry would seem to do nothing.
+    else if (anchor) onRouteChange(next, { replace: true });
   }
 
   function handleMarkdownState(state: DocMarkdownState) {
@@ -1484,6 +1483,8 @@
   }
 </script>
 
+<svelte:window onpopstate={() => (pendingAnchor = readInitialAnchor())} />
+
 <div class="docs-workspace" bind:this={workspaceRoot}>
   <div class="docs-list">
     <div class="list-header">
@@ -1599,7 +1600,7 @@
   </div>
 
   <section class="docs-detail" aria-label="Document">
-    {#if !shown.folder}
+    {#if !shownFolder}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         {#if foldersError}
@@ -1610,7 +1611,7 @@
           <p>Pick a folder to get started.</p>
         {/if}
       </div>
-    {:else if !shown.doc}
+    {:else if !shownDoc}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         <p>Select a document</p>
@@ -1735,8 +1736,8 @@
             <DocMarkdownView
               source={docContent}
               options={{
-                folderID: shown.folder,
-                currentDocPath: shown.doc,
+                folderID: shownFolder,
+                currentDocPath: shownDoc,
                 index: folderIndex,
                 buildDocURL,
                 buildBlobURL,
@@ -1748,7 +1749,7 @@
               onAnchorConsumed={() => (pendingAnchor = null)}
             />
           </div>
-          <DocOutline {headings} activeId={activeHeadingID} onSelect={selectHeading} />
+          <DocOutline {headings} activeId={activeHeadingID} onSelect={(id) => route.doc && selectDoc(route.doc, id)} />
         {/if}
       </article>
     {/if}

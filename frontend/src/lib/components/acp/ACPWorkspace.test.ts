@@ -1513,6 +1513,35 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "End supervision" }).disabled).toBe(true);
   });
 
+  it("disables queue and retry actions on a chat that cannot restart", async () => {
+    await openChat({ busy: true });
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Never delivered" } });
+    await fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    const { id } = sentCommands()[0] as { id: string };
+    socket.options!.onMessage(
+      JSON.stringify({ commandError: "The agent is not accepting prompts.", command: "prompt", id }),
+    );
+    await push({
+      connected: false,
+      dormant: true,
+      agentExit: "The agent exited unexpectedly.",
+      agentNoRestart: true,
+      queuePaused: true,
+      queue: [
+        { id: "q1", text: "Describe this image", refused: "this agent does not accept image prompts" },
+        { id: "q2", text: "Run the full suite" },
+      ],
+    });
+    const disabled = (button: HTMLElement) => (button as HTMLButtonElement).disabled;
+
+    expect(screen.getAllByRole("button", { name: "Retry" }).map(disabled)).toEqual([true, true]);
+    // The unsent prompt's Edit stays, so its text can still be copied out.
+    expect(screen.getAllByRole("button", { name: "Edit" }).map(disabled)).toEqual([true, false]);
+    expect(disabled(screen.getByRole("button", { name: "Resume queue" }))).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: /1 queued/ }));
+    expect(disabled(screen.getByRole("button", { name: "Remove queued message" }))).toBe(true);
+  });
+
   it("shows JSON-RPC error codes and data", async () => {
     await openChat({ error: "Internal error", errorCode: -32603, errorData: '{\n  "detail": "boom"\n}' });
 

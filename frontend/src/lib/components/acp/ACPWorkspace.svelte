@@ -630,8 +630,8 @@
           <ChatMessageView message={pendingMessage(prompt)} thoughtOpen={false} onThoughtToggle={() => {}} delivery="refused" />
           <div class="outgoing__refused">
             <p>{prompt.refused}</p>
-            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled} onclick={resumeQueue}>Retry</Button>
-            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || editing.some((entry) => entry.id === prompt.id)} onclick={() => editQueued(prompt)}>Edit</Button>
+            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart} onclick={resumeQueue}>Retry</Button>
+            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart || editing.some((entry) => entry.id === prompt.id)} onclick={() => editQueued(prompt)}>Edit</Button>
           </div>
         </div>
       {/each}
@@ -641,7 +641,7 @@
           {#if prompt.refused}
             <div class="outgoing__refused">
               <p>{prompt.refused}</p>
-              <Button size="sm" surface="soft" disabled={!connected || stopped || disabled} onclick={() => retry(prompt.id)}>Retry</Button>
+              <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart} onclick={() => retry(prompt.id)}>Retry</Button>
               <Button size="sm" surface="soft" onclick={() => edit(prompt.id)}>Edit</Button>
             </div>
           {/if}
@@ -702,7 +702,7 @@
         {subagents}
         queue={waitingQueue}
         {queuePaused}
-        disabled={!connected || disabled}
+        disabled={!connected || disabled || !!chatState?.agentNoRestart}
         suppressed={commandMatches.length > 0}
         onresume={resumeQueue}
         onunqueue={(id) => connection?.send({ type: "unqueue", id })}

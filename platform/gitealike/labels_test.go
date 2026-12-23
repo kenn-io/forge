@@ -17,6 +17,7 @@ type replaceLabelsCall struct {
 type fakeLabelTransport struct {
 	*fakeTransport
 	labels       [][]LabelDTO
+	assigned     []LabelDTO
 	labelErr     error
 	labelPages   []int
 	replaced     []LabelDTO
@@ -34,6 +35,10 @@ func (t *fakeLabelTransport) ListRepoLabels(
 		return nil, Page{}, t.labelErr
 	}
 	return pageFor(t.labels, opts.Page)
+}
+
+func (t *fakeLabelTransport) GetIssue(context.Context, platform.RepoRef, int) (IssueDTO, error) {
+	return IssueDTO{Labels: t.assigned}, nil
 }
 
 func (t *fakeLabelTransport) ReplaceIssueLabels(
@@ -172,6 +177,37 @@ func TestProviderSetLabelsResolvesNamesToIDs(t *testing.T) {
 			require.Len(labels, 2)
 			assert.Equal("bug", labels[0].Name)
 			assert.Equal("triage", labels[1].Name)
+		})
+	}
+}
+
+// The repository catalog leaves out organization labels, but an item can have
+// one with the name of a repository label.
+func TestProviderSetLabelsKeepsAssignedLabelsThatShareAName(t *testing.T) {
+	repoBug, orgBug := LabelDTO{ID: 11, Name: "bug"}, LabelDTO{ID: 91, Name: "bug"}
+	for _, tt := range []struct {
+		name     string
+		assigned []LabelDTO
+		set      []string
+		want     []int64
+	}{
+		{"both", []LabelDTO{repoBug, orgBug}, []string{"bug", "triage"}, []int64{11, 91, 12}},
+		{"organization label only", []LabelDTO{orgBug}, []string{"bug", "triage"}, []int64{91, 12}},
+		{"name removed", []LabelDTO{repoBug, orgBug}, []string{"triage"}, []int64{12}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			transport := &fakeLabelTransport{
+				fakeTransport: &fakeTransport{},
+				labels:        [][]LabelDTO{{repoBug, {ID: 12, Name: "triage"}}},
+				assigned:      tt.assigned,
+			}
+			provider := NewProvider(platform.KindForgejo, "codeberg.org", transport, WithMutations())
+
+			_, err := provider.SetIssueLabels(t.Context(), labelTestRef(), 7, tt.set)
+
+			require.NoError(t, err)
+			require.Len(t, transport.replaceCalls, 1)
+			assert.Equal(t, tt.want, transport.replaceCalls[0].labelIDs)
 		})
 	}
 }

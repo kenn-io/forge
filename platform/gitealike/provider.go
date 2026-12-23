@@ -457,8 +457,10 @@ func (p *Provider) SetIssueLabels(
 
 // setIssueLikeLabels assigns labels by name on a pull request or issue.
 // Forgejo and Gitea assign labels by numeric ID and use the issues
-// endpoint for both, so names are resolved against the repository label
-// catalog first.
+// endpoint for both, so names are resolved to IDs first. A name keeps every
+// label with that name on the item: an organization label can share its name
+// with a repository label, and the repository catalog leaves it out. Other
+// names come from that catalog.
 func (p *Provider) setIssueLikeLabels(
 	ctx context.Context,
 	ref platform.RepoRef,
@@ -479,8 +481,20 @@ func (p *Provider) setIssueLikeLabels(
 	for _, label := range catalog {
 		idsByName[label.Name] = label.ID
 	}
+	item, err := p.transport.GetIssue(ctx, ref, number)
+	if err != nil {
+		return nil, p.mapError(err)
+	}
+	assignedIDs := make(map[string][]int64, len(item.Labels))
+	for _, label := range item.Labels {
+		assignedIDs[label.Name] = append(assignedIDs[label.Name], label.ID)
+	}
 	labelIDs := make([]int64, 0, len(names))
 	for _, name := range names {
+		if ids := assignedIDs[name]; len(ids) > 0 {
+			labelIDs = append(labelIDs, ids...)
+			continue
+		}
 		id, ok := idsByName[name]
 		if !ok {
 			return nil, &platform.Error{

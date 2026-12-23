@@ -4122,6 +4122,7 @@
       <!-- PR body -->
       <div class="section body-section">
         {#if editingBody}
+          {@const bodyOutdated = !savingBody && bodyBase !== pr.Body}
           <div class="section-header">
             <span class="section-title-inline">Description</span>
           </div>
@@ -4139,7 +4140,7 @@
               disabled={savingBody}
               autofocus
             ></textarea>
-            {#if !savingBody && bodyBase !== pr.Body}
+            {#if bodyOutdated}
               <span class="action-error" role="status">
                 {bodyBase === undefined
                   ? "This unsent draft is from an earlier version of Forge and can't be saved."
@@ -4151,7 +4152,7 @@
               <button
                 class="title-edit-save"
                 onclick={saveBody}
-                disabled={savingBody || contentGate.unavailable || bodyBase === undefined}
+                disabled={savingBody || contentGate.unavailable || bodyOutdated}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
                 {savingBody ? "Saving..." : "Save"}

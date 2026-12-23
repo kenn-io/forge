@@ -2135,6 +2135,7 @@ describe("PullDetail pending mutations across selections", () => {
 
     expect(await screen.findByText(/The description changed since you started editing/)).toBeTruthy();
     expect(editor().value).toBe("My edit");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
     expect(getFlashes()).toEqual([]);
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Their edit", { exact: true })).toBeTruthy();

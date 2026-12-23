@@ -816,7 +816,13 @@ func TestACPRestoreSupervisedRefusesUnsupervisedChat(t *testing.T) {
 // must not fail a later restore of an agent that can reload the chat.
 func TestACPRestoreSupervisedIgnoresEarlierStartFailure(t *testing.T) {
 	t.Parallel()
-	manager, info, _, dir := exitedACPChat(t, true, map[string]string{"KENN_FORGE_ACP_INITIALIZE_DELAY": "300ms"})
+	manager, info, _, dir := exitedACPChat(t, true, nil)
+	// Keep the replacement starting while the daemon checks for a stale error.
+	target, err := manager.target(info.TargetKey)
+	require.NoError(t, err)
+	target.Env["KENN_FORGE_ACP_INITIALIZE_DELAY"] = "300ms"
+	_, err = manager.writeACPOwnerConfig(t.Context(), target, info.WorkspaceID, info.Key, dir, nil)
+	require.NoError(t, err)
 	paths, err := ptyowner.NewSessionPaths(manager.acpSessionsDir, info.Key)
 	require.NoError(t, err)
 	startError := filepath.Join(paths.Dir, acpStartErrorFile)

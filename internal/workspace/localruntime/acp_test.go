@@ -55,7 +55,7 @@ func TestACPStdioHelper(t *testing.T) {
 	}
 	fixtureDir := os.Getenv("KENN_FORGE_ACP_CONTINUE_DIR")
 	if fixtureDir != "" {
-		_ = os.WriteFile(filepath.Join(fixtureDir, "owner-pid"), []byte(strconv.Itoa(os.Getppid())), 0o600)
+		_ = os.WriteFile(filepath.Join(fixtureDir, "parent-pid"), []byte(strconv.Itoa(os.Getppid())), 0o600)
 		_ = os.WriteFile(filepath.Join(fixtureDir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
 	// Codex reports thread status; other steering agents may not.

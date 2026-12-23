@@ -147,7 +147,7 @@ func TestACPOwnerStopsWhenItsStateIsRemoved(t *testing.T) {
 	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "permission"}))
 	require.Eventually(t, func() bool { return len(publishedACPState(t, chat).Permissions) == 1 }, 5*time.Second, 10*time.Millisecond)
 	pid := agentPID(t, dir)
-	ownerPID := fixturePID(t, dir, "owner-pid")
+	ownerPID := fixturePID(t, dir, "parent-pid")
 	paths, err := ptyowner.NewSessionPaths(filepath.Join(dir, "acp"), info.Key)
 	require.NoError(t, err)
 	// Removing the state hides this session from the manager's cleanup.

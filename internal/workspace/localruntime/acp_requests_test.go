@@ -341,7 +341,7 @@ func TestACPClaudeQuestionSurvivesDisconnect(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows does not support sending SIGTERM")
 		}
-		testClaudeQuestionDisconnect(t, "owner-pid", syscall.SIGTERM)
+		testClaudeQuestionDisconnect(t, "parent-pid", syscall.SIGTERM)
 	})
 }
 

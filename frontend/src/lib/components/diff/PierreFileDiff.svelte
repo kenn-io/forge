@@ -202,8 +202,9 @@
 />
 
 <style>
-  /* A tall file's loading box runs past the screen, so keep the spinner at its top. */
-  :global(.kit-pierre-diff__loading) {
+  /* A tall file's loading box runs past the screen, so keep its spinner at the top.
+     The element name outranks kit-ui's own rule. */
+  :global(.kit-pierre-diff__shell > div.kit-pierre-diff__loading) {
     bottom: auto;
   }
 </style>

@@ -5,7 +5,6 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { getStores } from "../../context.js";
-  import type { ActivityItem } from "../../api/types.js";
   import { activityItemVisible, activitySubjectVisible } from "../activityFilters.js";
   import { repoIdentityKey } from "../../utils/repo-label.js";
   import BudgetBars from "./BudgetBars.svelte";
@@ -96,7 +95,6 @@
 
   interface ActivityCountSubject extends RepoBackedItem {
     item_number: number;
-    item_state: string;
     item_type: string;
   }
 
@@ -123,17 +121,6 @@
     });
   }
 
-  function activityItemKey(item: ActivityCountSubject): string {
-    return `${repoKey(item)}|${item.item_type}|${item.item_number}`;
-  }
-
-  function activityLifecycleState(item: ActivityItem): string {
-    if (item.activity_type === "notification") {
-      return item.subject_state || item.item_state;
-    }
-    return item.item_state;
-  }
-
   const globalCounts = $derived.by((): StatusCounts => {
     const pullsCapped = !isWorkspacePage(getPage()) && ["open", "all"].includes(pulls.getFilterState()) && pulls.isListCapped();
     const issuesCapped = !isWorkspacePage(getPage()) && issues.getIssueFilterState() === "all" && issues.isIssueListCapped();
@@ -148,61 +135,34 @@
   });
 
   const activityCounts = $derived.by((): StatusCounts => {
-    const subjects = new Map<string, { item: ActivityCountSubject; lifecycleState: string }>();
+    const flat = getPage() === "activity" && activity.getViewMode() === "flat";
     const pullRequests = new Set<string>();
     const issueKeys = new Set<string>();
     const repos = new Set<string>();
-    // The same row filters the Activity feed applies, so the counts follow its filter menu.
-    // Labels are matched by the server, which sent only matching rows.
+
+    function count(item: ActivityCountSubject) {
+      if (item.item_type !== "pr" && item.item_type !== "issue") return;
+      const repo = repoKey(item);
+      const keys = item.item_type === "pr" ? pullRequests : issueKeys;
+      keys.add(`${repo}|${item.item_number}`);
+      repos.add(repo);
+    }
+
     for (const item of activity.getActivityItems()) {
-      if (!activityItemVisible(activity, item)) continue;
-
-      subjects.set(activityItemKey(item), {
-        item,
-        lifecycleState: activityLifecycleState(item),
-      });
+      if (activityItemVisible(activity, item)) count(item);
     }
-
-    // Parent summaries carry the authoritative lifecycle state and replace any
-    // event-backed snapshot for the same item.
-    for (const subject of activity.getItemActivity()) {
-      if (!activitySubjectVisible(activity, subject)) continue;
-      subjects.set(activityItemKey(subject), {
-        item: subject,
-        lifecycleState: subject.item_state,
-      });
-    }
-
-    // Workspace-only subjects are visible threads too, but must not override
-    // an authoritative parent or an existing event-backed lifecycle state.
-    for (const subject of activity.getWorkspaceActivity()) {
-      if (!activitySubjectVisible(activity, subject)) continue;
-      const key = activityItemKey(subject);
-      if (!subjects.has(key)) {
-        subjects.set(key, {
-          item: subject,
-          lifecycleState: subject.item_state,
-        });
+    if (!flat) {
+      for (const subject of activity.getItemActivity()) {
+        if (activitySubjectVisible(activity, subject)) count(subject);
+      }
+      if (activity.getUseWorkspaceActivityForRecency()) {
+        for (const subject of activity.getWorkspaceActivity()) {
+          if (activitySubjectVisible(activity, subject)) count(subject);
+        }
       }
     }
 
-    for (const [key, { item, lifecycleState }] of subjects) {
-      const isOpenPullRequest = item.item_type === "pr"
-        && lifecycleState === "open";
-      const isOpenIssue = item.item_type === "issue"
-        && lifecycleState === "open";
-
-      if (isOpenPullRequest) {
-        pullRequests.add(key);
-        repos.add(repoKey(item));
-      } else if (isOpenIssue) {
-        issueKeys.add(key);
-        repos.add(repoKey(item));
-      }
-    }
-
-    const capped = activity.isItemActivityCapped() ||
-      (getPage() === "activity" && activity.getViewMode() === "flat" && activity.isActivityCapped());
+    const capped = flat ? activity.isActivityCapped() : activity.isItemActivityCapped();
     return {
       pullRequests: capped ? `${pullRequests.size}+` : pullRequests.size,
       issues: capped ? `${issueKeys.size}+` : issueKeys.size,
@@ -304,7 +264,7 @@
       <span class="status-sep">&middot;</span>
       <span
         class="status-item"
-        title="Code-host repositories with open pull requests or issues"
+        title={isActivityStatusSurface() ? "Code-host repositories with visible pull requests or issues" : "Code-host repositories with open pull requests or issues"}
       >{counts.repos} code-host repos</span>
     </span>
   {/snippet}

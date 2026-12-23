@@ -395,18 +395,6 @@ func TestBindDaemonListenersOwnsOptionalMCPPortAndClosesPrimaryOnFailure(t *test
 	}
 }
 
-func reserveAdjacentPorts(t *testing.T) (int, int) {
-	t.Helper()
-	for range 100 {
-		primary, next := reserveFreePort(t), reserveFreePort(t)
-		if next == primary+1 {
-			return primary, next
-		}
-	}
-	require.FailNow(t, "could not reserve adjacent loopback ports")
-	return 0, 0
-}
-
 func TestRunClosesPrimaryListenerWhenProfilerStartFails(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

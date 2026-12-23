@@ -1028,32 +1028,36 @@ func TestWorklistCountsRepliesWrittenSinceTheList(t *testing.T) {
 }
 
 func TestWorklistCountsReviewCommentsSinceSnapshot(t *testing.T) {
-	t.Parallel()
-	require := require.New(t)
-	d := openTestDB(t)
-	ctx := t.Context()
-	repoID := insertTestRepo(t, d, "acme", "widgets")
-	id := insertTestMR(t, d, repoID, 7, "PR 7", baseTime())
-	at := baseTime().Add(time.Hour)
-	require.NoError(d.UpsertMREvents(ctx, []MREvent{
-		{MergeRequestID: id, EventType: "review_comment", Body: "Why?", CreatedAt: at, DedupeKey: "inline"},
-		{MergeRequestID: id, EventType: "review", Body: "Please clarify", CreatedAt: at.Add(time.Minute), DedupeKey: "review"},
-	}))
-	put, err := d.PutWorklist(ctx, PutWorklistParams{
-		Title: "List", Now: at.Add(2 * time.Minute),
-		Items: []WorklistItemParams{{RepoID: repoID, ItemType: ItemTypePR, ItemNumber: 7}},
-	})
-	require.NoError(err)
+	for name, inlineOffset := range map[string]time.Duration{"review last": 0, "inline last": 2 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			repoID := insertTestRepo(t, d, "acme", "widgets")
+			id := insertTestMR(t, d, repoID, 7, "PR 7", baseTime())
+			at := baseTime().Add(time.Hour)
+			require.NoError(d.UpsertMREvents(ctx, []MREvent{
+				{MergeRequestID: id, EventType: "review_comment", Body: "Why?", CreatedAt: at.Add(inlineOffset), DedupeKey: "inline"},
+				{MergeRequestID: id, EventType: "review", Body: "Please clarify", CreatedAt: at.Add(time.Minute), DedupeKey: "review"},
+			}))
+			put, err := d.PutWorklist(ctx, PutWorklistParams{
+				Title: "List", Now: at.Add(3 * time.Minute),
+				Items: []WorklistItemParams{{RepoID: repoID, ItemType: ItemTypePR, ItemNumber: 7}},
+			})
+			require.NoError(err)
 
-	later := at.Add(time.Hour)
-	require.NoError(d.UpsertMREvents(ctx, []MREvent{
-		{MergeRequestID: id, EventType: "review_comment", Body: "For clarity", CreatedAt: later, DedupeKey: "reply"},
-		{MergeRequestID: id, EventType: "review", Body: "Looks good", CreatedAt: later, DedupeKey: "followup"},
-		{MergeRequestID: id, EventType: "review", Body: " \t\r\n", CreatedAt: later, DedupeKey: "blank"},
-	}))
-	detail, err := d.GetWorklist(ctx, put.ID, nil)
-	require.NoError(err)
-	require.Len(detail.Items, 1)
-	require.Equal(WorklistChanged, detail.Items[0].Freshness)
-	require.Equal(2, detail.Items[0].Changes.NewComments)
+			later := at.Add(time.Hour)
+			require.NoError(d.UpsertMREvents(ctx, []MREvent{
+				{MergeRequestID: id, EventType: "review_comment", Body: "For clarity", CreatedAt: later, DedupeKey: "reply"},
+				{MergeRequestID: id, EventType: "review", Body: "Looks good", CreatedAt: later, DedupeKey: "followup"},
+				{MergeRequestID: id, EventType: "review", Body: " \t\r\n", CreatedAt: later, DedupeKey: "blank"},
+			}))
+			detail, err := d.GetWorklist(ctx, put.ID, nil)
+			require.NoError(err)
+			require.Len(detail.Items, 1)
+			require.Equal(WorklistChanged, detail.Items[0].Freshness)
+			require.Equal(2, detail.Items[0].Changes.NewComments)
+		})
+	}
 }

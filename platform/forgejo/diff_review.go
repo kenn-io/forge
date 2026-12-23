@@ -88,6 +88,9 @@ func (t *transport) ListMergeRequestReviewThreads(
 	}
 	threads := make([]platform.MergeRequestReviewThread, 0)
 	for _, review := range reviews {
+		if review.State == forgejosdk.ReviewStatePending {
+			continue
+		}
 		comments, err := t.listPullReviewComments(ctx, ref, number, review.ID)
 		if err != nil {
 			return nil, err

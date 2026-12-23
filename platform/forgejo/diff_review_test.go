@@ -163,6 +163,8 @@ func TestListMergeRequestReviewThreadsReadsForgejoReviewComments(t *testing.T) {
 		case "/api/v1/repos/acme/widgets/pulls/42/reviews":
 			assert.Equal(http.MethodGet, r.Method)
 			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 98, "state": "PENDING",
+			}, {
 				"id":           99,
 				"state":        "COMMENT",
 				"submitted_at": created.Format(time.RFC3339),

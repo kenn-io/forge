@@ -72,8 +72,8 @@ type WorklistItemState struct {
 	CommentCount   int
 	CIStatus       string
 	ReviewDecision string
-	// LastActivityAt is provider time. A snapshot also covers the newest
-	// comment or reopen stored by then, which can be ahead of the row.
+	// LastActivityAt includes the latest stored issue comment, inline comment,
+	// written review, or reopen, even if the provider row is older.
 	LastActivityAt *time.Time
 	// MergeQueued reports that an open pull request is in its provider merge
 	// queue. Only live state sets it; a queued item counts as merged until

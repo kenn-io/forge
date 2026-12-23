@@ -46,6 +46,7 @@ export default defineConfig({
   },
   webServer: {
     command: `node ../node_modules/vite-plus/bin/vp build --logLevel warn && node ../node_modules/vite-plus/bin/vp preview --host ${host} --port ${port} --strictPort`,
+    env: { KENN_FORGE_UNCOMPRESSED_PREVIEW: "1" },
     url: baseURL,
     reuseExistingServer: e2eReuseExistingServer(),
     timeout: 120_000,

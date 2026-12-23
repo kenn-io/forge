@@ -3152,9 +3152,12 @@ components:
           type: string
         rel_path:
           type: string
+        valid_utf8:
+          type: boolean
       required:
         - rel_path
         - content
+        - valid_utf8
         - digest
       type: object
     DocsRenameFileInputBody:

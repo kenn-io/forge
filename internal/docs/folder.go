@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/kit/atomicfile"
@@ -527,6 +528,9 @@ func (r *Registry) ReadBlob(folderID, relPath string) (Blob, error) {
 	return Blob{ContentType: mime, Body: body}, nil
 }
 
+// ErrInvalidUTF8 prevents saving a lossy preview over the original file.
+var ErrInvalidUTF8 = errors.New("file contains invalid UTF-8")
+
 // ErrFileChanged indicates that the edited file changed or disappeared.
 var ErrFileChanged = errors.New("file changed on disk")
 
@@ -555,6 +559,10 @@ func (r *Registry) WriteFile(folderID, relPath string, content []byte, baseDiges
 	}
 	if FileDigest(current) != baseDigest {
 		return ErrFileChanged
+	}
+	// The editor received replacement characters for any invalid bytes.
+	if !utf8.Valid(current) {
+		return ErrInvalidUTF8
 	}
 	return ignorePublished(atomicfile.WriteFile(resolved, content,
 		atomicfile.WithPerm(0o644), atomicfile.WithPreserveMode()))

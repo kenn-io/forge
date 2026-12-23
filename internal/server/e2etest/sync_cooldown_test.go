@@ -618,3 +618,58 @@ func waitForSyncIdle(t *testing.T, client *http.Client, baseURL string) {
 		return !status.Running && status.LastRunAt != nil
 	}, 5*time.Second, 10*time.Millisecond)
 }
+
+func TestAddRepoE2EPrioritizesNewRepos(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	api := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "api"}
+	worker := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "worker"}
+	for _, tc := range []struct {
+		initial string
+		path    string
+		body    any
+		want    []string
+	}{
+		{"existing", "/api/v1/repos", api, []string{"api", "existing"}},
+		{"existing", "/api/v1/repos", map[string]string{"provider": "github", "owner": "acme", "name": "*"}, []string{"worker", "existing"}},
+		{"existing", "/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{api, worker}}, []string{"api", "worker", "existing"}},
+		{"*", "/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{worker, api}}, []string{"api", "existing", "worker"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			var mu sync.Mutex
+			var calls []string
+			mock := &mockGH{
+				listReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+					return []*gh.Repository{
+						{Name: new("existing"), Owner: &gh.User{Login: &owner}},
+						{Name: new("worker"), Owner: &gh.User{Login: &owner}},
+					}, nil
+				},
+				listOpenPullRequestsFn: func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
+					mu.Lock()
+					calls = append(calls, repo)
+					mu.Unlock()
+					return nil, nil
+				},
+			}
+			baseURL, client, _, syncer := startSyncCooldownE2EServerWithSyncer(t, `
+[[repos]]
+owner = "acme"
+name = "`+tc.initial+`"
+`, mock)
+			syncer.SetParallelism(1)
+			status, body := postJSON(t, client, baseURL+tc.path, tc.body)
+			require.Equal(t, http.StatusCreated, status, body)
+			if tc.path == "/api/v1/repos/bulk" {
+				var result struct {
+					Added []json.RawMessage `json:"added"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(body), &result))
+				require.Len(t, result.Added, 2)
+			}
+			waitForSyncIdle(t, client, baseURL)
+			mu.Lock()
+			defer mu.Unlock()
+			require.Equal(t, tc.want, calls)
+		})
+	}
+}

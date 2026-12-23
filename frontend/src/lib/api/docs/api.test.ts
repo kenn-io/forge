@@ -282,7 +282,6 @@ test("gitPublish maps an unsafe git config rejection onto its frontend code", as
 test("file operations map server reasons onto frontend error codes", async () => {
   const cases = [
     { status: 409, topCode: "conflict", reason: "alreadyExists", code: "already_exists" },
-    { status: 409, topCode: "conflict", reason: "invalidUTF8", code: "invalid_utf8" },
     { status: 415, topCode: "badRequest", reason: "unsupportedExtension", code: "unsupported_extension" },
     { status: 403, topCode: "forbidden", reason: "outsideFolder", code: "outside_folder" },
   ];

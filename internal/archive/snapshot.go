@@ -158,6 +158,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 			return result, fmt.Errorf("decode cached labels: %w", err)
 		}
 		slices.Sort(labels)
+		labels = slices.Compact(labels)
 		item := snapshot.SnapshotItem{ID: snapshotRepositoryID(repo) + ":" + row.Kind + ":" + strconv.Itoa(row.Number), RepositoryID: snapshotRepositoryID(repo), Number: row.Number, URL: row.URL, Title: row.Title, Author: row.Author, AuthorAssociation: row.AuthorAssociation, Body: body, BodyTruncated: cut, State: row.State, Labels: labels, CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(), DetailFetchedAt: row.DetailFetchedAt, Assignees: db.ParseUserNamesJSON(row.AssigneesJSON), LastActivityAt: new(row.LastActivityAt.UTC())}
 		if row.Kind == "issue" {
 			// Issues retain their cached close time.
@@ -197,8 +198,13 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 		if mergeStatusObservedAt == nil {
 			pull.Gaps = append(pull.Gaps, "merge_status_observation_time_unknown")
 		}
-		if !row.HeadRepoIdentityStale && repo.CloneURL != "" && row.HeadRepoCloneURL != "" {
-			pull.HeadInSameRepository = new(repo.CloneURL == row.HeadRepoCloneURL)
+		if !row.HeadRepoIdentityStale {
+			host := platform.PlatformHostIdentity(repo.CloneURL)
+			base := platform.CloneRepoIdentity(repo.Platform, host, repo.CloneURL)
+			head := platform.CloneRepoIdentity(repo.Platform, host, row.HeadRepoCloneURL)
+			if base != "" && head != "" {
+				pull.HeadInSameRepository = new(base == head)
+			}
 		}
 		// Older storage cannot distinguish an observed zero from an omitted size.
 		// Export positive observations and leave ambiguous zero counts unknown.

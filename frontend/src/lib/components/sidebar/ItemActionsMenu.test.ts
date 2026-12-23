@@ -288,6 +288,42 @@ describe("ItemActionsMenu with a mixed selection", () => {
     expect(within(dialog).getByRole("button", { name: "Merge 1 PR" }).hasAttribute("disabled")).toBe(true);
   });
 
+  it("counts an item once when two of its labels share a name", async () => {
+    const bug = { name: "bug", color: "d73a4a", description: "", is_default: false };
+    listRepoLabels.mockReset().mockResolvedValue({ labels: [bug] });
+    const updateIssueLabels = vi.fn().mockResolvedValue({ labels: [bug] });
+    render(ItemActionsMenu, {
+      props: {
+        client: makeGeneratedClient({
+          IssuesService: { updateIssueLabels },
+          RepositoriesService: { getRepo, getRepoOnHost, listRepoLabels },
+        }),
+        anchor: { x: 10, y: 10 },
+        returnFocus: undefined,
+        targets: [
+          { kind: "issue", item: { ...issue, labels: [bug, { ...bug, color: "0075ca" }] } },
+          { kind: "issue", item: { ...issue, ID: issue.ID + 1, Number: 8, labels: [] } },
+        ],
+        selectionActive: true,
+        onClearSelection: () => {},
+        onChanged: () => {},
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: /^Edit labels/ }));
+    const dialog = await screen.findByRole("dialog");
+    const option = await within(dialog).findByRole("checkbox", { name: /bug/ });
+    expect(option.getAttribute("aria-checked")).toBe("mixed");
+    const apply = within(dialog).getByRole("button", { name: "Apply" });
+    await fireEvent.click(option);
+    expect(option.getAttribute("aria-checked")).toBe("true");
+    await waitFor(() => expect(apply.hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(apply);
+
+    await waitFor(() => expect(updateIssueLabels).toHaveBeenCalled());
+    expect(updateIssueLabels.mock.calls[0]?.[1]).toEqual({ add: ["bug"], remove: [] });
+  });
+
   it("offers Retry when the label catalog fails, without calling the list empty", async () => {
     const failure = {
       type: "about:blank",

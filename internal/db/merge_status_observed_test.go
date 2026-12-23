@@ -179,14 +179,14 @@ func TestUpdateMRCIStatusForHeadSetsObservedAtOnlyOnMatchingHead(t *testing.T) {
 	require.NoError(err)
 
 	staleAt := nonUTCTestTime()
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "old-head", "success", `[]`, false, &staleAt))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "old-head", "success", `[]`, false, &staleAt, nil))
 	afterStaleHead, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
 	require.NoError(err)
 	require.NotNil(afterStaleHead)
 	assert.Nil(afterStaleHead.CIObservedAt)
 
 	observedAt := nonUTCTestTime()
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "new-head", "success", `[]`, false, &observedAt))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "new-head", "success", `[]`, false, &observedAt, nil))
 	afterMatchingHead, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
 	require.NoError(err)
 	require.NotNil(afterMatchingHead)

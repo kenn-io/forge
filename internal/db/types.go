@@ -1205,6 +1205,7 @@ type ActivityItem struct {
 	RepoName     string
 	RepoPath     string
 	RepoPrivate  *bool
+	RepoWebURL   string
 	ItemType     string // pr, issue, or empty for repo-level activity
 	ItemNumber   int
 	ItemTitle    string
@@ -1272,11 +1273,10 @@ type StackMember struct {
 	Position       int
 }
 
-// StackWithRepo extends Stack with resolved repo owner/name.
+// StackWithRepo extends Stack with its repository's identity, default branch, and privacy.
 type StackWithRepo struct {
 	Stack
-	RepoOwner string
-	RepoName  string
+	Repo Repo
 }
 
 // StackMemberWithPR combines stack membership with PR fields needed for display.

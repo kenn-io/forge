@@ -119,6 +119,74 @@ func TestListIssuesInvolvingViewer(t *testing.T) {
 	assert.ElementsMatch(t, []int64{authorID, assigneeID, commentedID}, issueIDs(got))
 }
 
+func TestInvolvementAcrossManyRepositories(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+	d := openTestDB(t)
+	ctx := t.Context()
+	first := insertTestRepoWithHost(t, d, "acme", "widget", "one.example.test")
+	second := insertTestRepoWithHost(t, d, "acme", "widget", "two.example.test")
+	// Each host has its own account, and the other host's login is a different person there.
+	viewers := []RepoViewerLogin{{RepoID: first, Login: "lee"}, {RepoID: second, Login: "sam"}}
+	for i := range int64(1200) { //nolint:kennlint // benchtest: SQLite's 1,000-level expression limit is fixed
+		viewers = append(viewers, RepoViewerLogin{RepoID: second + 1 + i, Login: "lee"})
+	}
+	insertTestMRWithOptions(t, d, testMR(first, 7, withMRAuthor("lee")))
+	insertTestMRWithOptions(t, d, testMR(first, 8, withMRAuthor("sam")))
+	insertTestMRWithOptions(t, d, testMR(second, 9, withMRAuthor("sam")))
+	insertTestMRWithOptions(t, d, testMR(second, 10, withMRAuthor("lee")))
+	insertTestIssueWithOptions(t, d, testIssue(first, 17, withIssueAuthor("lee")))
+	insertTestIssueWithOptions(t, d, testIssue(first, 18, withIssueAuthor("sam")))
+	insertTestIssueWithOptions(t, d, testIssue(second, 19, withIssueAuthor("sam")))
+	insertTestIssueWithOptions(t, d, testIssue(second, 20, withIssueAuthor("lee")))
+
+	for _, tc := range []struct {
+		name          string
+		uninvolved    bool
+		pulls, issues []int
+	}{
+		{name: "involved", pulls: []int{7, 9}, issues: []int{17, 19}},
+		{name: "not involved", uninvolved: true, pulls: []int{8, 10}, issues: []int{18, 20}},
+	} {
+		pulls, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{ViewerLogins: viewers, ViewerUninvolved: tc.uninvolved})
+		require.NoError(err, tc.name)
+		var numbers []int
+		for _, pull := range pulls {
+			numbers = append(numbers, pull.Number)
+		}
+		assert.ElementsMatch(tc.pulls, numbers, tc.name)
+
+		issues, err := d.ListIssues(ctx, ListIssuesOpts{ViewerLogins: viewers, ViewerUninvolved: tc.uninvolved})
+		require.NoError(err, tc.name)
+		numbers = nil
+		for _, issue := range issues {
+			numbers = append(numbers, issue.Number)
+		}
+		assert.ElementsMatch(tc.issues, numbers, tc.name)
+
+		activity, err := d.ListActivity(ctx, ListActivityOpts{ViewerLogins: viewers, ViewerUninvolved: tc.uninvolved, Limit: 50})
+		require.NoError(err, tc.name)
+		numbers = nil
+		for _, item := range activity {
+			numbers = append(numbers, item.ItemNumber)
+		}
+		assert.ElementsMatch(append(tc.pulls, tc.issues...), numbers, tc.name)
+	}
+
+	keys, err := d.ListInvolvedWorkspaceSubjectKeys(ctx, viewers, []WorkspaceSubjectKey{
+		{RepoID: first, ItemType: WorkspaceItemTypePullRequest, ItemNumber: 7},
+		{RepoID: second, ItemType: WorkspaceItemTypePullRequest, ItemNumber: 10},
+		{RepoID: second, ItemType: WorkspaceItemTypeIssue, ItemNumber: 19},
+	})
+	require.NoError(err)
+	assert.Equal(map[WorkspaceSubjectKey]struct{}{
+		{RepoID: first, ItemType: WorkspaceItemTypePullRequest, ItemNumber: 7}: {},
+		{RepoID: second, ItemType: WorkspaceItemTypeIssue, ItemNumber: 19}:     {},
+	}, keys)
+}
+
 func TestListActivityInvolvingViewerUsesSubjectInvolvement(t *testing.T) {
 	t.Parallel()
 

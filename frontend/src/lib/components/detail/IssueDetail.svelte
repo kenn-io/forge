@@ -1255,6 +1255,9 @@
   // Drag-to-reorder for task-list items. See PullDetail.svelte for the
   // mirror implementation — the only difference is the store getter.
   let dragSourceIndex = $state<number | null>(null);
+  // The body dragSourceIndex counts tasks in. A refresh during the drag can
+  // give that index to another task.
+  let dragSourceBody: string | undefined;
   let dropTargetIndex = $state<number | null>(null);
   let dropTargetSide = $state<"before" | "after">("before");
 
@@ -1281,6 +1284,7 @@
     const idx = parseInt(raw, 10);
     if (Number.isNaN(idx)) return;
     dragSourceIndex = idx;
+    dragSourceBody = issues.getIssueDetail()?.issue.Body;
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", String(idx));
@@ -1337,7 +1341,7 @@
     if (to === null || to === from) return;
     if (staleIssue || !currentCapabilities().state_mutation || contentGate.unavailable) return;
     const detail = issues.getIssueDetail();
-    if (!detail) return;
+    if (!detail || detail.issue.Body !== dragSourceBody) return;
     let target = to;
     if (from < to && side === "before") target = to - 1;
     else if (from > to && side === "after") target = to + 1;

@@ -43,7 +43,7 @@ func (m *Manager) ListCommits(
 		return nil, err
 	}
 
-	args := []string{"log", "--first-parent", "--format=" + commitLogFormat}
+	args := []string{"log", "--first-parent", "--format=" + CommitLogFormat}
 	if mergeBase == emptyTreeSHA {
 		// Empty tree is not a commit — list all ancestors of head.
 		args = append(args, headSHA)
@@ -56,16 +56,20 @@ func (m *Manager) ListCommits(
 		return nil, fmt.Errorf("list commits: %w", err)
 	}
 
-	return parseCommitLog(out)
+	return ParseCommitLog(out)
 }
 
 const (
 	commitIdentityMaxBytes = 256
 	commitMessageMaxBytes  = 512
-	commitLogFormat        = "%H%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s"
+
+	// CommitLogFormat is the git log format that ParseCommitLog reads.
+	CommitLogFormat = "%H%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s"
 )
 
-func parseCommitLog(out []byte) ([]Commit, error) {
+// ParseCommitLog reads git log output in CommitLogFormat. Pass git log
+// --encoding=UTF-8 for a repository whose own configuration can change it.
+func ParseCommitLog(out []byte) ([]Commit, error) {
 	var commits []Commit
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	scanner.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), 1024*1024)
@@ -156,7 +160,7 @@ func (m *Manager) CommitTimelineSinceTag(
 	out, err := m.git(ctx, dir,
 		"log", "--first-parent",
 		fmt.Sprintf("--max-count=%d", limit),
-		"--format=%H%x00%aI%x00%s",
+		"--format=%H%x00%cI%x00%s",
 		rangeSpec,
 	)
 	if err != nil {

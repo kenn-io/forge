@@ -29,7 +29,7 @@ export type AddFolderInput = Omit<CreateDocsFolderInputBody, "path"> & {
   path: string;
 };
 
-export type DocsFile = Pick<DocsReadFileOutputBody, "content" | "valid_utf8">;
+export type DocsFile = Pick<DocsReadFileOutputBody, "content" | "digest" | "valid_utf8">;
 
 export type BrowseEntry = DocsBrowseEntry;
 

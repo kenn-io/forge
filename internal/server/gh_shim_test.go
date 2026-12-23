@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
@@ -29,6 +31,8 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	serverfake.SeedPR(t, hubDB, "acme", "widget", 8, func(pr *db.MergeRequest) {
 		pr.PlatformBaseSHA = "base8"
 		pr.HeadRepoCloneURL = "https://github.com/forker/widget.git"
+		pr.PlatformHeadSHA = "head8"
+		pr.AdditionsKnown, pr.DeletionsKnown = true, true
 	})
 	hubRepo, err := hubDB.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
 	require.NoError(err)
@@ -84,14 +88,16 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	for _, tc := range []struct {
 		command  string
 		number   int
+		field    string
 		output   string
 		hubReads int64
 	}{
-		{"view", 7, `{"number":7}`, 0},
-		{"list", 0, `[{"number":7}]`, 0},
-		{"view", 8, `{"number":8}`, 1},
+		{"view", 7, "number", `{"number":7}`, 0},
+		{"list", 0, "number", `[{"number":7}]`, 0},
+		{"view", 8, "number", `{"number":8}`, 1},
+		{"view", 8, "additions", `{"additions":5}`, 2},
 	} {
-		response := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: tc.command, Host: "github.com", Owner: "acme", Repo: "widget", Number: tc.number, State: "open", Limit: 30, Fields: []string{"number"}})
+		response := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: tc.command, Host: "github.com", Owner: "acme", Repo: "widget", Number: tc.number, State: "open", Limit: 30, Fields: []string{tc.field}})
 		require.Equal(http.StatusOK, response.Code, response.Body.String())
 		var result struct {
 			Handled bool
@@ -132,11 +138,11 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 	require.NoError(err)
 	response := testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 9, State: "open", Limit: 30, Fields: []string{"number"}})
 	assert.Contains(response.Body.String(), `"reason":"data_unavailable"`)
-	assert.Equal(int64(5), hubReads.Load())
+	assert.Equal(int64(6), hubReads.Load())
 	spoke.pullAPI.ApplyConfig(pullapi.ConfigSnapshot{Repositories: []config.Repo{{Owner: "acme", Name: "other"}}})
 	response = testutil.DoJSON(t, spoke, http.MethodPost, "/api/v1/gh/query", ghshim.Query{Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 7, State: "open", Limit: 30, Fields: []string{"number"}})
 	assert.Contains(response.Body.String(), `"reason":"untracked"`)
-	assert.Equal(int64(5), hubReads.Load())
+	assert.Equal(int64(6), hubReads.Load())
 }
 
 func TestGHShimHubRequiresConfiguredProviderIdentity(t *testing.T) {
@@ -202,6 +208,77 @@ func TestGHShimTreatsStoredMergeTimeAsMerged(t *testing.T) {
 		require.True(result.Handled, result.Reason)
 		assert.JSONEq(tc.output, result.Output)
 	}
+}
+
+// Marking a draft ready stores the pull request that the mutation returned. After
+// a push that response is the first one with the new head's counts.
+func TestGHShimKeepsDiffStatsTogetherAfterReadyForReview(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	pushedAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	graphQL := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		data := map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"id": "PR_7"}}}
+		if strings.Contains(request.Query, "markPullRequestReadyForReview") {
+			pull := map[string]any{
+				"databaseId": 7000, "number": 7, "title": "Test PR #7", "state": "OPEN", "isDraft": false,
+				"url": "https://github.com/acme/widget/pull/7", "author": map[string]any{"login": "testuser"},
+				"createdAt": pushedAt, "updatedAt": pushedAt.Add(time.Minute),
+				"additions": 15, "deletions": 5, "headRefName": "feature", "baseRefName": "main",
+				"headRefOid": "b", "baseRefOid": "base",
+			}
+			// Like GitHub, answer only with the fields the caller selected.
+			if strings.Contains(request.Query, "changedFiles") {
+				pull["changedFiles"] = 5
+			}
+			data = map[string]any{"markPullRequestReadyForReview": map[string]any{"pullRequest": pull}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	t.Cleanup(graphQL.Close)
+	client, err := platformgithub.NewClient(platformgithub.ClientConfig{
+		Read: graphQL.Client(), Write: graphQL.Client(), Notifications: graphQL.Client(),
+		Clock: time.Now, GraphQLEndpoint: graphQL.URL,
+	})
+	require.NoError(err)
+	hub, database, _ := setupTestServerWithRepos(t,
+		&serverfake.MockGH{MarkReadyForReviewFn: client.MarkPullRequestReadyForReview}, serverfake.DefaultTestRepos)
+
+	oldFiles := 2
+	serverfake.SeedPR(t, database, "acme", "widget", 7, func(pr *db.MergeRequest) {
+		pr.IsDraft = true
+		pr.PlatformHeadSHA = "a"
+		pr.Additions, pr.AdditionsKnown = 6, true
+		pr.Deletions, pr.DeletionsKnown = 2, true
+		pr.FilesChanged = &oldFiles
+		pr.CreatedAt, pr.UpdatedAt = pushedAt, pushedAt.Add(-time.Minute)
+	})
+	serverfake.SeedPR(t, database, "acme", "widget", 7, func(pr *db.MergeRequest) {
+		pr.IsDraft = true
+		pr.PlatformHeadSHA = "b"
+		pr.CreatedAt, pr.UpdatedAt = pushedAt, pushedAt
+	})
+
+	ready := testutil.DoJSON(t, hub, http.MethodPost, "/api/v1/pulls/github/acme/widget/7/ready-for-review", nil)
+	require.Equal(http.StatusOK, ready.Code, ready.Body.String())
+	response := testutil.DoJSON(t, hub, http.MethodPost, "/api/v1/gh/query", ghshim.Query{
+		Command: "view", Host: "github.com", Owner: "acme", Repo: "widget", Number: 7, State: "open", Limit: 30,
+		Fields: []string{"headRefOid", "changedFiles", "additions", "deletions"},
+	})
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	var result struct {
+		Handled bool
+		Output  string
+		Reason  string
+	}
+	require.NoError(json.Unmarshal(response.Body.Bytes(), &result))
+	require.True(result.Handled, result.Reason)
+	require.JSONEq(`{"headRefOid":"b","changedFiles":5,"additions":15,"deletions":5}`, result.Output)
 }
 
 // Archive inventory only discovers pull requests; item sync loads their rows

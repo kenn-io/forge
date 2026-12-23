@@ -175,8 +175,9 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 	assert.Equal("carol", comment.User.UserName)
 	assert.Equal("comment", comment.Body)
 
-	review := convertReview(&forgejosdk.PullReview{ID: 12, Reviewer: &forgejosdk.User{UserName: "dave"}, State: forgejosdk.ReviewStateType("APPROVED"), Body: "review", Submitted: created})
+	review := convertReview(&forgejosdk.PullReview{ID: 12, Reviewer: &forgejosdk.User{UserName: "dave"}, State: forgejosdk.ReviewStateType("APPROVED"), Dismissed: true, Body: "review", Submitted: created})
 	assert.Equal("APPROVED", review.State)
+	assert.True(review.Dismissed)
 	assert.Equal("dave", review.User.UserName)
 
 	release := convertRelease(&forgejosdk.Release{ID: 13, TagName: "v1", Title: "One", HTMLURL: "https://release", Target: "main", IsPrerelease: true, CreatedAt: created, PublishedAt: updated})

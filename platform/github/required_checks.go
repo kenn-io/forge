@@ -107,8 +107,9 @@ func IsAccessRefusal(err error) bool {
 }
 
 // WithBlockingChecks adds the entries a commit's check runs and statuses
-// cannot show: required checks that never reported, and failed workflow runs
-// that created no check run. It also marks reported checks that are required.
+// cannot show: required checks that never reported, required workflow runs that
+// have not passed, and failed workflow runs whose failure no listed check shows.
+// It also marks reported checks that are required.
 //
 // checkRuns are the raw runs behind checks, which link a workflow run to its
 // check suite. Matching a required context by name alone is enough here: Forge
@@ -135,17 +136,33 @@ func WithBlockingChecks(
 		}
 	}
 
-	suitesWithChecks := make(map[int64]bool, len(checkRuns))
+	// Only a listed check shows a failure; a later attempt may have replaced it.
+	failedChecks := make(map[int64]bool, len(checks))
+	for _, check := range checks {
+		if check.Status == "completed" && !conclusionPassed(check.Conclusion) {
+			failedChecks[check.PlatformID] = true
+		}
+	}
+	suitesShowingFailure := make(map[int64]bool, len(checkRuns))
 	for _, run := range checkRuns {
-		suitesWithChecks[run.GetCheckSuite().GetID()] = true
+		// Without a suite ID nothing links a check to its workflow run.
+		if suiteID := run.GetCheckSuite().GetID(); suiteID != 0 && failedChecks[run.GetID()] {
+			suitesShowingFailure[suiteID] = true
+		}
 	}
 	ran := make(map[string]bool, len(workflowRuns))
 	for _, run := range latestWorkflowRuns(workflowRuns) {
 		path := requiredWorkflowPath(run.GetPath(), required.WorkflowPaths)
 		ran[path] = true
 		runRequired := slices.Contains(required.WorkflowPaths, path)
-		blocking := workflowRunFailed(run) || (runRequired && workflowRunUnresolved(run))
-		if run.GetCheckSuiteID() == 0 || suitesWithChecks[run.GetCheckSuiteID()] || !blocking {
+		if !workflowRunFailed(run) && (!runRequired || !workflowRunUnresolved(run)) {
+			continue
+		}
+		// A listed check already shows why the run did not pass. A run without a
+		// verdict stays listed, because later jobs create their checks only when
+		// they start.
+		status := statusWithVerdict(run.GetStatus(), run.GetConclusion())
+		if status == "completed" && suitesShowingFailure[run.GetCheckSuiteID()] {
 			continue
 		}
 		name := run.GetName()
@@ -155,7 +172,7 @@ func WithBlockingChecks(
 		checks = append(checks, platform.CICheck{
 			PlatformID: run.GetID(),
 			Name:       name,
-			Status:     run.GetStatus(),
+			Status:     status,
 			Conclusion: run.GetConclusion(),
 			URL:        run.GetHTMLURL(),
 			App:        "GitHub Actions",
@@ -299,12 +316,13 @@ func workflowRunFailed(run *gh.WorkflowRun) bool {
 // workflowRunUnresolved reports that a run has not satisfied a rule requiring
 // its workflow: it is still queued or running, or it ended without passing.
 func workflowRunUnresolved(run *gh.WorkflowRun) bool {
-	if run.GetStatus() != "completed" {
+	return run.GetStatus() != "completed" || !conclusionPassed(run.GetConclusion())
+}
+
+func conclusionPassed(conclusion string) bool {
+	switch conclusion {
+	case "success", "neutral", "skipped":
 		return true
 	}
-	switch run.GetConclusion() {
-	case "success", "neutral", "skipped":
-		return false
-	}
-	return true
+	return false
 }

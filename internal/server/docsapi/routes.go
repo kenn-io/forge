@@ -132,7 +132,8 @@ type docsReadFileOutput struct {
 		RelPath string `json:"rel_path"`
 		Content string `json:"content"`
 		// ValidUTF8 is false when Content lost bytes to replacement characters.
-		ValidUTF8 bool `json:"valid_utf8"`
+		ValidUTF8 bool   `json:"valid_utf8"`
+		Digest    string `json:"digest"`
 	}
 }
 
@@ -140,11 +141,13 @@ type docsWriteFileInput struct {
 	ID   string `path:"id"`
 	Path string `query:"path"`
 	Body struct {
-		Content string `json:"content" required:"false"`
+		BaseDigest string `json:"base_digest"`
+		Content    string `json:"content" required:"false"`
 	}
 }
 
 type docsFileWriteBody struct {
+	Digest  string `json:"digest"`
 	RelPath string `json:"rel_path"`
 	Size    int    `json:"size"`
 }
@@ -608,6 +611,7 @@ func (s *Handler) readDocsFile(_ context.Context, in *docsFolderPathInput) (*doc
 	out := &docsReadFileOutput{}
 	out.Body.RelPath = in.Path
 	out.Body.Content, out.Body.ValidUTF8 = string(body), utf8.Valid(body)
+	out.Body.Digest = docs.FileDigest(body)
 	return out, nil
 }
 
@@ -615,11 +619,11 @@ func (s *Handler) writeDocsFile(_ context.Context, in *docsWriteFileInput) (*doc
 	if in.Path == "" {
 		return nil, docsMissingPathProblem()
 	}
-	if err := s.docsRegistry.WriteFile(in.ID, in.Path, []byte(in.Body.Content)); err != nil {
+	if err := s.docsRegistry.WriteFile(in.ID, in.Path, []byte(in.Body.Content), in.Body.BaseDigest); err != nil {
 		return nil, docsRegistryProblem(err)
 	}
 	return &docsWriteFileOutput{
-		Body: docsFileWriteBody{RelPath: in.Path, Size: len(in.Body.Content)},
+		Body: docsFileWriteBody{RelPath: in.Path, Size: len(in.Body.Content), Digest: docs.FileDigest([]byte(in.Body.Content))},
 	}, nil
 }
 
@@ -636,7 +640,7 @@ func (s *Handler) createDocsFile(_ context.Context, in *docsCreateFileInput) (*d
 	}
 	return &docsCreateFileOutput{
 		Status: http.StatusCreated,
-		Body:   docsFileWriteBody{RelPath: in.Path, Size: len(content)},
+		Body:   docsFileWriteBody{RelPath: in.Path, Size: len(content), Digest: docs.FileDigest([]byte(content))},
 	}, nil
 }
 
@@ -755,6 +759,8 @@ func docsRegistryProblem(err error) huma.StatusError {
 		return httpapi.Forbidden(err.Error(), map[string]any{"reason": "outsideFolder"})
 	case errors.Is(err, docs.ErrUnsupportedExtension):
 		return httpapi.NewProblem(http.StatusUnsupportedMediaType, httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "unsupportedExtension"})
+	case errors.Is(err, docs.ErrFileChanged):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "conflict"})
 	case errors.Is(err, docs.ErrAlreadyExists):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "alreadyExists"})
 	case errors.Is(err, docs.ErrInvalidUTF8):

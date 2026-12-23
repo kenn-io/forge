@@ -49,6 +49,20 @@ describe("ReviewDecisionChip", () => {
     expect(document.querySelector(".approval-popup")).toBeNull();
   });
 
+  it("leaves out approvers whose approval was reset", () => {
+    renderWithAppRuntime(ReviewDecisionChip, {
+      decision: "APPROVED",
+      events: [
+        reviewEvent("alice", "APPROVED", "2026-05-01T12:00:00Z"),
+        reviewEvent("bob", "APPROVED", "2026-05-01T12:00:00Z"),
+        { ...reviewEvent("alice", "", "2026-05-01T13:00:00Z"), EventType: "approval_reset" },
+      ],
+    });
+
+    expect(screen.queryByText("Approved (2)")).toBeNull();
+    expect(screen.getByText("Approved")).toBeTruthy();
+  });
+
   it("labels provider review decisions in sentence case", () => {
     renderWithAppRuntime(ReviewDecisionChip, {
       decision: "CHANGES_REQUESTED",

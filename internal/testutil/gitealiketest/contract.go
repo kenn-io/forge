@@ -37,6 +37,7 @@ type Client interface {
 	platform.LabelReader
 	platform.LabelMutator
 	platform.CIReader
+	platform.MergeRequestReviewThreadReader
 }
 
 type TestClient struct {
@@ -406,6 +407,52 @@ func Run(t *testing.T, adapter Adapter) {
 		assert.Len(t, issues, 1)
 	})
 
+	t.Run("reviews without a Link header", func(t *testing.T) {
+		// The server pages two rows at a time, hides a draft on the first page,
+		// and counts it in the total.
+		pages := []string{
+			`[{"id":1,"state":"COMMENT","user":{"login":"robin"}}]`,
+			`[{"id":3,"state":"APPROVED","user":{"login":"jules"}}]`,
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/repos/owner/repo/pulls/3/reviews":
+				w.Header().Set("X-Total-Count", "3")
+				page, err := strconv.Atoi(r.URL.Query().Get("page"))
+				assert.NoError(t, err)
+				body := "[]"
+				if page <= len(pages) {
+					body = pages[page-1]
+				}
+				_, _ = w.Write([]byte(body))
+			case "/api/v1/repos/owner/repo/pulls/3/reviews/1/comments":
+				_, _ = w.Write([]byte(`[{"id":10,"path":"a.go","position":1}]`))
+			case "/api/v1/repos/owner/repo/pulls/3/reviews/3/comments":
+				_, _ = w.Write([]byte(`[{"id":30,"path":"a.go","position":2}]`))
+			case "/api/v1/repos/owner/repo/issues/3/comments",
+				"/api/v1/repos/owner/repo/issues/3/timeline",
+				"/api/v1/repos/owner/repo/pulls/3/commits":
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{})
+		ref := repoRef(adapter, "owner", "repo")
+
+		events, err := client.ListMergeRequestEvents(t.Context(), ref, 3)
+		require.NoError(t, err)
+		require.Len(t, events, 2)
+		assert.Equal(t, "jules", events[1].Author)
+
+		threads, err := client.ListMergeRequestReviewThreads(t.Context(), ref, 3)
+		require.NoError(t, err)
+		require.Len(t, threads, 2)
+		assert.Equal(t, "3", threads[1].ProviderReviewID)
+	})
+
 	t.Run("current commit statuses", func(t *testing.T) {
 		tests := []struct {
 			name string
@@ -764,6 +811,8 @@ func Run(t *testing.T, adapter Adapter) {
 						{"id":11,"name":"bug","color":"d73a4a"},
 						{"id":12,"name":"triage","color":"fbca04"}
 					]`))
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/acme/widget/issues/7":
+					_, _ = w.Write([]byte(`{"id":1,"number":7,"labels":[{"id":11,"name":"bug"}]}`))
 				case r.Method == http.MethodPut && r.URL.Path == "/api/v1/repos/acme/widget/issues/7/labels":
 					assert.NoError(t, json.UnmarshalRead(r.Body, &putBody))
 					_, _ = w.Write([]byte(`[{"id":12,"name":"triage","color":"fbca04"}]`))

@@ -15,4 +15,8 @@ describe("nextCatalogLabelNames", () => {
   it("drops assigned labels missing from the catalog when removing a label", () => {
     expect(nextCatalogLabels([bug, stale], [bug, triage], "bug")).toEqual([]);
   });
+
+  it("sends a name once when two assigned labels share it", () => {
+    expect(nextCatalogLabels([bug, { ...bug, color: "0075ca" }], [bug, triage], "triage")).toEqual([bug, triage]);
+  });
 });

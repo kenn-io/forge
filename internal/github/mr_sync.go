@@ -277,9 +277,7 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	}
 
 	syncMRHeadSHA := normalized.PlatformHeadSHA
-	ciApplied, err := s.refreshCIStatusSnapshot(
-		ctx, repo, mrID, revision, number, ciRulesBranch(normalized), syncMRHeadSHA,
-	)
+	ciApplied, err := s.refreshCIStatusSnapshot(ctx, repo, mrID, revision, normalized)
 	if err != nil {
 		return false, errors.Join(timelineErr, err)
 	}
@@ -473,6 +471,7 @@ func (s *Syncer) syncMRForRepoResolved(
 
 	var ghPR *gh.PullRequest
 	var platformMR platform.MergeRequest
+	var loadEvents platform.MergeRequestEventLoader
 	var normalized *db.MergeRequest
 	var newETag string
 	requestedAt := s.nowUTC()
@@ -541,7 +540,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		if providerAttempted != nil {
 			*providerAttempted = true
 		}
-		platformMR, err = mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+		platformMR, loadEvents, err = getProviderMRWithEvents(ctx, mrReader, platformRepoRef(repo), number)
 		if err == nil {
 			normalized = platformdb.DBMergeRequest(repoID, platformMR)
 		} else {
@@ -575,8 +574,9 @@ func (s *Syncer) syncMRForRepoResolved(
 		normalized.CommentCount = existing.CommentCount
 		// GitHub's REST pull request carries no review decision; the detail
 		// refresh below re-observes it. Any other stored decision came from
-		// this same response, so an empty one means the review was withdrawn.
-		if ghPR != nil {
+		// this same response, so clear it if reviews are withdrawn or unavailable.
+		// A closed pull request gets no later refresh to restore it.
+		if ghPR != nil || (platformMR.ReviewDecisionUnknown && normalized.State != db.MergeRequestStateOpen) {
 			normalized.ReviewDecision = existing.ReviewDecision
 			normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
 		}
@@ -677,8 +677,9 @@ func (s *Syncer) syncMRForRepoResolved(
 	}
 	// UpsertMergeRequest preserves ci_had_pending across upserts. Clear
 	// it here when the head SHA changed so a stale pending flag from
-	// the previous head doesn't survive across the refresh.
-	if headChanged {
+	// the previous head doesn't survive across the refresh. CI that waits
+	// for the base branch's rules stays pending.
+	if headChanged && !ciRulesUnread(normalized) {
 		ciCleared, err := s.db.ClearMRCISnapshot(
 			ctx, mrID, revision, normalized.PlatformHeadSHA,
 		)
@@ -728,7 +729,7 @@ func (s *Syncer) syncMRForRepoResolved(
 
 		var pending bool
 		_, pending, err = s.syncProviderMRDetailExtras(
-			ctx, mrReader, repo, mrID, number, revision, normalized.PlatformHeadSHA,
+			ctx, loadEvents, repo, mrID, number, revision, normalized.PlatformHeadSHA,
 			livenessHeadForRound(normalized, existing),
 		)
 		if err != nil {
@@ -898,8 +899,8 @@ func clearUnknownMergeableStateTime(mr *db.MergeRequest) {
 // CarryMergeRequestDerivedFields copies sync-derived columns a provider
 // snapshot cannot represent — comment count, review decision, and CI state —
 // from the stored row onto normalized, so committing a fetched or
-// mutation-returned snapshot does not erase them. Bitbucket snapshots do carry
-// a review decision, and that one is kept. CI status and checks are
+// mutation-returned snapshot does not erase them. Keep any review decision the
+// provider supplies. CI status and checks are
 // head-derived and carried only while the head is unchanged (see the
 // SHA-sensitive sync rules). The ci_had_pending flag and the detail-fetched
 // marker are owned by the snapshot upsert itself (the stored flag always

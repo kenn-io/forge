@@ -71,6 +71,22 @@ func TestAPIUpdateIssueLabelsKeepsLabelsTheRequestDoesNotMention(t *testing.T) {
 	assert.ElementsMatch([]string{"triage", "bug"}, labelNamesOf(issue.Labels))
 }
 
+func TestAPIUpdatePullLabelsAcceptsLabelsThatShareAName(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, database, providerClient, _ := setupLabelTestServer(t)
+	seedPRWithLabels(t, database, "acme", "widget", 1, nil)
+	seedRepoLabelCatalog(t, database, "acme", "widget")
+	providerClient.PRs["acme/widget"][0].Labels = []*gh.Label{{Name: "bug"}, {Name: "bug"}}
+
+	rr := doLabelAPIRequest(t, srv, http.MethodPatch, "/api/v1/pulls/github/acme/widget/1/labels",
+		membershipChange{Add: []string{"triage"}, Remove: []string{}})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var body labelAPIResponse
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
+	require.ElementsMatch([]string{"bug", "triage"}, labelNamesOf(body.Labels))
+}
+
 func TestAPIUpdatePullLabelsRejectsAddsOutsideCatalog(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

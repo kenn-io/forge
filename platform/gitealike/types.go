@@ -238,6 +238,8 @@ type IssueReferenceDTO struct {
 }
 
 type ReviewDTO struct {
+	Dismissed bool
+	Official  bool
 	ID        int64
 	User      UserDTO
 	State     string
@@ -261,6 +263,7 @@ type ReleaseDTO struct {
 	Title       string
 	HTMLURL     string
 	Target      string
+	Draft       bool
 	Prerelease  bool
 	PublishedAt *time.Time
 	CreatedAt   time.Time

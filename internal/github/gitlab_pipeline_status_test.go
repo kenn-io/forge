@@ -36,6 +36,7 @@ func TestGitLabTagPipelineDoesNotReplaceFailedMergeRequestPipeline(t *testing.T)
 				"ref": "refs/merge-requests/7/head", "source": "merge_request_event"
 			}
 		}`,
+		"/api/v4/projects/42/merge_requests/7/approvals":   `{}`,
 		"/api/v4/projects/42/merge_requests/7/discussions": `[]`,
 		"/api/v4/projects/42/merge_requests/7/commits":     `[]`,
 		"/api/v4/projects/42/pipelines": `[

@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -183,12 +184,15 @@ func TestSnapshotExportsOwnershipAndActivity(t *testing.T) {
 	})
 	require.NoError(err)
 	closedAt := now.Add(-24 * time.Hour)
-	_, err = database.UpsertIssue(t.Context(), &db.Issue{
+	issueID, err := database.UpsertIssue(t.Context(), &db.Issue{
 		RepoID: repoID, PlatformID: 4, Number: 4, Title: "Closed issue", State: "closed",
 		CreatedAt: now.Add(-time.Minute), UpdatedAt: now, LastActivityAt: lastActivity, ClosedAt: &closedAt,
 		AssigneesJSON: `["carol"]`,
 	})
 	require.NoError(err)
+	require.NoError(database.ReplaceIssueLabels(t.Context(), repoID, issueID, []db.Label{
+		{PlatformID: 12, Name: "bug", UpdatedAt: now}, {PlatformID: 50, Name: "bug", UpdatedAt: now},
+	}))
 
 	result, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
 	require.NoError(err)
@@ -212,6 +216,7 @@ func TestSnapshotExportsOwnershipAndActivity(t *testing.T) {
 
 	issue := result.Issues[0]
 	assert.Equal([]string{"carol"}, issue.Assignees)
+	assert.Equal([]string{"bug"}, issue.Labels, "two labels with one name export the name once")
 	require.NotNil(issue.LastActivityAt)
 	assert.True(lastActivity.Equal(*issue.LastActivityAt))
 	require.NotNil(issue.ClosedAt)
@@ -322,11 +327,20 @@ func TestSnapshotDistinguishesUnknownHeadRepository(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name, head string
+		kind       platform.Kind
+		clone      string
 		stale      bool
 		want       *bool
 	}{
 		{name: "same", head: "https://github.test/owner/project.git", want: new(true)},
 		{name: "fork", head: "https://github.test/contributor/project.git", want: new(false)},
+		{name: "same without git suffix", head: "https://github.test/owner/project", want: new(true)},
+		{name: "same with other casing", head: "https://GitHub.test/Owner/Project.git", want: new(true)},
+		{name: "another port", head: "https://github.test:8443/owner/project.git", want: new(false)},
+		{name: "malformed", head: "https://github.test/%zz/project.git"},
+		{name: "no repository path", head: "https://github.test/project.git"},
+		{name: "data center behind another address", kind: platform.KindBitbucket, clone: "https://code.test/scm/owner/project.git", head: "https://code.test/scm/OWNER/project.git", want: new(true)},
+		{name: "data center fork behind another address", kind: platform.KindBitbucket, clone: "https://code.test/scm/owner/project.git", head: "https://code.test/scm/~contributor/project.git", want: new(false)},
 		{name: "missing"},
 		{name: "stale", head: "https://github.test/owner/project.git", stale: true},
 	} {
@@ -335,8 +349,8 @@ func TestSnapshotDistinguishesUnknownHeadRepository(t *testing.T) {
 			require := require.New(t)
 			database := dbtest.Open(t)
 			now := archiveTestTime()
-			ref := archiveServiceRef(platform.KindGitHub, "github.test", "project")
-			ref.CloneURL = "https://github.test/owner/project.git"
+			ref := archiveServiceRef(cmp.Or(test.kind, platform.KindGitHub), "github.test", "project")
+			ref.CloneURL = cmp.Or(test.clone, "https://github.test/owner/project.git")
 			repoID := archiveServiceSeedRepo(t, database, ref)
 			_, err := database.WriteDB().ExecContext(t.Context(), `UPDATE forge_repos SET clone_url=? WHERE id=?`, ref.CloneURL, repoID)
 			require.NoError(err)
@@ -902,12 +916,9 @@ func TestSnapshotCachedActorTypes(t *testing.T) {
 	}
 }
 
-func TestSnapshotGraphQLBotAuthorDefault(t *testing.T) {
+func TestSnapshotStoredBareBotAuthor(t *testing.T) {
 	database, service, repoID, now := newPullScopeSnapshotFixture(t)
-	gql := &platformgithub.GraphQLPR{DatabaseId: 1, Number: 1, State: "OPEN", Author: platformgithub.GraphQLIssueAuthor{Login: "automation", Typename: "Bot"}, CreatedAt: now, UpdatedAt: now}
-	pr, err := platformgithub.NormalizePullRequest(platform.RepoRef{}, platformgithub.AdaptPR(gql))
-	require.NoError(t, err)
-	_, err = database.UpsertMergeRequest(t.Context(), platformdb.DBMergeRequest(repoID, pr))
+	_, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, PlatformID: 1, Number: 1, Author: "automation", AuthorAccountType: new("bot"), State: db.MergeRequestStateOpen, CreatedAt: now, UpdatedAt: now})
 	require.NoError(t, err)
 	result, err := service.Snapshot(t.Context(), SnapshotOptions{Start: now.Add(-time.Hour), End: now})
 	require.NoError(t, err)

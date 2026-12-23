@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { untrack } from "svelte";
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import { executeGeneratedApiRequest, type GeneratedApi } from "../api/generated-api.js";
@@ -61,6 +62,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
   let storeError = $state<string | null>(null);
   let storeWarning = $state<string | null>(null);
   let commentEditStates = $state<Record<string, DiffReviewDraftCommentEditState>>({});
+  let unsentTexts = $state(0);
   let wasEnabled = false;
   let draftVersion = 0;
   let submitVersion = 0;
@@ -121,6 +123,19 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
 
   function hasPendingCommentEdits(): boolean {
     return Object.values(commentEditStates).some((state) => state.active || state.dirty);
+  }
+
+  // For an effect in a form of the Files view that holds unsent text. Returns the
+  // release, so ending the form in any way lets the diff be reloaded again.
+  function holdUnsentText(): () => void {
+    untrack(() => (unsentTexts += 1));
+    return () => {
+      unsentTexts -= 1;
+    };
+  }
+
+  function hasUnsentText(): boolean {
+    return unsentTexts > 0;
   }
 
   function requestKey(): string {
@@ -507,6 +522,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     }
     const publishedRef = ref;
     const publishedNumber = number;
+    const input = { action, body, ...(diffHeadSHA && { expected_head_sha: diffHeadSHA }) };
     const key = requestKey();
     invalidateDraftLoad();
     const version = draftVersion;
@@ -522,12 +538,12 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         providerUsesHostRoute(publishedRef)
           ? client.PullRequestsService.publishPrReviewDraftOnHost(
               { ...providerHostRouteParams(publishedRef), number: publishedNumber },
-              { action, body },
+              input,
               { signal },
             )
           : client.PullRequestsService.publishPrReviewDraft(
               { ...providerRouteParams(publishedRef), number: publishedNumber },
-              { action, body },
+              input,
               { signal },
             ),
       ).pipe(
@@ -717,6 +733,8 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     getError,
     getWarning,
     hasPendingCommentEdits,
+    holdUnsentText,
+    hasUnsentText,
     setCommentEditState,
     setContext,
     setRouteContext,

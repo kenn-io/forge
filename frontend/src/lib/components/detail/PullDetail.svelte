@@ -2803,6 +2803,7 @@
           {number}
           repositoryKey={detailRepositoryKey}
           diffHeadSHA={detail.diff_head_sha}
+          currentHeadSHA={pr.State === "open" ? detail.platform_head_sha : undefined}
           {capabilities}
           operations={repoOperations}
           reviewThreads={reviewThreadsFromEvents(detail.events)}

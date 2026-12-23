@@ -188,6 +188,10 @@ type publishDiffReviewDraftInput struct {
 	Body         struct {
 		Body   string `json:"body,omitempty"`
 		Action string `json:"action"`
+		// ExpectedHeadSHA is the head of the diff the client displayed. If
+		// omitted, a review without inline comments is bound to the stored
+		// diff head, which can be newer than what the reviewer saw.
+		ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
 	}
 }
 

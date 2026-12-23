@@ -591,7 +591,13 @@ func (s *Handler) publishDiffReviewDraft(
 	// a moved base SHA with an unchanged head. The per-comment head check
 	// below only compares DiffHeadSHA, so a stale base would otherwise let
 	// an approval land on an out-of-date diff.
-	if action == platform.ReviewActionApprove && caps.MutationHeadBinding {
+	// The other actions use the same gate once the provider reported a
+	// newer head than the reviewed diff. They stay allowed when only the
+	// base moved, because their comments are bound to the unchanged head,
+	// and on a closed pull request, whose diff may never be synced again.
+	headMoved := mr.State == db.MergeRequestStateOpen &&
+		mr.PlatformHeadSHA != "" && mr.PlatformHeadSHA != reviewHeadSHA
+	if headMoved || (action == platform.ReviewActionApprove && caps.MutationHeadBinding) {
 		gatedHead, gateErr := s.reviewedHeadSHA(repo.Row(), mr)
 		if gateErr != nil {
 			return nil, gateErr
@@ -601,10 +607,24 @@ func (s *Handler) publishDiffReviewDraft(
 	if reviewHeadSHA == "" {
 		return nil, huma.Error409Conflict("review diff is unavailable")
 	}
+	if err := s.verifyClientReviewedHead(
+		repo.Row(), input.Number, input.Body.ExpectedHeadSHA, reviewHeadSHA,
+	); err != nil {
+		return nil, err
+	}
+	oldComments := 0
 	for _, comment := range draftComments {
 		if comment.Range.DiffHeadSHA == "" || comment.Range.DiffHeadSHA != reviewHeadSHA {
-			return nil, huma.Error409Conflict("review draft is stale")
+			oldComments++
 		}
+	}
+	switch {
+	case oldComments == 1:
+		return nil, huma.Error409Conflict("1 draft comment was written on an older commit. Delete it or add it again.")
+	case oldComments > 1:
+		return nil, huma.Error409Conflict(fmt.Sprintf("%d draft comments were written on an older commit. Delete them or add them again.", oldComments))
+	}
+	for _, comment := range draftComments {
 		if !caps.NativeMultilineRanges && (comment.Range.StartLine != nil || comment.Range.StartSide != "") {
 			return nil, huma.Error400BadRequest("multiline review ranges are unsupported")
 		}

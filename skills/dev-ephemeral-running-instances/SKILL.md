@@ -30,6 +30,10 @@ Run this skill outside the Codex sandbox. The inspector needs read access to all
 
 3. Report the table grouped by status. Include each worktree, run directory, branch, backend/frontend ports or URLs, and the reason for degraded/stale status when present.
 
+For [launch readiness](../kenn-forge-ephemeral-dev/SKILL.md#check-readiness),
+pass `--wait-ready <work-dir>/dev-ephemeral.json` to check only that file.
+This skips discovery, waits up to 180 seconds, and exits 0 only for `live`.
+
 ## Clean Shutdown Preparation
 
 When the user asks to shut down instances, prepare a target list and command list first. Do not execute the stop commands until the user explicitly approves the exact targets and intended command.
@@ -52,7 +56,7 @@ Present the generated target list and commands to the user. After approval, run 
 
 ## Script Behavior
 
-- Discovers `dev-ephemeral.json` files under `~/.codex/worktrees` by default.
+- Discovers `*/kenn-forge/tmp/**/dev-ephemeral.json` under `~/.codex/worktrees` by default. Use `--format json` to see each exact `status_file` path.
 - Resolves the owning git worktree by walking upward to the nearest `.git` directory or file.
 - Reads the branch with `git -C <worktree> branch --show-current`; detached checkouts are reported as `detached HEAD`.
 - Checks each recorded `pid`, `backend_pid`, and `frontend_pid` with `os.kill(pid, 0)`.

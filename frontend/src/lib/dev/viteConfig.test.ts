@@ -11,7 +11,7 @@ import config, {
 describe("vite config", () => {
   it("bounds browser test concurrency in CI", () => {
     expect(resolveBrowserTestWorkers({})).toBeUndefined();
-    expect(resolveBrowserTestWorkers({ CI: "1" })).toBe(2);
+    expect(resolveBrowserTestWorkers({ CI: "1" })).toBe(4);
   });
 
   it("uses the guaranteed CI cores for unit tests", () => {

@@ -261,6 +261,7 @@ type ReleaseDTO struct {
 	Title       string
 	HTMLURL     string
 	Target      string
+	Draft       bool
 	Prerelease  bool
 	PublishedAt *time.Time
 	CreatedAt   time.Time

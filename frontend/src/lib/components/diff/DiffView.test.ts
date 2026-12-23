@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
@@ -13,7 +13,7 @@ import {
   type WorkspaceDiffBase,
 } from "../../stores/diff.svelte.js";
 
-import { readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+import { prDraftKey, readPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
 vi.mock("./DiffFile.svelte", async () => ({
   default: (await import("./DiffViewTestFile.svelte")).default,
@@ -178,6 +178,79 @@ describe("DiffView", () => {
     expect(readPRDraft(await lineDraftKey(2))).toBeUndefined();
     expect(readPRDraft(await lineDraftKey(1))).toBe("for the first PR");
   });
+
+  it.each([
+    ["the shown head is current", "head-a", "head-a", "head-a", "head-a", false],
+    ["only the provider head is newer", "head-a", "head-a", "head-b", "head-a", true],
+    ["both heads are newer", "head-a", "head-b", "head-b", "head-a", true],
+    ["the diff names no head", undefined, "head-b", "head-b", "head-b", false],
+    ["a closed pull request has the shown diff", "head-a", "head-a", undefined, "head-a", false],
+    ["a closed pull request has a newer diff", "head-a", "head-b", undefined, "head-a", true],
+    ["a closed pull request's detail lags behind the shown diff", "head-b", "head-a", undefined, "head-b", true],
+  ] as const)(
+    "keeps the review on the shown head when %s",
+    async (_name, shownHead, diffHeadSHA, currentHeadSHA, reviewHead, behind) => {
+      const retryDiff = vi.fn();
+      const loadDiff = vi.fn();
+      const setContext = vi.fn();
+      const store = makeDiffStore({ loadDiff, retryDiff });
+      const shown = store.getDiff()!;
+      if (shownHead !== undefined) shown.diff_head_sha = shownHead;
+      runtime ??= makeAppRuntime();
+      const diffReviewDraft = {
+        setContext,
+        clear: vi.fn(),
+        getWarning: () => null,
+        getError: () => null,
+        getComments: () => [],
+        getDraft: () => ({ comments: [], supported_actions: ["comment"], native_multiline_ranges: true }),
+        isSubmitting: () => false,
+        hasPendingCommentEdits: () => false,
+        hasUnsentText: () => false,
+      };
+      const repositoryKey = { kind: "id" as const, id: 1001 };
+      const draftKey = prDraftKey(
+        {
+          provider: "github",
+          platformHost: "github.com",
+          owner: "acme",
+          name: "widgets",
+          repoPath: "acme/widgets",
+          repositoryKey,
+        },
+        1,
+        "summary",
+      );
+      writePRDraft(draftKey, "Unsent summary");
+      onTestFinished(() => void takePRDraft(draftKey));
+      render(DiffView, {
+        props: {
+          runtime,
+          provider: "github",
+          platformHost: "github.com",
+          owner: "acme",
+          name: "widgets",
+          repoPath: "acme/widgets",
+          repositoryKey,
+          number: 1,
+          loadOnMount: false,
+          reviewDraftMutation: true,
+          supportedReviewActions: ["comment"],
+          diffHeadSHA,
+          currentHeadSHA,
+        },
+        context: new Map<symbol, unknown>([[STORES_KEY, { diff: store, diffReviewDraft }]]),
+      });
+
+      await waitFor(() => expect(setContext).toHaveBeenLastCalledWith(expect.anything(), 1, true, reviewHead));
+      expect((screen.getByRole("button", { name: "Publish review" }) as HTMLButtonElement).disabled).toBe(behind);
+      expect(loadDiff).not.toHaveBeenCalled();
+      const reload = screen.queryByRole("button", { name: "Reload" });
+      expect(reload !== null).toBe(behind);
+      if (reload !== null) await fireEvent.click(reload);
+      expect(retryDiff).toHaveBeenCalledTimes(behind ? 1 : 0);
+    },
+  );
 
   it("uses the workspace file list for keyboard navigation", async () => {
     const requestScrollToFile = vi.fn();

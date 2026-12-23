@@ -6782,6 +6782,27 @@ describe("PullDetail saves with a draft from another tab", () => {
     expect(readPRDraft(key)?.replace("\n", " ")).toBe(joined.replace("\n", " "));
   });
 
+  it.each([
+    ["title", "body", ".title-edit-input", ".body-edit-textarea"],
+    ["body", "title", ".body-edit-textarea", ".title-edit-input"],
+  ] as const)(
+    "keeps the %s editor closed after success while typing in the %s",
+    async (field, other, closed, typed) => {
+      const { container, key, editor, save, succeed } = editPR(field);
+      await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(editor(), { target: { value: "Mine" } });
+      writePRDraft(key, "Theirs");
+      await save();
+      succeed();
+      await waitFor(() => expect(editor()).toBeNull());
+
+      await fireEvent.click(container.querySelector(`.edit-${other}-btn`)!);
+      await fireEvent.input(container.querySelector(typed)!, { target: { value: "Unrelated" } });
+
+      expect(container.querySelector(closed)).toBeNull();
+    },
+  );
+
   it.each(["title", "body"] as const)(
     "waits for a pending %s save before reopening both edits on failure",
     async (field) => {

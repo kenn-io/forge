@@ -882,25 +882,34 @@
     labelCatalog = [];
   });
 
-  // Reopen the editors for unsent title and body edits when a PR is selected
-  // or its repository key resolves after load.
+  // Reopen each editor for its unsent edit when a PR is selected, its repository
+  // key resolves after load, or its stored draft changes.
+  const titleDraftKey = $derived(prDraftKey(mutationRef, number, "title"));
+  const bodyDraftKey = $derived(prDraftKey(mutationRef, number, "body"));
+  const storedTitle = $derived(readTitleDraft(titleDraftKey));
+  const storedBody = $derived(readPRDraft(bodyDraftKey));
+
   $effect(() => {
-    const titleKey = prDraftKey(mutationRef, number, "title");
-    const bodyKey = prDraftKey(mutationRef, number, "body");
-    const storedTitle = readTitleDraft(titleKey);
-    const storedBody = readPRDraft(bodyKey);
+    const key = titleDraftKey;
+    const stored = storedTitle;
     untrack(() => {
-      if (!editingTitle && storedTitle !== undefined && !isSendingPRDraft(titleKey)) {
-        titleDraft = storedTitle;
+      if (!editingTitle && stored !== undefined && !isSendingPRDraft(key)) {
+        titleDraft = stored;
         editingTitle = true;
-      }
-      if (!editingBody && storedBody !== undefined && !isSendingPRDraft(bodyKey)) {
-        bodyDraft = storedBody;
-        editingBody = true;
       }
     });
   });
 
+  $effect(() => {
+    const key = bodyDraftKey;
+    const stored = storedBody;
+    untrack(() => {
+      if (!editingBody && stored !== undefined && !isSendingPRDraft(key)) {
+        bodyDraft = stored;
+        editingBody = true;
+      }
+    });
+  });
 
   let copiedBranch = $state<string | null>(null);
   let branchCopyExecution: AppExecution<void, never> | undefined;

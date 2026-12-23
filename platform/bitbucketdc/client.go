@@ -85,6 +85,10 @@ type HTTPError struct {
 
 func (e *HTTPError) Error() string { return e.Status }
 
+func (e *HTTPError) ErrorWithBody() error {
+	return fmt.Errorf("%s, body: %s", e.Status, e.Body)
+}
+
 func request[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
 	var result T
 	var data []byte

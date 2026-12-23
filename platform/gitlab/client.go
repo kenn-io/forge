@@ -1086,19 +1086,23 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 		return &withCapability
 	}
 	code := platform.ErrCodeProviderContract
-	switch status := gitlab.StatusCode(err); {
-	case status >= http.StatusInternalServerError || platform.Unreachable(err):
+	if isTemporaryFailure(err) {
 		code = platform.ErrCodeTransient
-	case errors.Is(err, gitlab.ErrNotFound) || status == http.StatusNotFound:
+	} else if errors.Is(err, gitlab.ErrNotFound) {
 		code = platform.ErrCodeNotFound
-	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
-		code = platform.ErrCodeInvalidArgument
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		code = platform.ErrCodePermissionDenied
-	case status == http.StatusConflict:
-		code = platform.ErrCodeConflict
-	case status == http.StatusTooManyRequests:
-		code = platform.ErrCodeRateLimited
+	} else if gitlabErr, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
+		switch {
+		case gitlabErr.HasStatusCode(http.StatusBadRequest), gitlabErr.HasStatusCode(http.StatusUnprocessableEntity):
+			code = platform.ErrCodeInvalidArgument
+		case gitlabErr.HasStatusCode(http.StatusUnauthorized), gitlabErr.HasStatusCode(http.StatusForbidden):
+			code = platform.ErrCodePermissionDenied
+		case gitlabErr.HasStatusCode(http.StatusNotFound):
+			code = platform.ErrCodeNotFound
+		case gitlabErr.HasStatusCode(http.StatusConflict):
+			code = platform.ErrCodeConflict
+		case gitlabErr.HasStatusCode(http.StatusTooManyRequests):
+			code = platform.ErrCodeRateLimited
+		}
 	}
 	return &platform.Error{
 		Code:         code,
@@ -1107,6 +1111,10 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 		Capability:   capability,
 		Err:          err,
 	}
+}
+
+func isTemporaryFailure(err error) bool {
+	return gitlab.StatusCode(err) >= http.StatusInternalServerError || platform.Unreachable(err)
 }
 
 func mapSourceProjectLookupError(err error) error {

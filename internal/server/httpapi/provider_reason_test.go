@@ -80,6 +80,19 @@ func TestProviderActionProblem(t *testing.T) {
 	assert.Equal(t, stale.Error(), p.Details["providerError"])
 }
 
+func TestBitbucketCopyDetails(t *testing.T) {
+	for _, response := range []error{
+		&bitbucket.UnexpectedResponseStatusError{StatusCode: 403, Body: []byte(`{"error":{"message":"Sign in https://example.org/login"}}`)},
+		&bitbucketdc.HTTPError{StatusCode: 403, Body: []byte(`{"errors":[{"message":"Sign in https://example.org/login"}]}`)},
+	} {
+		err := &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindBitbucket, Err: response}
+		p := ProviderActionProblem(err, "bitbucket", "example.org", "the comment").(*ProblemError)
+		assert.Contains(t, p.Detail, "Sign in (link in Copy details)")
+		assert.NotContains(t, p.Detail, "https://example.org/login")
+		assert.Contains(t, p.Details["providerError"], "https://example.org/login")
+	}
+}
+
 func TestProviderRateLimitRefusals(t *testing.T) {
 	limited := &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindBitbucket, Err: &bitbucket.UnexpectedResponseStatusError{StatusCode: http.StatusTooManyRequests, Body: []byte("not JSON")}}
 	p := ProviderActionProblem(limited, "bitbucket", "bitbucket.org", "the approval").(*ProblemError)

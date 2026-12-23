@@ -15,7 +15,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
@@ -684,7 +683,7 @@ func (s *Handler) publishDiffReviewDraft(
 			body := ActionStatusBody{Status: "partially_published"}
 			if partialErr.Err != nil {
 				body.Reason = httpapi.ProviderActionProblem(partialErr.Err, provider, host, "part of the review").Error()
-				body.ProviderError = tokenauth.RedactKnownSecrets(partialErr.Err.Error())
+				body.ProviderError = httpapi.ProviderErrorDetails(partialErr.Err)
 			}
 			return &actionStatusOutput{Body: body}, nil
 		}
@@ -767,7 +766,10 @@ func diffReviewPartialPublishProblem(
 		return nil
 	}
 	platformErr, ok := errors.AsType[*platform.Error](err.Err)
-	if !ok || platformErr.Code != platform.ErrCodeStaleState {
+	if !ok {
+		return nil
+	}
+	if platformErr.Code != platform.ErrCodeStaleState {
 		return nil
 	}
 	mapped := httpapi.ProviderActionProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo), "the review")

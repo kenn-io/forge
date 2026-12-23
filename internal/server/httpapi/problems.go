@@ -577,8 +577,20 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 	if problem.Details == nil {
 		problem.Details = map[string]any{}
 	}
-	problem.Details["providerError"] = tokenauth.RedactKnownSecrets(err.Error())
+	problem.Details["providerError"] = ProviderErrorDetails(err)
 	return problem
+}
+
+// ProviderErrorDetails includes response bodies only for Copy details.
+func ProviderErrorDetails(err error) string {
+	detail := err.Error()
+	if response, ok := errors.AsType[interface {
+		error
+		ErrorWithBody() error
+	}](err); ok {
+		detail += "\n" + response.ErrorWithBody().Error()
+	}
+	return tokenauth.RedactKnownSecrets(detail)
 }
 
 func actionFailure(err error, label, action string) string {

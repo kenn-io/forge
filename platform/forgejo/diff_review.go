@@ -88,6 +88,10 @@ func (t *transport) ListMergeRequestReviewThreads(
 	}
 	threads := make([]platform.MergeRequestReviewThread, 0)
 	for _, review := range reviews {
+		// An unsent draft is visible to its author and to administrators only.
+		if review.State == forgejosdk.ReviewStatePending {
+			continue
+		}
 		comments, err := t.listPullReviewComments(ctx, ref, number, review.ID)
 		if err != nil {
 			return nil, err
@@ -126,11 +130,12 @@ func (t *transport) listAllPullReviews(
 		if err != nil {
 			return platform.Page[*forgejosdk.PullReview]{}, forgejoHTTPError(resp, err)
 		}
-		if resp == nil || resp.NextPage == 0 {
+		next := forgejoReviewPage(resp, page, len(reviews)).Next
+		if next == 0 {
 			return platform.Page[*forgejosdk.PullReview]{Items: reviews, Exhausted: true}, nil
 		}
 		return platform.Page[*forgejosdk.PullReview]{
-			Items: reviews, NextCursor: strconv.Itoa(resp.NextPage),
+			Items: reviews, NextCursor: strconv.Itoa(next),
 		}, nil
 	})
 }

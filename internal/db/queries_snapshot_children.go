@@ -302,6 +302,21 @@ func (d *DB) UpdateMergeRequestReviewDecisionSnapshot(
 		decision, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision)
 }
 
+// UpdateMergeRequestReviewersSnapshot writes the requested reviewers under the
+// parent snapshot revision guard.
+func (d *DB) UpdateMergeRequestReviewersSnapshot(
+	ctx context.Context,
+	mergeRequestID int64,
+	expectedRevision int64,
+	reviewers []string,
+) (bool, error) {
+	return d.updateApplied(ctx, "update merge-request reviewers", `
+		UPDATE forge_merge_requests
+		SET reviewers_json = ?
+		WHERE id = ? AND snapshot_revision = ?`,
+		marshalUserNamesJSON(reviewers), mergeRequestID, expectedRevision)
+}
+
 func (d *DB) ClearMRCISnapshot(
 	ctx context.Context,
 	mergeRequestID int64,

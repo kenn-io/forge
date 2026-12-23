@@ -38,6 +38,10 @@ func (t *transport) listMergeRequestReviewThreads(
 	}
 	threads := make([]platform.MergeRequestReviewThread, 0)
 	for _, review := range reviews {
+		// An unsent draft is visible to its author and to administrators only.
+		if review.State == giteasdk.ReviewStatePending {
+			continue
+		}
 		comments, err := t.listPullReviewComments(ctx, ref, number, review.ID)
 		if err != nil {
 			return nil, err
@@ -79,11 +83,12 @@ func (t *transport) listAllPullReviews(
 		if err != nil {
 			return platform.Page[*giteasdk.PullReview]{}, giteaHTTPError(resp, err)
 		}
-		if resp == nil || resp.NextPage == 0 {
+		next := giteaReviewPage(resp, page, len(reviews)).Next
+		if next == 0 {
 			return platform.Page[*giteasdk.PullReview]{Items: reviews, Exhausted: true}, nil
 		}
 		return platform.Page[*giteasdk.PullReview]{
-			Items: reviews, NextCursor: strconv.Itoa(resp.NextPage),
+			Items: reviews, NextCursor: strconv.Itoa(next),
 		}, nil
 	})
 }

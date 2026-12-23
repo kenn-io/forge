@@ -60,6 +60,9 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 				assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
 					"id": 100, "state": "COMMENT", "submitted_at": created.Add(time.Minute).Format(time.RFC3339),
 					"user": map[string]any{"login": "reviewer-two"},
+				}, {
+					"id": 103, "state": "PENDING", "submitted_at": created.Add(time.Minute).Format(time.RFC3339),
+					"user": map[string]any{"login": "reviewer-three"},
 				}}))
 			default:
 				http.Error(w, "unexpected review page", http.StatusBadRequest)
@@ -81,6 +84,11 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 					"created_at": created.Add(2 * time.Minute).Format(time.RFC3339), "updated_at": created.Add(3 * time.Minute).Format(time.RFC3339),
 				},
 			}))
+		case "/api/v1/repos/acme/widgets/pulls/42/reviews/103/comments":
+			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 301, "body": "unsent draft", "user": map[string]any{"login": "reviewer-three"},
+				"path": "src/main.go", "commit_id": "head-sha", "position": 7,
+			}}))
 		case "/api/v1/repos/acme/widgets/pulls/42/reviews/100/comments":
 			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
 				"id": 201, "body": "resolved old-side note",

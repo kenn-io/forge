@@ -167,6 +167,16 @@ func TestListMergeRequestReviewThreadsReadsForgejoReviewComments(t *testing.T) {
 				"state":        "COMMENT",
 				"submitted_at": created.Format(time.RFC3339),
 				"user":         map[string]any{"login": "reviewer"},
+			}, {
+				"id":           103,
+				"state":        "PENDING",
+				"submitted_at": created.Format(time.RFC3339),
+				"user":         map[string]any{"login": "drafter"},
+			}}))
+		case "/api/v1/repos/acme/widgets/pulls/42/reviews/103/comments":
+			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 301, "body": "unsent draft", "user": map[string]any{"login": "drafter"},
+				"path": "src/main.go", "commit_id": "head-sha", "position": 7,
 			}}))
 		case "/api/v1/repos/acme/widgets/pulls/42/reviews/99/comments":
 			assert.Equal(http.MethodGet, r.Method)

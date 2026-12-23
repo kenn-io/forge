@@ -200,11 +200,22 @@ func (p *Provider) ListMergeRequestEvents(
 	ref platform.RepoRef,
 	number int,
 ) ([]platform.MergeRequestEvent, error) {
+	events, _, err := p.MergeRequestEventsAndReviewers(ctx, ref, number)
+	return events, err
+}
+
+// MergeRequestEventsAndReviewers also returns the requested reviewers found in
+// the review rows it reads.
+func (p *Provider) MergeRequestEventsAndReviewers(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) ([]platform.MergeRequestEvent, []string, error) {
 	comments, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]CommentDTO, Page, error) {
 		return p.transport.ListPullRequestComments(ctx, ref, number, opts)
 	})
 	if err != nil {
-		return nil, p.repositoryFeatureError(
+		return nil, nil, p.repositoryFeatureError(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
@@ -212,7 +223,7 @@ func (p *Provider) ListMergeRequestEvents(
 		return p.transport.ListPullRequestReviews(ctx, ref, number, opts)
 	})
 	if err != nil {
-		return nil, p.repositoryFeatureError(
+		return nil, nil, p.repositoryFeatureError(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
@@ -220,7 +231,7 @@ func (p *Provider) ListMergeRequestEvents(
 		return p.transport.ListPullRequestCommits(ctx, ref, number, opts)
 	})
 	if err != nil {
-		return nil, p.repositoryFeatureError(
+		return nil, nil, p.repositoryFeatureError(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
@@ -229,10 +240,10 @@ func (p *Provider) ListMergeRequestEvents(
 		ctx, ref, number, platform.RepositoryFeatureMergeRequests,
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	events = append(events, NormalizeMergeRequestTimelineEvents(p.kind, ref, number, timeline)...)
-	return events, nil
+	return events, requestedReviewerNames(reviews), nil
 }
 
 func (p *Provider) ListOpenIssues(
@@ -911,6 +922,12 @@ func (p *Provider) currentRequestedReviewers(
 	if err != nil {
 		return nil, p.mapError(err)
 	}
+	return requestedReviewerNames(reviews), nil
+}
+
+// requestedReviewerNames never returns nil: the review rows cover every request.
+// Team requests carry no user and are left out, as Gitea's user list does.
+func requestedReviewerNames(reviews []ReviewDTO) []string {
 	seen := make(map[string]bool)
 	requested := make([]string, 0, len(reviews))
 	for _, review := range reviews {
@@ -923,7 +940,7 @@ func (p *Provider) currentRequestedReviewers(
 		seen[review.User.UserName] = true
 		requested = append(requested, review.User.UserName)
 	}
-	return requested, nil
+	return requested
 }
 
 func (p *Provider) reviewRequestTransport() (ReviewRequestTransport, error) {

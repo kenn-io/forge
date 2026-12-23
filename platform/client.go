@@ -87,6 +87,16 @@ type MergeRequestReader interface {
 	) ([]MergeRequestEvent, error)
 }
 
+// MergeRequestReviewerEventReader is for providers whose MergeRequest leaves
+// requested reviewers unknown but whose events read reveals them.
+type MergeRequestReviewerEventReader interface {
+	ListMergeRequestEventsWithReviewers(
+		ctx context.Context,
+		ref RepoRef,
+		number int,
+	) (events []MergeRequestEvent, requestedReviewers []string, err error)
+}
+
 type MergeRequestViewerResolver interface {
 	ViewerAuthoredMergeRequest(ctx context.Context, mr MergeRequest) (bool, error)
 	// MergeRequestAuthoredBy compares the author with a viewer returned by AuthenticatedUser.

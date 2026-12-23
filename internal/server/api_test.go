@@ -2668,7 +2668,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	}
 	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
 	ctx := t.Context()
-	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: errors.New("approval failed")}
+	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: errors.New("approval failed: glpat-synthetic123")}
 	provider.ReviewThreadsErr = errors.New("transient review thread refresh failure")
 
 	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
@@ -2711,7 +2711,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	require.Equal("partially_published", publishStatus.Status)
-	require.Equal("approval failed", publishStatus.Reason)
+	require.Equal("approval failed: [REDACTED]", publishStatus.Reason)
 	require.Len(provider.PublishedReviews, 1)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)

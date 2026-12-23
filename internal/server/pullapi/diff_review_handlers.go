@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
@@ -680,7 +681,7 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			body := ActionStatusBody{Status: "partially_published"}
 			if partialErr.Err != nil {
-				body.Reason = partialErr.Err.Error()
+				body.Reason = tokenauth.RedactKnownSecrets(partialErr.Err.Error())
 			}
 			return &actionStatusOutput{Body: body}, nil
 		}

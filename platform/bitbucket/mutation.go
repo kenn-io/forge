@@ -199,7 +199,7 @@ func (c *Client) ApproveMergeRequest(ctx context.Context, ref platform.RepoRef, 
 	}
 	approval, err := decode[participant](api.Repositories.PullRequests.Approve(opts))
 	if err != nil {
-		return platform.MergeRequestEvent{}, classify(err)
+		return platform.MergeRequestEvent{}, err
 	}
 	if expectedSHA != "" {
 		if err := c.checkHead(ctx, ref, number, expectedSHA); err != nil {

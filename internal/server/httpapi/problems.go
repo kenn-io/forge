@@ -592,11 +592,6 @@ func ProviderCallProblemWithDetail(
 	if errors.Is(err, platform.ErrSyncDisabled) {
 		return ServiceUnavailable(err.Error())
 	}
-	if _, ok := errors.AsType[*platform.Error](err); ok {
-		if mapped := MapPlatformError(err); mapped != nil {
-			return mapped
-		}
-	}
 	if detail == "" {
 		detail = err.Error()
 	} else if reason := err.Error(); !strings.Contains(detail, reason) {
@@ -607,6 +602,11 @@ func ProviderCallProblemWithDetail(
 			return BadRequest(CodeMissingCredential, detail, platformErrorDetails(provider, host))
 		}
 		return BadRequest(CodeBadRequest, detail, nil)
+	}
+	if _, ok := errors.AsType[*platform.Error](err); ok {
+		if mapped := MapPlatformError(err); mapped != nil {
+			return mapped
+		}
 	}
 	return Upstream(detail, provider, host)
 }

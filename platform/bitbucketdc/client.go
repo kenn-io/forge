@@ -103,8 +103,15 @@ func request[T any](ctx context.Context, c *Client, method, path string, body an
 		var code platform.PlatformErrorCode
 		status := resp.Status
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		if reason := strings.TrimSpace(string(body)); reason != "" {
-			status += ": " + reason
+		var payload struct {
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		if json.Unmarshal(body, &payload) == nil && len(payload.Errors) > 0 {
+			if message := []rune(strings.TrimSpace(payload.Errors[0].Message)); len(message) > 0 {
+				status += ": " + string(message[:min(len(message), 512)])
+			}
 		}
 		switch resp.StatusCode {
 		case http.StatusBadRequest:

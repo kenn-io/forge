@@ -1,3 +1,4 @@
+import { isBitbucketCloud } from "../../utils/bot-author.js";
 import { visitSetting } from "../../stores/visit-setting.js";
 import type { PREvent } from "../../api/types.js";
 
@@ -99,7 +100,7 @@ export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
   timelineFilterSetting.set(filter);
 }
 
-export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState, provider?: string): PREvent[] {
+export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState, provider?: string, host?: string): PREvent[] {
   const threadRoots = new Map<string, PREvent>();
   for (const event of events) {
     const threadID = timelineThreadID(event);
@@ -114,7 +115,7 @@ export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState,
 
   return events.filter((event) => {
     const threadID = timelineThreadID(event);
-    if (filter.hideBots && provider !== "bitbucket" && isBotAuthor(event.Author)) return false;
+    if (filter.hideBots && !isBitbucketCloud(provider, host) && isBotAuthor(event.Author)) return false;
     if (!filter.showReplies && threadID && threadRoots.get(threadID)?.ID !== event.ID) {
       return false;
     }

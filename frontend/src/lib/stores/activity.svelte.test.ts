@@ -4143,7 +4143,18 @@ describe("activity store author candidates", () => {
     s.setBots("exclude");
     const subject = itemActivity(1);
     subject.repo.provider = "bitbucket";
+    subject.repo.platform_host = "bitbucket.org";
     subject.item_author = "Jane Talbot";
+    expect(activitySubjectVisible(s, subject)).toBe(true);
+
+  });
+  it("includes Bitbucket Data Center logins when requiring bots", () => {
+    const s = makeStore();
+    s.setBots("require");
+    const subject = itemActivity(1);
+    subject.repo.provider = "bitbucket";
+    subject.repo.platform_host = "code.example.com";
+    subject.item_author = "build-bot";
     expect(activitySubjectVisible(s, subject)).toBe(true);
   });
 

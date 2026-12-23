@@ -8,3 +8,7 @@ export function isBotAuthor(login: string, provider: string | undefined): boolea
   if (provider === "gitlab") return GITLAB_RESOURCE_BOT_USERNAME.test(author);
   return false;
 }
+
+export function isBitbucketCloud(provider?: string, host?: string): boolean {
+  return provider === "bitbucket" && host === "bitbucket.org";
+}

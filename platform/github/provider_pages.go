@@ -561,8 +561,8 @@ func ArchiveDestination(ref platform.RepoRef, repositoryURL string) *platform.Re
 			continue
 		}
 		destination := ref
-		destination.Owner = strings.ToLower(parts[i+1])
-		destination.Name = strings.ToLower(parts[i+2])
+		destination.Owner = parts[i+1]
+		destination.Name = parts[i+2]
 		destination.RepoPath = destination.Owner + "/" + destination.Name
 		destination.Key = platform.RepositoryKey{}
 		destination.WebURL = ""

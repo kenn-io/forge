@@ -344,24 +344,13 @@ func NormalizeTimelineEvent(
 		}
 		return &normalized
 	case "cross_referenced":
-		metadata, _ := json.Marshal(crossReferenceMetadata{
-			SourceType:        event.SourceType,
-			SourceOwner:       event.SourceOwner,
-			SourceRepo:        event.SourceRepo,
-			SourceRepoID:      event.SourceRepoID,
-			SourceNumber:      event.SourceNumber,
-			SourceTitle:       event.SourceTitle,
-			SourceURL:         event.SourceURL,
-			IsCrossRepository: event.IsCrossRepository,
-			WillCloseTarget:   event.WillCloseTarget,
-		})
 		return &platform.MergeRequestEvent{
 			Repo:               repo,
 			MergeRequestNumber: mrNumber,
 			EventType:          "cross_referenced",
 			Author:             event.Actor,
 			Summary:            fmt.Sprintf("Referenced from %s/%s#%d", event.SourceOwner, event.SourceRepo, event.SourceNumber),
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       CrossReferenceMetadataJSON(event),
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
@@ -461,24 +450,13 @@ func NormalizeIssueTimelineEvent(
 			DedupeKey:    timelineDedupeKey(event),
 		}
 	case "cross_referenced":
-		metadata, _ := json.Marshal(crossReferenceMetadata{
-			SourceType:        event.SourceType,
-			SourceOwner:       event.SourceOwner,
-			SourceRepo:        event.SourceRepo,
-			SourceRepoID:      event.SourceRepoID,
-			SourceNumber:      event.SourceNumber,
-			SourceTitle:       event.SourceTitle,
-			SourceURL:         event.SourceURL,
-			IsCrossRepository: event.IsCrossRepository,
-			WillCloseTarget:   event.WillCloseTarget,
-		})
 		return &platform.IssueEvent{
 			Repo:         repo,
 			IssueNumber:  issueNumber,
 			EventType:    "cross_referenced",
 			Author:       event.Actor,
 			Summary:      fmt.Sprintf("Referenced from %s/%s#%d", event.SourceOwner, event.SourceRepo, event.SourceNumber),
-			MetadataJSON: string(metadata),
+			MetadataJSON: CrossReferenceMetadataJSON(event),
 			CreatedAt:    event.CreatedAt,
 			DedupeKey:    timelineDedupeKey(event),
 		}
@@ -558,6 +536,21 @@ type forcePushMetadata struct {
 
 type commentDeletedMetadata struct {
 	DeletedCommentAuthor string `json:"deleted_comment_author"`
+}
+
+func CrossReferenceMetadataJSON(event PullRequestTimelineEvent) string {
+	metadata, _ := json.Marshal(crossReferenceMetadata{
+		SourceType:        event.SourceType,
+		SourceOwner:       event.SourceOwner,
+		SourceRepo:        event.SourceRepo,
+		SourceRepoID:      event.SourceRepoID,
+		SourceNumber:      event.SourceNumber,
+		SourceTitle:       event.SourceTitle,
+		SourceURL:         event.SourceURL,
+		IsCrossRepository: event.IsCrossRepository,
+		WillCloseTarget:   event.WillCloseTarget,
+	})
+	return string(metadata)
 }
 
 type crossReferenceMetadata struct {

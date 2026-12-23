@@ -76,6 +76,9 @@ func (s *Syncer) fetchIssueDetail(
 		if outcomeErr := provider.IssueLookupOutcomeError(
 			ctx, platformRepoRef(repo), number, ghIssue, err,
 		); outcomeErr != nil {
+			if existing != nil && existing.State == "closed" && lookupDestination(outcomeErr) != nil {
+				return calls, nil
+			}
 			return calls, fmt.Errorf("get issue #%d: %w", number, outcomeErr)
 		}
 		if outcomeErr := provider.IssuePullRequestOutcomeError(

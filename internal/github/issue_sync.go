@@ -2,12 +2,12 @@ package github
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -411,7 +411,18 @@ func (s *Syncer) fetchAndUpdateClosedIssue(
 	// surface typed outcomes instead of generic upstream failures.
 	if outcomeErr := s.issueOnlyFetchOutcomeError(ctx, repo, number, ghIssue, err); outcomeErr != nil {
 		if errors.Is(outcomeErr, platform.ErrNotFound) {
-			return s.tombstoneRemovedIssue(ctx, repo, repoID, number, lookupDestination(outcomeErr), ghIssue)
+			destination := lookupDestination(outcomeErr)
+			if destination != nil {
+				// A repository rename also redirects the issue lookup.
+				current, _, err := s.syncRepoIdentity(ctx, repo)
+				if err != nil {
+					return fmt.Errorf("verify source repository for issue #%d: %w", number, err)
+				}
+				if strings.EqualFold(current.Owner, destination.Owner) && strings.EqualFold(current.Name, destination.Name) {
+					return fmt.Errorf("get closed issue #%d: %w", number, outcomeErr)
+				}
+			}
+			return s.tombstoneRemovedIssue(ctx, repo, repoID, number, destination, ghIssue)
 		}
 		return fmt.Errorf("get closed issue #%d: %w", number, outcomeErr)
 	}
@@ -466,17 +477,14 @@ func (s *Syncer) tombstoneRemovedIssue(
 	log := slog.With("repo", repo.Owner+"/"+repo.Name, "number", number)
 	if destination != nil {
 		summary := fmt.Sprintf("%s/%s#%d", destination.Owner, destination.Name, issue.GetNumber())
-		metadata, err := json.Marshal(map[string]any{
-			"source_type": "Issue", "source_owner": destination.Owner, "source_repo": destination.Name,
-			"source_number": issue.GetNumber(), "source_url": issue.GetHTMLURL(),
+		metadata := platformgithub.CrossReferenceMetadataJSON(platformgithub.PullRequestTimelineEvent{
+			SourceType: "Issue", SourceOwner: destination.Owner, SourceRepo: destination.Name,
+			SourceNumber: issue.GetNumber(), SourceURL: issue.GetHTMLURL(), IsCrossRepository: true,
 		})
-		if err != nil {
-			return fmt.Errorf("encode transfer destination for issue #%d: %w", number, err)
-		}
 		// Write the link first so a failed write leaves the issue open for retry.
 		if err := s.db.UpsertIssueEvents(ctx, []db.IssueEvent{{
 			IssueID: existing.ID, EventType: "transferred", Summary: summary,
-			MetadataJSON: string(metadata), CreatedAt: now, DedupeKey: "transferred:" + issue.GetHTMLURL(),
+			MetadataJSON: metadata, CreatedAt: now, DedupeKey: "transferred:" + issue.GetHTMLURL(),
 		}}); err != nil {
 			return fmt.Errorf("record transfer of issue #%d: %w", number, err)
 		}

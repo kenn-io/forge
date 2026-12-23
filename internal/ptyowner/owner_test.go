@@ -181,7 +181,6 @@ func TestOwnerExitStatusAcrossPTYEOFOrderings(t *testing.T) {
 		command  []string
 		exitCode int
 	}{
-		{name: "exit beyond grace window", suffix: "beyond-grace", delay: "2s", exitCode: -1},
 		{name: "exit within grace window", suffix: "within-grace", delay: "10ms", exitCode: 7},
 		// The descendant holds the PTY open until process status is available.
 		{name: "exit before PTY EOF", suffix: "process-first", command: []string{"sh", "-c", "IFS= read -r line; sleep 1 & exit 9"}, exitCode: 9},

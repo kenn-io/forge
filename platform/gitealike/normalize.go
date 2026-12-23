@@ -1,6 +1,7 @@
 package gitealike
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"net/url"
@@ -286,13 +287,20 @@ func NormalizeMergeRequestEvents(
 		})
 	}
 	for _, commit := range commits {
+		metadataJSON := ""
+		if commit.AuthorLogin != "" {
+			// The server does not say whether the account belongs to a bot.
+			metadataJSON = `{"actor_account_type":"unknown"}`
+		}
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,
 			PlatformExternalID: commit.SHA,
 			MergeRequestNumber: number,
 			EventType:          "commit",
-			Author:             commit.AuthorName,
-			Summary:            commit.Message,
+			Author:             cmp.Or(commit.AuthorLogin, commit.AuthorName),
+			Summary:            commit.SHA,
+			Body:               commit.Message,
+			MetadataJSON:       metadataJSON,
 			CreatedAt:          commit.Created.UTC(),
 			DedupeKey:          NoteDedupeKey(kind, repo.Host, repo.RepoPath, "mr", number, "commit", commit.SHA),
 		})

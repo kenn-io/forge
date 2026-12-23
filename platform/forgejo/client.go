@@ -172,6 +172,16 @@ func (c *Client) AuthenticatedUser(
 	return c.provider.AuthenticatedUser(ctx, ref)
 }
 
+// ListMergeRequestEventsWithReviewers supplies the requested reviewers that the
+// SDK's pull request leaves out.
+func (c *Client) ListMergeRequestEventsWithReviewers(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) ([]platform.MergeRequestEvent, []string, error) {
+	return c.MergeRequestEventsAndReviewers(ctx, ref, number)
+}
+
 type transport struct {
 	api                *forgejosdk.Client
 	httpClient         *http.Client
@@ -233,7 +243,8 @@ func (t *rateTrackingTransport) RoundTrip(req *http.Request) (*http.Response, er
 }
 
 var (
-	_ platform.AuthenticatedUserResolver      = (*Client)(nil)
-	_ platform.DiffReviewDraftMutator         = (*Client)(nil)
-	_ platform.MergeRequestReviewThreadReader = (*Client)(nil)
+	_ platform.AuthenticatedUserResolver       = (*Client)(nil)
+	_ platform.DiffReviewDraftMutator          = (*Client)(nil)
+	_ platform.MergeRequestReviewerEventReader = (*Client)(nil)
+	_ platform.MergeRequestReviewThreadReader  = (*Client)(nil)
 )

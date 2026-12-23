@@ -1343,6 +1343,7 @@ type Config struct {
 	// upgradedRelay records that load converted a single [relay] table into
 	// [[relay]], so startup saves the file once.
 	upgradedRelay bool
+	upgradedNomic bool
 }
 
 // API configures the HTTP API surface.
@@ -4440,8 +4441,44 @@ func (c *Config) Save(path string) error {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
-	if err := cfg.restoreRuntimeFileValues(path); err != nil {
+	after, err := cfg.fileForm(path)
+	if err != nil {
 		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(data) != 0 {
+		data, err = editConfig(path, data, after, cfg.RuntimeOverrides())
+		if err != nil {
+			return fmt.Errorf("editing config: %w", err)
+		}
+	} else {
+		data, err = encodeConfig(after)
+		if err != nil {
+			return err
+		}
+	}
+	file, err := createConfigReplacement(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Abort() }()
+	if _, err := file.Write(data); err != nil {
+		return fmt.Errorf("writing config: %w", err)
+	}
+	// ErrPublished means the new config is already in place and only a
+	// later directory fsync failed; callers must not roll back.
+	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
+		return fmt.Errorf("renaming temp config: %w", err)
+	}
+	return nil
+}
+
+func (cfg *Config) fileForm(path string) (configFile, error) {
+	if err := cfg.restoreRuntimeFileValues(path); err != nil {
+		return configFile{}, err
 	}
 	f := configFile{
 		AirplaneMode:                cfg.AirplaneMode,
@@ -4511,20 +4548,7 @@ func (c *Config) Save(path string) error {
 		f.IssueWorkspaceBranchStyle = cfg.IssueWorkspaceBranchStyle
 	}
 
-	file, err := createConfigReplacement(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Abort() }()
-	if err := toml.NewEncoder(file).Encode(f); err != nil {
-		return fmt.Errorf("encoding config: %w", err)
-	}
-	// ErrPublished means the new config is already in place and only a
-	// later directory fsync failed; callers must not roll back.
-	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
-		return fmt.Errorf("renaming temp config: %w", err)
-	}
-	return nil
+	return f, nil
 }
 
 func (c *Config) copyForSave() Config {

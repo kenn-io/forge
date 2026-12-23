@@ -50,27 +50,28 @@ func (s *staticPullCandidateSource) ListOpenPullCandidates(
 func setupMonitorRepo(t *testing.T) string {
 	t.Helper()
 	dir := gitfixture.ScratchDir(t)
-	remote := filepath.Join(dir, "remote.git")
-	work := filepath.Join(dir, "work")
+	copyPushedRepository(t, dir)
+	return filepath.Join(dir, "work")
+}
 
-	runWorkspaceTestGit(
-		t, dir, "init", "--bare", "--initial-branch=main", remote,
-	)
+// copyPushedRepository puts remote.git and work, a clone of it with one pushed
+// commit on main, in dir.
+func copyPushedRepository(t *testing.T, dir string) {
+	t.Helper()
+	gitfixture.Copy(t, dir, "pushed", func(dir string) { buildPushedRepository(t, dir) })
+}
+
+func buildPushedRepository(t *testing.T, dir string) {
+	t.Helper()
+	remote, work := filepath.Join(dir, "remote.git"), filepath.Join(dir, "work")
+	runWorkspaceTestGit(t, dir, "init", "--bare", "--initial-branch=main", remote)
 	runWorkspaceTestGit(t, dir, "clone", remote, work)
-	runWorkspaceTestGit(
-		t, work, "config", "user.email", "test@test.com",
-	)
-	runWorkspaceTestGit(
-		t, work, "config", "user.name", "Test",
-	)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
-	))
+	runWorkspaceTestGit(t, work, "config", "user.email", "test@test.com")
+	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
+	require.NoError(t, os.WriteFile(filepath.Join(work, "base.txt"), []byte("base\n"), 0o644))
 	runWorkspaceTestGit(t, work, "add", ".")
 	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
 	runWorkspaceTestGit(t, work, "push", "origin", "main")
-
-	return work
 }
 
 func insertMonitorWorkspace(

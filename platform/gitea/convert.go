@@ -167,6 +167,7 @@ func convertRelease(release *giteasdk.Release) gitealike.ReleaseDTO {
 		Title:       release.Title,
 		HTMLURL:     release.HTMLURL,
 		Target:      release.Target,
+		Draft:       release.IsDraft,
 		Prerelease:  release.IsPrerelease,
 		PublishedAt: nonZeroTimePtr(release.PublishedAt),
 		CreatedAt:   release.CreatedAt,
@@ -237,6 +238,9 @@ func convertCommit(commit *giteasdk.Commit) gitealike.CommitDTO {
 	}
 	out := convertCommitMeta(commit.CommitMeta)
 	out.URL = commit.HTMLURL
+	if commit.Author != nil {
+		out.AuthorLogin = commit.Author.UserName
+	}
 	if commit.RepoCommit != nil {
 		out.Message = commit.RepoCommit.Message
 		if commit.RepoCommit.Author != nil {

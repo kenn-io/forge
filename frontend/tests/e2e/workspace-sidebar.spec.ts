@@ -2778,6 +2778,9 @@ test.describe("terminal state icons", () => {
     // The workspace shell beneath the modal is inert and unreachable.
     await expect(page.locator(".terminal-view")).toHaveAttribute("inert", "");
 
+    // The commit check disables Force delete until it finishes; Tab skips disabled buttons.
+    await expect(force).toBeEnabled();
+
     // Tab cycles within the dialog (Cancel -> Force delete -> Cancel).
     await page.keyboard.press("Tab");
     await expect(force).toBeFocused();

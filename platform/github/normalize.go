@@ -34,7 +34,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 		Number:             ghPR.GetNumber(),
 		URL:                ghPR.GetHTMLURL(),
 		Title:              ghPR.GetTitle(),
-		Author:             loginOrEmpty(ghPR.GetUser()),
+		Author:             ActorLogin(ghPR.GetUser()),
 		AuthorAccountType:  pullAuthorAccountType(ghPR.GetUser().GetType()),
 		AuthorAssociation:  ghPR.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		AuthorDisplayName:  nameOrEmpty(ghPR.GetUser()),
@@ -51,7 +51,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 		CommentCount:       ghPR.GetComments(),
 		MergeableState:     ghPR.GetMergeableState(),
 		AutoMergeEnabled:   ghPR.AutoMerge != nil,
-		AutoMergeEnabledBy: loginOrEmpty(ghPR.AutoMerge.GetEnabledBy()),
+		AutoMergeEnabledBy: ActorLogin(ghPR.AutoMerge.GetEnabledBy()),
 	}
 	if ghPR.GetMerged() {
 		mr.State = "merged"
@@ -67,7 +67,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 		t := ghPR.MergedAt.Time
 		mr.MergedAt = &t
 	}
-	mr.MergedBy = loginOrEmpty(ghPR.GetMergedBy())
+	mr.MergedBy = ActorLogin(ghPR.GetMergedBy())
 	if ghPR.ClosedAt != nil {
 		t := ghPR.ClosedAt.Time
 		mr.ClosedAt = &t
@@ -126,7 +126,7 @@ func NormalizeIssue(repo platform.RepoRef, ghIssue *gh.Issue) (platform.Issue, e
 		Number:             ghIssue.GetNumber(),
 		URL:                ghIssue.GetHTMLURL(),
 		Title:              ghIssue.GetTitle(),
-		Author:             loginOrEmpty(ghIssue.GetUser()),
+		Author:             ActorLogin(ghIssue.GetUser()),
 		AuthorAssociation:  ghIssue.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		State:              ghIssue.GetState(),
 		Body:               ghIssue.GetBody(),
@@ -167,14 +167,20 @@ func NormalizeReviewEvent(
 	mrNumber int,
 	r *gh.PullRequestReview,
 ) platform.MergeRequestEvent {
+	// GraphQL can report a review without its numeric ID. The node ID keeps
+	// such reviews apart until a read that has the number renames the key.
+	dedupeKey := fmt.Sprintf("review-%d", r.GetID())
+	if r.GetID() == 0 && r.GetNodeID() != "" {
+		dedupeKey = "review-" + r.GetNodeID()
+	}
 	event := platform.MergeRequestEvent{
 		Repo:               repo,
 		PlatformID:         r.GetID(),
 		PlatformExternalID: r.GetNodeID(),
 		MergeRequestNumber: mrNumber,
 		EventType:          "review",
-		DedupeKey:          fmt.Sprintf("review-%d", r.GetID()),
-		Author:             loginOrEmpty(r.GetUser()),
+		DedupeKey:          dedupeKey,
+		Author:             ActorLogin(r.GetUser()),
 		AuthorAssociation:  r.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Body:               r.GetBody(),
 		Summary:            r.GetState(),
@@ -199,7 +205,7 @@ func NormalizeReviewCommentEvent(
 		MergeRequestNumber: mrNumber,
 		EventType:          "review_comment",
 		DedupeKey:          fmt.Sprintf("review_comment:%d", c.GetID()),
-		Author:             loginOrEmpty(c.GetUser()),
+		Author:             ActorLogin(c.GetUser()),
 		AuthorAssociation:  c.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Body:               c.GetBody(),
 		DirectURL:          c.GetHTMLURL(),
@@ -216,7 +222,9 @@ type commitEventMetadata struct {
 }
 
 func commitIdentity(user *gh.User, signature *gh.CommitAuthor) string {
-	if login := loginOrEmpty(user); login != "" {
+	// GraphQL reports only the Git signature of a bot's commit. Copilot commits
+	// under the name "Copilot", so the login stays as REST wrote it.
+	if login := user.GetLogin(); login != "" {
 		return login
 	}
 	if signature != nil {
@@ -246,11 +254,11 @@ func NormalizeCommitEvent(
 	author := commitIdentity(c.GetAuthor(), authorSignature)
 	actor := commitIdentity(c.GetCommitter(), committerSignature)
 	actorType := ""
-	if loginOrEmpty(c.GetCommitter()) != "" {
+	if c.GetCommitter().GetLogin() != "" {
 		actorType = c.GetCommitter().GetType()
 	} else if actor == "" {
 		actor = author
-		if loginOrEmpty(c.GetAuthor()) != "" {
+		if c.GetAuthor().GetLogin() != "" {
 			actorType = c.GetAuthor().GetType()
 		}
 	}
@@ -627,7 +635,7 @@ func normalizeCIChecks(
 				Repo:       repo,
 				PlatformID: r.GetID(),
 				Name:       r.GetName(),
-				Status:     r.GetStatus(),
+				Status:     statusWithVerdict(r.GetStatus(), r.GetConclusion()),
 				Conclusion: r.GetConclusion(),
 				URL:        r.GetHTMLURL(),
 				App:        appName(r),
@@ -728,7 +736,7 @@ func normalizeIssueCommentBase(repo platform.RepoRef, c *gh.IssueComment) platfo
 		PlatformID:         c.GetID(),
 		PlatformExternalID: c.GetNodeID(),
 		EventType:          "issue_comment",
-		Author:             loginOrEmpty(c.GetUser()),
+		Author:             ActorLogin(c.GetUser()),
 		AuthorAssociation:  c.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Body:               c.GetBody(),
 		DirectURL:          c.GetHTMLURL(),
@@ -889,6 +897,15 @@ func timePtr(t time.Time) *time.Time {
 	return &t
 }
 
+// statusWithVerdict reports a completed check or run that has no conclusion as
+// still running, because nothing says yet whether it passed.
+func statusWithVerdict(status, conclusion string) string {
+	if status == "completed" && conclusion == "" {
+		return "in_progress"
+	}
+	return status
+}
+
 func repoStatusCheckState(s *gh.RepoStatus) string {
 	switch s.GetState() {
 	case "pending", "expected":
@@ -954,9 +971,18 @@ func appName(r *gh.CheckRun) string {
 	return ""
 }
 
-func loginOrEmpty(u *gh.User) string {
-	if u == nil {
-		return ""
+// ActorLogin returns the login Forge stores for a REST author or actor. REST
+// names both Copilot apps "Copilot" on some records and gives their "[bot]"
+// login on others, so the user ID decides which app it is. Do not use it for
+// assignees or requested reviewers, which Forge sends back to GitHub.
+func ActorLogin(u *gh.User) string {
+	if u.GetLogin() == "Copilot" && u.GetType() == "Bot" {
+		switch u.GetID() {
+		case 198982749:
+			return "copilot-swe-agent[bot]"
+		case 175728472:
+			return "copilot-pull-request-reviewer[bot]"
+		}
 	}
 	return u.GetLogin()
 }
@@ -966,7 +992,7 @@ func nameOrEmpty(u *gh.User) string {
 		return ""
 	}
 	if u.GetType() == "Bot" {
-		return u.GetLogin()
+		return ActorLogin(u)
 	}
 	return sanitizeDisplayName(u.GetName())
 }

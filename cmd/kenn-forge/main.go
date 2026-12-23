@@ -1576,7 +1576,7 @@ func fallbackGlobFromDB(
 		}
 		if dbPlatform != rawPlatform ||
 			!strings.EqualFold(dbHost, host) ||
-			!strings.EqualFold(r.Owner, raw.Owner) {
+			!ghclient.GlobOwnerMatches(rawPlatform, raw.Owner, r.Owner) {
 			continue
 		}
 		matched, _ := path.Match(

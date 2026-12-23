@@ -156,6 +156,23 @@ func TestCIChecksUseStatusInventory(t *testing.T) {
 	}
 }
 
+func TestCIChecksUseBuildKeyWithoutDisplayName(t *testing.T) {
+	c := client(t, func(*http.Request) (int, string) {
+		return 200, `{"values":[
+			{"key":"lint","state":"FAILED","url":"https://ci.example/run"},
+			{"key":"unit","name":null,"state":"SUCCESSFUL","url":"https://ci.example/run"},
+			{"key":"docs","name":"Documentation","state":"INPROGRESS","url":"https://ci.example/run"}
+		],"isLastPage":true}`
+	})
+	checks, err := c.ListCIChecks(t.Context(), ref, "abc123")
+	require.NoError(t, err)
+	got := make([]string, 0, len(checks))
+	for _, check := range checks {
+		got = append(got, check.Name+" "+check.Status+" "+check.Conclusion)
+	}
+	assert.Equal(t, []string{"lint completed failure", "unit completed success", "Documentation in_progress "}, got)
+}
+
 func TestPullRequestKeepsProviderCloseDate(t *testing.T) {
 	closed := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -225,4 +242,21 @@ func TestRepositoryReportsPrivacy(t *testing.T) {
 			assert.Equal(t, tt.want, repo.Private)
 		})
 	}
+}
+
+func TestListTagsReadsNewestTagsOnce(t *testing.T) {
+	assert := assert.New(t)
+	requests := 0
+	c := client(t, func(r *http.Request) (int, string) {
+		requests++
+		assert.Equal("/rest/api/latest/projects/PROJECT/repos/widgets/tags", r.URL.Path)
+		assert.Equal("limit=3&orderBy=MODIFICATION", r.URL.Query().Encode())
+		return 200, `{"values":[{"displayId":"v10","latestCommit":"bbb"},{"displayId":"v9","latestCommit":"aaa"}],"isLastPage":false,"nextPageStart":3}`
+	})
+	tags, err := c.ListTags(t.Context(), ref)
+	require.NoError(t, err)
+	require.Len(t, tags, 2)
+	assert.Equal("v10", tags[0].Name)
+	assert.Equal("bbb", tags[0].SHA)
+	assert.Equal(1, requests)
 }

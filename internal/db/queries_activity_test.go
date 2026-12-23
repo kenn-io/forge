@@ -111,29 +111,33 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 		items, err := d.ListActivity(
 			ctx, ListActivityOpts{Limit: 50})
 		require.NoError(t, err)
-		// Expected order (newest first):
-		// 1. issue comment (base+7m) - review_comment excluded
-		// 2. commit (base+5m)
-		// 3. review (base+4m)
-		// 4. PR comment (base+3m)
-		// 5. new issue (base+2m)
-		// 6. new PR bob/beta#2 (base+1m)
-		// 7. new PR alice/alpha#1 (base)
-		require.Len(t, items, 7)
+		require.Len(t, items, 8)
+		assert.Equal("comment", items[1].ActivityType)
+		assert.Equal("eve", items[1].Author)
+		assert.Equal("nit: rename var", items[1].BodyPreview)
 		assert.Equal("comment", items[0].ActivityType)
 		assert.Equal("issue", items[0].ItemType)
-		assert.Equal("commit", items[1].ActivityType)
-		assert.Equal("review", items[2].ActivityType)
-		assert.Equal("comment", items[3].ActivityType)
-		assert.Equal("pr", items[3].ItemType)
-		assert.Equal("new_issue", items[4].ActivityType)
-		assert.Equal("new_pr", items[5].ActivityType)
-		assert.Equal(repoB, items[5].RepoID)
-		assert.Equal("github.com", items[5].PlatformHost)
-		assert.Equal("bob", items[5].RepoOwner)
+		assert.Equal("commit", items[2].ActivityType)
+		assert.Equal("review", items[3].ActivityType)
+		assert.Equal("comment", items[4].ActivityType)
+		assert.Equal("pr", items[4].ItemType)
+		assert.Equal("new_issue", items[5].ActivityType)
 		assert.Equal("new_pr", items[6].ActivityType)
-		assert.Equal(repoA, items[6].RepoID)
-		assert.Equal("alice", items[6].RepoOwner)
+		assert.Equal(repoB, items[6].RepoID)
+		assert.Equal("github.com", items[6].PlatformHost)
+		assert.Equal("bob", items[6].RepoOwner)
+		assert.Equal("new_pr", items[7].ActivityType)
+		assert.Equal(repoA, items[7].RepoID)
+		assert.Equal("alice", items[7].RepoOwner)
+	})
+
+	t.Run("search diff comments", func(t *testing.T) {
+		items, err := d.ListActivity(ctx, ListActivityOpts{Types: []string{"comment"}, Search: "rename var", Limit: 50})
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, "eve", items[0].Author)
+		require.NotNil(t, items[0].ItemLastActivityAt)
+		assert.True(t, items[0].ItemLastActivityAt.Equal(base.Add(6*time.Minute)))
 	})
 
 	t.Run("repo filter", func(t *testing.T) {
@@ -520,9 +524,9 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 				return !it.CreatedAt.Before(since)
 			}, "item %s:%d has created_at %v before since %v", it.Source, it.SourceID, it.CreatedAt, since)
 		}
-		// base+4m is review, base+5m is commit, base+7m is issue comment,
-		// base+10m is comment-new from after cursor test = 4 items
-		assert.Len(items, 4)
+		// base+4m is review, base+5m is commit, base+6m is diff comment, base+7m is issue comment,
+		// base+10m is comment-new from after cursor test = 5 items
+		assert.Len(items, 5)
 	})
 
 	t.Run("includes branch commits and force pushes with stable cursor order", func(t *testing.T) {
@@ -1897,6 +1901,90 @@ func TestListActivitySubjectsPagesStoredTimestampEncodings(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, second, 1)
 			assert.Equal(t, 1, second[0].Subject.Key.ItemNumber)
+		})
+	}
+}
+
+func TestListActivityPagesStoredTimestampEncodings(t *testing.T) {
+	t.Parallel()
+	const canonical = "2024-01-15 12:00:00 +0000 UTC"
+	for _, tc := range []struct {
+		name   string
+		stored []string // created_at of pull requests 1, 2, ...
+		want   []int    // pull requests, newest first
+	}{
+		{"driver text", []string{canonical, canonical}, []int{2, 1}},
+		{"RFC 3339", []string{"2024-01-15T12:00:00Z", "2024-01-15T12:00:00Z"}, []int{2, 1}},
+		{"RFC 3339 with nanoseconds", []string{"2024-01-15T12:00:00.123456789Z", "2024-01-15T12:00:00.123456789Z"}, []int{2, 1}},
+		{"one instant in every form", []string{
+			"2024-01-15T12:00:00Z", canonical, "2024-01-15 12:00:00", "2024-01-15T12:00:00.000Z", canonical,
+		}, []int{5, 4, 3, 2, 1}},
+		{"one fraction in every form", []string{
+			"2024-01-15T12:00:00.500Z", "2024-01-15 12:00:00.5 +0000 UTC", "2024-01-15T12:00:00.5Z", "2024-01-15 12:00:00.500",
+		}, []int{4, 3, 2, 1}},
+		{"fractions around a whole second", []string{
+			"2024-01-15T12:00:00.05Z", canonical, "2024-01-15T12:00:00.5Z", "2024-01-15T12:00:00Z",
+			"2024-01-15 12:00:00.123456789 +0000 UTC", "2024-01-15T11:59:59.999Z", "2024-01-15 12:00:01 +0000 UTC",
+		}, []int{7, 3, 5, 1, 4, 2, 6}},
+		// The feed reads the newest day first, so pages also meet at that cut.
+		{"mixed forms a day apart", []string{
+			"2024-01-14T12:00:00Z", "2024-01-14 12:00:00 +0000 UTC", "2024-01-14T00:00:00Z", "2024-01-14 23:00:00 +0000 UTC",
+			"2024-01-15T12:00:00Z", canonical, "2024-01-15T00:00:00Z", "2024-01-15 10:00:00 +0000 UTC", "2024-01-14 12:00:00",
+		}, []int{6, 5, 8, 7, 4, 9, 2, 1, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := openTestDB(t)
+			repo := insertTestRepo(t, d, "alice", "alpha")
+			for i, stored := range tc.stored {
+				insertTestMRWithOptions(t, d, testMR(repo, i+1))
+				_, err := d.WriteDB().ExecContext(t.Context(),
+					`UPDATE forge_merge_requests SET created_at = ? WHERE repo_id = ? AND number = ?`, stored, repo, i+1)
+				require.NoError(t, err)
+			}
+
+			since := time.Date(2024, 1, 14, 0, 0, 0, 0, time.UTC)
+			for name, base := range map[string]ListActivityOpts{
+				"no window":   {},
+				"window":      {Since: &since},
+				"open window": {Since: &since, HideClosedMerged: true},
+			} {
+				for limit := 1; limit <= len(tc.stored); limit++ {
+					var got []int
+					opts := base
+					opts.Limit = limit
+					for range tc.stored {
+						page, err := d.ListActivity(t.Context(), opts)
+						require.NoError(t, err)
+						if len(page) == 0 {
+							break
+						}
+						for _, item := range page {
+							got = append(got, item.ItemNumber)
+						}
+						last := page[len(page)-1]
+						at, source, sourceID, err := DecodeCursor(EncodeCursor(last.CreatedAt, last.Source, last.SourceID))
+						require.NoError(t, err)
+						opts.BeforeTime, opts.BeforeSource, opts.BeforeSourceID = &at, source, sourceID
+					}
+					assert.Equal(t, tc.want, got, "page size %d, %s", limit, name)
+				}
+			}
+
+			all, err := d.ListActivity(t.Context(), ListActivityOpts{})
+			require.NoError(t, err)
+			for i, item := range all {
+				newer, err := d.ListActivity(t.Context(), ListActivityOpts{
+					AfterTime: &item.CreatedAt, AfterSource: item.Source, AfterSourceID: item.SourceID,
+				})
+				require.NoError(t, err)
+				assert.Len(t, newer, i, "events after pull request %d", item.ItemNumber)
+				upTo, err := d.ListActivity(t.Context(), ListActivityOpts{
+					AtOrBeforeTime: &item.CreatedAt, AtOrBeforeSource: item.Source, AtOrBeforeSourceID: item.SourceID,
+				})
+				require.NoError(t, err)
+				assert.Len(t, upTo, len(all)-i, "events up to pull request %d", item.ItemNumber)
+			}
 		})
 	}
 }
@@ -3575,6 +3663,15 @@ func TestActivityEventsSeekTheWindow(t *testing.T) {
 	}
 	assert.Contains(plan, "idx_issues_repo_created (repo_id=? AND created_at>?)")
 	assert.NotContains(plan, "idx_mr_repo_activity (repo_id=?)")
+
+	page := opts
+	page.BeforeTime, page.BeforeSource, page.BeforeSourceID = new(baseTime().Add(198*time.Hour)), "pre", 1
+	fromSQL, args = activityEventsQuery(page)
+	plan = strings.Join(explainQueryPlan(t, d.ReadDB(), "SELECT created_at, source, source_id "+fromSQL, args...), "\n")
+	for _, index := range []string{"idx_mr_events_repo_created", "idx_issue_events_repo_created"} {
+		assert.Contains(plan, "SEARCH e USING INDEX "+index+" (repo_id=? AND created_at>? AND created_at<?)",
+			"a page cursor must bound the event seek")
+	}
 
 	opts.ParentRepoID, opts.ParentItemType, opts.ParentItemNumber = repoID, "pr", 12
 	fromSQL, args = activityEventsQuery(opts)

@@ -77,20 +77,20 @@ func seedLabelsBeforeProviderIdentity(t *testing.T, raw *sql.DB) {
 	}
 }
 
-func TestMigration116KeepsLabelsAndAssignments(t *testing.T) {
+func TestMigration117KeepsLabelsAndAssignments(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	dbPath := filepath.Join(t.TempDir(), "forge.db")
 	var before []string
-	openAtVersionForTest(t, dbPath, 115, func(raw *sql.DB) {
+	openAtVersionForTest(t, dbPath, 116, func(raw *sql.DB) {
 		seedLabelsBeforeProviderIdentity(t, raw)
 		before = storedLabelRows(t, raw)
 	})
 	require.Len(before, 12)
 	require.Contains(before, "next after 40")
 
-	raw := migrateToVersionForTest(t, dbPath, 116)
+	raw := migrateToVersionForTest(t, dbPath, 117)
 	t.Cleanup(func() { raw.Close() })
 
 	assert.Equal(before, storedLabelRows(t, raw))
@@ -133,17 +133,17 @@ func TestMigration116KeepsLabelsAndAssignments(t *testing.T) {
 	assert.Equal(3, assignments)
 }
 
-func TestMigration116DownKeepsOneLabelPerName(t *testing.T) {
+func TestMigration117DownKeepsOneLabelPerName(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	dbPath := filepath.Join(t.TempDir(), "forge.db")
 	var before, indexes []string
-	openAtVersionForTest(t, dbPath, 115, func(raw *sql.DB) {
+	openAtVersionForTest(t, dbPath, 116, func(raw *sql.DB) {
 		seedLabelsBeforeProviderIdentity(t, raw)
 		before, indexes = storedLabelRows(t, raw), labelIndexes(t, raw)
 	})
-	raw := migrateToVersionForTest(t, dbPath, 116)
+	raw := migrateToVersionForTest(t, dbPath, 117)
 	// Row 41 shares its name with the listed row 3; issue 21 has both.
 	for _, query := range []string{
 		`INSERT INTO forge_labels (id, repo_id, platform_id, platform_external_id, name, updated_at) VALUES (41, 1, 14, 'LA_14', 'bug', '2026-09-03 00:00:00')`,
@@ -155,7 +155,7 @@ func TestMigration116DownKeepsOneLabelPerName(t *testing.T) {
 	}
 	require.NoError(raw.Close())
 
-	raw = migrateToVersionForTest(t, dbPath, 115)
+	raw = migrateToVersionForTest(t, dbPath, 116)
 	t.Cleanup(func() { raw.Close() })
 
 	want := []string{"issue 23 3", "next after 41"}

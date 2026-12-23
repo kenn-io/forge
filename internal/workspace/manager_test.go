@@ -2467,7 +2467,7 @@ func TestSetupReusesExistingLocalBasePRHeadBranchWithoutManagingIt(t *testing.T)
 	assert.Equal("ready", got.Status)
 	assert.Empty(got.WorkspaceBranch)
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), got, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), got, nil, false))
 	exists, err := localBranchExists(t.Context(), localRepo, "feature/thing")
 	require.NoError(err)
 	assert.True(exists)
@@ -3809,7 +3809,7 @@ func TestCleanupPreservesExistingWorktreeWhenConfiguredBaseChanges(t *testing.T)
 		WorktreePath:    worktreePath,
 	}
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 
 	assert.DirExists(worktreePath)
 	actualExists, err := localBranchExists(t.Context(), actualRepo, branch)
@@ -3846,7 +3846,7 @@ func TestCleanupDeletesLiveRegisteredWorktreeWithoutOwnershipMarker(t *testing.T
 		WorktreePath:    worktreePath,
 	}
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 	require.NoDirExists(worktreePath)
 	branchExists, err := localBranchExists(t.Context(), localRepo, branch)
 	require.NoError(err)
@@ -3874,7 +3874,7 @@ func TestCleanupFindsManagedCloneAfterRepositoryRename(t *testing.T) {
 	}
 	require.NoError(writeTestWorkspaceIdentity(t, t.Context(), oldClone, ws))
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 	require.NoDirExists(worktreePath)
 	branchExists, err := localBranchExists(t.Context(), oldClone, branch)
 	require.NoError(err)
@@ -3929,7 +3929,7 @@ func TestCleanupFindsMissingIdentityManagedWorktreeAfterRepositoryRename(t *test
 	manager := newTestManager(t, database, t.TempDir())
 	manager.SetClones(clones)
 
-	require.NoError(manager.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(manager.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 	branchExists, err := localBranchExists(t.Context(), oldClone, branch)
 	require.NoError(err)
 	require.False(branchExists)
@@ -4042,7 +4042,7 @@ func TestCleanupIgnoresInvalidConfiguredBaseWhenWorktreeAbsent(t *testing.T) {
 		WorktreePath:    filepath.Join(t.TempDir(), "already-removed"),
 	}
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 }
 
 func TestCleanupSucceedsWhenWorkspacePathReplacedByNonGitDirectory(t *testing.T) {
@@ -4097,7 +4097,7 @@ func TestCleanupSucceedsWhenWorkspacePathReplacedByNonGitDirectory(t *testing.T)
 				WorktreePath:    worktreePath,
 			}
 
-			require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+			require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 			_, err := os.Lstat(worktreePath)
 			require.ErrorIs(err, os.ErrNotExist)
 			recoveryPaths, err := filepath.Glob(worktreePath + ".orphaned-*")
@@ -4189,7 +4189,7 @@ func TestCleanupQuarantinesPlainWorkspaceNestedInRepository(t *testing.T) {
 		WorktreePath:    worktreePath,
 	}
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 	_, err := os.Lstat(worktreePath)
 	require.ErrorIs(err, os.ErrNotExist)
 	recoveryPaths, err := filepath.Glob(worktreePath + ".orphaned-*")
@@ -4255,7 +4255,7 @@ func TestCleanupFallsBackToManagedCloneWhenConfiguredBaseInvalid(t *testing.T) {
 		WorktreePath:    worktreePath,
 	}
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 
 	exists, err := localBranchExists(t.Context(), cloneDir, branch)
 	require.NoError(err)
@@ -4301,7 +4301,7 @@ func TestCleanupUsesProviderScopedManagedClone(t *testing.T) {
 		WorktreePath:    worktreePath,
 	}
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 
 	exists, err := localBranchExists(t.Context(), cloneDir, branch)
 	require.NoError(err)
@@ -4334,7 +4334,7 @@ func TestCleanupSkipsReplacedWorktreeFromWrongRepo(t *testing.T) {
 		WorktreePath:    unrelatedRepo,
 	}
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 
 	exists, err := localBranchExists(t.Context(), unrelatedRepo, branch)
 	require.NoError(err)
@@ -5155,7 +5155,7 @@ func TestLocalBaseExistingPRBranchIsNotDeletedOnCleanup(t *testing.T) {
 	require.Empty(managedBranch)
 	ws.WorkspaceBranch = managedBranch
 
-	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil))
+	require.NoError(mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false))
 
 	exists, err := localBranchExists(t.Context(), localRepo, branch)
 	require.NoError(err)
@@ -5635,59 +5635,20 @@ func TestCleanupContextRespectsParentDeadline(t *testing.T) {
 func setupBareCloneForWorkspaceGitTest(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	remote := filepath.Join(dir, "remote.git")
-	work := filepath.Join(dir, "work")
-	cloneDir := filepath.Join(dir, "clone.git")
-
-	runWorkspaceTestGit(
-		t, dir, "init", "--bare", "--initial-branch=main", remote,
-	)
-	runWorkspaceTestGit(t, dir, "clone", remote, work)
-	runWorkspaceTestGit(
-		t, work, "config", "user.email", "test@test.com",
-	)
-	runWorkspaceTestGit(
-		t, work, "config", "user.name", "Test",
-	)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
-	runWorkspaceTestGit(t, dir, "clone", "--bare", remote, cloneDir)
-	runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
-
-	return cloneDir
+	gitfixture.Copy(t, dir, "bare-clone", func(dir string) {
+		cloneDir := filepath.Join(dir, "clone.git")
+		buildPushedRepository(t, dir)
+		runWorkspaceTestGit(t, dir, "clone", "--bare", filepath.Join(dir, "remote.git"), cloneDir)
+		runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
+		runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
+	})
+	return filepath.Join(dir, "clone.git")
 }
 
 func seedWorkspaceBareCloneAt(t *testing.T, cloneDir string) {
 	t.Helper()
-	dir := t.TempDir()
-	remote := filepath.Join(dir, "remote.git")
-	work := filepath.Join(dir, "work")
-
-	runWorkspaceTestGit(
-		t, dir, "init", "--bare", "--initial-branch=main", remote,
-	)
-	runWorkspaceTestGit(t, dir, "clone", remote, work)
-	runWorkspaceTestGit(
-		t, work, "config", "user.email", "test@test.com",
-	)
-	runWorkspaceTestGit(
-		t, work, "config", "user.name", "Test",
-	)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
 	require.NoError(t, os.MkdirAll(filepath.Dir(cloneDir), 0o755))
-	runWorkspaceTestGit(t, dir, "clone", "--bare", remote, cloneDir)
-	runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
+	require.NoError(t, os.Rename(setupBareCloneForWorkspaceGitTest(t), cloneDir))
 }
 
 func configureOriginHeadForIssueWorkspace(t *testing.T, cloneDir string) {
@@ -5759,37 +5720,29 @@ func setupHTTPWorktreeBaseForWorkspaceGitTest(
 	root := gitfixture.ScratchDir(t)
 	remote = filepath.Join(root, "acme", "widget.git")
 	repo = filepath.Join(root, "repo")
-	require.NoError(t, os.MkdirAll(filepath.Dir(remote), 0o755))
-	runWorkspaceTestGit(
-		t, root, "init", "--bare", "--initial-branch=main", remote,
-	)
+	gitfixture.Copy(t, root, "http-base "+branch, func(root string) {
+		remote, repo := filepath.Join(root, "acme", "widget.git"), filepath.Join(root, "repo")
+		require.NoError(t, os.MkdirAll(filepath.Dir(remote), 0o755))
+		runWorkspaceTestGit(t, root, "init", "--bare", "--initial-branch=main", remote)
+		runWorkspaceTestGit(t, root, "init", "--initial-branch=main", repo)
+		runWorkspaceTestGit(t, repo, "config", "user.email", "test@test.com")
+		runWorkspaceTestGit(t, repo, "config", "user.name", "Test")
+		runWorkspaceTestGit(t, repo, "remote", "add", "origin", remote)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644))
+		runWorkspaceTestGit(t, repo, "add", ".")
+		runWorkspaceTestGit(t, repo, "commit", "-m", "base commit")
+		runWorkspaceTestGit(t, repo, "push", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/"+branch)
+		runWorkspaceTestGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
+		runWorkspaceTestGit(t, remote, "update-server-info")
+		runWorkspaceTestGit(t, repo, "fetch", "--prune", "origin")
+		runWorkspaceTestGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	})
 	server := httptest.NewServer(http.FileServer(http.Dir(root)))
 	t.Cleanup(server.Close)
-	remoteURL := server.URL + "/acme/widget.git"
 	parsed, err := url.Parse(server.URL)
 	require.NoError(t, err)
-	platformHost = parsed.Host
-
-	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", repo)
-	runWorkspaceTestGit(t, repo, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, repo, "config", "user.name", "Test")
-	runWorkspaceTestGit(t, repo, "remote", "add", "origin", remote)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, repo, "add", ".")
-	runWorkspaceTestGit(t, repo, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, repo, "push", "origin", "HEAD:refs/heads/main")
-	runWorkspaceTestGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
-	runWorkspaceTestGit(t, repo, "push", "origin", "HEAD:refs/heads/"+branch)
-	runWorkspaceTestGit(t, remote, "update-server-info")
-	runWorkspaceTestGit(t, repo, "remote", "set-url", "origin", remoteURL)
-	runWorkspaceTestGit(t, repo, "fetch", "--prune", "origin")
-	runWorkspaceTestGit(
-		t, repo, "symbolic-ref",
-		"refs/remotes/origin/HEAD", "refs/remotes/origin/main",
-	)
-	return repo, remote, platformHost
+	runWorkspaceTestGit(t, repo, "remote", "set-url", "origin", server.URL+"/acme/widget.git")
+	return repo, remote, parsed.Host
 }
 
 func setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -8159,7 +8112,7 @@ func TestManagerCleanupForDeleteAcquiresRepoLock(t *testing.T) {
 	held := flock.New(filepath.Join(cloneDir, ".kenn-forge-worktree.lock"))
 	require.NoError(held.Lock())
 	done := make(chan error, 1)
-	go func() { done <- mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil) }()
+	go func() { done <- mgr.cleanupWorkspaceArtifactsForDelete(t.Context(), ws, nil, false) }()
 
 	select {
 	case <-done:

@@ -11,10 +11,11 @@
 
   interface Props {
     draftKey?: string | undefined;
+    publishBlocked?: boolean;
     onjump?: ((comment: DiffReviewDraftComment) => void) | undefined;
   }
 
-  const { onjump, draftKey }: Props = $props();
+  const { onjump, draftKey, publishBlocked = false }: Props = $props();
   const { diffReviewDraft } = getStores();
 
   let localBody = $state<string | undefined>(undefined);
@@ -41,7 +42,7 @@
   const draftActionDisabled = $derived(submitting || pendingCommentEdits);
 
   function publish(): void {
-    if (pendingCommentEdits) return;
+    if (pendingCommentEdits || publishBlocked) return;
     const key = draftKey;
     const submitted = key ? takePRDraft(key) : localBody;
     if (!key) localBody = undefined;
@@ -154,7 +155,7 @@
         size="sm"
         title={pendingCommentEdits ? "Save or cancel draft comment edits before publishing" : undefined}
         onclick={publish}
-        disabled={draftActionDisabled || supportedActions.length === 0}
+        disabled={draftActionDisabled || publishBlocked || supportedActions.length === 0}
       >
         <SendIcon size={14} />
         {submitting ? "Publishing..." : "Publish review"}

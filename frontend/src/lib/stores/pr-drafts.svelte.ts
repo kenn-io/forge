@@ -61,6 +61,11 @@ export function readPRLineDraft(
   }
 }
 
+// The head the text was first typed against. Later edits keep it.
+export function readPRLineHead(textKey: string | undefined): string | undefined {
+  return readPRDraft(textKey && `${textKey}:head`);
+}
+
 // An empty body removes the text, so a blank composer is never restored.
 export function writePRLineDraft(
   fileKey: string | undefined,
@@ -68,6 +73,7 @@ export function writePRLineDraft(
   { range, body }: PRLineDraft,
 ): void {
   if (!fileKey) return;
+  if (textKey && readPRDraft(textKey) === undefined) writePRDraft(`${textKey}:head`, range.diff_head_sha ?? "");
   if (body) writePRDraft(textKey, body);
   else takePRDraft(textKey);
   drafts.set(`${fileKey}:range`, JSON.stringify(range));

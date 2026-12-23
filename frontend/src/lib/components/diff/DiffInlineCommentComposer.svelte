@@ -8,7 +8,8 @@
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import { getStores } from "../../context.js";
-  import { isSendingPRDraft, readPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { reviewThreadSnapshotState } from "./review-thread-context.js";
+  import { isSendingPRDraft, readPRDraft, readPRLineHead, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     runtime: AppRuntime;
@@ -39,6 +40,10 @@
   const submitting = $derived(diffReviewDraft.isSubmitting());
   const error = $derived(diffReviewDraft.getError());
   const sending = $derived(isSendingPRDraft(draftKey));
+  const writtenBeforePush = $derived(
+    body !== "" &&
+      reviewThreadSnapshotState({ diff_head_sha: readPRLineHead(draftKey) ?? "" }, range.diff_head_sha) === "stale",
+  );
 
   // Outside a send, show the stored text, including what a failed save put back.
   $effect(() => {
@@ -119,6 +124,9 @@
     rows="3"
     oninput={handleInput}
   ></textarea>
+  {#if writtenBeforePush}
+    <p class="composer-note">Written before the latest push.</p>
+  {/if}
   {#if error}
     <p class="composer-error">{error}</p>
   {/if}
@@ -194,6 +202,12 @@
     border-color: var(--accent-blue);
     outline: none;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 42%, transparent);
+  }
+
+  .composer-note {
+    margin-top: 6px;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .composer-error {

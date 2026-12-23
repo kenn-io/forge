@@ -1025,6 +1025,32 @@ describe("DiffFile", () => {
     expect(commentBox().value).toBe("survives the push");
   });
 
+  it("says when loaded text was written before the latest push", async () => {
+    const options = lineDraftOptions("line-draft-written-before-push");
+    const note = () => screen.queryByText("Written before the latest push.");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("about the old line 2");
+    // Typing on a second line must not lose what is known about the first.
+    await clickLineCommentButton(1, "right");
+    await typeComment("about the old line 1");
+    expect(note()).toBeNull();
+
+    cleanup();
+    renderDiffFile(makeFile(), { ...options, diffHeadSHA: "diff-head-2" });
+    await expectPierreDiffText(/new line/);
+    await clickLineCommentButton(2, "right");
+    expect(note()).not.toBeNull();
+
+    // Editing the old text does not make it new.
+    await typeComment("about the old line 2, edited");
+    expect(note()).not.toBeNull();
+
+    await typeComment("");
+    await typeComment("about the new line 2");
+    await waitFor(() => expect(note()).toBeNull());
+  });
+
   it("does not move focus to a restored composer", async () => {
     const options = lineDraftOptions("line-draft-focus");
     renderDiffFile(makeFile(), options);

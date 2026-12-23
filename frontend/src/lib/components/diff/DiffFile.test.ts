@@ -310,6 +310,7 @@ function renderDiffFile(
   if (options.loadFilePreview) vi.spyOn(diff, "loadFilePreview").mockImplementation(options.loadFilePreview);
   const diffReviewDraft = {
     getComments: () => options.draftComments ?? [],
+    isFromOlderCommit: () => false,
     isSubmitting: () => false,
     getError: () => null,
     createComment: options.createComment ?? (() => {}),

@@ -117,6 +117,7 @@
         <DiffReviewDraftTrayItem
           {comment}
           location={commentLocation(comment)}
+          olderCommit={diffReviewDraft.isFromOlderCommit(comment)}
           disabled={submitting}
           {onjump}
           ondelete={(id) => diffReviewDraft.deleteComment(id)}

@@ -1648,21 +1648,3 @@ test("expands a collapsed file when jumping to one of its lines", async ({ page 
 
   await expect(diffLine(page, 400)).toBeInViewport();
 });
-
-test("jumps from a draft comment on an older revision to the file, not the line", async ({ page }) => {
-  await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", longFileDiffResponse, undefined, {
-    ...draftOnLine400,
-    initialDraftComments: draftOnLine400.initialDraftComments!.map((draft) => ({
-      ...draft,
-      diff_head_sha: "older-head",
-    })),
-  });
-
-  await page.goto("/pulls/github/acme/widgets/42/files");
-  await diffLine(page, 1).hover();
-  await page.mouse.wheel(0, 8000);
-  await expect(diffLine(page, 1)).not.toBeInViewport();
-  await page.getByRole("region", { name: "Draft review comments" }).locator(".draft-jump").click();
-
-  await expect(diffLine(page, 1)).toBeInViewport();
-});

@@ -171,10 +171,10 @@ func (s *Syncer) updateRelayEndpointState(state *relayRunState, index int, gen u
 // SetOnRelayRefresh installs the callback before the subscription starts. A
 // pull request hint calls it once the pull request itself is stored and again
 // when its comments, reviews, and checks are, so open views show a new title or
-// state without waiting for the rest. After a push it is called only once, at
-// the end: until then the stored reviews and diff describe the old commit, and
-// the cleared checks would read as passed. Hints refresh in parallel, so the
-// callback must be safe for concurrent use.
+// state without waiting for the rest. A pull request whose current commit has
+// no checks read yet gets only the second call, because views show missing
+// checks as passed. Hints refresh in parallel, so the callback must be safe for
+// concurrent use.
 func (s *Syncer) SetOnRelayRefresh(fn func(context.Context, int64, string, int)) {
 	s.onRelayRefresh = fn
 }
@@ -398,16 +398,25 @@ func (s *Syncer) receiveRelayHint(
 		})
 	}
 	queue.push(hint)
+	if hint.Target == activityrelay.RepositoryRefs {
+		hint.Target = relayPullIndex
+		queue.push(hint)
+	}
 }
+
+// relayPullIndex is the half of a push that re-reads the open pull request
+// list, because a push moves heads and bases. Fetching the pushed commits is
+// the other half, and it can overlap pull request refreshes.
+const relayPullIndex = "pull_index"
 
 // relayLane names the refresh slots a hint uses and how many there are. Each
 // kind of work has its own slots, so checks of other pull requests or a slow
 // repository fetch cannot hold up a pull request or issue update.
 func relayLane(target string) (string, int) {
 	switch target {
-	case activityrelay.PullRequestChecks:
+	case activityrelay.PullRequestChecks, activityrelay.RepositoryRefs:
 		return target, 2
-	case activityrelay.RepositoryRefs, activityrelay.Repository:
+	case relayPullIndex, activityrelay.Repository:
 		return activityrelay.Repository, 2
 	case activityrelay.WorkflowRuns:
 		return target, 1
@@ -416,27 +425,33 @@ func relayLane(target string) (string, int) {
 	}
 }
 
+// relayRepositoryWide reports a hint that rewrites every open item of its
+// repository. It never overlaps an item refresh there: each would discard or
+// overwrite what the other read.
+func relayRepositoryWide(target string) bool {
+	return target == relayPullIndex || target == activityrelay.Repository
+}
+
 // relaySubject identifies what a hint refreshes. Hints with the same subject
-// run one at a time, because each rewrites the same stored rows.
+// run one at a time.
 func relaySubject(hint activityrelay.Hint) activityrelay.Hint {
 	switch hint.Target {
 	case activityrelay.PullRequestChecks:
 		hint.Target = activityrelay.PullRequest
-	case activityrelay.RepositoryRefs:
+	case relayPullIndex:
 		hint.Target = activityrelay.Repository
 	}
 	return hint
 }
 
 // relayQueue coalesces repeated hints for the same target while a refresh
-// waits, and hands out the oldest hint whose lane and subject are free.
+// waits, and hands out the oldest hint that may run beside the running ones.
 type relayQueue struct {
-	mu       sync.Mutex
-	order    []activityrelay.Hint
-	pending  map[activityrelay.Hint]struct{}
-	lanes    map[string]int
-	subjects map[activityrelay.Hint]struct{}
-	signal   chan struct{}
+	mu      sync.Mutex
+	order   []activityrelay.Hint
+	pending map[activityrelay.Hint]struct{}
+	running map[activityrelay.Hint]struct{}
+	signal  chan struct{}
 
 	// Optional test overrides; non-positive values use the package defaults.
 	limit           int
@@ -486,18 +501,38 @@ func (q *relayQueue) wake() {
 func (q *relayQueue) pop() (activityrelay.Hint, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	lanes := make(map[string]int)
+	subjects := make(map[activityrelay.Hint]bool)
+	itemsRunning := make(map[int64]bool)
+	// Repositories whose items must wait for a repository-wide refresh that is
+	// running, or that is older and only waits for items already running.
+	itemsHeld := make(map[int64]bool)
+	for hint := range q.running {
+		lane, _ := relayLane(hint.Target)
+		lanes[lane]++
+		subjects[relaySubject(hint)] = true
+		if relayRepositoryWide(hint.Target) {
+			itemsHeld[hint.RepositoryID] = true
+		} else if hint.Number != 0 {
+			itemsRunning[hint.RepositoryID] = true
+		}
+	}
 	for i, hint := range q.order {
 		lane, slots := relayLane(hint.Target)
-		subject := relaySubject(hint)
-		if _, running := q.subjects[subject]; running || q.lanes[lane] >= slots {
+		if lanes[lane] >= slots || subjects[relaySubject(hint)] {
 			continue
 		}
-		if q.lanes == nil {
-			q.lanes = make(map[string]int)
-			q.subjects = make(map[activityrelay.Hint]struct{})
+		if hint.Number != 0 && itemsHeld[hint.RepositoryID] {
+			continue
 		}
-		q.lanes[lane]++
-		q.subjects[subject] = struct{}{}
+		if relayRepositoryWide(hint.Target) && itemsRunning[hint.RepositoryID] {
+			itemsHeld[hint.RepositoryID] = true
+			continue
+		}
+		if q.running == nil {
+			q.running = make(map[activityrelay.Hint]struct{})
+		}
+		q.running[hint] = struct{}{}
 		q.order = slices.Delete(q.order, i, i+1)
 		delete(q.pending, hint)
 		return hint, true
@@ -506,10 +541,8 @@ func (q *relayQueue) pop() (activityrelay.Hint, bool) {
 }
 
 func (q *relayQueue) done(hint activityrelay.Hint) {
-	lane, _ := relayLane(hint.Target)
 	q.mu.Lock()
-	q.lanes[lane]--
-	delete(q.subjects, relaySubject(hint))
+	delete(q.running, hint)
 	q.mu.Unlock()
 	q.wake()
 }
@@ -535,10 +568,6 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 					return
 				}
 				err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
-				if errors.Is(err, errParentSnapshotAdvanced) {
-					queue.push(hint)
-					return
-				}
 				if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
 					slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
 				}
@@ -549,9 +578,7 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 
 // refreshRelayHint performs one provider refresh. A hint that cannot be
 // served now, because budget, cooldown, or catalog state forbids it, is
-// dropped: ordinary syncing covers it later. It returns
-// errParentSnapshotAdvanced when another write to the pull request, such as the
-// list read after a push, made this refresh discard what it had read.
+// dropped: ordinary syncing covers it later.
 func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) error {
 	repo, tracked := s.trackedRepoByProviderKey(platform.KindGitHub, hint.Host, platform.RepositoryIDKey(hint.RepositoryID))
 	if !tracked || repo.Archived {
@@ -613,23 +640,13 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 		}
 		providerAttempted := false
 		if target == activityrelay.PullRequest {
-			before, beforeErr := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, hint.Number)
-			if beforeErr != nil {
-				probe.abandon()
-				return beforeErr
-			}
-			var storedRevision int64
-			err = s.syncMRForRepoResolved(ctx, repo, hint.Number, mrDetailFull, &providerAttempted, nil, nil, nil, &repoID, nil, func(revision int64, headChanged bool) {
-				storedRevision = revision
-				if s.onRelayRefresh != nil && !headChanged {
+			err = s.syncMRForRepoResolved(ctx, repo, hint.Number, mrDetailFull, &providerAttempted, nil, nil, nil, &repoID, nil, func() {
+				if s.onRelayRefresh != nil {
 					s.onRelayRefresh(ctx, repoID, target, hint.Number)
 				}
 			})
 			if _, onlyDiffFailed := err.(*DiffSyncError); onlyDiffFailed { //nolint:errorlint // joined hard failures must surface
 				err = nil
-			}
-			if err == nil && storedRevision != 0 {
-				err = s.relayPullSuperseded(ctx, repoID, hint.Number, storedRevision, before)
 			}
 		} else {
 			err = s.syncIssueForRepo(platformgithub.WithUnconditionalRead(ctx), repo, hint.Number, &providerAttempted)
@@ -653,6 +670,11 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 			return nil
 		}
 		err = s.refreshRelayRefs(ctx, repo)
+	case relayPullIndex:
+		if budget := s.hosts().budgets[bucket]; budget != nil && !budget.CanSpend(cost) {
+			return nil
+		}
+		err = s.refreshRelayPullIndex(ctx, repo)
 	}
 	if err != nil {
 		return fmt.Errorf("refresh %d/%s/%d: %w", hint.RepositoryID, target, hint.Number, err)
@@ -663,40 +685,33 @@ func (s *Syncer) refreshRelayHint(ctx context.Context, hint activityrelay.Hint) 
 	return nil
 }
 
-// relayPullSuperseded returns errParentSnapshotAdvanced when a refresh that
-// stored the pull request at revision could not finish because another write
-// came after it. A refresh that finished has moved the detail fetch time.
-func (s *Syncer) relayPullSuperseded(ctx context.Context, repoID int64, number int, revision int64, before *db.MergeRequest) error {
-	stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
-	if err != nil || stored == nil || stored.SnapshotRevision == revision {
-		return err
-	}
-	finished := stored.DetailFetchedAt != nil &&
-		(before == nil || before.DetailFetchedAt == nil || stored.DetailFetchedAt.After(*before.DetailFetchedAt))
-	if finished {
-		return nil
-	}
-	return errParentSnapshotAdvanced
-}
-
 func (s *Syncer) refreshRelayRefs(ctx context.Context, repo RepoRef) error {
 	repo, repoID, err := s.reconcileRepoForDirectSync(ctx, repo)
 	if err != nil {
 		return err
 	}
+	if s.clones == nil {
+		return nil
+	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)
-	if s.clones != nil {
-		branch := s.defaultBranchForActivity(ctx, repoID, repo)
-		previous, err := s.db.GetBranchTip(ctx, repoID, branch)
-		if err != nil {
-			return err
-		}
-		// The hint does not name the pushed commit, so a fetch that was already
-		// running cannot be trusted to have it.
-		if err := s.ensureCloneUnlessStale(ctx, repo, func() bool { return true }); err != nil {
-			return err
-		}
-		s.syncDefaultBranchActivity(ctx, repo, repoID, branch, previous)
+	branch := s.defaultBranchForActivity(ctx, repoID, repo)
+	previous, err := s.db.GetBranchTip(ctx, repoID, branch)
+	if err != nil {
+		return err
+	}
+	// The hint does not name the pushed commit, so a fetch that was already
+	// running cannot be trusted to have it.
+	if err := s.ensureCloneUnlessStale(ctx, repo, func() bool { return true }); err != nil {
+		return err
+	}
+	s.syncDefaultBranchActivity(ctx, repo, repoID, branch, previous)
+	return nil
+}
+
+func (s *Syncer) refreshRelayPullIndex(ctx context.Context, repo RepoRef) error {
+	repo, repoID, err := s.reconcileRepoForDirectSync(ctx, repo)
+	if err != nil {
+		return err
 	}
 	client, err := s.clientFor(repo)
 	if err != nil {

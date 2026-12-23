@@ -2126,10 +2126,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       ...(fields.title !== undefined && { title: visibleDetail?.merge_request.Title ?? fields.title }),
       ...(fields.body !== undefined && { body: visibleDetail?.merge_request.Body ?? fields.body }),
     };
-    const optimistic: PRContentProjection = {
-      ...(fields.title !== undefined && { title: fields.title }),
-      ...(fields.body !== undefined && { body: fields.body }),
-    };
+    const optimistic: PRContentProjection = { ...fields };
     let mutationTick = 0;
     const apply = (projection: PRContentProjection) =>
       Effect.sync(() => {

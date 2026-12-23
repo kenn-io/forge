@@ -5,6 +5,7 @@ import { createAppStores } from "../../app-stores.svelte.js";
 import { makeAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { createMockApiFetch } from "../../../test/mockApiFetch.js";
+import type { IssueResponse } from "../../api/generated/models/issueResponse.js";
 import WorkspaceItemSearch from "./WorkspaceItemSearch.svelte";
 
 let runtime: ReturnType<typeof makeAppRuntime>;
@@ -38,7 +39,7 @@ function setupSearch() {
 
 it("finds an open Bitbucket issue by author account ID and display name", async () => {
   const api = createMockApiFetch();
-  const [issue] = await (await api.fetch("/api/v1/issues")).json();
+  const [issue] = (await (await api.fetch("/api/v1/issues")).json()) as [IssueResponse];
   const account = "{22222222-2222-4222-8222-222222222222}";
   const row = {
     ...issue,

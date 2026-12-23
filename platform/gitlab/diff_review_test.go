@@ -326,17 +326,7 @@ func TestGitLabPublishDiffReviewDraftReturnsPartialStaleErrorWhenApproveHeadMove
 }
 
 func TestGitLabPublishDiffReviewDraftAlreadyApproved(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.EscapedPath() {
-		case "/api/v4/projects/42/merge_requests/7/approve":
-			http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
-		case "/api/v4/projects/42/merge_requests/7/approvals":
-			writeJSON(w, `{"user_has_approved":true}`)
-		default:
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
-			http.NotFound(w, r)
-		}
-	}))
+	server := newApproval401Server(t, true, false)
 	defer server.Close()
 
 	result, err := newTestClient(t, server.URL).PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{

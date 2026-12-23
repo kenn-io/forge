@@ -528,6 +528,25 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 	assert.Empty(event)
 }
 
+func newApproval401Server(t *testing.T, approved, allowNote bool) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if allowNote && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/notes" {
+			writeJSON(w, `{"id":9002}`)
+			return
+		}
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/approve":
+			http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			writeJSON(w, fmt.Sprintf(`{"user_has_approved":%t}`, approved))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+}
+
 func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
@@ -538,18 +557,7 @@ func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 		{"only another user approved", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.EscapedPath() {
-				case "/api/v4/projects/42/merge_requests/7/notes":
-					writeJSON(w, `{"id":9002}`)
-				case "/api/v4/projects/42/merge_requests/7/approve":
-					http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
-				case "/api/v4/projects/42/merge_requests/7/approvals":
-					writeJSON(w, fmt.Sprintf(`{"user_has_approved":%t}`, tc.approved))
-				default:
-					http.NotFound(w, r)
-				}
-			}))
+			server := newApproval401Server(t, tc.approved, tc.body != "")
 			defer server.Close()
 
 			_, err := newTestClient(t, server.URL).ApproveMergeRequest(t.Context(), projectRef(), 7, tc.body, "")

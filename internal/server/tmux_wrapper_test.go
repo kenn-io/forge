@@ -33,7 +33,6 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/providerplane"
-	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/routepolicy"
 	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
@@ -571,7 +570,10 @@ func TestWorkspaceActivitySearchFindsOlderSubjectsPastSafetyCap(t *testing.T) {
 			assert := assert.New(t)
 			script, record := writeTmuxRecorder(t)
 			setTmuxRecorderPaneOutput(t, record, "baseline output")
-			client, _, database, srv := setupWrapperServerWithScriptAndDBAndServer(t, script)
+			clock := &workspaceRefreshClock{}
+			client, _, database, srv := setupWrapperServerWithOptions(t, script, ServerOptions{WorkspaceNow: clock.now})
+			const safetyCap = 5
+			srv.activityapi.SafetyCap = safetyCap
 			srv.cfgMu.Lock()
 			srv.cfg.Activity.UseWorkspaceActivityForRecency = true
 			srv.cfgMu.Unlock()
@@ -601,6 +603,7 @@ func TestWorkspaceActivitySearchFindsOlderSubjectsPastSafetyCap(t *testing.T) {
 			})
 
 			setTmuxRecorderPaneOutput(t, record, "changed output")
+			clock.expire()
 			waitForWorkspaceActivity(t, client, ctx, createResp.JSON202.ID, func(activity workspaceActivityResponse) bool {
 				return activity.TmuxLastOutputAt != nil
 			})
@@ -616,7 +619,7 @@ func TestWorkspaceActivitySearchFindsOlderSubjectsPastSafetyCap(t *testing.T) {
 				)
 				SELECT ?, i + 100000, i + 100, 'https://github.com/acme/widget/pull/' || (i + 100),
 				       'search-reviewer parent ' || i, 'testuser', 'open', ?, ?, ?
-				FROM n`, itemapi.ActivitySafetyCap+1, repo.ID, newer, newer, newer)
+				FROM n`, safetyCap+1, repo.ID, newer, newer, newer)
 			require.NoError(err)
 			_, err = database.WriteDB().ExecContext(ctx, `
 				INSERT INTO forge_mr_events (merge_request_id, repo_id, event_type, author, body, created_at, dedupe_key)

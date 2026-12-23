@@ -1164,7 +1164,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	if projection == "" {
 		projection = "full"
 	}
-	pageLimit := itemapi.ActivitySafetyCap
+	pageLimit := s.safetyCap()
 	if projection == "events" || input.Limit > 0 {
 		pageLimit = input.Limit
 		if pageLimit == 0 {
@@ -1271,7 +1271,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	// Included terms can surface parents through events beyond the returned page.
 	searchHasIncludes := len(db.ParseSearchQuery(opts.Search).Include) > 0
 	if projection == "full" && searchHasIncludes && opts.AfterTime == nil {
-		opts.Limit = itemapi.ActivitySafetyCap + 1
+		opts.Limit = s.safetyCap() + 1
 	}
 	var items []db.ActivityItem
 	var itemActivity []db.ActivitySubject

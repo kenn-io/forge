@@ -3,6 +3,8 @@ package localruntime
 import (
 	"bufio"
 	"bytes"
+	"context"
+	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -35,10 +37,26 @@ type acpLineLimitReader struct {
 	limit   int
 	pending []byte
 	err     error
+	lines   int
+	marker  string
+	drained chan struct{}
+	stop    chan struct{}
 }
 
 func newACPLineLimitReader(src io.Reader) *acpLineLimitReader {
 	return &acpLineLimitReader{src: bufio.NewReaderSize(src, acpLineReadSize), limit: acpMaxMessage}
+}
+
+// The SDK closes the connection if its 1024 notification slots fill.
+// Reserve the last slot for a local marker. The SDK handles notifications
+// in order, so reaching it frees the whole batch, even for unknown methods
+// or malformed updates that never reach SessionUpdate.
+func (a *ACP) HandleExtensionMethod(_ context.Context, method string, _ stdjson.RawMessage) (any, error) {
+	if a.input == nil || method != a.input.marker {
+		return nil, acpsdk.NewMethodNotFound(method)
+	}
+	a.input.drained <- struct{}{}
+	return nil, nil
 }
 
 func (r *acpLineLimitReader) Read(p []byte) (int, error) {
@@ -46,7 +64,21 @@ func (r *acpLineLimitReader) Read(p []byte) (int, error) {
 		if r.err != nil {
 			return 0, r.err
 		}
-		r.pending, r.err = r.nextLine()
+		switch {
+		case r.marker != "" && r.lines == 1023:
+			r.pending = []byte(`{"jsonrpc":"2.0","method":"` + r.marker + `","params":{}}` + "\n")
+			r.lines++
+		case r.lines == 1024 && r.marker != "":
+			select {
+			case <-r.stop:
+				return 0, io.EOF
+			case <-r.drained:
+				r.lines = 0
+			}
+		default:
+			r.pending, r.err = r.nextLine()
+			r.lines++
+		}
 	}
 	n := copy(p, r.pending)
 	r.pending = r.pending[n:]

@@ -1,6 +1,7 @@
 package pullapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -806,15 +807,16 @@ func (s *Handler) buildPullDetailResponse(
 }
 
 func (s *Handler) resolvePullAuthors(ctx context.Context, pulls ...*db.MergeRequest) error {
-	fields := make([]*string, len(pulls))
+	accounts := make([]string, len(pulls))
 	for i, mr := range pulls {
-		fields[i] = &mr.Author
+		accounts[i] = mr.Author
 	}
-	if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+	names, err := s.db.BitbucketDisplayNames(ctx, accounts)
+	if err != nil {
 		return httpapi.Internal("load pull names failed")
 	}
 	for _, mr := range pulls {
-		mr.AuthorDisplayName = mr.Author
+		mr.AuthorDisplayName = cmp.Or(names[mr.Author], mr.AuthorDisplayName)
 	}
 	return nil
 }

@@ -64,6 +64,7 @@
   import CredentialNotice from "../accounts/CredentialNotice.svelte";
   import { bucketForCheck, parseCIChecks } from "../../utils/ci-buckets.js";
   import { autoMergeCancelTitle, autoMergeDetailNotice } from "../../utils/auto-merge.js";
+  import { authorName } from "../../utils/author-name.js";
   import {
     ciChecksHavePending,
     behindBlocksMerge,
@@ -2924,7 +2925,7 @@
         <span class="meta-sep">·</span>
         <CopyItemNumber kind="pull" number={pr.Number} url={pr.URL} />
         <span class="meta-sep">·</span>
-        <span class="meta-item">{pr.Author}</span>
+        <span class="meta-item">{authorName(pr, detail.repo)}</span>
         <span class="meta-sep">·</span>
         <span class="meta-item">{formatRelativeTime(pr.CreatedAt)}</span>
         {#if pr.HeadBranch}

@@ -2246,7 +2246,7 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 		rr := testutil.DoJSON(t, srv, http.MethodGet, target, nil)
 		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
 		assert.Contains(rr.Body.String(), `"AuthorDisplayName":"Cat Ruiz"`)
-		assert.NotContains(rr.Body.String(), `"Author":"Old name"`)
+		assert.Contains(rr.Body.String(), `"Author":"{22222222-2222-4222-8222-222222222222}"`)
 	}
 }
 

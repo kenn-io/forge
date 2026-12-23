@@ -28,11 +28,13 @@ import (
 // against. It also proves auth is actually enforced end to end: a
 // raw credential-less request is rejected.
 func TestAPIVerbE2E(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
 	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
+	env := programEnv(t, filepath.Join(root, "home"))
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	cfgPath := filepath.Join(root, "config.toml")
@@ -43,7 +45,7 @@ func TestAPIVerbE2E(t *testing.T) {
 	daemon := procutil.Command(bin, "serve", "--config", cfgPath)
 	daemon.Stdout = os.Stderr
 	daemon.Stderr = os.Stderr
-	daemon.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	daemon.Env = env
 	require.NoError(daemon.Start())
 	t.Cleanup(func() {
 		if daemon.Process != nil {
@@ -78,6 +80,7 @@ func TestAPIVerbE2E(t *testing.T) {
 		cmd := procutil.Command(bin,
 			append([]string{"api", "--config", cfgPath}, args...)...)
 		var stdout, stderr bytes.Buffer
+		cmd.Env = env
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		err := cmd.Run()
@@ -153,11 +156,13 @@ func appendConfig(t *testing.T, path, extra string) {
 // The runtime metadata also publishes base_path for thin clients
 // that discover the daemon from the lock file alone.
 func TestAPIVerbE2EWithBasePath(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
 	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
+	env := programEnv(t, filepath.Join(root, "home"))
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	cfgPath := filepath.Join(root, "config.toml")
@@ -176,7 +181,7 @@ func TestAPIVerbE2EWithBasePath(t *testing.T) {
 	daemon := procutil.Command(bin, "serve", "--config", cfgPath)
 	daemon.Stdout = os.Stderr
 	daemon.Stderr = os.Stderr
-	daemon.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	daemon.Env = env
 	require.NoError(daemon.Start())
 	t.Cleanup(func() {
 		if daemon.Process != nil {
@@ -194,6 +199,7 @@ func TestAPIVerbE2EWithBasePath(t *testing.T) {
 		cmd := procutil.Command(bin,
 			"api", "--config", cfgPath, "GET", "/snapshot")
 		var stdout bytes.Buffer
+		cmd.Env = env
 		cmd.Stdout = &stdout
 		cmd.Stderr = io.Discard
 		err := cmd.Run()

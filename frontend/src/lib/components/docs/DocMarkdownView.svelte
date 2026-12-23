@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { Effect } from "effect";
   import { slug } from "github-slugger";
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
   import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
   import { renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { observeIntersections } from "../../browser/observers.js";
 
   const runtime = getAppRuntime();
 
@@ -45,41 +47,51 @@
   }: Props = $props();
 
   let container: HTMLDivElement | null = $state(null);
+  let activeId: string | null = $state(null);
   let selected: { element: HTMLElement; offset: number } | undefined;
   let ambiguous: { candidates: string[]; anchor?: string } | null = $state(null);
 
   let html = $derived(renderDocsMarkdown(source, options));
   // Heading scan runs over the rendered HTML string, not the DOM, so the
   // outline is in sync with what's about to be rendered without waiting
-  // for a paint or microtask. The scroll listener attaches once the
-  // container is live (see effect below).
+  // for a paint or microtask. IntersectionObserver still attaches once
+  // the container is live (see effect below).
   let headings: HeadingEntry[] = $derived(extractHeadings(html));
 
   $effect(() => {
     void html;
     const scroller = container?.parentElement;
-    if (!container || !scroller || !onState) return;
+    if (!container || !scroller) return;
     selected = undefined;
-    const elements = Array.from(container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6"));
-    const highlight = () => {
-      // A selected heading near the end stays short of the top, so keep it
-      // highlighted until it moves on screen. Content that grows above it
-      // changes scrollTop without moving it.
-      if (selected && Math.abs(offsetIn(scroller, selected.element) - selected.offset) <= 1) return;
-      selected = undefined;
-      // Headings inside a closed details block are not on screen.
-      const visible = elements.filter((el) => el.checkVisibility?.() ?? true);
-      // The first heading in the top quarter, else the one whose section fills it.
-      const { top } = scroller.getBoundingClientRect();
-      let index = visible.findIndex((el) => el.getBoundingClientRect().bottom >= top);
-      if (index === -1) index = visible.length;
-      const found = visible[index]?.getBoundingClientRect().top;
-      if (found === undefined || found >= top + scroller.clientHeight / 4) index -= 1;
-      onState?.({ headings, activeId: visible[Math.max(index, 0)]?.id ?? null });
-    };
-    highlight();
-    scroller.addEventListener("scroll", highlight, { passive: true });
-    return () => scroller.removeEventListener("scroll", highlight);
+    activeId = headings[0]?.id ?? null;
+    onState?.({ headings, activeId });
+    if (typeof IntersectionObserver === "undefined") return;
+    const headingElements = container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6");
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.scoped(
+          observeIntersections(
+            headingElements,
+            (entries) => {
+              // A selected heading near the end stays short of the top, so keep
+              // it highlighted until it moves on screen. Content that grows above
+              // it changes scrollTop without moving it.
+              if (selected && Math.abs(offsetIn(scroller, selected.element) - selected.offset) <= 1) return;
+              selected = undefined;
+              for (const entry of entries) {
+                if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
+                activeId = entry.target.id;
+                onState?.({ headings, activeId });
+                return;
+              }
+            },
+            { rootMargin: "0px 0px -75% 0px", threshold: 0 },
+          ).pipe(Effect.andThen(Effect.never)),
+        ),
+        { operation: "observe document headings", safeContext: {}, onFailure: () => {} },
+      ),
+    );
+    return execution.interrupt;
   });
 
   $effect(() => {
@@ -135,6 +147,8 @@
     if (scroller && headings.some((heading) => heading.id === el.id)) {
       // A hidden heading has no position to hold.
       selected = el.checkVisibility?.() === false ? undefined : { element: el, offset: offsetIn(scroller, el) };
+      // The observer effect reads activeId, so assigning it here would re-run
+      // the effect and reset the selection.
       onState?.({ headings, activeId: el.id });
     }
   }

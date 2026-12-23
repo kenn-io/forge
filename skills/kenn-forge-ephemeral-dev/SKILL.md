@@ -109,7 +109,7 @@ For changes to the workflow or this skill, run:
 
 ```sh
 uv run python -m unittest discover -s scripts -p 'test_dev_ephemeral_readiness.py'
-go test ./tools/devephemeral -shuffle=on
+go test ./internal/devephemeral -shuffle=on
 make lint-check
 make help
 ```

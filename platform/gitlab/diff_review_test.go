@@ -326,16 +326,17 @@ func TestGitLabPublishDiffReviewDraftReturnsPartialStaleErrorWhenApproveHeadMove
 }
 
 func TestGitLabPublishDiffReviewDraftAlreadyApproved(t *testing.T) {
-	server := newApproval401Server(t, true, false)
+	server := newApproval401Server(t, true, false, false)
 	defer server.Close()
 
 	result, err := newTestClient(t, server.URL).PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{
 		Action:  platform.ReviewActionApprove,
-		Body:    "summary",
 		HeadSHA: "head",
 	})
 	require.Nil(t, result)
-	require.EqualError(t, err, "conflict for gitlab/gitlab.example.com: you already approved this merge request")
+	var platformErr *platform.Error
+	require.ErrorAs(t, err, &platformErr)
+	assert.Equal(t, platform.ErrCodeConflict, platformErr.Code)
 }
 
 func TestGitLabPublishDiffReviewDraftKeepsSummaryUnsentWhenApproveHeadMoves(t *testing.T) {

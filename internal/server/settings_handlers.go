@@ -760,7 +760,7 @@ func (s *Server) addConfiguredRepo(
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
 
-	s.syncer.TriggerRun(context.WithoutCancel(ctx))
+	s.syncer.TriggerRunWithPriority(context.WithoutCancel(ctx), expanded)
 	return s.settingsOutputResponse(ctx)
 }
 

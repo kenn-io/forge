@@ -618,3 +618,42 @@ func waitForSyncIdle(t *testing.T, client *http.Client, baseURL string) {
 		return !status.Running && status.LastRunAt != nil
 	}, 5*time.Second, 10*time.Millisecond)
 }
+
+func TestAddRepoE2EPrioritizesNewRepos(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	api := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "api"}
+	worker := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "worker"}
+	for _, tc := range []struct {
+		path string
+		body any
+		want []string
+	}{
+		{"/api/v1/repos", api, []string{"api", "existing"}},
+		{"/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{api, worker}}, []string{"api", "worker", "existing"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			var mu sync.Mutex
+			var calls []string
+			mock := &mockGH{
+				listOpenPullRequestsFn: func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
+					mu.Lock()
+					calls = append(calls, repo)
+					mu.Unlock()
+					return nil, nil
+				},
+			}
+			baseURL, client, _, syncer := startSyncCooldownE2EServerWithSyncer(t, `
+[[repos]]
+owner = "acme"
+name = "existing"
+`, mock)
+			syncer.SetParallelism(1)
+			status, body := postJSON(t, client, baseURL+tc.path, tc.body)
+			require.Equal(t, http.StatusCreated, status, body)
+			waitForSyncIdle(t, client, baseURL)
+			mu.Lock()
+			defer mu.Unlock()
+			require.Equal(t, tc.want, calls)
+		})
+	}
+}

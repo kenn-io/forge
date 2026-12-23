@@ -566,7 +566,7 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 	if reason := ProviderReason(err); reason != "" {
 		detail := providerLabel(provider) + " refused " + action + ": " + reason
 		if problem.Details["reason"] == "stale_state" {
-			detail += "; " + problem.Detail
+			detail = appendRecovery(detail, problem.Detail)
 		}
 		problem.Detail = detail
 	} else if problem.Details["reason"] == "stale_state" {
@@ -575,12 +575,16 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 		problem.Detail = actionFailure(err, providerLabel(provider), action)
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Hint != "" && problem.Details["reason"] != "stale_state" {
-		problem.Detail = strings.TrimSuffix(problem.Detail, ".") + ". " + pe.Hint
+		problem.Detail = appendRecovery(problem.Detail, pe.Hint)
 	}
-	return withProviderDetails(problem, err)
+	return WithProviderDetails(problem, err)
 }
 
-func withProviderDetails(problem *ProblemError, err error) *ProblemError {
+func appendRecovery(detail, recovery string) string {
+	return strings.TrimSuffix(detail, ".") + ". " + strings.ToUpper(recovery[:1]) + recovery[1:]
+}
+
+func WithProviderDetails(problem *ProblemError, err error) *ProblemError {
 	if problem.Details == nil {
 		problem.Details = map[string]any{}
 	}
@@ -647,7 +651,7 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 	} else if status := github.StatusCode(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
 		return ProviderActionProblem(err, provider, host, action)
 	}
-	return withProviderDetails(MutationOutcomeUnknown(
+	return WithProviderDetails(MutationOutcomeUnknown(
 		providerLabel(provider)+" didn't confirm whether it applied "+action+".",
 		provider,
 		host,

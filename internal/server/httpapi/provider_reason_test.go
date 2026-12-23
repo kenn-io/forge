@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/bitbucketdc"
@@ -48,13 +48,8 @@ func TestProviderReason(t *testing.T) {
 	}
 }
 
-type commentCredential struct{}
-
-func (commentCredential) Token(context.Context) (string, error) { return "token", nil }
-func (commentCredential) Invalidate(string)                     {}
-
 func TestGiteaRefusedComment(t *testing.T) {
-	client, err := gitea.NewClient("gitea.test", commentCredential{}, gitea.WithServerVersion("1.24.6"),
+	client, err := gitea.NewClient("gitea.test", tokenauthtest.Source("token"), gitea.WithServerVersion("1.24.6"),
 		gitea.WithTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{
 				Request: req, StatusCode: 403, Status: "403 Access Denied",
@@ -64,6 +59,7 @@ func TestGiteaRefusedComment(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.CreateIssueComment(t.Context(), platform.RepoRef{Owner: "acme", Name: "widgets"}, 42, "comment")
 	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.NotContains(t, err.Error(), "https://")
 	p := ProviderActionProblem(err, "gitea", "gitea.test", "the comment").(*ProblemError)
 	assert.Equal(t, "The comment failed on Gitea.", p.Detail)
 	assert.Contains(t, p.Details["providerError"], "POST https://gitea.test/api/v1/repos/acme/widgets/issues/42/comments: 403")
@@ -76,7 +72,7 @@ func TestGitLabApprovalAfterComment(t *testing.T) {
 	for _, body := range []string{`{"message":"Denied"}`, `{}`} {
 		denied.Err = &gitlab.ErrorResponse{StatusCode: 403, Body: []byte(body)}
 		p := ProviderActionProblem(denied, "gitlab", "gitlab.test", "the approval").(*ProblemError)
-		assert.Contains(t, p.Detail, hint)
+		assert.Contains(t, p.Detail, ". The review comment was already posted; retrying will repeat it")
 	}
 }
 
@@ -110,11 +106,11 @@ func TestProviderActionProblem(t *testing.T) {
 	assert.Equal(t, "GitHub refused the new issue: SAML enforcement", p.Detail)
 	assert.Equal(t, denied.Error(), p.Details["providerError"])
 
-	stale = &platform.Error{Code: platform.ErrCodeStaleState, Provider: platform.KindGitHub, Err: &gh.ErrorResponse{Message: "Head SHA changed"}}
+	stale = &platform.Error{Code: platform.ErrCodeStaleState, Provider: platform.KindGitHub, Err: &gh.ErrorResponse{Message: "Head SHA changed."}}
 	p = ProviderActionProblem(stale, "github", "github.com", "the suggestion").(*ProblemError)
 	assert.Equal(t, "stale_state", p.Details["reason"])
 	assert.Contains(t, p.Detail, "GitHub refused the suggestion: Head SHA changed")
-	assert.Contains(t, p.Detail, "refresh and retry")
+	assert.Contains(t, p.Detail, "changed. Target changed since it was reviewed; refresh and retry")
 	assert.Equal(t, stale.Error(), p.Details["providerError"])
 }
 

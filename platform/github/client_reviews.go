@@ -351,7 +351,7 @@ func (c *Client) createCommitForReviewSuggestions(
 		return nil, fmt.Errorf("decode review suggestion commit response for %s/%s#%d: %w", owner, repo, number, err)
 	}
 	if len(decoded.Errors) > 0 {
-		return nil, githubCreateCommitGraphQLError(owner, repo, number, decoded.Errors)
+		return nil, c.githubCreateCommitGraphQLError(owner, repo, number, decoded.Errors)
 	}
 	if decoded.Data.CreateCommitOnBranch == nil || decoded.Data.CreateCommitOnBranch.Commit == nil {
 		return nil, fmt.Errorf("applying review suggestions on %s/%s#%d: missing commit in graphql response", owner, repo, number)
@@ -387,7 +387,7 @@ func githubSuggestionHeadRepo(
 	return headOwner, headRepo, fullName, nil
 }
 
-func githubCreateCommitGraphQLError(
+func (c *Client) githubCreateCommitGraphQLError(
 	owner string,
 	repo string,
 	number int,
@@ -395,8 +395,8 @@ func githubCreateCommitGraphQLError(
 ) error {
 	message := joinGraphQLErrorMessages(graphQLErrors)
 	wrapped := fmt.Errorf(
-		"applying review suggestions on %s/%s#%d: graphql errors: %w",
-		owner, repo, number, message,
+		"applying review suggestions on %s/%s#%d: graphql errors: POST %s: 200: %w",
+		owner, repo, number, c.graphQLEndpoint, message,
 	)
 	if githubCreateCommitStaleError(graphQLErrors) {
 		return &platform.Error{

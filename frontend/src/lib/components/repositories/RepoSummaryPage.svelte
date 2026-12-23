@@ -78,7 +78,7 @@
   let issueTitleByRepo = $state<Record<string, string>>({});
   let issueBodyByRepo = $state<Record<string, string>>({});
   let issueErrorByRepo = $state<
-    Record<string, string | null>
+    Record<string, { message: string; details?: string | undefined } | null>
   >({});
   let issueSubmittingByRepo = $state<Record<string, boolean>>(
     {},
@@ -355,9 +355,9 @@
     issueSubmittingByRepo[key] = false;
     const message = repoSummaryFailureMessage(state.error, "failed to create issue");
     if (state.kind === "uncertain") {
-      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. Details: ${message}`;
+      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. ${message}`;
       issueOutcomeUnknownByRepo[key] = true;
-      issueErrorByRepo[key] = warning;
+      issueErrorByRepo[key] = { message: warning, details: providerMutationFailureDetails(state.error) };
       return false;
     }
 
@@ -593,7 +593,7 @@
 
     const title = (issueTitleByRepo[key] ?? "").trim();
     if (title === "") {
-      issueErrorByRepo[key] = "Title is required.";
+      issueErrorByRepo[key] = { message: "Title is required." };
       return;
     }
 
@@ -961,7 +961,8 @@
       summary={composerSummary}
       title={issueTitleByRepo[key] ?? ""}
       body={issueBodyByRepo[key] ?? ""}
-      error={issueErrorByRepo[key] ?? null}
+      error={issueErrorByRepo[key]?.message ?? null}
+      details={issueErrorByRepo[key]?.details}
       submitting={issueSubmittingByRepo[key] ?? false}
       outcomeUnknown={issueOutcomeUnknownByRepo[key] ?? false}
       ontitlechange={(title) => updateIssueTitle(key, title)}

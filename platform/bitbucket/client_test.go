@@ -370,6 +370,7 @@ func TestThreadResolutionUsesRootComment(t *testing.T) {
 	})
 	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
 	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.NotContains(t, err.Error(), "https://")
 	var response *sdk.UnexpectedResponseStatusError
 	require.ErrorAs(t, err, &response)
 	assert.Contains(t, string(response.Body), "discussion is locked")

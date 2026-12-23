@@ -321,8 +321,9 @@ groups `agents` by `workspace_id`. Use `runtime_session_key` to identify an agen
   may still be running; read its workspace with `workspace_id` to check.
 - `error` for a saved agent that is unavailable.
 
-After a crash, the chat keeps its messages and reports the reason in
-`agentExit`, even under supervision.
+After a crash, the chat keeps its messages and shows why the agent exited when
+you open it in Forge, even under supervision. The chat HTTP API reports it only
+as `exited`.
 
 A chat that follows an agent running outside Forge can read `parked` while that
 agent is busy. Its `target_key` names the target Forge would use to take it over.

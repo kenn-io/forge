@@ -36,7 +36,18 @@ async function createTallAnchorDocsFixture(h1: string): Promise<string> {
   const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).flatMap((p) => [p, ""]);
   await writeFile(
     path.join(dir, "README.md"),
-    [`# ${h1}`, "", ...filler, "## Architecture", "", "Architecture section body.", ""].join("\n"),
+    [
+      `# ${h1}`,
+      "",
+      ...filler.slice(0, -22),
+      "## Nearby",
+      "",
+      ...filler.slice(-22),
+      "## Architecture",
+      "",
+      "Architecture section body.",
+      "",
+    ].join("\n"),
   );
   return dir;
 }
@@ -196,6 +207,7 @@ test.describe("docs workspace", () => {
       const outline = page.getByRole("complementary", { name: "Document outline" });
       await outline.getByRole("button", { name: "Architecture" }).click();
       await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
+      // The jump leaves "Nearby" in the top quarter of the view.
       // Let the jump reach the observer before checking the selection survives it.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       const active = outline.locator(".active");

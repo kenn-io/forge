@@ -1505,9 +1505,12 @@ describe("ACPWorkspace chat status and transcript", () => {
       dormant: true,
       agentExit: "The agent exited unexpectedly.",
       agentNoRestart: true,
+      supervision: { supervisor: "coordinator", generation: 1, takenOver: false, changedAt: "2026-10-09T12:00:00Z" },
     });
     expect(screen.getByRole("alert").textContent).toContain("can't be restarted");
     expect(screen.queryByRole("button", { name: "Restart agent" })).toBeNull();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "End supervision" }).disabled).toBe(true);
   });
 
   it("shows JSON-RPC error codes and data", async () => {

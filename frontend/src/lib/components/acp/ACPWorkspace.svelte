@@ -91,7 +91,7 @@
   const slash = $derived(slashToken(draft, caret));
   // A chat whose agent is not running takes input too: the host starts the
   // agent for the first command that needs it.
-  const accepting = $derived((!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly);
+  const accepting = $derived((!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly && !chatState?.agentNoRestart);
   const commandMatches = $derived(slash && !commandMenuDismissed && !disabled && accepting ? matchCommands(commands, slash.query) : []);
   const activeCommand = $derived(Math.min(commandHighlight, commandMatches.length - 1));
   const inputHint = $derived(pendingInputHint(commands, draft));
@@ -713,7 +713,7 @@
       <div class="supervision" role="status">
         {#if supervised}
           <span>Supervised by {supervision.supervisor}</span>
-          <Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => connection?.send({ type: "takeover" })}>End supervision</Button>
+          <Button size="sm" surface="soft" disabled={!connected || disabled || !!chatState?.agentNoRestart} onclick={() => connection?.send({ type: "takeover" })}>End supervision</Button>
         {:else}
           <span>Supervision by {supervision.supervisor} ended</span>
         {/if}

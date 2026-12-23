@@ -532,6 +532,20 @@ func TestRelayQueueGivesRepositoryWideWorkATurn(t *testing.T) {
 	idle() // 8 waits while the index runs.
 	queue.done(index)
 	next(later)
+	queue.done(later)
+	queue.done(elsewhere)
+
+	// An index that waits only for a free slot still keeps its place.
+	busy := []activityrelay.Hint{hint(1003, relayPullIndex, 0), hint(1004, relayPullIndex, 0)}
+	for _, other := range busy {
+		queue.push(other)
+		next(other)
+	}
+	queue.push(index)
+	queue.push(later)
+	idle()
+	queue.done(busy[0])
+	next(index)
 }
 
 func TestRelayQueueRunsOneRefreshPerPullRequest(t *testing.T) {

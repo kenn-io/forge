@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/db"
@@ -30,8 +29,14 @@ func (s *Syncer) syncMRDiff(
 	if ghPR.GetMerged() {
 		// The merged path reads the pull ref, which only a fetch refreshes.
 		cloneErr = s.ensureCloneUnlessStale(ctx, repo, func() bool {
-			shas := slices.DeleteFunc([]string{ghPR.GetMergeCommitSHA(), normalized.PlatformHeadSHA}, func(sha string) bool { return sha == "" })
-			return s.cloneLacksCommit(ctx, repo, shas...)
+			head, err := s.clones.RevParse(
+				ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, fmt.Sprintf("refs/pull/%d/head", number),
+			)
+			if err != nil || head != normalized.PlatformHeadSHA {
+				return true
+			}
+			sha := ghPR.GetMergeCommitSHA()
+			return sha != "" && s.cloneLacksCommit(ctx, repo, sha)
 		})
 	} else {
 		cloneErr = s.ensureCloneHasCommits(

@@ -113,13 +113,29 @@ func insertMergedPR(t *testing.T, ctx context.Context, d *db.DB, repoID int64, n
 
 func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
 	t.Parallel()
-	for name, read := range map[string]func(context.Context, *Syncer, RepoRef, string) error{
-		"pull request commits": func(ctx context.Context, s *Syncer, repo RepoRef, sha string) error {
+	pushMain := func(t *testing.T, dir string) string {
+		gitRun(t, dir, "commit", "--allow-empty", "-m", "pushed later")
+		return gitRun(t, dir, "rev-parse", "HEAD")
+	}
+	for name, test := range map[string]struct {
+		push func(*testing.T, string) string
+		ref  string
+		read func(context.Context, *Syncer, RepoRef, string) error
+	}{
+		"pull request commits": {pushMain, "refs/remotes/origin/main", func(ctx context.Context, s *Syncer, repo RepoRef, sha string) error {
 			return s.ensureCloneHasCommits(ctx, repo, sha)
-		},
-		"pushed branches": func(ctx context.Context, s *Syncer, repo RepoRef, _ string) error {
+		}},
+		"pushed branches": {pushMain, "refs/remotes/origin/main", func(ctx context.Context, s *Syncer, repo RepoRef, _ string) error {
 			return s.refreshRelayRefs(ctx, repo)
-		},
+		}},
+		// The clone already has the commit from another branch, but its pull ref is old.
+		"merged pull request": {func(t *testing.T, dir string) string {
+			sha := gitRun(t, dir, "rev-parse", "other")
+			gitRun(t, dir, "update-ref", "refs/pull/1/head", sha)
+			return sha
+		}, "refs/pull/1/head", func(ctx context.Context, s *Syncer, repo RepoRef, sha string) error {
+			return s.syncMRDiff(ctx, repo, 0, 0, 0, 1, &gh.PullRequest{Merged: new(true)}, &db.MergeRequest{PlatformHeadSHA: sha})
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -127,6 +143,10 @@ func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
 			ctx := t.Context()
 			sourceDir := t.TempDir()
 			initTestRepo(t, sourceDir)
+			gitRun(t, sourceDir, "update-ref", "refs/pull/1/head", "HEAD")
+			gitRun(t, sourceDir, "checkout", "-b", "other")
+			gitRun(t, sourceDir, "commit", "--allow-empty", "-m", "other branch")
+			gitRun(t, sourceDir, "checkout", "main")
 			mgr := setupBareClone(t, sourceDir, t.TempDir(), "owner", "repo")
 			syncer, _ := setupSyncer(t, ctx, mgr)
 			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "repo"))}
@@ -150,11 +170,10 @@ func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
 			case err := <-holder:
 				require.FailNow("fetch was not held", "%v", err)
 			}
-			gitRun(t, sourceDir, "commit", "--allow-empty", "-m", "pushed later")
-			pushed := gitRun(t, sourceDir, "rev-parse", "HEAD")
+			pushed := test.push(t, sourceDir)
 
 			reader := make(chan error, 1)
-			go func() { reader <- read(ctx, syncer, repo, pushed) }()
+			go func() { reader <- test.read(ctx, syncer, repo, pushed) }()
 			select {
 			case err := <-reader:
 				close(release)
@@ -164,8 +183,9 @@ func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
 			close(release)
 			require.NoError(<-holder)
 			require.NoError(<-reader)
-			_, err := mgr.ResolveCommit(ctx, "github", "github.com", "owner", "repo", pushed)
+			got, err := mgr.RevParse(ctx, "github", "github.com", "owner", "repo", test.ref)
 			require.NoError(err)
+			require.Equal(pushed, got)
 		})
 	}
 }

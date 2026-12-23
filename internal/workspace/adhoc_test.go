@@ -16,7 +16,7 @@ import (
 )
 
 func TestProviderPortDirectories(t *testing.T) {
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	repo := workspaceRepoRef{Platform: "gitea", PlatformHost: "git.example.com:3000", Owner: "acme", Name: "widget"}
 	ctx := gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(42)})
 	clones := gitclone.New(root, nil)
